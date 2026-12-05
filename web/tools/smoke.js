@@ -13514,8 +13514,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   {
     const psGet = win.Maity.api.get, psPost = win.Maity.api.post;
     const psPosts = [];
-    let psReads = 0, psHold = null;
-    const psRound = (x) => (x.id === "jfx-s1" ? Object.assign({}, x, { status: "reporting", report: null }) : x);
+    let psReads = 0, psHold = null, psDefer = false, psPostHold = null, psReported = false;
+    const psRound = (x) => (x.id !== "jfx-s1" ? x : psReported
+      ? Object.assign({}, x, { status: "reported", report: { by: "hum-maintainer", source: "moderator", summary: "Sent once.", findings: [], proposals: [] } })
+      : Object.assign({}, x, { status: "reporting", report: null }));
     win.Maity.api.get = (p) => {
       if (p === "/me/preferences") { psReads += 1; return new Promise((res, rej) => { psHold = { res, rej }; }); }
       return /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? psGet(p).then(psRound) : psGet(p);
@@ -13523,7 +13525,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.api.post = (p, b) => {
       if (!p.includes("/jour-fixe/rounds/")) return psPost(p, b);
       psPosts.push([p.replace(/^.*\/rounds\//, ""), JSON.parse(JSON.stringify(b))]);
-      return Promise.resolve({});
+      return psDefer ? new Promise((res, rej) => { psPostHold = { res, rej }; }) : Promise.resolve({});
     };
     const psOpen = async () => {
       await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); for (let k = 0; k < 10; k++) await tick();
@@ -13563,6 +13565,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     psHold.res({ version: 7 }); await psWait(12);
     expect(psReads === 1 && psPosts.length === 0 && !main.querySelector("section.jfa-report-form"),
       "jour fixe report: left while the preferences are read, nothing is sent " + JSON.stringify([psReads, psPosts]));
+    // Two forms of one round (review of #2435): the round left and opened again while its report POST is out.
+    // The new form waits for it, Send disabled, sends no second report, and draws the round again once it went through.
+    await psOpen();
+    byId("jfa-triage-t1-s1").value = "to_owner";
+    psDefer = true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psOut = psPosts.length;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+    const psSecondHeld = !!psSend() && psSend().disabled === true;
+    byId("jfa-report-summary").value = "Again."; byId("jfa-triage-t1-s1").value = "to_owner"; byId("jfa-triage-t1-s2").value = "to_owner";
+    psForm().dispatch("submit"); await psWait(6);
+    const psAfterSecond = psPosts.length;
+    psReported = true;
+    if (psPostHold) psPostHold.res({}); await psWait(12);
+    expect(psOut === 1 && psSecondHeld && psAfterSecond === 1 && psPosts.length === 1 && !main.querySelector("section.jfa-report-form") && text(main).includes("Sent once."),
+      "jour fixe report: a form drawn again while the report is out sends no second one, and shows the round reported once it went through "
+      + JSON.stringify([psOut, psSecondHeld, psAfterSecond, psPosts.length]));
+    psDefer = false; psReported = false; psPostHold = null;
     // A decision without its reason stops before the preferences are read.
     await psOpen();
     byId("jfa-triage-t1-s1-reason").value = "";

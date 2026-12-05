@@ -47,6 +47,12 @@ window.Maity = window.Maity || {};
   // Rounds whose anonymous answer was withdrawn in this tab: the hub keeps its tag, so no second
   // answer is possible there (§20.4), and the form is not offered again.
   const withdrawnHere = new Set();
+  // Report POSTs under way in this tab, by project and round (ctx.base and the round id), each as a
+  // promise of whether it went through. A report form drawn again for that round while one is out
+  // (the round left and opened again before the hub answered) waits for it instead of offering a
+  // second send, which the hub would refuse (§20.6); on success it draws the round again.
+  const reportsOut = new Map();
+  const reportKey = (ctx, r) => ctx.base + "\n" + r.id;
   // The humans of the admin team (§2.3): the project's governance rule, ctx.canAdmin (js/trust.js governs).
   const adminTeam = (ctx) => ctx.me.kind === "human" && !!ctx.canAdmin;
   // The answer readers besides the moderator (§20.3, the hub's answer_reader): in a round of a series
@@ -299,6 +305,7 @@ window.Maity = window.Maity || {};
     if (ctx.onDispose) ctx.onDispose(() => { left = true; });
     let form = null;
     const gone = () => left || (form && form.isConnected === false);
+    const key = reportKey(ctx, r);
     form = h("form", { class: "jfa-form", onsubmit: async (e) => {
       e.preventDefault();
       if (sending) return;
@@ -331,7 +338,11 @@ window.Maity = window.Maity || {};
         else Object.assign(one, { triage: "decided", decision: { outcome: d.triage, reason: d.why, basis } });
         body.proposals.push(one);
       }
-      try { await M.api.post(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/report", body); } catch (err) {
+      const out = M.api.post(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/report", body);
+      const settled = out.then(() => true, () => false);
+      reportsOut.set(key, settled);
+      settled.then(() => { if (reportsOut.get(key) === settled) reportsOut.delete(key); });
+      try { await out; } catch (err) {
         if (gone()) return;
         busy(false); status.fail(M.t("jfa.failed"), said(err)); return;
       }
@@ -340,6 +351,19 @@ window.Maity = window.Maity || {};
     h("label", { for: "jfa-report-findings" }, M.t("jfa.report.findings")), findings, h("p", { class: "hint", id: "jfa-report-findings-hint" }, M.t("jfa.report.findings_hint")),
     rows.length ? [h("h4", null, M.t("jfa.report.triage")), rows.map((x) => x.nodes)] : null,
     h("div", { class: "actions" }, send), status.el);
+    // A report of this round still out from an earlier drawing of the form: this one waits for it,
+    // Send disabled. Once it went through the round is drawn again (now reported); a failure, said by
+    // the form that sent it while it stands, frees this one with the draft it holds.
+    const earlier = reportsOut.get(key);
+    if (earlier) {
+      busy(true);
+      status.busy(M.t("jfa.report.sending"));
+      earlier.then((ok) => {
+        if (gone()) return;
+        if (ok) { reload(); return; }
+        busy(false); status.done();
+      });
+    }
     return h("section", { class: "jfa-report-form", "aria-labelledby": "jfa-report-form-title" },
       h("h3", { id: "jfa-report-form-title" }, M.t("jfa.report.title")), h("p", { class: "hint" }, M.t("jfa.report.hint")), form);
   }

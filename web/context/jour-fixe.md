@@ -131,7 +131,7 @@ whole tab would fold the section back while a keeper works in it.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the card tsk-v19hvsnd9xx5 (the review of #2428); the design go by the lead, 2026-12-06; docs/api.md §20.6 (a second `POST …/report` is `jour_fixe_state`)
+**Source:** the card tsk-v19hvsnd9xx5 (the review of #2428); the design go by the lead, 2026-12-06; the review of #2435 (a form drawn again while the POST is out); docs/api.md §20.6 (a second `POST …/report` is `jour_fixe_state`)
 **See:** jour-fixe.md#the-jour-fixe-is-a-tab-of-its-own-its-rounds-and-what-each-reader-may-do-under-one-its-series-are-the-next-entry — 8310dfc9-6e1c-48ed-a069-4579214194da — as of 2026-12-06
 **Revisit when:** the report form keeps a draft across leaving the page, or the hub accepts a report again (an edit of a sent report)
 
@@ -146,6 +146,14 @@ A report with a decision first reads the moderator's preferences
 - If the round is left (another page, through the view's dispose) or
   drawn again in the same view, nothing more happens: no `POST` after the
   read, and no status or reload after a `POST` already sent.
+- A `POST` already sent stays known to the tab, by project and round
+  (`reportsOut`), until the hub answers. A report form drawn again for
+  that round meanwhile (left and opened again, while a fresh read still
+  shows it `reporting`) starts with Send disabled and waits for it. When
+  it went through, that form draws the round again, now reported. When
+  it failed, the form is freed with the draft it holds. The failure itself
+  is said only by the form that sent it, if that form still stands (review
+  of #2435).
 
 **Reason:** the hub accepts one report per round. A second click would
 send a second report, which the hub refuses with `jour_fixe_state`, and
@@ -158,6 +166,9 @@ report.
 **Rejected alternatives:**
 - Sending anyway after the round is left: its outcome would be unseen.
 - Queuing the second Send to go after the first: it can only be refused.
+- Keeping the one-send guard in the form alone: a form drawn again while
+  the first `POST` is out would offer Send again, and the hub's refusal of
+  that second report would be shown as if nothing had been sent.
 - Reading triage and reasons after the preferences read, as before: a
   change made while it waits would be sent without being seen as sent.
 
