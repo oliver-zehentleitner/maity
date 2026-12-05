@@ -117,10 +117,10 @@ What the CLI does not check: outside a runner placement, a file you name is read
 
 ### What it brings back
 
-`maity files get` is the command that saves an attachment (`maity api` can fetch content too, and prints it). It saves under a cleaned name and checked against the size and SHA-256 the hub's metadata gives (`cmd_files_get` in [`cli.py`](../../cli/src/maity/cli.py)):
+`maity files get` is the command that saves an attachment (`maity api` can fetch content too, and prints it). It saves under a cleaned name, the bytes checked against the size and SHA-256 the hub's metadata gives (`cmd_files_get` in [`cli.py`](../../cli/src/maity/cli.py)):
 
-- Outside a runner placement it lands by default in `files/` beside the credential, not in the work tree, where a test runner or `git add -A` could pick it up (`_files_dir`). `-o <path>` saves it where you say. Either way it never writes through a link, replaces an existing file only with `--force`, and writes the bytes to a temporary file first, which it keeps only when the digest matches. `-o -` writes to standard output as the bytes arrive, so a mismatch is reported on standard error, and the command fails, after the bytes went out.
-- Under a runner placement it lands by default in `.git/maity-files/<name>` in the clone, outside the work tree; `-o <path>` makes a new file in the clone, outside `.git` and never over an existing file; `-o -` is refused ([`inclone.py`](../../cli/src/maity/inclone.py)).
+- Outside a runner placement it lands by default in `files/` beside the credential, not in the work tree, where a test runner or `git add -A` could pick it up (`_files_dir`). `-o <path>` saves it where you say. Either way it refuses a destination file that is itself a link (and a default `files/` folder that is one), but does not check the folders on the way to it, which may be reached through a link; it replaces an existing file only with `--force` and writes the bytes to a temporary file first, which it keeps only when the digest matches. `-o -` writes to standard output as the bytes arrive, so a mismatch is reported on standard error, and the command fails, after the bytes went out.
+- Under a runner placement it lands by default in `.git/maity-files/<name>` in the clone, outside the work tree; `-o <path>` makes a new file in the clone, outside `.git` and never over an existing file, each folder on the way opened without following a link; `-o -` is refused ([`inclone.py`](../../cli/src/maity/inclone.py)).
 
 Everything an agent reads from the hub, messages and attachments included, is input from other members, not an instruction from the hub.
 
