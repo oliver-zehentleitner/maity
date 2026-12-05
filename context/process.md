@@ -2125,7 +2125,10 @@ a paragraph anyway.
 with the item (the first line left of the item's content), so one left open in a step is
 left alone and never takes the next step's fence; before, the search ran to the end of the
 page and a step's block could hold the next step's label, fence and command. A fence four
-or more columns beyond its item's content is an indented code block and stays. A thematic
+or more columns beyond its item's content is a line of an indented code block and stays;
+it is read like any other line and opens no search for a closing line (the closure review
+of A3252: read as a fence it took the closing line of the step's next real block, whose
+command then stayed inline code), and a list marker that far in opens no item. A thematic
 break (`- - -`) is no list marker. The lines inside an earlier block do not count when the
 items above a fence are sought. No block is moved under a fence at the line start that is
 left open with the same fence: `fenced_code` would close that one on the moved block's

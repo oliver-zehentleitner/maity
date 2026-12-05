@@ -24,7 +24,9 @@ that is not inside a block:
   is no such marker ends the way up, and a thematic break (`- - -`, `* * *`) is no marker.
 - An indented fence is one in a list item up to three columns right of the innermost item's
   content, or in no list item at one to three columns. Four or more columns beyond that are
-  an indented code block that shows a fence: it is copied as it is, to its closing line.
+  an indented code block that shows a fence: such a line is no fence, opens no search for a
+  closing line and is read like any other line, so a fence after the code sample in the same
+  item is read as one. A list marker that far in is a line of code too and opens no item.
 - An indented fence closes as CommonMark closes it: on the first later line with a run of the
   same character at least as long, only spaces after it, indented by at least one column and
   at most three more than the opening fence. A fence at the start of the line never closes
@@ -54,7 +56,8 @@ that is not inside a block:
   them, since Python-Markdown would read the two as one paragraph. A fence among those lines
   is read by the rules above, from the page as written; a line that starts with a fence and
   is not moved as a block keeps its indentation, so that no fence arrives at the start of a
-  line except a moved block's own two. After a block at one to three columns nothing more is
+  line except a moved block's own two (a line of an indented code block that shows a fence
+  loses its item's columns like the code around it and stays four or more in). After a block at one to three columns nothing more is
   moved: text indented that far is a paragraph anyway.
 
 A fence in a block quote (`> ```sh`) is not read: its line starts with `>`.
@@ -116,10 +119,11 @@ def _strip(line: str, indent: str) -> str:
     return line[k:]
 
 
-def _strip_columns(line: str, columns: int) -> str:
+def _strip_columns(line: str, columns: int, fence: bool = False) -> str:
     """`line` without its leading spaces and tabs, up to `columns` columns of them; a line
-    that starts with a fence as it is."""
-    if _FENCE.match(line):
+    that starts with a fence as it is, unless `fence` says it is a line of an indented code
+    block, which stays four or more columns in."""
+    if not fence and _FENCE.match(line):
         return line
     k = w = 0
     while k < len(line) and w < columns:
@@ -173,9 +177,11 @@ class _Page:
         w = self.width[j]
         if w == _BLANK:
             return
+        items = self.items(w)
+        code = w - (items[0] if items else 0) >= TAB  # a line of an indented code block opens no item
         while self.above and self.above[-1][0] >= w:
             self.above.pop()
-        self.above.append((w, _content(self.lines[j])))
+        self.above.append((w, None if code else _content(self.lines[j])))
 
     def items(self, width: int) -> list[int]:
         """The content columns of the list items that hold a line indented by `width` columns
@@ -249,11 +255,14 @@ def dedent_fences(text: str) -> str:
                 out.append("")
         m = _OPEN.match(line)
         items = page.items(width) if m and m["indent"] else []
+        code = bool(m and m["indent"]) and width - (items[0] if items else 0) >= TAB
+        if code:
+            m = None  # a line of an indented code block that shows a fence: a line like any other
         end = page.closing(i, m["indent"], m["fence"], items) if m else None
         if m is None or end is None:
             if m and not m["indent"]:
                 unclosed.add(m["fence"])
-            out.append(_strip_columns(line, lifted[-1]) if lifted else line)
+            out.append(_strip_columns(line, lifted[-1], fence=code) if lifted else line)
             prose = width != _BLANK
             page.read(i)
             i += 1
@@ -261,7 +270,7 @@ def dedent_fences(text: str) -> str:
         if not m["indent"]:
             out.extend(lines[i : end + 1])
             page.read(i)  # a line at column 0: no list item goes on behind this block
-        elif width - (items[0] if items else 0) >= TAB or m["fence"] in unclosed:
+        elif m["fence"] in unclosed:
             out.extend(lines[i : end + 1])
         else:
             out.extend(_strip(inner, m["indent"]) for inner in lines[i:end])

@@ -349,6 +349,42 @@ class TheRestOfTheItemTest(unittest.TestCase):
         # Up to three columns beyond it is a fence.
         self.moved(f"- item\n\n  para\n\n     {F}sh\n     cmd\n     {F}\n", f"- item\n\n  para\n\n{F}sh\ncmd\n{F}\n")
 
+    def test_a_code_sample_that_shows_a_fence_takes_no_later_block(self):
+        # Closure review of A3252: the sample's fence line, four columns beyond the item's
+        # content, was searched for a closing line, found the next real block's, and all of
+        # it was copied: the command stayed inline code. Such a line is a line like any other.
+        self.moved(
+            f"1. Step\n\n       {F}sh\n       literal text\n\n   prose\n\n   {F}sh\n   echo next\n   {F}\n",
+            f"1. Step\n\n       {F}sh\n       literal text\n\n   prose\n\n{F}sh\necho next\n{F}\n",
+        )
+        # The sample with its own closing line, and no prose between.
+        self.moved(
+            f"1. Step\n\n       {F}sh\n       literal text\n       {F}\n\n   {F}sh\n   echo next\n   {F}\n\n   After.\n",
+            f"1. Step\n\n       {F}sh\n       literal text\n       {F}\n\n{F}sh\necho next\n{F}\n\n   After.\n",
+        )
+        # Two blocks after the sample.
+        self.moved(
+            f"- Step\n\n      {F}\n      literal\n\n  {F}sh\n  one\n  {F}\n\n  {F}toml\n  two = 2\n  {F}\n- Next\n",
+            f"- Step\n\n      {F}\n      literal\n\n{F}sh\none\n{F}\n\n{F}toml\ntwo = 2\n{F}\n- Next\n",
+        )
+        # In no list item, with a block under a list item after it; and a marker shown in
+        # the sample is no list item for what follows.
+        self.moved(
+            f"An example:\n\n    {F}sh\n    literal\n\n- item\n\n  {F}sh\n  echo next\n  {F}\n",
+            f"An example:\n\n    {F}sh\n    literal\n\n- item\n\n{F}sh\necho next\n{F}\n",
+        )
+        self.moved(
+            f"Text\n\n    - shown\n\n      {F}sh\n      literal\n\n   {F}sh\n   echo next\n   {F}\n",
+            f"Text\n\n    - shown\n\n      {F}sh\n      literal\n\n{F}sh\necho next\n{F}\n",
+        )
+        # After a moved block at four or more columns the sample moves with the rest of the
+        # item, every line by the same columns, and stays four or more in; the block after
+        # it moves to the line start.
+        self.moved(
+            f"1.  Step\n\n    {F}sh\n    first\n    {F}\n\n        {F}sh\n        literal\n\n    {F}sh\n    echo next\n    {F}\n",
+            f"1.  Step\n\n{F}sh\nfirst\n{F}\n\n    {F}sh\n    literal\n\n{F}sh\necho next\n{F}\n",
+        )
+
     def test_the_lines_inside_a_block_do_not_count_for_the_blocks_after_it(self):
         # Review A3253: the way up to the list item read the lines inside an earlier block.
         # A list line shown inside the first block is no item of the page: the second fence
@@ -356,13 +392,13 @@ class TheRestOfTheItemTest(unittest.TestCase):
         # in the shown `- x` (content at 6) it was moved.
         self.moved(
             f"- item\n\n    {F}markdown\n    - x\n    {F}\n\n      {F}sh\n      cmd\n      {F}\n",
-            f"- item\n\n{F}markdown\n- x\n{F}\n\n      {F}sh\n      cmd\n      {F}\n",
-        )
+            f"- item\n\n{F}markdown\n- x\n{F}\n\n    {F}sh\n    cmd\n    {F}\n",
+        )  # the code sample loses the item's two columns with the rest of the item, all its lines alike
         # A line of the first block left of its fence, still in the item, does not hide the
         # item from the second block.
         self.moved(
             f"1. item\n\n     {F}sh\n   left\n     {F}\n\n       {F}sh\n       b\n       {F}\n",
-            f"1. item\n\n{F}sh\nleft\n{F}\n\n       {F}sh\n       b\n       {F}\n",
+            f"1. item\n\n{F}sh\nleft\n{F}\n\n    {F}sh\n    b\n    {F}\n",
         )
         self.moved(
             f"1.  item\n\n     {F}sh\n    left\n     {F}\n\n    {F}sh\n    b\n    {F}\n",

@@ -271,6 +271,20 @@ class SiteDocsTest(unittest.TestCase):
         self.assertRegex(body, r'<ol start="2">\s*<li>\s*(?:<p>)?Two:')
         self.assertRegex(body, r'<ol start="3">\s*<li>\s*(?:<p>)?Three')
 
+    def test_a_code_sample_that_shows_a_fence_leaves_the_next_command_its_block(self):
+        # Closure review of A3252: a fence line shown in an indented code sample took the
+        # closing line of the step's real block, and the command rendered as inline code
+        # with no `pre` to copy from.
+        fence = "```"
+        sample = f"1. Step\n\n       {fence}sh\n       literal text\n\n   prose\n"
+        body, _ = site_docs.render(f"{sample}\n   {fence}sh\n   echo next\n   {fence}\n", {})
+        self.assertEqual([code for lang, code in self.blocks(body) if lang], ["echo next\n"])
+        self.assertEqual([lang for lang, code in self.blocks(body) if lang], ["sh"])
+        self.assertEqual([code for code in self.inline_code(body) if "echo next" in code], [])
+        # The sample itself renders as Markdown alone renders it.
+        plain = site_docs.markdown.markdown(sample, extensions=site_docs.EXTENSIONS, output_format="html")
+        self.assertIn(plain, body)
+
     def test_an_open_fence_at_the_line_start_is_read_as_without_the_pass(self):
         # Review A3253: a block moved under an open fence closed that fence, and the block's
         # body left the code as raw HTML. Such a page renders as Markdown alone renders it.
