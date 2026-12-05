@@ -17828,12 +17828,16 @@
     "text": "18abf70d84be7a31"
   },
   "runners.pair.service.forge": {
-    "en": "24998d235accefc7",
-    "text": "ec879f20043b62a0"
+    "en": "2b83857e43a4ebae",
+    "text": "404a933def33d7e5"
   },
   "runners.pair.service.forge_hint": {
     "en": "4d7ecf2bf72025b1",
     "text": "c3ea2b3652d98fe1"
+  },
+  "runners.pair.service.forge_install": {
+    "en": "60874fec562d8cc8",
+    "text": "c688fef1e1058029"
   },
   "runners.pair.service.install": {
     "en": "5b1a97d6d9bb0874",

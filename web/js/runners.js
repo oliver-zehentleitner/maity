@@ -56,6 +56,9 @@ window.Maity = window.Maity || {};
     codexLogin: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'",
     agyVersions: "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions",
     agyLogin: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions/<version>/bin/agy'",
+    // gh where it is missing (docs/runners.md, step 7): optional, and a line of its own like
+    // every command of the steps.
+    forgeInstall: "sudo apt install gh",
     forge: "cd / && sudo -u maity-runner -H gh auth login",
     forgeGit: "cd / && sudo -u maity-runner -H gh auth setup-git",
     // A re-pair: the runner's credential moved aside, since `pair` refuses while one is there.
@@ -624,7 +627,9 @@ window.Maity = window.Maity || {};
   // the tools after its start, and check runs them headless, which needs the login.
   const afterStart = (proposal) => [
     loginStep(proposal),
-    h("li", null, M.t("runners.pair.service.forge"), pasteLine(SERVICE.forge), pasteLine(SERVICE.forgeGit),
+    h("li", null, M.t("runners.pair.service.forge"),
+      h("p", null, M.t("runners.pair.service.forge_install")), pasteLine(SERVICE.forgeInstall),
+      pasteLine(SERVICE.forge), pasteLine(SERVICE.forgeGit),
       h("p", { class: "hint" }, M.t("runners.pair.service.forge_hint"))),
     h("li", null, M.t("runners.pair.service.check"), pasteLine(SERVICE.check)),
   ];

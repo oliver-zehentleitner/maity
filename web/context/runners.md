@@ -334,7 +334,12 @@ In the pairing steps a command the person is to run is never part of a sentence:
 `pre.paste-line` with its copy button (`pasteLine` in `js/runners.js`), and the sentence before
 it ends in a colon. No catalog text of a step has a `{command}` placeholder. The terminal way's
 last two steps, `maity-runner check` and `maity-runner serve`, were the last ones written as
-`<code>` inside "Check it: … says …" and "Start it: … ." and are lines now.
+`<code>` inside "Check it: … says …" and "Start it: … ." and are lines now. The forge step's
+`sudo apt install gh`, which stood in that step's sentence in parentheses, is a line of its own
+too: optional, under a sentence of its own that says when it is needed and on which systems,
+before the two login lines (review A3245). Its exact literal is named in `NOT_PROSE` of
+`tools/check.py`, because the shell pattern there takes `sudo apt install` as a command only
+with three or more package names.
 
 The service (`maity-runner install`, 108b029e) is the normal way on Linux. Its start step also
 gives `systemctl status maity-runner` and `journalctl -u maity-runner`, and under a sentence of
@@ -358,7 +363,3 @@ there is still no copy button. `serve` as the main way with a pointer to `maity-
 as the steps and docs/runners.md had it when the card was written: it leaves a first-time
 person with a runner that ends with their terminal. A second sentence per system chosen from
 the browser's platform: the browser is often not the runner's machine (108b029e).
-
-**Left as it is:** `sudo apt install gh` in the forge step's sentence, in parentheses, a
-prerequisite on some systems rather than a step's command; as a line of its own it would be a
-literal `tools/check.py` counts as prose, so it needs a decision on that rule first.

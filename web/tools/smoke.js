@@ -4050,7 +4050,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "systemctl status maity-runner", "journalctl -u maity-runner", "sudo journalctl -u maity-runner --no-pager",
       "sudo ls/var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
       "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
-      "cd / && sudo -u maity-runner -H gh auth login", "cd / && sudo -u maity-runner -H gh auth setup-git",
+      "sudo apt install gh", "cd / && sudo -u maity-runner -H gh auth login", "cd / && sudo -u maity-runner -H gh auth setup-git",
       "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
     && text(service).includes("Without it the first push fails with \"could not read Username\".")
     && text(service).includes("in maity-runner's home (/var/lib/maity-runner); trust that folder"),
@@ -4169,6 +4169,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(!steps.querySelector("code") && !service.querySelector("code")
       && !text(steps).includes("maity-runner serve.") && !text(steps).includes("maity-runner check says"),
       "runners: no command of the pairing steps stands inside a sentence");
+    // Nor in a step's plain text, where no <code> gives it away (review A3245: the forge
+    // step said "(sudo apt install gh)"). Every text node of both lists outside the lines to
+    // paste, the configuration and the buttons is held against the shape of a command to run:
+    // sudo with a word after it, gh auth, systemctl, journalctl or caffeinate with an
+    // argument, pipx installing a Maity package, the runner's serve, install or unit, its
+    // check or pair with an option. A name alone is no command: "as maity-runner", "maity gh",
+    // "git push", "codex login", "a pipx install in your own home", "maity-runner check says",
+    // "(maity-runner pair, check, serve, stop-all)" and "with sudo, without the pager" stay.
+    const COMMAND = /\bsudo\s+\S|\bgh auth\b|\b(?:systemctl|journalctl|caffeinate)\s+\S|\bpipx install (?:--global )?maity|\bmaity-runner (?:serve|install|unit)\b|\bmaity-runner (?:check|pair) --/;
+    const said = (root) => {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.childNodes || []) {
+          if (c.nodeType === 3) { out.push(c.textContent); continue; }
+          const classes = String(c.className || "").split(" ");
+          if (String(c.tagName).toLowerCase() === "button" || classes.includes("paste-line") || classes.includes("runner-config")) continue;
+          walk(c);
+        }
+      };
+      walk(root);
+      return out;
+    };
+    const inText = said(steps).concat(said(service)).filter((t) => COMMAND.test(t));
+    expect(COMMAND.test("for GitHub with gh (sudo apt install gh): an agent's git push") && COMMAND.test("Start it: maity-runner serve.")
+      && !COMMAND.test("Log the forge in as maity-runner, for GitHub with gh: an agent's git push uses this login, and its pull requests (maity gh) need it.")
+      && said(service).length > 10 && said(steps).length > 4,
+      "runners: the shape of a command catches one in a sentence and leaves the names alone");
+    expect(inText.length === 0, "runners: no command of the pairing steps stands in a step's plain text " + JSON.stringify(inText));
+    expect(text(service).includes("If gh is not installed yet, on Debian 13 or Ubuntu:") && !text(service).includes("(sudo apt install gh)"),
+      "runners: the forge step gives gh's install as a line of its own, under its own sentence");
     expect(termLines.every(bare) && service.querySelectorAll("pre.paste-line").map((p) => text(p)).every(bare),
       "runners: no command to paste ends in punctuation " + JSON.stringify(termLines));
     expect(copies(steps).length === termLines.length
