@@ -8629,7 +8629,11 @@ result). Without them the step is INCONCLUSIVE, never PASS: a script
 that can read or write nothing notes `hidden` and `refused` for
 everything too. The detector is the shell's own `read` and `case`;
 before, it was a pipeline of two helper programs, and a pipeline that
-failed read as `hidden`. Both new steps are tested without a model,
+failed read as `hidden`. Since card tsk-rekmb2e7fztd (2026-12-05) the
+stub `maity` of points 1, 2 and 5 reads its marker file with the same
+detector and its own control file in the clone first, and its `cred=no`
+counts only where that control was read in the same run; this has unit
+tests and has not run live. Both new steps are tested without a model,
 against a harness with no sandbox and against one whose rules refuse
 every command.
 
