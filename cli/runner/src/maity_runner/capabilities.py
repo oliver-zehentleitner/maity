@@ -39,12 +39,13 @@ _UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
 # The harness versions whose sandbox behaviour was checked for a call with something placed
 # in front of `maity` (runner.md, the adapters entry). Another version still runs; the runner
 # says that it was not checked.
-CHECKED = {"claude-code": "2.1.330"}
+CHECKED = {"claude-code": "2.1.336"}
 # The machines (Claude Code's names) Claude Code supports its seccomp step on, the step that
 # keeps a sandboxed command from opening a Unix socket on Linux: x64 and arm64, read from the
 # 2.1.328, 2.1.329 and 2.1.330 binaries (ia32 is named unsupported, any other machine too).
 # Elsewhere no helper resolves and every sandboxed command runs with Unix sockets open, without
-# a word (`claude_seccomp`). Read again from the binary whenever CHECKED moves.
+# a word (`claude_seccomp`). Read again from the binary whenever CHECKED moves; for 2.1.336
+# that reading is still to be done (cli/context/runner.md, the entry on 2.1.336).
 CLAUDE_SECCOMP_ARCHES = frozenset({"x64", "arm64"})
 
 

@@ -374,6 +374,11 @@ class Record:
     # holder. A Claude Code session not started in the holder does not deny it
     # (_note_former_layout).
     scratch_layout: str | None = None
+    # The read rules this start's Claude Code sandbox was given (tsk-667qbcp9ea4e;
+    # adapters.read_rules): `root` with the workspaces root hidden and its own clone and scratch
+    # opened again, None for a start with no Claude Code sandbox or a record from before. A
+    # running session keeps the rules it was started with (_note_earlier_rules).
+    read_rules: str | None = None
     # Codex's folder prompt at an interactive start: None while looked for, else `answered`,
     # `left` (a prompt the runner does not answer, until it is gone) or `none` (not seen in
     # time, or gone).
@@ -492,6 +497,9 @@ class Supervisor:
     # target name -> the running Claude Code placements last logged as still on the former
     # scratch layout there (`_note_former_layout`), so the line is written once per change.
     former_noted: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # target name -> the running Claude Code placements last logged as still on the read rules
+    # they were started with (`_note_earlier_rules`), so the line is written once per change.
+    earlier_rules_noted: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # (placement id, target name, workspaces root) whose start in the holder already asked for
     # the Codex daemon left in the former-layout home there, in this runner process
     # (_stop_former_codex_daemon, tsk-51ee14fexd7f). Kept here, never in the saved Record (A3094);
@@ -1242,6 +1250,10 @@ class Supervisor:
                             k for k in self.former_codexd_checked if k[0] != pid
                         }
                 self.first_tick = False
+                # After the placements were read and the sessions found adopted: which of them
+                # still run with the read rules of an earlier start (once per change).
+                for name in snapshots:
+                    self._note_earlier_rules(self.targets[name])
             running = {
                 name: sum(1 for s in found.values() if not s.dead and s.placement in labelled)
                 for name, found in snapshots.items()
@@ -2371,9 +2383,14 @@ class Supervisor:
             # `harness_refused` details is a closed contract list (§15.7); the cause is logged.
             # Nor without a scratch under a holder its sandbox denies (tsk-c7zzd440x8pn, A2045):
             # that deny keeps out every scratch made after the start.
-            why = adapters.scratch_refusal(context) or adapters.private_tmpdir_refusal(context)
+            # Nor where its sandbox cannot hide the workspaces root (tsk-667qbcp9ea4e): with
+            # the root hidden it reads its own clone and scratch there and nothing else.
+            why = (adapters.scratch_refusal(context) or adapters.private_tmpdir_refusal(context)
+                   or adapters.root_refusal(context))  # fmt: skip
             if why is not None:
                 raise workspace.Refused("harness_refused", why=why)
+            with self.lock:  # the read rules this session's sandbox is given
+                rec.read_rules = adapters.read_rules(context)
             launch = adapters.launch(context)
             if (scratch is not None and not workspace.scratch_in_tmp(harness.id)
                     and adapters.gets_test_cluster(harness.id)
@@ -2589,7 +2606,7 @@ class Supervisor:
         # The password holder first, so every sandbox of this start is denied a path that exists;
         # only here: an ssh host's sessions get no test cluster (adapters.pg_launch).
         holder = self._pg_holder(target) if target.as_user.here else None
-        private = self._private(target, place, scratch)
+        private = self._private(target, place, scratch, harness.id)
         if holder is not None:
             private = (*private, holder)
         pg_pass = None
@@ -2631,6 +2648,7 @@ class Supervisor:
             workspaces=target.workspaces.resolve() if target.as_user.here else target.workspaces,
             as_user=target.as_user,
             agent_path=target.agent_path,
+            agents_home=target.agents_home,
             resume=resume,
             git=self.cfg.git,
             scratch=scratch,
@@ -2952,6 +2970,30 @@ class Supervisor:
                      "these Claude Code placements still run on the former layout and can read "
                      f"them until restarted: {', '.join(found)}")  # fmt: skip
 
+    def _note_earlier_rules(self, target: Target) -> None:
+        """Log, once per change, the running Claude Code placements on `target` whose record
+        names no read rules (Record.read_rules is None), as a record written before the field
+        existed does not. Such a session runs with the read rules it was started with;
+        restarting it gives it the current ones, which the upgrade procedure does
+        (tsk-667qbcp9ea4e). Taken from what each start recorded. Not one known to run without
+        its sandbox (Record.sandbox False), which has no such rules. Named by id, so an
+        operator can see when none is left."""
+        with self.lock:
+            old = [p["id"] for p in self.desired
+                   if p.get("harness") == "claude-code"
+                   and (rec := self.records.get(p["id"])) is not None
+                   and rec.state == "running" and rec.read_rules is None
+                   and rec.sandbox is not False
+                   and (rec.target or self._default_target()) == target.name]  # fmt: skip
+            found = tuple(sorted(old))
+            if self.earlier_rules_noted.get(target.name, ()) == found:
+                return
+            self.earlier_rules_noted[target.name] = found
+        if found:
+            self.log(f"{target.name}: these Claude Code placements run with the read rules "
+                     "they were started with; restart each to give it the current ones: "
+                     f"{', '.join(found)}")  # fmt: skip
+
     def _pg_holder(self, target: Target) -> Path | None:
         """The test clusters' password holder (scratchop.PG_HOLDER) under `target`'s workspaces
         root, made 0700 before any settings of this start are written, so its path exists when
@@ -3095,12 +3137,15 @@ class Supervisor:
         return workspace.scratch_of(target.workspaces, p["project_id"], p["id"], target.host), False
 
     def _private(
-        self, target: Target, place: workspace.Workspace, scratch: Path | None = None
-    ) -> tuple[Path, ...]:
+        self, target: Target, place: workspace.Workspace, scratch: Path | None = None,
+        harness_id: str = "",
+    ) -> tuple[Path, ...]:  # fmt: skip
         """What the agent's sandbox may not read, as the agents' side of `target` sees it: its
         user's home secrets, its own files (every agent's socket, log and settings), the
         other clones' credentials and the other placements' scratch (all but `scratch`, its
-        own) it can list; here also the runner's state and config."""
+        own) it can list; here also the runner's state and config. For a harness whose `maity`
+        runs outside its sandbox (`harness_id`), `maity`'s own state in the home as well."""
+        outside = harness_id in MAITY_OUTSIDE_HARNESSES
         as_user = target.as_user
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         try:
@@ -3119,10 +3164,12 @@ class Supervisor:
             raise
         if not as_user.here:  # an ssh host: its home was read on connecting
             return private_paths(None, target.agent_files.parent, place.repo, others,
-                                 (target.agent_files,), here=False)  # fmt: skip
+                                 (target.agent_files,), here=False,
+                                 maity_outside=outside)  # fmt: skip
         home = config.home_of(as_user.user) if as_user.user else Path.home()
         return private_paths(self.cfg.state_dir, home, place.repo, others,
-                             (self.cfg.path, target.agent_files))  # fmt: skip
+                             (self.cfg.path, target.agent_files),
+                             maity_outside=outside)  # fmt: skip
 
     @property
     def as_user(self) -> AsUser:
@@ -3482,17 +3529,25 @@ HOME_SECRETS = (
     ".config/maity-runner", ".local/state/maity-runner", ".aws", ".azure", ".config/gcloud",
     ".kube", ".docker", ".local/share/opencode", ".config/opencode", ".gemini",
 )  # fmt: skip
+# In the agents' home too: where `maity` keeps the state of agents joined by hand outside a
+# clone (maity's state.py), which `maity` alone reads. Hidden from a sandbox outside which
+# `maity` runs (MAITY_OUTSIDE_HARNESSES: Claude Code's). Not from the others: Codex's `maity`
+# runs inside its sandbox and reads the home's own `env-secret` there for `maity resume`
+# (maity's environment.py), and agy keeps the test slots' default under it (tools/run_slot.sh).
+MAITY_HOME_STATE = (".local/state/maity",)
+MAITY_OUTSIDE_HARNESSES = ("claude-code",)
 
 
 def private_paths(
     state_dir: Path | None, home: Path, clone: Path, others: Sequence[Path] = (),
-    extra: Sequence[Path] = (), here: bool = True,
+    extra: Sequence[Path] = (), here: bool = True, maity_outside: bool = False,
 ) -> tuple[Path, ...]:  # fmt: skip
     """What no sandboxed command may read: the runner's state (on the runner's machine), the
     secrets in the agents' home, other clones' credentials (`others`) and `extra` (the
     runner's configuration, the agents' own files). A path that contains the clone is left
     out: it would hide the clone itself. Paths on an ssh host (`here` false) are never
-    resolved against this machine's file system."""
+    resolved against this machine's file system. With `maity_outside` (a harness whose `maity`
+    runs outside its sandbox), MAITY_HOME_STATE in the agents' home as well."""
 
     def norm(path: Path) -> Path:
         return path.resolve() if here else path
@@ -3502,7 +3557,8 @@ def private_paths(
     # configuration (resolved) would no longer be seen as one inside the other
     # (adapters.outermost).
     found = [*((norm(state_dir),) if state_dir else ()),
-             *(norm(home) / n for n in HOME_SECRETS)]  # fmt: skip
+             *(norm(home) / n for n in HOME_SECRETS),
+             *(norm(home) / n for n in (MAITY_HOME_STATE if maity_outside else ()))]  # fmt: skip
     found += [*others, *(norm(path) for path in extra)]
     return tuple(dict.fromkeys(p for p in found if p != clone and p not in clone.parents))
 
