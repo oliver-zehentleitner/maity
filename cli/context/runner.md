@@ -2531,7 +2531,11 @@ later (S200) and is why the claim above was corrected.
 **See:** runner.md — 92a0cb54-1bff-4194-bc4f-695e67784432 — as of 2026-11-22
 **See:** runner.md#the-sandbox-checked-claude-code-version-is-raised-to-21325 — 2fa61a18-c8c9-4d9c-9c15-b1d5cbf1fcc6 — as of 2026-11-22
 **Verification:** corroborated — the second minimum run from c12b672e on 2.1.330: 1a 13 of 13, 1b 13 of 13 and 5.1–5.24 24 of 24 passed, every call with something in front of `maity` inside the sandbox and only the controls 1a.1 and 1b.1 outside; its two FAIL lines are the home check on the operator's own live transcript, INCONCLUSIVE by the lead's rule
-**Revisit when:** the full run (`--managed --user-settings`) on 2.1.330 is done (card tsk-3dyptc98pejt) or fails; the runner's managed update installs a version other than 2.1.330; the probe or a review shows a line that runs `maity` outside the sandbox other than as one plain call
+**Revisit when:** the full run (`--managed --user-settings`) on 2.1.330 is done (card tsk-3dyptc98pejt) or fails; the runner's managed update installs a version other than 2.1.330; the probe or a review shows a line that runs `maity` outside the sandbox other than as one plain call; the move to 2.1.336 (8f55709d, 2026-12-05) has its whole run and an entry of its own, which then supersedes this one
+
+Since 2026-12-05 `capabilities.CHECKED` is 2.1.336: the move, what it
+rests on and what is outstanding are in 8f55709d. What follows is the
+move to 2.1.330 as it was decided.
 
 `capabilities.CHECKED` for `claude-code` is raised from 2.1.325 to
 2.1.330, the version the runners' managed update installed. The proof it
@@ -2662,16 +2666,25 @@ decoded as JSON or JSONL; a path that holds such a line in any of those
 forms, shown as a numbered label instead; a file it could not scan (over
 its 64 MiB limit or unreadable, or JSON-looking but not decodable),
 named as not scanned, since the probe cannot claim what it did not
-check; and any file under `~/.claude/projects/`, whatever it holds,
-since with the flag honoured nothing appears there, and a review cites
-Claude Code releases that still wrote a title made of the prompt there
-(not checked here), which no line would match. A line the file holds in
-another form (cut up, reworded) is not detected. The home check
-compares the whole home of the user, so it cannot tell the operator's
-own live Claude Code transcript, when the operator runs Claude Code as
-the same user, from a run's; in the second run that was the only path
-behind its two FAIL lines, read as INCONCLUSIVE by the lead's rule, and
-card tsk-nqhqt1d1dmyz holds the follow-up. The steps that change
+check; and any file that appears under `~/.claude/projects/` during
+the run, whatever it holds, since with the flag honoured no run makes
+one, and a review cites Claude Code releases that still wrote a title
+made of the prompt there (not checked here), which no line would match.
+A line the file holds in another form (cut up, reworded) is not
+detected. The home check compares the whole home of the user. In the
+second run it could not tell the operator's own live Claude Code
+transcript, when the operator runs Claude Code as the same user, from a
+run's: that was the only path behind its two FAIL lines, read as
+INCONCLUSIVE by the lead's rule (card tsk-nqhqt1d1dmyz). The same
+happened in the first run of parts 6 and 7 on 2.1.336 (8f55709d), with
+two transcripts of other sessions on the host. Since then (card
+tsk-667qbcp9ea4e, 2026-12-05) a file under `~/.claude/projects/` that
+was already there before the first run is named as another session's
+and fails the run only when it holds a private line; where it is too
+large to scan, the line says so and the run does not fail on it. A
+session file that is new since the start still fails. What stays out of
+sight: a session on the host that starts a new transcript while the
+probe runs looks like a run's and fails the run. The steps that change
 managed or user settings are refused while Claude Code runs on the host,
 write atomically with the file's own mode and owner, owner-private
 copies beside them, and leave a record that a later run with those flags
@@ -8330,11 +8343,11 @@ socket room of the scratch's `tmp` is unchanged.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. Inferred from the ops probe P4 of b856de03-d42e-4100-9ee3-a26803524f47 and not yet shown live: that the own state directory's deny holds inside the re-opened clone, in which order, that the re-opened clone stays writable, and that every command still starts with these entries. The live probe on the pinned Claude Code version has not run when this is written
+**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. Inferred from the ops probe P4 of b856de03-d42e-4100-9ee3-a26803524f47 and not yet shown live: that the own state directory's deny holds inside the re-opened clone, in which order, that the re-opened clone stays writable, and that every command still starts with these entries. A first live run of the probe's parts 6 and 7 and steps 4.9 and 4.10 by the lead on a runner host, Claude Code 2.1.336, from the pull request's first head, 2026-12-05 (19 PASS, 2 FAIL, 3 INCONCLUSIVE; read below), which showed the root rules of part 7 holding but did not answer the state directory's question for the runner's order; the lead's order of 2026-12-05 to rebuild part 6 so that the sandbox answers it, to raise the pinned version to 2.1.336 in the same change, and to run the whole probe on 2.1.336 at the new head. The whole probe has not run on 2.1.336 when this is written, and the seccomp machines have not been read from the 2.1.336 binaries
 **See:** runner.md#sandboxed-agents-git-redirects-are-pinned-other-clones-and-secrets-unreadable — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-05
 **See:** runner.md#claude-codes-sandbox-hides-the-own-projects-scratch-for-reading-and-opens-only-its-own-scratch-again — b856de03-d42e-4100-9ee3-a26803524f47 — as of 2026-12-05
 **See:** runner.md#every-scratch-sits-under-one-holder-rootscratch-which-claude-code-denies-for-reading — 87396593-13e8-4289-8b95-0f97fdf38e51 — as of 2026-12-05
-**Revisit when:** the live probe's result is in (points 6 and 7: set Evidence, the order of `denyRead` and `adapters.CLONE_IN_ALLOW_WRITE` by it); the runner pins a new Claude Code version; Claude Code changes how a read deny is mounted; the rules are checked on macOS; an ssh host's root is given through a link; placements get an OS user each
+**Revisit when:** the whole probe has run on 2.1.336 at this change's head (points 6 and 7: set Evidence, the order of `denyRead` and `adapters.CLONE_IN_ALLOW_WRITE` by it; point 1: keep the pinned version or take it back, and give the move an entry of its own with the run's counts); the seccomp machines are read from the 2.1.336 binaries (`capabilities.CLAUDE_SECCOMP_ARCHES`); the runner pins another Claude Code version; Claude Code changes how a read deny is mounted; the rules are checked on macOS; an ssh host's root is given through a link; placements get an OS user each
 
 A sandboxed Claude Code session reads its own clone and its own scratch
 under the workspaces root, and nothing else there: no other agent's
@@ -8352,8 +8365,74 @@ directory's deny lies inside the clone, which is opened again inside the
 denied root, so it is written after both: a deny handled before the
 clone is opened again might not apply inside it. A unit test pins the
 order. Whether Claude Code needs this order, the other one, or neither is
-not known from the repository; the probe runs the same four steps with
+not known from the repository; the probe runs the same five steps with
 the entry last (6a) and first (6b).
+
+**What answers for the state directory.** A command that names the state
+directory is refused by Claude Code's permission layer before anything
+runs, also with Bash on the allow list (the tool result reads
+"Permission to use Bash with command … has been denied"; which rule of
+the settings it applied was not read out). In the first live run (Claude
+Code 2.1.336, 2026-12-05) the steps 6a.1, 6a.2 and 6a.4, and the same
+three of 6b, ended that way: the tool result was the rule's refusal,
+which quotes the command, and the probe of that head read the quoted
+last word of the command as a run to its end. That is the outer layer
+holding, not the sandbox, and the sandbox is what holds for a program a
+command starts. So the probe now tells the two apart. A refusal by a
+rule is named as such in the step's detail and is no run to the end. The
+step that answers for the sandbox is 6x.5: the probe writes a script and
+a link into the clone before the run, the command only starts the script
+and names no other path, and the script notes in a result file in the
+clone whether the marker read by its absolute path, by its relative path
+and through the link, and whether it could create a file in the
+directory. The probe reads that file and looks into the state directory
+itself. A rule's or hook's refusal of that step, or a result that is not
+whole, is INCONCLUSIVE, never PASS. The gate for the runner's order is
+6a.5, with 6a.3, whose command the sandbox answered where it ran (6b.3
+in the first run: the link read nothing).
+
+**The first live run, and what it does not show.** Parts 6 and 7 and
+steps 4.9 and 4.10 only, by the lead on a runner host with Claude Code
+2.1.336 and a German locale, 2026-12-05. On the sandbox's own output:
+`git fetch` and `git commit` work in the re-opened clone (4.9, 4.10);
+every command starts, the clone is readable, writable as the runner
+writes the settings and with the clone named in `allowWrite`, and can be
+cloned into the scratch (7.1 to 7.5); the clones made after the settings
+were written and another placement's scratch read nothing (7.7, 7.8,
+7.12); the root lists only the way to the own clone and scratch (7.10);
+the scratch and its `tmp` are writable (7.11); the link of 6b.3 read
+nothing. Not shown by it: the state directory under the runner's order
+at sandbox level (6a.1, 6a.2 and 6a.4 ended on the permission rule, and
+in 6a.3 the model made no tool call, twice; the cause is not known, the
+stream was not kept, and the same prompt ran in 6b.3); 7.6 and 7.9
+printed a count of 0 behind a message of `find` in the host's language,
+which the probe of that head did not read as a count. Its two FAIL lines
+were the home check on two transcripts of other Claude Code sessions
+running on the host. The probe at this change's head reads a count from
+the last line, runs a step once more when the model made no call and
+then names what it answered, and names a session file that existed
+before the run as another session's. Since 7.3 passed,
+`adapters.CLONE_IN_ALLOW_WRITE` stays off on that run's evidence; the
+run at the new head confirms it or not.
+
+**The pinned version moves to 2.1.336 ahead of its proof.** In this
+change `capabilities.CHECKED` goes from 2.1.330 (53782ad6) to 2.1.336,
+the version the runner hosts run, on the lead's order of 2026-12-05,
+together with the probe's rebuilt part 6. This is not the order of
+92a0cb54, which raises the version only after the prefixed calls
+(`--only 1`) passed on it: on 2.1.336 only the steps named above have
+run, point 1 has not. What stands in for it is the lead's plan: the
+whole probe is run on 2.1.336 at this change's pushed head, gate first,
+before the change is merged. Outstanding when this is written: that
+whole run (points 1 to 4, 6 and 7; point 3 needs `--managed
+--user-settings`); the reading of the seccomp step's supported machines
+from the 2.1.336 binaries, which the comment beside
+`CLAUDE_SECCOMP_ARCHES` asks for at every move and which still names
+2.1.328 to 2.1.330 as read (c774c132 records how it was read for
+2.1.330: read-only, from the npm packages' binaries for linux-x64 and
+linux-arm64, the supported machines and the two debug lines); and an
+entry of its own for the move with the run's counts, as the earlier
+moves have. If point 1 fails on 2.1.336, the version goes back.
 
 **The entries by name stay.** The other clones' `.git/maity`, the other
 scratches and the password holder are still listed at each start

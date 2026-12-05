@@ -23,6 +23,9 @@
   agents' home, a directory of `agent_path`, the Claude Code binary, the delivered skill or a
   dev venv lies under the root, or the root is not known for the target. `maity-runner check`
   names it as an error from the local configuration.
+- runner: `maity-runner check` and the runner's log take Claude Code 2.1.336 as the version
+  whose sandbox was checked (2.1.330 before), and a runner's own Claude Code update under
+  `track = "checked"` installs at most 2.1.336.
 
 ### Added
 
