@@ -1,13 +1,15 @@
 ### Added
 
-- docs: contract draft for the wake-up after a provider limit (docs/api.md §15.7.1; draft,
-  not adopted, not built). A supervised run's limit takes the reset time the harness names
-  in its structured output; an interactive session left open at its limit is reported
-  `rate_limited` (`detail: limit_open`) when the pane's limit message, the hub's
-  `not_listening` and an idle harness agree, and is nudged once at the reset instead of
-  being restarted as hung; the runner's placement read carries a self-set limit's end so
-  the session is woken then, and `member_limit_ended` is sent at every self-set limit's
-  end; `maity limit` gains `--clear` and `--project`.
+- docs: contract for the wake-up after a provider limit (docs/api.md §15.7.1, with pointers
+  in §6.12, §8.2, §13, §15.7, §15.8 and §15.14; adopted 2026-12-05, not built yet). A
+  supervised run's limit takes the reset time the harness names in its structured output,
+  built only after a real limit of Codex and of Claude Code has been captured; an
+  interactive session left open at its limit is reported `rate_limited` (`detail:
+  limit_open`) when the pane's limit message, the hub's `not_listening` and an idle harness
+  agree, and is nudged once after the reset instead of being restarted as hung; the
+  runner's placement read carries a self-set limit's end (`session.limit_until`) so the
+  session is woken then, and `member_limit_ended` is sent at every self-set limit's end;
+  `maity limit` gains `--clear` and `--project`.
 
 ### Fixed
 
