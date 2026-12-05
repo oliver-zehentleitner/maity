@@ -17804,8 +17804,8 @@
     "text": "03073497ed13d313"
   },
   "runners.pair.save": {
-    "en": "4caae70996a2e1cd",
-    "text": "44a00a670e0145de"
+    "en": "cba21336b345bbd5",
+    "text": "835d1735282bbde4"
   },
   "runners.pair.service.check": {
     "en": "8fb6ecf995a16906",
@@ -17844,12 +17844,20 @@
     "text": "900bab4792b8acbf"
   },
   "runners.pair.service.login": {
-    "en": "de2e704b6a1307f8",
-    "text": "c77ae20abd7c0bd5"
+    "en": "b9fac68c6301a2be",
+    "text": "7d57388c098ae419"
+  },
+  "runners.pair.service.login_agy": {
+    "en": "ebccc544983058f1",
+    "text": "bcbb10a957b01df6"
+  },
+  "runners.pair.service.login_codex": {
+    "en": "5049ce86dbb0df8d",
+    "text": "4cad8dba1947a6be"
   },
   "runners.pair.service.login_hint": {
-    "en": "a60e298294e6d9b9",
-    "text": "3e822db85393857b"
+    "en": "f9c97ce8a79e5efc",
+    "text": "d0f72d5758b2ef68"
   },
   "runners.pair.service.packages": {
     "en": "d9bb5dc6f69f6a0a",
@@ -17868,16 +17876,16 @@
     "text": "e3ef927659a3dc17"
   },
   "runners.pair.service.save": {
-    "en": "d9a15c61818681bf",
-    "text": "5e18fe443630612f"
+    "en": "afe227bc0d8b2660",
+    "text": "6dd8f87e9064b6c3"
   },
   "runners.pair.service.save_hint": {
-    "en": "07162ca59e4ed3f0",
-    "text": "5bd3c273d07d0b4f"
+    "en": "04ff2e0c12ed363b",
+    "text": "f008b1b887af0a60"
   },
   "runners.pair.service.start": {
-    "en": "4ba1097ada4a75f4",
-    "text": "4cce74e4e7df8038"
+    "en": "6db82d8d3e9c0d37",
+    "text": "e40b7f73c905327f"
   },
   "runners.pair.start": {
     "en": "1fc9d7b62256de1d",
@@ -18014,6 +18022,34 @@
   "runners.presence.unpaired": {
     "en": "e3de3d5490f1c73a",
     "text": "4a1eda7be857dec2"
+  },
+  "runners.proposal.card_hint": {
+    "en": "59e1cf1a2d310337",
+    "text": "acfc961aa7ba50ff"
+  },
+  "runners.proposal.git": {
+    "en": "29acd8ebb1e1fb6e",
+    "text": "24ea85c958f9e025"
+  },
+  "runners.proposal.git_later": {
+    "en": "68c9b05ba752d175",
+    "text": "23e3a0b962b48dc8"
+  },
+  "runners.proposal.git_none": {
+    "en": "6fc1d6a8a1cc9c82",
+    "text": "6a1088a3971cbb61"
+  },
+  "runners.proposal.title": {
+    "en": "e7125b3528e73f1b",
+    "text": "d6bfc3fb78cd1385"
+  },
+  "runners.proposal.tools": {
+    "en": "2dd61ab30fcfc881",
+    "text": "e47607b7b1e1f7c8"
+  },
+  "runners.proposal.tools_hint": {
+    "en": "60cbd6a8f135836c",
+    "text": "ac2a46a595119b79"
   },
   "runners.remove": {
     "en": "9469a102f04ea196",

@@ -72,16 +72,20 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    - writes `/etc/maity-runner/runner.toml` with the hub, the state directory `/var/lib/maity-runner/state` (where the credential goes) and the workspaces `/var/lib/maity-runner/workspaces`;
    - writes the systemd unit, pairs as `maity-runner` and enables the service;
    - **starts the service only once the configuration has `[limits]` and a `[harness.<id>]`.** Until then it prints `enabled maity-runner, not started`, lists what is missing (`limits: required`, `harness: required`) and the next steps. A service started on such a file would exit 78 (a configuration it cannot use) and not be restarted.
-4. **Give the runner its configuration.** Replace install's file with one that says what the runner may do, keeping install's `state_dir` and `workspaces`. The dashboard offers this file for the projects you chose, with a command that writes it (`sudo tee /etc/maity-runner/runner.toml`, install's file kept beside it as `runner.toml.install`, a copy a second paste does not overwrite). `tee` writes into install's file, so it stays root's and 0644 whatever your umask:
+4. **Give the runner its configuration.** Replace install's file with one that says what the runner may do, keeping install's `state_dir` and `workspaces`. The dashboard proposes the complete file for the projects you chose, with a command that writes it (`sudo tee /etc/maity-runner/runner.toml`, install's file kept beside it as `runner.toml.install`, a copy a second paste does not overwrite). `tee` writes into install's file, so it stays root's and 0644 whatever your umask. The proposal looks like this:
 
    ```toml
+   # Maity runner: /etc/maity-runner/runner.toml
+   # Proposed by the dashboard; it holds no secret. Pairing writes the credential, and the tools' and the forge's logins stay with the agents' user.
+
    [hub]
    url = "https://<hub>"
    state_dir = "/var/lib/maity-runner/state"
 
    [limits]
    projects = ["you/demo"]
-   repositories = ["github.com/you/*"]
+   repositories = ["github.com/you/demo"]
+   max_agents = 4
 
    [backend]
    kind = "local"
@@ -90,10 +94,34 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    layout = "single"
    workspaces = "/var/lib/maity-runner/workspaces"
 
+   [git]
+   name = "Your agents"
+   email = "agents@example.org"
+
    [harness.claude-code]
    install = true
+   update = "daily"
    modes = ["interactive", "supervised"]
+   models = ["opus", "sonnet"]
+
+   [harness.codex]
+   install = true
+   update = "daily"
+   modes = ["interactive", "supervised"]
+
+   [repositories."github.com/you/demo"]
+   pull_requests = true
+   # allow = ["make *"]   # the project's checks agents may run, each ending in " *"
    ```
+
+   The dashboard builds it in your browser from what the hub already shows you, and the hub neither stores nor sends it; you copy it. What goes in:
+   - `[limits]`: the projects you chose and their repositories, each as the runner names it (an https or ssh URL as `host/owner/name`; a URL that is neither is left out), and `max_agents = 4`, the runner's default, written out to change.
+   - `[git]`: who the agents commit as ([Who agents commit as](#who-agents-commit-as)), taken from the git identity of your own agents in those projects; with several you choose one. With none, or with **Nobody yet**, it stays a comment and the agents commit as `Maity agent <maity-agent@invalid>` until you fill it in.
+   - The tools you pick: Claude Code (with the models `opus` and `sonnet`), Codex and Antigravity. Each gets `install = true` and `update = "daily"`, so the runner installs it and keeps it current; Antigravity's comes with a comment that agy is an unsigned download, needs a CPU with PCLMULQDQ and updates itself ([Antigravity (agy)](#antigravity-agy)). OpenCode is not proposed: it runs without a sandbox and should run as an OS user of its own ([OpenCode (Grok)](#opencode-grok)). Add it by hand on a runner meant for it.
+   - A grant per repository with `pull_requests = true` (agents open their pull requests with `maity gh`, which needs the forge login of step 7), and the project's checks as a comment: which commands they run is the project's to say ([Letting agents run a repository's checks](#letting-agents-run-a-repositorys-checks)).
+   - No secret: the runner's credential comes from pairing, the tools' and the forge's logins from steps 6 and 7.
+
+   A paired runner's card on the **Runners** page offers, under **Proposed configuration**, settings to merge into that runner's existing file rather than a file to replace it: the page cannot see the whole file (its `[hub]`, its `[backend]` with the layout or ssh hosts, any other key), so the card names neither `[hub]` nor `[backend]` and has no command that writes the file, only a copy button. Change or add the keys it shows and keep the rest of your file. What the runner reports it restricts stays as it is: `require_local_approval = true` when the runner asks for local approval, its `max_agents`, the projects and repositories its file allows (a project or repository the hub has beyond them is named in a comment, for you to add), each tool's modes, default mode, models and efforts, and `install`/`update` as the runner reports them: both keys for each tool it reports, `install = false` and `update = "never"` too, so merging them over a file that has `install = true` or `update = "daily"` turns those off as the runner has them; a tool it does not report gets neither key. For agy the comment beside them says what they do: with `install = true` that agy is an unsigned download, needs a CPU with PCLMULQDQ and updates itself; with `install = false` and `update = "daily"` that the runner only updates an agy it installed earlier, never installs a missing one, and that each update is an unsigned download, needs a CPU with PCLMULQDQ and agy updates itself; with `install = false` and `update = "never"` there is no comment. A runner that has not reported yet gets `# require_local_approval: keep yours` and `# max_agents: keep yours` instead, and its projects and repositories only as comments that name the hub's projects and their repositories for you to add. The card never has an active key that could allow more than the runner reports: whether agents open pull requests is a local setting the runner does not report, so each repository's grant shows `# pull_requests = true` as an opt-in comment, and a tool the runner has not reported shows its `modes` as a comment too (without `modes` it runs supervised only), and its `models` as a comment (`# models: keep yours`). A tool that reports no models gets no `models` key: it takes no model, and the card does not add the `opus` and `sonnet` it proposes at pairing. Uncomment what you want to allow. The tools it reports are picked, as a service or in a terminal.
 
    - **List only tools that are installed on the machine, or that the runner installs.** `install = true` works for Claude Code, Codex, OpenCode and agy ([Keeping the harness tools current](#keeping-the-harness-tools-current)); it needs `gpgv` for Claude Code, which Debian and Ubuntu have installed with apt, and for agy a CPU with PCLMULQDQ. The runner checks the download, not the installed binary at each start, and in this layout the binary belongs to the agents' user: add no harness that runs unsandboxed to this runner, as it could replace that binary ([Keeping the harness tools current](#keeping-the-harness-tools-current)). OpenCode is such a harness even when the runner installs it. agy updates itself, which the runner cannot switch off. A tool that is listed but missing is an error in `maity-runner check`, and the runner offers it to no agent: the dashboard's **On a runner** form then says why under the empty tool choice ("… is not installed on …").
    - **Leave `agent_path` out** unless you need it. Without it the agents get the service's own `PATH`. If you set it, the agents' home is `/var/lib/maity-runner`: a directory under `/home/maity-runner` does not exist.
@@ -104,7 +132,7 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    sudo systemctl restart maity-runner
    ```
 
-   With `install = true` the runner installs Claude Code as it starts, in the background. Until it is there, the runner's card and the **On a runner** form say that it is being installed, or that its install failed, with the reason (`installer_failed`, `network`, `no_space`, …). The runner's log is `journalctl -u maity-runner`.
+   With `install = true` the runner installs the tools you picked that it can install (Claude Code, Codex, OpenCode, agy) as it starts, in the background. Until it is there, the runner's card and the **On a runner** form say that it is being installed, or that its install failed, with the reason (`installer_failed`, `network`, `no_space`, …). The runner's log is `journalctl -u maity-runner`.
 6. **Log the tool in as `maity-runner`.** The runner installs Claude Code into its own tools directory. Once it is there, find the version, then start that binary as the service's user and type `/login` in it:
 
    ```sh
@@ -112,7 +140,7 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'
    ```
 
-   `sudo` keeps the directory you run it in, which `maity-runner` may not be allowed to enter (Ubuntu's home directories are 0750), so Claude Code starts in `maity-runner`'s home instead (`cd` without an argument); trust that folder when Claude Code asks. The commands below start in `/` for the same reason. Codex the same way: `sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'`. Until the login of Claude Code or Codex, the runner reports that tool `login_needed`, the dashboard's runner card says it waits for its login, and no agent can be started with it; the runner checks once a minute and offers it as soon as you have logged in. A tool you installed yourself is logged in the same way, as `maity-runner` with `-H`. OpenCode signs in with your provider's key: `sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/opencode/versions/<version>/bin/opencode auth login'`. It has no `login_needed`: the runner cannot see whether OpenCode is signed in, so it offers OpenCode as soon as it is installed, and a start before the login fails.
+   `sudo` keeps the directory you run it in, which `maity-runner` may not be allowed to enter (Ubuntu's home directories are 0750), so Claude Code starts in `maity-runner`'s home instead (`cd` without an argument); trust that folder when Claude Code asks. The commands below start in `/` for the same reason. Codex the same way: `sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'`. Until the login of Claude Code or Codex, the runner reports that tool `login_needed`, the dashboard's runner card says it waits for its login, and no agent can be started with it; the runner checks once a minute and offers it as soon as you have logged in. A tool you installed yourself is logged in the same way, as `maity-runner` with `-H`. OpenCode signs in with your provider's key: `sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/opencode/versions/<version>/bin/opencode auth login'`. It has no `login_needed`: the runner cannot see whether OpenCode is signed in, so it offers OpenCode as soon as it is installed, and a start before the login fails. agy signs in when it is run, with no subcommand: `sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions/<version>/bin/agy'`, then sign in and answer its first questions there ([Antigravity (agy)](#antigravity-agy)). The runner offers agy as soon as it is installed, signed in or not.
 7. **Log the forge in as `maity-runner`.** An agent's `git push` uses the machine's forge login of the agents' user, and `maity gh` (pull requests, with `pull_requests = true` in the repository's grant) needs gh logged in as that user ([Git in an agent's session](#git-in-an-agents-session)). Without it the first push fails with `could not read Username`. For GitHub (`sudo apt install gh` on Debian 13 and Ubuntu):
 
    ```sh
@@ -167,7 +195,7 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
 
    This runs in the foreground. Until it runs, the runner stays offline and starts nothing. To run it as a service on Linux, take the [service way](#as-a-service-on-linux); `maity-runner unit` prints a unit for paths other than install's, set up by hand.
 
-The dashboard offers this way's starter configuration too, with a command that writes it to `~/.config/maity-runner/runner.toml` and never over an existing file.
+The dashboard proposes this way's complete configuration too, as for the service but without `state_dir`, `workspaces`, `install` and `update` (your own tools and default directories), with a command that writes it to `~/.config/maity-runner/runner.toml` and never over an existing file.
 
 > [!WARNING]
 > Allow rules and hooks in the runner user's own harness settings are inherited by every agent it starts. `maity-runner check` warns about them. Use a user of its own for the runner.
