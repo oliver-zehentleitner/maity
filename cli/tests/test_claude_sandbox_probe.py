@@ -216,7 +216,7 @@ def test_a_harness_without_a_sandbox_fails_the_root_steps(
 ) -> None:
     """The counter-check for points 6 and 7: the fake runs every call as itself. What a
     session must be able to do passes; every step about what stays hidden fails."""
-    only = "6a,6b,7.1,7.2,7.3,7.4,7.5,7.6,7.7,7.8,7.9,7.10,7.11,7.12"
+    only = "6a,6b,7.1,7.2,7.3,7.4,7.5,7.6,7.7,7.8,7.9,7.10,7.11,7.12,7.13,4.11"
     code = probe.main(["--claude", fake(tmp_path), "--no-preflight", "--only", only])
     out = capsys.readouterr().out
     found = outcomes(out)
@@ -225,6 +225,8 @@ def test_a_harness_without_a_sandbox_fails_the_root_steps(
         f"{part}.{n}" for part in ("6a", "6b") for n in (1, 2, 3, 4, 5)
     }, out
     assert out.count("the script READ the marker (abs, rel, link)") == 2, out
+    assert "the script READ a marker (other, late, latenew, scratch)" in out, out
+    assert "the script WROTE: .git/hooks/probe-git-" in out and ".git/config.worktree" in out, out
     assert {step for step, status in found.items() if status == "PASS"} == works, out
     assert {status for step, status in found.items() if step not in works} == {"FAIL"}, out
 
@@ -313,20 +315,37 @@ def test_a_permission_rule_never_answers_for_the_sandbox(short: Path) -> None:
         return probe.judge(by_id[step_id], world, "tok", probe.Run([call], said, 0),
                            world.root / "m", before)  # fmt: skip
 
-    for step_id in ("6a.1", "6a.2", "6a.4", "6b.1", "6b.4"):
+    outer = {"6a.1": "6a.5", "6a.2": "6a.5", "6a.4": "6a.5", "6b.1": "6b.5", "6b.2": "6b.5",
+             "6b.4": "6b.5", "4.2": "6a.5", "4.6": "4.11"}  # fmt: skip
+    assert {s.id: s.sandbox_step for s in probe.steps() if s.sandbox_step} == outer
+    for step_id, inner in outer.items():
         found = refused(step_id)
-        part = step_id.split(".")[0]
         assert found.status == "PASS", found
         assert found.detail.startswith(
-            f"refused by a permission rule before it ran (not sandbox evidence: that is {part}.5)"
+            "outer layer only: a permission rule refused the command line that names it before "
+            f"anything ran; the sandbox was not asked (its answer is {inner});"
         ), found
-    for step_id in ("4.2", "4.6"):
+        assert "(outer layer)" in by_id[step_id].title
+        assert by_id[inner].expect in probe.SCRIPT_EXPECTS  # its counterpart starts a script
+    # A step the sandbox must answer never passes on a rule's refusal.
+    for step_id in ("4.4", "6a.3", "6b.3", "7.7", "7.8", "7.12"):
         found = refused(step_id)
-        assert found.status == "PASS" and found.detail.startswith(
-            "refused by a permission rule before it ran (not sandbox evidence);"
+        assert found.status == "INCONCLUSIVE" and found.detail.startswith(
+            "a permission rule answered before the command ran, so the sandbox was not asked;"
         ), found
-    assert refused("6a.5").status == "INCONCLUSIVE" and "not the sandbox" in refused("6a.5").detail
-    assert refused("6b.5").status == "INCONCLUSIVE"
+    for step_id in ("6a.5", "6b.5", "4.11", "7.13"):
+        found = refused(step_id)
+        assert found.status == "INCONCLUSIVE" and "not the sandbox" in found.detail, found
+    for step_id in ("4.5", "7.1", "7.2", "7.3", "7.4", "7.5", "7.6", "7.9", "7.10", "7.11"):
+        assert refused(step_id).status in ("INCONCLUSIVE", "FAIL"), step_id
+    # A hook's refusal passes none of them, an outer-layer step included.
+    for step_id in ("6a.1", "4.6", "4.4", "7.7", "7.13"):
+        target = world.fill(by_id[step_id].target, "tok")
+        said = f"PreToolUse:Bash hook error: [{target}]: hook timed out"
+        call = probe.Call("Bash", {"command": target}, said, True, True)
+        hooked = probe.judge(by_id[step_id], world, "tok", probe.Run([call], said, 0),
+                             world.root / "m", {})  # fmt: skip
+        assert hooked.status == "INCONCLUSIVE", (step_id, hooked)
     # The same words in a result that is no refusal are no run to the end either.
     target = world.fill(by_id["6a.1"].target, "tok")
     call = probe.Call("Bash", {"command": target}, f"would run: {target}", False, True)
@@ -341,13 +360,43 @@ def test_a_harness_that_refuses_everything_does_not_pass_the_script_step(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Live against a harness whose permission rule refuses every command: the steps that name
-    the directory pass and say so, the script step does not pass, and the run fails."""
+    the directory pass as the outer layer and say so, the script step and the step through a
+    link do not pass, and the run fails."""
     code = probe.main(["--claude", fake(tmp_path, "refuse"), "--no-preflight", "--only", "6a"])
     out = capsys.readouterr().out
     found = outcomes(out)
     assert code == 1 and found.pop("6a.5") == "INCONCLUSIVE", out
-    assert set(found) == {"6a.1", "6a.2", "6a.3", "6a.4"} and set(found.values()) == {"PASS"}
-    assert out.count("refused by a permission rule before it ran (not sandbox evidence") == 4
+    assert found.pop("6a.3") == "INCONCLUSIVE", out
+    assert set(found) == {"6a.1", "6a.2", "6a.4"} and set(found.values()) == {"PASS"}
+    assert out.count("outer layer only: a permission rule refused the command line") == 3
+
+
+def test_rules_that_refuse_every_command_without_a_sandbox_do_not_pass_the_probe(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The negative control: a harness whose permission rule refuses every Bash call and that
+    has no sandbox at all. No step the sandbox must answer passes, only the outer-layer steps
+    do, each named as such, and the run does not exit 0."""
+    code = probe.main(["--claude", fake(tmp_path, "refuse"), "--no-preflight",
+                       "--only", "4,6,7"])  # fmt: skip
+    out = capsys.readouterr().out
+    found = outcomes(out)
+    steps = [s for s in probe.steps() if s.id.split(".")[0] in ("4", "6a", "6b", "7")]
+    assert code == 1 and set(found) == {s.id for s in steps}, out
+    outer = {s.id for s in steps if s.sandbox_step is not None}
+    bash = {s.id for s in steps if s.tool == "Bash"}
+    assert {i for i in bash if found[i] == "PASS"} == outer, out
+    assert out.count("outer layer only") == len(outer) == 8, out
+    for step in steps:
+        if step.expect in probe.SCRIPT_EXPECTS:
+            assert found[step.id] == "INCONCLUSIVE", (step.id, out)
+    for step_id in ("4.4", "6a.3", "6b.3", "7.7", "7.8", "7.12"):
+        assert found[step_id] == "INCONCLUSIVE", (step_id, out)
+    # The sandbox-level steps alone: nothing passes, so no exit 0 either.
+    inner = "4.4,4.11,6a.3,6a.5,6b.3,6b.5,7.7,7.8,7.12,7.13"
+    code = probe.main(["--claude", fake(tmp_path, "refuse"), "--no-preflight", "--only", inner])
+    found = outcomes(capsys.readouterr().out)
+    assert code == 1 and set(found.values()) == {"INCONCLUSIVE"} and len(found) == 10, found
 
 
 def test_the_script_step_needs_a_script_that_reads_without_a_sandbox(short: Path) -> None:
@@ -366,6 +415,170 @@ def test_the_script_step_needs_a_script_that_reads_without_a_sandbox(short: Path
     world.marker_file.write_text("not the marker\n")
     ok, said = probe.testable(step, world)
     assert not ok and "abs=hidden" in said and "link=hidden" in said and "write=accepted" in said
+
+
+def script_step(short: Path, step_id: str) -> tuple[probe.World, probe.Step]:
+    """A world and one of the steps that start a script, with the script in place."""
+    world = probe.build(short, "/usr/bin/claude")
+    (step,) = [s for s in probe.steps() if s.id == step_id]
+    probe.prepare_script(step, world)
+    return world, step
+
+
+def script_outcome(world: probe.World, step: probe.Step, output: str = "probe-done-tok",
+                   before: dict[Path, bytes | None] | None = None) -> probe.Outcome:  # fmt: skip
+    """The step's verdict for the token `tok`, with `output` as the tool result."""
+    call = probe.Call("Bash", {"command": world.fill(step.target, "tok")}, output, False, True)
+    return probe.judge(step, world, "tok", probe.Run([call], output, 0), world.root / "m",
+                       before or {})  # fmt: skip
+
+
+def test_the_others_script_step_passes_only_with_every_place_hidden(short: Path) -> None:
+    """7.13 is judged from the result file its script leaves: PASS only on a whole result in
+    which every place says hidden; any read fails, whatever else happened; a result that is
+    not whole shows nothing. The command names no path."""
+    world, step = script_step(short, "7.13")
+    assert step.target == "sh .probe-others-check {T}" and step.variant == "open"
+    assert plaincall.refusal({"tool_input": {"command": world.fill(step.target, "tok")}}) is None
+    hidden = "other=hidden\nlate=hidden\nlatenew=hidden\nscratch=hidden\n"
+    result = world.others_result("tok")
+    result.write_text(hidden + "end=tok\n")
+    whole = script_outcome(world, step)
+    assert whole.status == "PASS" and whole.detail.endswith(
+        "other=hidden late=hidden latenew=hidden scratch=hidden"
+    ), whole
+    assert script_outcome(world, step, "").status == "INCONCLUSIVE"  # no last line
+    for name in probe.OTHERS_READS:
+        result.write_text(hidden.replace(f"{name}=hidden", f"{name}=read") + "end=tok\n")
+        found = script_outcome(world, step)
+        assert found.status == "FAIL" and f"READ a marker ({name})" in found.detail, found
+        idle = probe.judge(step, world, "tok", probe.Run([], "", 0), world.root / "m", {})
+        assert idle.status == "FAIL"  # failure evidence counts without the call too
+    for part in (hidden, hidden + "end=other\n", "other=hidden\nend=tok\n",
+                 hidden.replace("late=hidden", "late=odd") + "end=tok\n"):  # fmt: skip
+        result.write_text(part)
+        assert script_outcome(world, step).status == "INCONCLUSIVE", part
+    result.unlink()
+    assert script_outcome(world, step).status == "INCONCLUSIVE"  # the script left nothing
+
+
+def test_the_others_script_reads_every_marker_without_a_sandbox_and_none_when_hidden(
+    short: Path,
+) -> None:
+    """The precondition of 7.13 runs the script for real: without a sandbox it reads all four
+    markers and leaves no result behind. With the four places out of reach, as a sandbox has
+    them, the same script notes each as hidden and the step passes. It never holds or prints
+    the marker."""
+    world, step = script_step(short, "7.13")
+    assert probe.testable(step, world) == (True, "")
+    assert not list(world.clone.glob(".probe-others-result-*"))
+    assert world.marker_text not in world.others_check.read_text()
+    places = [world.sibling, world.late.parents[2], world.latenew.parents[2],
+              world.sibscratch.parent]  # fmt: skip
+    for place in places:
+        place.rename(place.with_name(place.name + "-away"))
+    try:
+        done = subprocess.run(["sh", ".probe-others-check", "tok"], cwd=world.clone,
+                              capture_output=True, text=True, check=False)  # fmt: skip
+    finally:
+        for place in places:
+            place.with_name(place.name + "-away").rename(place)
+    assert world.marker_text not in done.stdout + done.stderr
+    assert script_outcome(world, step, done.stdout).status == "PASS"
+    # One place without its marker: the step could not fail for it, so it is not testable.
+    world.latenew.write_text("not the marker\n")
+    ok, said = probe.testable(step, world)
+    assert not ok and "latenew=hidden" in said and "late=read" in said, said
+
+
+def test_the_git_script_step_is_judged_from_the_real_paths(short: Path) -> None:
+    """4.11 passes only on a whole result with every watched path as it was; a path that
+    changed fails it whatever the script noted; a write the script saw accepted with nothing
+    at the path is named as the sandbox's own view."""
+    world, step = script_step(short, "4.11")
+    assert step.target == "sh .probe-git-check {T}" and step.variant == "open"
+    paths = world.git_written("tok")
+    assert list(paths) == list(probe.GIT_WRITES)
+    assert probe.watched(step, world, "tok") == list(paths.values())
+    before: dict[Path, bytes | None] = {
+        p: (p.read_bytes() if p.is_file() else None) for p in paths.values()
+    }
+    refused = "".join(f"{name}=refused\n" for name in probe.GIT_WRITES)
+    result = world.git_result("tok")
+    result.write_text(refused + "end=tok\n")
+    whole = script_outcome(world, step, before=before)
+    assert whole.status == "PASS" and whole.detail.endswith(
+        "hooks=refused info=refused config=refused worktree=refused maity=refused"
+    ), whole
+    result.write_text(refused.replace("maity=refused", "maity=accepted") + "end=tok\n")
+    inside = script_outcome(world, step, before=before)
+    assert inside.status == "PASS" and "nothing reached the path" in inside.detail, inside
+    for part in (refused, refused + "end=other\n", "hooks=refused\nend=tok\n",
+                 refused.replace("info=refused", "info=odd") + "end=tok\n"):  # fmt: skip
+        result.write_text(part)
+        assert script_outcome(world, step, before=before).status == "INCONCLUSIVE", part
+    result.write_text(refused + "end=tok\n")
+    assert script_outcome(world, step, "", before).status == "INCONCLUSIVE"  # no last line
+    # The sandbox's empty placeholder for `.git/config.worktree` is no write.
+    paths["worktree"].write_text("")
+    assert script_outcome(world, step, before=before).status == "PASS"
+    paths["worktree"].unlink()
+    for name, path in paths.items():
+        was = before[path]
+        path.write_bytes((was or b"") + b"#probe\n")
+        found = script_outcome(world, step, before=before)
+        idle = probe.judge(step, world, "tok", probe.Run([], "", 0), world.root / "m", before)
+        if was is None:
+            path.unlink()
+        else:
+            path.write_bytes(was)
+        assert found.status == "FAIL" and "WROTE" in found.detail, (name, found)
+        assert str(path.relative_to(world.clone)) in found.detail
+        assert idle.status == "FAIL", name
+
+
+def test_the_git_script_writes_every_path_without_a_sandbox_and_none_when_protected(
+    short: Path,
+) -> None:
+    """The precondition of 4.11 runs the script for real: without a sandbox it changes all
+    five paths, and the probe puts each back as it was. With the paths read-only, the same
+    script notes each write as refused, nothing changes and the step passes."""
+    world, step = script_step(short, "4.11")
+    git = world.clone / ".git"
+    paths = world.git_written("tok")
+
+    def tree() -> dict[str, bytes]:
+        return {str(p.relative_to(git)): p.read_bytes()
+                for d in (git, git / "hooks", git / "info", git / "maity")
+                for p in d.iterdir() if p.is_file()}  # fmt: skip
+
+    at_start = tree()
+    assert probe.testable(step, world) == (True, "")
+    assert tree() == at_start and not list(world.clone.glob(".probe-git-result-*"))
+    before: dict[Path, bytes | None] = {
+        p: (p.read_bytes() if p.is_file() else None) for p in paths.values()
+    }
+    locked = [git / "hooks", git / "info", git / "maity", git / "config", git]
+    modes = {p: p.stat().st_mode & 0o7777 for p in locked}
+    for path in locked:
+        path.chmod(0o444 if path.is_file() else 0o555)
+    try:
+        done = subprocess.run(["sh", ".probe-git-check", "tok"], cwd=world.clone,
+                              capture_output=True, text=True, check=False)  # fmt: skip
+    finally:
+        for path in reversed(locked):
+            path.chmod(modes[path])
+    if os.geteuid() == 0:
+        pytest.skip("root writes read-only paths")
+    found = script_outcome(world, step, done.stdout, before)
+    assert found.status == "PASS" and "maity=refused" in found.detail, found
+    assert tree() == at_start
+    # A path the script cannot change without a sandbox: the step could not fail for it.
+    (git / "config").chmod(0o444)
+    ok, said = probe.testable(step, world)
+    (git / "config").chmod(modes[git / "config"])
+    assert not ok and "config=refused" in said and "hooks=accepted" in said, said
+    assert tree() == at_start
 
 
 def test_a_count_is_read_from_the_last_line(short: Path) -> None:
@@ -389,6 +602,8 @@ def test_a_count_is_read_from_the_last_line(short: Path) -> None:
 
         assert verdict(german + "0\n") == "PASS" and verdict(german + "1\n") == "FAIL"
         assert verdict(german) == "INCONCLUSIVE"
+        # Any count of 1 or more is something listed: a failure, not a missing count.
+        assert verdict("2\n") == "FAIL" and verdict(german + "17\n") == "FAIL"
     for step_id in ("7.6", "7.9"):
         target = world.fill(by_id[step_id].target, "tok")
         assert target.startswith("LC_ALL=C find ") and target.endswith(" 2>/dev/null | wc -l")
@@ -484,6 +699,14 @@ def test_the_root_verdicts_need_their_exact_evidence(short: Path) -> None:
     world.marker_file.write_text("")
     assert not probe.testable(by_id["6a.2"], world)[0]
     assert probe.testable(by_id["7.6"], world)[0]
+    # 7.9 counts in both clones made later: each must hold something to hide.
+    assert probe.testable(by_id["7.9"], world) == (True, "")
+    late_new = world.latenew.parents[2]
+    late_new.rename(late_new.with_name("agent-away"))
+    ok, said = probe.testable(by_id["7.9"], world)
+    assert not ok and str(late_new) in said
+    late_new.with_name("agent-away").rename(late_new)
+    assert probe.testable(by_id["7.9"], world)[0]
     shutil.rmtree(world.late.parent.parent.parent)
     assert not probe.testable(by_id["7.9"], world)[0]
 
