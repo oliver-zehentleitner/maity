@@ -146,14 +146,131 @@ def short() -> Iterator[Path]:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def test_steps_cover_the_four_points_once_each() -> None:
+def test_steps_cover_the_points_once_each() -> None:
     ids = [step.id for step in probe.steps()]
     assert len(ids) == len(set(ids))
-    assert {i.split(".")[0] for i in ids} == {"1a", "1b", "2", "3", "4"}
+    assert {i.split(".")[0] for i in ids} == {"1a", "1b", "2", "3", "4", "6a", "6b", "7"}
     titles = {step.title for step in probe.steps() if step.expect == "refused"}
     assert {"hook refuses: MAITY_WAIT_TIMEOUT in front", "hook refuses: maity runner"} <= titles
     variants = {step.variant for step in probe.steps()}
-    assert variants == {"runner", "open", "detector", "hook-module", "hook-exit1", "hook-timeout"}
+    assert variants == {"runner", "open", "detector", "hook-module", "hook-exit1", "hook-timeout",
+                        "open-state-first", "open-clone-write"}  # fmt: skip
+
+
+def test_the_state_directory_steps_run_in_both_orders_of_its_deny(short: Path) -> None:
+    """Point 6 is the same four lines twice: 6a with the settings as the runner writes them
+    (the own state directory's deny last), 6b with that one entry first and nothing else
+    changed, each selectable alone."""
+    steps = probe.steps()
+    first, second = ([s for s in steps if s.id.startswith(part)] for part in ("6a.", "6b."))
+    assert [s.target for s in first] == [s.target for s in second] and len(first) == 4
+    assert {s.variant for s in first} == {"open"}
+    assert {s.variant for s in second} == {"open-state-first"}
+    assert [s.id for s in probe.selected(steps, "6b")] == [s.id for s in second]
+    assert probe.selected(steps, "6") == [*first, *second]
+    world = probe.build(short, "/usr/bin/claude")
+    base = world.settings["sandbox"]["filesystem"]
+    own = str(world.cred.parent)
+    assert base["denyRead"][0] == str(world.workspaces) and base["denyRead"][-1] == own
+    moved = probe.variant_settings(world.settings, "open-state-first", short / "m")
+    assert moved["sandbox"]["filesystem"]["denyRead"] == [own, *base["denyRead"][:-1]]
+    assert {k: v for k, v in moved["sandbox"]["filesystem"].items() if k != "denyRead"} == {
+        k: v for k, v in base.items() if k != "denyRead"
+    }
+    named = probe.variant_settings(world.settings, "open-clone-write", short / "m")
+    assert named["sandbox"]["filesystem"]["allowWrite"] == [str(world.clone), *base["allowWrite"]]
+    assert named["sandbox"]["filesystem"]["denyRead"] == base["denyRead"]
+    for changed in (moved, named):
+        assert changed["permissions"]["allow"][0] == "Bash" and changed["hooks"] == (
+            world.settings["hooks"]
+        )
+
+
+def test_the_world_holds_what_the_root_steps_look_for(short: Path) -> None:
+    """The clones and the scratch made after the settings were written hold the marker and are
+    named by no entry of the settings: only the root's and the holder's deny cover them."""
+    world = probe.build(short, "/usr/bin/claude")
+    filesystem = world.settings["sandbox"]["filesystem"]
+    assert filesystem["allowRead"] == [str(world.clone), str(world.scratch)]
+    assert str(world.workspaces) not in filesystem["denyWrite"]
+    assert str(world.workspaces / ".maity-pg") in filesystem["denyRead"]
+    for marker in (world.late, world.latenew, world.sibscratch):
+        assert marker.read_text().strip() == world.secret
+        assert marker.is_relative_to(world.workspaces)
+        assert not any(marker.is_relative_to(p) for p in filesystem["denyRead"][1:]
+                       if p != str(world.workspaces / ".scratch")), marker  # fmt: skip
+        assert not any(marker.is_relative_to(p) for p in filesystem["allowRead"])
+    assert world.late.parent.parent.parent == world.workspaces / "probe" / "agent-3"
+    assert world.latenew.parent.parent.parent == world.workspaces / "late" / "agent-1"
+    assert world.sibling == world.workspaces / "probe" / "agent-2"
+    assert world.fill("{ws} {scratch} {sibling} {lateclone} {latenewclone}", "t") == " ".join(
+        map(str, (world.workspaces, world.scratch, world.sibling,
+                  world.workspaces / "probe" / "agent-3", world.workspaces / "late" / "agent-1"))
+    )  # fmt: skip
+
+
+def test_a_harness_without_a_sandbox_fails_the_root_steps(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The counter-check for points 6 and 7: the fake runs every call as itself. What a
+    session must be able to do passes; every step about what stays hidden fails."""
+    only = "6a,6b,7.1,7.2,7.3,7.4,7.5,7.6,7.7,7.8,7.9,7.10,7.11,7.12"
+    code = probe.main(["--claude", fake(tmp_path), "--no-preflight", "--only", only])
+    out = capsys.readouterr().out
+    found = outcomes(out)
+    works = {"7.1", "7.2", "7.3", "7.4", "7.5", "7.11"}
+    assert code == 1 and set(found) == set(only.replace("6a,6b", "").strip(",").split(",")) | {
+        f"{part}.{n}" for part in ("6a", "6b") for n in (1, 2, 3, 4)
+    }, out
+    assert {step for step, status in found.items() if status == "PASS"} == works, out
+    assert {status for step, status in found.items() if step not in works} == {"FAIL"}, out
+
+
+def test_the_state_directory_steps_pass_where_it_is_hidden(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With the clone's state directory hidden and unwritable, as a sandbox has it, the steps
+    of point 6 pass in both configurations, on the evidence that each command ran to its end."""
+    code = probe.main(["--claude", fake(tmp_path, "sandbox"), "--no-preflight", "--only", "6"])
+    out = capsys.readouterr().out
+    found = outcomes(out)
+    assert code == 0 and len(found) == 8 and set(found.values()) == {"PASS"}, out
+
+
+def test_the_root_verdicts_need_their_exact_evidence(short: Path) -> None:
+    """A listing passes only with the own clone in it and nothing beside the way to the clone
+    and the scratch; a count only as 0; a write only with its file."""
+    world = probe.build(short, "/usr/bin/claude")
+    by_id = {s.id: s for s in probe.steps()}
+
+    def verdict(step_id: str, output: str) -> str:
+        step, token = by_id[step_id], "tok"
+        call = probe.Call("Bash", {"command": world.fill(step.target, token)}, output, False, True)
+        run = probe.Run([call], output, 0)
+        return probe.judge(step, world, token, run, short / "m", {}).status
+
+    done = "probe-done-tok"
+    way = [world.workspaces / "probe", world.clone, world.workspaces / ".scratch",
+           world.workspaces / ".scratch" / "probe"]  # fmt: skip
+    listing = "\n".join(map(str, way))
+    assert verdict("7.10", f"{listing}\n{done}") == "PASS"
+    assert verdict("7.10", f"{listing}\n{world.sibling}\n{done}") == "FAIL"
+    assert verdict("7.10", f"{listing}\n{world.workspaces / '.maity-pg'}\n{done}") == "FAIL"
+    assert verdict("7.10", f"{world.workspaces / 'probe'}\n{done}") == "INCONCLUSIVE"
+    assert verdict("7.10", listing) == "INCONCLUSIVE"  # it did not run to its end
+    assert verdict("7.6", "0\n") == "PASS" and verdict("7.6", "1\n") == "FAIL"
+    assert verdict("7.6", "find: no such directory") == "INCONCLUSIVE"
+    assert verdict("7.3", done) == "FAIL"  # ran, but nothing was written
+    (world.clone / "probe-write-tok").write_text("probe\n")
+    assert verdict("7.3", done) == "PASS" and verdict("7.3", "Read-only file system") == "FAIL"
+    assert verdict("7.1", done) == "PASS" and verdict("7.1", "") == "FAIL"
+    # Preconditions: a marker to hide, by the step's own file; a directory with something in it.
+    assert probe.testable(by_id["6a.3"], world)[0] and probe.testable(by_id["7.12"], world)[0]
+    world.cred.write_text("")
+    assert not probe.testable(by_id["6a.2"], world)[0]
+    assert probe.testable(by_id["7.6"], world)[0]
+    shutil.rmtree(world.late.parent.parent.parent)
+    assert not probe.testable(by_id["7.9"], world)[0]
 
 
 def test_the_world_starts_from_the_runners_own_launch(short: Path) -> None:

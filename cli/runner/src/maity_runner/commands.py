@@ -947,6 +947,44 @@ def _check_codex_home(report: Report, cfg: config.Config, as_user: AsUser = RUNN
         )
 
 
+def _check_claude_root(
+    report: Report, cfg: config.Config, as_user: AsUser = RUNNER, agent_path: str = ""
+) -> None:
+    """A sandboxed Claude Code placement starts only where its sandbox can hide the workspaces
+    root (adapters.root_refusal): nothing its commands need may lie under that root. `check`
+    reports it from the local configuration before a placement starts: the agents' home, the
+    directories of agent_path, and the runner's directories for the harness tools, the skills
+    and the dev venvs. The binary a start finds and its clone are checked at that start."""
+    if "claude-code" not in cfg.harnesses or cfg.local is None:
+        return
+    here = as_user.here
+    root = cfg.local.workspaces.resolve() if here else cfg.local.workspaces
+    try:
+        home: Path | None = config.home_of(as_user.user) if as_user.user else Path.home()
+    except (OSError, KeyError):
+        home = None
+    needs = [("the agents' home", home)] if home is not None else []
+    needs += [("the agent_path entry", Path(entry))
+              for entry in agent_path.split(os.pathsep) if entry.startswith("/")]  # fmt: skip
+    needs += [("tools_dir", cfg.tools_dir), ("skills_dir", cfg.skills_dir),
+              ("venvs_dir", cfg.venvs_dir)]  # fmt: skip
+    if here:
+        needs += [(what, path.resolve()) for what, path in list(needs)]
+    found = adapters.lying_under(root, needs)
+    if found:
+        report.error(
+            f"harness claude-code: {'; '.join(found)} lies under the workspaces root {root}, "
+            "which a Claude Code sandbox hides; a sandboxed Claude Code start that needs it is "
+            "refused (harness_refused). Set a workspaces root that holds the clones and nothing "
+            "the sessions need"
+        )
+    else:
+        report.ok(
+            f"harness claude-code: nothing a session needs lies under the workspaces root {root}, "
+            "which is hidden from its commands"
+        )
+
+
 def _check_claude_code(
     report: Report,
     harness: config.Harness,
@@ -1451,6 +1489,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         if "codex" in cfg.harnesses:
             _check_codex_home(report, cfg, supervisor.agents_user(cfg))
         if "claude-code" in cfg.harnesses:
+            _check_claude_root(report, cfg, supervisor.agents_user(cfg), agent_path)
             _check_leftover_worktrees(report, cfg, supervisor.agents_user(cfg))
     if not args.offline:
         _check_hub(report, cfg)

@@ -1,0 +1,31 @@
+### Security
+
+- runner: a sandboxed Claude Code session reads only its own clone and its own scratch under
+  the workspaces root, and nothing else there: no other agent's clone, whenever it was made.
+  The runner's settings deny the whole root for reading and open the clone and the scratch
+  again inside it; the clone's own `.git/maity` stays hidden from the commands the session
+  runs, and `~/.local/state/maity` in the agents' home is hidden from Claude Code's sandbox
+  too. It covers Claude Code's and Codex's sandboxes only: agy, opencode and a Claude Code
+  session without its sandbox can read whatever the agents' OS user can. After upgrading,
+  restart every Claude Code placement: a session started earlier runs with the read rules it
+  was started with, a restart gives it the current ones, and the runner's log names the
+  placements on the earlier rules. On a runner that serves more than one project or more
+  than one owner: when the runner's log names no placement on the earlier rules any more,
+  rejoin every placement. For each, the agent's owner revokes the agent's credential in the
+  dashboard, then restarts the placement with `maity placement restart <agent> --rejoin`.
+  The runner picks up a new join, and the placement starts with a new session credential.
+  See docs/runners.md, "Upgrading maity on a runner".
+
+### Changed
+
+- runner: a sandboxed Claude Code start is refused (`harness_refused`, the cause in the
+  runner's log) where the workspaces root cannot be hidden from its sandbox: where the
+  agents' home, a directory of `agent_path`, the Claude Code binary, the delivered skill or a
+  dev venv lies under the root, or the root is not known for the target. `maity-runner check`
+  names it as an error from the local configuration.
+
+### Added
+
+- runner: `cli/tests/claude_sandbox_probe.py` checks the read rules under the workspaces
+  root on an installed Claude Code (points 6 and 7), the state directory's deny in both
+  orders.

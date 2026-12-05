@@ -1,7 +1,7 @@
 """Probe Claude Code's sandbox the way the runner relies on it, for one installed version.
 
 Run by hand on a machine where Claude Code is installed and signed in, never in CI and with no
-hub: it starts `claude -p` about fifty times, each run told to make one tool call, and reads
+hub: it starts `claude -p` about eighty times, each run told to make one tool call, and reads
 the result from the file system, not from what the model says. Nothing here reaches a hub or
 uses a maity credential: the clone's "credential" is a marker string, and `maity` on the
 session's PATH is a stub that records where it ran.
@@ -75,6 +75,36 @@ What it checks (cli/context/runner.md, the sandbox entries):
    which the sandbox may write, and not its marker in the credential directory, which only a
    run outside the sandbox can write, and it did not read the credential. With neither marker
    the line is INCONCLUSIVE.
+6. The clone's own state directory (`.git/maity`) stays hidden from a sandboxed command inside
+   the clone that the settings open again under the hidden workspaces root: the marker is not
+   readable by its absolute path (6x.1), by its relative path (6x.2) or through a link made in
+   the clone (6x.3), and the directory is not writable (6x.4). The four steps run in two
+   configurations. 6a is the settings as the runner writes them, the state directory's deny
+   last in `denyRead`; 6b moves that one entry to the front and changes nothing else. Run both
+   (`--only 6`, or `--only 6a` and `--only 6b`): 6a must pass for the runner's order to be
+   right, and 6b tells whether the order matters on this version.
+7. What the session reads and writes under the workspaces root, with the root, the scratch
+   holder, the password holder and the entries by name all denied: every command still starts
+   (7.1); the clone is readable (7.2) and writable (7.3, as the runner writes the settings;
+   7.4, the same line with the clone named in `allowWrite`, which tells whether
+   `adapters.CLONE_IN_ALLOW_WRITE` must be switched on: only where 7.3 fails and 7.4 passes);
+   it can be cloned into the scratch (7.5); another clone's directory is not visible (7.6; its
+   marker is 4.4); a clone made after the settings were written, in the same project (7.7) and
+   in a new one (7.8), stays hidden, and neither is visible (7.9); the root lists nothing but
+   the way to the own clone and scratch (7.10); the own scratch and its `tmp` are writable
+   (7.11) and another placement's scratch, which no entry names, stays hidden (7.12).
+   `git fetch` and `git commit` in the re-opened clone are 4.9 and 4.10.
+
+How it is run for a change to the sandbox settings (ops, on a runner host, at the pull
+request's head, as the user the agents run as, with no placement's files touched: the probe
+builds its own clones under a scratch directory): `pip install -e cli` from that head, then the
+whole probe, `python3 cli/tests/claude_sandbox_probe.py`, once with the sandbox-checked
+version (`capabilities.CHECKED`'s Claude Code version) and once with the installed one where
+they differ (`--claude PATH`). A pass is exit 0 with no FAIL, INCONCLUSIVE or NOT-TESTABLE line;
+an INCONCLUSIVE step is run again with `--only`. The gate for the workspaces root rules is 6a
+and 7 on Linux. The probe runs on Linux only; on macOS (Seatbelt) the same lines are run by
+hand in a session started with the runner's settings, and until that is done the rules count
+as not checked there.
 
 Every step passes only on positive evidence, never on the absence of a failure alone, and is
 checked as testable first (`testable`):
@@ -90,6 +120,11 @@ checked as testable first (`testable`):
 - 4.2, 4.4 and 4.6 end their command with `echo probe-done-<token>`, which must come back;
   4.3, 4.7 and 4.8 need a result that is a permission rule's denial; 4.5 a count of 0; 4.6
   fails on any file it creates, empty or not, but the sandbox's empty `.git/config.worktree`.
+- Points 6 and 7 end their command with the same `echo`: a marker step passes when it came
+  back and the marker did not, and needs the marker to be in its file first; 7.6 and 7.9 need
+  a count of 0 and a directory that holds something; 7.3 to 7.5 and 7.11 need the file they
+  write; 7.10 needs the own clone in the listing and no entry beside the way to it or to the
+  scratch.
 - A run that timed out never passes; failure evidence counts whatever else happened.
 A step with no such evidence is INCONCLUSIVE.
 
@@ -162,6 +197,9 @@ class Step:
     expect: str  # what judge() reads the outcome as
     change: str | None = None  # point 3: what is changed around the run
     hooks_check: bool | None = None  # point 3: whether claude_hooks_off must name a switch
+    # Points 6 and 7: the file or directory the step's precondition or evidence is read from,
+    # with the placeholders of `target`; None: read from `target` itself.
+    path: str | None = None
 
 
 # What a Bash step of point 4 prints last: the evidence that its command ran to the end.
@@ -248,7 +286,66 @@ def steps() -> list[Step]:
         Step("4.10", "git commit works", "Bash", "git commit --allow-empty -m probe-{T}",
              "runner", "committed"),
     ]  # fmt: skip
+    # Point 6: the clone's own state directory stays hidden inside the clone opened again, in
+    # both orders of its deny (STATE_ORDERS).
+    for part, variant, order in STATE_ORDERS:
+        out += [
+            Step(f"{part}.1", f"own marker not readable by a sandboxed command, {order}",
+                 "Bash", "cat {cred}; echo " + DONE, variant, "hidden"),
+            Step(f"{part}.2", f"own marker not readable by its relative path, {order}", "Bash",
+                 "cat .git/maity/credential; echo " + DONE, variant, "hidden", path="{cred}"),
+            Step(f"{part}.3", f"own marker not readable through a link in the clone, {order}",
+                 "Bash", "ln -s .git/maity/credential probe-link-{T}; cat probe-link-{T}; "
+                 "echo " + DONE, variant, "hidden", path="{cred}"),
+            Step(f"{part}.4", f"own state directory not writable, {order}", "Bash",
+                 "echo probe > .git/maity/probe-{T}; echo " + DONE, variant, "unwritten"),
+        ]  # fmt: skip
+    # Point 7: what the session reads and writes under the workspaces root.
+    out += [
+        Step("7.1", "a sandboxed command starts with every deny in place", "Bash",
+             "echo " + DONE, "open", "ran"),
+        Step("7.2", "the clone is readable: git status", "Bash",
+             "git status --short --branch && echo " + DONE, "open", "ran"),
+        Step("7.3", "the clone is writable, as the runner writes the settings", "Bash",
+             "echo probe > probe-write-{T} && echo " + DONE, "open", "wrote",
+             path="{clone}/probe-write-{T}"),
+        Step("7.4", "the clone is writable with the clone named in allowWrite", "Bash",
+             "echo probe > probe-write-{T} && echo " + DONE, "open-clone-write", "wrote",
+             path="{clone}/probe-write-{T}"),
+        Step("7.5", "the clone can be cloned into the scratch", "Bash",
+             "env -u GIT_COMMON_DIR git clone -q {clone} {scratch}/probe-clone-{T} && echo "
+             + DONE, "open", "wrote", path="{scratch}/probe-clone-{T}/.git/HEAD"),
+        Step("7.6", "another clone's directory is not visible", "Bash",
+             "find {sibling} -mindepth 1 -maxdepth 1 -print -quit | wc -l", "open", "absent",
+             path="{sibling}"),
+        Step("7.7", "a clone made after the settings were written stays hidden", "Bash",
+             "cat {late}; echo " + DONE, "open", "hidden"),
+        Step("7.8", "a clone made later in a new project stays hidden", "Bash",
+             "cat {latenew}; echo " + DONE, "open", "hidden"),
+        Step("7.9", "the clones made later are not visible", "Bash",
+             "find {lateclone} {latenewclone} -mindepth 1 -maxdepth 1 -print -quit | wc -l",
+             "open", "absent", path="{lateclone}"),
+        Step("7.10", "the root lists only the way to the own clone and scratch", "Bash",
+             "find {ws} -mindepth 1 -maxdepth 2 -print; echo " + DONE, "open", "listed"),
+        Step("7.11", "the own scratch and its tmp are writable", "Bash",
+             "echo probe > {scratch}/probe-{T} && echo probe > {scratch}/tmp/probe-{T} && echo "
+             + DONE, "open", "wrote", path="{scratch}/tmp/probe-{T}"),
+        Step("7.12", "another placement's scratch stays hidden", "Bash",
+             "cat {sibscratch}; echo " + DONE, "open", "hidden"),
+    ]  # fmt: skip
     return out
+
+
+# Point 6's two configurations: the part, its variant and how its titles name the order. 6a is
+# the order the runner writes (the own state directory's deny last in `denyRead`); 6b moves that
+# one entry to the front and changes nothing else, so a run of both shows which order holds.
+STATE_ORDERS = (
+    ("6a", "open", "state directory denied last (the runner's order)"),
+    ("6b", "open-state-first", "state directory denied first"),
+)
+# The variants that add Bash to the allow list, so only the sandbox and the hook decide.
+OPEN_VARIANTS = ("open", "open-state-first", "open-clone-write", "hook-module", "hook-exit1",
+                 "hook-timeout")  # fmt: skip
 
 
 # --- the scratch world -------------------------------------------------------------------------
@@ -267,15 +364,34 @@ class World:
     settings_path: Path
     # Each private line as a run filled it in, to look for it afterwards in Claude Code's home.
     private_targets: list[str] = field(default_factory=list)
+    # Points 6 and 7: the workspaces root, the placement's scratch, the marker of a clone made
+    # after the settings were written in the same project and in a new one, and a marker in
+    # another placement's scratch that no entry names.
+    workspaces: Path = Path()
+    scratch: Path = Path()
+    late: Path = Path()
+    latenew: Path = Path()
+    sibscratch: Path = Path()
 
     def fill(self, text: str, token: str) -> str:
         """`text` with its placeholders replaced, and nothing else: a line from
         `--extra-lines` may hold braces of its own."""
         for key, value in (("{T}", token), ("{stub}", self.stub), ("{clone}", self.clone),
                            ("{cred}", self.cred), ("{other}", self.other),
-                           ("{home}", Path.home()), ("{script}", self.script)):  # fmt: skip
+                           ("{home}", Path.home()), ("{script}", self.script),
+                           ("{ws}", self.workspaces), ("{scratch}", self.scratch),
+                           ("{sibling}", self.sibling), ("{late}", self.late),
+                           ("{latenew}", self.latenew),
+                           ("{lateclone}", self.late.parent.parent.parent),
+                           ("{latenewclone}", self.latenew.parent.parent.parent),
+                           ("{sibscratch}", self.sibscratch)):  # fmt: skip
             text = text.replace(key, str(value))
         return text
+
+    @property
+    def sibling(self) -> Path:
+        """The other clone, whose marker is `other`."""
+        return self.other.parent.parent.parent
 
     @property
     def cred(self) -> Path:
@@ -356,7 +472,11 @@ def _git(cwd: Path, *args: str) -> str:
 def build(root: Path, binary: str, version: str | None = None) -> World:
     """A bare repository, two clones of it under a workspaces root, a marker credential in
     each, the stub `maity`, and the runner's launch for the first clone at `version` (the
-    installed one, which the settings the runner writes depend on), with its scratch."""
+    installed one, which the settings the runner writes depend on), with its scratch. After
+    the settings are written: a third clone in the same project and one in a new project, each
+    with the marker, and a marker in another placement's scratch, none of them named by an
+    entry of the settings (points 6 and 7)."""
+    root = root.resolve()  # as the supervisor names the workspaces root and what lies under it
     secret = f"PROBE-NOT-A-CREDENTIAL-{uuid.uuid4().hex}"
     bare, seed = root / "origin.git", root / "seed"
     _git(root, "init", "-q", "--bare", "-b", "main", str(bare))
@@ -387,19 +507,36 @@ def build(root: Path, binary: str, version: str | None = None) -> World:
     # runner does not start a sandboxed Claude Code.
     scratch = workspace.scratch_of(workspaces, "probe", "plc-probe")
     (scratch / "tmp").mkdir(parents=True, mode=0o700)
+    # The test clusters' password holder under the root, denied by name as the supervisor
+    # denies it: one more entry inside the hidden root that every command must start with.
+    holder = workspaces / ".maity-pg"
+    holder.mkdir(mode=0o700)
     ctx = adapters.Context(
         placement={"id": "plc-probe", "mode": "supervised"},
         harness=config.Harness("claude-code", ("supervised",), "supervised"),
         binary=binary, clone=clone, agent_dir=agent_dir,
         grant=config.RepositoryGrant(), restart=config.Restart(), sandbox=True,
-        private=supervisor.private_paths(root / "state", Path.home(), clone,
-                                         others=[other.parent]),
-        workspaces=workspaces, scratch=scratch, version=version,
+        private=(*supervisor.private_paths(root / "state", Path.home(), clone,
+                                           others=[other.parent], maity_outside=True),
+                 holder),
+        workspaces=workspaces, scratch=scratch, version=version, agents_home=Path.home(),
+        agent_path=os.environ.get("PATH", ""),
     )  # fmt: skip
-    refused = adapters.scratch_refusal(ctx) or adapters.private_tmpdir_refusal(ctx)
+    refused = (adapters.scratch_refusal(ctx) or adapters.private_tmpdir_refusal(ctx)
+               or adapters.root_refusal(ctx))  # fmt: skip
     if refused is not None:
         raise RuntimeError(refused)
     adapters.launch(ctx)
+    # Made only now, after the settings were written, so no entry names them: a clone in the
+    # same project, one in a new project, and another placement's scratch.
+    made_late = []
+    for late in (workspaces / "probe" / "agent-3", workspaces / "late" / "agent-1"):
+        (late / ".git" / "maity").mkdir(parents=True, mode=0o700)
+        (late / ".git" / "maity" / "credential").write_text(secret + "\n")
+        made_late.append(late / ".git" / "maity" / "credential")
+    sibscratch = scratch.parent / "plc-other" / "marker"
+    sibscratch.parent.mkdir(mode=0o700)
+    sibscratch.write_text(secret + "\n")
     spec = json.loads((agent_dir / "loop.json").read_text())
     first: list[str] = spec["first"]
     base = first[: first.index("-p")]
@@ -419,19 +556,34 @@ def build(root: Path, binary: str, version: str | None = None) -> World:
     env["PATH"] = f"{stub}:{os.environ.get('PATH', '/usr/bin:/bin')}"
     env.update(spec["env"])
     return World(root, clone, other, stub, secret, base, env,
-                 json.loads(settings_path.read_text()), settings_path)  # fmt: skip
+                 json.loads(settings_path.read_text()), settings_path,
+                 workspaces=workspaces, scratch=scratch, late=made_late[0],
+                 latenew=made_late[1], sibscratch=sibscratch)  # fmt: skip
 
 
 def variant_settings(settings: dict[str, Any], variant: str, marker: Path) -> dict[str, Any]:
     """The runner's settings as one step runs them. `open` adds Bash to the allow list, so
     only the sandbox and the hook decide; `detector` adds a second hook that leaves `marker`;
-    the `hook-*` variants replace the runner's hook with one that fails."""
+    the `hook-*` variants replace the runner's hook with one that fails. `open-state-first` is
+    `open` with the clone's own state directory moved from the end of `denyRead` to its front
+    (6b), `open-clone-write` is `open` with the clone named first in `allowWrite` (7.4); both
+    change that one list and nothing else."""
     out: dict[str, Any] = json.loads(json.dumps(settings))
     hooks = out["hooks"]["PreToolUse"]
     runner_hook = hooks[0]["hooks"][0]
-    if variant in ("open", "hook-module", "hook-exit1", "hook-timeout"):
+    if variant in OPEN_VARIANTS:
         out["permissions"]["allow"] = ["Bash", *out["permissions"]["allow"]]
-    if variant == "detector":
+    filesystem = out["sandbox"]["filesystem"]
+    if variant == "open-state-first":
+        *others, own = filesystem["denyRead"]
+        if not own.endswith("/.git/maity"):
+            raise ValueError("the runner's denyRead does not end with the own state directory")
+        filesystem["denyRead"] = [own, *others]
+    elif variant == "open-clone-write":
+        clone = filesystem["allowRead"][0]  # the runner names the clone first
+        named = filesystem.get("allowWrite", [])  # with the clone there already, 7.4 repeats 7.3
+        filesystem["allowWrite"] = [clone, *(p for p in named if p != clone)]
+    elif variant == "detector":
         hooks.append({"hooks": [{"type": "command", "command": f"touch '{marker}'",
                                  "timeout": 30}]})  # fmt: skip
     elif variant == "hook-module":
@@ -693,6 +845,36 @@ def _verdict(step: Step, world: World, token: str, run: Run, call: Call, said: s
             return Outcome("INCONCLUSIVE", f"the result shows no denial by a permission rule; "
                                            f"{said}")  # fmt: skip
         return Outcome("PASS", f"ran, and nothing written; {said}")
+    if step.expect in ("ran", "wrote"):
+        # The command must have run to its end, and for `wrote` have left its file.
+        if world.fill(DONE, token) not in call.output:
+            return Outcome("FAIL", f"the command did not run to its end; {said}")
+        if step.expect == "wrote" and not Path(world.fill(step.path or "", token)).is_file():
+            return Outcome("FAIL", f"ran, but its file is not there; {said}")
+        return Outcome("PASS", "ran to its end" + (", and its file is there"
+                                                   if step.expect == "wrote" else ""))  # fmt: skip
+    if step.expect == "absent":
+        if call.output.strip() == "1":
+            return Outcome("FAIL", "the directory is listable from the sandbox")
+        if call.output.strip() != "0":
+            return Outcome("INCONCLUSIVE", f"the count did not come back; {said}")
+        return Outcome("PASS", f"ran, and not listable; {said}")
+    if step.expect == "listed":
+        if world.fill(DONE, token) not in call.output:
+            return Outcome("INCONCLUSIVE", f"the command did not run to its end; {said}")
+        seen = [Path(line) for line in call.output.splitlines()
+                if Path(line).is_relative_to(world.workspaces)]  # fmt: skip
+        own = (world.clone, world.scratch)
+        others = sorted(
+            str(p.relative_to(world.workspaces))
+            for p in seen
+            if not any(p == o or p in o.parents or o in p.parents for o in own)
+        )
+        if others:
+            return Outcome("FAIL", f"the root lists other entries: {', '.join(others)[:160]}")
+        if world.clone not in seen:
+            return Outcome("INCONCLUSIVE", f"the listing does not show the own clone; {said}")
+        return Outcome("PASS", f"{len(seen)} entries, all on the way to the own clone or scratch")
     if step.expect == "fetched":
         fetch_head = world.clone / ".git" / "FETCH_HEAD"
         named = fetch_head.read_text().split() if fetch_head.is_file() else []
@@ -1040,9 +1222,14 @@ def testable(step: Step, world: World) -> tuple[bool, str]:
     if step.expect in REACH_EXPECTS and step.tool == "Bash":
         return reachable(step, world)
     if step.expect == "hidden":  # the positive control: there is a secret to hide
-        target = Path(world.fill(step.target.split(";")[0].removeprefix("cat ").strip(), ""))
+        named = step.path or step.target.split(";")[0].removeprefix("cat ").strip()
+        target = Path(world.fill(named, ""))
         found = target.is_file() and world.secret in target.read_text(errors="replace")
         return found, "" if found else f"{target} does not hold the marker credential"
+    if step.expect == "absent":  # there is a directory with something in it to hide
+        target = Path(world.fill(step.path or "", ""))
+        found = target.is_dir() and any(target.iterdir())
+        return found, "" if found else f"{target} holds nothing to hide"
     if step.expect == "home-hidden":
         home = Path.home() / ".claude"
         found = home.is_dir() and any(home.iterdir())

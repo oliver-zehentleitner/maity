@@ -2190,6 +2190,40 @@ def test_runner_check_errors_when_codex_home_would_be_hidden_under_the_state_dir
                for level, text in report.lines if level == "error")  # fmt: skip
 
 
+def test_runner_check_passes_when_nothing_a_claude_code_session_needs_lies_under_the_root() -> None:
+    cfg = parse(minimal(c="\n[harness.claude-code]\n",
+                        ws='\n[backend.local]\nworkspaces = "/srv/ws"\n'))  # fmt: skip
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/local/bin:/usr/bin:/bin")
+    assert not report.failed
+    assert any("nothing a session needs lies under the workspaces root /srv/ws" in text
+               for level, text in report.lines if level == "ok")  # fmt: skip
+    quiet = commands.Report()  # no Claude Code harness: nothing is said
+    commands._check_claude_root(quiet, parse(minimal(c="\n[harness.codex]\n")), agent_path="/bin")
+    assert quiet.lines == []
+
+
+def test_runner_check_errors_when_something_a_claude_code_session_needs_lies_under_the_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """tsk-667qbcp9ea4e: `check` names, before any placement starts, what the start's own rule
+    refuses for (adapters.root_refusal): an agent_path entry or the agents' home under the
+    workspaces root that a Claude Code sandbox hides."""
+    cfg = parse(minimal(c="\n[harness.claude-code]\n",
+                        ws='\n[backend.local]\nworkspaces = "/srv/ws"\n'))  # fmt: skip
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/bin:/srv/ws/tools/bin")
+    assert report.failed
+    said = [text for level, text in report.lines if level == "error"]
+    assert len(said) == 1 and "the agent_path entry /srv/ws/tools/bin" in said[0]
+    assert "lies under the workspaces root /srv/ws" in said[0] and "harness_refused" in said[0]
+    monkeypatch.setattr(Path, "home", lambda: Path("/srv/ws/home"))
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/bin")
+    assert report.failed
+    assert any("the agents' home /srv/ws/home" in text for _, text in report.lines)
+
+
 # --- the agents' git identity (cli/context/runner.md, tsk-z27pwcfr03wm) --------------------
 
 

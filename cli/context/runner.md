@@ -2343,8 +2343,13 @@ configuration, and none of a list of logins and keys in the agents'
 home. Claude Code's sandbox gets the same read denies except the
 workspaces root, plus the credential of every other clone that exists
 when the agent starts. A clone made later stays readable to it until its
-next start. Both keep the clone's own credential readable, because the
-agent's `maity` needs it. The forge login stays readable, because pushing
+next start. (Claude Code's read rules under the workspaces root are
+superseded by 8f55709d-f486-45e1-baa6-bc19facf37dc, tsk-667qbcp9ea4e:
+its sandbox hides the root as well and opens its own clone and scratch
+again; the entries by name stay beside it.) Codex keeps the clone's own
+credential readable, because its `maity` runs inside its sandbox. Claude
+Code's sandbox denies its commands the clone's own `.git/maity`, since
+its `maity` runs outside it. The forge login stays readable, because pushing
 needs it. opencode's `grep` and `glob` are off, since they cannot be
 scoped to a path. maity and the runner
 run git only through `proc.GIT`, a clone into a missing directory, and
@@ -2413,7 +2418,10 @@ to an allowed host. For Claude Code the workspaces root is left
 readable: re-opening the clone inside it with `allowRead` may re-open
 the clone's credential as well, and that order could not be checked
 without a model run. Denying each other clone's credential by name at
-the start avoids the question, at the cost of clones made later. The
+the start avoids the question, at the cost of clones made later.
+(Superseded for Claude Code by 8f55709d-f486-45e1-baa6-bc19facf37dc: the
+root is hidden, the own state directory's deny is written last, and a
+live probe checks that order.) The
 home list is a list: the README says that any other secret in the
 agents' home stays readable.
 A grant rule is matched as written, so one with a prefix would be
@@ -6851,6 +6859,8 @@ a slot lock the runner holds and agents cannot write (tsk-w7dx3h9mn8dp).
 - Denying the whole workspaces root and re-allowing the own clone and
   scratch: it rests on an allow inside a deny that is not shown to work in
   this sandbox, and the own credential's deny would sit inside it.
+  (Superseded by 8f55709d-f486-45e1-baa6-bc19facf37dc, tsk-667qbcp9ea4e:
+  now the decision for Claude Code, gated on a live probe.)
 - A non-superuser cluster role: the hub's own tests run as a superuser
   (`hub/tests/test_db_role.py`).
 - Claude Code's `allowAllUnixSockets`, so its sessions could bind the
@@ -8184,7 +8194,10 @@ since the placement has nothing of its own there.
   shows an allow inside a read deny works, but the own credential's deny
   would sit inside the re-opened clone. Which wins there is still not
   shown. Only the holder is denied here, and nothing denied lies inside the
-  re-opened scratch.
+  re-opened scratch. (Superseded by
+  8f55709d-f486-45e1-baa6-bc19facf37dc, tsk-667qbcp9ea4e: now the
+  decision for Claude Code, with the own state directory's deny written
+  last and a live probe of both orders.)
 - The runner making `.scratch` in every project directory before each
   start, so the open case goes too (option b): the lead did not want the
   runner to create directories in other projects. A project directory made
@@ -8304,10 +8317,118 @@ socket room of the scratch's `tmp` is unchanged.
   scratch (option 3): it would also cover the other clones' credentials
   (tsk-wack9qv36n0c), but it rests on a deny (the own `.git/maity`) inside
   an allow inside a deny, never probed, and is the widest change. It can
-  follow later after an ops probe.
+  follow later after an ops probe. (Superseded by
+  8f55709d-f486-45e1-baa6-bc19facf37dc, tsk-667qbcp9ea4e: built for
+  Claude Code, with that probe as the gate for merging.)
 - Keeping a running placement's former scratch across its restart: nothing
   in a scratch is unsaved work, and one path rule for every start keeps the
   former layout to measuring, removing and denying what is left.
+
+## Claude Code's sandbox hides the workspaces root for reading and opens only its own clone and scratch again
+
+**Id:** 8f55709d-f486-45e1-baa6-bc19facf37dc
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. Inferred from the ops probe P4 of b856de03-d42e-4100-9ee3-a26803524f47 and not yet shown live: that the own state directory's deny holds inside the re-opened clone, in which order, that the re-opened clone stays writable, and that every command still starts with these entries. The live probe on the pinned Claude Code version has not run when this is written
+**See:** runner.md#sandboxed-agents-git-redirects-are-pinned-other-clones-and-secrets-unreadable — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-05
+**See:** runner.md#claude-codes-sandbox-hides-the-own-projects-scratch-for-reading-and-opens-only-its-own-scratch-again — b856de03-d42e-4100-9ee3-a26803524f47 — as of 2026-12-05
+**See:** runner.md#every-scratch-sits-under-one-holder-rootscratch-which-claude-code-denies-for-reading — 87396593-13e8-4289-8b95-0f97fdf38e51 — as of 2026-12-05
+**Revisit when:** the live probe's result is in (points 6 and 7: set Evidence, the order of `denyRead` and `adapters.CLONE_IN_ALLOW_WRITE` by it); the runner pins a new Claude Code version; Claude Code changes how a read deny is mounted; the rules are checked on macOS; an ssh host's root is given through a link; placements get an OS user each
+
+A sandboxed Claude Code session reads its own clone and its own scratch
+under the workspaces root, and nothing else there: no other agent's
+clone, whenever it was made. Its settings name the workspaces root in
+`denyRead`, never in `denyWrite`, and the clone, the own scratch and the
+own TMPDIR leaf's `tmp` in `allowRead`. This is the shape of the scratch
+holder (87396593-13e8-4289-8b95-0f97fdf38e51) one level up. The clone's
+own `.git/maity` stays denied for reading and writing, so the commands
+the session runs do not read it; `maity` itself, which runs outside the
+sandbox, does.
+
+**The order of `denyRead`.** The root is written first, then the entries
+by name, and the clone's own `.git/maity` last. The own state
+directory's deny lies inside the clone, which is opened again inside the
+denied root, so it is written after both: a deny handled before the
+clone is opened again might not apply inside it. A unit test pins the
+order. Whether Claude Code needs this order, the other one, or neither is
+not known from the repository; the probe runs the same four steps with
+the entry last (6a) and first (6b).
+
+**The entries by name stay.** The other clones' `.git/maity`, the other
+scratches and the password holder are still listed at each start
+(`supervisor.other_credentials`, `other_scratches`). They cost nothing,
+and they stand on their own should the root's deny ever be dropped.
+
+**`allowWrite` is left as it was.** The clone is the session's working
+directory, which the sandbox lets its commands write. Whether that still
+holds for a clone opened again under a root denied for reading is a
+probe question (7.3 and 7.4), not guessed here:
+`adapters.CLONE_IN_ALLOW_WRITE` is the switch.
+
+**What is refused.** With the root hidden, nothing a session's commands
+need may lie under it: the agents' home, a directory of `agent_path`,
+the harness binary, the delivered skill, a dev venv
+(`adapters.root_needs`; what lies in the clone or the scratch is opened
+again with them). Where one does, where the clone does not lie under the
+root as the runner names it, or where the root is not known for the
+target, the start is refused (`harness_refused`, the cause in the
+runner's log), and `maity-runner check` names the local case as an error
+beforehand. Refuse, not warn: a session that cannot have the rule must
+not start without it, as the starts without a denied scratch holder and
+without a private TMPDIR are refused. Codex's profile hides the same
+root and has the same need.
+
+**`~/.local/state/maity`.** Where `maity` keeps the state of an agent
+joined by hand outside a clone. It joins the private paths of a Claude
+Code start only (`MAITY_HOME_STATE`), whose `maity` runs outside its
+sandbox. Not `HOME_SECRETS`, which every harness gets: Codex's `maity`
+runs inside its sandbox and reads the home's own `env-secret` there at
+`maity resume` (`maity/environment.py`), and the test slots' default
+directory for agy lies under it (`tools/run_slot.sh`).
+
+**Sessions started earlier.** Claude Code reads its sandbox settings at a
+start, so a session runs with the read rules it was started with. Each
+start records its rules (`Record.read_rules`; a record from before has
+none), and the runner logs, once per change and from its first tick
+after its own restart, the running Claude Code placements whose record
+names none, by id. The upgrade procedure in `docs/runners.md` restarts
+every Claude Code placement, and on a runner that serves more than one
+project or owner then has every placement rejoined, so that each starts
+with a new session credential (the owner's decision of 2026-12-05).
+`maity-runner status` shows no mark for it: its file names no harness.
+
+**What remains.** agy, opencode and a Claude Code session without its
+sandbox read whatever the agents' OS user can
+(dcd10585-3918-4bec-ae2e-6a9030597093). On an ssh host the root is
+denied as the configuration names it, as Codex's profile names it; a
+root given through a link is not resolved there. On macOS nothing of
+this is checked. A state home other than `~/.local/state` and the
+directory `maity` falls back to when a join's directory cannot be
+written are not among the private paths; the lead tracks them on a card
+of their own.
+
+**Reason:** a list written at a start names only what exists then. A
+deny of the one directory that holds every clone needs no list and
+exists before every session. The same mechanism already carries the scratch
+holder and the TMPDIR parent, and was probed there (P4). It changes no
+interface and moves no file. The one thing new against the holder is a
+deny inside an allow inside a deny, which is why the order is pinned and
+merging is gated on the probe.
+
+**Rejected alternatives:**
+- The entries by name alone: a list written at a start names only what
+  exists then; hiding the root needs no list.
+- Moving the state directory out of the clone, to a place the sandbox
+  hides whole: it changes where `maity` documents its state (a contract
+  of a separately released package), it hides the state directories
+  only, not the clones that hold them, and Codex's `maity` runs inside its sandbox and would
+  still need its state in reach. Not built here.
+- Warning instead of refusing where the root cannot be hidden: the
+  session would start without the rule (the owner's decision).
+- Adding `~/.local/state/maity` to `HOME_SECRETS` for every harness: it
+  would change Codex's profile and agy's rules and take the home's
+  `env-secret` from Codex's `maity` (above).
 
 ## The service account's login shell stays nologin
 
