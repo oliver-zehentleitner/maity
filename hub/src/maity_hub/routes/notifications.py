@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, Engine, delete, insert, select
 from starlette.concurrency import run_in_threadpool
 
-from maity_hub import card_watches, claim_requests, clock, longpoll, namespace, wakeups
+from maity_hub import card_watches, clock, longpoll, namespace, wakeups
 from maity_hub import tables as t
 from maity_hub.access import membership, reads_from_outside
 from maity_hub.auth.caller import Caller, session_alive
@@ -36,7 +36,7 @@ IDS_MAX = 200
 POLL = 0.5  # seconds between looks while a long-poll holds
 # Full answers (and marks) at once per hub process. Each derives every item of 30 days
 # and holds a pooled connection while it does; more of them would take the pool from
-# every other call. A held long-poll looks at `listing.held_stamp` between them instead.
+# every other call. A held long-poll looks at `listing.look` between them instead.
 AT_ONCE = 4
 
 # One notifications long-poll per cookie session; a newer one supersedes it (§18.2).
@@ -147,38 +147,56 @@ async def list_notifications(
             prepared[0] = True
         with _snapshot(request) as conn:
             # Every snapshot, a held one included, checks the session again: one ended
-            # while the request waited receives nothing more (§18.2).
-            _require_live(conn, session)
-            # A call that can hold looks once at who confirms, for its counts and its stamp
-            # alike: a seat's standing in follows the clock, and two looks could straddle the
-            # grace's end, the stamp seeing what the counts did not, so the held loop would see
-            # nothing move until its deadline (tsk-xgpebf72w2bc). Each answer, the opening one
-            # and every re-derivation, takes its own look; `unchanged` takes a fresh one.
-            confirming = claim_requests.confirming_ids(conn, human_id) if wait else None
+            # while the request waited receives nothing more (§18.2). A call that can hold
+            # reads the session, its stamp and who confirms in one statement before it derives
+            # (`listing.look`, tsk-03bdryjrp9bt), in the snapshot the answer reads, so the stamp
+            # says what the answer says.
+            # Who confirms is looked at once, for the counts and the stamp alike: a seat's
+            # standing in follows the clock, and two looks could straddle the grace's end, the
+            # stamp seeing what the counts did not, so the held loop would see nothing move
+            # until its deadline (tsk-xgpebf72w2bc). Each answer, the opening one and every
+            # re-derivation, takes its own look; `unchanged` takes a fresh one.
+            looked = _look(conn) if wait else None
+            if looked is None:
+                _require_live(conn, session)
+            confirming = looked.confirming if looked is not None else None
             found = _answer(
                 conn, request, human_id, limit, older, unread, kinds, slugs, after, confirming
             )
             # Only a call that can hold compares stamps; any other reads none (review of #1623),
             # nor does an answer with items, which a held call returns at once and a held loop
             # returns as moved: nothing compares its stamp.
-            if not wait or found["items"]:
+            if looked is None or found["items"]:
                 return found, (), False
             # The session record is read in the snapshot that found the session live: read
             # later, the record of the session's own end answered this live snapshot with a
             # 200 (tsk-dry8zarwzrv8).
             recorded = opening and a_session_record_past_after(conn, found["sessions_rev"])
-            return found, listing.held_stamp(conn, human_id, confirming), recorded
+            return found, looked.stamp, recorded
+
+    def _look(conn: Connection) -> listing.Look:
+        """`listing.look`, refused as `_require_live` refuses when the session is gone."""
+        found = listing.look(conn, session, human_id)
+        row = found.session
+        if row is None or row.ended_at is not None or not session_alive(row, clock.now()):
+            raise unauthenticated("the session has ended or expired")
+        return found
 
     def unchanged(seen: tuple[Any, ...]) -> tuple[bool, tuple[Any, ...]]:
         """Whether nothing an answer reads moved since `seen`, and the stamp to compare
-        with next: a few aggregates, not the derivation of every item. Heads moved only by
-        rows that make no item of the human (`listing.quietly_moved`) count as unchanged,
-        and the new stamp is the one seen from then on."""
+        with next: one statement of aggregates (`listing.look`), not the derivation of every
+        item. Heads moved only by rows that make no item of the human
+        (`listing.quietly_moved`) count as unchanged, and the new stamp is the one seen from
+        then on."""
         with engine_of(request).begin() as conn:
-            _require_live(conn, session)
-            now = listing.held_stamp(conn, human_id)
-            if now[0] == seen[0]:  # the positions alone moved: nothing to look at yet
+            now = _look(conn).stamp
+            if now == seen:
                 return True, seen
+            # The positions alone moved, or the stamp too: the rows past the seen positions
+            # decide. A relation change (a cover, a role) moves the positions alone, and the
+            # deadline answers from this look, so it is read here, not left for a later move
+            # of a head (tsk-03bdryjrp9bt; with B3 nothing quiet wakes the bell any more,
+            # tsk-g7q473gkannz).
             if listing.quietly_moved(conn, human_id, seen, now):
                 return True, now
             return False, seen
@@ -223,8 +241,9 @@ async def list_notifications(
     _holding[session] = token  # held before the announcement, which may supersede it at once
     # Woken by an event in the human's projects and by the human's own records and read
     # marks; every event there wakes it, and the stamp tells whether the answer moved. With
-    # nothing woken it looks again only at the slow safety re-check while this process
-    # listens (`wakeups.fallback`), unless a seat of the human follows the clock.
+    # nothing woken it looks again only at the bell's slow safety re-check while this process
+    # listens (`wakeups.BELL_SAFETY_SECONDS`, longer than a wait: only the deadline's look),
+    # unless a seat of the human follows the clock.
     hold = wakeups.held(
         engine,
         "bell",
@@ -233,6 +252,7 @@ async def list_notifications(
         poll=POLL,
         project_ids=project_ids,
         slow=not by_clock,
+        safety=wakeups.BELL_SAFETY_SECONDS,
     )
     # The opening stamp was read before the hold was in place. A ring or an event that
     # committed after that snapshot and whose notice the listener delivered before this
@@ -250,23 +270,45 @@ async def list_notifications(
         hold.wake()
 
     closed: Callable[[], None] | None = None
-    deadline = time.monotonic() + wait
     try:
         closed = await wakeups.opened(engine, "bell", session, taken_over)
-        # A stopping hub answers with what it has; the dashboard simply waits again.
-        while time.monotonic() < deadline and not longpoll.stopping.is_set():
-            await hold.pause(deadline - time.monotonic())
+        # The wait's time runs from its registration, and the loop looks at least once after
+        # it: on PostgreSQL the announcement takes a pooled connection in a worker, and a
+        # registration that outlasted `wait` left no pass of the loop, so the deadline answered
+        # the opening read with a 200 for a session ended meanwhile and without `superseded`
+        # (reviews A3223, A3224). Each look checks the session (`_look`).
+        deadline = time.monotonic() + wait
+        looked = False
+        # A stopping hub answers with what it has, a fresh derivation below, which checks the
+        # session; the dashboard simply waits again.
+        while not longpoll.stopping.is_set() and (not looked or time.monotonic() < deadline):
+            if _holding.get(session) is token:
+                await hold.pause(deadline - time.monotonic())
             if _holding.get(session) is not token:
                 await run_in_threadpool(still_live)
                 return JSONResponse({**first, "superseded": True})
             same, seen = await run_in_threadpool(unchanged, seen)
+            looked = True
             if same:
                 continue
             again, seen, _ = await _limited(request, answer)
             if moved(again):
                 return JSONResponse(again)
-        last, _, _ = await _limited(request, answer)
-        return JSONResponse(last)
+        if by_clock or longpoll.stopping.is_set():
+            # A seat that stands in by the clock (`held_projects`) and a stopping hub, whose
+            # last look may lie a pause back, answer from a fresh derivation, as before.
+            last, _, _ = await _limited(request, answer)
+            return JSONResponse(last)
+        # The deadline answers from the last look, which ran after the registration (`looked`),
+        # at the deadline or past it, and found the session live and nothing moved that `moved`
+        # answers on: the opening answer again (a re-derivation since had its counts,
+        # `by_project` and `sessions_rev`, or it would have answered), with the current
+        # `server_time`. Its `next_after` lies at or below
+        # every row the loop passed over as quiet, so a row that a relation changed since makes
+        # an item of is still past it for the next wait's opening answer, where a later head
+        # could step past it. Deriving everything again cost about 40 statements per idle wait
+        # (tsk-03bdryjrp9bt, analysis tsk-xgtzhy14nz2b B1).
+        return JSONResponse({**first, "server_time": clock.rfc3339(clock.now())})
     finally:
         hold.close()
         if closed is not None:
