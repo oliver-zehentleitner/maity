@@ -89,8 +89,9 @@ window.Maity = window.Maity || {};
     const to = req.to;
     if (!to) return null;
     if (to === "owner") return M.t("inbox.to.owner");
-    if (to.startsWith("role:")) return M.t("inbox.to.role", { role: to.slice(5) });
-    if (to.startsWith("trust:")) return M.t("inbox.to.trust", { trust: to.slice(6) });
+    // A role or a trust in its own sentence, never the token's slug after a word; "any reviewer",
+    // not "every": one of them answers a request (js/trust.js tokenWordsAny).
+    if (to.startsWith("role:") || to.startsWith("trust:")) return M.trust.tokenWordsAny(to);
     if (to === ctx.me.id) return M.t("inbox.to.you");
     if (to.startsWith("profile_owner:")) return M.t("inbox.to.profile_owner");
     // A human in person (`human:<id>`) and one instance of an agent

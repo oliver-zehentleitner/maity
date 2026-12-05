@@ -1633,6 +1633,38 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.api.getAll = tkAll;
     await go("#/maintainer/maity/settings"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   }
+  {
+    // Asked of a trust or a role (§7): the To row names it in its own sentence (js/trust.js tokenWordsAny), "any owner" since
+    // one of them answers, never "trust owner" or the token, a project's own role by the neutral sentence; the card's
+    // status beside it is the board's word (tsk-pzx7bdc3a3d1).
+    const adAll = win.Maity.api.getAll;
+    const adReq = (id, to) => ({ id, class: "decision", title: "Addressed " + id, summary: "", tried: "", priority: "normal", to,
+      options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], replies: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+      asked_by: { member_id: "agt-a", display_name: "Agent A", trust: "admin", role: "coder", session_id: null }, on_behalf_of: null,
+      task_id: "tsk-0001", task: { id: "tsk-0001", title: "A card", status: "in_progress" },
+      while_open: "wait", needs_in_session: null, ktw_ref: null, personal: false, status: "open", answer: null,
+      created_at: "2026-10-21T16:00:00Z", answered_at: null });
+    const adReqs = [adReq("req-ad01", "trust:owner"), adReq("req-ad02", "role:marketing"), adReq("req-ad03", "role:legal")];
+    win.Maity.api.getAll = (p) => adAll(p).then((r) => (/\/requests(\?|$)/.test(p) && r && Array.isArray(r.items) ? Object.assign({}, r, { items: adReqs.concat(r.items) }) : r));
+    const adFact = (name) => {
+      const dt = main.querySelectorAll(".current .entry-body .facts dt").find((x) => text(x) === name);
+      let dd = dt && dt.nextSibling; while (dd && dd.tagName !== "DD") dd = dd.nextSibling;
+      return dd ? text(dd) : "none";
+    };
+    const adTo = [];
+    let adCard = "none";
+    for (const r of adReqs) {
+      await go("#/maintainer/maity/settings"); await go("#/maintainer/maity/inbox/" + r.id); for (let k = 0; k < 6; k++) await tick();
+      const cur = main.querySelector(".current");
+      adTo.push(cur && text(cur).includes(r.title) ? adFact("To") : "not open");
+      adCard = adFact("Card");
+    }
+    expect(JSON.stringify(adTo) === JSON.stringify(["any owner", "any marketing member", "any legal member"]),
+      "inbox: a request to a trust or a role names it in words, never as its token " + JSON.stringify(adTo));
+    expect(adCard.startsWith("tsk-0001") && adCard.endsWith("A card (in progress)"), "inbox: the card's status is the board's word, not the hub's " + adCard);
+    win.Maity.api.getAll = adAll;
+    await go("#/maintainer/maity/settings"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
+  }
   win.Maity.api.post = ansPost;
   expect(text(main).includes("No open requests."), "inbox empty");
   // The inbox reads its open requests first; Show → all reads the answered and withdrawn ones,
@@ -16158,6 +16190,38 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(szOf(1023) === "1023 B" && szOf(1536) === "1.5 KB" && szOf(20480) === "20 KB" && szOf(1572864) === "1.5 MB", "attachments: sizes stay as they read " + szOf(1023));
   const twords = win.Maity.trust.tokenWords;
   expect(twords("trust:admin") === "every admin" && twords("role:red-team") === "every red-team" && twords("role:legal") === "every legal" && twords("trust:steward") === "every steward" && twords("other") === "other", "trust: a token in its words");
+  // Where one of them is meant (the inbox's To row), each token has a sentence of its own with "any" (tsk-pzx7bdc3a3d1).
+  const twordsAny = win.Maity.trust.tokenWordsAny;
+  expect(twordsAny("trust:admin") === "any admin" && twordsAny("role:red-team") === "any red-team member" && twordsAny("role:ops") === "any ops member"
+    && twordsAny("role:marketing") === "any marketing member" && twordsAny("role:reviewer") === "any reviewer"
+    && twordsAny("role:legal") === "any legal member" && twordsAny("trust:steward") === "any steward member" && twordsAny("other") === "other"
+    && twords("role:legal") === "every legal", "trust: a token in its words where one of them is meant");
+  {
+    // A role named after a team or a department (red-team, blue-team, purple-team, marketing, ops) reads as one of its
+    // members in every language, never as the group: the catalogs themselves, as translators edit them (i18n/<lang>.json).
+    const anyGroups = ["blue_team", "marketing", "ops", "purple_team", "red_team"];
+    const anyWant = {
+      en: [/\bmember$/, "any red-team member", "any marketing member"],
+      de: [/^ein Mitglied (des|aus) /, "ein Mitglied des Red Teams", "ein Mitglied aus Marketing"],
+      fr: [/^un membre d/, "un membre de la red-team", "un membre du marketing"],
+      es: [/^cualquier miembro de/, "cualquier miembro del red team", "cualquier miembro de marketing"],
+      pt: [/^qualquer membro d/, "qualquer membro do red team", "qualquer membro de marketing"],
+      it: [/^qualsiasi membro d/, "qualsiasi membro del red team", "qualsiasi membro del marketing"],
+      nl: [/^een lid van /, "een lid van het red team", "een lid van marketing"],
+      ja: [/のメンバーのいずれか$/, "red-team のメンバーのいずれか", "marketing のメンバーのいずれか"],
+      ko: [/ 멤버 중 한 명$/, "red-team 멤버 중 한 명", "marketing 멤버 중 한 명"],
+      "zh-Hans": [/ 成员$/, "任一 red-team 成员", "任一 marketing 成员"],
+    };
+    const anyBad = [];
+    for (const [lang, [member, red, marketing]] of Object.entries(anyWant)) {
+      const cat = JSON.parse(fs.readFileSync(path.join(WEB, "i18n", lang + ".json"), "utf8"));
+      for (const g of anyGroups) if (!member.test(String(cat["trust.any.role." + g]))) anyBad.push(lang + " " + g + ": " + cat["trust.any.role." + g]);
+      if (cat["trust.any.role.red_team"] !== red) anyBad.push(lang + " red_team: " + cat["trust.any.role.red_team"]);
+      if (cat["trust.any.role.marketing"] !== marketing) anyBad.push(lang + " marketing: " + cat["trust.any.role.marketing"]);
+    }
+    expect(Object.keys(anyWant).length === 10 && !anyBad.length,
+      "trust: a team's or a department's role asked of one names a member of it, in all ten languages " + JSON.stringify(anyBad));
+  }
   // A 300 KB picture refused by a hub's 64 KiB body cap (no upload route yet): its own words and the real size, no 10 MiB.
   win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("the body is over 64 KiB", 413, "/x", "payload_too_large", {}));
   await atPick("chat-files", [atFile("shot300.png", PNG, 300 * 1024, "image/png")]);
@@ -16584,6 +16648,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/messages"); for (let k = 0; k < 4; k++) await tick();
   expect(pmSeq(6005) && !main.querySelectorAll("ol.project-messages button").some((b) => b.textContent === "Remove"),
     "messages: a member reads what the hub lists for it, and removes nothing");
+  {
+    // An addressee that is a trust or a role reads in its own sentence (js/trust.js), never as its token (tsk-pzx7bdc3a3d1).
+    const pmMember = win.Maity.api.get;
+    const pmTo = { 6005: "trust:owner", 6013: "role:marketing" };
+    win.Maity.api.get = (p) => (String(p).startsWith("/projects/maintainer/maity/messages?")
+      ? pmMember(p).then((r) => (r && Array.isArray(r.items)
+        ? Object.assign({}, r, { items: r.items.map((x) => (pmTo[x.seq] && !x.redacted ? Object.assign({}, x, { to: pmTo[x.seq] }) : x)) }) : r))
+      : pmMember(p));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/messages"); for (let k = 0; k < 4; k++) await tick();
+    const pmHeadOf = (seq) => (pmSeq(seq) && pmSeq(seq).querySelector(".pmsg-head") ? text(pmSeq(seq).querySelector(".pmsg-head")) : "");
+    expect(pmHeadOf(6005).includes("Agent B to every owner") && pmHeadOf(6013).includes(" to every marketing member")
+      && !/(?:role|trust):/.test(pmHeadOf(6005) + pmHeadOf(6013)),
+      "messages: a message to a trust or a role names it in words, never as its token " + JSON.stringify([pmHeadOf(6005), pmHeadOf(6013)]));
+    win.Maity.api.get = pmMember;
+  }
   // A long log (§8.8): the oldest message sits more than 5,000 events behind the hub's head, and
   // paging back with the listing's cursor still reaches it; no window of /events cuts it off.
   for (let k = 0; k < 55; k++) await win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "long log " + k });
@@ -17753,7 +17832,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(ktCard("tsk-0006").querySelector(".report-why")) === "No why: a mechanical rename"
     && !ktCard("tsk-0007").querySelector(".report-why a") && text(ktCard("tsk-0007").querySelector(".report-why")).includes("../secret.md"),
     "keep the why: no why says the reason; a path out of the repository stays text");
+  // A repository URL h() refuses (a hidden character) goes through safeUrl first: the why's path as text, the board
+  // still drawn (tsk-pzx7bdc3a3d1). The project is read anew on entering it from another one.
+  win.Maity.api.get = (p) => (p === "/projects/maintainer/maity"
+    ? ktGet(p).then((x) => ({ ...x, repository: { ...x.repository, url: "https://github.com/oliver-zehentleitner/mai​ty" } }))
+    : p.includes("/tasks?") ? ktGet(p).then(ktDress) : ktGet(p));
+  await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
+  await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+  const ktHidden = ktCard("tsk-0005") ? ktCard("tsk-0005").querySelector(".report-why") : null;
+  expect(ktHidden && !ktHidden.querySelector("a") && ktHidden.querySelector("code") && text(ktHidden.querySelector("code")) === "context/cards.md"
+    && text(ktHidden).endsWith("#2280ced7-c51f-48f5-aab7-3bdacc7de21e") && !!ktCard("tsk-0006"),
+    "board: a why under a repository URL with a hidden character is its path as text, the board still drawn " + (ktHidden ? text(ktHidden) : "no card"));
   win.Maity.api.getAll = ktGetAll; win.Maity.api.get = ktGet;
+  await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
+  await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
   // Since 2026-10-26 the owner's notice is a personal request in the inbox (§6.23, §18.1): no kind of its own.
   // A personal request of a project the reader is no member of carries project.member false (§7, §18.2):
   // its notification leads to /all, also once by_project no longer lists that project.

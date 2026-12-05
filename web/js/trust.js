@@ -211,12 +211,37 @@ window.Maity = window.Maity || {};
     "role:expert": () => M.t("trust.every.role.expert"),
     "role:steward": () => M.t("trust.every.role.steward"),
   };
-  function tokenWords(token) {
-    if (Object.hasOwn(EVERY, token)) return EVERY[token]();
+  // The same tokens where one of them is meant, not all: a request asked of a role is answered by
+  // one member (the inbox's To row, web/context/rendering.md). "any reviewer", "any legal member".
+  const ANY = {
+    "trust:owner": () => M.t("trust.any.owner"),
+    "trust:admin": () => M.t("trust.any.admin"),
+    "trust:member": () => M.t("trust.any.member"),
+    "trust:guest": () => M.t("trust.any.guest"),
+    "role:coder": () => M.t("trust.any.role.coder"),
+    "role:reviewer": () => M.t("trust.any.role.reviewer"),
+    "role:tester": () => M.t("trust.any.role.tester"),
+    "role:designer": () => M.t("trust.any.role.designer"),
+    "role:writer": () => M.t("trust.any.role.writer"),
+    "role:marketing": () => M.t("trust.any.role.marketing"),
+    "role:ops": () => M.t("trust.any.role.ops"),
+    "role:proxy": () => M.t("trust.any.role.proxy"),
+    "role:manager": () => M.t("trust.any.role.manager"),
+    "role:red-team": () => M.t("trust.any.role.red_team"),
+    "role:blue-team": () => M.t("trust.any.role.blue_team"),
+    "role:purple-team": () => M.t("trust.any.role.purple_team"),
+    "role:expert": () => M.t("trust.any.role.expert"),
+    "role:steward": () => M.t("trust.any.role.steward"),
+  };
+  // One reading of a token for both: its own sentence, the neutral one for a token the web does
+  // not know (custom(slug)), and anything that is no token as it is.
+  function tokenIn(sentences, custom, token) {
+    if (Object.hasOwn(sentences, token)) return sentences[token]();
     const unknown = /^(?:role|trust):(.+)$/.exec(token);
-    if (unknown) return M.t("trust.every.custom", { role: unknown[1] });
-    return token;
+    return unknown ? custom(unknown[1]) : token;
   }
+  const tokenWords = (token) => tokenIn(EVERY, (role) => M.t("trust.every.custom", { role }), token);
+  const tokenWordsAny = (token) => tokenIn(ANY, (role) => M.t("trust.any.custom", { role }), token);
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, words, tokenWords };
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, words, tokenWords, tokenWordsAny };
 })(window.Maity);

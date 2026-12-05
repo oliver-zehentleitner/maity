@@ -6599,14 +6599,6 @@
     "en": "409b60e9edc75acb",
     "text": "d02afcdc9807c76b"
   },
-  "inbox.to.role": {
-    "en": "93d24c11a412bd3d",
-    "text": "3c56280f21884592"
-  },
-  "inbox.to.trust": {
-    "en": "ed6a4922e7b6f733",
-    "text": "dde5f757319ea4fa"
-  },
   "inbox.to.you": {
     "en": "9d1a4d7e2b6e1f5d",
     "text": "32b419e292fc8db5"
@@ -12218,10 +12210,6 @@
   "messages.to.everyone": {
     "en": "e1a32caf9176bb67",
     "text": "d6c6cc43fd5e476c"
-  },
-  "messages.to.role": {
-    "en": "7482fb1064b3e4b8",
-    "text": "658bdac9146cc8b9"
   },
   "messages.type.blocker": {
     "en": "c9af5019cc8a018c",
@@ -21438,6 +21426,82 @@
   "time.never": {
     "en": "48c4ee8f1739566a",
     "text": "03e76b90ffcad3a0"
+  },
+  "trust.any.admin": {
+    "en": "2698fefea582f7cf",
+    "text": "dd44c2cdd05ff119"
+  },
+  "trust.any.custom": {
+    "en": "23b3ab9de62caa97",
+    "text": "bbc78ed3d6523b80"
+  },
+  "trust.any.guest": {
+    "en": "e43d0337e78bea85",
+    "text": "98e0400ce162ba65"
+  },
+  "trust.any.member": {
+    "en": "c8f03b4cca8fcd77",
+    "text": "647f46e60555bc71"
+  },
+  "trust.any.owner": {
+    "en": "2378a142dc0b5dce",
+    "text": "ff94234015154042"
+  },
+  "trust.any.role.blue_team": {
+    "en": "1ab6a9076a696e3d",
+    "text": "8616ec0a31e60a2b"
+  },
+  "trust.any.role.coder": {
+    "en": "34a98a4d1f1bd45f",
+    "text": "4479fbac69018954"
+  },
+  "trust.any.role.designer": {
+    "en": "1c98648195d0b5ec",
+    "text": "c89227e1a0607d01"
+  },
+  "trust.any.role.expert": {
+    "en": "77f04a4bea3a783a",
+    "text": "6471bac6cadb0d20"
+  },
+  "trust.any.role.manager": {
+    "en": "234841500d36916f",
+    "text": "a784ff33f53b170b"
+  },
+  "trust.any.role.marketing": {
+    "en": "9ebac88a58cc1e7b",
+    "text": "64a54221c6228f3d"
+  },
+  "trust.any.role.ops": {
+    "en": "00d555361d1c6bd3",
+    "text": "728362e2952cf09e"
+  },
+  "trust.any.role.proxy": {
+    "en": "7b1ab1749ddcad57",
+    "text": "835856fce5e9d13f"
+  },
+  "trust.any.role.purple_team": {
+    "en": "4cb191f4283de268",
+    "text": "1300bd45df2f94c8"
+  },
+  "trust.any.role.red_team": {
+    "en": "fb6402b6625ad9d4",
+    "text": "00cdf965d5c2433d"
+  },
+  "trust.any.role.reviewer": {
+    "en": "bbf01e8b60d29e73",
+    "text": "73f70a15a8baa2c6"
+  },
+  "trust.any.role.steward": {
+    "en": "74c37f006ba86692",
+    "text": "752b48a4e04fdf98"
+  },
+  "trust.any.role.tester": {
+    "en": "a5a72d0edcde653e",
+    "text": "0543ec3d76747f71"
+  },
+  "trust.any.role.writer": {
+    "en": "bc29f3f704c9a623",
+    "text": "fd4507a20ebb7296"
   },
   "trust.every.admin": {
     "en": "440b0c642d92918c",
