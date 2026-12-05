@@ -45,7 +45,7 @@ CHECKED = {"claude-code": "2.1.336"}
 # 2.1.328, 2.1.329 and 2.1.330 binaries (ia32 is named unsupported, any other machine too).
 # Elsewhere no helper resolves and every sandboxed command runs with Unix sockets open, without
 # a word (`claude_seccomp`). Read again from the binary whenever CHECKED moves; for 2.1.336
-# that reading is still to be done (cli/context/runner.md, the workspaces root entry).
+# that reading is still to be done (cli/context/runner.md, the entry on 2.1.336).
 CLAUDE_SECCOMP_ARCHES = frozenset({"x64", "arm64"})
 
 

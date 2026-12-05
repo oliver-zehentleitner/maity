@@ -471,7 +471,8 @@ project's own harness configuration is never loaded:
   a property of Claude Code's and Codex's sandboxes only. agy, opencode
   and a Claude Code session without its sandbox can read whatever the
   agents' OS user can, other clones included. Only separate OS accounts
-  keep such placements apart. On macOS these read rules have not been
+  keep such placements apart. These read rules were checked on Linux
+  with Claude Code 2.1.336; on macOS they have not been
   checked. `git` is granted by subcommand (`config` not among them), and
   `-c`, `--no-index` and paths under `.git/maity` are denied, as are
   `maity runner` and `maity-runner`.
