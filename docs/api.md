@@ -24457,8 +24457,14 @@ placement as `reported`; the history is the `placement_reported` events.
 | `idle`, `tool` | `hung`: ended after a nudge found it silent, or a tool call stayed open past `tool_call_max_minutes` |
 | `not_listening`, `never_joined` | `hung`: from the runner's watch (§15.14), the placement's session stayed not listening (§5.3) past the runner's grace, or no session of the placement's credential started within the runner's time for a join after it started the harness; `exited` when the runner resumes the session, `failed` when it stops retrying. The hub takes both, and the runner reports them (tsk-bzmd0avm4yhb) |
 | `reset_unknown` | `rate_limited`: the harness named no reset time; `retry_at` is the runner's own backoff |
-| `limit_open` | `rate_limited`: the harness is still open at its limit in an interactive session; the runner keeps it and nudges it once at `retry_at` (§15.7.1; adopted on 2026-12-05, not built yet) |
 | `mode_unsupported`, `model_unsupported`, `effort_unsupported`, `target_unknown`, `codex_host_too_old` | `harness_refused`; `effort_unsupported`: the placement names an effort its harness no longer offers on the runner (§15.5); `target_unknown`: the placement names a target the runner no longer has (the operator removed it from the configuration after the placement was made); `codex_host_too_old`: a Codex placement on an ssh target whose `maity` is too old for the Codex launch-write op, so the runner cannot anchor `CODEX_HOME` in the placement's scratch (§15.5); it starts nothing and does not retry until a new generation; upgrade `maity` on that host |
+
+One detail of a provider limit joins the table above once the hub takes
+it, adopted on 2026-12-05 and not built yet (§15.7.1, L5): `limit_open`
+with `rate_limited` (the harness is still open at its limit in an
+interactive session; the runner keeps it and nudges it once at
+`retry_at`). Until then it is a code outside the table, which the hub
+refuses, and no runner sends it.
 
 Two details of the set-aside for a layout change (§15.5) join the
 table above once the hub takes them, not built yet (tsk-9f69y1hr1m6z):
