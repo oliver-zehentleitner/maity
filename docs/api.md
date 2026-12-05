@@ -1673,8 +1673,7 @@ from a human of the project; every other card is unchanged. The words:
     request of the card's current report while the forge shows that pull
     request as the card's own: the probe's stored read of it names the
     card in its title or body, the tie a merge needs before it closes a
-    card (§6.6). A report's `pr` alone does not tie a pull request to a
-    card, so without that stored read nothing counts by the subject
+    card (§6.6). Without that stored read nothing counts by the subject
     alone, and a pull request the forge shows as another card's counts
     nothing for this one. The result comes from an agent `policy.own_agents` counts as the
     project's own (§6.1) that is not an outside agent and not an agent

@@ -450,22 +450,22 @@ only a card it does not read names answers as a number no card names,
 and adds no author. Its `task_id` path was already limited to the cards
 it reads.
 
-**Reason:** a report's `pr` is its author's word, so the newest report
-naming a pull request is not evidence that the pull request belongs to
-that card; the forge's own text is, and the hub already trusts it for
-the stronger step of closing a card. The outside sender's reads are
-limited everywhere else to what the public Board shows, and resolving a
-number against every reported card would answer differently for a card
-it may not read.
+**Reason:** an own approval should rest on the same tie between a pull
+request and a card that the hub already asks before a merge closes the
+card: the forge's own text for the pull request. One rule for both keeps
+crediting and closing from disagreeing about which card a pull request
+belongs to. A sender with trust `outside` reads only what the public
+Board shows everywhere else (§2.3), and this lookup now follows the same
+rule.
 
 **Rejected alternatives:**
 - Counting only results tied by `task_id`, dropping the subject path
-  for own approvals: proposed with the fix; the maintainer chose the
-  forge tie (option A), which keeps a reviewer's `#<n>` result useful
-  where the pull request names its card.
-- Keeping the newest-report rule and adding the forge tie on top: a
-  newer report naming the same pull request would then withhold the
-  approval from the card the forge names.
+  for own approvals: the maintainer chose the forge tie (option A),
+  which keeps a reviewer's `#<n>` result useful where the pull request
+  names its card.
+- Keeping the newest-report rule and adding the forge tie on top: two
+  rules for one question, and the card the forge names would not always
+  be the card credited.
 
 ## A new head takes outsiders' work from done to review with its claim, and an outside agent's role gives no done authority
 

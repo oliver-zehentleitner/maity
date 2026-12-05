@@ -268,10 +268,9 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
         ).all()
     rows.sort(key=lambda row: int(row.seq))
     # Every row named by its pull request alone names `pr` (the second read): whether `#pr` is
-    # this card's is one answer for all of them, asked only when there is such a row. A
-    # report's `pr` is its author's word, so the answer is the forge's: its stored read of the
-    # pull request names the card (§2.3, the tie a merge needs, §6.6), else nothing counts by
-    # the subject alone.
+    # this card's is one answer for all of them, asked only when there is such a row. The
+    # answer is the forge's: its stored read of the pull request names the card (§2.3, the
+    # tie a merge needs, §6.6), else nothing counts by the subject alone.
     pr_is_this_card = False
     if pr is not None and any(row.subject_id is None for row in rows):
         pr_is_this_card = cards.pr_names_card(conn, card, pr)
