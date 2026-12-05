@@ -1,0 +1,8 @@
+### Changed
+
+- web: the agents and invitation pages read less: opening a row on **Your
+  agents** takes the members its list was drawn from; a save on a project's
+  **Agents** reads that project's members only; **Managed agents** under
+  **Your agents** reads your runners once for all its projects; and choosing
+  a project again on **Invite a person** draws it from what was read. Each
+  save, revocation, join, invitation made or revoked still shows at once.

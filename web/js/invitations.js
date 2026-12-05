@@ -21,6 +21,21 @@ window.Maity = window.Maity || {};
     pick.value = chosen;
     const formSlot = h("div");
     const others = h("div", { class: "invitations-others" });
+    // Each project's context and its two panels (with the form, as a list only), read once for the
+    // page: choosing a project again draws them from here. A create or a revoke in one panel drops
+    // the project's other one, which shows the list as it was before; a read that fails is not kept.
+    const contexts = new Map(), forms = new Map(), lists = new Map();
+    const kept = (map, key, make) => {
+      if (!map.has(key)) {
+        const made = make();
+        map.set(key, made);
+        made.catch(() => { if (map.get(key) === made) map.delete(key); });
+      }
+      return map.get(key);
+    };
+    const panelOf = (p, pctx, form) => kept(form ? forms : lists, p.full_name, () => M.invite.invitationsPanel(pctx, form
+      ? { heading: M.t("invitations.for_project", { project: p.name || p.full_name }), changed: () => lists.delete(p.full_name) }
+      : { heading: p.name || p.full_name, listOnly: true, changed: () => forms.delete(p.full_name) }));
     // The chosen project with its form; the others' lists below it. A choice
     // made while a draw still reads starts a new one; the older one stops.
     let drawSeq = 0;
@@ -32,15 +47,13 @@ window.Maity = window.Maity || {};
         if (seq !== drawSeq) return;
         let pctx;
         try {
-          pctx = await M.projectContext(ctx, p.full_name, (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : ""));
+          pctx = await kept(contexts, p.full_name, () => M.projectContext(ctx, p.full_name, (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : "")));
         } catch (err) {
           if (seq !== drawSeq) return;
           append(p.full_name === chosen ? clear(formSlot) : others, h("p", { class: "send-status failed" }, M.t("invitations.project_failed", { project: p.name || p.full_name, reason: err.message })));
           continue;
         }
-        const panel = p.full_name === chosen
-          ? await M.invite.invitationsPanel(pctx, { heading: M.t("invitations.for_project", { project: p.name || p.full_name }) })
-          : await M.invite.invitationsPanel(pctx, { heading: p.name || p.full_name, listOnly: true });
+        const panel = await panelOf(p, pctx, p.full_name === chosen);
         if (seq !== drawSeq) return;
         if (p.full_name === chosen) append(clear(formSlot), panel);
         else append(others, panel);

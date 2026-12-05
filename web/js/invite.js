@@ -181,7 +181,8 @@ window.Maity = window.Maity || {};
   // For a human with members:admin; null otherwise. opts.heading: the
   // section's title instead of the usual one (the /invite page names the
   // project); opts.listOnly: the invitations without the form (another
-  // project's on /invite).
+  // project's on /invite); opts.changed(): an invitation was created or revoked here, so another
+  // panel of the project that /invite keeps shows an old list.
   async function invitationsPanel(ctx, opts) {
     const o = opts || {};
     if (!ctx.canAdmin || ctx.me.kind !== "human") return null;
@@ -272,6 +273,7 @@ window.Maity = window.Maity || {};
         handle.value = ""; address.value = ""; note.value = "";
         byHandle();
         if (made.url) showOnce(made); else sent(made);
+        if (o.changed) o.changed();
         await list();
       },
     },
@@ -341,6 +343,7 @@ window.Maity = window.Maity || {};
               }
               status.done();
               append(status.el, h("span", { class: "ok" }, M.t("invite.revoked")));
+              if (o.changed) o.changed();
               await list();
               status.el.focus();
             } }, M.t("invite.revoke")) : null);

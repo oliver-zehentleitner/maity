@@ -3039,18 +3039,29 @@ window.Maity = window.Maity || {};
   // every project's members and the inbox (js/inbox.js) those of the projects its requests come
   // from, so a project with requests was read twice before (tsk-f78z1dvbs26a). The next drawing
   // has a ctx of its own and reads afresh.
+  // A read that fails is not kept: the next ask reads again.
   const membersDrawn = new WeakMap();
-  M.membersOnce = (ctx, slug) => {
+  const membersRead = (ctx, slug) => {
     let bySlug = membersDrawn.get(ctx);
     if (!bySlug) { bySlug = new Map(); membersDrawn.set(ctx, bySlug); }
-    if (!bySlug.has(slug)) bySlug.set(slug, M.api.getAll("/projects/" + M.api.projectPath(slug) + "/members"));
-    return bySlug.get(slug);
+    const read = M.api.getAll("/projects/" + M.api.projectPath(slug) + "/members");
+    bySlug.set(slug, read);
+    read.catch(() => { if (bySlug.get(slug) === read) bySlug.delete(slug); });
+    return read;
   };
+  M.membersOnce = (ctx, slug) => {
+    const bySlug = membersDrawn.get(ctx);
+    return bySlug && bySlug.has(slug) ? bySlug.get(slug) : membersRead(ctx, slug);
+  };
+  // Read again after a write that may have changed them (a save on /agents draws again): the next
+  // M.membersOnce of this drawing answers with this read, never the one from before the write.
+  M.membersAgain = membersRead;
   // One project's context inside a view that is not the project's (the
   // global chat, js/chats.js): its project, members and role, its own
   // listeners and no events feed of its own. chatLink builds the links of
-  // its chats, so that they stay in that view.
-  M.projectContext = async (ctx, slug, chatLink) => {
+  // its chats, so that they stay in that view. `members`: the member list as
+  // the view read it already (a promise of GET …/members, M.membersOnce), not read again.
+  M.projectContext = async (ctx, slug, chatLink, members) => {
     const mine = ctx.projects.find((p) => p.full_name === slug);
     if (!mine) throw new M.api.ApiError(M.t("error.not_member", { slug }), 404, "/me", "not_found");
     const pctx = Object.assign({}, ctx, {
@@ -3059,9 +3070,9 @@ window.Maity = window.Maity || {};
     });
     pctx.onEvents = (fn) => { pctx.listeners.push(fn); };
     pctx.link = (view, ...rest) => (view === "chat" ? chatLink(slug, rest[0]) : projectLink(slug, view, ...rest));
-    const [project, members] = await Promise.all([M.api.get(pctx.base), M.api.getAll(pctx.base + "/members")]);
+    const [project, list] = await Promise.all([M.api.get(pctx.base), members || M.api.getAll(pctx.base + "/members")]);
     pctx.project = project;
-    return withMembers(pctx, members.items);
+    return withMembers(pctx, list.items);
   };
   // The same for a public project the reader is no member of, where an agent of theirs is (trust
   // `outside`): the outsider's reads of the dashed tab (outsiderContext), for the direct chat with that

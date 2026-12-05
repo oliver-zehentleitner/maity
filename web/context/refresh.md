@@ -590,3 +590,42 @@ chain case included.
   session is still active would lose its banner, which §2.6.5 keeps.
 - Making the banners' reads part of `/bootstrap`: a contract change, which is not in
   these cards.
+
+## The team views keep a read for one drawing, and the write that changes it drops it
+
+**Id:** eb167a08-2394-45a6-856d-491c7f133725
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-2f0xe9mgft0c (finding 26 of the web clean-up audit, tsk-3jt5w07yskb6: repeated reads on the team and agents views; its risk, stale data after a save), 2026-12-05; web/js/agents-page.js, web/js/invitations.js, web/js/app.js `M.membersOnce`/`M.membersAgain`
+**See:** refresh.md#a-page-switch-draws-from-the-session-me-and-project-it-kept-and-reads-them-again-behind-the-view — f71932e2-191d-492b-aef9-02a274a8855c — as of 2026-12-05
+**Revisit when:** one of these views gains a write that does not go through the path named here, an event feed on /agents or /invite, or the dashboard gains a shared request cache
+
+Four reads are kept for one drawing of a view and dropped by the write that changes them:
+
+- **/agents, the members of each project** (`M.membersOnce`): the list's draw reads them, and a
+  row opened takes them from there instead of reading them again. Every later draw follows a
+  save, a deletion, a profile made or a join, and reads them anew (`M.membersAgain`); a
+  revocation's recount does the same, and a join made or withdrawn makes the next join panel in
+  that project read them anew. A read that fails is not kept.
+- **A project's Agents page, the other projects' members**: read once for the page. A save
+  there reads this project's members only; it cannot change another project's rows.
+- **/agents/placements, `GET /runners`**: read once for all sections. Nothing on the tab
+  writes runners; its actions write placements, which each section reads again.
+- **/invite, each project's context and its two panels** (with the form, a list only):
+  choosing a project again draws them from there. A create or a revoke in one panel drops the
+  project's other panel.
+
+**Reason:** each of these was read again for every row opened, every section, every save or
+every choice, with nothing new to show. A cache that the writes on the same page drop, and
+that the next drawing does not inherit, keeps each view as fresh after one's own save as
+before. A change made elsewhere (another tab, another person) shows when the view is drawn
+again, as it did for the reads that were already kept per drawing.
+
+**Rejected alternatives:**
+- Dropping the kept reads on any write of the tab (`M.onWrite`, as the page-switch cache
+  does): `M.membersOnce` also serves the inbox, the Lead button and Chat access, whose behaviour
+  after their own writes would change with it; and a placement's Stop would drop the runners
+  that no placement write changes. Naming the write per cache keeps each rule visible where
+  the cache is.
+- Keeping nothing (the state before): the repeated reads finding 26 counted.

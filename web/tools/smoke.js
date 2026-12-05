@@ -8250,7 +8250,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const reads = new Set((await plGet("/me")).projects.map((x) => x.full_name));
     const where = new Set((await plGetAll("/agents")).items.filter((a) => a.owner_id === me && !a.deleted_at)
       .flatMap((a) => (a.memberships || []).map((m) => m.project)).filter((full) => reads.has(full)));
+    // GET /runners is read once for every section of the tab (tsk-2f0xe9mgft0c), not once per project.
+    const rnGetAll = win.Maity.api.getAll;
+    let rnReads = 0;
+    win.Maity.api.getAll = (p) => { if (p === "/runners") rnReads += 1; return rnGetAll(p); };
     await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+    const rnFirst = rnReads;
     const boxes = main.querySelectorAll("section.placements");
     const here = boxes.find((b) => text(b.childNodes[0]).includes("maintainer/maity"));
     const ids = boxes.map((b) => b.getAttribute("aria-labelledby"));
@@ -8261,6 +8266,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && new Set(ids).size === ids.length && ids.every((id) => byId(id) && byId(id).tagName === "H3"),
       "placements: /agents/placements has a section per project with an agent of one's own, only their rows, no start form, unique headings "
         + JSON.stringify({ sections: boxes.length, projects: [...where], own: ownRows, ids }));
+    expect(boxes.length >= 2 && rnFirst === 1, "placements: /agents/placements reads GET /runners once for its " + boxes.length + " sections (" + rnFirst + " reads)");
+    // A Stop there: the section reads its placements again and shows the new state; the runners
+    // read for the tab stay (no write here changes them), and the tab drawn again reads them anew.
+    // Answered without touching the fixtures: the placement reads as stopped after the PATCH.
+    const rnPatch = win.Maity.api.patch;
+    let rnStopped = null;
+    win.Maity.api.patch = (p, b) => { if (p.includes("/placements/")) { rnStopped = p.split("/").pop(); return Promise.resolve({}); } return rnPatch(p, b); };
+    win.Maity.api.getAll = (p) => {
+      if (p === "/runners") rnReads += 1;
+      return rnGetAll(p).then((r) => (rnStopped && /\/placements$/.test(p)
+        ? Object.assign({}, r, { items: r.items.map((x) => (x.id === rnStopped ? Object.assign({}, x, { desired: "stopped" }) : x)) }) : r));
+    };
+    const rnStop = here && here.querySelectorAll("li.placement").map((li) => [li, btn(li, "Stop")]).find(([, b]) => b);
+    if (rnStop) { rnStop[1].click(); for (let k = 0; k < 8; k++) await tick(); }
+    const rnId = rnStop && rnStop[0].attrs["data-placement"];
+    const rnRow = rnId && main.querySelectorAll("li.placement").find((li) => li.attrs["data-placement"] === rnId);
+    const rnAfterStop = rnReads;
+    win.Maity.api.patch = rnPatch;
+    rnStopped = null;
+    await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+    win.Maity.api.getAll = rnGetAll;
+    expect(rnRow && text(rnRow.querySelector("dl.facts")).includes("Wantedstopped") && rnAfterStop === 1 && rnReads === 2,
+      "placements: a Stop on /agents/placements draws the stopped row without reading the runners again; the tab drawn again reads them "
+        + JSON.stringify({ id: rnId, afterStop: rnAfterStop, reads: rnReads }));
   }
   // Only the projects where an agent of one's own is a member get a section (spq4's gap at #1667): with the
   // profiles' memberships of maintainer/sample taken away, one section; with none left, one sentence.
@@ -13652,7 +13681,72 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const rcBtn = rcRevoke();
     if (rcBtn) { rcBtn.click(); await rcSettle(); }
     expect(rcBtn && rcGets.includes(RCM) && !rcFailed(), "agents page: a revocation in an open row reads the members again for the instance count");
+    // Opening a row takes the members the list was drawn from (M.membersOnce, tsk-2f0xe9mgft0c):
+    // no member list is read again for its instances.
+    const rcLists = () => rcGets.filter((p) => /\/members$/.test(p));
+    await go("#/agents"); await rcSettle();
+    rcGets.length = 0;
+    for (let guard = 0; guard < 10; guard++) {
+      const closed = main.querySelectorAll("button.agent-manage").find((b) => b.getAttribute("aria-expanded") === "false");
+      if (!closed) break;
+      closed.click(); await rcSettle();
+    }
+    const rcOpenedReads = rcLists();
+    // (The revocation above went to the fixtures: agt-b's credential is revoked, so no Revoke is left.)
+    const rcParts = main.querySelectorAll(".agent-instances").filter((d) => d.querySelector(".member-credentials"));
+    expect(main.querySelectorAll("tr.agent-manage").length >= 2 && rcParts.length >= 2 && !rcOpenedReads.length,
+      "agents page: opening the rows reads no member list again, each row's instances drawn " + JSON.stringify([rcOpenedReads, rcParts.length]));
+    // A save draws the list again from members read after it: the row's count and the card's line
+    // show what the hub says now, not what the list was first drawn from.
+    let rcN = null;
+    win.Maity.api.getAll = (p) => {
+      rcGets.push(p);
+      if (p !== RCM || rcN === null) return rcAll(p);
+      return rcAll(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-b"
+        ? Object.assign({}, x, { instances: Array.from({ length: rcN }, (_, i) => ({ instance: "i" + i, revoked_at: null })) }) : x)) }));
+    };
+    const rcSave = async (name) => {
+      win.Maity.api.patch = (p, b) => Promise.resolve(Object.assign({ id: "agt-b" }, b));
+      const field = byId("agent-name-agt-b");
+      const form = field && main.querySelectorAll("form.agent-edit").find((f) => f.querySelectorAll("input").includes(field));
+      if (form) { field.value = name; form.dispatch("submit"); }
+      await rcSettle();
+      win.Maity.api.patch = rcPatch;
+      return !!form;
+    };
+    const rcLine = () => {
+      const card = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === "agt-b");
+      const line = card && card.querySelectorAll("li.agent-membership").find((li) => text(li).startsWith("maintainer/maity"));
+      return line ? text(line) : "";
+    };
+    rcN = 9;
+    const rcSaved9 = await rcSave("Agent B, nine");
+    const rcActive = (n) => new RegExp("· " + n + " (of \\d+ )?instances? active").test(rcLine());
+    expect(rcSaved9 && rcCount() === "9 active" && rcActive(9) && !rcFailed(),
+      "agents page: a save draws the count and the card from members read after it " + JSON.stringify([rcCount(), rcLine()]));
+    // A project's Agents page: a save reads this project's members once, no other project's
+    // (they cannot change by a save here); the row and the card show the new state.
+    rcN = null;
+    await go("#/maintainer/maity/agents/agt-b"); await rcSettle();
+    const paCount = () => {
+      const row = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-b");
+      return row ? text(row.querySelectorAll("td")[2]) : "";
+    };
+    rcGets.length = 0;
+    rcN = 4;
+    const paSaved = await rcSave("Agent B, four");
+    const paReads = rcLists();
+    expect(paSaved && JSON.stringify(paReads) === JSON.stringify([RCM]) && paCount() === "4 active" && rcActive(4),
+      "agents page (project): a save reads only this project's members, once, and draws the new count " + JSON.stringify([paReads, paCount(), rcLine()]));
+    rcN = null;
     win.Maity.api.getAll = rcAll; win.confirm = rcConfirm;
+    // Back to /agents with every row open, as the checks below read it.
+    await go("#/agents"); await rcSettle();
+    for (let guard = 0; guard < 10; guard++) {
+      const closed = main.querySelectorAll("button.agent-manage").find((b) => b.getAttribute("aria-expanded") === "false");
+      if (!closed) break;
+      closed.click(); await rcSettle();
+    }
   }
   const agCards = () => main.querySelectorAll("li.agent-card");
   const agCard = (id) => agCards().find((li) => li.getAttribute("data-agent") === id);
@@ -18201,6 +18295,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(ivBox().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === "inv-0003"), "Revoke").click(); for (let k = 0; k < 6; k++) await tick();
   expect(ivDels[0] === "/projects/maintainer/maity/invitations/inv-0003" && ivItems().includes("inv-0003:revoked") && text(ivBox()).includes("Revoked; the link no longer works."),
     "invite: an open invitation revoked, said so");
+  // /invite keeps each project's context and panels (tsk-2f0xe9mgft0c): choosing a project again
+  // reads nothing; a create in a project's form drops its list kept from before, so the list shows it.
+  {
+    const kpGet = win.Maity.api.get, kpGetAll = win.Maity.api.getAll;
+    const kpReads = [];
+    win.Maity.api.get = (p) => { if (p.startsWith("/projects/")) kpReads.push(p); return kpGet(p); };
+    win.Maity.api.getAll = (p) => { if (p.startsWith("/projects/")) kpReads.push(p); return kpGetAll(p); };
+    const kpChoose = async (full) => { const pick = byId("invitations-project"); pick.value = full; pick.dispatch("change"); for (let k = 0; k < 10; k++) await tick(); };
+    const kpOther = () => main.querySelectorAll(".invitations-others section.invitations")[0];
+    await go("#/maintainer/maity/inbox"); await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 8; k++) await tick();
+    await kpChoose("maintainer/sample");
+    const kpListed = kpOther() ? kpOther().querySelectorAll("li.invite-item").length : -1;
+    kpReads.length = 0;
+    await kpChoose("maintainer/maity");
+    const kpBack = kpReads.slice();
+    await kpChoose("maintainer/sample");
+    const kpBackAgain = kpReads.slice();
+    expect(byId("invitations-project").value === "maintainer/sample" && kpOther() && text(kpOther()).includes("Maity") && kpListed > 0
+      && !kpBack.length && !kpBackAgain.length,
+      "invite: choosing a project again on /invite reads neither its context nor its invitations again " + JSON.stringify([kpBack, kpBackAgain]));
+    await kpChoose("maintainer/maity");
+    byId("invite-address").value = "kept@example.org";
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    await kpChoose("maintainer/sample");
+    const kpAfter = kpOther() ? kpOther().querySelectorAll("li.invite-item").length : -1;
+    expect(kpAfter === kpListed + 1 && text(kpOther()).includes("kept@example.org"),
+      "invite: a create in a project's form, then another project chosen: that project's list shows the new invitation " + JSON.stringify([kpListed, kpAfter]));
+    win.Maity.api.get = kpGet; win.Maity.api.getAll = kpGetAll;
+  }
   // A project's own roles can be invited to (tsk-0e7mrvccjttn): after the built-in ones, with their base,
   // on any base; the fixture takes one and refuses a role the project does not have, as the hub does.
   const ivOwnPut = async (custom) => win.Maity.api.put("/projects/maintainer/maity/roles",

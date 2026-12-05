@@ -142,7 +142,8 @@ window.Maity = window.Maity || {};
   // opts (all optional): `own` lists only the placements of one's own agents and offers no start
   // (the /agents tab, one section per project); `title` replaces the heading's words; `id` makes
   // the heading's id unique where one page holds several sections; `level` is the heading's
-  // element, `h2` where the section is the page itself (the project's tab), else `h3`.
+  // element, `h2` where the section is the page itself (the project's tab), else `h3`; `runners` is
+  // GET /runners as the page read it for all its sections (a promise), not read again here.
   async function section(ctx, credentials, opts) {
     opts = opts || {};
     const titleId = "placements-title" + (opts.id ? "-" + opts.id : "");
@@ -165,7 +166,7 @@ window.Maity = window.Maity || {};
     // only those whose owner one is count (placements.py _has_right).
     let mine = new Set();
     try {
-      mine = new Set((await M.api.getAll("/runners")).items.filter((r) => r.owner_id === ctx.me.id).map((r) => r.id));
+      mine = new Set((await (opts.runners || M.api.getAll("/runners"))).items.filter((r) => r.owner_id === ctx.me.id).map((r) => r.id));
     } catch (err) { /* no runner of one's own known */ }
     // The agent profile's owner. A placement that admits a profile that is not a member yet
     // (§15.6) runs no membership to name the owner until its first pickup; only that profile's
