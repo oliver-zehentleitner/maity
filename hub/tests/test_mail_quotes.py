@@ -1,0 +1,404 @@
+"""A notification mail waiting in the outbox is rebuilt when what it quotes changed before it
+leaves (docs/api.md §18.5, hub/context/notifications.md e16ac0fb).
+
+Every test builds a real mail, changes what it quotes the way the hub does (a redaction, a
+rewrite), delivers through the fake SMTP server and looks at what left the hub and what the
+mailer builds next. Each is checked against its counter-case: a mail whose quotes did not change
+goes out as before."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import Engine, event, select, update
+
+from maity_hub import events
+from maity_hub import tables as t
+from maity_hub.mail import outbox
+from maity_hub.notifications import quotes
+from tests import flow
+from tests.conftest import ClientFactory
+from tests.smtpfake import FakeSmtp, Script
+from tests.test_notification_address import S, mail_env, outbox_rows
+from tests.test_notification_mail import _only_in_queue, hourly_chat, notifications, run, setup
+from tests.test_notification_mail import at as at  # noqa: F401  (the clock fixture)
+
+P = "/projects/maintainer/maity"
+
+
+def _chat(agent: flow.Agent, body: str) -> int:
+    sent = agent.post(f"{P}/conversations/{agent.id}/messages", {"body": body})
+    assert sent.status_code in (200, 201), sent.text
+    return int(sent.json()["seq"])
+
+
+def _redact(owner: flow.Human, seq: int) -> None:
+    done = owner.post(f"{P}/events/{seq}/redact", {"reason": "taken back"})
+    assert done.status_code == 200, done.text
+
+
+def _deliver(engine: Engine, row_id: int, script: Script | None = None) -> tuple[Any, Any]:
+    """Send what is due with only this row in the queue: the row after, and the server's record."""
+    _only_in_queue(engine, row_id)
+    server = FakeSmtp(script or Script())
+    try:
+        outbox.send_due(engine, mail_env(server.port).mail, None)
+    finally:
+        server.close()
+    [after] = [r for r in outbox_rows(engine) if r.id == row_id]
+    return after, server.record
+
+
+def _content_on(owner: flow.Human, kind: str = "chat", mode: str = "immediate") -> None:
+    assert (
+        owner.patch(S, {"email": {"kinds": {kind: {"mode": mode, "content": True}}}}).status_code
+        == 200
+    )
+
+
+def _sent_marks(engine: Engine, human_id: str) -> set[str]:
+    with engine.connect() as conn:
+        return set(
+            conn.execute(
+                select(t.mail_item_sent.c.item).where(t.mail_item_sent.c.human_id == human_id)
+            ).scalars()
+        )
+
+
+def _admitted(engine: Engine) -> int:
+    with engine.connect() as conn:
+        found = conn.execute(
+            select(t.mail_budget.c.admitted).where(t.mail_budget.c.kind == "notification")
+        ).scalar()
+    return int(found or 0)
+
+
+# --- an event's tombstone ------------------------------------------------------------------
+
+
+def test_a_chat_mail_redacted_while_it_waits_is_not_sent_and_not_built_again(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    seq = _chat(agent, "the secret words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    assert "the secret words" in mail.body
+    assert mail.headers[quotes.QUOTES_MARK].startswith(f"{seq}:")
+    assert mail.headers[quotes.ITEMS_MARK] == f"e:{seq}"
+    admitted = _admitted(migrated)
+    _redact(owner, seq)
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "dropped" and (after.body, after.headers) == ("", {})
+    assert record.commands == [] and b"secret" not in record.data  # nothing left the hub
+    assert _admitted(migrated) == admitted  # it took no place in the budget
+    at(minutes=5)
+    run(migrated)
+    assert notifications(migrated) == []  # its only item is redacted: nothing to send
+
+
+def test_a_mail_whose_quotes_did_not_change_goes_out_with_its_text(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    _chat(agent, "the tests are green")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "sent"
+    assert b"the tests are green" in record.data
+    assert b"_quotes" not in record.data and b"_items" not in record.data  # marks, not headers
+
+
+def test_a_mail_waiting_for_its_retry_is_checked_again_before_the_retry(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    seq = _chat(agent, "the secret words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    first, record = _deliver(migrated, mail.id, Script(rcpt_reply="451 4.3.0 try again later"))
+    assert (first.status, first.attempts) == ("waiting", 1)  # a retry with backoff
+    assert "RCPT" in record.commands
+    _redact(owner, seq)
+    at(minutes=30)  # past the backoff
+    after, again = _deliver(migrated, mail.id)
+    assert after.status == "dropped"
+    assert again.commands == []  # the retry never reached the server
+
+
+def test_a_mail_queued_before_the_marks_existed_goes_out_as_before(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """A row without `_quotes` (queued by the release before) is not compared."""
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    seq = _chat(agent, "the old words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    legacy = {
+        k: v for k, v in mail.headers.items() if k not in (quotes.QUOTES_MARK, quotes.ITEMS_MARK)
+    }
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.mail_outbox).where(t.mail_outbox.c.id == mail.id).values(headers=legacy)
+        )
+    _redact(owner, seq)
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "sent"
+    assert b"the old words" in record.data
+
+
+# --- digests -------------------------------------------------------------------------------
+
+
+def _hourly_digest(owner: flow.Human, agent: flow.Agent, engine: Engine, move: Any, n: int) -> Any:
+    hourly_chat(owner)
+    _content_on(owner, mode="hourly")
+    run(engine)  # starts the hourly clock
+    seqs = [_chat(agent, f"message number {i:02d}") for i in range(n)]
+    move(minutes=55)  # past the full hour
+    run(engine)
+    [mail] = notifications(engine)
+    return mail, seqs
+
+
+def test_a_digest_with_one_of_thirty_redacted_is_rebuilt_without_it(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    owner, agent = setup(make_client, migrated)
+    mail, seqs = _hourly_digest(owner, agent, migrated, at, 30)
+    assert all(f"message number {i:02d}" in mail.body for i in range(30))
+    _redact(owner, seqs[7])
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "dropped" and record.commands == []
+    assert not {f"e:{s}" for s in seqs} & _sent_marks(migrated, owner.id)  # handed back
+    at(minutes=56)
+    run(migrated)
+    [rebuilt] = notifications(migrated)
+    assert rebuilt.id != mail.id
+    assert "message number 07" not in rebuilt.body
+    assert all(f"message number {i:02d}" in rebuilt.body for i in range(30) if i != 7)
+    assert rebuilt.subject == "[Maity] 29 updates"
+    marks = _sent_marks(migrated, owner.id)
+    assert {f"e:{s}" for s in seqs if s != seqs[7]} <= marks and f"e:{seqs[7]}" not in marks
+    # The rebuilt mail goes out, and nothing is built a third time.
+    out, sent = _deliver(migrated, rebuilt.id)
+    assert out.status == "sent" and b"message number 29" in sent.data
+    at(minutes=58)
+    run(migrated)
+    assert notifications(migrated) == []
+
+
+def test_a_mail_whose_every_item_was_redacted_sends_nothing(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    owner, agent = setup(make_client, migrated)
+    mail, seqs = _hourly_digest(owner, agent, migrated, at, 2)
+    for seq in seqs:
+        _redact(owner, seq)
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "dropped" and record.commands == []
+    at(minutes=56)
+    run(migrated)
+    assert notifications(migrated) == []
+
+
+# --- rewrites that keep the event (`redacted` stays false) ----------------------------------
+
+
+def _card_mentioning_owner(agent: flow.Agent, title: str) -> dict[str, Any]:
+    made = agent.post(f"{P}/tasks", {"title": title, "body": "@maintainer please look"})
+    assert made.status_code == 201, made.text
+    card: dict[str, Any] = made.json()
+    return card
+
+
+def test_a_card_title_rewritten_in_a_mention_rebuilds_the_mail_with_the_placeholder(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """A jour fixe proposal's redaction rewrites `task.title` in the card's `mentioned` events
+    in place; the event is not marked redacted."""
+    from maity_hub.jourfixe import redaction
+
+    owner, agent = setup(make_client, migrated)
+    owner.patch(S, {"email": {"kinds": {"mention": {"mode": "immediate"}}}})
+    card = _card_mentioning_owner(agent, "Ship the private plan")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    assert "Ship the private plan" in mail.subject + mail.body
+    with events.transaction(migrated) as conn:
+        row = conn.execute(select(t.card).where(t.card.c.id == card["id"])).one()
+        mark = redaction.mark("taken back", owner.id)
+        redaction._redact_card(conn, row, ("Ship the private plan", None, "", ""), mark, None)
+        mentioned = conn.execute(select(t.event).where(t.event.c.kind == "mentioned")).one()
+    assert mentioned.redacted is False  # a rewrite, not a tombstone
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "dropped" and record.commands == []
+    at(minutes=6)
+    run(migrated)
+    [rebuilt] = notifications(migrated)
+    assert "Ship the private plan" not in rebuilt.subject + rebuilt.body
+    assert redaction.REDACTED_TITLE in rebuilt.subject + rebuilt.body
+
+
+def test_a_request_title_replaced_under_a_withdrawn_item_rebuilds_the_mail(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """A jour fixe proposal's redaction writes the placeholder into its decision request's row
+    (`redaction._redact_request`); a `request_withdrawn` item quotes the title from that row.
+    Here only that row write is made, the event left as it is, so the test holds the title path
+    whichever of the request's events the redaction also tombstones."""
+    from maity_hub.jourfixe import redaction
+
+    owner, _ = setup(make_client, migrated)
+    agent = flow.agent(make_client, owner, role="admin")  # one that may answer, so withdraw
+    asked = owner.post(
+        f"{P}/requests", {"class": "decision", "title": "Go private?", "to": agent.id}
+    )
+    assert asked.status_code == 201, asked.text
+    request_id = asked.json()["id"]
+    gone = agent.post(f"{P}/requests/{request_id}/withdraw", {"reason": "moot"})
+    assert gone.status_code == 200, gone.text
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    assert "withdrew: Go private?" in mail.subject
+    with migrated.begin() as conn:  # the row write of `_redact_request`, the events untouched
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == request_id)
+            .values(title=redaction.REDACTED_TITLE, summary=None)
+        )
+        withdrawn = conn.execute(select(t.event).where(t.event.c.kind == "request_withdrawn")).one()
+    assert withdrawn.redacted is False
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "dropped" and record.commands == []
+    at(minutes=6)
+    run(migrated)
+    [rebuilt] = notifications(migrated)
+    assert "Go private?" not in rebuilt.subject + rebuilt.body
+    assert redaction.REDACTED_TITLE in rebuilt.subject
+
+
+# --- the note and history rewrites ---------------------------------------------------------
+
+
+def test_a_note_redaction_changes_the_digest_of_the_events_it_rewrites(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """A note's redaction rewrites its `note_added` event in place. No notification item comes
+    from a note event today, so no mail quotes one; the digest still sees the rewrite, and a
+    waiting mail that quotes something else is not touched by it."""
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    _chat(agent, "unrelated words")
+    card = owner.post(f"{P}/tasks", {"title": "Card"}).json()
+    note = agent.post(f"{P}/tasks/{card['id']}/notes", {"body": "a private note"})
+    assert note.status_code == 201, note.text
+    with migrated.connect() as conn:
+        added = conn.execute(select(t.event).where(t.event.c.kind == "note_added")).one()
+        before = quotes.state(conn, [added.seq])
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    done = owner.post(
+        f"{P}/tasks/{card['id']}/notes/{note.json()['id']}/redact",
+        {"reason": "taken back", "base_version": 1},
+    )
+    assert done.status_code == 200, done.text
+    with migrated.connect() as conn:
+        assert (
+            conn.execute(select(t.event.c.redacted).where(t.event.c.seq == added.seq)).scalar()
+            is False
+        )
+        assert quotes.state(conn, [added.seq]) != before
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "sent" and b"unrelated words" in record.data
+
+
+def test_a_history_redaction_changes_the_digest_of_the_event_it_rewrites(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """A history entry's redaction rewrites the values in its write's `task_updated` event in
+    place; the digest sees it, a waiting mail quoting something else goes out."""
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    _chat(agent, "unrelated words")
+    card = owner.post(f"{P}/tasks", {"title": "Card"}).json()
+    assert owner.patch(f"{P}/tasks/{card['id']}", {"title": "secret-ish"}).status_code == 200
+    entries = owner.get(f"{P}/tasks/{card['id']}/history").json()["items"]
+    entry = next(e for e in entries if e["field"] == "title")
+    with migrated.connect() as conn:
+        updated = conn.execute(
+            select(t.event).where(t.event.c.kind == "task_updated").order_by(t.event.c.seq.desc())
+        ).first()
+        assert updated is not None
+        before = quotes.state(conn, [updated.seq])
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    done = owner.post(
+        f"{P}/tasks/{card['id']}/history/{entry['id']}/redact", {"reason": "taken back"}
+    )
+    assert done.status_code == 200, done.text
+    with migrated.connect() as conn:
+        assert quotes.state(conn, [updated.seq]) != before
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "sent" and b"unrelated words" in record.data
+
+
+# --- the lock order ------------------------------------------------------------------------
+
+
+def test_a_give_back_takes_the_account_lock_before_the_claim_and_the_settings_after(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """The account lock first (a deletion takes it exclusively before it empties the outbox
+    rows), then the claim of the row, then the human's settings row a mailer pass holds."""
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    seq = _chat(agent, "the secret words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    _redact(owner, seq)
+    _only_in_queue(migrated, mail.id)
+    seen: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        seen.append(" ".join(statement.split()))
+
+    event.listen(migrated, "before_cursor_execute", record)
+    try:
+        after, _ = _deliver(migrated, mail.id)
+    finally:
+        event.remove(migrated, "before_cursor_execute", record)
+    assert after.status == "dropped"
+
+    def first(test: Any) -> int:
+        return next(i for i, s in enumerate(seen) if test(s))
+
+    lock = first(lambda s: "FROM account_lock" in s)
+    # The claim: the one UPDATE of the row that sets `not_before` (`outbox._claim`).
+    claim = first(
+        lambda s: s.startswith("UPDATE mail_outbox SET") and "not_before" in s.split("WHERE")[0]
+    )
+    unmark = first(lambda s: s.startswith("DELETE FROM mail_item_sent"))
+    settings = max(
+        i
+        for i, s in enumerate(seen[:unmark])
+        if s.startswith("SELECT notification_settings.human_id")
+    )
+    assert lock < claim < settings < unmark
+    if migrated.dialect.name != "sqlite":  # SQLite locks the whole database instead
+        assert "FOR SHARE" in seen[lock] or "LOCK IN SHARE MODE" in seen[lock]
+        assert "FOR UPDATE" in seen[settings]

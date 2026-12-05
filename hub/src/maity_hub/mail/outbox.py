@@ -8,7 +8,8 @@ false` holds every mail. A failure of the instance's own setting (connection, TL
 `AUTH`) is retried with backoff for up to 24 hours, whoever the mail was for. One row
 never stops the outbox: a row whose message cannot be built, or whose handling fails in
 any other way than the database, is `failed`, logged without its content, and the pass
-goes on with the next row.
+goes on with the next row. A notification mail whose quoted events changed since it was built
+is not sent: its items go back to the mailer, which builds a new mail (`notifications.quotes`).
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from maity_hub import clock, worker_runs, write_guard
 from maity_hub import tables as t
 from maity_hub.mail import headers, settings, smtp
 from maity_hub.mail.environment import MailEnvironment
-from maity_hub.notifications import records, retention
+from maity_hub.notifications import quotes, records, retention
 
 log = logging.getLogger(__name__)
 
@@ -129,7 +130,14 @@ def _deliver(engine: Engine, resolved: settings.Resolved, row: Any) -> int:
     The message is built before the row is admitted: a row that cannot be built is
     `failed` in the claim's own transaction and takes no place in its kind's budget, so
     it neither comes back on the next pass nor holds back the mail behind it."""
+    marks = row.headers or {}
+    quoting = row.human_id is not None and bool(marks.get(quotes.QUOTES_MARK))
     with engine.begin() as conn:
+        if quoting:
+            # The human's account lock first, shared, before the claim: a give-back writes the
+            # human's rows, and a deletion takes this lock exclusively before it empties the
+            # outbox rows, so taken after the claim the two could wait for each other.
+            write_guard.share(conn, row.human_id)
         if not _claim(conn, row.id):
             return 0  # another process took it
         if _disabled_address(conn, row):
@@ -137,6 +145,12 @@ def _deliver(engine: Engine, resolved: settings.Resolved, row: Any) -> int:
             return 0
         if _membership_ended(conn, row):
             _finish(conn, row.id, "dropped")  # it carries a project they left (§18.5)
+            return 0
+        if quoting and quotes.changed(conn, marks):
+            # What it quotes was redacted or rewritten since it was built: the items go back
+            # to the mailer, which builds a new mail from them as they are now (§18.5).
+            _finish(conn, row.id, "dropped")
+            quotes.give_back(conn, row.human_id, marks)
             return 0
         try:
             mail = _built(resolved, row)

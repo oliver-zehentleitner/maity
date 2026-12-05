@@ -35,7 +35,15 @@ from maity_hub.mail import outbox
 from maity_hub.mail import settings as mail_settings
 from maity_hub.mail.environment import MailEnvironment
 from maity_hub.mail.text import defang, quoted, subject_line
-from maity_hub.notifications import items, listing, preferences, presence, records, retention
+from maity_hub.notifications import (
+    items,
+    listing,
+    preferences,
+    presence,
+    quotes,
+    records,
+    retention,
+)
 from maity_hub.notifications.items import Item
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
@@ -419,10 +427,26 @@ def _send(
         extra_headers={
             **_unsubscribe_headers(links[kinds[0]]),
             outbox.MEMBERSHIPS_MARK: _memberships_of(where, chosen),
+            quotes.QUOTES_MARK: _quotes_of(chosen),
+            quotes.ITEMS_MARK: " ".join(key(i) for i in chosen),
         },
     )
     _mark(conn, row.human_id, chosen)
     return 1
+
+
+def _quotes_of(chosen: list[Item]) -> str:
+    """The digest of each event the mail quotes (the items `compose` shows), from the data
+    each item was derived from, not a read of its own: a rewrite that commits while the mail is
+    built then differs at send time too, and the outbox hands the items back (§18.5,
+    context/notifications.md e16ac0fb)."""
+    return quotes.mark(
+        {
+            i.seq: quotes.digest(i.quoted_from)
+            for i in chosen[:DIGEST_MAX]
+            if i.seq is not None and i.quoted_from is not None
+        }
+    )
 
 
 def _memberships_of(where: items.Scope, chosen: list[Item]) -> str:
