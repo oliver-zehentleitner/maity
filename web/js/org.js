@@ -239,5 +239,5 @@ window.Maity = window.Maity || {};
     });
   }
 
-  M.org = { buildTree, drawTree, follow, contains };
+  M.org = { drawTree, follow };
 })(window.Maity);

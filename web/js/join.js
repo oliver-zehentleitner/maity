@@ -221,7 +221,7 @@ window.Maity = window.Maity || {};
     const refused = new Set();
     const checkHandle = () => {
       const v = handle.value.trim();
-      const taken = v && profiles.items.find((p) => !p.deleted_at && p.handle === v);
+      const taken = v && profiles.items.find((p) => p.handle === v);
       const bad = !HANDLE.test.test(v);
       handleState.className = "hint handle-state" + (!v ? "" : bad || taken || refused.has(v) ? " field-error" : " ok");
       handleState.textContent = !v ? ""
@@ -530,10 +530,8 @@ window.Maity = window.Maity || {};
     // own, so the caller is the subordinate's owner: oneself and one's own agents apply at once,
     // anyone else is a cross-owner edge, said so in its option, that waits for consent (filed at
     // the exchange for a first join, at once by the PATCH below for an agent already here).
-    const ownBoss = (x) => x.id === ctx.me.id || (x.kind === "agent" && x.owner_id === ctx.me.id);
-    const bossLabel = (x) => (x.id === ctx.me.id ? M.t("members.reports.you", { name: x.display_name })
-      : ownBoss(x) ? M.t("members.reports.agent", { name: x.display_name, handle: M.dom.handleOf(ctx, x) })
-      : M.t("members.reports.cross", { name: x.display_name, handle: M.dom.handleOf(ctx, x) }));
+    // Each option as the owner's Reports to on Members names it (M.trust.bossLabel).
+    const bossLabel = (x) => M.trust.bossLabel(ctx, x);
     // A guest is never reported to (§2.3). A member's own join offers oneself and one's own
     // managers here only (§3.1), oneself first and chosen; an admin's, every other member too.
     // A manager by the literal role, as the hub checks it: not a project role based on manager.
@@ -558,16 +556,8 @@ window.Maity = window.Maity || {};
     // The boss asked for while a consent is open, per member: chosen again, it is not asked twice.
     const asked = new Map();
     const bossNow = (m) => (asked.has(m.id) ? asked.get(m.id) : m.reports_to || "");
-    const closesCircle = (m, boss) => {
-      const byId = Object.fromEntries(ctx.members.map((x) => [x.id, x]));
-      for (let at = boss, seen = new Set(); at && !seen.has(at); at = byId[at] && byId[at].reports_to) {
-        if (at === m.id) return true;
-        seen.add(at);
-      }
-      return false;
-    };
     function memberReportsOptions(m) {
-      const list = ctx.members.filter((x) => !x.removed_at && !M.trust.guest(x) && x.id !== m.id && !closesCircle(m, x.id));
+      const list = ctx.members.filter((x) => !x.removed_at && !M.trust.guest(x) && x.id !== m.id && !M.trust.closesCircle(ctx.members, m, x.id));
       const now = bossNow(m);
       append(clear(memberReports), h("option", { value: "" }, M.t("join.reports.nobody")),
         list.map((x) => h("option", { value: x.id }, bossLabel(x))),
@@ -928,7 +918,7 @@ window.Maity = window.Maity || {};
           }
           const name = profileName(member.id);
           // 202: the edge waits for the other side's consent (§6.2), the membership as it was.
-          if (answer && answer.class === "consent" && /^req-/.test(answer.id || "")) {
+          if (M.trust.isConsent(answer)) {
             asked.set(member.id, to || "");
             bossWaits = true;
             bossSaid = M.t("join.reports.waiting", { name, boss: ctx.nameOf(to), id: answer.id });
