@@ -7643,6 +7643,10 @@
     "en": "bb5a3fe1d8447450",
     "text": "3fc4c1db429f9644"
   },
+  "jfa.answer.unread": {
+    "en": "1f4917f63f09d874",
+    "text": "bf25d864888f3cce"
+  },
   "jfa.answer.withdraw": {
     "en": "ba6f0e181173c31b",
     "text": "218bee530a571e8c"
@@ -7682,6 +7686,10 @@
   "jfa.answers.title": {
     "en": "e812ba460a034a9b",
     "text": "86cbc6cc607902c5"
+  },
+  "jfa.answers.unread": {
+    "en": "ee8f0a7676ae744f",
+    "text": "cb776a92856ef4f9"
   },
   "jfa.failed": {
     "en": "06bf0159246b4b8e",
@@ -7866,6 +7874,10 @@
   "jfa.report.hint": {
     "en": "4ff90718ef994267",
     "text": "666ae1475ee74d02"
+  },
+  "jfa.report.prefs_unread": {
+    "en": "e3adbf179034d729",
+    "text": "495377d681100513"
   },
   "jfa.report.redact_title": {
     "en": "5bce72f14f4edc12",
