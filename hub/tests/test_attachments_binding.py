@@ -173,6 +173,56 @@ def test_naming_attachments_in_a_closed_project_or_without_a_store_is_refused(
     assert again.json()["error"]["code"] == "attachments_not_configured"
 
 
+@pytest.mark.parametrize("route", ["notice", "chat"])
+def test_a_project_closed_after_an_agent_s_authentication_refuses_its_attachments(
+    stored: ClientFactory,
+    owner: flow.Human,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+) -> None:
+    """The project is archived after the agent's call was authenticated, where its route's
+    name was resolved, and before the route reads its membership: the route decides on the
+    project's state as its own transaction finds it (in a chat, as of the project lock),
+    never on a row the authentication read, and names no attachment in a closed project
+    (§8.7; review A3228 of #2409). The change commits on a connection of its own, where the
+    endpoint asks for its engine: the caller is authenticated by then, and no transaction of
+    the route has begun."""
+    from maity_hub import deps
+    from maity_hub.routes import conversations
+    from maity_hub.routes import events as notices
+
+    agent = flow.agent(stored, owner)
+    named = upload(agent)
+    module: Any = {"notice": notices, "chat": conversations}[route]
+    real = deps.engine_of  # the one the route imported
+    closed: list[bool] = []
+
+    def closing_first(request: Any) -> Any:
+        if not closed:
+            closed.append(True)
+            # The authentication resolved the route's name and bound the project's id to it.
+            assert request.state.caller.project_id_named("maintainer/maity") is not None
+            with migrated.begin() as conn:
+                conn.execute(update(t.project).values(state="archived"))
+        return real(request)
+
+    def send() -> Any:
+        if route == "notice":
+            return say(agent, owner.id, "x", [named])
+        chat = f"/projects/maintainer/maity/conversations/{agent.id}/messages"  # with its owner
+        return agent.post(chat, {"body": "x", "attachments": [named]})
+
+    monkeypatch.setattr(module, "engine_of", closing_first)
+    refused = send()
+    assert closed and refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "project_closed"
+    monkeypatch.setattr(module, "engine_of", real)
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(state="active"))
+    assert send().status_code == 201  # the refused post bound nothing: still pending
+
+
 def test_a_chat_message_carries_attachments_to_its_two_parties_only(
     stored: ClientFactory, owner: flow.Human
 ) -> None:
