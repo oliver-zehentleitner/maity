@@ -4048,7 +4048,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && /^printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo maity-runner install 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(serviceLines[3])
     && JSON.stringify(serviceLines.slice(4)) === JSON.stringify(["sudo systemctl restart maity-runner",
       "systemctl status maity-runner", "journalctl -u maity-runner", "sudo journalctl -u maity-runner --no-pager",
-      "sudo ls/var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
+      "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
       "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
       "sudo apt install gh", "cd / && sudo -u maity-runner -H gh auth login", "cd / && sudo -u maity-runner -H gh auth setup-git",
       "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
