@@ -4,6 +4,8 @@
 # `split: true` makes one page per `##` section (for docs/api.md). `hide` takes headings
 # (exact text, without the `##`) that stay on their page but are left out of the
 # navigation and the page's "On this page" list.
+# A code fence may be indented under the list item it belongs to, as GitHub reads it: the
+# site renders it as a block with a Copy button all the same (tools/site_fences.py).
 
 - group: Start
   pages:
