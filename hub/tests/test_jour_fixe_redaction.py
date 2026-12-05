@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 
 from maity_hub import clock, listening
 from maity_hub import tables as t
@@ -309,6 +309,107 @@ def test_a_redacted_proposal_leaves_the_ticker_decision_on_its_request(round_: R
     [item] = [i for i in listed.json()["items"] if i["type"] == "decision"]
     assert item["detail"]["request_title"] == "[redacted jour fixe proposal]"
     assert not any(text in listed.text for text in MOVED.values())
+
+
+def created_and_answered(
+    conn: Any, _project_id: str, request_id: str, mark: dict[str, Any], actor: Any
+) -> None:
+    """The request's part of a proposal's redaction as a hub before revision
+    20261205184453 did it: the request's title and summary, its created and answered events."""
+    from maity_hub.jourfixe import redaction
+
+    conn.execute(
+        update(t.request)
+        .where(t.request.c.id == request_id)
+        .values(title=redaction.REDACTED_TITLE, summary=None)
+    )
+    for event in redaction._events_of(
+        conn, ("request", request_id), ("request_created", "request_answered")
+    ):
+        redaction._tombstone_event(conn, event.seq, mark, actor)
+
+
+@pytest.mark.parametrize("path", ["repeat", "pass"])
+def test_a_redaction_that_left_request_events_is_completed(
+    round_: Round, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """§20.8: a proposal redacted by a hub of the release before, after the upgrade's pass
+    ran, has its request's forward and claim as written. Repeating the redaction, or the
+    hourly pass, gives each the tombstone of the stored redaction and one notice; the answer
+    written after the redaction, which shows the placeholder, stays as it is; a further
+    repeat and a further pass write nothing."""
+    from maity_hub.jourfixe import redaction, worker
+
+    with round_.engine.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    ada = flow.human(make_client, round_.engine, "ada")
+    factory.membership(round_.engine, project_id, "admin", human_id=ada.id)
+    filed = report(round_, proposals=[{**TO_OWNER, **MOVED, "statement_proposal_id": None}])
+    [request_id] = filed.json()["requests"]
+    path_ = f"/projects/maintainer/maity/requests/{request_id}"
+    assert round_.owner.post(f"{path_}/forward", {"to": "trust:admin"}).status_code == 200
+    assert ada.post(f"{path_}/claim", {}).status_code == 200
+    assert worker.complete_redactions(round_.engine) == 0  # nothing is redacted yet
+    monkeypatch.setattr(redaction, "_redact_request", created_and_answered)
+    assert redact(round_.owner, round_, "proposal:r1").status_code == 200
+    monkeypatch.undo()
+    answered = ada.post(f"{path_}/answer", {"reply_id": "reject"})  # after the redaction
+    assert answered.status_code == 200, answered.text
+
+    def stored() -> dict[str, Any]:
+        with round_.engine.connect() as conn:
+            rows = conn.execute(
+                select(t.event)
+                .where(t.event.c.subject_type == "request", t.event.c.subject_id == request_id)
+                .order_by(t.event.c.seq)
+            ).all()
+        return {r.kind: r for r in rows}
+
+    def notices() -> list[Any]:
+        return [n for n in kinds(round_.engine, "event_redacted") if n.subject_type == "event"]
+
+    before, announced = stored(), notices()
+    assert {k: r.redacted for k, r in before.items()} == {
+        "request_created": True,
+        "request_forwarded": False,
+        "request_claimed": False,
+        "request_answered": False,
+    }
+    assert MOVED["title"] in str(before["request_forwarded"].payload)
+    assert before["request_answered"].payload["title"] == "[redacted jour fixe proposal]"
+    mark = round_.get()["report"]["proposals"][0]["redaction"]
+
+    def again() -> int | None:
+        if path == "pass":
+            return worker.complete_redactions(round_.engine)
+        done = redact(round_.owner, round_, "proposal:r1", reason="another reason")
+        assert done.status_code == 200, done.text
+        assert done.json()["report"]["proposals"][0]["redaction"] == mark  # as it was stored
+        return None
+
+    assert again() in (None, 2)
+    after = stored()
+    tombstone = {"redacted": True, "at": mark["at"], "by": round_.owner.id, "reason": "a secret"}
+    for kind in ("request_forwarded", "request_claimed"):
+        assert after[kind].redacted and after[kind].payload == tombstone, kind
+    assert tuple(after["request_created"]) == tuple(before["request_created"])
+    assert tuple(after["request_answered"]) == tuple(before["request_answered"])
+    new = notices()[len(announced) :]
+    assert [(n.subject_id, n.payload, n.audience) for n in new] == [
+        (str(after[kind].seq), {"seq": after[kind].seq, "reason": "a secret"}, after[kind].audience)
+        for kind in ("request_forwarded", "request_claimed")
+    ]
+    with round_.engine.connect() as conn:
+        owner = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.human_id == round_.owner.id)
+        ).scalar_one()
+    assert {n.actor_membership for n in new} == {owner}  # by the proposal's redactor
+    count = len(kinds(round_.engine, "event_redacted"))
+    assert again() in (None, 0)
+    assert worker.complete_redactions(round_.engine) == 0
+    assert redact(round_.owner, round_, "proposal:r1").status_code == 200
+    assert len(kinds(round_.engine, "event_redacted")) == count
+    assert {k: tuple(r) for k, r in stored().items()} == {k: tuple(r) for k, r in after.items()}
 
 
 def test_a_redacted_statement_reaches_the_report_the_hub_built(round_: Round) -> None:

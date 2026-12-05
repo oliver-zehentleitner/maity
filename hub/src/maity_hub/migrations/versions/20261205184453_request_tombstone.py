@@ -17,12 +17,17 @@ project where one is found, without a session or a credential, since no call wro
 has no `wakes`, and nothing is announced to a held wait: it is read at each reader's next
 read.
 
-An event written after the redaction is left as it is, as a redaction leaves a later event:
-its payload shows the request with the placeholder title and no summary.
+An event written after the redaction is left as it is, as a redaction leaves a later event.
+An event that shows the request (its payload has a `title`) is judged by what it shows: the
+placeholder title and no summary. Any other, a personal request's, which shows only its id
+and status, is judged by its place in the log: after the `event_redacted` written for the
+request's `request_created` tombstone. While the created event is no tombstone or has no
+such notice, the place is unknown and the event stays as it is.
 
 One pass: the reports are read once; the events are found through `ix_event_subject`, one
-statement per 500 requests; then one update and one insert per rewritten event, under the
-project's row lock, in the order of the project ids. Running it again finds no such event
+statement per 500 requests; two more reads for each request with an event that does not
+show it; then one update and one insert per rewritten event, under the project's row lock,
+in the order of the project ids. Running it again finds no such event
 and writes nothing. The rules are inlined here, so a later change of the redaction does not
 change what this revision wrote. The downgrade does nothing: a tombstone is not undone, and
 the code before this revision reads these rows as it reads any tombstone.
@@ -116,19 +121,54 @@ def redacted_requests(bind: sa.Connection) -> dict[tuple[str, str], dict[str, An
     return found
 
 
-def _after_redaction(payload: Any) -> bool:
-    """Whether a request event was written after its proposal's redaction: it shows the
-    request with the placeholder title and no summary, and a redaction leaves it."""
+def _shows_request(payload: Any) -> bool:
     payload = _json(payload)
-    return (
-        isinstance(payload, dict)
-        and payload.get("title") == REDACTED_TITLE
-        and payload.get("summary") is None
-    )
+    return isinstance(payload, dict) and "title" in payload
+
+
+def _after_redaction(payload: Any, seq: int, line: int | None) -> bool:
+    """Whether a request event was written after its proposal's redaction, which leaves it.
+    One that shows the request: it shows the placeholder title and no summary. Any other:
+    its `seq` is after `line` (`_line`), or the line is unknown."""
+    payload = _json(payload)
+    if _shows_request(payload):
+        return bool(payload["title"] == REDACTED_TITLE and payload.get("summary") is None)
+    return line is None or seq > line
+
+
+def _line(bind: sa.Connection, project_id: str, request_id: str) -> int | None:
+    """The `seq` of the `event_redacted` written for the request's created tombstone; None
+    while the created event is no tombstone or has no such notice."""
+    created = bind.execute(
+        sa.select(event.c.seq, event.c.redacted)
+        .where(
+            event.c.project_id == project_id,
+            event.c.subject_type == "request",
+            event.c.subject_id == request_id,
+            event.c.kind == "request_created",
+        )
+        .order_by(event.c.seq)
+        .limit(1)
+    ).first()
+    if created is None or not created.redacted:
+        return None
+    line: int | None = bind.execute(
+        sa.select(event.c.seq)
+        .where(
+            event.c.project_id == project_id,
+            event.c.subject_type == "event",
+            event.c.subject_id == str(created.seq),
+            event.c.kind == "event_redacted",
+        )
+        .order_by(event.c.seq)
+        .limit(1)
+    ).scalar()
+    return line
 
 
 def _candidates(bind: sa.Connection, wanted: Sequence[tuple[str, str]]) -> list[Any]:
-    """The events to rewrite among those of `wanted`'s requests, by project and `seq`."""
+    """The events to rewrite among those of `wanted`'s requests, by project and `seq`. The
+    lines are read here, before anything is written."""
     rows: list[Any] = []
     for start in range(0, len(wanted), CHUNK):
         chunk = wanted[start : start + CHUNK]
@@ -150,11 +190,18 @@ def _candidates(bind: sa.Connection, wanted: Sequence[tuple[str, str]]) -> list[
             )
         ).all()
         pairs = set(chunk)
-        rows += [
-            row
-            for row in found
-            if (row.project_id, row.subject_id) in pairs and not _after_redaction(row.payload)
-        ]
+        rows += [row for row in found if (row.project_id, row.subject_id) in pairs]
+    lines = {
+        pair: _line(bind, *pair)
+        for pair in sorted(
+            {(r.project_id, r.subject_id) for r in rows if not _shows_request(r.payload)}
+        )
+    }
+    rows = [
+        row
+        for row in rows
+        if not _after_redaction(row.payload, row.seq, lines.get((row.project_id, row.subject_id)))
+    ]
     return sorted(rows, key=lambda row: (row.project_id, row.seq))
 
 

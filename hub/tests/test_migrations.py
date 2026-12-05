@@ -3031,7 +3031,10 @@ def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_req
     stored redaction (`at`, `by`, `reason`) and one `event_redacted` to the event's own
     audience, by the redactor's membership. It leaves the tombstone that was there, the
     ticker's decision item, an event written after the redaction, the events of a proposal
-    that is not redacted and another project's events. A second run writes nothing."""
+    that is not redacted and another project's events. An event of a personal request, which
+    shows only its id and status, gets the tombstone when it stands before the notice of the
+    request's created tombstone, and stays when it stands after it or that notice is missing.
+    A second run writes nothing."""
     from datetime import timedelta
 
     from sqlalchemy import insert, select
@@ -3065,6 +3068,8 @@ def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_req
             proposal(1, "req-redacted", redaction),
             proposal(2, "req-open", None),
             proposal(3, None, redaction),  # decided by the moderator: no request
+            proposal(4, "req-personal", redaction),
+            proposal(5, "req-unplaced", redaction),
         ],
     }  # fmt: skip
 
@@ -3078,6 +3083,10 @@ def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_req
         }  # fmt: skip
 
     later = {"id": "req-redacted", "title": placeholder, "summary": None, "status": "answered"}
+
+    def personal(request_id: str) -> dict[str, Any]:
+        return {"id": request_id, "personal": True, "status": "withdrawn"}
+
     rows = [
         row(here, "request_created", "req-redacted", payload=tombstone, redacted=True),
         row(here, "event_redacted", "1", subject_type="event", payload={"seq": 1, "reason": "x"}),
@@ -3089,6 +3098,15 @@ def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_req
         row(here, "request_created", "req-open"),
         row(here, "request_forwarded", "req-open"),
         row(elsewhere, "request_forwarded", "req-redacted"),  # another project's event
+        # A personal request's events show its id and status: judged by their place, before or
+        # after the notice of the created tombstone (seq 11, announced by seq 13).
+        row(here, "request_created", "req-personal", payload=tombstone, redacted=True),
+        row(here, "request_withdrawn", "req-personal", payload=personal("req-personal")),
+        row(here, "event_redacted", "11", subject_type="event", payload={"seq": 11, "reason": "x"}),
+        row(here, "request_withdrawn", "req-personal", payload=personal("req-personal")),
+        # A created tombstone nothing announced: the place of the next event is unknown.
+        row(here, "request_created", "req-unplaced", payload=tombstone, redacted=True),
+        row(here, "request_withdrawn", "req-unplaced", payload=personal("req-unplaced")),
     ]
     with engine.begin() as conn:
         conn.execute(
@@ -3107,20 +3125,26 @@ def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_req
 
     before = stored()
     assert [r.kind for r in before] == [r["kind"] for r in rows]
+    assert [r.seq for r in before] == list(range(1, len(rows) + 1))  # the notices name 1 and 11
     created, old_notice, forwarded, claimed, withdrawn, ticker, answered, *others = before
+    placed_before = others[4]  # the personal request's event before its created notice
+    rewritten = (forwarded, claimed, withdrawn, placed_before)
+    others.remove(placed_before)
     migrate(engine, revision)
     after = stored()
     by_seq = {r.seq: r for r in after}
-    for was in (forwarded, claimed, withdrawn):  # the proposal's own redaction, on each
+    for was in rewritten:  # the proposal's own redaction, on each
         assert by_seq[was.seq].redacted and by_seq[was.seq].payload == tombstone
         assert by_seq[was.seq].audience == was.audience and by_seq[was.seq].kind == was.kind
-    for was in (created, old_notice, ticker, answered, *others):  # as they were
+    # As they were: among them the personal request's event after the notice, and the event
+    # whose place is unknown.
+    for was in (created, old_notice, ticker, answered, *others):
         assert tuple(by_seq[was.seq]) == tuple(was)
     notices = after[len(before) :]
     assert [(n.kind, n.subject_type, n.subject_id) for n in notices] == [
-        ("event_redacted", "event", str(was.seq)) for was in (forwarded, claimed, withdrawn)
+        ("event_redacted", "event", str(was.seq)) for was in rewritten
     ]
-    for notice, was in zip(notices, (forwarded, claimed, withdrawn), strict=True):
+    for notice, was in zip(notices, rewritten, strict=True):
         assert notice.payload == {"seq": was.seq, "reason": "a secret"}
         assert notice.audience == was.audience and notice.project_id == here
         assert notice.actor_membership == member and notice.actor_session_id is None

@@ -20,3 +20,15 @@
   after the redaction stay as they are. The pass reads every round's report once and finds
   the events through an index, one statement per 500 such requests; a second run changes
   nothing. The downgrade does nothing: a tombstone is not undone.
+- hub: the hub completes a redaction of a jour fixe proposal whose request events were not
+  all replaced: in a pass five minutes after a hub starts and then once an hour, one hub at
+  a time, it gives each such event written before the redaction the tombstone of the
+  proposal's stored redaction and one `event_redacted`, and repeating the proposal's
+  redaction (`POST …/rounds/{id}/redact`) does the same at once, with the stored redaction
+  unchanged. An event written after the redaction stays as it is, and a request that is
+  complete is not written to again.
+- hub: upgrade note: stop the old hub before `maity-hub migrate`, as
+  `deploy/scripts/helm-upgrade.sh`, the Compose steps and the plain Python steps do. After a
+  plain `helm upgrade` on a serving hub, a proposal that a pod of the release before redacts
+  while or after the migration runs is completed by the next pass after that pod is gone:
+  within the hour.
