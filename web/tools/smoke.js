@@ -4047,6 +4047,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "sudo apt install make python3-venv python3-dev build-essential postgresql && sudo systemctl disable --now postgresql", "sudo pipx install --global maity-runner && sudo pipx install --global maity"])
     && /^printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo maity-runner install 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(serviceLines[3])
     && JSON.stringify(serviceLines.slice(4)) === JSON.stringify(["sudo systemctl restart maity-runner",
+      "systemctl status maity-runner", "journalctl -u maity-runner",
       "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
       "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
       "cd / && sudo -u maity-runner -H gh auth login", "cd / && sudo -u maity-runner -H gh auth setup-git",
@@ -4153,8 +4154,37 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: the terminal's proposal names max_agents, a grant per repository, [git] as a comment and Claude Code, and none of the service's paths or installs " + JSON.stringify(config));
   expect(text(steps).includes("Install the Maity runner and CLI:")
     && text(steps).includes("installs the runner (maity-runner pair, check, serve, stop-all) and the maity CLI its agents use")
-    && text(steps).includes("Start it: maity-runner serve.") && !text(steps).includes("not in the CLI yet"),
+    && text(steps).includes("Start it in the foreground, to try it out.") && !text(steps).includes("not in the CLI yet"),
     "runners: the steps name the runner's package beside the CLI and how to start the runner");
+  // Every command of the pairing steps is a line of its own with a copy button, never inside a
+  // sentence with its punctuation (tsk-vg1yqpf586wq): "Start it: maity-runner serve." copied
+  // the full stop along.
+  {
+    const termLines = steps.querySelectorAll("pre.paste-line").map((p) => text(p));
+    const copies = (root) => root.querySelectorAll("button").filter((b) => text(b) === "Copy");
+    const bare = (line) => !/[.,;:!?。、：；]$/.test(line);
+    expect(JSON.stringify(termLines.slice(2)) === JSON.stringify(["maity-runner check", "maity-runner serve", "caffeinate -i maity-runner serve"])
+      && termLines[0] === "pipx install maity-runner && pipx install maity" && termLines[1] === pairText,
+      "runners: the terminal's check and start are lines to paste, the macOS start beside them " + JSON.stringify(termLines));
+    expect(!steps.querySelector("code") && !service.querySelector("code")
+      && !text(steps).includes("maity-runner serve.") && !text(steps).includes("maity-runner check says"),
+      "runners: no command of the pairing steps stands inside a sentence");
+    expect(termLines.every(bare) && service.querySelectorAll("pre.paste-line").map((p) => text(p)).every(bare),
+      "runners: no command to paste ends in punctuation " + JSON.stringify(termLines));
+    expect(copies(steps).length === termLines.length
+      && copies(service).length === service.querySelectorAll("pre.paste-line").length,
+      "runners: every command to paste has its copy button " + copies(steps).length + " for " + termLines.length);
+    expect(text(steps).includes("Check it; it says what is still missing")
+      && text(steps).includes("Until it runs, the runner stays offline and starts nothing:")
+      && text(steps).includes("On macOS, start it this way instead, so the Mac does not sleep while it runs:"),
+      "runners: the terminal's start is said to be the foreground try-out, with macOS's way labelled");
+    expect(text(service).includes("See its status and its log:") && serviceLines[3].includes("| sudo maity-runner install "),
+      "runners: the service way installs with maity-runner install and says how to see its status and log");
+    const serveCopy = copies(steps)[3];
+    ctx.copied = null;
+    serveCopy.click(); await tick();
+    expect(ctx.copied === "maity-runner serve", "runners: the start's copy button copies the command alone " + JSON.stringify(ctx.copied));
+  }
   const hostile = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "a\"b\\c\u007f\n\ud800", repository: null }]);
   expect(hostile.includes('projects = ["a\\"b\\\\c\\u007f\\u000a\ufffd"]'), "runners: TOML strings escape quotes, backslashes, control characters and DEL; a lone surrogate is replaced");
   expect(win.Maity.runnerStarterConfig("https://h.example", []).includes("projects = []   # none chosen"), "runners: no project chosen is said in the configuration");

@@ -319,3 +319,41 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
 - **On the card, the page's own origin is the hub's URL**, since the dashboard is served by its
   hub; at pairing it is the enrollment's `pair_url` origin as before. The card keeps whether it
   is open, the way and what is ticked per runner across the 30-second redraw.
+
+## Every command of the pairing steps is a line of its own with a copy button; the service is the normal way, serve the foreground try-out
+
+**Id:** 77f557bb-a56c-42f1-aa7c-48da3c47ce54
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer, chat of 2026-11-17, via card tsk-vg1yqpf586wq (the step "Start it: maity runner serve." is not good: the command stood in the sentence with its full stop, and `serve` was shown as the way to run a runner); which steps got which lines, and the wording, are the implementer's, 2026-12-05
+**See:** runners.md#pair-a-runner-offers-the-service-way-first-chosen-by-the-person-its-file-replaces-installs-after-install — 108b029e-4a36-4b22-ae92-f3a72afb4d7d — as of 2026-12-05
+**Revisit when:** a launchd service exists for macOS, or the pairing steps get a command that only makes sense inside a sentence
+
+In the pairing steps a command the person is to run is never part of a sentence: it is a
+`pre.paste-line` with its copy button (`pasteLine` in `js/runners.js`), and the sentence before
+it ends in a colon. No catalog text of a step has a `{command}` placeholder. The terminal way's
+last two steps, `maity-runner check` and `maity-runner serve`, were the last ones written as
+`<code>` inside "Check it: … says …" and "Start it: … ." and are lines now.
+
+The service (`maity-runner install`, 108b029e) is the normal way on Linux. Its start step also
+gives `systemctl status maity-runner` and `journalctl -u maity-runner`. The terminal's start is
+said to be the foreground try-out, and `caffeinate -i maity-runner serve` stands beside it under
+a sentence that names macOS, since the page does not know the runner's machine (108b029e: the
+person chooses, nothing is detected).
+
+**Reason:** a selection or a double click on a command inside a sentence takes the full stop
+along, and the shell then gets `serve.`; a line of its own is copied whole and alone. A runner
+started with `serve` in a terminal is only there while that terminal's command runs, which is
+not how a machine that should start agents is set up; the project's own runner is a service.
+
+**Rejected alternative:** keeping the command in the sentence and dropping the full stop in
+the ten catalogs: the next sentence written around a command brings the punctuation back, and
+there is still no copy button. `serve` as the main way with a pointer to `maity-runner unit`,
+as the steps and docs/runners.md had it when the card was written: it leaves a first-time
+person with a runner that ends with their terminal. A second sentence per system chosen from
+the browser's platform: the browser is often not the runner's machine (108b029e).
+
+**Left as it is:** `sudo apt install gh` in the forge step's sentence, in parentheses, a
+prerequisite on some systems rather than a step's command; as a line of its own it would be a
+literal `tools/check.py` counts as prose, so it needs a decision on that rule first.

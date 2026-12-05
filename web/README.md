@@ -1267,7 +1267,12 @@ and the CLI its agents use, one pipx call each, which every pipx
 accepts), save the **starter configuration** generated in the browser as `~/.config/maity-runner/runner.toml`, run the pairing line
 (shown once, gone after leaving the view, and replaced by a note once it
 is used or expired, also while no runner is paired yet), then
-`maity-runner check` and `maity-runner serve`. Every pairing line is built by the
+`maity-runner check` and `maity-runner serve`, the start said to be the
+foreground try-out, with `caffeinate -i maity-runner serve` beside it for
+macOS. The service's restart is followed by `systemctl status maity-runner`
+and `journalctl -u maity-runner`. Every command of the steps is a line of
+its own with a copy button (`pasteLine`), never inside a sentence, so a
+copy takes no punctuation along (tsk-vg1yqpf586wq). Every pairing line is built by the
 page from the enrollment's URL and code, both single-quoted, the code piped
 into `--code-file -`, never the hub's `pair_line` with `--code`.
 The configuration is the complete file (tsk-9s7wtctmpc67), built in the

@@ -17752,8 +17752,8 @@
     "text": "08186719ac5dcbc6"
   },
   "runners.pair.check": {
-    "en": "96ef5f8b49aa23b9",
-    "text": "b34d371610bae3f0"
+    "en": "130ca6b5e10404db",
+    "text": "d7eb67fee8113456"
   },
   "runners.pair.config_label": {
     "en": "c0c1c5edb78c2d47",
@@ -17887,9 +17887,17 @@
     "en": "6db82d8d3e9c0d37",
     "text": "75196ea4b2210ea1"
   },
+  "runners.pair.service.status": {
+    "en": "043d997470a7f0dd",
+    "text": "d84bfb38dbc58ebe"
+  },
   "runners.pair.start": {
-    "en": "1fc9d7b62256de1d",
-    "text": "12f51e2c2fc72e78"
+    "en": "5b7aa59bc57fe66c",
+    "text": "b2683a42f8ad5327"
+  },
+  "runners.pair.start_macos": {
+    "en": "a5b5b840a5f0a5bb",
+    "text": "76f50c469f77ce1a"
   },
   "runners.pair.step_up": {
     "en": "374c59e514baf630",

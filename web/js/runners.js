@@ -43,6 +43,9 @@ window.Maity = window.Maity || {};
     cli: "sudo pipx install --global maity-runner && sudo pipx install --global maity",
     start: "sudo systemctl restart maity-runner",
     stop: "sudo systemctl stop maity-runner",
+    // The unit's state and the runner's log (docs/runners.md, step 5).
+    status: "systemctl status maity-runner",
+    log: "journalctl -u maity-runner",
     check: "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml",
     versions: "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
     login: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
@@ -57,6 +60,15 @@ window.Maity = window.Maity || {};
   };
   // The terminal way's re-pair: the default state directory's credential moved aside.
   const TERMINAL_ASIDE = "mv ~/.local/state/maity-runner/credential ~/.local/state/maity-runner/credential.old";
+  // The terminal way's check and start. Every command of the pairing steps is a line of its
+  // own with a copy button, never inside a sentence: a copy must not take the sentence's
+  // punctuation along (web/context/runners.md). On macOS caffeinate keeps the Mac awake
+  // while serve runs (docs/runners.md, macOS).
+  const TERMINAL = {
+    check: "maity-runner check",
+    serve: "maity-runner serve",
+    serveMac: "caffeinate -i maity-runner serve",
+  };
 
   // ---- plain words for what a runner advertises (shared with Project → Runners)
 
@@ -544,8 +556,9 @@ window.Maity = window.Maity || {};
       step ? h("li", null, step.nodes)
         : h("li", null, M.t("runners.pair.keep_config"), " ", M.t("runners.pair.aside"), pasteLine(TERMINAL_ASIDE)),
       h("li", { class: "pair-line-step" }, M.t("runners.pair.line", { time: formatTime(enrollment.expires_at) }), pasteLine(pairLine(enrollment))),
-      h("li", null, M.tn("runners.pair.check", { command: h("code", null, "maity-runner check") })),
-      h("li", null, M.tn("runners.pair.start", { command: h("code", null, "maity-runner serve") })));
+      h("li", null, M.t("runners.pair.check"), pasteLine(TERMINAL.check)),
+      h("li", null, M.t("runners.pair.start"), pasteLine(TERMINAL.serve),
+        h("p", null, M.t("runners.pair.start_macos")), pasteLine(TERMINAL.serveMac)));
     ol.showProposal = step ? step.show : noProposal;
     return ol;
   }
@@ -567,7 +580,8 @@ window.Maity = window.Maity || {};
         h("p", { class: "hint" }, M.t("runners.pair.service.install_hint", { home: SERVICE.home, path: SERVICE.config }))),
       h("li", null, step.nodes,
         h("p", { class: "hint" }, M.t("runners.pair.service.save_hint"))),
-      h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start)),
+      h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start),
+        h("p", null, M.t("runners.pair.service.status")), pasteLine(SERVICE.status), pasteLine(SERVICE.log)),
       ...afterStart(config));
     ol.showProposal = step.show;
     return ol;
