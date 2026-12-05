@@ -1681,8 +1681,8 @@ items to someone removed from that project in the meantime.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-a2w4amwa5mte, its design approved by the lead before the work, the rows queued before the upgrade by the lead's ruling on the pull request; `notifications/quotes.py`, `notifications/mailer.py` `_quotes_of`, `notifications/items.py` `quoted_from`, `mail/outbox.py` `_deliver`; tests in `tests/test_mail_quotes.py` and `tests/test_mail_quotes_claim.py`, each red without the send-time check
-**Revisit when:** a notification mail starts quoting text from a row other than its event, its request or its card; or the hub writes `event.payload` for anything but a redaction
+**Source:** card tsk-a2w4amwa5mte, its design approved by the lead before the work, the rows queued before the upgrade by the lead's ruling on the pull request, the personal requests' records, the end of the hold and the claim's fence from the pull request's review; `notifications/quotes.py`, `notifications/mailer.py` `_quotes_of`, `notifications/items.py` `quoted_from`, `mail/outbox.py` `_deliver`; tests in `tests/test_mail_quotes.py` and `tests/test_mail_quotes_claim.py`, each red without the send-time check
+**Revisit when:** a notification mail starts quoting text from a row other than its event, its request or its card (display names, project names, group chat titles and jour fixe topics are not covered); or the hub writes `event.payload` for anything but a redaction
 **See:** notifications.md#a-notification-mails-subject-is-defanged-and-cut-like-its-body-a-waiting-mail-is-dropped-once-a-membership-it-relies-on-ended — 64c0fbdf-0e1d-443e-af22-6bbc9c95df04 — as of 2026-12-06
 
 A notification mail is built as text and can wait in the outbox for a long time: an SMTP
@@ -1708,6 +1708,25 @@ transaction: their `mail_item_sent` rows are deleted and the human's mail state 
 due at once, as a mail held over the instance budget does: a redacted item is left out by the
 build's rule, a rewritten one is shown with its current text, one read meanwhile is not mailed,
 and a mail whose every item was redacted is not sent at all. The marks need no column.
+
+A personal request's item comes from its account record, not an event, and quotes the
+request's title as its item shows it (`quotes.request_title`): a claim request's notice the
+card's current title while its recipient reads the card (`claim_requests.shown_notice`), every
+other request its own title. Its digest covers that (`record_source`, keyed `r:<record>` beside
+the events' `e:<seq>`), so a title or a visibility that changed, or a request that is gone,
+rebuilds the mail as for an event; its recipient may be outside the project, with no membership
+to check. A mark not in its form counts as changed (fails closed); an empty one quotes nothing.
+A pass after a give-back that finds nothing left to mail (every item redacted, read or turned
+off since) ends the hold and leaves the digests' clocks as they were, so the next item waits
+for its own mode and an idle human's passes rest on the stamp again; only items held for the
+human's presence keep the hold.
+
+Every write of a row after the SMTP conversation names its claim: `_claim` returns the claim's
+deadline as the database holds it, and `_settle` and `_failed` change the row only while it is
+`sending` with that deadline. The send runs outside a transaction; a claim that lapsed during it
+may have been taken by another process, which dropped the row for what it quotes, and a late
+retry of the first would otherwise bring the row back. A row dropped for what it quotes, for an
+ended membership or as a legacy row also loses its subject, which may quote the same text.
 
 A notification row queued by the release before has no `_quotes` (a new one always has the
 key, empty when it quotes no event) and no `_items`. It is never sent as built: it is dropped,

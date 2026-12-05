@@ -231,9 +231,9 @@ def test_of_two_passes_that_both_see_a_row_only_one_claims_it(migrated: Engine) 
     with migrated.begin() as conn:  # both passes selected the row; the first claims it
         seen = conn.execute(select(t.mail_outbox).where(t.mail_outbox.c.id == row)).one()
         assert seen.status == "waiting"
-        assert outbox._claim(conn, row) is True
+        assert outbox._claim(conn, row) is not None  # the claim's deadline
     with migrated.begin() as conn:  # the second, with the same stale view, does not
-        assert outbox._claim(conn, row) is False
+        assert outbox._claim(conn, row) is None
         assert conn.execute(select(t.mail_outbox.c.status)).scalar() == "sending"
 
 

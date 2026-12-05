@@ -868,12 +868,8 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                 if request.asked_by
                 else inviters.get(request.asked_by_human, "Maity")
             )
-            shown_title = request.title
-            if request.claim_notice is not None:
-                # A claim request's notice: only what its recipient reads now (§6.5).
-                from maity_hub import claim_requests
-
-                shown_title = claim_requests.shown_notice(conn, request)["title"]
+            # A claim request's notice: only what its recipient reads now (§6.5).
+            shown_title = quotes.request_title(conn, request)
             items.append(
                 Item(
                     kind=_personal_kind(request),
@@ -886,6 +882,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     read=row.read_at is not None or settled(request),
                     member=where.membership(request.project_id) is not None,
                     record_type=row.type,
+                    quoted_from=quotes.record_source(row, request, shown_title),
                 )
             )
         elif row.type == records.SIGN_IN:  # the mailer's alone (`derive`)

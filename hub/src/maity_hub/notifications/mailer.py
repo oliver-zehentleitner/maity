@@ -201,7 +201,14 @@ def for_human(
     clocks: dict[str, datetime | None] = {}
     if state.held_since is not None:
         due = [i for i in mailable if _mode(i, modes) != "off" and not held(i)]
-        clocks = {"hourly_at": now, "daily_at": now, "weekly_at": now}
+        if due:
+            clocks = {"hourly_at": now, "daily_at": now, "weekly_at": now}
+        elif not any(_mode(i, modes) != "off" and held(i) for i in mailable):
+            # Nothing left that the hold kept (redacted, read or turned off since, as after a
+            # give-back): the hold ends and the digests keep their own clocks, so the next item
+            # waits for its mode again and an idle human's passes rest on the stamp.
+            clocks = {"held_since": None}
+        # else: what is left waits only for the human's presence; the hold stays.
     else:
         immediate = [i for i in mailable if _mode(i, modes) == "immediate" and not held(i)]
         capped = _immediate_this_hour(conn, human_id, now) >= IMMEDIATE_PER_HOUR
@@ -436,15 +443,15 @@ def _send(
 
 
 def _quotes_of(chosen: list[Item]) -> str:
-    """The digest of each event the mail quotes (the items `compose` shows), from the data
-    each item was derived from, not a read of its own: a rewrite that commits while the mail is
-    built then differs at send time too, and the outbox hands the items back (§18.5,
-    context/notifications.md e16ac0fb)."""
+    """The digest of each item the mail quotes (the items `compose` shows: events, and
+    personal requests' records), from the data each item was derived from, not a read of its
+    own: a rewrite that commits while the mail is built then differs at send time too, and the
+    outbox hands the items back (§18.5, context/notifications.md e16ac0fb)."""
     return quotes.mark(
         {
-            i.seq: quotes.digest(i.quoted_from)
+            key(i): quotes.digest(i.quoted_from)
             for i in chosen[:DIGEST_MAX]
-            if i.seq is not None and i.quoted_from is not None
+            if i.quoted_from is not None
         }
     )
 

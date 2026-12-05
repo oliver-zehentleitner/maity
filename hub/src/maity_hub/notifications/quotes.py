@@ -1,9 +1,12 @@
 """What a notification mail quotes, compared again before it leaves (docs/api.md §18.5).
 
 A notification mail is built as text and may wait in the outbox (an SMTP retry, mail switched
-off, a budget). The mailer marks it with a short digest per event it quotes, taken from the very
-data the item was derived from (`source`): the event's kind, its `redacted` flag, its payload,
-and the row title an item quotes beside it (a request's title, a claim request's card title).
+off, a budget). The mailer marks it with a short digest per item it quotes, taken from the very
+data the item was derived from: for an event (`source`) its kind, its `redacted` flag, its
+payload, and the row title an item quotes beside it (a request's title, a claim request's card
+title); for a personal request's record (`record_source`) the request's title as its item shows
+it, a claim request's notice with the card's title and its visibility. A mark not in its form
+counts as changed.
 Before delivery the outbox reads the same data again (`changed`); when a digest no longer
 matches, a redaction (or any rewrite) touched what the mail says: the row is dropped and its
 items are handed back to the mailer (`give_back`), which builds a new mail from the items as
@@ -14,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from datetime import timedelta
 from typing import Any
@@ -26,17 +30,21 @@ from maity_hub.chunks import chunks
 from maity_hub.notifications import records
 
 # Marks on the outbox row, never headers (every name with `_`, `outbox._message`).
-QUOTES_MARK = "_quotes"  # "<seq>:<digest> …" of the events the mail quotes
+QUOTES_MARK = "_quotes"  # "<item key>=<digest> …" of the items the mail quotes
 ITEMS_MARK = "_items"  # the keys of every item in the mail ("e:<seq>", "r:<record>")
 
 # The events whose item quotes the title of their request row (`items._classify`).
 REQUEST_EVENTS = ("request_created", "request_forwarded", "request_answered", "request_withdrawn")
 # The event whose item quotes the current title of its card.
 CARD_TITLED = "claim_requested"
+# The account record whose item quotes its personal request's title as its reader sees it.
+PERSONAL_REQUEST = "personal_request_created"
 
 DIGEST_HEX = 16
+_KEY = re.compile(r"[er]:[0-9]{1,19}")
+_DIGEST = re.compile(f"[0-9a-f]{{{DIGEST_HEX}}}")
 
-Source = tuple[str, bool, dict[str, Any], str | None]
+Source = tuple[Any, ...]
 
 
 def source(row: Any, title: str | None = None) -> Source:
@@ -45,28 +53,51 @@ def source(row: Any, title: str | None = None) -> Source:
     return (str(row.kind), bool(row.redacted), row.payload or {}, title)
 
 
+def record_source(row: Any, request: Any, title: Any) -> Source:
+    """What a personal request's record puts into a mail: the request and its title as shown
+    (`request_title`), a claim request's notice with the card's title and its visibility."""
+    return (str(row.type), str(request.id), title)
+
+
+def request_title(conn: Connection, request: Any) -> Any:
+    """A personal request's title as its item shows it: a claim request's notice only what its
+    recipient reads now (§6.5), every other request its own title."""
+    if request.claim_notice is not None:
+        from maity_hub import claim_requests  # it reaches the notifications through the bell
+
+        return claim_requests.shown_notice(conn, request)["title"]
+    return request.title
+
+
 def digest(found: Source) -> str:
     text = json.dumps(list(found), sort_keys=True, ensure_ascii=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:DIGEST_HEX]
 
 
-def mark(digests: dict[int, str]) -> str:
-    return " ".join(f"{seq}:{value}" for seq, value in sorted(digests.items()))
+def mark(digests: dict[str, str]) -> str:
+    return " ".join(f"{key}={value}" for key, value in sorted(digests.items()))
 
 
-def parse(value: Any) -> dict[int, str]:
-    found: dict[int, str] = {}
+def parse(value: Any) -> dict[str, str] | None:
+    """The mark's digests by item key; None for a mark that is not in this form, which the
+    outbox reads as changed (fails closed)."""
+    found: dict[str, str] = {}
     for part in str(value or "").split():
-        seq, _, value_of = part.partition(":")
-        if seq.isdigit() and value_of:
-            found[int(seq)] = value_of
+        key, sep, value_of = part.partition("=")
+        if not sep or not _KEY.fullmatch(key) or not _DIGEST.fullmatch(value_of):
+            return None
+        found[key] = value_of
     return found
 
 
-def state(conn: Connection, seqs: Iterable[int]) -> dict[int, str]:
-    """The digest of each event as it stands now; an event that is gone has none."""
+def state(conn: Connection, keys: Iterable[str]) -> dict[str, str]:
+    """The digest of each item as its rows stand now; an item whose rows are gone has none."""
+    wanted = set(keys)
+    seqs = sorted(int(k[2:]) for k in wanted if k.startswith("e:"))
+    numbers = sorted(int(k[2:]) for k in wanted if k.startswith("r:"))
+    found: dict[str, str] = {}
     rows: list[Any] = []
-    for part in chunks(sorted(set(seqs))):
+    for part in chunks(seqs):
         rows += conn.execute(
             select(
                 t.event.c.seq,
@@ -84,14 +115,30 @@ def state(conn: Connection, seqs: Iterable[int]) -> dict[int, str]:
         t.card,
         {str((r.payload or {}).get("task_id")) for r in rows if r.kind == CARD_TITLED},
     )
-    found: dict[int, str] = {}
     for row in rows:
         title: str | None = None
         if row.kind in REQUEST_EVENTS:
             title = requests.get(row.subject_id)
         elif row.kind == CARD_TITLED:
             title = cards.get(str((row.payload or {}).get("task_id")))
-        found[int(row.seq)] = digest(source(row, title))
+        found[f"e:{row.seq}"] = digest(source(row, title))
+    marks: list[Any] = []
+    for part in chunks(numbers):
+        marks += conn.execute(
+            select(t.account_record.c.n, t.account_record.c.type, t.account_record.c.data).where(
+                t.account_record.c.n.in_(part), t.account_record.c.type == PERSONAL_REQUEST
+            )
+        ).all()
+    asked = {str((m.data or {}).get("request_id")) for m in marks}
+    by_id: dict[str, Any] = {}
+    for ids in chunks(sorted(asked)):
+        by_id.update(
+            {r.id: r for r in conn.execute(select(t.request).where(t.request.c.id.in_(ids)))}
+        )
+    for m in marks:
+        request = by_id.get(str((m.data or {}).get("request_id")))
+        if request is not None:
+            found[f"r:{m.n}"] = digest(record_source(m, request, request_title(conn, request)))
     return found
 
 
@@ -104,13 +151,15 @@ def _titles(conn: Connection, table: Any, ids: set[str]) -> dict[str, str]:
 
 
 def changed(conn: Connection, headers: dict[str, Any]) -> bool:
-    """Whether an event the mail quotes was rewritten or is gone since the mail was built. A
-    row without the mark (queued before it existed, or quoting no event) is not compared."""
+    """Whether an item the mail quotes was rewritten or its rows are gone since the mail was
+    built; a mark not in its form counts as changed. An empty mark quotes nothing to compare."""
     marked = parse(headers.get(QUOTES_MARK))
+    if marked is None:
+        return True
     if not marked:
         return False
     now = state(conn, marked)
-    return any(now.get(seq) != value for seq, value in marked.items())
+    return any(now.get(key) != value for key, value in marked.items())
 
 
 def legacy(row: Any) -> bool:

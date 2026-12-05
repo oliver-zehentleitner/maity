@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, event, select, update
 
-from maity_hub import events
+from maity_hub import clock, events
 from maity_hub import tables as t
 from maity_hub.mail import outbox
 from maity_hub.notifications import quotes
@@ -89,7 +89,7 @@ def test_a_chat_mail_redacted_while_it_waits_is_not_sent_and_not_built_again(
     run(migrated)
     [mail] = notifications(migrated)
     assert "the secret words" in mail.body
-    assert mail.headers[quotes.QUOTES_MARK].startswith(f"{seq}:")
+    assert mail.headers[quotes.QUOTES_MARK].startswith(f"e:{seq}=")
     assert mail.headers[quotes.ITEMS_MARK] == f"e:{seq}"
     admitted = _admitted(migrated)
     _redact(owner, seq)
@@ -182,7 +182,7 @@ def test_a_mail_queued_before_the_marks_is_built_again_with_them_and_sent_once(
     at(minutes=4)
     run(migrated)
     [rebuilt] = notifications(migrated)  # no second security mail
-    assert rebuilt.headers[quotes.QUOTES_MARK].startswith(f"{seq}:")
+    assert rebuilt.headers[quotes.QUOTES_MARK].startswith(f"e:{seq}=")
     out, sent = _deliver(migrated, rebuilt.id)
     assert out.status == "sent" and b"the old words" in sent.data
     at(minutes=6)
@@ -395,7 +395,8 @@ def test_a_note_redaction_changes_the_digest_of_the_events_it_rewrites(
     assert note.status_code == 201, note.text
     with migrated.connect() as conn:
         added = conn.execute(select(t.event).where(t.event.c.kind == "note_added")).one()
-        before = quotes.state(conn, [added.seq])
+        before = quotes.state(conn, [f"e:{added.seq}"])
+        assert before
     at(minutes=3)
     run(migrated)
     [mail] = notifications(migrated)
@@ -409,7 +410,7 @@ def test_a_note_redaction_changes_the_digest_of_the_events_it_rewrites(
             conn.execute(select(t.event.c.redacted).where(t.event.c.seq == added.seq)).scalar()
             is False
         )
-        assert quotes.state(conn, [added.seq]) != before
+        assert quotes.state(conn, [f"e:{added.seq}"]) != before
     after, record = _deliver(migrated, mail.id)
     assert after.status == "sent" and b"unrelated words" in record.data
 
@@ -431,7 +432,8 @@ def test_a_history_redaction_changes_the_digest_of_the_event_it_rewrites(
             select(t.event).where(t.event.c.kind == "task_updated").order_by(t.event.c.seq.desc())
         ).first()
         assert updated is not None
-        before = quotes.state(conn, [updated.seq])
+        before = quotes.state(conn, [f"e:{updated.seq}"])
+        assert before
     at(minutes=3)
     run(migrated)
     [mail] = notifications(migrated)
@@ -440,7 +442,7 @@ def test_a_history_redaction_changes_the_digest_of_the_event_it_rewrites(
     )
     assert done.status_code == 200, done.text
     with migrated.connect() as conn:
-        assert quotes.state(conn, [updated.seq]) != before
+        assert quotes.state(conn, [f"e:{updated.seq}"]) != before
     after, record = _deliver(migrated, mail.id)
     assert after.status == "sent" and b"unrelated words" in record.data
 
@@ -491,3 +493,151 @@ def test_a_give_back_takes_the_account_lock_before_the_claim_and_the_settings_af
     if migrated.dialect.name != "sqlite":  # SQLite locks the whole database instead
         assert "FOR SHARE" in seen[lock] or "LOCK IN SHARE MODE" in seen[lock]
         assert "FOR UPDATE" in seen[settings]
+
+
+# --- after a give-back ---------------------------------------------------------------------
+
+
+def _mail_state(engine: Engine, human_id: str) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(t.notification_mail_state).where(
+                t.notification_mail_state.c.human_id == human_id
+            )
+        ).one()
+
+
+def test_a_give_back_with_nothing_left_ends_the_hold_and_the_digest_keeps_its_hour(
+    make_client: ClientFactory, migrated: Engine, at: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every item handed back is redacted: the next pass mails nothing, ends the hold and
+    leaves the hourly clock as it was, so the pass after rests on the stamp and a new chat
+    waits for the next full hour instead of going at once."""
+    from maity_hub.notifications import items
+
+    owner, agent = setup(make_client, migrated)
+    mail, seqs = _hourly_digest(owner, agent, migrated, at, 1)  # at 13:05, the hour's digest
+    hourly_at = _mail_state(migrated, owner.id).hourly_at
+    _redact(owner, seqs[0])
+    after, _ = _deliver(migrated, mail.id)
+    assert after.status == "dropped"
+    assert _mail_state(migrated, owner.id).held_since is not None  # handed back
+    at(minutes=56)
+    run(migrated)
+    assert notifications(migrated) == []
+    state = _mail_state(migrated, owner.id)
+    assert state.held_since is None and state.hourly_at == hourly_at
+    derived: list[int] = []
+    real = items.derive
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        derived.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(items, "derive", counted)
+    at(minutes=57)
+    run(migrated)
+    assert derived == []  # nothing moved: the pass rests on the stamp
+    _chat(agent, "a later message")
+    at(minutes=60)  # 13:10: the hour has not ended
+    run(migrated)
+    assert notifications(migrated) == []
+    at(minutes=115)  # 14:05: the next hour's digest
+    run(migrated)
+    [digest] = notifications(migrated)
+    assert "a later message" in digest.body
+
+
+# --- a personal request's record -----------------------------------------------------------
+
+
+def test_a_personal_request_whose_title_changed_while_its_mail_waits_is_rebuilt(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """A hub notice to the agent's owner is a personal request: its item comes from an account
+    record and quotes the request's title, which a jour fixe proposal's redaction replaces."""
+    from maity_hub.jourfixe import redaction
+    from maity_hub.routes.requests import file_hub_notice
+
+    owner, agent = setup(make_client, migrated)
+    with events.transaction(migrated) as conn:
+        member = conn.execute(select(t.membership).where(t.membership.c.agent_id == agent.id)).one()
+        request_id = file_hub_notice(
+            conn, member.project_id, member.id, agent.id, "The private plan", None
+        )
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    assert "The private plan" in mail.subject
+    assert " r:" in " " + mail.headers[quotes.QUOTES_MARK]  # the record's digest
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == request_id)
+            .values(title=redaction.REDACTED_TITLE)
+        )
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "dropped" and record.commands == []
+    assert after.subject == ""  # the subject named the old title
+    at(minutes=6)
+    run(migrated)
+    [rebuilt] = notifications(migrated)
+    assert "The private plan" not in rebuilt.subject + rebuilt.body
+    assert redaction.REDACTED_TITLE in rebuilt.subject
+
+
+def test_a_mark_not_in_its_form_counts_as_changed(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    _chat(agent, "the words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    broken = {**mail.headers, quotes.QUOTES_MARK: "garbage"}
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.mail_outbox).where(t.mail_outbox.c.id == mail.id).values(headers=broken)
+        )
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "dropped" and record.commands == []
+
+
+# --- a claim that lapsed during the send ---------------------------------------------------
+
+
+def test_a_late_settle_of_a_lapsed_claim_does_not_bring_a_dropped_mail_back(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """Process A claims and sends; its claim lapses; process B claims the row again, finds what
+    it quotes redacted and drops it; then A's SMTP conversation ends with a transient failure.
+    A's retry names its own claim and changes nothing: the row stays dropped and empty."""
+    from maity_hub.mail import smtp
+
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    seq = _chat(agent, "the secret words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    _only_in_queue(migrated, mail.id)
+    with migrated.begin() as conn:
+        claim_a = outbox._claim(conn, mail.id)
+    assert claim_a is not None
+    _redact(owner, seq)
+    at(minutes=3 + 3)  # past CLAIM_FOR: the claim lapsed
+    after_b, record = _deliver(migrated, mail.id)  # process B
+    assert after_b.status == "dropped" and record.commands == []
+    late = smtp.Outcome(ok=False, stage="rcpt_to", smtp_code=451, detail="later", at=clock.now())
+    with migrated.begin() as conn:
+        assert outbox._settle(conn, mail, late, claim_a) == 0
+    [row] = [r for r in outbox_rows(migrated) if r.id == mail.id]
+    assert (row.status, row.body, row.headers, row.subject) == ("dropped", "", {}, "")
+    at(minutes=60)
+    server = FakeSmtp(Script())
+    try:
+        outbox.send_due(migrated, mail_env(server.port).mail, None)
+    finally:
+        server.close()
+    assert server.record.commands == []  # nothing goes out later either
