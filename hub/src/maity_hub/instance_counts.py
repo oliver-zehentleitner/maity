@@ -22,6 +22,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, Connection, and_, or_, select
 
 from maity_hub import tables as t
+from maity_hub.seen import SEEN_EVERY
 
 
 def online(instance: Mapping[str, Any]) -> bool:
@@ -143,11 +144,13 @@ def sql_counted() -> ColumnElement[bool]:
 def sql_online(now: datetime, window: Any) -> ColumnElement[bool]:
     """A counted instance that is online: its member not paused or isolated, the instance not
     paused in that project, and a call within `window` or dormant there (the presence rule's
-    call time, §5.3)."""
+    call time, §5.3). The credential's last use is written at most once every `SEEN_EVERY`
+    (§2.4), so the call is the latest it may stand for, as `seen.latest_call` reads it."""
     a = t.instance_attachment
+    called = t.credential.c.last_used_at >= now - window - SEEN_EVERY
     return and_(
         t.membership.c.paused_since.is_(None),
         t.membership.c.isolated_since.is_(None),
         a.c.paused_since.is_(None),
-        or_(t.credential.c.last_used_at >= now - window, a.c.dormant_since.is_not(None)),
+        or_(called, a.c.dormant_since.is_not(None)),
     )
