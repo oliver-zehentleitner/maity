@@ -455,7 +455,7 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         shared_budget,
         shared_counts,
     )
-    from maity_hub.auth import caller, verifiers
+    from maity_hub.auth import caller, nonces, verifiers
     from maity_hub.auth.credentials import NonceWindow
     from maity_hub.routes import badges, device_codes
 
@@ -496,6 +496,11 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     second_factor._wrong_in_session.clear()
     caller.NONCES = NonceWindow()
+    # Where the database keeps the nonces, every `SWEEP_EVERY`th claim of the process deletes
+    # the expired ones (`nonces.first_use`). The count would come from whatever tests ran
+    # before in this worker, so each test starts it at zero and no test's statements hold
+    # that delete by chance (review A3228 of #2409); none claims that many itself.
+    nonces._claims[0] = 0
     forge._visible.clear()
     forge._public.clear()
     forge._budgets.clear()

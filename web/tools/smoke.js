@@ -13446,6 +13446,68 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(raRedact() && raRedact().querySelectorAll("li").length === 5, "jour fixe report: its summary, findings and proposals may be removed by an invited human");
     win.Maity.api.post = raPost; win.Maity.api.del = raDel;
   }
+  // The round's actions when a read fails (tsk-ep6n18b16wq3): a failed read of the preferences sends no decision,
+  // a failed read of one's own answer or of the answers is said, never drawn as none; the admin team is ctx.canAdmin.
+  {
+    const rfGet = win.Maity.api.get, rfPost = win.Maity.api.post;
+    const rfPosts = [];
+    const rfDown = (p) => Promise.reject(new win.Maity.api.ApiError("down", 503, p, "unavailable", {}));
+    let rfFail = () => false, rfCanned = () => null, rfRound = (x) => x;
+    win.Maity.api.get = (p) => (rfFail(p) ? rfDown(p) : rfCanned(p) ? Promise.resolve(rfCanned(p))
+      : /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? rfGet(p).then(rfRound) : rfGet(p));
+    win.Maity.api.post = (p, b) => {
+      if (!p.includes("/jour-fixe/rounds/")) return rfPost(p, b);
+      rfPosts.push([p.replace(/^.*\/rounds\//, ""), JSON.parse(JSON.stringify(b))]);
+      return Promise.resolve({});
+    };
+    // The report with a decision: the preferences not read, nothing is sent, the form and its choices stay for another try.
+    rfRound = (x) => (x.id === "jfx-s1" ? Object.assign({}, x, { status: "reporting", report: null }) : x);
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); for (let k = 0; k < 10; k++) await tick();
+    const rfRep = () => main.querySelector("section.jfa-report-form");
+    byId("jfa-report-summary").value = "Kept.";
+    // The shim's select has no first option chosen by itself, as a browser's has: each row's triage is set.
+    byId("jfa-triage-t1-s1").value = "adopt"; byId("jfa-triage-t1-s1-reason").value = "Within the rules."; byId("jfa-triage-t1-s2").value = "to_owner";
+    rfFail = (p) => p === "/me/preferences";
+    rfRep().querySelector("form").dispatch("submit"); for (let k = 0; k < 12; k++) await tick();
+    expect(rfPosts.length === 0 && text(rfRep()).includes("Not sent: your preferences could not be read") && text(rfRep()).includes("down")
+      && byId("jfa-report-summary").value === "Kept." && byId("jfa-triage-t1-s1").value === "adopt",
+      "jour fixe report: a failed preferences read sends no decision, says so, and keeps the form " + JSON.stringify(rfPosts));
+    rfFail = () => false;
+    const rfSaid = text(rfRep());
+    rfRep().querySelector("form").dispatch("submit"); for (let k = 0; k < 40 && !rfPosts.length; k++) await tick();
+    const rfPrefs = await rfGet("/me/preferences");
+    expect(rfPosts.length === 1 && rfPosts[0][0] === "jfx-s1/report" && rfPosts[0][1].proposals[0].decision.basis.preferences_version === rfPrefs.version,
+      "jour fixe report: tried again, the decision names the preferences version read " + JSON.stringify([rfPosts, rfPrefs.version, rfSaid.slice(-160), rfRep() && text(rfRep()).slice(-160)]));
+    // One's own answer not read while the window is open: the error, no empty answer form.
+    rfRound = (x) => (x.id === "jfx-s2" ? Object.assign({}, x, { status: "answering" }) : x);
+    rfFail = (p) => p.endsWith("/jfx-s2/answers?mine=true");
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s2"); for (let k = 0; k < 10; k++) await tick();
+    const rfOwn = main.querySelector("section.jfa-answer");
+    expect(rfOwn && text(rfOwn).includes("Your answer could not be read: down") && !main.querySelector("form.jfa-answer-form") && !text(rfOwn).includes("Your answer, by name"),
+      "jour fixe answer: a failed read of one's own answer is said, no empty form in its place");
+    // The answers not read by their moderator: the error, and no statement form on an empty list of names.
+    rfRound = (x) => (x.id === "jfx-s3" ? Object.assign({}, x, { status: "statement", statement: null }) : x);
+    rfFail = (p) => p.endsWith("/jfx-s3/answers");
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s3"); for (let k = 0; k < 10; k++) await tick();
+    const rfAnswers = main.querySelector("section.jfa-answers");
+    expect(rfAnswers && text(rfAnswers).includes("The answers could not be read: down") && !rfAnswers.querySelector("ol") && !main.querySelector("section.jfa-statement"),
+      "jour fixe answers: a failed read is said, no statement form drawn on it");
+    // The admin team: a human whom the project's governance rule admits (owner or admin, never a proxy); no agent.
+    rfFail = () => false; rfRound = (x) => x;
+    rfCanned = (p) => (p.endsWith("/answers") ? { items: [] } : null);
+    const rfTeam = async (kind, trust, role) => {
+      const ctx = { me: { id: "mem-rf", kind }, trust, role, canAdmin: win.Maity.trust.governs({ trust, role }), base: "/projects/maintainer/sample", project: {}, members: [] };
+      const r = { id: "jfx-s1", status: "reported", moderator: { member_id: "mem-other" }, participants: [], invited: [], report: { summary: "S", findings: [], proposals: [] } };
+      const out = await win.Maity.jourFixeAct.parts(ctx, r, () => {});
+      const has = (c) => out.some((n) => (n.getAttribute("class") || "").split(" ").includes(c));
+      return has("jfa-report-redact") && has("jfa-answers");
+    };
+    const rfTeams = [await rfTeam("human", "owner", "member"), await rfTeam("human", "admin", "developer"), await rfTeam("human", "owner", "proxy"),
+      await rfTeam("human", "member", "developer"), await rfTeam("agent", "admin", "developer")];
+    expect(JSON.stringify(rfTeams) === JSON.stringify([true, true, false, false, false]),
+      "jour fixe: the admin team is a human owner or admin, never a proxy, never an agent " + JSON.stringify(rfTeams));
+    win.Maity.api.get = rfGet; win.Maity.api.post = rfPost;
+  }
   // Organisations (docs/api.md §6.26) under the account: the list and a new one, then one organisation's
   // members, invitations, settings and deletion, each refusal of the hub in words.
   await go("#/account/orgs"); for (let k = 0; k < 4; k++) await tick();

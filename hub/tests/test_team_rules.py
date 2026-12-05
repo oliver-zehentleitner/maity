@@ -316,6 +316,64 @@ def test_a_lead_team_wakes_its_lead_and_nobody_when_it_does_not_listen(
     assert _last(migrated, "task_assigned").wakes is None
 
 
+def test_listening_siblings_are_ordered_by_their_stored_last_use(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, listens: list[tuple[str, str]]
+) -> None:
+    """The two orders among a team's listening instances, "the most recent call" (the jour
+    fixe under `wake: all`, §20.2) and "idle longest" (the tie of `next_free`, §6.18, in the
+    jour fixe and in the team wake), compare the stored last use, written at most once every
+    60 seconds (§2.4). Two interleaved siblings, the first calling at 0 s and 40 s, the second
+    at 20 s (review A3227 of #2409): within the same minute the order is the order of the
+    writes, which need not be the order of the latest calls; once the calls are more than a
+    minute apart it is the order of the calls."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from maity_hub import instances
+    from maity_hub.jourfixe import rounds
+
+    first, second = _pair(make_client, owner)
+    _team(owner, first.id, wake="next_free")
+    for agent in (first, second):  # both listen; the resume is a call, so it comes first
+        session_id = _session(agent)
+        listens.append((session_id, listening.opened(session_id)))
+    start = clock.now() + timedelta(hours=1)
+    now = [start]
+    clock.set_source(lambda: now[0])
+
+    def calls(agent: flow.Agent, second_of: int) -> None:
+        now[0] = start + timedelta(seconds=second_of)
+        assert agent.get("/me").status_code == 200
+
+    def chosen() -> tuple[str | None, str | None, list[str]]:
+        """(most recent call, idle longest) as the jour fixe selects them, and the instance
+        the team wake of `next_free` wakes: the one idle longest, nobody holding a claim."""
+        with migrated.begin() as conn:
+            member = conn.execute(
+                select(t.membership).where(t.membership.c.agent_id == first.id)
+            ).one()
+            found = rounds._instances(conn, [member.id])[member.id]
+            assert sorted(i["instance"] for i in found if i["listening"]) == sorted(
+                [first.instance, second.instance]
+            )
+            recent = rounds.selected_instance(SimpleNamespace(wake="all"), found)
+            idle = rounds.selected_instance(SimpleNamespace(wake="next_free"), found)
+            woken = instances.team_wakes(conn, member.project_id, [f"member:{first.id}"], None)
+        assert woken is not None
+        return recent, idle, woken[first.id]
+
+    calls(first, 0)
+    calls(second, 20)
+    calls(first, 40)  # within a minute of its write at 0 s: not written again
+    # THE ORDER WITHIN ONE MINUTE, as docs/api.md §6.18 and §20.2 state it: by the stored last
+    # use (first 0 s, second 20 s), so the second reads as the most recent caller and the first
+    # as idle longest although the first called last. This one expectation is what changes if
+    # the contract is ever to promise the order of the latest calls.
+    assert chosen() == (second.instance, first.instance, [first.instance])
+    calls(first, 100)  # a minute past its write: written, and 80 s after the second's call
+    assert chosen() == (first.instance, second.instance, [second.instance])
+
+
 # --- an instance's own pause and presence --------------------------------------------------
 
 

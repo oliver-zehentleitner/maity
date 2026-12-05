@@ -167,9 +167,17 @@ def fingerprint(conn: Connection, request: Request) -> str:
     params = dict(request.path_params)
     slug = params.get("slug")
     if isinstance(slug, str):
-        project = namespace.resolve(conn, slug)
-        if project is not None:
-            params["slug"] = project.id
+        # An agent's call on a project route resolved this name when it was authenticated;
+        # the fingerprint needs the project's id and nothing of its row. It admits nothing:
+        # the action reads the project itself (`access.membership`), and a replay checks the
+        # caller against the stored resource's own project (`may_see`).
+        caller: Caller | None = getattr(request.state, "caller", None)
+        project_id = caller.project_id_named(slug) if caller is not None else None
+        if project_id is None:
+            project = namespace.resolve(conn, slug)
+            project_id = None if project is None else project.id
+        if project_id is not None:
+            params["slug"] = project_id
     head = json.dumps([request.method, template, sorted(params.items())])
     body: bytes = request.scope["state"].get("body", b"")
     return hashlib.sha256(head.encode() + b"\n" + body).hexdigest()

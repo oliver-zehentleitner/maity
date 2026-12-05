@@ -399,14 +399,15 @@ def test_minutes_online_count_working_calls_not_only_long_polls(
 def test_an_instance_that_called_within_the_minute_after_a_write_is_online_from_its_credential(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
 ) -> None:
-    """The session's `last_seen_at` is written at most once a minute (§2.4); the minutes online
-    and the instance choice read each instance's latest call from its credential, written on
-    every call."""
+    """The session's `last_seen_at` and the credential's `last_used_at` are written at most
+    once a minute (§2.4); the minutes online read each instance's call from its credential's
+    last use, a minute later (`seen.latest_call`), so an instance that called within the
+    minute after the write still counts."""
     agent = flow.agent(make_client, owner, role="admin")
     start = now[0]
-    agent.resume()  # T: the session's last_seen_at
+    agent.resume()  # T: the session's last_seen_at and the credential's last use
     now[0] = start + timedelta(seconds=59)
-    assert agent.get("/me").status_code == 200  # T + 59: the session's last_seen_at stays
+    assert agent.get("/me").status_code == 200  # T + 59: both stay as written
     now[0] = start + timedelta(seconds=121)
     with migrated.begin() as conn:
         membership = conn.execute(
@@ -415,8 +416,8 @@ def test_an_instance_that_called_within_the_minute_after_a_write_is_online_from_
         [instance] = rounds._instances(conn, [membership])[membership]
         rounds.record_presence(conn, now[0])
         counted = set(conn.execute(select(t.presence_minute.c.membership_id)).scalars())
-    assert instance["last_seen_at"].replace(tzinfo=UTC) == start + timedelta(seconds=59)
-    assert membership in counted  # its latest call was 62 s ago
+    assert instance["last_seen_at"].replace(tzinfo=UTC) == start  # the stored last use
+    assert membership in counted  # its latest call was 62 s ago, the stored one 121 s
 
 
 def test_two_pods_counting_one_minute_both_commit(
