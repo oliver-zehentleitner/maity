@@ -586,14 +586,35 @@ def _preferences_versions(
 
 # The keys of a record's data that name a project, a request or a thing in a project.
 _RECORD_REFERENCES = ("project", "project_id", "request_id", "task_id", "seq")
-# Another person's data never leaves in this account's export (§2.9). A record about another
-# account (an instance admin's `registration_pending` names the registrant) stays out whole;
-# of the rest, the keys that can name another person or hold their text are left out:
-# `by`, who changed a second factor or approved a registration (an admin's handle or id),
-# and `note`, the instance admin's text on a moderation. Checked against every writer of
-# `notifications.records.write`; the account's own sign-in address and device stay.
-_RECORDS_ABOUT_OTHERS = frozenset({"registration_pending"})
-_OTHER_PERSON_KEYS = ("by", "note")
+# What the export shows of each record type's data, by name: a type not listed stays out
+# whole, a key not listed stays out, so a writer that adds a field or a type later adds
+# nothing here until someone decides it (§2.9). Taken from every writer of
+# `notifications.records.write` and the migrations that wrote records. Another person's data
+# never leaves in this account's export: `registration_pending` (it names the registrant) is
+# not listed; `by` (who changed a second factor or approved a registration, an admin's handle
+# or id) and `note` (an instance admin's text on a moderation) are not listed. The account's
+# own sign-in address and device are.
+_DEVICE = ("ip", "browser", "os")
+_PERSONAL_REQUEST = ("request_id", "project_id", "org_id", "status")
+_RECORD_FIELDS: dict[str, tuple[str, ...]] = {
+    "session_created": ("session_id", "method", *_DEVICE, "approved_by", "second_factor"),
+    "session_ended": ("session_id", "ended_by"),
+    "second_factor_changed": ("change", "rotation"),
+    "second_factor_failed": ("method", *_DEVICE),
+    "password_reset": _DEVICE,
+    "password_changed": _DEVICE,
+    "forge_access_changed": ("forge", "source", "change", "login"),
+    "email_address_changed": ("masked", "removed"),
+    "mail_disabled": ("address",),
+    "registration_approved": ("human",),
+    "personal_request_created": _PERSONAL_REQUEST,
+    "personal_request_answered": _PERSONAL_REQUEST,
+    "personal_request_withdrawn": _PERSONAL_REQUEST,
+    "outside_chat": ("project", "agent_id", "seq"),
+    "restricted_changed": ("project_id", "task_id", "seq"),
+    "moderation_applied": ("report", "action", "type"),
+    "agents_not_listening": ("instances", "holding"),
+}
 
 
 def _account_records(
@@ -614,7 +635,7 @@ def _account_records(
     notices = RestrictedNotices(conn)
 
     def kept(row: Any) -> bool:
-        if row.type in _RECORDS_ABOUT_OTHERS:
+        if row.type not in _RECORD_FIELDS:
             return False
         if row.type == restricted.NOTICE:
             data = row.data if isinstance(row.data, dict) else {}
@@ -632,7 +653,7 @@ def _account_records(
     ]
     datas = [
         (
-            {k: v for k, v in row.data.items() if k not in _OTHER_PERSON_KEYS}
+            {k: v for k, v in row.data.items() if k in _RECORD_FIELDS[row.type]}
             if isinstance(row.data, dict)
             else {}
         )

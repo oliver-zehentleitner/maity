@@ -401,6 +401,18 @@ def read_transaction(engine: Engine) -> Iterator[Connection]:
             yield conn
 
 
+@contextmanager
+def snapshot(engine: Engine) -> Iterator[Connection]:
+    """One transaction that reads one moment: REPEATABLE READ on the server engines, whose
+    default is READ COMMITTED (`_engine_options`); a SQLite transaction is serializable
+    already. For a read whose parts must agree with each other: the notifications' items,
+    counts and positions (§18.2), an export's authorization and the records it decides on
+    (§2.9). The level goes back to the engine's when the connection returns to the pool."""
+    options = {} if engine.dialect.name == "sqlite" else {"isolation_level": "REPEATABLE READ"}
+    with engine.connect().execution_options(**options) as conn, conn.begin():
+        yield conn
+
+
 def _sqlite_begin_immediate(conn: Any) -> None:
     """Every SQLite transaction takes the write lock at its start, except one
     `read_transaction` opened.

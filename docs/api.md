@@ -4408,7 +4408,10 @@ record about another account (an instance admin's
 and of the other records, who changed a second factor or approved a
 registration (`by`) and an instance admin's note on a moderation
 (`note`) are left out; the account's own sign-ins keep their address and
-device. A preference version's `proposed_by` names its agent, project
+device. Each record type's data is shown by the fields named for it; a
+field or a record type the export does not name is left out until it is
+decided. The whole document is read in one snapshot, so the memberships
+it decides by and the records it decides on are of one moment. A preference version's `proposed_by` names its agent, project
 and request, and an account record its project, request, card or
 message (`project`, `project_id`, `request_id`, `task_id`, `seq`), only
 where the account is an active member of that project when exporting;

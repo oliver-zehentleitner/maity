@@ -101,6 +101,12 @@ set and on the event's private list, read through the bell's own
 `RestrictedNotices`), and otherwise left out whole, out of the set, off
 the list or out of the project alike.
 
+A record's data is shown by an allow-list of keys per type
+(`_RECORD_FIELDS` in `export.py`); a type or key not on it stays out.
+The document is read in one transaction at REPEATABLE READ
+(`db.snapshot`, the notifications' snapshot), so a record committed after
+a membership ended cannot be judged by the membership read before it.
+
 **Reason:** the schema test listed tables the export skipped only because
 §2.9 did not name them, while the rule is "what is about the caller or
 written by them". These records are about the account or are the
@@ -129,6 +135,14 @@ from treating the gap as an oversight.
   set that a restricted text changed, which §6.4 tells only the set; the
   bell drops such a notice, so the export does too (review on the pull
   request).
+- Dropping only the keys known to name another person (`by`, `note`)
+  and passing the rest: a writer that adds a field later would add it to
+  the export unseen. With seventeen record types and a handful of keys
+  each, the allow-list is small, and an omission costs a field, not a
+  leak (review on the pull request).
+- The engine's READ COMMITTED for the export: each statement sees what
+  is committed when it runs, so the memberships read first and the
+  records read later could be of two moments.
 - Past membership as the test for naming a project: an account that left
   a project no longer reads it, and the export's titles already follow
   current membership.

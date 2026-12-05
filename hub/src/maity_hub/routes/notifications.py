@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, Engine, delete, insert, select
 from starlette.concurrency import run_in_threadpool
 
-from maity_hub import card_watches, clock, longpoll, namespace, wakeups
+from maity_hub import card_watches, clock, db, longpoll, namespace, wakeups
 from maity_hub import tables as t
 from maity_hub.access import membership, reads_from_outside
 from maity_hub.auth.caller import Caller, session_alive
@@ -69,9 +69,7 @@ def _human(caller: Caller) -> str:
 def _snapshot(request: Request) -> Iterator[Connection]:
     """One transaction at REPEATABLE READ (a SQLite transaction is serializable), so
     items, counts and positions describe one moment (§18.2)."""
-    engine = engine_of(request)
-    options = {} if engine.dialect.name == "sqlite" else {"isolation_level": "REPEATABLE READ"}
-    with engine.connect().execution_options(**options) as conn, conn.begin():
+    with db.snapshot(engine_of(request)) as conn:
         yield conn
 
 

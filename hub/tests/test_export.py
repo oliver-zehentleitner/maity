@@ -542,6 +542,67 @@ def test_a_record_names_no_other_person_but_keeps_the_accounts_own_sign_in(
         assert other not in response.text
 
 
+def test_a_record_shows_only_the_fields_its_type_names(owner: flow.Human, migrated: Engine) -> None:
+    """§2.9: each record type's data is shown by named keys; a key a writer adds later, and a
+    record type the export does not know, stay out until someone decides them."""
+    from maity_hub.notifications import records
+
+    with migrated.begin() as conn:
+        records.write(
+            conn, owner.id, "password_changed", {"ip": "198.51.100.45", "later_field": "LATER-1"}
+        )
+        records.write(conn, owner.id, "a_later_kind", {"what": "LATER-2"})
+    response = export(owner)
+    shown = {r["type"]: r["data"] for r in response.json()["account_records"]}
+    assert shown["password_changed"] == {"ip": "198.51.100.45"}
+    assert "a_later_kind" not in shown
+    for later in ("LATER-1", "LATER-2", "later_field"):
+        assert later not in response.text
+
+
+def test_the_export_reads_one_snapshot(owner: flow.Human, monkeypatch: pytest.MonkeyPatch) -> None:
+    """§2.9: the memberships the export decides by and the records it decides on come from
+    one transaction at REPEATABLE READ (`db.snapshot`), not from two moments."""
+    from contextlib import contextmanager
+
+    from maity_hub import db
+
+    used: list[Any] = []
+    real = db.snapshot
+
+    @contextmanager
+    def watched(engine: Engine) -> Any:
+        with real(engine) as conn:
+            used.append(conn)
+            yield conn
+
+    monkeypatch.setattr(db, "snapshot", watched)
+    export(owner)
+    assert len(used) == 1
+
+
+def test_a_snapshot_reads_at_repeatable_read_on_a_server_engine(migrated: Engine) -> None:
+    """The level `db.snapshot` gives a server engine, whose default is READ COMMITTED. SQLite
+    has no level to read (its transactions are serializable): skipped there."""
+    from sqlalchemy import text
+
+    from maity_hub import db
+
+    if migrated.dialect.name == "sqlite":
+        pytest.skip("a SQLite transaction is serializable; there is no level to read")
+    query = (
+        "SHOW transaction_isolation"
+        if migrated.dialect.name == "postgresql"
+        else "SELECT @@session.transaction_isolation"
+    )
+    with db.snapshot(migrated) as conn:
+        level = str(conn.execute(text(query)).scalar()).replace("-", " ").lower()
+    assert level == "repeatable read"
+    with migrated.connect() as conn:  # the pooled connection is back at the engine's level
+        level = str(conn.execute(text(query)).scalar()).replace("-", " ").lower()
+    assert level == "read committed"
+
+
 def test_a_project_or_request_is_named_only_where_the_account_is_a_member_now(
     owner: flow.Human, colleague: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
