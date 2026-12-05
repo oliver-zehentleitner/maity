@@ -465,7 +465,9 @@ project's own harness configuration is never loaded:
   (something its commands need lies under it: the agents' home, a
   directory of `agent_path`, the binary, the skill, a dev venv) is
   refused (`harness_refused`), and `maity-runner check` says so
-  beforehand. A session started earlier runs with the read rules it was
+  beforehand, for this machine and for each ssh host, with the Claude
+  Code binary it found among what it compares (a `..` segment folded; on
+  this machine each path also as resolved). A session started earlier runs with the read rules it was
   started with; restart its placement to give it the current ones. The
   runner's log names those placements. It is
   a property of Claude Code's and Codex's sandboxes only. agy, opencode
@@ -473,7 +475,10 @@ project's own harness configuration is never loaded:
   agents' OS user can, other clones included. Only separate OS accounts
   keep such placements apart. These read rules were checked on Linux
   with Claude Code 2.1.336; on macOS they have not been
-  checked. `git` is granted by subcommand (`config` not among them), and
+  checked. The probe counts a permission rule's refusal of a command
+  as the rule's answer, never as the sandbox's; its script steps (6a.5,
+  7.13, 4.11) ask the sandbox itself, and 7.13 and 4.11 have not been
+  run live yet. `git` is granted by subcommand (`config` not among them), and
   `-c`, `--no-index` and paths under `.git/maity` are denied, as are
   `maity runner` and `maity-runner`.
 
