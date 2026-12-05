@@ -17995,7 +17995,10 @@ direct or in a group chat, closed or not, holds for it. Every other `event_redac
 audience, never wider, and is readable exactly as that event is: the
 redaction of an event no agent may read (`shared_environment_detected`)
 is not readable by any agent either, owners' and admins' see-all
-included. For an event that is not a chat message, the `reason` reaches
+included. Likewise the redaction of an event of a round with `circle:
+owner` (§20.7), the events of a request that round filed (§20.6)
+included, and that event's tombstone, are never read through the
+see-all of owners and admins. For an event that is not a chat message, the `reason` reaches
 the human owners and admins and the redactor; every other reader gets the
 notice, and the tombstone, with `reason: null`. A chat message's notice
 carries the chat's `conversation_id`, so it is read only where the
@@ -33527,10 +33530,14 @@ answer stays unlinked.
 - **A proposal**, its title and reason, wherever the hub copied them:
   - the report;
   - its decision request (§7): `title` becomes `[redacted jour fixe
-    proposal]` and `summary` the tombstone. The `request_created`
-    event, and a `request_answered` already written, have their payload
-    replaced with the §8.5 tombstone (`redacted: true`; `seq`, `kind`,
-    `actor`, `subject` and `audience` stay);
+    proposal]` and `summary` the tombstone. Every event already written
+    whose `subject` is the request (its `request_created` and any
+    `request_forwarded`, `request_claimed`, `request_answered` or
+    `request_withdrawn`) has its payload replaced with the §8.5
+    tombstone (`redacted: true`; `seq`, `kind`, `actor`, `subject` and
+    `audience` stay). The ticker's `decision` item about the request
+    is left as it is: its text names only the request id, and its
+    `detail` reads the request's title as it is now (§17.2, §17.5);
   - its card, if an adoption opened one: the title becomes `[redacted
     jour fixe proposal]` and the reason in the body `[redacted]`, as hub
     edits in the card's history (§6.15). This applies only while the
@@ -33549,8 +33556,9 @@ answer stays unlinked.
   was, its `reason` shown as for the card's history (§6.15): to the
   human owners and admins and the redactor, `null` to every other
   reader; ids, kinds and audiences stay. A mention notification of such
-  an event shows the card's redacted title in place of the copy. The ticker item carries counts
-  only and is not touched, and notifications are derived at read time
+  an event shows the card's redacted title in place of the copy. The round's ticker item carries counts
+  only and is not touched, nor is a `decision` item about the proposal's
+  request (above), and notifications are derived at read time
   (§18.1).
 
 A report the hub builds after a redaction never contains tombstoned

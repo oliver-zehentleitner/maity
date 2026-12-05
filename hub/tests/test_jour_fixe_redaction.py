@@ -179,6 +179,138 @@ def test_a_redacted_proposal_reaches_its_request_its_card_and_the_report_event(
     assert all(e.redacted for e in entries if e.field == "created")
 
 
+MOVED = {"title": "Rotate the deploy key", "reason": "the old one is two years old"}
+REJECTED = {"title": "Retire the staging cluster", "reason": "it costs nine hundred a month"}
+EVENTS_PATH = "/projects/maintainer/maity/events?after=0&limit=200"
+
+
+def _request_events(who: Any, request_ids: set[str]) -> dict[str, dict[str, dict[str, Any]]]:
+    """The events about `request_ids` that `who` reads on `GET /events`, by request and kind."""
+    listed = who.get(EVENTS_PATH)
+    assert listed.status_code == 200, listed.text
+    found: dict[str, dict[str, dict[str, Any]]] = {}
+    for e in listed.json()["items"]:
+        subject = e["subject"] or {}
+        if subject.get("type") == "request" and subject.get("id") in request_ids:
+            assert e["kind"] not in found.get(subject["id"], {}), e  # one of each kind here
+            found.setdefault(subject["id"], {})[e["kind"]] = e
+    return found
+
+
+def test_a_redacted_proposal_tombstones_every_event_of_its_request(
+    round_: Round, make_client: ClientFactory
+) -> None:
+    """§20.8: every event whose subject is the proposal's decision request gets the tombstone:
+    its created event, its forward, its claim, its answer and its withdrawal, each announced
+    once to the event's own audience, as the owner, the admin who claimed the request and the
+    moderator who asked read them."""
+    with round_.engine.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    ada = flow.human(make_client, round_.engine, "ada")  # a human admin: she claims it
+    factory.membership(round_.engine, project_id, "admin", human_id=ada.id)
+    owner, claimer, asker = round_.owner, ada, round_.lead  # the moderator files the requests
+    first = {**TO_OWNER, **MOVED, "statement_proposal_id": None}
+    second = {**TO_OWNER, **REJECTED, "statement_proposal_id": None}
+    filed = report(round_, proposals=[first, second])
+    assert filed.status_code == 200, filed.text
+    moved, answered = filed.json()["requests"]
+    path = "/projects/maintainer/maity/requests"
+    opened = owner.post(f"{path}/{moved}/forward", {"to": "trust:admin"})
+    assert opened.status_code == 200, opened.text
+    claimed = claimer.post(f"{path}/{moved}/claim", {})
+    assert claimed.status_code == 200, claimed.text
+    withdrawn = asker.post(f"{path}/{moved}/withdraw", {"reason": "not this quarter"})
+    assert withdrawn.status_code == 200, withdrawn.text
+    rejected = owner.post(f"{path}/{answered}/answer", {"reply_id": "reject"})
+    assert rejected.status_code == 200, rejected.text
+    ids = {moved, answered}
+    expected = {
+        moved: {"request_created", "request_forwarded", "request_claimed", "request_withdrawn"},
+        answered: {"request_created", "request_answered"},
+    }
+    readers: list[tuple[str, Any, str | None]] = [
+        ("owner", owner, "a secret"),
+        ("claimer", claimer, "a secret"),  # a human admin reads the reason (§8.5)
+        ("asker", asker, None),  # an agent does not
+    ]
+    for name, who, _ in readers:  # each event carries the request as `GET` shows it
+        before = _request_events(who, ids)
+        assert {k: set(v) for k, v in before.items()} == expected, name
+        held = str(before[moved]["request_forwarded"]["payload"])
+        assert MOVED["title"] in held and MOVED["reason"] in held
+    for target in ("proposal:r1", "proposal:r2"):
+        done = redact(owner, round_, target)
+        assert done.status_code == 200, done.text
+    for name, who, reason in readers:
+        listed = who.get(EVENTS_PATH)
+        assert listed.status_code == 200, listed.text
+        for text in (*MOVED.values(), *REJECTED.values()):
+            assert text not in listed.text, (name, text)
+        after = _request_events(who, ids)
+        assert {k: set(v) for k, v in after.items()} == expected, name
+        for request_id, by_kind in after.items():
+            for kind, e in by_kind.items():
+                assert e["redacted"] is True, (name, request_id, kind)
+                assert set(e["payload"]) == {"redacted", "at", "by", "reason"}, (name, kind)
+                assert e["payload"]["redacted"] is True and e["payload"]["by"] == owner.id
+                assert e["payload"]["reason"] == reason, (name, kind)
+    for request_id in ids:
+        asked = owner.get(f"{path}/{request_id}").json()
+        assert asked["title"] == "[redacted jour fixe proposal]" and asked["summary"] is None
+    with round_.engine.connect() as conn:
+        rows = conn.execute(select(t.event).order_by(t.event.c.seq)).all()
+    stored = [r for r in rows if r.subject_type == "request" and r.subject_id in ids]
+    assert {(r.subject_id, r.kind) for r in stored} == {
+        (request_id, kind) for request_id, kinds_ in expected.items() for kind in kinds_
+    }
+    text = " ".join(str(r.payload) for r in rows)
+    assert not any(value in text for value in (*MOVED.values(), *REJECTED.values()))
+    notices = [r for r in rows if r.kind == "event_redacted" and r.subject_type == "event"]
+    for r in stored:  # §8.5's tombstone, whatever the kind
+        assert r.redacted and r.payload == {
+            "redacted": True,
+            "at": r.payload["at"],
+            "by": owner.id,
+            "reason": "a secret",
+        }
+        [notice] = [n for n in notices if n.subject_id == str(r.seq)]  # announced once
+        assert notice.payload == {"seq": r.seq, "reason": "a secret"}
+        assert notice.audience == r.audience  # to the event's own audience
+
+
+def test_a_redacted_proposal_leaves_the_ticker_decision_on_its_request(round_: Round) -> None:
+    """§17.2, §17.5, §20.8: the ticker's `decision` item about the request names the request
+    id alone in its text, and its title is added per reader from the request as it is now.
+    The redaction leaves the item as it is, and its detail shows the placeholder."""
+    enabled = round_.owner.patch(
+        "/projects/maintainer/maity", {"settings": {"ticker": {"enabled": True}}}
+    )
+    assert enabled.status_code == 200, enabled.text
+    proposal = {**TO_OWNER, **MOVED, "statement_proposal_id": None}
+    [request_id] = report(round_, proposals=[proposal]).json()["requests"]
+    rejected = round_.owner.post(
+        f"/projects/maintainer/maity/requests/{request_id}/answer", {"reply_id": "reject"}
+    )
+    assert rejected.status_code == 200, rejected.text
+
+    def decision() -> Any:
+        [item] = [r for r in kinds(round_.engine, "ticker") if r.subject_id == request_id]
+        return item
+
+    before = decision()
+    assert before.payload["type"] == "decision"
+    assert before.payload["text"] == f"Decided: {request_id}"
+    assert redact(round_.owner, round_, "proposal:r1").status_code == 200
+    after = decision()
+    assert not after.redacted and after.payload == before.payload
+    assert not [n for n in kinds(round_.engine, "event_redacted") if n.subject_id == str(after.seq)]
+    listed = round_.owner.get("/projects/maintainer/maity/ticker")
+    assert listed.status_code == 200, listed.text
+    [item] = [i for i in listed.json()["items"] if i["type"] == "decision"]
+    assert item["detail"]["request_title"] == "[redacted jour fixe proposal]"
+    assert not any(text in listed.text for text in MOVED.values())
+
+
 def test_a_redacted_statement_reaches_the_report_the_hub_built(round_: Round) -> None:
     round_.tick(timedelta(hours=13))  # no report in time: the hub builds one
     built = round_.get()["report"]

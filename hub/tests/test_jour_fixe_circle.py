@@ -713,6 +713,76 @@ def test_redacting_an_owners_report_stays_with_the_circle(circle: Circle) -> Non
     assert notices(circle.owner) == []
 
 
+def test_a_redacted_request_of_an_owners_round_stays_with_the_circle(
+    circle: Circle, make_client: ClientFactory
+) -> None:
+    """§8.5, §20.7, §20.8: a redacted event of a request an owner's round filed is never read
+    through the see-all of owners and admins. Here the project's owner outside the circle
+    reads none of the request's events, nor a notice of their redaction; the circle owner,
+    the colleague it was given to and the asking moderator read what they read before."""
+    request_id, colleague = _given_to_a_colleague(circle, make_client)
+    path = f"{BASE}/requests/{request_id}"
+    withdrawn = circle.lead.post(f"{path}/withdraw", {"reason": "not now"})
+    assert withdrawn.status_code == 200, withdrawn.text
+    readers = {
+        "project owner": circle.owner,
+        "circle owner": circle.friend,
+        "colleague": colleague,
+        "moderator": circle.lead,
+    }
+
+    def seen(who: Any) -> tuple[dict[int, Any], list[Any]]:
+        listed = who.get(f"{BASE}/events?after=0&limit=200")
+        assert listed.status_code == 200, listed.text
+        items = listed.json()["items"]
+        about = {e["seq"]: e for e in items if (e.get("subject") or {}).get("id") == request_id}
+        notices = [e for e in items if e["kind"] == "event_redacted"]
+        return about, notices
+
+    before = {name: set(seen(who)[0]) for name, who in readers.items()}
+    assert before["project owner"] == set()
+    assert before["circle owner"], "the circle owner reads the request's events"
+    redacted = circle.friend.post(
+        _rounds(circle.id, "/redact"), {"target": "proposal:r2", "reason": "a secret"}
+    )
+    assert redacted.status_code == 200, redacted.text
+    stored = _events_of_request(circle.engine, request_id)
+    tombstoned = {r.seq for r in stored if r.redacted}
+    assert {r.kind for r in stored if r.redacted} == {
+        "request_created",
+        "request_forwarded",
+        "request_withdrawn",
+    }
+    for seq in tombstoned:  # one event by its seq is the list's read (§8.9)
+        assert circle.owner.get(f"{BASE}/events/{seq}").status_code == 404
+        read = 200 if seq in before["circle owner"] else 404
+        assert circle.friend.get(f"{BASE}/events/{seq}").status_code == read
+    named: dict[str, set[Any]] = {}
+    for name, who in readers.items():
+        about, notices = seen(who)
+        assert set(about) == before[name], name
+        assert all(about[seq]["redacted"] for seq in tombstoned & set(about)), name
+        named[name] = {(n.get("payload") or {}).get("seq") for n in notices} & tombstoned
+    # A notice goes to the event's own audience (§8.5), and the redactor reads its own: the
+    # circle owner hears of each one it reads, the project's owner outside the circle of none.
+    assert "request_created" in {r.kind for r in stored if r.seq in before["circle owner"]}
+    assert named["circle owner"] >= tombstoned & before["circle owner"]
+    assert named["project owner"] == set()
+    friend_view, _ = seen(circle.friend)
+    assert friend_view[min(tombstoned)]["payload"]["reason"] == "a secret"
+
+
+def _events_of_request(engine: Engine, request_id: str) -> list[Any]:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(t.event)
+                .where(t.event.c.subject_type == "request", t.event.c.subject_id == request_id)
+                .order_by(t.event.c.seq)
+            )
+        )
+
+
 def test_a_series_moderator_gets_only_the_reports_of_rounds_it_moderated(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
 ) -> None:

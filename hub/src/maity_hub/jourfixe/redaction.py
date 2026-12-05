@@ -95,17 +95,38 @@ def _card_of(conn: Connection, round_id: str, proposal_id: str) -> Any:
 
 
 def _redact_request(
-    conn: Connection, request_id: str, redaction: dict[str, Any], actor: Any
+    conn: Connection, project_id: str, request_id: str, redaction: dict[str, Any], actor: Any
 ) -> None:
-    """The decision request: title the placeholder, summary gone; its created and
-    answered events tombstoned."""
+    """The decision request: title the placeholder, summary gone; every event about it
+    tombstoned, whatever its kind. Created, forwarded, claimed, answered and withdrawn each
+    carry the request as `GET` shows it, title and summary (the proposal's reason) included,
+    so the events are chosen by their subject, not from a list of kinds. The one exception
+    is the ticker's `decision` item: its text names the request id and nothing of the
+    request, whose title is added per reader from the request as it is now (§17.2, §17.5)."""
     conn.execute(
         update(t.request)
         .where(t.request.c.id == request_id)
         .values(title=REDACTED_TITLE, summary=None)
     )
-    for event in _events_of(conn, ("request", request_id), ("request_created", "request_answered")):
-        _tombstone_event(conn, event.seq, redaction, actor)
+    seqs = (
+        conn.execute(
+            select(t.event.c.seq)
+            .where(
+                # Every event of a request is written to the request's project: with it first,
+                # the read walks `ix_event_subject`, not the whole log.
+                t.event.c.project_id == project_id,
+                t.event.c.subject_type == "request",
+                t.event.c.subject_id == request_id,
+                t.event.c.kind != "ticker",
+                t.event.c.redacted.is_(False),
+            )
+            .order_by(t.event.c.seq)
+        )
+        .scalars()
+        .all()
+    )
+    for seq in seqs:
+        _tombstone_event(conn, seq, redaction, actor)
 
 
 def _redact_card(
@@ -221,7 +242,7 @@ def redact_proposal(
         .values(report=report)
     )
     if proposal.get("request_id"):
-        _redact_request(conn, proposal["request_id"], redaction, actor)
+        _redact_request(conn, round_row.project_id, proposal["request_id"], redaction, actor)
     card = _card_of(conn, round_row.id, proposal_id)
     if card is not None:
         from maity_hub.jourfixe.triage import card_body
