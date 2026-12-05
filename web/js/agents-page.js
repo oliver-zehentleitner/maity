@@ -305,8 +305,14 @@ window.Maity = window.Maity || {};
     const name = (ctx.projects.find((p) => p.full_name === full) || {}).name || full;
     append(slot, h("h4", null, M.t("agents.instances.in", { project: name })),
       h("p", { class: "muted" }, M.t("agents.instances.reading")));
-    (pctxs[full] = pctxs[full] || M.projectContext(ctx, full, (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : ""),
-      M.membersOnce(ctx, full)))
+    // Kept for the next row of that project until a write drops it; a read that fails is not kept.
+    let made = pctxs[full];
+    if (!made) {
+      made = pctxs[full] = M.projectContext(ctx, full, (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : ""),
+        M.membersOnce(ctx, full));
+      made.catch(() => { if (pctxs[full] === made) delete pctxs[full]; });
+    }
+    made
       .then((pctx) => {
         const status = M.statusLine();
         const P = M.memberParts(pctx, { status, keyed: (k, el) => el, edits: new Map(), open: new Set(),
@@ -456,7 +462,9 @@ window.Maity = window.Maity || {};
     const heading = h("h2", { id: "agents-heading", tabindex: "-1" }, M.t("agents.title"));
     // Rows opened stay open across a redraw; a profile asked for opens.
     const opened = new Set(wanted ? [wanted] : []);
-    const pctxs = {};
+    // Each project's context for the open rows' instances, read once until a write: a draw that
+    // follows one (again) and a recount drop it, so a renamed or newly joined agent shows as it is now.
+    let pctxs = {};
     let redrawing = null;
     // What was read last: opening or closing a row draws from it, without reading again.
     let read = null;
@@ -466,6 +474,7 @@ window.Maity = window.Maity || {};
       const again = read !== null;
       const profiles = (await M.api.getAll("/agents")).items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at);
       const views = await memberViews(ctx, profiles, { again });
+      if (again) pctxs = {};
       read = { profiles, views };
       render(words);
     };
@@ -532,6 +541,7 @@ window.Maity = window.Maity || {};
           const key = full + " " + a.id;
           const gen = recounts[key] = (recounts[key] || 0) + 1;
           const drawn = renders;
+          delete pctxs[full];
           return M.membersAgain(ctx, full).then((r) => {
             if (gen !== recounts[key]) return;
             const fresh = r.items.find((x) => x.id === a.id);

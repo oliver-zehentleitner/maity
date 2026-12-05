@@ -13739,6 +13739,66 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(paSaved && JSON.stringify(paReads) === JSON.stringify([RCM]) && paCount() === "4 active" && rcActive(4),
       "agents page (project): a save reads only this project's members, once, and draws the new count " + JSON.stringify([paReads, paCount(), rcLine()]));
     rcN = null;
+    // A write drops the project contexts the open rows' instances were drawn in (review of PR #2433):
+    // after it a renamed agent's credentials name it as it is now, an agent that joined since links
+    // to its page, and a context that could not be read is read again when the row opens again.
+    {
+      let pxRenamed = false, pxJoined = false;
+      const PXC = "/projects/maintainer/maity/members/agt-px/credentials";
+      win.Maity.api.getAll = (p) => {
+        rcGets.push(p);
+        if (p === PXC) return rcAll("/projects/maintainer/maity/members/agt-b/credentials");
+        if (p !== RCM && p !== "/agents") return rcAll(p);
+        return rcAll(p).then((r) => {
+          const b = r.items.find((x) => x.id === "agt-b");
+          const items = r.items.map((x) => (pxRenamed && x.id === "agt-b" ? Object.assign({}, x, { handle: "agent-b-renamed", name: "maintainer/agent-b-renamed" }) : x));
+          if (pxJoined && b) items.push(Object.assign(JSON.parse(JSON.stringify(b)), { id: "agt-px", handle: "agent-px", name: "maintainer/agent-px", display_name: "Agent PX" }));
+          return Object.assign({}, r, { items });
+        });
+      };
+      const pxOpen = async (id) => {
+        const row = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === id);
+        const b = row && row.querySelector("button.agent-manage");
+        if (b && b.getAttribute("aria-expanded") !== "true") { b.click(); await rcSettle(); }
+        return !!b;
+      };
+      const pxClose = async (id) => {
+        const row = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === id);
+        const b = row && row.querySelector("button.agent-manage");
+        if (b && b.getAttribute("aria-expanded") === "true") { b.click(); await rcSettle(); }
+      };
+      const pxPart = (id) => {
+        const tr = main.querySelectorAll("tr.agent-manage").find((t) => t.getAttribute("id") === "agent-manage-" + id);
+        return tr && tr.querySelectorAll(".agent-instances").find((d) => d.getAttribute("data-project") === "maintainer/maity");
+      };
+      const pxRef = (id) => { const part = pxPart(id); return part && part.querySelector(".member-credentials .credential-instance"); };
+      await go("#/maintainer/maity/inbox"); await go("#/agents"); await rcSettle();
+      await pxOpen("agt-b");
+      const pxBefore = pxRef("agt-b") ? text(pxRef("agt-b")) : "";
+      pxRenamed = true; pxJoined = true;
+      const pxSaved = await rcSave("Agent B, renamed");
+      const pxAfter = pxRef("agt-b") ? text(pxRef("agt-b")) : "";
+      expect(pxSaved && pxBefore.includes("agent-b") && !pxBefore.includes("renamed") && pxAfter.includes("agent-b-renamed"),
+        "agents page: after a write an open row's credentials name a renamed agent by its new handle " + JSON.stringify([pxBefore, pxAfter]));
+      const pxOpened = await pxOpen("agt-px");
+      const pxLink = pxRef("agt-px") && pxRef("agt-px").querySelector("a.member-ref");
+      expect(pxOpened && pxLink && pxLink.getAttribute("data-member") === "agt-px",
+        "agents page: after a write an agent joined since links to its page in its credentials " + JSON.stringify(pxRef("agt-px") ? text(pxRef("agt-px")) : null));
+      pxRenamed = false; pxJoined = false;
+      // The project's context refused once: the row says so; opened again, it is read anew.
+      await go("#/maintainer/maity/inbox"); await go("#/agents"); await rcSettle();
+      await pxClose("agt-b");
+      const pxGet = win.Maity.api.get;
+      win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity" ? Promise.reject(new Error("project down")) : pxGet(p, o));
+      const pxRow = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-b");
+      if (pxRow) pxRow.querySelector("button.agent-manage").click();
+      win.Maity.api.get = pxGet;
+      await rcSettle();
+      const pxRefused = !!pxPart("agt-b") && text(pxPart("agt-b")).includes("could not be read: project down");
+      await pxClose("agt-b"); await pxOpen("agt-b");
+      expect(pxRefused && pxRef("agt-b") && !text(pxPart("agt-b")).includes("could not be read"),
+        "agents page: a project context that could not be read is read again when the row opens again " + JSON.stringify([pxRefused, pxPart("agt-b") ? text(pxPart("agt-b")).slice(0, 120) : null]));
+    }
     win.Maity.api.getAll = rcAll; win.confirm = rcConfirm;
     // Back to /agents with every row open, as the checks below read it.
     await go("#/agents"); await rcSettle();
@@ -18323,6 +18383,63 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(kpAfter === kpListed + 1 && text(kpOther()).includes("kept@example.org"),
       "invite: a create in a project's form, then another project chosen: that project's list shows the new invitation " + JSON.stringify([kpListed, kpAfter]));
     win.Maity.api.get = kpGet; win.Maity.api.getAll = kpGetAll;
+  }
+  // A panel whose invitations read failed is not kept (review of PR #2433): choosing its project
+  // again reads anew, whether the read failed at first or after a create; an older panel's failure
+  // answering late never drops the newer panel kept since.
+  {
+    const ifGetAll = win.Maity.api.getAll, ifPost = win.Maity.api.post;
+    const IFM = "/projects/maintainer/maity/invitations", IFS = "/projects/maintainer/sample/invitations";
+    // The next reads per path: "fail", or "hold" (answered when its release is called with true or false).
+    const ifPlan = {}, ifHeld = [], ifReads = [];
+    win.Maity.api.getAll = (p) => {
+      ifReads.push(p);
+      const how = ifPlan[p] && ifPlan[p].shift();
+      if (how === "fail") return Promise.reject(new Error("invitations down"));
+      if (how === "hold") return new Promise((resolve, reject) => ifHeld.push((ok) => (ok ? ifGetAll(p).then(resolve, reject) : reject(new Error("invitations down")))));
+      return ifGetAll(p);
+    };
+    const ifSettle = async () => { for (let k = 0; k < 10; k++) await tick(); };
+    const ifChoose = async (full) => { const pick = byId("invitations-project"); pick.value = full; pick.dispatch("change"); await ifSettle(); };
+    const ifOther = () => main.querySelectorAll(".invitations-others section.invitations")[0];
+    const ifForm = () => main.querySelectorAll("section.invitations").find((s) => s.querySelector("form.invite-form"));
+    const ifFailed = (box) => !!box && text(box).includes("Could not read the invitations: invitations down");
+    const ifListed = (box) => (box ? box.querySelectorAll("li.invite-item").length : -1);
+    const ifFresh = async (full) => { await go("#/maintainer/maity/inbox"); await go("#/invite?project=" + encodeURIComponent(full || "maintainer/maity")); await ifSettle(); };
+    // The other project's list fails at first; chosen away and back, it is read again and shows.
+    ifPlan[IFM] = ["fail"];
+    await ifFresh("maintainer/sample");
+    const ifFirst = ifFailed(ifOther());
+    await ifChoose("maintainer/maity"); await ifChoose("maintainer/sample");
+    expect(ifFirst && !ifFailed(ifOther()) && ifListed(ifOther()) > 0,
+      "invite: a list whose first read failed is read again when its project comes back " + JSON.stringify([ifFirst, ifListed(ifOther())]));
+    // The read after a create fails: the form's panel says so, and is read again when chosen again.
+    win.Maity.api.post = (p, b) => (p === IFM ? Promise.resolve({ id: "inv-if", url: "https://example.org/i/if" }) : ifPost(p, b));
+    await ifFresh();
+    ifPlan[IFM] = ["fail"];
+    byId("invite-address").value = "fails@example.org";
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    const ifAfterCreate = ifFailed(ifForm());
+    await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+    expect(ifAfterCreate && !ifFailed(ifForm()) && ifListed(ifForm()) > 0,
+      "invite: a form panel whose list read failed after a create is read again when chosen again " + JSON.stringify([ifAfterCreate, ifListed(ifForm())]));
+    // An older list's first read held; a create in that project's form drops it and a newer list is
+    // kept in its place. The older read failing late leaves the newer one kept: nothing read again.
+    await ifFresh();
+    ifPlan[IFM] = ["hold"];
+    await ifChoose("maintainer/sample");
+    await ifChoose("maintainer/maity");
+    byId("invite-address").value = "late@example.org";
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    const ifNewer = ifListed(ifOther());
+    if (ifHeld[0]) ifHeld[0](false);
+    await ifSettle();
+    ifReads.length = 0;
+    await ifChoose("maintainer/maity"); await ifChoose("maintainer/sample");
+    expect(ifHeld.length === 1 && ifNewer > 0 && !ifReads.includes(IFM) && ifListed(ifOther()) === ifNewer && !ifFailed(ifOther()),
+      "invite: an older list's read failing late does not drop the newer list kept since " + JSON.stringify([ifHeld.length, ifNewer, ifReads]));
+    win.Maity.api.getAll = ifGetAll; win.Maity.api.post = ifPost;
   }
   // A project's own roles can be invited to (tsk-0e7mrvccjttn): after the built-in ones, with their base,
   // on any base; the fixture takes one and refuses a role the project does not have, as the hub does.

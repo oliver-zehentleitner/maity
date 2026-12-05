@@ -33,9 +33,17 @@ window.Maity = window.Maity || {};
       }
       return map.get(key);
     };
-    const panelOf = (p, pctx, form) => kept(form ? forms : lists, p.full_name, () => M.invite.invitationsPanel(pctx, form
-      ? { heading: M.t("invitations.for_project", { project: p.name || p.full_name }), changed: () => lists.delete(p.full_name) }
-      : { heading: p.name || p.full_name, listOnly: true, changed: () => forms.delete(p.full_name) }));
+    // A panel whose invitations read failed (at first, or after a create or a revoke) shows the
+    // failure and is not kept: choosing the project again reads anew. Only that panel is dropped,
+    // never a newer one made since.
+    const panelOf = (p, pctx, form) => {
+      const map = form ? forms : lists;
+      let made = null;
+      const failed = () => { if (made && map.get(p.full_name) === made) map.delete(p.full_name); };
+      return kept(map, p.full_name, () => (made = M.invite.invitationsPanel(pctx, form
+        ? { heading: M.t("invitations.for_project", { project: p.name || p.full_name }), changed: () => lists.delete(p.full_name), failed }
+        : { heading: p.name || p.full_name, listOnly: true, changed: () => forms.delete(p.full_name), failed })));
+    };
     // The chosen project with its form; the others' lists below it. A choice
     // made while a draw still reads starts a new one; the older one stops.
     let drawSeq = 0;

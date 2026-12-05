@@ -317,6 +317,8 @@ window.Maity = window.Maity || {};
         items = (await M.api.getAll(ctx.base + "/invitations")).items;
       } catch (err) {
         append(clear(listBox), h("p", { class: "send-status failed" }, M.t("invite.list_failed", { reason: err.message })));
+        // The panel says it here; o.failed lets a page that keeps panels read this one again.
+        if (o.failed) o.failed();
         return;
       }
       append(clear(listBox), items.length

@@ -597,7 +597,7 @@ chain case included.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the card tsk-2f0xe9mgft0c (finding 26 of the web clean-up audit, tsk-3jt5w07yskb6: repeated reads on the team and agents views; its risk, stale data after a save), 2026-12-05; web/js/agents-page.js, web/js/invitations.js, web/js/app.js `M.membersOnce`/`M.membersAgain`
+**Source:** the card tsk-2f0xe9mgft0c (finding 26 of the web clean-up audit, tsk-3jt5w07yskb6: repeated reads on the team and agents views; its risk, stale data after a save), 2026-12-05, and the review of its PR (a failed read kept, a project context not dropped), 2026-12-05; web/js/agents-page.js, web/js/invitations.js, web/js/app.js `M.membersOnce`/`M.membersAgain`
 **See:** refresh.md#a-page-switch-draws-from-the-session-me-and-project-it-kept-and-reads-them-again-behind-the-view — f71932e2-191d-492b-aef9-02a274a8855c — as of 2026-12-05
 **Revisit when:** one of these views gains a write that does not go through the path named here, an event feed on /agents or /invite, or the dashboard gains a shared request cache
 
@@ -607,14 +607,20 @@ Four reads are kept for one drawing of a view and dropped by the write that chan
   row opened takes them from there instead of reading them again. Every later draw follows a
   save, a deletion, a profile made or a join, and reads them anew (`M.membersAgain`); a
   revocation's recount does the same, and a join made or withdrawn makes the next join panel in
-  that project read them anew. A read that fails is not kept.
+  that project read them anew. A read that fails is not kept. Each project's context that the
+  open rows' instances are drawn in is kept with them and dropped by the same writes (a later
+  draw, a recount), or a renamed agent would keep its old handle there and an agent joined since
+  would show as a bare id; a context that could not be read is not kept either.
 - **A project's Agents page, the other projects' members**: read once for the page. A save
   there reads this project's members only; it cannot change another project's rows.
 - **/agents/placements, `GET /runners`**: read once for all sections. Nothing on the tab
   writes runners; its actions write placements, which each section reads again.
 - **/invite, each project's context and its two panels** (with the form, a list only):
   choosing a project again draws them from there. A create or a revoke in one panel drops the
-  project's other panel.
+  project's other panel. A panel whose invitations read failed (at first, or after a create or
+  a revoke) says so and is not kept: the panel catches that failure to show it, so it tells the
+  page (`failed`), which drops that panel only, never a newer one made since; choosing the
+  project again reads anew, as it did before the panels were kept.
 
 **Reason:** each of these was read again for every row opened, every section, every save or
 every choice, with nothing new to show. A cache that the writes on the same page drop, and

@@ -5,4 +5,5 @@
   **Agents** reads that project's members only; **Managed agents** under
   **Your agents** reads your runners once for all its projects; and choosing
   a project again on **Invite a person** draws it from what was read. Each
-  save, revocation, join, invitation made or revoked still shows at once.
+  save, revocation, join, invitation made or revoked still shows at once, and
+  a read that failed is tried again the next time.
