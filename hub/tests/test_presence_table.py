@@ -32,19 +32,22 @@ def test_the_table_reads_both_windows_inclusive(age: timedelta, shown: str) -> N
     assert presence_by_age(age) == shown
 
 
-def test_a_member_reads_from_its_latest_call_an_instance_or_runner_from_the_stored_one() -> None:
-    """A member's `last_seen_at` is throttled, so it reads a minute later (§2.4); a credential's
-    `last_used_at` and a runner's `last_seen_at` are written on every call and read as stored."""
+def test_a_member_and_an_instance_read_from_the_latest_call_a_runner_from_the_stored_one() -> None:
+    """A member's `last_seen_at` and an agent credential's `last_used_at` are written at most
+    once a minute, so they read a minute later (§2.4); a runner's `last_seen_at` is written on
+    every call and read as stored."""
     clock.set_source(lambda: NOW)
     stored = NOW - ONLINE - SEEN_EVERY + timedelta(seconds=10)  # 170 s ago
     member = SimpleNamespace(paused_since=None, agent_id=None, last_seen_at=stored)
     assert views.presence(member, None, False) == "online"
-    assert instances.presence(stored, True, False) == "away"
+    assert instances.presence(stored, True, False) == "online"
+    assert instances.presence(NOW - ONLINE - SEEN_EVERY - TICK, True, False) == "away"
     assert runners.presence(SimpleNamespace(last_seen_at=stored), False) == "away"
     gone = NOW - AWAY - TICK
     member.last_seen_at = gone
     assert views.presence(member, None, False) == "away"
-    assert instances.presence(gone, True, False) == "offline"
+    assert instances.presence(gone, True, False) == "away"
+    assert instances.presence(gone - SEEN_EVERY, True, False) == "offline"
     assert runners.presence(SimpleNamespace(last_seen_at=gone), False) == "offline"
     assert instances.presence(None, True, True) == "online"  # listening wins
     assert instances.presence(stored, False, False) == "offline"  # no live session

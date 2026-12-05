@@ -56,8 +56,9 @@ def _instances(conn: Connection, membership_ids: list[int]) -> dict[int, list[di
             a.c.membership_id,
             t.credential.c.instance,
             t.agent_session.c.id.label("session_id"),
-            # The instance's latest call: its credential's last use, written on every call,
-            # where the session's `last_seen_at` is written at most once a minute (§2.4).
+            # The instance's call: its credential's last use, written at most once a minute
+            # like the session's `last_seen_at` (§2.4), so two instances that called within
+            # the same minute are ordered by the write each made, not by their latest calls.
             t.credential.c.last_used_at.label("last_seen_at"),
         )
         .select_from(instances.credential_join())
@@ -201,9 +202,9 @@ def record_presence(conn: Connection, now: datetime) -> None:
     from maity_hub import instances, listening
 
     minute = now.replace(second=0, microsecond=0)
-    # Each instance's latest call is its credential's last use, written on every call, as
-    # `instances.presence` reads it elsewhere; the session's `last_seen_at` is written at most
-    # once a minute (§2.4).
+    # Each instance's call is read from its credential's last use, written at most once a
+    # minute (§2.4), by `instances.presence`, which counts from the latest call it may stand
+    # for, as every other place that shows an instance's presence does.
     # A session counts in each project it is in (`agent_session_project`, §6.17).
     p = t.agent_session_project
     live = conn.execute(

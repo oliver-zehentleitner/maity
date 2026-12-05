@@ -47,7 +47,8 @@ window.Maity = window.Maity || {};
   // Rounds whose anonymous answer was withdrawn in this tab: the hub keeps its tag, so no second
   // answer is possible there (§20.4), and the form is not offered again.
   const withdrawnHere = new Set();
-  const adminTeam = (ctx) => ctx.me.kind === "human" && ["owner", "admin"].includes(ctx.trust) && ctx.role !== "proxy";
+  // The humans of the admin team (§2.3): the project's governance rule, ctx.canAdmin (js/trust.js governs).
+  const adminTeam = (ctx) => ctx.me.kind === "human" && !!ctx.canAdmin;
   const ids = (list) => (list || []).map((x) => x.member_id);
 
   // A redaction with its reason, asked for in place (§20.8).
@@ -76,8 +77,13 @@ window.Maity = window.Maity || {};
     const path = ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/answers";
     const box = h("section", { class: "jfa-answer", "aria-labelledby": "jfa-answer-title" }, h("h3", { id: "jfa-answer-title" }, M.t("jfa.answer.title")));
     const status = M.statusLine();
-    let mine = [];
-    try { mine = (await M.api.get(path + "?mine=true")).items || []; } catch (err) { /* none yet, or not readable: the form */ }
+    let mine;
+    try { mine = (await M.api.get(path + "?mine=true")).items || []; } catch (err) {
+      // A failed read is said, never drawn as no answer: the empty form would invite an answer that may exist.
+      status.fail(M.t("jfa.answer.unread"), err);
+      append(box, status.el);
+      return box;
+    }
     const own = mine.find((a) => !a.withdrawn);
     // After the window (§20.3, §20.8): the author reads a named answer at any time, and a human
     // author removes it; an anonymous one is no longer theirs to find, and nothing is shown.
@@ -139,9 +145,15 @@ window.Maity = window.Maity || {};
 
   // ---- §20.3: the answers, for their readers -------------------------------
 
+  // items is null where the read failed: the error is said, and nothing is built on an empty list.
   async function answersPart(ctx, r, reload) {
     let items;
-    try { items = (await M.api.get(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/answers")).items || []; } catch (err) { return { box: null, items: [] }; }
+    try { items = (await M.api.get(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/answers")).items || []; } catch (err) {
+      const status = M.statusLine();
+      status.fail(M.t("jfa.answers.unread"), err);
+      return { box: h("section", { class: "jfa-answers", "aria-labelledby": "jfa-answers-title" },
+        h("h3", { id: "jfa-answers-title" }, M.t("jfa.answers.title")), status.el), items: null };
+    }
     const box = h("section", { class: "jfa-answers", "aria-labelledby": "jfa-answers-title" },
       h("h3", { id: "jfa-answers-title" }, M.t("jfa.answers.title")), h("p", { class: "hint" }, M.t("jfa.answers.hint")),
       items.length ? h("ol", { class: "jfa-answer-list" }, items.map((a) => h("li", { "data-answer": a.id },
@@ -275,9 +287,11 @@ window.Maity = window.Maity || {};
         const body = { findings: findings.value.split("\n").map((l) => l.trim()).filter(Boolean).map((text) => ({ text })), proposals: [] };
         if (summary.value.trim()) body.summary = summary.value.trim();
         // A human decides on the rules and their own preferences, by version (§20.6, §19.4); 0 is none written.
+        // A failed read sends nothing: 0 would record a decision on no preferences that the human may have.
         let basis = null;
         if (rows.some((x) => ["adopt", "reject"].includes(x.triage.value))) {
-          const prefs = await M.api.get("/me/preferences").catch(() => null);
+          let prefs;
+          try { prefs = await M.api.get("/me/preferences"); } catch (err) { status.fail(M.t("jfa.report.prefs_unread"), err); return; }
           basis = { rules_version: ctx.project.rules_version, human_id: ctx.me.id, preferences_version: (prefs && prefs.version) || 0 };
         }
         for (const x of rows) {
@@ -318,12 +332,11 @@ window.Maity = window.Maity || {};
     const participant = ids(r.participants).includes(me);
     const out = [];
     // One's own answer: given while the window is open, read (and, named, removed) afterwards.
-    const readers0 = moderator || adminTeam(ctx);
-    if (participant && (r.status === "answering" || !readers0)) out.push(await answerPart(ctx, r, reload));
     const readers = moderator || adminTeam(ctx);
+    if (participant && (r.status === "answering" || !readers)) out.push(await answerPart(ctx, r, reload));
     const read = readers ? await answersPart(ctx, r, reload) : { box: null, items: [] };
     if (read.box) out.push(read.box);
-    if (moderator && ctx.me.kind === "human" && r.status === "statement" && !r.statement) out.push(statementPart(ctx, r, read.items, reload));
+    if (moderator && ctx.me.kind === "human" && r.status === "statement" && !r.statement && read.items) out.push(statementPart(ctx, r, read.items, reload));
     const open = (r.steps || []).find((s) => s.opened_at && !s.closed_at && s.kind !== "statement");
     if (r.status === "exchange" && open && (open.eligible || []).includes(me)) out.push(postsPart(ctx, r, open, reload));
     if (moderator && ctx.me.kind === "human" && r.status === "exchange") out.push(stepPart(ctx, r, reload));
