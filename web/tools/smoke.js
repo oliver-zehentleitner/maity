@@ -3694,6 +3694,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "placements: a project without a repository offers no form, says why and reads no runners " + (srNoRepo() && text(srNoRepo())));
   win.Maity.api.getAll = srGetAll; win.Maity.api.get = srGet;
   win.Maity.api.post = srPost;
+  // A placements section that fails to come says why under the tabs, not a blank tab (tsk-3jt5w07yskb6).
+  {
+    const psSection = win.Maity.placements.section;
+    win.Maity.placements.section = () => Promise.reject(new Error("placements down"));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 6; k++) await tick();
+    const psSlot = main.querySelector(".placements-slot");
+    expect(psSlot && psSlot.querySelector(".error") && text(psSlot).includes("placements down"),
+      "placements: a section that fails to come says why where it would stand");
+    win.Maity.placements.section = psSection;
+  }
   await go("#/maintainer/maity/inbox");
   // Settings → Runners (docs/api.md §15.4, §16.11): the runners allowed in a project, a tab of
   // the project's Settings since tsk-ert2k23kr5m4; the old /<owner>/<slug>/runners is gone.
@@ -3734,6 +3744,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(prCard("cluster")).includes("It has not been paired yet: it starts nothing until it is") && !text(prCard("cluster")).includes("again"),
     "project runners: a runner never paired is not told to pair again");
   win.Maity.api.getAll = prAllN;
+  // The first draw reads the attachments and one's own runners side by side (tsk-3jt5w07yskb6),
+  // not one's own runners only once the attachments answered.
+  {
+    const foAll = win.Maity.api.getAll;
+    await go("#/maintainer/maity/inbox");
+    let foRelease = null;
+    const foReads = [];
+    win.Maity.api.getAll = (p) => {
+      foReads.push(p);
+      if (p === "/projects/maintainer/maity/runners" && !foRelease) return new Promise((resolve, reject) => { foRelease = () => foAll(p).then(resolve, reject); });
+      return foAll(p);
+    };
+    await go(PR); await tick();
+    expect(foRelease && foReads.includes("/runners") && !main.querySelector("article.runner"),
+      "project runners: one's own runners are read while the attachments are still being read " + JSON.stringify(foReads));
+    if (foRelease) foRelease();
+    for (let k = 0; k < 4; k++) await tick();
+    win.Maity.api.getAll = foAll;
+    expect(prCard("cluster") && byId("allow-runner"), "project runners: drawn once both reads answered");
+  }
   await go("#/maintainer/maity/inbox"); await go(PR); await tick();
   const prSelect = byId("allow-runner");
   expect(prSelect && prSelect.querySelectorAll("option").length === 1 && prSelect.value === "rnr-0003", "project runners: only the own runners not attached here are offered");
@@ -3802,6 +3832,31 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.post = (p, b) => Promise.reject(new win.Maity.api.ApiError("the runner is attached already", 409, p, "already_attached", {}));
   main.querySelector(".allow-runner form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
   expect(text(main).includes("It was allowed here already."), "project runners: already attached is no failure");
+  // One periodic read at a time, as on the Runners page (tsk-3jt5w07yskb6): a slow read is not
+  // started again by the next tick; and the newest read draws, so a slow periodic read answering
+  // after an action's read does not undo what the action shows.
+  {
+    const ovAll = win.Maity.api.getAll;
+    let ovRelease = null, ovReads = 0;
+    win.Maity.api.getAll = (p) => {
+      if (p !== "/projects/maintainer/maity/runners") return ovAll(p);
+      ovReads++;
+      if (ovRelease) return ovAll(p);
+      // The first read held, and answered with an old count when released.
+      return new Promise((resolve, reject) => {
+        ovRelease = () => ovAll(p).then((r) => resolve({ items: r.items.map((a) => (a.runner.name === "cluster" ? Object.assign({}, a, { active_placements: 9 }) : a)), next_cursor: null }), reject);
+      });
+    };
+    // Not awaited: the held read keeps the tick's round open.
+    fireIntervals(); await tick(); fireIntervals(); await tick();
+    expect(ovReads === 1, "project runners: a periodic read still running is not started again by the next tick (" + ovReads + " reads)");
+    main.querySelector(".allow-runner form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    ovRelease(); for (let k = 0; k < 4; k++) await tick();
+    expect(prCard("cluster") && !text(prCard("cluster")).includes("9 agents running here"),
+      "project runners: a slow periodic read answering after an action's read draws nothing");
+    win.Maity.api.getAll = ovAll;
+    await fireIntervals(); await tick();
+  }
   // Put the fixtures back for the instance-level view.
   win.Maity.api.post = prPost; win.Maity.api.del = prDel;
   await prPost("/projects/maintainer/maity/runners", { runner_id: "rnr-0002" });
@@ -6223,6 +6278,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = coGetOther;
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 4; k++) await tick();
   expect(chatOther() && chatOther().getAttribute("href") === "#/maintainer/maity/chat/new?with=agt-b", "members: another owner's agent's Chat is a new group chat with it chosen");
+  // Where group chats are not loaded, no new one is offered; a member's page follows the same rule (M.dom.chatHref).
+  const coGroup = win.Maity.groupChat;
+  win.Maity.groupChat = undefined;
+  await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 4; k++) await tick();
+  expect(!chatOther() && chatOf("Agent A"), "members: without group chats no new group chat from a row, one's own agent's chat stays");
+  win.Maity.groupChat = coGroup;
   win.Maity.api.get = (p) => (p === "/projects/maintainer/maity" ? coGet(p).then((x) => Object.assign({}, x, { state: "archived" })) : coGetOther(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 4; k++) await tick();
   expect(!chatOther() && chatOf("Agent A"), "members: a closed project offers no new group chat from a row, one's own agent's chat stays");
@@ -11880,6 +11941,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   mjFeed = [{ seq: 10100, kind: "member_joined", actor: { member_id: "agt-x" }, payload: {} }];
   await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
   expect(jpPanel() === mjBefore && mjMembers > mjMembersBefore, "join: an agent joining reads the members again while the panel is closed, the panel kept");
+  // That read failing is said in the status line (tsk-3jt5w07yskb6), not swallowed.
+  win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/members" ? Promise.reject(new Error("members down")) : jfAll(p));
+  mjFeed = [{ seq: 10100, kind: "member_joined", actor: { member_id: "agt-x" }, payload: {} }];
+  await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
+  expect(text(main).includes("Could not read your agents again: members down"), "join: a failed read after an agent joined is said in the status line");
+  win.Maity.api.getAll = (p) => { if (p === "/projects/maintainer/maity/joins") mjReads++; if (p === "/projects/maintainer/maity/members") mjMembers++; return jfAll(p); };
   await joinAny(); await tick();
   const mjOpen = jpPanel();
   mjReads = 0;
@@ -13365,15 +13432,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     if (typed) typed.value = "Typed, not saved";
     mb("agt-x").click(); for (let k = 0; k < 4; k++) await tick();
     expect(!typed || byId("agent-name-agt-b").value === "Typed, not saved", "agents page: opening another row keeps what is typed in an open one");
-    // A revocation in the open row reads that project's members again for the row's instance count.
+    // A revocation in the open row reads that project's members again for the row's instance count;
+    // a read that fails is said above the list (tsk-3jt5w07yskb6), not swallowed.
     const rcGets = [], rcAll = win.Maity.api.getAll, rcConfirm = win.confirm;
-    win.Maity.api.getAll = (p) => { rcGets.push(p); return rcAll(p); };
+    win.Maity.api.getAll = (p) => { rcGets.push(p); return p === "/projects/maintainer/maity/members" ? Promise.reject(new Error("members down")) : rcAll(p); };
     win.confirm = () => true;
     const rcBox = main.querySelectorAll("tr.agent-manage").find((tr) => tr.getAttribute("id") === "agent-manage-agt-b")
       .querySelectorAll(".agent-instances").find((d) => d.getAttribute("data-project") === "maintainer/maity");
     const rcBtn = rcBox && rcBox.querySelectorAll("button").find((b) => text(b) === "Revoke");
     if (rcBtn) { rcBtn.click(); for (let k = 0; k < 8; k++) await tick(); }
     expect(rcBtn && rcGets.includes("/projects/maintainer/maity/members"), "agents page: a revocation in an open row reads the members again for the instance count");
+    expect(text(main).includes("Your agents could not be read again: members down"), "agents page: a failed read of the instance count is said above the list");
     win.Maity.api.getAll = rcAll; win.confirm = rcConfirm;
   }
   const agCards = () => main.querySelectorAll("li.agent-card");
@@ -20164,6 +20233,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && mpPills().some((t) => t.startsWith("agent of")) && text(mpBox().querySelector(".member-line")).includes("Claude Code")
     && mpBox().querySelectorAll("a").some((a) => a.classList.contains("member-chat") && a.getAttribute("href") === "#/maintainer/maity/chat/agt-b"),
     "member page: breadcrumb, pills (agent of the owner), the line with the harness, Chat to one's own agent");
+  // Chat by Team's rule (M.dom.chatHref, tsk-3jt5w07yskb6): another owner's agent a new group chat
+  // with it chosen; none where group chats are not loaded or in a closed project, where one's own
+  // agent's direct chat stays.
+  {
+    const mpcGet = win.Maity.api.get, mpcAll = win.Maity.api.getAll;
+    const mpcOther = (r) => Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-b" ? Object.assign({}, x, { owner_id: "hum-other" }) : x)), next_cursor: null });
+    const mpcArchived = (p) => (p === "/projects/maintainer/maity" ? mpcGet(p).then((x) => Object.assign({}, x, { state: "archived" })) : null);
+    const mpcChat = () => mpBox() && mpBox().querySelector("a.member-chat");
+    const mpcOpen = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team/agt-b"); for (let k = 0; k < 6; k++) await tick(); };
+    win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/members" ? mpcAll(p).then(mpcOther) : mpcAll(p));
+    win.Maity.api.get = (p) => (p === "/projects/maintainer/maity/members" ? mpcGet(p).then(mpcOther) : mpcGet(p));
+    await mpcOpen();
+    expect(mpcChat() && mpcChat().getAttribute("href") === "#/maintainer/maity/chat/new?with=agt-b",
+      "member page: another owner's agent's Chat is a new group chat with it chosen, as on Team");
+    const mpcGroup = win.Maity.groupChat;
+    win.Maity.groupChat = undefined;
+    await mpcOpen();
+    win.Maity.groupChat = mpcGroup;
+    expect(mpBox() && !mpcChat(), "member page: without group chats no new group chat is offered, as on Team");
+    const mpcOtherGet = win.Maity.api.get;
+    win.Maity.api.get = (p) => mpcArchived(p) || mpcOtherGet(p);
+    await mpcOpen();
+    expect(mpBox() && !mpcChat(), "member page: a closed project offers no new group chat");
+    win.Maity.api.get = (p) => mpcArchived(p) || mpcGet(p);
+    win.Maity.api.getAll = mpcAll;
+    await mpcOpen();
+    expect(mpcChat() && mpcChat().getAttribute("href") === "#/maintainer/maity/chat/agt-b", "member page: in a closed project one's own agent's direct chat stays");
+    win.Maity.api.get = mpcGet;
+    await mpcOpen();
+  }
   // `manages` from the hub (§6.2): nothing for a member nobody reports to; the direct reports,
   // and the whole branch when it is larger, for a lead (the fixture counts as the hub does).
   expect(!mpBox().querySelector(".member-manages"), "member page: no manages line for a member nobody reports to");

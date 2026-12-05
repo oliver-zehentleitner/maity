@@ -498,11 +498,12 @@ window.Maity = window.Maity || {};
         const names = (a.memberships || []).map((m) => (ctx.projects.find((p) => p.full_name === m.project) || {}).name || m.project);
         const countCell = h("td", { "data-label": M.t("agents.list.instances") }, M.t("agents.list.instances_count", { count: instancesOf(a) }));
         // A revocation in the open row: that project's member list read again, this row's count with it.
+        // A failed read leaves the count as it was and says so above the list.
         const recount = (full) => M.api.getAll("/projects/" + M.api.projectPath(full) + "/members").then((r) => {
           const fresh = r.items.find((x) => x.id === a.id);
           if (fresh) views[full + " " + a.id] = fresh;
           countCell.textContent = M.t("agents.list.instances_count", { count: instancesOf(a) });
-        }, () => {});
+        }, (err) => append(clear(note), h("p", { class: "send-status failed", role: "status" }, M.t("agents.reread_failed", { reason: err.message }))));
         const head = h("tr", { class: "agent-row" + (wanted === a.id ? " wanted" : ""), "data-agent": a.id },
           h("th", { scope: "row" }, M.avatar(a, 24), " ", h("span", { class: "agent-row-name" }, a.display_name), h("span", { class: "muted" }, " @" + (a.name || a.handle))),
           h("td", { "data-label": M.t("agents.list.projects") }, names.length ? M.fmt.list(names) : h("span", { class: "muted" }, M.t("agents.card.no_project"))),
@@ -613,7 +614,7 @@ window.Maity = window.Maity || {};
     // while the placements or their credentials are read reaches the section (review of #1533).
     // Without the head the section is the page: its heading is the page's h2 (review of #1667, axe heading-order).
     M.placements.section(ctx, M.agentParts && human ? ownCredentials(ctx) : null, { level: human ? "h3" : "h2" })
-      .then((placed) => { if (placed) { listed = placed; append(slot, placed); } }, () => {});
+      .then((placed) => { if (placed) { listed = placed; append(slot, placed); } }, (err) => append(slot, M.errorBox(err)));
   };
 
   // One's own agents here under oneself: the Team page's tree (js/org.js) with only these members
@@ -883,7 +884,7 @@ window.Maity = window.Maity || {};
       ctx.onEvents((events) => {
         if (!J || !events.some((e) => e.kind === "member_joined")) return;
         if (J.busy()) J.reread();
-        else reload().then(() => redraw(), () => {});
+        else reload().then(() => redraw(), (err) => status.fail(M.t("agents.project.reread_failed"), err));
       });
     }
     // A card asked for by the URL: its title, or its rulebook, takes the

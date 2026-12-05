@@ -24,8 +24,9 @@ window.Maity = window.Maity || {};
     const projectName = ctx.project.name || ctx.slug;
 
     // The dashboard ships with its hub, which has attachments: any refusal
-    // fails loud like every other view's.
-    const attached = await M.api.getAll(ctx.base + "/runners");
+    // fails loud like every other view's. The attachments and one's own runners
+    // are read side by side, as every later read reads them.
+    const [attached, own] = await Promise.all([M.api.getAll(ctx.base + "/runners"), M.api.getAll("/runners")]);
     status.el.setAttribute("tabindex", "-1");
 
     // busy and failed: the status line's words while it runs and when it is
@@ -57,11 +58,7 @@ window.Maity = window.Maity || {};
       // there means it starts nothing here, whatever the hub allows.
       const notInConfig = c && !(c.projects || []).includes(ctx.slug);
       return h("article", { class: "runner", "aria-label": r.name },
-        h("header", null,
-          h("span", { class: "dot " + words.presenceClass(r) }),
-          h("h3", null, r.name),
-          h("span", { class: "presence " + words.presenceClass(r) }, words.presenceText(r)),
-          h("span", { class: "muted" }, " · " + words.backendLabel(r) + (r.version ? " · " + r.version : ""))),
+        words.head(r),
         h("p", { class: "muted" }, M.t("prunners.allowed_since", { ago: formatAgo(a.attached_at) }), " · ",
           shownN ? M.t("prunners.running", { count: shownN }) : M.t("prunners.running.none")),
         // §15.3: revoked, or none (attached through an enrollment, never paired).
@@ -148,8 +145,13 @@ window.Maity = window.Maity || {};
       if (again) again.focus();
     }
 
+    // The newest read draws, as on the Runners page (js/runners.js): a periodic read still in
+    // flight when an action reloads would otherwise answer last and undo what the action shows.
+    let reads = 0;
     async function reload() {
+      const read = ++reads;
       const [a, mine] = await Promise.all([M.api.getAll(ctx.base + "/runners"), M.api.getAll("/runners")]);
+      if (read !== reads) return;
       draw(a.items, mine.items);
     }
 
@@ -157,8 +159,21 @@ window.Maity = window.Maity || {};
       h("h2", { id: "prunners-title" }, M.t("prunners.title")),
       h("p", { class: "muted" }, M.t("prunners.hint", { project: projectName })),
       allow, status.el, list));
-    draw(attached.items, (await M.api.getAll("/runners")).items);
-    // Presence and capabilities emit no events: re-read them (docs/api.md §15.1).
-    ctx.every(PRESENCE_MS, () => reload().catch((err) => status.fail(M.t("prunners.refresh_failed"), err)));
+    draw(attached.items, own.items);
+    // Presence and capabilities emit no events: re-read them (docs/api.md §15.1). One periodic
+    // read at a time, as on the Runners page: a slow one is not overtaken by the next tick, which
+    // would leave every answer discarded and the page old.
+    let polling = false;
+    ctx.every(PRESENCE_MS, async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        await reload();
+      } catch (err) {
+        status.fail(M.t("prunners.refresh_failed"), err);
+      } finally {
+        polling = false;
+      }
+    });
   };
 })(window.Maity);
