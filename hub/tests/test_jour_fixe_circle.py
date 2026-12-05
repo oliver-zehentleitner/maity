@@ -772,6 +772,86 @@ def test_a_redacted_request_of_an_owners_round_stays_with_the_circle(
     assert friend_view[min(tombstoned)]["payload"]["reason"] == "a secret"
 
 
+def test_an_earlier_redaction_of_an_owners_round_is_completed_within_the_circle(
+    circle: Circle, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revision 20261205184453_request_tombstone on a request an owner's round filed: a
+    proposal redacted with only its request's created and answered events replaced gets the
+    tombstone on the forward and the withdrawal too, with the proposal's stored redaction;
+    the project's owner outside the circle reads neither the events nor their notices, the
+    circle owner who redacted reads its notices with the reason; a second run writes
+    nothing."""
+    import importlib.util
+    from pathlib import Path
+
+    import maity_hub
+    from maity_hub.jourfixe import redaction
+
+    def created_and_answered(
+        conn: Any, _project_id: str, request_id: str, mark: dict[str, Any], actor: Any
+    ) -> None:
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == request_id)
+            .values(title=redaction.REDACTED_TITLE, summary=None)
+        )
+        kinds = ("request_created", "request_answered")
+        for event in redaction._events_of(conn, ("request", request_id), kinds):
+            redaction._tombstone_event(conn, event.seq, mark, actor)
+
+    name = "20261205184453_request_tombstone"
+    path = Path(maity_hub.__file__).parent / "migrations" / "versions" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    revision = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(revision)
+
+    request_id, _colleague = _given_to_a_colleague(circle, make_client)
+    withdrawn = circle.lead.post(f"{BASE}/requests/{request_id}/withdraw", {"reason": "not now"})
+    assert withdrawn.status_code == 200, withdrawn.text
+    monkeypatch.setattr(redaction, "_redact_request", created_and_answered)
+    redacted = circle.friend.post(
+        _rounds(circle.id, "/redact"), {"target": "proposal:r2", "reason": "a secret"}
+    )
+    assert redacted.status_code == 200, redacted.text
+    monkeypatch.undo()
+    earlier = _events_of_request(circle.engine, request_id)
+    assert {r.kind: r.redacted for r in earlier} == {
+        "request_created": True,
+        "request_forwarded": False,
+        "request_withdrawn": False,
+    }
+    with circle.engine.connect() as conn:
+        report = conn.execute(
+            select(t.jour_fixe_round.c.report).where(t.jour_fixe_round.c.id == circle.id)
+        ).scalar_one()
+    [mark] = [p["redaction"] for p in report["proposals"] if p["request_id"] == request_id]
+    with circle.engine.begin() as conn:
+        assert revision.repair(conn) == 2
+    stored = _events_of_request(circle.engine, request_id)
+    assert all(r.redacted and r.payload == {"redacted": True, **mark} for r in stored)
+    assert mark["by"] == circle.friend.id and mark["reason"] == "a secret"
+    assert tuple(stored[0]) == tuple(earlier[0])  # the created event as it was
+    completed = {r.seq for r in stored} - {earlier[0].seq}
+
+    def seen(who: Any) -> tuple[set[int], dict[int, Any]]:
+        listed = who.get(f"{BASE}/events?after=0&limit=200")
+        assert listed.status_code == 200, listed.text
+        items = listed.json()["items"]
+        about = {e["seq"] for e in items if (e.get("subject") or {}).get("id") == request_id}
+        notices = {e["payload"].get("seq"): e for e in items if e["kind"] == "event_redacted"}
+        return about, {seq: e for seq, e in notices.items() if seq in completed}
+
+    assert seen(circle.owner) == (set(), {})  # outside the circle: no event, no notice
+    _about, notices = seen(circle.friend)
+    assert set(notices) == completed  # its own notices, with the reason
+    assert all(n["payload"]["reason"] == "a secret" for n in notices.values())
+    count = len(_kinds(circle.engine, "event_redacted"))
+    with circle.engine.begin() as conn:
+        assert revision.repair(conn) == 0
+    assert len(_kinds(circle.engine, "event_redacted")) == count
+
+
 def _events_of_request(engine: Engine, request_id: str) -> list[Any]:
     with engine.connect() as conn:
         return list(

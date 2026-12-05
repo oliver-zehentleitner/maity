@@ -3020,3 +3020,116 @@ def test_key_ids_arrive_null_on_old_rows_and_the_downgrade_drops_them(engine: En
             assert conn.execute(select(t.recovery_code.c.code_hash)).scalars().all() == ["c" * 64]
             assert conn.execute(select(t.known_source.c.fingerprint)).scalars().all() == ["f" * 64]
     migrate(engine)
+
+
+def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_request(
+    engine: Engine,
+) -> None:
+    """20261205184453_request_tombstone (§20.8, §8.5): a report proposal redacted before the
+    revision has its request's created event as a tombstone and its forward, claim and
+    withdrawal as written. The revision gives each of those the tombstone with the proposal's
+    stored redaction (`at`, `by`, `reason`) and one `event_redacted` to the event's own
+    audience, by the redactor's membership. It leaves the tombstone that was there, the
+    ticker's decision item, an event written after the redaction, the events of a proposal
+    that is not redacted and another project's events. A second run writes nothing."""
+    from datetime import timedelta
+
+    from sqlalchemy import insert, select
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    revision = "20261205184453_request_tombstone"
+    migrate(engine, _before(engine, revision))
+    here, elsewhere = factory.project(engine, "tombstones"), factory.project(engine, "elsewhere")
+    redactor = factory.human(engine, "redactor")
+    member = factory.membership(engine, here, "admin", human_id=redactor)
+    now = clock.now()
+    redaction = {"at": "2026-11-20T10:00:00Z", "by": redactor, "reason": "a secret"}
+    tombstone = {"redacted": True, **redaction}
+    placeholder = "[redacted jour fixe proposal]"
+
+    def proposal(n: int, request_id: str | None, mark: dict[str, Any] | None) -> dict[str, Any]:
+        text = None if mark else f"Proposal {n}"
+        return {
+            "id": f"r{n}", "title": text, "reason": text, "topic_id": None,
+            "statement_proposal_id": None, "triage": "to_owner", "humans_only": False,
+            "decision": None, "request_id": request_id, "task_id": None, "redaction": mark,
+        }  # fmt: skip
+
+    report = {
+        "by": None, "source": "hub", "summary": None, "summary_redaction": None,
+        "findings": [], "proposals_not_carded": [],
+        "proposals": [
+            proposal(1, "req-redacted", redaction),
+            proposal(2, "req-open", None),
+            proposal(3, None, redaction),  # decided by the moderator: no request
+        ],
+    }  # fmt: skip
+
+    def row(project_id: str, kind: str, request_id: str, **values: Any) -> dict[str, Any]:
+        shown = {"id": request_id, "title": "Rotate the deploy key", "summary": "two years old"}
+        return {
+            "project_id": project_id, "kind": kind, "at": now, "subject_type": "request",
+            "subject_id": request_id, "audience": [f"member:{redactor}"],
+            "conversation_id": None, "payload": shown, "redacted": False,
+            "actor_membership": None, **values,
+        }  # fmt: skip
+
+    later = {"id": "req-redacted", "title": placeholder, "summary": None, "status": "answered"}
+    rows = [
+        row(here, "request_created", "req-redacted", payload=tombstone, redacted=True),
+        row(here, "event_redacted", "1", subject_type="event", payload={"seq": 1, "reason": "x"}),
+        row(here, "request_forwarded", "req-redacted", audience=["trust:admin"]),
+        row(here, "request_claimed", "req-redacted", audience=["trust:admin", "member:agt-x"]),
+        row(here, "request_withdrawn", "req-redacted"),
+        row(here, "ticker", "req-redacted", payload={"type": "decision", "text": "Decided"}),
+        row(here, "request_answered", "req-redacted", payload=later),  # after the redaction
+        row(here, "request_created", "req-open"),
+        row(here, "request_forwarded", "req-open"),
+        row(elsewhere, "request_forwarded", "req-redacted"),  # another project's event
+    ]
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.jour_fixe_round).values(
+                id="jfx-earlier", project_id=here, status="reported", trigger="manual",
+                scheduled_for=now, steps=[], invited=[], absent=[], answers_received=0,
+                posts=[], report=report, created_at=now,
+            )
+        )  # fmt: skip
+        for values in rows:  # one at a time: the seqs follow the list
+            conn.execute(insert(t.event).values(**values))
+
+    def stored() -> list[Any]:
+        with engine.connect() as conn:
+            return list(conn.execute(select(t.event).order_by(t.event.c.seq)))
+
+    before = stored()
+    assert [r.kind for r in before] == [r["kind"] for r in rows]
+    created, old_notice, forwarded, claimed, withdrawn, ticker, answered, *others = before
+    migrate(engine, revision)
+    after = stored()
+    by_seq = {r.seq: r for r in after}
+    for was in (forwarded, claimed, withdrawn):  # the proposal's own redaction, on each
+        assert by_seq[was.seq].redacted and by_seq[was.seq].payload == tombstone
+        assert by_seq[was.seq].audience == was.audience and by_seq[was.seq].kind == was.kind
+    for was in (created, old_notice, ticker, answered, *others):  # as they were
+        assert tuple(by_seq[was.seq]) == tuple(was)
+    notices = after[len(before) :]
+    assert [(n.kind, n.subject_type, n.subject_id) for n in notices] == [
+        ("event_redacted", "event", str(was.seq)) for was in (forwarded, claimed, withdrawn)
+    ]
+    for notice, was in zip(notices, (forwarded, claimed, withdrawn), strict=True):
+        assert notice.payload == {"seq": was.seq, "reason": "a secret"}
+        assert notice.audience == was.audience and notice.project_id == here
+        assert notice.actor_membership == member and notice.actor_session_id is None
+        assert not notice.redacted and notice.wakes is None
+        assert notice.at >= now - timedelta(seconds=1)  # written now, not at the redaction's time
+    assert "Rotate the deploy key" not in " ".join(
+        str(r.payload) for r in after if r.subject_id == "req-redacted" and r.project_id == here
+    )
+    downgrade(engine, _before(engine, revision))  # changes nothing
+    assert [tuple(r) for r in stored()] == [tuple(r) for r in after]
+    migrate(engine, revision)  # a second run: no event rewritten, no second notice
+    assert [tuple(r) for r in stored()] == [tuple(r) for r in after]
