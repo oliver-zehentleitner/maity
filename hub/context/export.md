@@ -95,6 +95,11 @@ card or message references, are kept only where the account is an active
 member of that project when exporting (the export's `readers`, the same
 active memberships every title in the export is read through);
 elsewhere `proposed_by` is its kind alone and the record keeps its type.
+A `restricted_changed` record is the one exception to keeping the type:
+it is exported only while the account reads the event it names (in the
+set and on the event's private list, read through the bell's own
+`RestrictedNotices`), and otherwise left out whole, out of the set, off
+the list or out of the project alike.
 
 **Reason:** the schema test listed tables the export skipped only because
 §2.9 did not name them, while the rule is "what is about the caller or
@@ -119,6 +124,11 @@ from treating the gap as an oversight.
   another account; for the rest, leaving out `by` and `note` keeps the
   person's own security history. Leaving the fields out was the simpler
   option.
+- Keeping a `restricted_changed` record with its references stripped, as
+  the other records are: even its type and time tell a member outside the
+  set that a restricted text changed, which §6.4 tells only the set; the
+  bell drops such a notice, so the export does too (review on the pull
+  request).
 - Past membership as the test for naming a project: an account that left
   a project no longer reads it, and the export's titles already follow
   current membership.

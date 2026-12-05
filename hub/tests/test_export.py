@@ -13,6 +13,7 @@ from maity_hub.notifications.address import row_of
 from maity_hub.routes import me
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_join_pickup import setup as setup  # noqa: F401  (a runner and a placement)
 
 PROJECT = "/projects/maintainer/maity"
 
@@ -553,12 +554,18 @@ def test_a_project_or_request_is_named_only_where_the_account_is_a_member_now(
 
     stranger = flow.human(make_client, migrated, "stranger")
     flow.project(stranger, "elsewhere")
+    flow.project(stranger, "never")
     ours = created(colleague.post(f"{PROJECT}/requests", {"class": "decision", "title": "A"}))
     theirs = created(
         stranger.post("/projects/stranger/elsewhere/requests", {"class": "decision", "title": "B"})
     )
     with migrated.begin() as conn:
         project_of = {r.slug: r.id for r in conn.execute(select(t.project.c.slug, t.project.c.id))}
+    # A past membership is no membership now: the owner was in `elsewhere` and was removed.
+    factory.membership(migrated, project_of["elsewhere"], "coder", human_id=owner.id)
+    removed = stranger.delete(f"/projects/stranger/elsewhere/members/{owner.id}")
+    assert removed.status_code == 200, removed.text
+    with migrated.begin() as conn:
 
         def proposer(request_id: str, project: str) -> dict[str, Any]:
             return {"kind": "agent", "member_id": "agt-p", "instance": "k2pq",
@@ -587,19 +594,39 @@ def test_a_project_or_request_is_named_only_where_the_account_is_a_member_now(
             "personal_request_created",
             {"request_id": theirs["id"], "project_id": project_of["elsewhere"], **base},
         )
-        records.write(conn, owner.id, "outside_chat", {"request_id": theirs["id"], **base})
+        records.write(
+            conn, owner.id, "personal_request_withdrawn", {"request_id": theirs["id"], **base}
+        )
+        # As `outside_chat.py` writes it: the project, the owner's agent and the message's seq.
+        records.write(
+            conn,
+            owner.id,
+            "outside_chat",
+            {"project": project_of["never"], "agent_id": "agt-own", "seq": 4711},
+        )
     response = export(owner)
     body = response.json()
     member, outsider = body["preferences_versions"]
     assert member["proposed_by"] == proposer(ours["id"], "maintainer/maity")
-    assert outsider["proposed_by"] == {"kind": "agent"}
-    shown = [r["data"] for r in body["account_records"] if r["type"] != "session_created"]
-    assert shown == [
-        {"request_id": ours["id"], "project_id": project_of["maity"], **base},
-        base,  # a project the account is no member of: the type and the rest, no reference
-        base,  # the same, found through the request's own project
+    assert outsider["proposed_by"] == {"kind": "agent"}  # a project the owner has left
+    shown = [
+        (r["type"], r["data"])
+        for r in body["account_records"]
+        if r["type"] not in ("session_created", "personal_request_answered")
     ]
-    for hidden in (theirs["id"], project_of["elsewhere"], "stranger/elsewhere"):
+    assert shown == [
+        (
+            "personal_request_created",
+            {"request_id": ours["id"], "project_id": project_of["maity"], **base},
+        ),
+        # A project the account has left: the type and the rest, no reference.
+        ("personal_request_created", base),
+        # The same, found through the request's own project.
+        ("personal_request_withdrawn", base),
+        # A project it was never in: `project` and `seq` go, its own agent stays.
+        ("outside_chat", {"agent_id": "agt-own"}),
+    ]
+    for hidden in (theirs["id"], project_of["never"]):
         assert hidden not in response.text
 
 
@@ -696,6 +723,124 @@ def test_the_memory_entries_they_wrote_with_their_project(
     theirs = export(colleague)
     assert theirs.json()["memory_entries"] == []
     assert "Never on a Friday." not in theirs.text
+
+
+def test_a_restricted_notice_is_exported_only_while_its_event_is_read(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.9, §6.4: a `restricted_changed` record follows the restricted read rule, as the
+    bell does. Out of the set while still a member, off the event's private list (what a
+    card's deletion does to it), or out of the project: the record is left out whole."""
+    from tests.test_restricted_text import MARKER, _card, _set, _write
+
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    anna = flow.human(make_client, migrated, "anna")
+    bert = flow.human(make_client, migrated, "bert")
+    for who in (anna, bert):
+        factory.membership(migrated, project_id, "coder", human_id=who.id)
+    card_id = _card(owner)["id"]
+    _set(migrated, "nobody_except", [anna.id, bert.id])
+    _write(anna, card_id, MARKER)
+
+    def notices() -> list[dict[str, Any]]:
+        records = export(bert).json()["account_records"]
+        return [r for r in records if r["type"] == "restricted_changed"]
+
+    [notice] = notices()
+    assert notice["data"]["task_id"] == card_id and notice["data"]["project_id"] == project_id
+    # Out of the set, still a member of the project: no trace of the record.
+    _set(migrated, "nobody_except", [anna.id])
+    assert notices() == []
+    assert card_id not in export(bert).text
+    _set(migrated, "nobody_except", [anna.id, bert.id])
+    assert len(notices()) == 1
+    # Off the event's private list, as a card's deletion leaves it (§6.4): gone too.
+    seq = notice["data"]["seq"]
+    with migrated.begin() as conn:
+        listed = conn.execute(
+            select(t.restricted_event_list).where(t.restricted_event_list.c.seq == seq)
+        ).all()
+        conn.execute(t.restricted_event_list.delete().where(t.restricted_event_list.c.seq == seq))
+    assert notices() == []
+    with migrated.begin() as conn:
+        conn.execute(t.restricted_event_list.insert(), [r._asdict() for r in listed])
+    assert len(notices()) == 1
+    # Out of the project: dropped whole, not kept as an empty record.
+    assert owner.delete(f"{PROJECT}/members/{bert.id}").status_code == 200
+    assert notices() == []
+
+
+def test_a_memory_entry_another_deleted_and_one_only_confirmed(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.9, §19.2: whoever deleted an entry wrote the reason, so another member's reason
+    stays out; an agent's community entry the owner only confirmed is the agent's text."""
+    memory = f"{PROJECT}/memory"
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    admin = flow.human(make_client, migrated, "other-admin")
+    factory.membership(migrated, project_id, "coder", trust="admin", human_id=admin.id)
+    entry = created(owner.post(memory, {"store": "community", "text": "The owner's entry."}))
+    removed = admin.client.request(
+        "DELETE", f"/api/v1{memory}/{entry['id']}", json={"reason": "The admin's own reason"},
+        headers={"X-CSRF-Token": admin.csrf},
+    )  # fmt: skip
+    assert removed.status_code == 200, removed.text
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    proposed = agent.post(memory, {"store": "community", "text": "The agent's proposal."})
+    assert proposed.status_code == 202, proposed.text
+    path = f"{PROJECT}/requests/{proposed.json()['id']}/answer"
+    assert owner.post(path, {"reply_id": "go"}).status_code == 200
+
+    response = export(owner)
+    [shown] = response.json()["memory_entries"]
+    assert (shown["id"], shown["text"]) == (entry["id"], None)
+    assert shown["deleted"]["at"] and shown["deleted"]["reason"] is None
+    assert "The admin's own reason" not in response.text
+    assert all(e["text"] != "The agent's proposal." for e in response.json()["memory_entries"])
+
+
+def test_an_accepted_and_an_address_bound_invitation_show_nothing_of_the_invitee(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.9: an invitation is the issuer's metadata: it was used and when, never by whom,
+    and never the address it went to."""
+    link = created(owner.post(f"{PROJECT}/invitations", {"trust": "member", "role": "coder"}))
+    guest = flow.human(make_client, migrated, "guest-person")
+    accepted = guest.post(f"/invitations/{link['url'].rsplit('/', 1)[1]}/accept")
+    assert accepted.status_code == 201, accepted.text
+    to_address = created(
+        owner.post(f"{PROJECT}/invitations", {"address": "invitee@example.org", "role": "coder"})
+    )
+    response = export(owner)
+    shown = {i["id"]: i for i in response.json()["invitations"]}
+    assert shown[link["id"]]["used_at"] is not None
+    assert shown[to_address["id"]]["used_at"] is None
+    for item in shown.values():
+        assert not {"address", "handle", "used_by", "invitee"} & set(item)
+    for invitee in ("invitee@example.org", guest.id, "guest-person"):
+        assert invitee not in response.text
+
+
+def test_a_runners_pickup_is_the_issuers_join(setup: Any) -> None:
+    """§2.9, §15.9: a runner's pickup for a placement the person made is a join they issued:
+    its placement and the new profile's handle and name, which they chose."""
+    from tests.test_join_pickup import pick_up
+    from tests.test_placements import placed
+
+    placement = placed(setup, agent={"handle": "agent-f", "display_name": "Agent F"})
+    picked = pick_up(setup, placement)
+    assert picked.status_code == 201, picked.text
+    me.EXPORTS.reset()
+    response = setup.owner.get("/me/export")
+    assert response.status_code == 200, response.text
+    [pickup] = [j for j in response.json()["join_links"] if j["placement_id"] is not None]
+    assert pickup["placement_id"] == placement["id"]
+    assert (pickup["new_agent_handle"], pickup["new_agent_display_name"]) == ("agent-f", "Agent F")
+    assert picked.json()["code"] not in response.text
+    assert picked.json()["join_url"].rsplit("/", 1)[1] not in response.text
 
 
 def test_where_a_pending_address_change_was_asked_from_stays_out(

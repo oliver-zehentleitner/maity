@@ -89,7 +89,7 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         # that project now (`readers`, its active memberships); elsewhere the kind alone.
         "preferences_versions": _preferences_versions(conn, human_id, set(readers)),  # §19.4
         "memberships": [_membership_view(row, names, member_ids) for row in mine],
-        "account_records": _account_records(conn, human_id, set(readers)),  # §18.1
+        "account_records": _account_records(conn, human_id, readers),  # §18.1
         # What they issued: metadata and their own note or briefing, never a token, code or
         # the hash of one (§2.9, §3.4, §3.1).
         "invitations": _invitations(conn, human_id),
@@ -596,19 +596,39 @@ _RECORDS_ABOUT_OTHERS = frozenset({"registration_pending"})
 _OTHER_PERSON_KEYS = ("by", "note")
 
 
-def _account_records(conn: Connection, human_id: str, member_of: set[str]) -> list[dict[str, Any]]:
+def _account_records(
+    conn: Connection, human_id: str, readers: dict[str, Membership]
+) -> list[dict[str, Any]]:
     """The audit records about the account (§18.1), as long as the hub keeps them. Their
     data holds ids, states, a login, a masked or disabled address and a sign-in's device and
     address, never a token or code (`notifications.records` and its writers). A record that
     names a project or request keeps those references only where the account is a member of
-    that project now; elsewhere they are left out and the record keeps its type (§2.9)."""
+    that project now; elsewhere they are left out and the record keeps its type (§2.9).
+    A `restricted_changed` notice follows §6.4's read rule, as the bell does: it is in the
+    export only while the account reads the event it names (in the set, on the event's
+    private list), and otherwise left out without a trace, also once the card is deleted
+    or the account has left the project."""
+    from maity_hub.notifications.items import RestrictedNotices
+
+    member_of = set(readers)
+    notices = RestrictedNotices(conn)
+
+    def kept(row: Any) -> bool:
+        if row.type in _RECORDS_ABOUT_OTHERS:
+            return False
+        if row.type == restricted.NOTICE:
+            data = row.data if isinstance(row.data, dict) else {}
+            mine = readers.get(str(data.get("project_id")))
+            return mine is not None and notices.reads(mine, data.get("seq"))
+        return True
+
     c = t.account_record.c
     rows = [
         row
         for row in conn.execute(
             select(c.n, c.type, c.data, c.at, c.read_at).where(c.human_id == human_id).order_by(c.n)
         )
-        if row.type not in _RECORDS_ABOUT_OTHERS
+        if kept(row)
     ]
     datas = [
         (

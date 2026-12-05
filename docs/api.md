@@ -4413,7 +4413,11 @@ and request, and an account record its project, request, card or
 message (`project`, `project_id`, `request_id`, `task_id`, `seq`), only
 where the account is an active member of that project when exporting;
 elsewhere `proposed_by` is `{kind}` alone and the record keeps its type
-and its other fields. Left out,
+and its other fields. A `restricted_changed` record follows §6.4's read
+rule, as the bell does (§18.1): it is in the export only while the
+account reads the event it names, in the set and on the event's private
+list, and is otherwise left out whole, also once the card is deleted or
+the account has left the project. Left out,
 each for its reason: a project's former names (`project_alias`, §6.25),
 which are the project's and not the person's; the registration record
 of an account whose registration is completed (`account_registration`,
