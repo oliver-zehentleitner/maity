@@ -2044,6 +2044,113 @@ each command is checked only once.
 - Linking only to the Markdown on GitHub: no navigation of its own, and
   `docs/api.md` as one page of 17,000 lines.
 
+## The docs site moves a code fence indented under a list item to the line start before rendering; the sources keep GitHub's form
+
+**Id:** a24e632a-cfbd-41de-b4c8-c00a8a84bd1c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-ms1274h5yezf, found in the review of #2418 (card tsk-vg1yqpf586wq), 2026-12-05: the reviewers' renders of the site there (an indented fence shown as inline code that starts with its language, no Copy button; a fence at the line start a block with one); the lead's order to move the fences of #2418 back under their steps in the same pull request; the rules and the rejected alternatives are the implementer's
+**See:** process.md#the-docs-pages-on-maitydev-are-rendered-at-deploy-from-docs-and-docsnavyml-is-the-only-list-of-pages-and-the-navigation — 3b470500-85e0-4261-996e-425290e5d97b — as of 2026-12-05
+**See:** https://github.com/oliver-zehentleitner/maity — 77f557bb-a56c-42f1-aa7c-48da3c47ce54 — as of 2026-12-05
+**Revisit when:** the site's renderer changes or gets a fence extension that knows lists, a page needs a block that stays inside its list item on the site, or a page writes a fence in a block quote
+
+`tools/site_docs.py` passes every page through `dedent_fences` (`tools/site_fences.py`,
+standard library only) before Python-Markdown sees it. A fenced block whose opening fence
+is indented loses that indentation on each of its lines, at most that much and only spaces
+and tabs; a closing fence longer than the opening one is written as the opening one.
+After a block that stood four or more columns in, the rest of its list item moves with it
+(below); nothing else in the page changes. The docs keep their fences indented under the list item
+they belong to, which is how GitHub shows them as part of the step; `docs/runners.md` has
+the seven blocks that #2418 had moved to the line start back under their steps. When this
+was written, 37 blocks on five pages were indented: `docs/runners.md` (28 with the seven),
+`docs/install/README.md` (6), `docs/getting-started.md`, `docs/install/quickstart.md` and
+`docs/api.md` (1 each).
+
+What is confirmed and what is not: the fault is confirmed by the renders in the review of
+#2418, and so is that a fence at the line start between a step's paragraphs renders as a
+block with a Copy button and that the next step keeps its number. That the moved blocks
+render the same way is inferred from that and from `fenced_code`'s pattern: the
+implementer's session had no Markdown library, so the string rules are tested there
+(`tools/test_site_fences.py`), and the rendering tests in `tools/test_site_docs.py` were
+written without a run and left to CI. CI and the test team then ran the first version's
+tests with the pinned library and built the runners page: 40 blocks, languages kept.
+
+**Reason:** `fenced_code` reads a fence only at the start of a line, and `docs.js` gives a
+Copy button to a `pre` only. With Markdown's tab length of four, text indented by two or
+three spaces under `1. ` or `- ` is not inside the list item on the site anyway: it is a
+paragraph after the list, and `sane_lists` lets the next step keep its number. So a block
+at the line start lands where the step's other paragraphs already are, and the page loses
+nothing it had. The rules follow the two readers the block has: an opening line is what
+`fenced_code` takes, a fence at the line start closes as `fenced_code` closes it and is
+copied untouched with everything in it (so a fence shown inside an example is code), an
+indented fence closes as CommonMark closes it, one that never closes is left, and four or
+more columns under no list item stay the indented code block CommonMark makes of them.
+
+**Rejected alternatives:**
+- Writing every fence at the line start in the sources, as #2418 did for seven blocks as a
+  stopgap: on GitHub the block then ends the list item, the text after it is no longer
+  part of the step, and every author has to know a rule of the site's renderer.
+  `docs/upgrade/` keeps that rule for its own reason, the upgrade-page check (the entry on
+  upgrade pages below): its pages have no fence under a list item.
+- A fence extension that knows lists (`pymdownx.superfences`): a new package in the site's
+  hashed lock, and with it the fences' HTML and the list nesting of every page change at
+  once, for a fault that is one of indentation. Not needed while the pages' list
+  continuations are indented by two or three spaces.
+- A Python-Markdown preprocessor of our own that stores the block and leaves a placeholder
+  at the fence's indentation: it would keep a block inside an item indented by four or
+  more, but it ties the code to Markdown's internals, and none of it could be tested where
+  the library is missing.
+
+**The rest of the list item moves with a block that stood four or more columns in (review
+A3252 and A3253 of #2421, 2026-12-05):** `fenced_code` puts a line break before and after
+the placeholder it leaves for a block, so the block is set apart by a blank line on each
+side also where the page has none (the reviewers read that in `FencedBlockPreprocessor`
+and saw it in the build). The first version of this pass moved the block alone and said
+here that text right after it stays in its paragraph. That was wrong: in
+`docs/install/README.md` the text after the blocks of restore steps 4 and 6, indented by
+five columns, started a block of its own and rendered as an indented code block with a Copy
+button, backticks and all, one of them the instruction to check that the public address is
+closed. Now the lines of the block's list items that follow it lose the columns of their
+item's content, until a line stands left of the outermost item: the step's text is a
+paragraph at the line start, the next step stands where a list starts, and where a line
+leaves an item right after text one blank line is written, since Python-Markdown would
+otherwise read the next step or bullet into that paragraph. Rejected: not moving a block
+at four or more columns whose item goes on after it, which is safe but leaves the install
+guide's restore blocks as inline code without a Copy button, the fault the card is about.
+After a block at one to three columns nothing more is moved, as text indented that far is
+a paragraph anyway.
+
+**What the same reviews changed in the reading of a fence:** a fence in a list item ends
+with the item (the first line left of the item's content), so one left open in a step is
+left alone and never takes the next step's fence; before, the search ran to the end of the
+page and a step's block could hold the next step's label, fence and command. A fence four
+or more columns beyond its item's content is a line of an indented code block and stays;
+it is read like any other line and opens no search for a closing line (the closure review
+of A3252: read as a fence it took the closing line of the step's next real block, whose
+command then stayed inline code), and a list marker that far in opens no item. A thematic
+break (`- - -`) is no list marker. The lines inside an earlier block do not count when the
+items above a fence are sought. No block is moved under a fence at the line start that is
+left open with the same fence: `fenced_code` would close that one on the moved block's
+fence and read the block's body as text or raw HTML; and a fence in no list item ends at
+the next fence at the line start for the same reason. A line that starts with a fence
+reaches the line start only as part of a moved block. The page is read in one pass; the
+searches for a closing line read only lines that can close a fence, and the opening line's
+pattern reads a run of spaces once (20,000 spaces after a fence took the first version
+seconds).
+
+**Known limits:** on the site a moved block is a block of the page, not of its list item:
+Python-Markdown ends the list there, and the next step starts a new list that keeps its
+number (`<ol start="N">`; the test team saw the starts 6, 2, 4, 5, 2 on the built runners
+page). The numbers stay right, but the block and the item's text after it stand between
+two lists, for a screen reader too; keeping them inside the item needs a renderer that
+knows lists (the rejected extension above). In `docs/install/README.md` the restore steps
+1 and 2 stay running text of their bullet, as before this change, while steps 3 to 6 become
+numbered lists around the blocks. A line at column 0 inside a fence under a list item ends
+the item, as in CommonMark, so that fence counts as left open. A fence in a block quote is
+not read, as before; no page has one. How the moved text renders is inferred from the
+rules, like the rest of this entry: the implementer could not render.
+
 ## Docs images and diagrams live in `docs/img/`; screenshots are of fixture mode, and the site points a relative image at the deployed file
 
 **Id:** 7f3f6220-0bf0-4d81-8521-5761b877a1dd

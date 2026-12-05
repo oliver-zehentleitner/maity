@@ -1069,15 +1069,9 @@ window.Maity = window.Maity || {};
       h("div", { class: "actions" }, save));
     }
 
-    // A chat per entry: one's own agent's direct chat, anyone else a group
-    // chat with them chosen (§9.2).
+    // A chat per entry, by the rule a member's page uses too (M.dom.chatHref).
     function chatLink(m) {
-      // An outsider (docs/api.md §2.3) has no chat in the project.
-      if (m.id === ctx.me.id || m.removed_at || ctx.me.kind !== "human" || !M.trust.writes(ctx)) return null;
-      // A group chat as the Chat list offers one (js/chat.js): not in a closed
-      // project, not for a human guest (§2.3, §9.2).
-      const groupOk = groupsServed && !M.trust.guest(ctx) && ctx.project.state !== "archived";
-      const href = ownAgent(m) ? ctx.link("chat", m.id) : groupOk ? ctx.link("chat", "new") + "?with=" + encodeURIComponent(m.id) : null;
+      const href = M.dom.chatHref(ctx, m);
       return href ? h("a", { class: "button-link member-chat", href, "aria-label": M.t("members.chat.label", { name: m.display_name }) }, M.t("members.chat")) : null;
     }
 
@@ -1197,8 +1191,6 @@ window.Maity = window.Maity || {};
       append(clear(box), Array.from(fresh.childNodes));
     }
 
-    // The Chat button may start a group chat with anyone (§9.2).
-    const groupsServed = !!M.groupChat;
     const ownHere = ctx.me.kind === "human" && items.some(ownAgent);
     // Bringing someone in (the maintainer, 2026-10-31): a person on the invitations page with this project
     // chosen, an agent on this project's Agents with the join panel open (2026-11-01). A guest brings no agent (§3.1).
