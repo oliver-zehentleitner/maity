@@ -367,3 +367,50 @@ already uses for attaching at pairing and on the Settings tab (1cf107b2).
 - Parallel calls: the result's order would follow the answers, not the list.
 - Keeping every box's tick as the draft (review A3248): after a periodic read, a project attached
   or detached elsewhere that one never touched would be detached or attached again by Save.
+
+## Every command of the pairing steps is a line of its own with a copy button; the service is the normal way, serve the foreground try-out
+
+**Id:** 77f557bb-a56c-42f1-aa7c-48da3c47ce54
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer, chat of 2026-11-17, via card tsk-vg1yqpf586wq (the step "Start it: maity runner serve." is not good: the command stood in the sentence with its full stop, and `serve` was shown as the way to run a runner); which steps got which lines, and the wording, are the implementer's, 2026-12-05
+**See:** runners.md#pair-a-runner-offers-the-service-way-first-chosen-by-the-person-its-file-replaces-installs-after-install — 108b029e-4a36-4b22-ae92-f3a72afb4d7d — as of 2026-12-05
+**Revisit when:** a launchd service exists for macOS, or the pairing steps get a command that only makes sense inside a sentence
+
+In the pairing steps a command the person is to run is never part of a sentence: it is a
+`pre.paste-line` with its copy button (`pasteLine` in `js/runners.js`), and the sentence before
+it ends in a colon. A copy button names its line in its `aria-label`, which starts with the
+visible "Copy", since a step may hold several; the pairing line's name is fixed words and never
+holds the code or the URL (review A3246). No catalog text of a step has a `{command}` placeholder. The terminal way's
+last two steps, `maity-runner check` and `maity-runner serve`, were the last ones written as
+`<code>` inside "Check it: … says …" and "Start it: … ." and are lines now. The forge step's
+`sudo apt install gh`, which stood in that step's sentence in parentheses, is a line of its own
+too: optional, under a sentence of its own that says when it is needed and on which systems,
+first in the step, and the login's sentence then stands directly above its two lines, so each
+sentence introduces the lines under it (review A3245). Its exact literal is named in `NOT_PROSE` of
+`tools/check.py`, because the shell pattern there takes `sudo apt install` as a command only
+with three or more package names.
+
+The service (`maity-runner install`, 108b029e) is the normal way on Linux. Its start step also
+gives `systemctl status maity-runner` and `journalctl -u maity-runner`, and under a sentence of
+its own `sudo journalctl -u maity-runner --no-pager`: the system journal is read by root and the
+groups `systemd-journal`, `adm` and `wheel` only (journalctl(1)), so a person who installed with
+sudo but is in none of them gets no entry of the service from the plain line, and the pager is
+off because it would run as root. A service's re-pair restarts the service too, so its start
+step is the same one, with the same three lines (review A3245). The terminal's start is
+said to be the foreground try-out, and `caffeinate -i maity-runner serve` stands beside it under
+a sentence that names macOS, since the page does not know the runner's machine (108b029e: the
+person chooses, nothing is detected).
+
+**Reason:** a selection or a double click on a command inside a sentence takes the full stop
+along, and the shell then gets `serve.`; a line of its own is copied whole and alone. A runner
+started with `serve` in a terminal is only there while that terminal's command runs, which is
+not how a machine that should start agents is set up; the project's own runner is a service.
+
+**Rejected alternative:** keeping the command in the sentence and dropping the full stop in
+the ten catalogs: the next sentence written around a command brings the punctuation back, and
+there is still no copy button. `serve` as the main way with a pointer to `maity-runner unit`,
+as the steps and docs/runners.md had it when the card was written: it leaves a first-time
+person with a runner that ends with their terminal. A second sentence per system chosen from
+the browser's platform: the browser is often not the runner's machine (108b029e).

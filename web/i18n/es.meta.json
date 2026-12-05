@@ -17760,8 +17760,8 @@
     "text": "fff7b42b2d6747cb"
   },
   "runners.pair.check": {
-    "en": "96ef5f8b49aa23b9",
-    "text": "b0b1757fad459f14"
+    "en": "130ca6b5e10404db",
+    "text": "9cd591790c5ce3c8"
   },
   "runners.pair.config_label": {
     "en": "c0c1c5edb78c2d47",
@@ -17774,6 +17774,14 @@
   "runners.pair.copy_config": {
     "en": "a73f15cf9fd1048c",
     "text": "155a2cf6406a8043"
+  },
+  "runners.pair.copy_line": {
+    "en": "c2b5371b407019ae",
+    "text": "d5146cbe96b282b1"
+  },
+  "runners.pair.copy_pair_line": {
+    "en": "7d1a750dd5df49ee",
+    "text": "96dfd81c1b8c5590"
   },
   "runners.pair.hint": {
     "en": "5304b292558621c1",
@@ -17836,12 +17844,16 @@
     "text": "9b98f98434cefd56"
   },
   "runners.pair.service.forge": {
-    "en": "24998d235accefc7",
-    "text": "7e69ed0a9c1ea701"
+    "en": "2b83857e43a4ebae",
+    "text": "fea52e450dbaf163"
   },
   "runners.pair.service.forge_hint": {
     "en": "4d7ecf2bf72025b1",
     "text": "d13de9c3057aabfb"
+  },
+  "runners.pair.service.forge_install": {
+    "en": "60874fec562d8cc8",
+    "text": "7cb850eb715fd143"
   },
   "runners.pair.service.install": {
     "en": "5b1a97d6d9bb0874",
@@ -17850,6 +17862,10 @@
   "runners.pair.service.install_hint": {
     "en": "c7aa59392c3b9a4b",
     "text": "900bab4792b8acbf"
+  },
+  "runners.pair.service.log_sudo": {
+    "en": "443314695b5bebfa",
+    "text": "ed0549143fc3f33a"
   },
   "runners.pair.service.login": {
     "en": "b9fac68c6301a2be",
@@ -17895,9 +17911,17 @@
     "en": "6db82d8d3e9c0d37",
     "text": "e40b7f73c905327f"
   },
+  "runners.pair.service.status": {
+    "en": "043d997470a7f0dd",
+    "text": "032bc3f1bd803f9a"
+  },
   "runners.pair.start": {
-    "en": "1fc9d7b62256de1d",
-    "text": "3b4ee5e3b3eeb20f"
+    "en": "5b7aa59bc57fe66c",
+    "text": "dc66f92407e20e66"
+  },
+  "runners.pair.start_macos": {
+    "en": "a5b5b840a5f0a5bb",
+    "text": "2554c10c93097e3f"
   },
   "runners.pair.step_up": {
     "en": "374c59e514baf630",
