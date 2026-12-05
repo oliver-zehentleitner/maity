@@ -28,4 +28,9 @@
 
 - runner: `cli/tests/claude_sandbox_probe.py` checks the read rules under the workspaces
   root on an installed Claude Code (points 6 and 7), the state directory's deny in both
-  orders.
+  orders. Its step 6a.5 starts a script in the clone that tries the state directory itself,
+  so the sandbox answers, and a step that a permission rule refused says so in its detail.
+  The probe reads a count from the last line of a result, whatever language the host's
+  tools speak, runs a step once more when the model made no tool call, and names a session
+  file of another Claude Code session on the host as such instead of failing on it. It needs
+  `pip install -e cli` and `pip install -e cli/runner`.

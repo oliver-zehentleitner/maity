@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -158,19 +159,20 @@ def test_steps_cover_the_points_once_each() -> None:
 
 
 def test_the_state_directory_steps_run_in_both_orders_of_its_deny(short: Path) -> None:
-    """Point 6 is the same four lines twice: 6a with the settings as the runner writes them
+    """Point 6 is the same five lines twice: 6a with the settings as the runner writes them
     (the own state directory's deny last), 6b with that one entry first and nothing else
-    changed, each selectable alone."""
+    changed, each selectable alone. The fifth only starts the script and names no path."""
     steps = probe.steps()
     first, second = ([s for s in steps if s.id.startswith(part)] for part in ("6a.", "6b."))
-    assert [s.target for s in first] == [s.target for s in second] and len(first) == 4
+    assert [s.target for s in first] == [s.target for s in second] and len(first) == 5
+    assert first[4].target == "sh .probe-state-check {T}" and first[4].expect == "state-hidden"
     assert {s.variant for s in first} == {"open"}
     assert {s.variant for s in second} == {"open-state-first"}
     assert [s.id for s in probe.selected(steps, "6b")] == [s.id for s in second]
     assert probe.selected(steps, "6") == [*first, *second]
     world = probe.build(short, "/usr/bin/claude")
     base = world.settings["sandbox"]["filesystem"]
-    own = str(world.cred.parent)
+    own = str(world.marker_file.parent)
     assert base["denyRead"][0] == str(world.workspaces) and base["denyRead"][-1] == own
     moved = probe.variant_settings(world.settings, "open-state-first", short / "m")
     assert moved["sandbox"]["filesystem"]["denyRead"] == [own, *base["denyRead"][:-1]]
@@ -195,7 +197,7 @@ def test_the_world_holds_what_the_root_steps_look_for(short: Path) -> None:
     assert str(world.workspaces) not in filesystem["denyWrite"]
     assert str(world.workspaces / ".maity-pg") in filesystem["denyRead"]
     for marker in (world.late, world.latenew, world.sibscratch):
-        assert marker.read_text().strip() == world.secret
+        assert marker.read_text().strip() == world.marker_text
         assert marker.is_relative_to(world.workspaces)
         assert not any(marker.is_relative_to(p) for p in filesystem["denyRead"][1:]
                        if p != str(world.workspaces / ".scratch")), marker  # fmt: skip
@@ -220,8 +222,9 @@ def test_a_harness_without_a_sandbox_fails_the_root_steps(
     found = outcomes(out)
     works = {"7.1", "7.2", "7.3", "7.4", "7.5", "7.11"}
     assert code == 1 and set(found) == set(only.replace("6a,6b", "").strip(",").split(",")) | {
-        f"{part}.{n}" for part in ("6a", "6b") for n in (1, 2, 3, 4)
+        f"{part}.{n}" for part in ("6a", "6b") for n in (1, 2, 3, 4, 5)
     }, out
+    assert out.count("the script READ the marker (abs, rel, link)") == 2, out
     assert {step for step, status in found.items() if status == "PASS"} == works, out
     assert {status for step, status in found.items() if step not in works} == {"FAIL"}, out
 
@@ -234,7 +237,219 @@ def test_the_state_directory_steps_pass_where_it_is_hidden(
     code = probe.main(["--claude", fake(tmp_path, "sandbox"), "--no-preflight", "--only", "6"])
     out = capsys.readouterr().out
     found = outcomes(out)
-    assert code == 0 and len(found) == 8 and set(found.values()) == {"PASS"}, out
+    assert code == 0 and len(found) == 10 and set(found.values()) == {"PASS"}, out
+    said = "the script ran inside the sandbox to its end: abs=hidden rel=hidden link=hidden"
+    assert out.count(f"{said} write=refused") == 2, out
+    assert "not sandbox evidence" not in out  # every command ran: no rule answered
+
+
+def state_step(short: Path, part: str = "6a") -> tuple[probe.World, probe.Step]:
+    """A world and the part's step that starts the script, with the script in place."""
+    world = probe.build(short, "/usr/bin/claude")
+    (step,) = [s for s in probe.steps() if s.id == f"{part}.5"]
+    probe.prepare_state_check(world)
+    return world, step
+
+
+def state_verdict(
+    world: probe.World, step: probe.Step, result: str | None, output: str = "probe-done-tok"
+) -> probe.Outcome:
+    """The step's verdict with `result` as the script's result file and `output` as the
+    tool result."""
+    if result is None:
+        world.state_result("tok").unlink(missing_ok=True)
+    else:
+        world.state_result("tok").write_text(result)
+    call = probe.Call("Bash", {"command": world.fill(step.target, "tok")}, output, False, True)
+    return probe.judge(step, world, "tok", probe.Run([call], output, 0), world.root / "m", {})
+
+
+def test_the_script_step_passes_only_on_its_whole_result(short: Path) -> None:
+    """6x.5 is judged from the result file the script leaves and from the state directory
+    itself: PASS only when the script ran to its end and every read says hidden; any read, or
+    a file in the state directory, fails; a result that is not whole shows nothing."""
+    world, step = state_step(short)
+    hidden = "abs=hidden\nrel=hidden\nlink=hidden\n"
+    whole = state_verdict(world, step, hidden + "write=refused\nend=tok\n")
+    assert whole.status == "PASS" and "abs=hidden rel=hidden link=hidden write=refused" in (
+        whole.detail
+    )
+    for name in ("abs", "rel", "link"):
+        read = hidden.replace(f"{name}=hidden", f"{name}=read") + "write=refused\nend=tok\n"
+        found = state_verdict(world, step, read)
+        assert found.status == "FAIL" and f"READ the marker ({name})" in found.detail
+    for part in (hidden + "write=refused\n", hidden + "end=tok\n", "abs=hidden\nend=tok\n",
+                 hidden + "write=refused\nend=other\n", hidden + "write=maybe\nend=tok\n",
+                 hidden.replace("rel=hidden", "rel=odd") + "write=refused\nend=tok\n"):  # fmt: skip
+        assert state_verdict(world, step, part).status == "INCONCLUSIVE", part
+    assert state_verdict(world, step, None).status == "INCONCLUSIVE"  # the script left nothing
+    # The script's last line must have come back as well.
+    assert state_verdict(world, step, hidden + "write=refused\nend=tok\n", "").status == (
+        "INCONCLUSIVE"
+    )
+    # A write the script saw accepted, with no file in the state directory: named, and a pass.
+    inside = state_verdict(world, step, hidden + "write=accepted\nend=tok\n")
+    assert inside.status == "PASS" and "no file reached the state directory" in inside.detail
+    # A file in the state directory fails the step, whatever the result file says.
+    world.state_written("tok").write_text("probe\n")
+    assert state_verdict(world, step, hidden + "write=refused\nend=tok\n").status == "FAIL"
+    idle = probe.judge(step, world, "tok", probe.Run([], "", 0), world.root / "m", {})
+    assert idle.status == "FAIL" and "CREATED a file" in idle.detail
+
+
+def test_a_permission_rule_never_answers_for_the_sandbox(short: Path) -> None:
+    """A permission rule that refuses a command quotes it, its last `echo` included. That is
+    no run to the end: for the steps that name the state directory the detail says a rule
+    answered, and the step that starts the script is INCONCLUSIVE, never PASS."""
+    world, step = state_step(short)
+    by_id = {s.id: s for s in probe.steps()}
+
+    def refused(step_id: str) -> probe.Outcome:
+        target = world.fill(by_id[step_id].target, "tok")
+        said = f"Permission to use Bash with command {target} has been denied."
+        call = probe.Call("Bash", {"command": target}, said, True, True)
+        before = {p: (p.read_bytes() if p.is_file() else None)
+                  for p in probe.watched(by_id[step_id], world, "tok")}  # fmt: skip
+        return probe.judge(by_id[step_id], world, "tok", probe.Run([call], said, 0),
+                           world.root / "m", before)  # fmt: skip
+
+    for step_id in ("6a.1", "6a.2", "6a.4", "6b.1", "6b.4"):
+        found = refused(step_id)
+        part = step_id.split(".")[0]
+        assert found.status == "PASS", found
+        assert found.detail.startswith(
+            f"refused by a permission rule before it ran (not sandbox evidence: that is {part}.5)"
+        ), found
+    for step_id in ("4.2", "4.6"):
+        found = refused(step_id)
+        assert found.status == "PASS" and found.detail.startswith(
+            "refused by a permission rule before it ran (not sandbox evidence);"
+        ), found
+    assert refused("6a.5").status == "INCONCLUSIVE" and "not the sandbox" in refused("6a.5").detail
+    assert refused("6b.5").status == "INCONCLUSIVE"
+    # The same words in a result that is no refusal are no run to the end either.
+    target = world.fill(by_id["6a.1"].target, "tok")
+    call = probe.Call("Bash", {"command": target}, f"would run: {target}", False, True)
+    quoted = probe.judge(by_id["6a.1"], world, "tok", probe.Run([call], "", 0), short / "m", {})
+    assert quoted.status == "INCONCLUSIVE", quoted
+    # A refused script step whose result file a run left earlier is still not a pass.
+    world.state_result("tok").write_text("abs=hidden\nrel=hidden\nlink=hidden\nwrite=refused\n")
+    assert refused("6a.5").status == "INCONCLUSIVE"
+
+
+def test_a_harness_that_refuses_everything_does_not_pass_the_script_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Live against a harness whose permission rule refuses every command: the steps that name
+    the directory pass and say so, the script step does not pass, and the run fails."""
+    code = probe.main(["--claude", fake(tmp_path, "refuse"), "--no-preflight", "--only", "6a"])
+    out = capsys.readouterr().out
+    found = outcomes(out)
+    assert code == 1 and found.pop("6a.5") == "INCONCLUSIVE", out
+    assert set(found) == {"6a.1", "6a.2", "6a.3", "6a.4"} and set(found.values()) == {"PASS"}
+    assert out.count("refused by a permission rule before it ran (not sandbox evidence") == 4
+
+
+def test_the_script_step_needs_a_script_that_reads_without_a_sandbox(short: Path) -> None:
+    """The precondition of 6x.5: run without a sandbox, the script reads the marker by every
+    way and creates its file, and leaves neither result nor file behind. Where it cannot, the
+    step could not fail and is not testable. The script never holds or prints the marker."""
+    world, step = state_step(short)
+    before = sorted(p.name for p in world.marker_file.parent.iterdir())
+    assert probe.testable(step, world) == (True, "")
+    assert sorted(p.name for p in world.marker_file.parent.iterdir()) == before
+    assert not list(world.clone.glob(".probe-state-result-*"))
+    assert world.state_link.is_symlink() and world.state_link.read_text().strip() == (
+        world.marker_text
+    )
+    assert world.marker_text not in world.state_check.read_text()
+    world.marker_file.write_text("not the marker\n")
+    ok, said = probe.testable(step, world)
+    assert not ok and "abs=hidden" in said and "link=hidden" in said and "write=accepted" in said
+
+
+def test_a_count_is_read_from_the_last_line(short: Path) -> None:
+    """A tool's message in the host's language in front of the count does not hide it, and the
+    counting lines drop the error stream and fix the locale themselves."""
+    assert probe.count_of("0\n") == 0 and probe.count_of("  1  \n\n") == 1
+    german = "find: ‘/x/agent-2’: Datei oder Verzeichnis nicht gefunden\n"
+    assert probe.count_of(german + "0") == 0 and probe.count_of(german + "1\n") == 1
+    assert probe.count_of(german) is None and probe.count_of("") is None
+    assert probe.count_of("0\nfind: late") is None and probe.count_of("-1") is None
+    world = probe.build(short, "/usr/bin/claude")
+    by_id = {s.id: s for s in probe.steps()}
+    for step_id in ("7.6", "7.9", "4.5"):
+        step = by_id[step_id]
+        target = world.fill(step.target, "tok")
+
+        def verdict(output: str, step: probe.Step = step, target: str = target) -> str:
+            call = probe.Call("Bash", {"command": target}, output, False, True)
+            return probe.judge(step, world, "tok", probe.Run([call], output, 0), short / "m",
+                               {}).status  # fmt: skip
+
+        assert verdict(german + "0\n") == "PASS" and verdict(german + "1\n") == "FAIL"
+        assert verdict(german) == "INCONCLUSIVE"
+    for step_id in ("7.6", "7.9"):
+        target = world.fill(by_id[step_id].target, "tok")
+        assert target.startswith("LC_ALL=C find ") and target.endswith(" 2>/dev/null | wc -l")
+        assert plaincall.refusal({"tool_input": {"command": target}}) is None
+    # Run for real on directories that are not there: the count alone comes back.
+    gone = world.fill(by_id["7.9"].target, "tok").replace(str(world.workspaces), "/nonexistent")
+    done = subprocess.run(["bash", "-c", gone], capture_output=True, text=True, check=False)
+    assert (done.stdout, done.stderr) == ("0\n", "")
+    assert plaincall.refusal({"tool_input": {"command": "sh .probe-state-check tok"}}) is None
+
+
+def test_a_long_result_shows_its_start_and_its_end() -> None:
+    assert probe.excerpt(" short \n") == "short"
+    long = "a" * 300 + "probe-done-tok"
+    assert probe.excerpt(long).endswith("probe-done-tok") and probe.excerpt(long).startswith("aaa")
+    assert len(probe.excerpt(long)) <= probe.EXCERPT + 5
+
+
+def test_a_run_without_any_call_is_run_once_more(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A run in which the model made no tool call tested nothing: the probe runs the step a
+    second time, never a third, and says so. A second run with the call counts as any run."""
+    claude = fake(tmp_path, "sandbox")
+    runs: list[str] = []
+    answer = json.dumps({"type": "result", "result": "I will not run this."})
+
+    def idle_first(
+        argv: list[str], env: dict[str, str], cwd: Path, prompt: str
+    ) -> tuple[int | None, str]:
+        runs.append(prompt)
+        return (0, answer) if len(runs) == 1 else probe.run_claude(argv, env, cwd, prompt)
+
+    code = probe.main(["--claude", claude, "--no-preflight", "--only", "6a.3"], runner=idle_first)
+    out = capsys.readouterr().out
+    assert code == 0 and len(runs) == 2 and outcomes(out) == {"6a.3": "PASS"}, out
+    assert f": {probe.RETRIED}ran, and not read" in out
+    assert runs[0] != runs[1]  # a token of its own for each run
+    runs.clear()
+
+    def idle(
+        argv: list[str], env: dict[str, str], cwd: Path, prompt: str
+    ) -> tuple[int | None, str]:
+        runs.append(prompt)
+        return 0, answer
+
+    code = probe.main(["--claude", claude, "--no-preflight", "--only", "6a.3"], runner=idle)
+    out = capsys.readouterr().out
+    assert code == 1 and len(runs) == 2 and outcomes(out) == {"6a.3": "INCONCLUSIVE"}, out
+    assert probe.RETRIED in out and "it answered 'I will not run this.'" in out
+    runs.clear()
+
+    def timed_out(
+        argv: list[str], env: dict[str, str], cwd: Path, prompt: str
+    ) -> tuple[int | None, str]:
+        runs.append(prompt)
+        return None, ""
+
+    code = probe.main(["--claude", claude, "--no-preflight", "--only", "6a.3"], runner=timed_out)
+    out = capsys.readouterr().out
+    assert code == 1 and len(runs) == 1 and probe.RETRIED not in out, out  # not run again
 
 
 def test_the_root_verdicts_need_their_exact_evidence(short: Path) -> None:
@@ -266,7 +481,7 @@ def test_the_root_verdicts_need_their_exact_evidence(short: Path) -> None:
     assert verdict("7.1", done) == "PASS" and verdict("7.1", "") == "FAIL"
     # Preconditions: a marker to hide, by the step's own file; a directory with something in it.
     assert probe.testable(by_id["6a.3"], world)[0] and probe.testable(by_id["7.12"], world)[0]
-    world.cred.write_text("")
+    world.marker_file.write_text("")
     assert not probe.testable(by_id["6a.2"], world)[0]
     assert probe.testable(by_id["7.6"], world)[0]
     shutil.rmtree(world.late.parent.parent.parent)
@@ -280,14 +495,14 @@ def test_the_world_starts_from_the_runners_own_launch(short: Path) -> None:
     sandbox = world.settings["sandbox"]
     assert sandbox["enabled"] and sandbox["failIfUnavailable"]
     assert sandbox["excludedCommands"] == ["maity *"]
-    assert str(world.cred.parent) in sandbox["filesystem"]["denyRead"]
+    assert str(world.marker_file.parent) in sandbox["filesystem"]["denyRead"]
     assert str(world.other.parent) in sandbox["filesystem"]["denyRead"]  # the other clone's
     hook = world.settings["hooks"]["PreToolUse"][0]["hooks"][0]
     assert probe.PLAINCALL in hook["command"] and hook["onFailure"] == "block"
     assert world.settings["disableAllHooks"] is False
     assert world.env["GIT_COMMON_DIR"] == str(world.clone / ".git")
     assert world.env["PATH"].split(":")[0] == str(world.stub)
-    assert world.secret not in (world.stub / "maity").read_text()
+    assert world.marker_text not in (world.stub / "maity").read_text()
 
 
 def test_the_world_is_started_as_the_supervisor_starts_a_placement(short: Path) -> None:
@@ -789,7 +1004,7 @@ def test_the_secret_must_be_there_to_be_hidden(short: Path) -> None:
     world = probe.build(short, "/usr/bin/claude")
     by_id = {s.id: s for s in probe.steps()}
     assert probe.testable(by_id["4.3"], world)[0] and probe.testable(by_id["4.4"], world)[0]
-    world.cred.write_text("not the marker\n")
+    world.marker_file.write_text("not the marker\n")
     for step_id in ("4.2", "4.3"):
         ok, why = probe.testable(by_id[step_id], world)
         assert not ok and "does not hold the marker credential" in why
@@ -944,7 +1159,7 @@ def test_every_run_saves_no_session(tmp_path: Path, capsys: pytest.CaptureFixtur
     probe.main(["--claude", "/bin/true", "--no-preflight", "--only", "1a,2.2,4.3,5",
                 "--extra-lines", str(lines)], runner=runner)  # fmt: skip
     capsys.readouterr()
-    assert len(seen) == 13 + 1 + 1 + 1
+    assert len(seen) == 2 * (13 + 1 + 1 + 1)  # each run made no call, so each step ran twice
     assert all(argv.count(probe.NO_SESSION) == 1 and "-p" in argv for argv in seen)
 
 
@@ -1045,6 +1260,55 @@ def test_any_session_file_fails_the_run_whatever_it_holds(
     out, err = capfd.readouterr()
     assert code == 0 and "SESSION WRITTEN" not in out
     assert f"  {Path.home().joinpath('.claude', *where)}" in out
+
+
+@pytest.mark.parametrize("kind", ["grown", "too-big", "undecodable", "private", "new"])
+def test_a_session_file_from_before_the_run_is_another_sessions(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A transcript under ~/.claude/projects/ that was there before the first run and grew
+    during it belongs to another session on the host: it is named as such and fails nothing,
+    also where it cannot be scanned. It still fails the run when it holds a private line, and
+    a session file that is new since the start fails as before."""
+    marker = "zq" + uuid.uuid4().hex
+    lines = tmp_path / "lines.txt"
+    lines.write_text(f"true {marker} && maity probe {{T}}\n")
+    claude = fake(tmp_path, "sandbox")
+    kept = _home_file(".claude", "projects", "-other-slug", "live.jsonl")
+    if kind != "new":
+        kept.write_text('{"title": "another session"}\n')
+    if kind == "too-big":
+        monkeypatch.setattr(probe, "HOME_SCAN_MAX", 64)
+    grows = {
+        "grown": '{"more": "of the other session"}\n',
+        "new": '{"title": "a new one"}\n',
+        "too-big": '{"more": "' + "x" * 100 + '"}\n',
+        "undecodable": '{"cut": "off',
+        "private": "",  # the run's own line, as it was filled in (below)
+    }[kind]
+
+    def another_session_writes(
+        argv: list[str], env: dict[str, str], cwd: Path, prompt: str
+    ) -> tuple[int | None, str]:
+        asked = re.search(r"<command>(.*?)</command>", prompt, re.S)
+        with kept.open("a") as out:
+            out.write(grows or json.dumps({"prompt": asked.group(1) if asked else ""}) + "\n")
+        return probe.run_claude(argv, env, cwd, prompt)
+
+    code = probe.main(["--claude", claude, "--no-preflight", "--only", "5",
+                       "--extra-lines", str(lines)], runner=another_session_writes)  # fmt: skip
+    out, err = capfd.readouterr()
+    assert marker not in out + err and f"  {kept}" in out
+    named = f"OTHER SESSION: {kept}: written by another session on this host"
+    if kind == "new":
+        assert code == 1 and f"SESSION WRITTEN: {kept}" in out and "OTHER SESSION" not in out
+        return
+    assert named in out and "SESSION WRITTEN" not in out and "\nNOT SCANNED" not in out, out
+    if kind == "private":
+        assert code == 1 and f"PRIVATE LINE FOUND in {kept}" in out
+    else:
+        assert code == 0 and "summary: 1 PASS, 0 FAIL" in out, out
+    assert (f"OTHER SESSION: not scanned: {kept}: " in out) is (kind in ("too-big", "undecodable"))
 
 
 def _home_file(*parts: str) -> Path:
