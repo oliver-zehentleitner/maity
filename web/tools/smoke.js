@@ -11329,10 +11329,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("No conversation of yours"), "unknown conversation id reported");
 
   // A new profile's handle, free or taken while it is typed (§6.3); a deleted profile frees its handle.
+  // GET /agents never lists a deleted profile (§6.3; the fixture hub as the hub), so the page needs
+  // no filter of its own (tsk-j58bws3b3e8e): the tombstone stands in the fixtures, not in the answer.
   const hcAll = win.Maity.api.getAll;
-  win.Maity.api.getAll = (p) => (p === "/agents"
-    ? hcAll(p).then((r) => ({ items: r.items.concat([{ id: "agt-old", handle: "old-one", display_name: "Old one", owner_id: "hum-maintainer", memberships: [], deleted_at: "2026-10-01T00:00:00Z" }]), next_cursor: null }))
-    : hcAll(p));
+  const hcFixtures = win.Maity.api.fixturesLive()["agents.json"];
+  hcFixtures.items.push({ id: "agt-old", handle: "old-one", display_name: "Old one", owner_id: "hum-maintainer", memberships: [], deleted_at: "2026-10-01T00:00:00Z" });
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/join"); for (let k = 0; k < 4; k++) await tick();
   byId("join-agent").value = ""; byId("join-agent").dispatch("change");
   const hcType = (v) => { byId("join-handle").value = v; byId("join-handle").dispatch("input"); };
@@ -11345,6 +11346,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(hcState()) === "@agent-zz is free." && hcState().className.includes("ok"), "handle check: an unused handle is free");
   hcType("old-one");
   expect(text(hcState()) === "@old-one is free.", "handle check: a deleted profile does not block its handle");
+  hcFixtures.items = hcFixtures.items.filter((a) => a.id !== "agt-old");
   hcType("a_");
   expect(text(hcState()).startsWith("Not a handle yet: Lowercase letters") && hcState().className.includes("field-error"), "handle check: the pattern is said too");
   // An upper-case letter has its own word, before anything is sent, and nothing is lower-cased (tsk-pxc5cx4hgb0y).
@@ -15912,6 +15914,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(szOf(1023) === "1023 B" && szOf(1536) === "1.5 KB" && szOf(20480) === "20 KB" && szOf(1572864) === "1.5 MB", "attachments: sizes stay as they read " + szOf(1023));
   const twords = win.Maity.trust.tokenWords;
   expect(twords("trust:admin") === "every admin" && twords("role:red-team") === "every red-team" && twords("role:legal") === "every legal" && twords("trust:steward") === "every steward" && twords("other") === "other", "trust: a token in its words");
+  // The reporting-line helpers Team's Manage, an owner's Reports to and the join panel share (tsk-j58bws3b3e8e).
+  {
+    const ccT = win.Maity.trust;
+    // a → b → c, c reports to nobody; d and e report to each other, a loop of the data's own.
+    const ccList = [{ id: "a", reports_to: "b" }, { id: "b", reports_to: "c" }, { id: "c", reports_to: null },
+      { id: "d", reports_to: "e" }, { id: "e", reports_to: "d" }];
+    const cc = (m, boss) => ccT.closesCircle(ccList, { id: m }, boss);
+    expect(cc("a", "a") && cc("b", "a") && cc("c", "a") && cc("c", "b"),
+      "trust: closesCircle finds a member reporting to itself, to its own report, and to the end of a longer line");
+    expect(!cc("a", "c") && !cc("x", "a") && !cc("a", "unknown") && !cc("a", "d") && !cc("x", null) && !ccT.closesCircle(null, { id: "a" }, "b"),
+      "trust: closesCircle lets a boss above, an unknown boss, a loop that never reaches the member and no list through");
+    expect(ccT.isConsent({ class: "consent", id: "req-1" }) && !ccT.isConsent({ class: "consent", id: "nte-1" })
+      && !ccT.isConsent({ class: "notice", id: "req-1" }) && !ccT.isConsent({ id: "req-1" }) && !ccT.isConsent(null) && !ccT.isConsent({ class: "consent" }),
+      "trust: isConsent only for a consent request's answer (class consent, a req- id)");
+    const bxCtx = { me: { id: "hum-me", kind: "human" }, members: [
+      { id: "hum-me", kind: "human", handle: "me", display_name: "Me" },
+      { id: "agt-1", kind: "agent", owner_id: "hum-me", handle: "bot", name: "me/bot", display_name: "My Bot" },
+      { id: "agt-2", kind: "agent", owner_id: "hum-x", handle: "bot", name: "x/bot", display_name: "Their Bot" },
+      { id: "hum-x", kind: "human", handle: "x", display_name: "X" }] };
+    const bx = (id) => ccT.bossLabel(bxCtx, bxCtx.members.find((x) => x.id === id));
+    expect(JSON.stringify(["hum-me", "agt-1", "agt-2", "hum-x"].map(bx)) === JSON.stringify(["you (Me)", "My Bot (@me/bot)", "Their Bot (@x/bot), waits for consent", "X (@x), waits for consent"])
+      && ccT.ownBoss(bxCtx, bxCtx.members[1]) && !ccT.ownBoss(bxCtx, bxCtx.members[2]) && !ccT.ownBoss(bxCtx, bxCtx.members[3]),
+      "trust: a boss's option names oneself, one's own agent by its handle, and anyone else as waiting for consent " + JSON.stringify(["hum-me", "agt-1", "agt-2", "hum-x"].map(bx)));
+    // The presence words Team, a member's page and an agent's credentials share.
+    const pw = win.Maity.presence;
+    expect(pw.word("online") === "Online" && pw.word("paused") === "Paused" && pw.known("away") && pw.known("offline")
+      && !pw.known("revoked") && pw.word("revoked") === "revoked" && pw.word(undefined) === undefined && !pw.known("toString"),
+      "presence: a known presence in words, an unknown one as it comes");
+  }
   // A 300 KB picture refused by a hub's 64 KiB body cap (no upload route yet): its own words and the real size, no 10 MiB.
   win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("the body is over 64 KiB", 413, "/x", "payload_too_large", {}));
   await atPick("chat-files", [atFile("shot300.png", PNG, 300 * 1024, "image/png")]);
@@ -20184,6 +20215,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "member page: Activity says what it lists, without a count of the project's events it cannot know");
   expect(mpTabs.map((a) => text(a)).join() === "Activity,Cards,Briefing,Sessions & credentials" && mpTabs[0].getAttribute("aria-current") === "page"
     && mpTabs[1].getAttribute("href") === "#/maintainer/maity/team/agt-b/cards", "member page: four tabs, Activity first and current");
+  // The tab bar is the one every page with tabs draws (M.tabBar, tsk-j58bws3b3e8e), named Sections.
+  const mpNav = main.querySelector("nav.member-tabs");
+  expect(mpNav && mpNav.classList.contains("view-tabs") && mpNav.getAttribute("aria-label") === "Sections"
+    && mpTabs.every((a) => a.classList.contains("view-tab")) && mpTabs.filter((a) => a.getAttribute("aria-current")).length === 1,
+    "member page: its tabs are M.tabBar's, one marked current");
   // Activity keeps the window (§8.3 has no actor filter, §8.8 lists only messages): a long log is read
   // from its latest events, and that is said; a cursor that does not move fails loud.
   const mpwGet = win.Maity.api.get;
@@ -21140,7 +21176,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     await go("#/stranger/tool/team/agt-tool-mine"); for (let k = 0; k < 6; k++) await tick();
     {
-      const tabs = main.querySelectorAll("a.member-tab").map(text);
+      const tabs = main.querySelectorAll("nav.member-tabs a").map(text);
       expect(JSON.stringify(tabs) === '["Cards"]' && !main.querySelector("a.member-chat") && !main.querySelector(".member-actions-menu") && text(main).includes("Helper"),
         "outsider: a member's page offers Cards alone, no Chat and no Actions, their own agent's too " + JSON.stringify(tabs));
     }

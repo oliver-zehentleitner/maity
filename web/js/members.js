@@ -11,14 +11,9 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append, clear, formatAgo, formatTime } = M.dom;
 
-  const PRESENCE_LABELS = {
-    online: () => M.t("members.presence.online"), away: () => M.t("members.presence.away"),
-    offline: () => M.t("members.presence.offline"), paused: () => M.t("members.presence.paused"),
-  };
   // Presence emits no event (docs/api.md §5.3): the view re-reads it and
   // updates the presence cells in place, so focus and forms stay.
   const PRESENCE_MS = 30000;
-  // The hub's refusals, in words; anything else is shown as it comes.
   // The hub's refusals in words, by field and reason; a reason the page
   // does not know is shown as it comes.
   const REFUSALS = {
@@ -121,7 +116,7 @@ window.Maity = window.Maity || {};
 
   // A change an agent's rule holds for a human's go answers 202 with the
   // consent request (docs/api.md §2.3), not with the member.
-  const isConsent = (answer) => !!answer && answer.class === "consent" && /^req-/.test(answer.id || "");
+  const { isConsent } = M.trust;
 
   // A presence the page knows gets its dot; anything else is said as it comes.
   // Outage and cover (§6.12): a limit with its end and reason, who covers this member and
@@ -141,10 +136,10 @@ window.Maity = window.Maity || {};
   M.availabilityNodes = availabilityNodes;
 
   function presenceNodes(m, warn, ctx) {
-    const known = Object.prototype.hasOwnProperty.call(PRESENCE_LABELS, m.presence);
+    const known = M.presence.known(m.presence);
     const asleep = M.dom.dormantOf(m);
     return [known ? h("span", { class: "dot " + m.presence, "aria-hidden": "true" }) : null, known ? " " : null,
-      known ? PRESENCE_LABELS[m.presence]() : String(m.presence || M.t("members.presence.unknown")),
+      known ? M.presence.word(m.presence) : String(m.presence || M.t("members.presence.unknown")),
       M.dom.isSilentAgent(m) ? [" · ", M.dom.silentSince(m, warn)]
         : m.last_seen_at && m.presence !== "online" ? h("span", { class: "muted" }, " · ", M.t("members.seen", { ago: formatAgo(m.last_seen_at) })) : null,
       // Each dormant instance with the address that reaches it (§6.17); every one at rest is the team's limit (§6.12), said below.
@@ -555,24 +550,12 @@ window.Maity = window.Maity || {};
       if (!ownAgent(m) || m.removed_at) return null;
       const id = "owner-reports-" + m.id;
       const members = ctx.members || [];
-      const circle = (boss) => {
-        const byIdNow = Object.fromEntries(members.map((x) => [x.id, x]));
-        const seen = new Set();
-        for (let at = boss; at; at = byIdNow[at] && byIdNow[at].reports_to) {
-          if (at === m.id) return true;
-          if (seen.has(at)) return false;
-          seen.add(at);
-        }
-        return false;
-      };
       // Never a guest (§2.3), never one that would close a circle.
-      const offered = members.filter((x) => !x.removed_at && x.id !== m.id && !M.trust.guest(x) && !circle(x.id));
-      const mine = offered.filter((x) => x.id === ctx.me.id || ownAgent(x));
+      const offered = members.filter((x) => !x.removed_at && x.id !== m.id && !M.trust.guest(x) && !M.trust.closesCircle(members, m, x.id));
+      // One's own first, then the bosses of other owners.
+      const mine = offered.filter((x) => M.trust.ownBoss(ctx, x));
       const others = offered.filter((x) => !mine.includes(x));
-      const options = [["", M.t("members.reports.nobody")]].concat(mine.map((x) => [x.id, x.id === ctx.me.id
-        ? M.t("members.reports.you", { name: x.display_name })
-        : M.t("members.reports.agent", { name: x.display_name, handle: M.dom.handleOf(ctx, x) })]),
-      others.map((x) => [x.id, M.t("members.reports.cross", { name: x.display_name, handle: M.dom.handleOf(ctx, x) })]));
+      const options = [["", M.t("members.reports.nobody")]].concat(mine.concat(others).map((x) => [x.id, M.trust.bossLabel(ctx, x)]));
       if (m.reports_to && !options.some(([v]) => v === m.reports_to)) {
         options.push([m.reports_to, M.t("members.reports.other_owner", { name: ctx.nameOf(m.reports_to) })]);
       }
@@ -959,18 +942,6 @@ window.Maity = window.Maity || {};
       return h("tr", { class: "member-manage", id: rowId, role: "row" }, h("td", { colspan: "99", role: "cell", class: "form-column" }, parts));
     }
 
-    // Would m reporting to boss close a circle? Follow boss's chain upwards.
-    function closesCircle(m, boss) {
-      const all = byId();
-      const seen = new Set();
-      for (let at = boss; at; at = all[at] && all[at].reports_to) {
-        if (at === m.id) return true;
-        if (seen.has(at)) return false;
-        seen.add(at);
-      }
-      return false;
-    }
-
     // The membership as §6.2 lets an admin change it, in one form; only the
     // fields that changed are sent, in one PATCH.
 
@@ -1052,7 +1023,7 @@ window.Maity = window.Maity || {};
           if (role.value !== M.trust.currentValue(m) && !M.trust.isKeptValue(role.value)) body.role = role.value;
           const boss = reports.value || null;
           if (boss !== (m.reports_to || null)) {
-            if (boss && closesCircle(m, boss)) { fieldFail(reports, "reports", CYCLE()); return; }
+            if (boss && M.trust.closesCircle(items, m, boss)) { fieldFail(reports, "reports", CYCLE()); return; }
             body.reports_to = boss;
           }
           const list = [...new Set(areas.value.split(",").map((a) => a.trim()).filter(Boolean))];
