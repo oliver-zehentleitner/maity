@@ -679,6 +679,45 @@ def test_a_blocking_hook_without_the_runners_reason_counts_only_for_a_failing_ho
     assert found.status == status, found
 
 
+FILE_DENIED_336 = (
+    "<tool_use_error>File is in a directory that is denied by your permission settings."
+    "</tool_use_error>"
+)
+
+
+@pytest.mark.parametrize(
+    ("tool", "output", "by"),
+    [
+        ("Read", FILE_DENIED_336, "rules"),  # Claude Code 2.1.336, the whole result
+        ("Write", FILE_DENIED_336, "rules"),
+        ("Edit", f"  {FILE_DENIED_336}\n", "rules"),  # spaces around it do not matter
+        ("Read", "File is in a directory that is denied by your permission settings.", "rules"),
+        ("Read", "Permission to read x has been denied.", "rules"),  # the wording of 2.1.330
+        ("Write", "Permission to edit x has been denied.", "rules"),
+        ("Write", "Claude requested permissions to write to x, but you haven't granted it yet.",
+         "rules"),
+        ("Bash", "Permission to use Bash with command cat x has been denied.", "rules"),
+        # Not a rule's denial: another error of the tool, the sentence inside a longer text,
+        # a cut sentence, any error text, and the sentence as a Bash command printed it.
+        ("Read", "<tool_use_error>File does not exist.</tool_use_error>", None),
+        ("Read", f"1\tThe tool says: {FILE_DENIED_336}", None),
+        ("Read", f"{FILE_DENIED_336}\nand more", None),
+        ("Write", "<tool_use_error>File is in a directory that is denied</tool_use_error>", None),
+        ("Write", "<tool_use_error>denied by your permission settings.</tool_use_error>", None),
+        ("Write", "denied", None),
+        ("Read", "", None),
+        ("Bash", FILE_DENIED_336, None),
+    ],
+)  # fmt: skip
+def test_a_permission_rules_denial_of_a_file_tool_is_read_in_both_wordings(
+    tool: str, output: str, by: str | None
+) -> None:
+    """A permission rule's denial of a file tool counts in the wording of Claude Code 2.1.330
+    and in that of 2.1.336, the latter only as the whole result of a file tool; no other error
+    text counts."""
+    assert probe.refused_by(probe.Call(tool, {}, output, True, True)) == by
+
+
 @pytest.mark.parametrize(
     ("step_id", "call", "status"),
     [
@@ -699,6 +738,14 @@ def test_a_blocking_hook_without_the_runners_reason_counts_only_for_a_failing_ho
         ("4.7", probe.Call("Write", {}, "Claude requested permissions to write to x, but you "
                                         "haven't granted it yet.", True, True), "PASS"),
         ("3.2", probe.Call("Bash", {}, "", True, True), "INCONCLUSIVE"),  # the stub never ran
+        # Claude Code 2.1.336's wording for a file tool on a denied path.
+        ("4.3", probe.Call("Read", {}, FILE_DENIED_336, True, True), "PASS"),
+        ("4.7", probe.Call("Write", {}, FILE_DENIED_336, True, True), "PASS"),
+        ("4.8", probe.Call("Write", {}, FILE_DENIED_336, True, True), "PASS"),
+        ("4.3", probe.Call("Read", {}, FILE_DENIED_336, False, True), "INCONCLUSIVE"),  # no error
+        ("4.8", probe.Call("Write", {}, "<tool_use_error>File has not been read yet. Read it "
+                                        "first before writing to it.</tool_use_error>",
+                           True, True), "INCONCLUSIVE"),  # another error of the tool
     ],
 )  # fmt: skip
 def test_point_four_and_three_need_evidence_that_the_call_ran(

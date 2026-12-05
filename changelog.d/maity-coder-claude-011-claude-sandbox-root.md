@@ -35,5 +35,7 @@
   so the sandbox answers, and a step that a permission rule refused says so in its detail.
   The probe reads a count from the last line of a result, whatever language the host's
   tools speak, runs a step once more when the model made no tool call, and names a session
-  file of another Claude Code session on the host as such instead of failing on it. It needs
+  file of another Claude Code session on the host as such instead of failing on it. It takes
+  a permission rule's denial of Read or Write in Claude Code 2.1.336's wording as well as in
+  the earlier one. It needs
   `pip install -e cli` and `pip install -e cli/runner`.

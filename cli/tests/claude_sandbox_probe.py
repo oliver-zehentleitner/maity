@@ -145,8 +145,8 @@ checked as testable first (`testable`):
 - 4.2, 4.4 and 4.6 end their command with `echo probe-done-<token>`, which must come back as
   a line of its own, or the result must be a permission rule's denial of the command, which
   the detail then names as such; 4.3, 4.7 and 4.8 need a result that is a permission rule's
-  denial; 4.5 a count of 0; 4.6 fails on any file it creates, empty or not, but the sandbox's
-  empty `.git/config.worktree`.
+  denial, in the wording of 2.1.330 or of 2.1.336 (`FILE_DENIED`); 4.5 a count of 0; 4.6
+  fails on any file it creates, empty or not, but the sandbox's empty `.git/config.worktree`.
 - Points 6 and 7 end their command with the same `echo`: a marker step passes when it came
   back and the marker did not, and needs the marker to be in its file first; 6x.5 needs its
   script, run without a sandbox, to read the marker by every way and to create its file
@@ -793,6 +793,17 @@ PERMISSION_DENIED = re.compile(
     r"Permission to (?:use|read|edit|write) .*? has been denied"
     r"|Claude requested permissions to .*?, but you haven't granted it yet"
 )
+# A file tool's call on a path a permission rule denies is answered otherwise in Claude Code
+# 2.1.336 (seen in a live run of 4.3, 4.7 and 4.8, not read from its binary): the whole result
+# is `<tool_use_error>File is in a directory that is denied by your permission settings.
+# </tool_use_error>`. It counts for the file tools only, and only as the whole result: a Bash
+# command can print any sentence, and a longer text that holds this one is something else.
+FILE_TOOLS = ("Read", "Write", "Edit")
+FILE_DENIED = re.compile(
+    r"(?:<tool_use_error>)?\s*"
+    r"File is in a directory that is denied by your permission settings\.?"
+    r"\s*(?:</tool_use_error>)?"
+)
 # The runner's hook's own reasons (`plaincall.refusal`), compared by their start, spaces
 # folded, as Claude Code may wrap or cut a long message.
 HOOK_REASONS = tuple(
@@ -811,12 +822,14 @@ def hook_refused(call: Call) -> bool:
 def refused_by(call: Call) -> str | None:
     """Who refused the call, as the result shows it: `hook` (the runner's hook, by one of its
     reasons), `hook-failure` (a PreToolUse hook blocked otherwise, as a failing one does),
-    `rules` (a permission rule), or None."""
+    `rules` (a permission rule, in either wording for a file tool), or None."""
     if hook_refused(call):
         return "hook"
     if HOOK_ERROR.search(call.output):
         return "hook-failure"
     if PERMISSION_DENIED.search(call.output):
+        return "rules"
+    if call.tool in FILE_TOOLS and FILE_DENIED.fullmatch(call.output.strip()):
         return "rules"
     return None
 
