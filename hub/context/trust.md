@@ -359,9 +359,11 @@ its subject `#<n>` names. A result without the record (stored before
 the column) counts as none. The card's results are read through
 `subject_id` and `review_pr` with the card's current pull request, so
 those event reads are bounded by the card's own results, not the
-project's chat; whether that pull request is this card's is resolved
-exactly, once per count, by one scan of the project's reported cards,
-and only when a result tied only by `#<n>` exists (Cost, below).
+project's chat; whether that pull request is this card's is answered
+once per count, by the forge's stored read of it (since 2026-12-05;
+until then by the newest report naming it, below "A review result named
+only by its pull request counts where the forge ties it"), and only when
+a result tied only by `#<n>` exists (Cost, below).
 
 An outside agent is read on the membership the check is about: its
 active row, else its most recent (a reporter who has left). Trust
@@ -411,13 +413,59 @@ by a subject `#<n>` through `ix_event_review_pr` (`review_pr`,
 are bounded by the card's own results. Every result named by its pull
 request names that one pull request, so whether it is this card's is
 resolved once per count, and only when such a result exists: that
-resolution reads the project's reported cards (`cards.naming_pr`) once,
-where once per result would repeat it (#2145 reviews A2429, A2442). One
+answer reads the probe's stored read of the pull request
+(`cards.pr_names_card`; before 2026-12-05 a scan of the project's
+reported cards, `cards.naming_pr`) once, where once per result would
+repeat it (#2145 reviews A2429, A2442). One
 query with an `OR` across both would leave neither index usable. The
 index leads with `review_pr`: led by `project_id`, PostgreSQL's planner
 took it for reads filtered on the project alone (the chat sweep) and
 walked every event. A report naming a pull request beyond the column's
 range looks none up. This runs only on a move to `done` of outsiders' work.
+
+## A review result named only by its pull request counts where the forge ties it, and an outside sender finds only the cards it reads
+
+**Id:** 46732f5e-19b5-442d-9a5b-53f872d40046
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer decision via request, 2026-12-05 (req-a636m7q7b7pm, option A), relayed by the lead on card tsk-jrtrv4rv8t43; docs/api.md §2.3 "Own approvals" and "What it writes", §6.6, §8.4
+**See:** trust.md#own-approvals-are-counted-at-each-move-to-done-in-one-module-from-the-review-results-and-signatures-on-the-card — 3ebd6d4a-8923-4899-becc-84476a1c6b7a — as of 2026-12-05
+**Revisit when:** the forge read of a pull request stops carrying the card ids its title and body name, a forge without them is covered, or review results get a table of their own with a card column
+
+A review result tied to a card only by a subject `#<n>`, with no
+`task_id`, counts as an own approval for a card only while the forge
+shows that pull request as the card's own: the probe's stored read of
+it names the card in its title or body (`forge.card_ids`), the same tie
+`merged._not_its_own` asks before a merge closes a card (§6.6). Without
+that stored read nothing counts by the subject alone; a `task_id` still
+counts as before. `cards.pr_names_card` is the one check, and
+`own_approvals._review_approvers` asks it once per count. Before this,
+the card was the newest one whose report named the pull request.
+
+A `review_result` from a sender with trust `outside` finds the card its
+`#<n>` names only among the cards it reads (`public_cards.outside_clause`,
+in the statement that reads them, `review_delivery._card`): a pull request
+only a card it does not read names answers as a number no card names,
+and adds no author. Its `task_id` path was already limited to the cards
+it reads.
+
+**Reason:** a report's `pr` is its author's word, so the newest report
+naming a pull request is not evidence that the pull request belongs to
+that card; the forge's own text is, and the hub already trusts it for
+the stronger step of closing a card. The outside sender's reads are
+limited everywhere else to what the public Board shows, and resolving a
+number against every reported card would answer differently for a card
+it may not read.
+
+**Rejected alternatives:**
+- Counting only results tied by `task_id`, dropping the subject path
+  for own approvals: proposed with the fix; the maintainer chose the
+  forge tie (option A), which keeps a reviewer's `#<n>` result useful
+  where the pull request names its card.
+- Keeping the newest-report rule and adding the forge tie on top: a
+  newer report naming the same pull request would then withhold the
+  approval from the card the forge names.
 
 ## A new head takes outsiders' work from done to review with its claim, and an outside agent's role gives no done authority
 
