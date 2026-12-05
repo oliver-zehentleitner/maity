@@ -43,6 +43,12 @@ window.Maity = window.Maity || {};
     cli: "sudo pipx install --global maity-runner && sudo pipx install --global maity",
     start: "sudo systemctl restart maity-runner",
     stop: "sudo systemctl stop maity-runner",
+    // The unit's state and the runner's log (docs/runners.md, step 5).
+    status: "systemctl status maity-runner",
+    log: "journalctl -u maity-runner",
+    // The system journal is read by root and a few groups only (journalctl(1)): a person with
+    // sudo but outside them sees no entry of the service. sudo then, and no pager as root.
+    logSudo: "sudo journalctl -u maity-runner --no-pager",
     check: "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml",
     versions: "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
     login: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
@@ -50,6 +56,9 @@ window.Maity = window.Maity || {};
     codexLogin: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'",
     agyVersions: "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions",
     agyLogin: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions/<version>/bin/agy'",
+    // gh where it is missing (docs/runners.md, step 7): optional, and a line of its own like
+    // every command of the steps.
+    forgeInstall: "sudo apt install gh",
     forge: "cd / && sudo -u maity-runner -H gh auth login",
     forgeGit: "cd / && sudo -u maity-runner -H gh auth setup-git",
     // A re-pair: the runner's credential moved aside, since `pair` refuses while one is there.
@@ -57,6 +66,15 @@ window.Maity = window.Maity || {};
   };
   // The terminal way's re-pair: the default state directory's credential moved aside.
   const TERMINAL_ASIDE = "mv ~/.local/state/maity-runner/credential ~/.local/state/maity-runner/credential.old";
+  // The terminal way's check and start. Every command of the pairing steps is a line of its
+  // own with a copy button, never inside a sentence: a copy must not take the sentence's
+  // punctuation along (web/context/runners.md). On macOS caffeinate keeps the Mac awake
+  // while serve runs (docs/runners.md, macOS).
+  const TERMINAL = {
+    check: "maity-runner check",
+    serve: "maity-runner serve",
+    serveMac: "caffeinate -i maity-runner serve",
+  };
 
   // ---- plain words for what a runner advertises (shared with Project → Runners)
 
@@ -441,10 +459,13 @@ window.Maity = window.Maity || {};
     ].join("\n");
   }
 
-  function copyButton(textOf, label) {
+  // `name`: the accessible name of a button whose visible text is the bare "Copy", for where
+  // several stand in one step; it starts with that word, as placements.js names its Copy.
+  function copyButton(textOf, label, name) {
     const b = h("button", {
       type: "button",
       class: "small",
+      "aria-label": name || null,
       onclick: async () => {
         try {
           await navigator.clipboard.writeText(textOf());
@@ -478,8 +499,12 @@ window.Maity = window.Maity || {};
   // The service's re-pair: pair again as maity-runner, into install's state directory.
   const servicePairLine = (enrollment) => "cd / && " + piped(enrollment, "sudo -u maity-runner -H maity-runner pair") + " --config " + SERVICE.config;
 
-  // A command to paste, with its copy button.
-  const pasteLine = (command) => [h("pre", { class: "paste-line" }, command), copyButton(() => command)];
+  // A command to paste, with its copy button. The button names its line, since a step may
+  // hold several: a constant command by its text, a line built from the enrollment by
+  // pairingLine's fixed words, so the one-time code never stands in an attribute.
+  const pasteLine = (command, name) => [h("pre", { class: "paste-line" }, command),
+    copyButton(() => command, null, name || M.t("runners.pair.copy_line", { line: command }))];
+  const pairingLine = (command) => pasteLine(command, M.t("runners.pair.copy_pair_line"));
 
   // The proposal with what the person picks: the tools (one at least, the runner needs a
   // harness) and which of their agents' git identities [git] names. Text only, copied by
@@ -543,12 +568,20 @@ window.Maity = window.Maity || {};
         h("p", { class: "hint" }, M.t("runners.pair.install_hint"))),
       step ? h("li", null, step.nodes)
         : h("li", null, M.t("runners.pair.keep_config"), " ", M.t("runners.pair.aside"), pasteLine(TERMINAL_ASIDE)),
-      h("li", { class: "pair-line-step" }, M.t("runners.pair.line", { time: formatTime(enrollment.expires_at) }), pasteLine(pairLine(enrollment))),
-      h("li", null, M.tn("runners.pair.check", { command: h("code", null, "maity-runner check") })),
-      h("li", null, M.tn("runners.pair.start", { command: h("code", null, "maity-runner serve") })));
+      h("li", { class: "pair-line-step" }, M.t("runners.pair.line", { time: formatTime(enrollment.expires_at) }), pairingLine(pairLine(enrollment))),
+      h("li", null, M.t("runners.pair.check"), pasteLine(TERMINAL.check)),
+      h("li", null, M.t("runners.pair.start"), pasteLine(TERMINAL.serve),
+        h("p", null, M.t("runners.pair.start_macos")), pasteLine(TERMINAL.serveMac)));
     ol.showProposal = step ? step.show : noProposal;
     return ol;
   }
+
+  // The service's start, at a first pairing and at a re-pair alike (review A3245): the restart,
+  // then where to look when it does not come up, the unit's status and the runner's log, and
+  // the log with sudo for a person who may not read the system journal.
+  const startStep = () => h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start),
+    h("p", null, M.t("runners.pair.service.status")), pasteLine(SERVICE.status), pasteLine(SERVICE.log),
+    h("p", null, M.t("runners.pair.service.log_sudo")), pasteLine(SERVICE.logSudo));
 
   // As a service (Linux, systemd): `maity-runner install` makes the user, the files and the
   // unit and pairs; the steps around it are what install cannot do (docs/runners.md).
@@ -563,11 +596,11 @@ window.Maity = window.Maity || {};
       h("li", null, M.t("runners.pair.service.cli"), pasteLine(SERVICE.cli),
         h("p", { class: "hint" }, M.t("runners.pair.service.cli_hint"))),
       h("li", null,
-        h("div", { class: "pair-line-step" }, M.t("runners.pair.service.install", { time: formatTime(enrollment.expires_at) }), pasteLine(line)),
+        h("div", { class: "pair-line-step" }, M.t("runners.pair.service.install", { time: formatTime(enrollment.expires_at) }), pairingLine(line)),
         h("p", { class: "hint" }, M.t("runners.pair.service.install_hint", { home: SERVICE.home, path: SERVICE.config }))),
       h("li", null, step.nodes,
         h("p", { class: "hint" }, M.t("runners.pair.service.save_hint"))),
-      h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start)),
+      startStep(),
       ...afterStart(config));
     ol.showProposal = step.show;
     return ol;
@@ -589,7 +622,7 @@ window.Maity = window.Maity || {};
       const ids = HARNESS_CHOICES.filter((id) => (state ? state.harnesses : proposal.harnesses || ["claude-code"]).includes(id));
       clear(li);
       append(li, M.t("runners.pair.service.login"), ...ids.map((id) => h("div", { class: "pair-login-tool", "data-tool": id },
-        h("p", null, h("strong", null, toolName(id))), ...LOGINS[id].lines.map(pasteLine),
+        h("p", null, h("strong", null, toolName(id))), ...LOGINS[id].lines.map((line) => pasteLine(line)),
         h("p", { class: "hint" }, LOGINS[id].hint()))));
     };
     draw();
@@ -601,7 +634,10 @@ window.Maity = window.Maity || {};
   // the tools after its start, and check runs them headless, which needs the login.
   const afterStart = (proposal) => [
     loginStep(proposal),
-    h("li", null, M.t("runners.pair.service.forge"), pasteLine(SERVICE.forge), pasteLine(SERVICE.forgeGit),
+    // Each sentence directly above the lines it introduces: gh's install first, where it is
+    // missing, then the login with its two lines.
+    h("li", null, M.t("runners.pair.service.forge_install"), pasteLine(SERVICE.forgeInstall),
+      h("p", null, M.t("runners.pair.service.forge")), pasteLine(SERVICE.forge), pasteLine(SERVICE.forgeGit),
       h("p", { class: "hint" }, M.t("runners.pair.service.forge_hint"))),
     h("li", null, M.t("runners.pair.service.check"), pasteLine(SERVICE.check)),
   ];
@@ -611,8 +647,8 @@ window.Maity = window.Maity || {};
   function serviceRepairSteps(enrollment) {
     const ol = h("ol", { class: "pair-way-service" },
       h("li", null, M.t("runners.pair.service.repair_stop"), pasteLine(SERVICE.stop), pasteLine(SERVICE.aside)),
-      h("li", { class: "pair-line-step" }, M.t("runners.pair.service.repair_line", { time: formatTime(enrollment.expires_at) }), pasteLine(servicePairLine(enrollment))),
-      h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start)),
+      h("li", { class: "pair-line-step" }, M.t("runners.pair.service.repair_line", { time: formatTime(enrollment.expires_at) }), pairingLine(servicePairLine(enrollment))),
+      startStep(),
       h("li", null, M.t("runners.pair.service.check"), pasteLine(SERVICE.check)));
     ol.showProposal = noProposal;
     return ol;

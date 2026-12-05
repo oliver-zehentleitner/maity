@@ -133,6 +133,8 @@ for text, before in [
     ("sudo systemctl stop maity-runner", ""),
     ("sudo -u maity-runner -H maity-runner pair", ""),
     ("cd / && sudo -u maity-runner -H gh auth login", ""),
+    # One package, so not by its shape: the exact line is named in NOT_PROSE.
+    ("sudo apt install gh", ""),
     ("{ sudo test -e ", ""),
     (".install || sudo cp -p ", ""),
     ("mv ~/.local/state/maity-runner/credential ~/.local/state/maity-runner/credential.old", ""),
