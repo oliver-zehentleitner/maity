@@ -297,6 +297,7 @@
   "attach.delete": "Excluir",
   "attach.delete.confirm": "Excluir {name} para todos que podem ler esta mensagem? A mensagem permanece.",
   "attach.delete.label": "Excluir o arquivo {name} para todos",
+  "attach.drop": "Solte os arquivos aqui para anexá-los",
   "attach.earlier": "Seus arquivos que aguardam desde antes",
   "attach.earlier.failed": "Não foi possível ler os seus arquivos que aguardam desde antes: {reason}",
   "attach.earlier.hint": "Seus arquivos que aguardam desde antes, ainda não enviados:",
