@@ -265,14 +265,7 @@ A runner set up [as a service](#as-a-service-on-linux) is removed in three place
 
    With pipx, `maity-runner` and `maity` are two packages, each in an environment of its own. Remove the runner: `sudo pipx uninstall --global maity-runner`. Then, only if nobody uses `maity` any more, the CLI too: `sudo pipx uninstall --global maity`. Otherwise keep it.
 
-   With the `/opt/maity` environment, both commands are in that one environment, so removing it removes `maity` as well. If nobody uses `maity` any more, remove both links and the environment: `sudo rm /usr/local/bin/maity /usr/local/bin/maity-runner`, then `sudo rm -r /opt/maity`. To keep `maity`, keep `/opt/maity` and the link `/usr/local/bin/maity`, and remove only the runner, its package from the environment and its link:
-
-```sh
-sudo /opt/maity/bin/pip uninstall maity-runner
-sudo rm /usr/local/bin/maity-runner
-```
-
-pip removes the package it is given and leaves `maity`, which `maity-runner` brought into the environment.
+   With the `/opt/maity` environment, both commands are in that one environment, so removing it removes `maity` as well. If nobody uses `maity` any more, remove both links and the environment: `sudo rm /usr/local/bin/maity /usr/local/bin/maity-runner`, then `sudo rm -r /opt/maity`. To keep `maity`, keep `/opt/maity` and the link `/usr/local/bin/maity`, and remove only the runner: first its package from the environment, `sudo /opt/maity/bin/pip uninstall maity-runner`, then its link, `sudo rm /usr/local/bin/maity-runner`. pip removes the package it is given and leaves `maity`, which `maity-runner` brought into the environment.
 
 `uninstall` is for the service only, and refuses on macOS. A runner run [in a terminal](#in-a-terminal) has no service: end `maity-runner serve`, run `maity-runner stop-all` to end its agents, remove the runner under **Runners** in the dashboard, and delete what you no longer need of its files, by default the configuration `~/.config/maity-runner/runner.toml`, the state and credential in `~/.local/state/maity-runner`, the workspaces in `~/maity-workspaces` and the runner's tools, skills and venvs in `~/.local/share/maity-runner`.
 
