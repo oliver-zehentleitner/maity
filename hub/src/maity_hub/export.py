@@ -85,9 +85,11 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         "organisation_invitations": _org_invitations(conn, human_id),
         "runners": _runners(conn, human_id),
         "agent_profiles": _agent_views(conn, agents, agent_memberships, names, member_ids),
-        "preferences_versions": _preferences_versions(conn, human_id),  # §19.4
+        # A project or request is named in these two only where the account is a member of
+        # that project now (`readers`, its active memberships); elsewhere the kind alone.
+        "preferences_versions": _preferences_versions(conn, human_id, set(readers)),  # §19.4
         "memberships": [_membership_view(row, names, member_ids) for row in mine],
-        "account_records": _account_records(conn, human_id),  # §18.1
+        "account_records": _account_records(conn, human_id, set(readers)),  # §18.1
         # What they issued: metadata and their own note or briefing, never a token, code or
         # the hash of one (§2.9, §3.4, §3.1).
         "invitations": _invitations(conn, human_id),
@@ -528,21 +530,53 @@ def _runners(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     ]
 
 
-def _preferences_versions(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+def _request_projects(conn: Connection, request_ids: Iterable[str]) -> dict[str, str | None]:
+    """The project of each request, from the request row: never a name stored beside it."""
+    found: dict[str, str | None] = {}
+    for chunk in chunks(set(request_ids)):
+        for row in conn.execute(
+            select(t.request.c.id, t.request.c.project_id).where(t.request.c.id.in_(chunk))
+        ):
+            found[row.id] = row.project_id
+    return found
+
+
+def _preferences_versions(
+    conn: Connection, human_id: str, member_of: set[str]
+) -> list[dict[str, Any]]:
     """Every version of the person's preferences, the current one included, oldest first
-    (§19.4): the text, who wrote it, the proposal it came from and who confirmed it."""
+    (§19.4): the text, who wrote it, the proposal it came from and who confirmed it. The
+    proposal names its agent, project and request only where the account is a member of the
+    request's project now; elsewhere `proposed_by` is its kind alone (§2.9)."""
     c = t.preferences_version.c
     rows = conn.execute(
         select(c.version, c.markdown, c.by_kind, c.proposed_by, c.confirmed_by, c.at)
         .where(c.human_id == human_id)
         .order_by(c.version)
     ).all()
+    projects = _request_projects(
+        conn,
+        (
+            str(row.proposed_by["request_id"])
+            for row in rows
+            if isinstance(row.proposed_by, dict) and row.proposed_by.get("request_id")
+        ),
+    )
+
+    def proposal(stored: Any) -> Any:
+        if not isinstance(stored, dict):
+            return stored
+        project = projects.get(str(stored.get("request_id")))
+        if project is not None and project in member_of:
+            return stored
+        return {"kind": stored.get("kind")}
+
     return [
         {
             "version": row.version,
             "markdown": row.markdown,
             "by_kind": row.by_kind,
-            "proposed_by": row.proposed_by,
+            "proposed_by": proposal(row.proposed_by),
             "confirmed_by": row.confirmed_by,
             "at": ts(row.at),
         }
@@ -550,29 +584,75 @@ def _preferences_versions(conn: Connection, human_id: str) -> list[dict[str, Any
     ]
 
 
-def _account_records(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+# The keys of a record's data that name a project, a request or a thing in a project.
+_RECORD_REFERENCES = ("project", "project_id", "request_id", "task_id", "seq")
+# Another person's data never leaves in this account's export (§2.9). A record about another
+# account (an instance admin's `registration_pending` names the registrant) stays out whole;
+# of the rest, the keys that can name another person or hold their text are left out:
+# `by`, who changed a second factor or approved a registration (an admin's handle or id),
+# and `note`, the instance admin's text on a moderation. Checked against every writer of
+# `notifications.records.write`; the account's own sign-in address and device stay.
+_RECORDS_ABOUT_OTHERS = frozenset({"registration_pending"})
+_OTHER_PERSON_KEYS = ("by", "note")
+
+
+def _account_records(conn: Connection, human_id: str, member_of: set[str]) -> list[dict[str, Any]]:
     """The audit records about the account (§18.1), as long as the hub keeps them. Their
     data holds ids, states, a login, a masked or disabled address and a sign-in's device and
-    address, never a token or code (`notifications.records` and its writers)."""
+    address, never a token or code (`notifications.records` and its writers). A record that
+    names a project or request keeps those references only where the account is a member of
+    that project now; elsewhere they are left out and the record keeps its type (§2.9)."""
     c = t.account_record.c
-    rows = conn.execute(
-        select(c.n, c.type, c.data, c.at, c.read_at).where(c.human_id == human_id).order_by(c.n)
-    ).all()
+    rows = [
+        row
+        for row in conn.execute(
+            select(c.n, c.type, c.data, c.at, c.read_at).where(c.human_id == human_id).order_by(c.n)
+        )
+        if row.type not in _RECORDS_ABOUT_OTHERS
+    ]
+    datas = [
+        (
+            {k: v for k, v in row.data.items() if k not in _OTHER_PERSON_KEYS}
+            if isinstance(row.data, dict)
+            else {}
+        )
+        for row in rows
+    ]
+    projects = _request_projects(
+        conn,
+        (
+            str(d["request_id"])
+            for d in datas
+            if d.get("request_id") and not (d.get("project_id") or d.get("project"))
+        ),
+    )
+
+    def shown(data: dict[str, Any]) -> dict[str, Any]:
+        if not any(key in data for key in _RECORD_REFERENCES):
+            return data
+        project = data.get("project_id") or data.get("project")
+        if project is None and data.get("request_id"):
+            project = projects.get(str(data["request_id"]))
+        if project is not None and project in member_of:
+            return data
+        return {k: v for k, v in data.items() if k not in _RECORD_REFERENCES}
+
     return [
         {
             "id": f"acr-{row.n}",
             "type": row.type,
-            "data": row.data,
+            "data": shown(data),
             "at": ts(row.at),
             "read_at": ts(row.read_at),
         }
-        for row in rows
+        for row, data in zip(rows, datas, strict=True)
     ]
 
 
 def _invitations(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     """The project invitations the caller issued (§3.4), by named columns: never
-    `token_hash`, and nothing of the person who used it but that it was used."""
+    `token_hash`, and nothing of the invitee, neither the address or handle it was issued to
+    nor who used it, only that it was used: metadata only (§2.9)."""
     c = t.invitation.c
     rows = conn.execute(
         select(
@@ -580,8 +660,6 @@ def _invitations(conn: Connection, human_id: str) -> list[dict[str, Any]]:
             c.project_id,
             c.trust,
             c.role,
-            c.address,
-            c.handle,
             c.note,
             c.via,
             c.created_at,
@@ -602,8 +680,6 @@ def _invitations(conn: Connection, human_id: str) -> list[dict[str, Any]]:
             "id": row.id,
             "trust": row.trust,
             "role": row.role,
-            "address": row.address,
-            "handle": row.handle,
             "note": row.note,
             "via": row.via,
             "created_at": ts(row.created_at),

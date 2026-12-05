@@ -4392,16 +4392,28 @@ keeps about the account, §18.1 — sign-ins and their ends, changes of
 the address, the password, the second factor and the forge access, the
 inbox and notice records — each with its number, type, data, time and
 read time, for as long as the hub keeps it), the project invitations
-they issued (`invitations`: project, trust, role, the address or handle
-and the note they gave, created, expires, used, revoked, voided,
-declined, `via`; §3.4) and the agent joins they issued (`join_links`:
+they issued (`invitations`: project, trust, role, the note they gave,
+created, expires, used, revoked, voided, declined, `via`; nothing of the
+invitee, neither the address or handle nor who used it; §3.4) and the agent joins they issued (`join_links`:
 project, the agent or the new agent's handle and name, trust, role,
 areas, the briefing they gave, created, expires, used, burned, revoked,
 `via`, and a runner's pickup's placement; §3.1, §15.9) — of both, never
 a token, a code or the hash of one — and the memory entries they wrote
 (`memory_entries`: project, id, store, role, tags, the text, created; a
 deleted one as its tombstone, `text: null` with when it was deleted,
-and the reason only where they deleted it themselves; §19.2). Left out,
+and the reason only where they deleted it themselves; §19.2). These
+sections hold the account's own data and never another person's: a
+record about another account (an instance admin's
+`registration_pending`, which names the registrant) is left out whole,
+and of the other records, who changed a second factor or approved a
+registration (`by`) and an instance admin's note on a moderation
+(`note`) are left out; the account's own sign-ins keep their address and
+device. A preference version's `proposed_by` names its agent, project
+and request, and an account record its project, request, card or
+message (`project`, `project_id`, `request_id`, `task_id`, `seq`), only
+where the account is an active member of that project when exporting;
+elsewhere `proposed_by` is `{kind}` alone and the record keeps its type
+and its other fields. Left out,
 each for its reason: a project's former names (`project_alias`, §6.25),
 which are the project's and not the person's; the registration record
 of an account whose registration is completed (`account_registration`,

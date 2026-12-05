@@ -64,7 +64,7 @@ stated anywhere.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** owner decision, 2026-12-05, on the contract proposal for §2.9 (tsk-ne6hk5m95dr4); the schema test's list of tables the export skipped
+**Source:** owner decision, 2026-12-05, on the contract proposal for §2.9 (tsk-ne6hk5m95dr4); the lead's rulings of the same day on the go request (the membership rule; "the account's own data, never another person's"); the schema test's list of tables the export skipped
 **Revisit when:** a new table names a human and the schema test asks for a decision, or the account records start to hold a secret or another person's text
 **See:** export.md#a-persons-chat-verdicts-every-one-they-gave-is-exported-and-they-stay-with-a-deleted-account — 79c2a1d3-ed63-4550-ade1-2c1e186399c9 — as of 2026-12-05
 
@@ -72,7 +72,8 @@ The export also carries the account's records (`account_records`, the
 audit records of §18.1 with their data), the project invitations and the
 agent joins the person issued (`invitations`, `join_links`: metadata and
 the note or briefing they gave, picked column by column so that no token,
-code or hash of one is ever read), every version of the souls of their
+code or hash of one is ever read, and nothing of an invitee, neither the
+address or handle nor who used it), every version of the souls of their
 agent profiles (`soul_versions`) and of their preferences
 (`preferences_versions`), and the memory entries they wrote as a human
 member (`memory_entries`, text with project; a deleted one as its
@@ -83,6 +84,17 @@ names (`project_alias`, the project's), a completed registration's record
 agent instance's attachments, placements and runner attachments (the
 agents' and runners' working state beyond what the profiles and runners
 already give).
+
+Two refinements on the same day keep another person's data and other
+projects out of these sections. A record about another account
+(`registration_pending`, which names the registrant) stays out whole, and
+the `by` (an admin's handle or id) and `note` (an admin's text) keys of
+the other records are dropped; the account's own sign-in address stays.
+A preference version's `proposed_by`, and a record's project, request,
+card or message references, are kept only where the account is an active
+member of that project when exporting (the export's `readers`, the same
+active memberships every title in the export is read through);
+elsewhere `proposed_by` is its kind alone and the record keeps its type.
 
 **Reason:** the schema test listed tables the export skipped only because
 §2.9 did not name them, while the rule is "what is about the caller or
@@ -99,7 +111,19 @@ from treating the gap as an oversight.
   token (and a join the hash of its code), which never leaves the hub.
 - Exporting the memory entries a person only confirmed: the text is the
   proposing agent's.
+- Exporting the records and invitations as stored: they would carry a
+  registrant's id and handle, an admin's handle and note, and an
+  invitee's address or handle, which are other people's data.
+- Dropping every record with another person in it, rather than its
+  fields: of the record types only `registration_pending` is about
+  another account; for the rest, leaving out `by` and `note` keeps the
+  person's own security history. Leaving the fields out was the simpler
+  option.
+- Past membership as the test for naming a project: an account that left
+  a project no longer reads it, and the export's titles already follow
+  current membership.
 
 Not decided by this: `account_deletion` and `handle_alias` stay out under
 the old reason ("not in §2.9's list"), though §2.9 names the aliases in
-the account; that is open.
+the account; the lead keeps them out of this change, and the aliases
+have a card of their own.

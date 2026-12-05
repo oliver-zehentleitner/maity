@@ -498,8 +498,113 @@ def test_the_accounts_records_are_in_its_export_and_no_one_elses(
     assert "198.51.100.8" not in export(colleague).text
 
 
+def test_a_record_names_no_other_person_but_keeps_the_accounts_own_sign_in(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.9: never another person's data. An admin's `registration_pending` (about the
+    registrant) stays out whole; who changed a factor or approved, and an admin's note, are
+    left out of the records that keep them; the account's own sign-in address stays."""
+    from maity_hub.notifications import records
+
+    registrant = flow.human(make_client, migrated, "registrant")
+    with migrated.begin() as conn:
+        records.write(
+            conn, owner.id, "registration_pending", {"human": registrant.id, "handle": "registrant"}
+        )
+        records.write(
+            conn, owner.id, "second_factor_changed", {"change": "reset", "by": "some-admin"}
+        )
+        records.write(
+            conn,
+            owner.id,
+            "moderation_applied",
+            {
+                "report": "rpt-1",
+                "action": "hide",
+                "type": "message",
+                "note": "The admin's own words",
+            },
+        )
+        records.write(
+            conn,
+            owner.id,
+            "password_changed",
+            {"ip": "198.51.100.44", "browser": "Own-Browser", "os": "Own-OS"},
+        )
+    response = export(owner)
+    shown = {r["type"]: r["data"] for r in response.json()["account_records"]}
+    assert "registration_pending" not in shown
+    assert shown["second_factor_changed"] == {"change": "reset"}
+    assert shown["moderation_applied"] == {"report": "rpt-1", "action": "hide", "type": "message"}
+    assert shown["password_changed"]["ip"] == "198.51.100.44"  # the account's own
+    for other in (registrant.id, "registrant", "some-admin", "The admin's own words"):
+        assert other not in response.text
+
+
+def test_a_project_or_request_is_named_only_where_the_account_is_a_member_now(
+    owner: flow.Human, colleague: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.9: a preference version's proposal and an account record name a project or a
+    request only where the account is a member of that project now; elsewhere the kind
+    alone, and the record its type without those references."""
+    from sqlalchemy import insert
+
+    from maity_hub.notifications import records
+
+    stranger = flow.human(make_client, migrated, "stranger")
+    flow.project(stranger, "elsewhere")
+    ours = created(colleague.post(f"{PROJECT}/requests", {"class": "decision", "title": "A"}))
+    theirs = created(
+        stranger.post("/projects/stranger/elsewhere/requests", {"class": "decision", "title": "B"})
+    )
+    with migrated.begin() as conn:
+        project_of = {r.slug: r.id for r in conn.execute(select(t.project.c.slug, t.project.c.id))}
+
+        def proposer(request_id: str, project: str) -> dict[str, Any]:
+            return {"kind": "agent", "member_id": "agt-p", "instance": "k2pq",
+                    "handle": "agent-p", "project": project, "request_id": request_id}  # fmt: skip
+
+        for version, (request_id, project) in enumerate(
+            [(ours["id"], "maintainer/maity"), (theirs["id"], "stranger/elsewhere")], start=1
+        ):
+            conn.execute(
+                insert(t.preferences_version).values(
+                    human_id=owner.id, markdown=f"v{version}", version=version, by_kind="agent",
+                    by_id="agt-p", proposed_by=proposer(request_id, project),
+                    confirmed_by=owner.id, at=clock.now(),
+                )
+            )  # fmt: skip
+        base = {"org_id": None, "status": "open"}
+        records.write(
+            conn,
+            owner.id,
+            "personal_request_created",
+            {"request_id": ours["id"], "project_id": project_of["maity"], **base},
+        )
+        records.write(
+            conn,
+            owner.id,
+            "personal_request_created",
+            {"request_id": theirs["id"], "project_id": project_of["elsewhere"], **base},
+        )
+        records.write(conn, owner.id, "outside_chat", {"request_id": theirs["id"], **base})
+    response = export(owner)
+    body = response.json()
+    member, outsider = body["preferences_versions"]
+    assert member["proposed_by"] == proposer(ours["id"], "maintainer/maity")
+    assert outsider["proposed_by"] == {"kind": "agent"}
+    shown = [r["data"] for r in body["account_records"] if r["type"] != "session_created"]
+    assert shown == [
+        {"request_id": ours["id"], "project_id": project_of["maity"], **base},
+        base,  # a project the account is no member of: the type and the rest, no reference
+        base,  # the same, found through the request's own project
+    ]
+    for hidden in (theirs["id"], project_of["elsewhere"], "stranger/elsewhere"):
+        assert hidden not in response.text
+
+
 def test_the_invitations_and_joins_they_issued_never_with_a_token(
-    owner: flow.Human, colleague: flow.Human, migrated: Engine
+    owner: flow.Human, colleague: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     """§2.9: the project invitations (§3.4) and agent joins (§3.1) the caller issued, their
     metadata and the note or briefing they wrote; never a token, a code or a hash of one."""
@@ -544,6 +649,18 @@ def test_the_invitations_and_joins_they_issued_never_with_a_token(
     for key in ("token", "code", "hash", "url"):
         assert not any(key in field for field in invitation), key
         assert not any(key in field for field in join), key
+
+    # Metadata only: nothing of the invitee, neither the handle nor the address (§2.9).
+    flow.human(make_client, migrated, "invitee-person")
+    by_handle = created(
+        owner.post(f"{PROJECT}/invitations", {"handle": "invitee-person", "note": "By handle."})
+    )
+    response = export(owner)
+    shown = {i["id"]: i for i in response.json()["invitations"]}
+    assert shown[by_handle["id"]]["note"] == "By handle."
+    for item in shown.values():
+        assert "handle" not in item and "address" not in item and "used_by" not in item
+    assert "invitee-person" not in response.text
 
     theirs = export(colleague)
     assert (theirs.json()["invitations"], theirs.json()["join_links"]) == ([], [])
