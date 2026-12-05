@@ -105,14 +105,7 @@ def _pr_data(conn: Connection, card: Any) -> dict[str, Any]:
     number = cards.pr_number(card)
     if number is None:
         return {}
-    data = conn.execute(
-        select(t.forge_observation.c.data).where(
-            t.forge_observation.c.project_id == card.project_id,
-            t.forge_observation.c.kind == "pr",
-            t.forge_observation.c.ref == str(number),
-        )
-    ).scalar()
-    return dict(data or {})
+    return cards.pr_observation(conn, card.project_id, number)
 
 
 def _merge_sha(conn: Connection, card: Any) -> str | None:

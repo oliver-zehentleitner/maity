@@ -9,9 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, delete, insert, select, update
 
-from maity_hub import own_approvals
+from maity_hub import clock, own_approvals
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -72,6 +72,29 @@ def _review(who: Any, card_id: str, verdict: str = "approve", head: str = SHA) -
         },
     )
     assert sent.status_code == 201, sent.text
+
+
+def _forge_names(engine: Engine, number: int, *card_ids: str) -> None:
+    """The probe's stored read of pull request `number`, whose title or body names
+    `card_ids` (`forge.card_ids`): the forge showing it as those cards' own (§2.3, §6.6)."""
+    with engine.begin() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+        conn.execute(
+            delete(t.forge_observation).where(
+                t.forge_observation.c.project_id == project_id,
+                t.forge_observation.c.kind == "pr",
+                t.forge_observation.c.ref == str(number),
+            )
+        )
+        conn.execute(
+            insert(t.forge_observation).values(
+                project_id=project_id,
+                kind="pr",
+                ref=str(number),
+                observed_at=clock.now(),
+                data={"number": number, "found": True, "card_ids": [c.lower() for c in card_ids]},
+            )
+        )
 
 
 def _done(who: Any, card_id: str, **more: Any) -> Any:
@@ -155,6 +178,7 @@ def test_a_done_report_finds_an_approval_that_names_only_its_new_pull_request(
     outsider = _outside(make_client, migrated, owner)
     card_id = _card(owner)
     _reported(outsider, card_id)  # pull request 7
+    _forge_names(migrated, 8, card_id)
     reviewer = flow.agent(make_client, owner, role="reviewer")
     sent = reviewer.post(
         f"{PROJECT}/events",
@@ -490,6 +514,7 @@ def test_a_redacted_later_result_named_by_its_pull_request_alone_withdraws_too(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     card_id = _outsiders_card(owner, make_client, migrated)
+    _forge_names(migrated, 7, card_id)
     judge = flow.agent(make_client, owner, role="reviewer")
     _subject_only(judge)
     assert _count(migrated, card_id) == 1
@@ -861,18 +886,20 @@ def test_the_pull_request_is_resolved_once_however_many_results_name_it(
 ) -> None:
     """#2145 review A2429: results named by their pull request alone all name the card's own
     pull request, so whether it is this card's is asked once per count, not once per result
-    (the resolution reads the project's reported cards, `cards.naming_pr`). The SQL read of
-    reported cards one count sends: none without such a result, one for three of them."""
+    (the answer reads the probe's stored read of the pull request, `cards.pr_names_card`).
+    The SQL reads of that observation one count sends: none without such a result, one for
+    three of them."""
     from sqlalchemy import event as sa_event
 
     card_id = _outsiders_card(owner, make_client, migrated)
+    _forge_names(migrated, 7, card_id)
 
     def reported_card_reads() -> tuple[int, int]:
         seen: list[str] = []
 
         def capture(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
             flat = " ".join(statement.split())
-            if "FROM card WHERE" in flat and "card.report IS NOT NULL" in flat:
+            if "FROM forge_observation" in flat:
                 seen.append(flat)
 
         sa_event.listen(migrated, "before_cursor_execute", capture)
@@ -895,7 +922,44 @@ def test_an_approval_named_by_its_pull_request_alone_counts_on_a_move(
     outsider = _outside(make_client, migrated, owner)
     card_id = _card(owner)
     _reported(outsider, card_id)
+    _forge_names(migrated, 7, card_id)
     _subject_only(flow.agent(make_client, owner, role="reviewer"))
+    assert _done(outsider, card_id).status_code == 200
+
+
+def test_review_result_by_number_counts_only_for_the_card_the_pull_request_names(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A result that names a pull request only by its number counts for a card only when
+    the forge shows that pull request as the card's own (§2.3, §8.4): two cards whose reports
+    both name pull request 7, the forge naming the first; the second reported later."""
+    _policy(owner, done_authority="admin")
+    named = _card(owner)
+    _reported(_outside(make_client, migrated, owner), named)
+    other = _card(owner)
+    _reported(_outside(make_client, migrated, owner), other)  # the newer report of #7
+    _forge_names(migrated, 7, named)
+    _subject_only(flow.agent(make_client, owner, role="reviewer"))
+    assert _count(migrated, named) == 1
+    assert _count(migrated, other) == 0
+
+
+def test_review_result_by_number_counts_nothing_without_the_forges_tie(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Without a stored read of the pull request, or with one that names another card,
+    nothing counts by the subject alone; a result tied by `task_id` still counts (§2.3)."""
+    _policy(owner, done_authority="holder")
+    outsider = _outside(make_client, migrated, owner)
+    card_id = _card(owner)
+    _reported(outsider, card_id)
+    _subject_only(flow.agent(make_client, owner, role="reviewer"))
+    assert _count(migrated, card_id) == 0  # no stored read of #7
+    _forge_names(migrated, 7, "tsk-000000000000")
+    assert _count(migrated, card_id) == 0  # a read that names another card
+    _refused(_done(outsider, card_id))
+    _review(flow.agent(make_client, owner, role="reviewer"), card_id)
+    assert _count(migrated, card_id) == 1
     assert _done(outsider, card_id).status_code == 200
 
 

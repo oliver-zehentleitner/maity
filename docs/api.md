@@ -1570,6 +1570,10 @@ reads, §6.5's refusal of its own claim — and is scoped as follows
   `seq`, one it reads included, answers `not_found` before any scope
   is asked; its own is refused as for any agent, since an agent
   redacts no event (§8.5);
+- a `review_result` it sends without `task_id` finds the card its
+  subject `#<n>` names only among the cards it reads (§8.4): a pull
+  request that only a card it does not read names answers exactly as a
+  number no card names, and the result reaches no author through it;
 - `POST …/conversations/{id}/messages` names only its own member id,
   its direct conversation with its owner (§9.1): any other id, a group
   chat's included, answers `not_found` before the body is read. A
@@ -1664,9 +1668,14 @@ from a human of the project; every other card is unchanged. The words:
   not outsiders' work, and nothing here changes for it.
 - An *own approval* on such a card is one of:
   - a review result (§8.4) with `verdict: approve` whose `review.head`
-    is exactly the card's `report.head`, resolved to the card as §8.4
-    resolves a review result's author (its `task_id`, or a subject that
-    is exactly `#<n>`), from an agent `policy.own_agents` counts as the
+    is exactly the card's `report.head`, tied to the card by its
+    `task_id`, or by a subject that is exactly `#<n>` naming the pull
+    request of the card's current report while the forge shows that pull
+    request as the card's own: the probe's stored read of it names the
+    card in its title or body, the tie a merge needs before it closes a
+    card (§6.6). Without that stored read nothing counts by the subject
+    alone, and a pull request the forge shows as another card's counts
+    nothing for this one. The result comes from an agent `policy.own_agents` counts as the
     project's own (§6.1) that is not an outside agent and not an agent
     of the owner of an agent that holds the card or filed its current
     report, the owner of every such outside agent included;
@@ -17767,7 +17776,13 @@ the reviewer naming them:
    `#<n>` when `review.subject` is exactly that, `#` and the number without
    anything around it (the newest `reported_at` when several cards do; a
    subject in other words names no card here, the hub reads no number out of
-   prose);
+   prose), for a sender with trust `outside` among the cards it may read
+   (§2.3, "What it reads"): one only a card it may not read names is a
+   number no card names for it, and reaches no one as the author;
+   this finds whom the result reaches, not what it counts for: as an own
+   approval (§2.3) a result named by `#<n>` alone counts for a card only
+   while the forge shows that pull request as the card's own (its stored
+   read names the card, §6.6);
    its author is the holding instance (`claim.address`, as
    `instance:<member>#<id>`), or on a card nobody holds the instance that sent
    its latest report (`reported_by#reported_instance`);
