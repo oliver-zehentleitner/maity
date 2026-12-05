@@ -486,9 +486,21 @@ class Codex:
 # only from the registry URL that metadata must name, and its SHA-512 against the metadata's
 # `dist.integrity`. The registry states no tarball size (`dist.unpackedSize` is the unpacked
 # one), so the download is capped instead. Of the tarball only the regular file
-# `package/bin/opencode` is taken, its bytes capped as well. Not verified: the package's
-# provenance attestation (a later card), so the trust is the registry's and the vendor's
-# publishing account, over HTTPS.
+# `package/bin/opencode` is taken, its bytes capped as well.
+#
+# Provenance, presence-and-content only, not cryptographic verification (card
+# tsk-jpffh4vavy3z, option E; context: cli/context/runner.md): before the download, the
+# metadata's `dist.attestations` must name the registry's attestations endpoint for exactly
+# this package and version with an SLSA v1 provenance, and that endpoint, fetched under the
+# metadata's host rules and read no further than 1 MiB, must hold exactly one SLSA v1
+# provenance entry whose DSSE payload is an in-toto Statement v1 (its `_type`) for
+# `pkg:npm/%40opencode/cli-<target>@<version>` with the
+# tarball's SHA-512, built by the GitHub Actions workflow `.github/workflows/release.yml` of
+# github.com/anomalyco/opencode (the ref is not pinned: the vendor releases from a branch).
+# No signature, certificate or transparency-log entry is checked: the runner is standard
+# library only and has no verifier for them. So this refuses a version published without
+# provenance or with provenance naming another source, but trusts the registry for what it
+# serves, over HTTPS.
 
 OPENCODE_LATEST = "https://opencode.ai/update/api/latest/cli/npm"
 NPM_HOST = "registry.npmjs.org"
@@ -498,6 +510,21 @@ OPENCODE_MAJOR = 2
 OPENCODE_MEMBER = "package/bin/opencode"
 _OPENCODE_DOWNLOAD_LIMIT = 512 << 20  # the tarball, which the registry states no size for
 _OPENCODE_BINARY_LIMIT = 1 << 30  # the one member taken from it
+# The attestations answer: two Sigstore bundles, a few KiB each. The fetch itself stops
+# reading after this many bytes (plus one, to tell a larger answer), not only a check after it.
+_ATTESTATIONS_LIMIT = 1 << 20
+IN_TOTO_STATEMENT_V1 = "https://in-toto.io/Statement/v1"
+SLSA_PROVENANCE_V1 = "https://slsa.dev/provenance/v1"
+GITHUB_WORKFLOW_BUILD = "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1"
+OPENCODE_SOURCE = "https://github.com/anomalyco/opencode"
+OPENCODE_WORKFLOW = ".github/workflows/release.yml"
+IN_TOTO_PAYLOAD = "application/vnd.in-toto+json"
+# The Sigstore bundle versions the registry was seen to serve (2026-12-04); both carry the
+# DSSE envelope at `dsseEnvelope`. Any other is refused rather than guessed at.
+SIGSTORE_BUNDLES = frozenset({
+    "application/vnd.dev.sigstore.bundle+json;version=0.2",
+    "application/vnd.dev.sigstore.bundle.v0.3+json",
+})  # fmt: skip
 
 
 def _avx2() -> bool:
@@ -526,20 +553,21 @@ def _avx2() -> bool:
     return done.returncode == 0 and "AVX2" in done.stdout.upper().split()
 
 
-def _npm_fetch(url: str) -> bytes:
+def _npm_fetch(url: str, limit: int = _META_LIMIT) -> bytes:
     """The default fetch for OpenCode: the registry's answers stay on the registry's host,
-    redirects included; anything else is https on every hop."""
+    redirects included; anything else is https on every hop. At most `limit` bytes are
+    read (one more, to refuse a larger answer)."""
     on_registry = urllib.parse.urlsplit(url).hostname == NPM_HOST
-    return fetch(url, hosts=frozenset({NPM_HOST}) if on_registry else None)
+    return fetch(url, limit=limit, hosts=frozenset({NPM_HOST}) if on_registry else None)
 
 
 def _json_object(data: bytes, what: str) -> dict[str, Any]:
     try:
         found = json.loads(data)
+    except RecursionError as error:  # nesting deeper than the parser's stack, not a ValueError
+        raise tools.InstallError("installer_failed", f"{what} is nested too deeply") from error
     except ValueError as error:
         raise tools.InstallError("network", f"{what} is not JSON") from error
-    except RecursionError as error:  # nesting deeper than Python's recursion limit
-        raise tools.InstallError("installer_failed", f"{what} is nested too deep") from error
     if not isinstance(found, dict):
         raise tools.InstallError("installer_failed", f"{what} is not an object")
     return found
@@ -571,8 +599,93 @@ def _sha512_hex(integrity: object) -> str:
     return raw.hex()
 
 
+def _provenance_refused(what: str) -> tools.InstallError:
+    return tools.InstallError("installer_failed", f"provenance: {what}")
+
+
+def _field(found: object, *path: str) -> object:
+    """`found[path[0]][path[1]]...`, or None where a step is missing or not an object."""
+    for key in path:
+        if not isinstance(found, dict):
+            return None
+        found = found.get(key)
+    return found
+
+
+def attestations_url(package: str, version: str) -> str:
+    """The registry's attestations endpoint of exactly `package@version`, written as the
+    registry was seen to answer it (`@opencode%2fcli-<target>@<version>`)."""
+    scope, name = package.split("/", 1)
+    return f"{NPM_REGISTRY}/-/npm/v1/attestations/{scope}%2f{name}@{version}"
+
+
+def _provenance_statement(answer: bytes) -> dict[str, Any]:
+    """The in-toto statement of the one SLSA v1 provenance entry in the registry's
+    attestations answer; refused when there is none, several, or it cannot be read."""
+    if len(answer) > _ATTESTATIONS_LIMIT:  # a `get` of the caller's own may read more
+        raise _provenance_refused(f"attestations larger than {_ATTESTATIONS_LIMIT} bytes")
+    entries = _json_object(answer, "provenance: npm attestations").get("attestations")
+    if not isinstance(entries, list) or not entries:
+        raise _provenance_refused("no attestation")
+    slsa = [e for e in entries if _field(e, "predicateType") == SLSA_PROVENANCE_V1]
+    if not slsa:
+        raise _provenance_refused("no SLSA v1 provenance attestation")
+    if len(slsa) > 1:
+        raise _provenance_refused("more than one SLSA v1 provenance attestation")
+    bundle = _field(slsa[0], "bundle")
+    media_type = _field(bundle, "mediaType")  # a JSON list or object is unhashable
+    if not (isinstance(media_type, str) and media_type in SIGSTORE_BUNDLES):
+        raise _provenance_refused("not a known Sigstore bundle")
+    envelope = _field(bundle, "dsseEnvelope")
+    if _field(envelope, "payloadType") != IN_TOTO_PAYLOAD:
+        raise _provenance_refused("no in-toto DSSE payload")
+    payload = _field(envelope, "payload")
+    if not isinstance(payload, str):
+        raise _provenance_refused("no in-toto DSSE payload")
+    try:
+        statement = json.loads(base64.b64decode(payload, validate=True))
+    except RecursionError as error:  # nesting deeper than the parser's stack
+        raise _provenance_refused("the DSSE payload is nested too deeply") from error
+    except ValueError as error:  # binascii.Error, UnicodeDecodeError and JSON errors alike
+        raise _provenance_refused("the DSSE payload is not base64 JSON") from error
+    if not isinstance(statement, dict):
+        raise _provenance_refused("the DSSE payload is not an in-toto statement")
+    return statement
+
+
+def check_provenance(statement: dict[str, Any], package: str, version: str, sha512: str) -> None:
+    """Refuse unless the statement is an in-toto Statement v1 of SLSA v1 provenance of
+    exactly `package@version` with the tarball's SHA-512 (hex), built by the vendor's
+    release workflow from its repository. Content only: nothing here proves who signed it.
+    The statement's `_type` is checked first: the other fields mean what is read here only
+    in that version of the layout."""
+    if statement.get("_type") != IN_TOTO_STATEMENT_V1:
+        raise _provenance_refused(f"the statement is not an {IN_TOTO_STATEMENT_V1}")
+    if statement.get("predicateType") != SLSA_PROVENANCE_V1:
+        raise _provenance_refused("the statement is not SLSA v1 provenance")
+    scope, name = package.split("/", 1)
+    subject_name = f"pkg:npm/%40{scope.removeprefix('@')}/{name}@{version}"
+    subjects = statement.get("subject")
+    if not isinstance(subjects, list):
+        subjects = []
+    named = [s for s in subjects if _field(s, "name") == subject_name]
+    if len(named) != 1:
+        raise _provenance_refused(f"no single subject {subject_name}")
+    if _field(named[0], "digest", "sha512") != sha512:
+        raise _provenance_refused("the subject's SHA-512 is not the tarball's")
+    build = _field(statement, "predicate", "buildDefinition")
+    if _field(build, "buildType") != GITHUB_WORKFLOW_BUILD:
+        raise _provenance_refused("not built by a GitHub Actions workflow")
+    workflow = _field(build, "externalParameters", "workflow")
+    if _field(workflow, "repository") != OPENCODE_SOURCE:
+        raise _provenance_refused(f"not built from {OPENCODE_SOURCE}")
+    if _field(workflow, "path") != OPENCODE_WORKFLOW:
+        raise _provenance_refused(f"not built by {OPENCODE_WORKFLOW}")
+
+
 class OpenCode:
-    def __init__(self, get: Callable[[str], bytes] = _npm_fetch) -> None:
+    def __init__(self, get: Callable[[str, int], bytes] = _npm_fetch) -> None:
+        """`get(url, limit)`: the document at `url`, refused past `limit` bytes."""
         self.get = get
 
     def target(self) -> str:
@@ -592,7 +705,7 @@ class OpenCode:
         return f"{OPENCODE_SCOPE}/cli-{self.target()}"
 
     def latest(self) -> str:
-        answer = _json_object(self.get(OPENCODE_LATEST), "the latest-version answer")
+        answer = _json_object(self.get(OPENCODE_LATEST, _META_LIMIT), "the latest-version answer")
         version = answer.get("version")
         if answer.get("distribution") != "npm" or not isinstance(version, str):
             raise tools.InstallError("network", "the vendor did not answer with an npm version")
@@ -603,7 +716,8 @@ class OpenCode:
     def metadata(self, package: str, version: str) -> dict[str, Any]:
         """The registry's metadata of exactly this package and version, not deprecated."""
         quoted = urllib.parse.quote(package, safe="@")  # @opencode%2Fcli-<target>
-        meta = _json_object(self.get(f"{NPM_REGISTRY}/{quoted}/{version}"), "npm metadata")
+        page = self.get(f"{NPM_REGISTRY}/{quoted}/{version}", _META_LIMIT)
+        meta = _json_object(page, "npm metadata")
         if meta.get("name") != package or meta.get("version") != version:
             raise tools.InstallError("installer_failed", "npm metadata names another package")
         deprecated = meta.get("deprecated")  # absent, None or exactly False; 0 and "" refuse
@@ -612,6 +726,28 @@ class OpenCode:
         if not isinstance(meta.get("dist"), dict):
             raise tools.InstallError("installer_failed", "npm metadata has no dist")
         return meta
+
+    def provenance(self, dist: dict[str, Any], package: str, version: str, sha512: str) -> None:
+        """Refuse unless the registry lists, and serves, SLSA v1 provenance of exactly this
+        package, version and SHA-512 from the vendor's release workflow (content only)."""
+        url = attestations_url(package, version)
+        stated = _field(dist, "attestations", "url")
+        # The registry may write the scope's slash as %2f or %2F; nothing else may differ.
+        if stated not in (url, url.replace("%2f", "%2F")):
+            raise _provenance_refused("the metadata lists no attestations for this version")
+        if _field(dist, "attestations", "provenance", "predicateType") != SLSA_PROVENANCE_V1:
+            raise _provenance_refused("the metadata lists no SLSA v1 provenance")
+        try:
+            answer = self.get(url, _ATTESTATIONS_LIMIT)
+        except tools.InstallError as error:  # its reason kept, its message named provenance
+            raise tools.InstallError(error.reason, f"provenance: {error}") from error
+        try:
+            check_provenance(_provenance_statement(answer), package, version, sha512)
+        except (TypeError, RecursionError) as error:
+            # What the checks do not foresee in a hostile answer still refuses as provenance,
+            # with its diagnostic, rather than escaping as a bare TypeError or RecursionError.
+            name = type(error).__name__
+            raise _provenance_refused(f"unreadable attestations ({name})") from error
 
     def install(self, version: str, into: Path) -> Path:
         version = _opencode_version(version)
@@ -622,6 +758,7 @@ class OpenCode:
         expected = f"{NPM_REGISTRY}/{package}/-/{name}-{version}.tgz"
         if dist.get("tarball") != expected:
             raise tools.InstallError("installer_failed", f"{package}: unexpected tarball URL")
+        self.provenance(dist, package, version, sha512)
         archive = into / f"{name}-{version}.tgz"
         download(
             expected, archive, sha512, algorithm="sha512", limit=_OPENCODE_DOWNLOAD_LIMIT,

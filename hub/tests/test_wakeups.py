@@ -15,6 +15,7 @@ from sqlalchemy import Engine, text
 
 from maity_hub import events, github_app, ktw, longpoll, wakeups
 from maity_hub.db import APPLICATION_LISTENER
+from maity_hub.deps import WAIT_MAX
 from tests import factory
 
 
@@ -362,7 +363,48 @@ def test_the_fallback_is_the_safety_only_while_listening(
     assert wakeups.fallback(2.0) == 2.0
 
 
-def _paused(*, slow: bool, listening: bool) -> float:
+def test_the_bell_has_a_safety_of_its_own(
+    not_listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bell looks again with nothing woken only after its longest wait, so it looks at its
+    deadline alone; the event waits keep the 20 s (tsk-03bdryjrp9bt)."""
+    assert wakeups.SAFETY_SECONDS == 20.0
+    assert wakeups.BELL_SAFETY_SECONDS == 60.0 > WAIT_MAX
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 20.0)
+    assert wakeups.fallback(2.0, wakeups.BELL_SAFETY_SECONDS) == 2.0  # not listening
+    wakeups._listening.set()
+    assert wakeups.fallback(2.0, wakeups.BELL_SAFETY_SECONDS) == 60.0
+    assert wakeups.fallback(2.0) == 20.0  # an event wait's
+
+
+def test_a_held_bell_sleeps_its_own_safety(postgres: Engine) -> None:
+    """`held` hands the bell's safety to its pause; the device codes keep the short fallback."""
+
+    async def built() -> tuple[wakeups.Held, wakeups.Held]:
+        bell = wakeups.held(
+            postgres, "bell", wait_key="s", ring_key="h", poll=0.5, slow=True, safety=0.6
+        )
+        device = wakeups.held(postgres, "device", wait_key="d", ring_key="d", poll=0.5)
+        bell.close()
+        device.close()
+        return bell, device
+
+    bell, device = asyncio.run(built())
+    assert (bell.slow, bell.safety) == (True, 0.6)
+    assert (device.slow, device.safety) == (False, None)
+
+
+def test_a_slow_held_wait_sleeps_the_safety_it_was_given(
+    not_listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", 0.05)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 0.1)
+    assert _paused(slow=True, listening=True, safety=0.6) >= 0.55
+    wakeups._listening.clear()
+    assert _paused(slow=True, listening=True) < 0.4  # the event waits' safety
+
+
+def _paused(*, slow: bool, listening: bool, safety: float | None = None) -> float:
     """How long a held wait with a registry waiter (the PostgreSQL shape, built here on any
     engine) sleeps with nothing woken."""
 
@@ -373,7 +415,7 @@ def _paused(*, slow: bool, listening: bool) -> float:
             session_id=None,
             loop=asyncio.get_running_loop(),
         )
-        hold = wakeups.Held(0.01, waiter, "", waiter.wake, slow)
+        hold = wakeups.Held(0.01, waiter, "", waiter.wake, slow, safety)
         if listening:
             wakeups._listening.set()
         began = time.monotonic()

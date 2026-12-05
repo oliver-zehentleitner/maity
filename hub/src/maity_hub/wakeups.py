@@ -46,6 +46,11 @@ FALLBACK_SECONDS = 2.0  # a rung wait looks again at the latest after this, as t
 # notices wake it, and this re-check is the safety net for what announces nothing
 # (tsk-pekzwky49pa8: 378 statements per idle 56-second bell wait, 51 per event wait, at 2 s).
 SAFETY_SECONDS = 20.0
+# The bell's (`Held.safety`): longer than its longest wait (55 s), so an idle bell looks only at
+# its deadline, from which it answers. What sends no notice shows at that look, within about
+# 55 s; the owner accepted the slower bell on 2026-12-04 for the ~3,000 clients
+# (tsk-03bdryjrp9bt). The event waits keep `SAFETY_SECONDS`.
+BELL_SAFETY_SECONDS = 60.0
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Set while a `Listener` of this process has `LISTEN` in effect: only then does a notice reach
@@ -55,13 +60,16 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _listening = threading.Event()
 
 
-def fallback(short: float) -> float:
+def fallback(short: float, safety: float | None = None) -> float:
     """How long a held wait sleeps at most before it looks again with nothing woken: `short`
     (the 2-second fallback) where no listener of this process hears the notices (SQLite,
     MariaDB, a PostgreSQL listener that is down or not yet up), else the slow safety re-check,
-    never shorter than `short`. A listener's drop wakes the waits sleeping a safety pause
-    (`lost`), and from then on each pause is the short fallback until a `LISTEN` is back."""
-    return max(short, SAFETY_SECONDS) if _listening.is_set() else short
+    `safety` or else `SAFETY_SECONDS`, never shorter than `short`. A listener's drop wakes the
+    waits sleeping a safety pause (`lost`), and from then on each pause is the short fallback
+    until a `LISTEN` is back."""
+    if not _listening.is_set():
+        return short
+    return max(short, SAFETY_SECONDS if safety is None else safety)
 
 
 # The waits this process holds, by the hash of their kind and key: per wait its start on the
@@ -153,19 +161,21 @@ class Held:
     """What a held bell or device-code wait waits on between two looks: on PostgreSQL its
     ring, an event in `project_ids` and the fallback; elsewhere the old poll. `slow`: what the
     wait compares changes only with a notice, so while this process listens the fallback is
-    the slow safety re-check (`fallback`); otherwise it stays `FALLBACK_SECONDS`."""
+    the slow safety re-check (`fallback`), `safety` or else `SAFETY_SECONDS`; otherwise it stays
+    `FALLBACK_SECONDS`."""
 
     poll: float
     waiter: longpoll.Waiter | None = None
     digest: str = ""
     _wake: Callable[[], None] = field(default=lambda: None)
     slow: bool = False
+    safety: float | None = None
 
     async def pause(self, remaining: float) -> None:
         if self.waiter is None:
             await asyncio.sleep(max(0.0, min(self.poll, remaining)))
             return
-        limit = fallback(FALLBACK_SECONDS) if self.slow else FALLBACK_SECONDS
+        limit = fallback(FALLBACK_SECONDS, self.safety) if self.slow else FALLBACK_SECONDS
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self.waiter.event.wait(), max(0.0, min(limit, remaining)))
         self.waiter.event.clear()  # what rings from here on wakes the next pause
@@ -195,10 +205,11 @@ def held(
     poll: float,
     project_ids: frozenset[str] = frozenset(),
     slow: bool = False,
+    safety: float | None = None,
 ) -> Held:
     """Hold a bell or device-code wait (`wait_key`, one per key as before), woken by `ring`
     of `ring_key` and by every event in `project_ids`. A newer wait of the same key in this
-    process wakes the older one at once. `slow`: see `Held`."""
+    process wakes the older one at once. `slow` and `safety`: see `Held`."""
     if engine.dialect.name != "postgresql":
         return Held(poll)
     waiter = longpoll.Waiter(
@@ -212,7 +223,7 @@ def held(
     digest = _digest(kind, ring_key)
     with _held_lock:
         _rings.setdefault(digest, set()).add(waiter.wake)
-    return Held(poll, waiter, digest, waiter.wake, slow)
+    return Held(poll, waiter, digest, waiter.wake, slow, safety)
 
 
 def supersede(payload: str) -> None:

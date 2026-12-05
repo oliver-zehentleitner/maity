@@ -134,7 +134,8 @@ paired into the person's own `~/.local/state` and left the service on its revoke
   its own, and the runner's managed copy (from the vendor, checked) is the one tool of the two it can
   install that the starter names. The login then comes as its own step, with the managed binary's
   path. Rejected: asking the person to install Claude Code for `maity-runner` by hand, which on the
-  host this card came from was the step that went wrong.
+  host this card came from was the step that went wrong. (The file's contents, "only keys without
+  a default" and Claude Code alone, are superseded by 5c634cc4: the proposal is the complete file.)
 - **Every pairing line pipes the code to `--code-file -`.** `printf` is a shell builtin, so the code
   is in no process's arguments. The terminal's and the re-pair's `pair` lines are built by the
   dashboard from the enrollment's `pair_url` and `code` too (review A2144). Rejected: showing the
@@ -210,3 +211,111 @@ pairing, used to land on a form that was always open; with the form closed by de
   hook on one menu item, and the address would still claim an open form that is closed.
 - A new history entry for each open and close (`pushState`): Back would draw the view again and
   lose what is typed, and opening a form is no stop a person expects Back to step through.
+
+## The dashboard proposes the complete runner.toml, built in the browser from what the person sees, text only
+
+**Id:** 5c634cc4-0e9c-417d-8ae6-a74415efa3c5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-9s7wtctmpc67 (the owner's decision req-rh7yrgswcwam, 2026-12-03, after setting up a runner by the hub's own guide: the minimal file lacked `[git]`, the repository grants and the models, which were copied from another runner by hand; the card names the contents, text only with a copy button, no secrets, `install` only where the runner has an installer, no hub-side storage or push); `cli/runner/src/maity_runner/config.py`; where the identity comes from, which tools are offered and the card's place are the implementer's, 2026-12-04
+**Revisit when:** the hub learns a project-level git identity or a project's check commands, the runner gets or drops an installer for a tool it offers, opencode runs in a sandbox the runner switches on, or the runner's reader accepts or refuses another key
+**See:** runners.md#pair-a-runner-offers-the-service-way-first-chosen-by-the-person-its-file-replaces-installs-after-install — 108b029e-4a36-4b22-ae92-f3a72afb4d7d — as of 2026-12-04
+
+At pairing (and, as settings to merge, under **Proposed configuration** on one's own runner's
+card; see below) the Runners page shows the whole file a working runner needs: `[limits]` with the projects, their
+repositories and `max_agents = 4`; `[git]`; the tools the person ticks (Claude Code, Codex,
+Antigravity) with modes and models, and on the service way `install = true` and
+`update = "daily"` for those the runner has an installer for; a grant with
+`pull_requests = true` per repository, its `allow` list a comment. It replaces the earlier rule
+that the file holds only the keys without a default (108b029e, cli/context/runner.md f2a34d72).
+
+- **Built in the browser, never stored or sent.** Its sources are reads the page already makes:
+  the chosen projects (`GET /projects`), one's own agents' profiles (`GET /agents`, their
+  `git_identity`), and on the card the runner's advertised tools and models. The person copies
+  it. Rejected: a hub endpoint that renders or keeps a runner's configuration, which the card's
+  boundary excludes and which would make the hub a party to what a runner may do (the runner's
+  file is its own, `docs/api.md` §15).
+- **`[git]` from one's own agents' profiles.** The hub holds no other git identity: a runner's
+  is its configuration (§15.1). The identities of one's own live agents that are members of the
+  chosen projects are offered, the most common first, in a list with "Nobody yet"; none, or
+  Nobody yet, leaves `[git]` a comment that says what the agents commit as without it.
+  Rejected: a placeholder identity written as a value, which `check` would accept silently and
+  every commit would carry.
+- **Never a file the runner refuses.** Every key is one `config.py` reads; a repository is
+  written as `normalise_repository` names it, once, and one that is no host/owner/name is left
+  out; an identity the runner's `_git_name`/`_git_email` would refuse is not offered; the last
+  ticked tool cannot be unticked (`harness: required`); `install` only for `INSTALLERS`.
+  `tools/starter_configs.py` (CI, `maity-runner check`) and `cli/tests/test_dashboard_proposal.py`
+  (the runner's reader) load every case the page can write.
+- **No secret.** The credential is written by pairing; the tools' and the forge's logins stay
+  with the agents' user. The file's first comment says so. Nothing secret has a key in it.
+- **OpenCode is not offered.** It has no sandbox the runner switches on and docs/runners.md asks
+  for an OS user of its own, which the service's `single` layout is not; it also needs a model
+  the page cannot know. Rejected: offering it with an installer like Codex, which would put an
+  unsandboxed harness next to sandboxed ones by default.
+- **`allow` stays a comment.** Which commands a project's checks need is not data the hub has.
+  Rejected: proposing `make *`, which would grant a command the project may not use.
+- **The file's comments stay English and outside the catalog** (rendering.md: the starter
+  configuration is no text of the page), so `tools/strings-baseline.json` allows `runners.js`
+  nineteen such literals (seven, then the card's merge header and comments, then its opt-in
+  and suggestion comments, then its `# models: keep yours`, then agy's update-only comment).
+  Rejected:
+  translating them, which would make the file differ by the viewer's language and leave
+  `starter_configs.py` checking only English.
+- **On a paired runner's card: settings to merge, never a replacement** (review A3212, 2026-12-04).
+  The page sees only what the runner reports, not its file: a replacement built from that
+  dropped `require_local_approval` (the runner reads an absent key as false) and forced
+  `kind = "local"`, `layout = "single"` over whatever backend and isolation the runner has. So
+  the card names neither `[hub]` nor `[backend]`, has no command that writes the file (the copy
+  button stays), says to change or add only its keys, and keeps every restriction the runner
+  reports that has a key: `require_local_approval = true`, `max_agents`, its own `projects` and
+  `repositories` (the hub's beyond them in a comment), each tool's `modes`, `default_mode` and
+  `efforts`, and `install`/`update` from its `tools`. A runner that has not reported leaves
+  approval and `max_agents` to its file in a comment, and so does a report without
+  `require_local_approval` (review A3213: read as false, it dropped the comment). **The card never widens a local permission
+  it cannot see** (review A3212 closure, 2026-12-04): merged into a file with
+  `pull_requests = false`, the card's active `pull_requests = true` turned it on, since the
+  runner does not report that setting; and before a report, the hub's attachments put in as the
+  lists turned empty `projects` and `repositories` into two of each. So on the card each grant's
+  `pull_requests` is an opt-in comment, and an unreported list or tool's `modes` (absent means
+  supervised only) is a comment naming the hub's suggestions; when in doubt, a comment.
+  `lead` and `allow` are never active either. Models follow the same rule (review A3213
+  second closure): pairing's `opus` and `sonnet` for Claude Code, active on a card, widened a
+  file's `models = ["haiku"]` (the supervisor refuses a model not in them) or broke its
+  `default_model = "haiku"`, and widened the empty list a runner from before models were
+  proposed reports. So a card writes a tool's `models` only as the runner reports them, none
+  when it reports none, and `# models: keep yours` before it reports; `default_model`, which it
+  does not report, never, and `default_mode` only beside the modes it reports. Rejected: an active key with the hub's values as a
+  default, which a key-by-key merge applies over the runner's stricter one. Pairing, a new
+  runner with no file but install's, keeps the complete file and its command. `cli/tests/test_dashboard_proposal.py`
+  reads the card's cases merged key by key into a complete file. Rejected: the replacement with
+  the reported values filled in, which still cannot know `[backend]`, ssh hosts, `agent_path`,
+  `[limits.restart]` or any key the runner does not report; a diff command run on the runner's
+  machine, which would be a second command to get right for both ways for little over a copy.
+- **The service way's login step names the tools ticked there**: each one's version and login
+  lines (docs/runners.md step 6); agy's starts the managed binary with no subcommand, since agy
+  signs in when it is run. It is drawn again when the ticks change. **agy is installed like the
+  others** (review A3231, 2026-12-04): main's runner gained an installer for it
+  (`installers.py`, `antigravity`), so `INSTALLERS` names it and a service proposal gives it
+  `install = true` and `update = "daily"`, with a comment that agy is an unsigned download (its
+  SHA-512 comes from the vendor's own servers), needs a CPU with PCLMULQDQ (the install refuses
+  one without) and updates itself (review A3213's security note). Rejected: keeping the earlier comment
+  and words-only login, which told an operator on the documented managed setup to install a
+  second binary.
+- **A card writes `install` and `update` exactly as reported, off too** (review A3231 closure,
+  2026-12-04). It wrote only `install = true` and `update = "daily"` and dropped a reported
+  `install = false` or `update = "never"`: merged key by key over a file with them on, a runner
+  reporting false/daily came out true/daily (an unsigned first download it had refused), and
+  true/never came out true/daily. So each tool the runner reports gets both keys as reported;
+  one it does not report gets neither, left to the file as other unreported fields are. agy's
+  comment follows the pair: install = true has the full caveat; install = false with daily
+  updates says the runner only updates an agy it installed earlier (keeper.py skips a missing
+  one) and keeps all three caveats, since an update downloads like an install behind the same
+  PCLMULQDQ gate (installers.py, review A3213) and agy still updates itself; false/never has none. Rejected:
+  writing only the keys that enable, which a merge cannot tell from "keep yours".
+- **At pairing, a way's proposal is drawn when the way is first shown**, so the terminal starts
+  from what was ticked on the service way, as on the card (review A3213).
+- **On the card, the page's own origin is the hub's URL**, since the dashboard is served by its
+  hub; at pairing it is the enrollment's `pair_url` origin as before. The card keeps whether it
+  is open, the way and what is ticked per runner across the 30-second redraw.

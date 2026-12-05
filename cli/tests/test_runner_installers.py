@@ -11,12 +11,13 @@ import inspect
 import io
 import json
 import platform
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,9 @@ needs_gpgv = pytest.mark.skipif(shutil.which("gpgv") is None, reason="gpgv not i
 
 
 def serve(pages: dict[str, bytes]) -> Any:
-    def get(url: str) -> bytes:
+    """A fake `get`; OpenCode's also passes a `limit`, which `fetch` enforces, not this."""
+
+    def get(url: str, limit: int | None = None) -> bytes:
         if url not in pages:
             raise tools.InstallError("installer_failed", f"HTTP 404 {url}")
         return pages[url]
@@ -488,6 +491,78 @@ def meta_url(version: str = V, target: str = TARGET) -> str:
     return f"https://registry.npmjs.org/@opencode%2Fcli-{target}/{version}"
 
 
+def att_url(version: str = V, target: str = TARGET) -> str:
+    """The attestations endpoint, as the registry was seen to answer it (lotse, 2026-12-04)."""
+    return f"https://registry.npmjs.org/-/npm/v1/attestations/@opencode%2fcli-{target}@{version}"
+
+
+SLSA = "https://slsa.dev/provenance/v1"
+PUBLISH = "https://github.com/npm/attestation/tree/main/specs/publish/v0.1"
+BUNDLE_02 = "application/vnd.dev.sigstore.bundle+json;version=0.2"
+BUNDLE_03 = "application/vnd.dev.sigstore.bundle.v0.3+json"
+
+
+def oc_statement(
+    version: str, sha512_hex: str, target: str = TARGET, predicate_type: str = SLSA,
+    **workflow: Any,
+) -> dict[str, Any]:  # fmt: skip
+    """The in-toto statement of an SLSA v1 provenance, as the registry serves it for
+    OpenCode; `workflow` replaces fields of `externalParameters.workflow`."""
+    return {
+        "_type": "https://in-toto.io/Statement/v1",
+        "subject": [{
+            "name": f"pkg:npm/%40opencode/cli-{target}@{version}",
+            "digest": {"sha512": sha512_hex},
+        }],
+        "predicateType": predicate_type,
+        "predicate": {
+            "buildDefinition": {
+                "buildType": "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1",
+                "externalParameters": {"workflow": {
+                    "ref": "refs/heads/dev",
+                    "repository": "https://github.com/anomalyco/opencode",
+                    "path": ".github/workflows/release.yml",
+                } | workflow},
+            },
+        },
+    }  # fmt: skip
+
+
+def oc_entry(
+    statement: Any, predicate_type: str = SLSA, media_type: Any = BUNDLE_03,
+    payload: str | None = None, payload_type: str = "application/vnd.in-toto+json",
+) -> dict[str, Any]:  # fmt: skip
+    """One entry of the attestations answer: a Sigstore bundle holding a DSSE envelope."""
+    if payload is None:
+        payload = base64.b64encode(json.dumps(statement).encode()).decode()
+    envelope = {"payload": payload, "payloadType": payload_type,
+                "signatures": [{"sig": "not checked", "keyid": ""}]}  # fmt: skip
+    return {"predicateType": predicate_type,
+            "bundle": {"mediaType": media_type, "dsseEnvelope": envelope}}  # fmt: skip
+
+
+def oc_attestations(version: str, sha512_hex: str, target: str = TARGET) -> bytes:
+    """The registry's answer for a well-attested version: the publish attestation, then the
+    SLSA provenance."""
+    publish = oc_statement(version, sha512_hex, target, predicate_type=PUBLISH)
+    return json.dumps({"attestations": [
+        oc_entry(publish, PUBLISH, BUNDLE_02),
+        oc_entry(oc_statement(version, sha512_hex, target)),
+    ]}).encode()  # fmt: skip
+
+
+def stated_hex(meta: bytes) -> str | None:
+    """The hex SHA-512 a version document states, or None where it states none usable."""
+    value = json.loads(meta).get("dist", {}) or {}
+    value = value.get("integrity") if isinstance(value, dict) else None
+    if not isinstance(value, str) or not value.startswith("sha512-"):
+        return None
+    try:
+        return base64.b64decode(value.removeprefix("sha512-"), validate=True).hex()
+    except ValueError:
+        return None
+
+
 def oc_meta(version: str, archive: bytes, target: str = TARGET, **change: Any) -> bytes:
     """The registry's version document; `change` replaces `dist` fields, or top-level ones
     given as `top_<name>`."""
@@ -496,6 +571,8 @@ def oc_meta(version: str, archive: bytes, target: str = TARGET, **change: Any) -
         "shasum": hashlib.sha1(archive).hexdigest(),  # noqa: S324 (as the registry states it)
         "tarball": tarball_url(version, target),
         "unpackedSize": 123456789,
+        "attestations": {"url": att_url(version, target), "provenance": {"predicateType": SLSA}},
+        "signatures": [{"keyid": "SHA256:not-checked", "sig": "not checked"}],
     }
     meta: dict[str, Any] = {"name": f"@opencode/cli-{target}", "version": version, "dist": dist}
     for key, value in change.items():
@@ -532,9 +609,13 @@ def opencode_with(
     monkeypatch: pytest.MonkeyPatch, archives: dict[str, bytes], metas: dict[str, bytes],
     latest: str = V,
 ) -> installers.OpenCode:  # fmt: skip
-    """`archives`: tarball URL -> bytes; `metas`: version -> the registry's version document."""
+    """`archives`: tarball URL -> bytes; `metas`: version -> the registry's version document.
+    Each version is served the provenance of the SHA-512 its document states."""
     Downloads(monkeypatch, archives)
     pages = {meta_url(v): body for v, body in metas.items()}
+    for v, body in metas.items():
+        if (hex_digest := stated_hex(body)) is not None:
+            pages[att_url(v)] = oc_attestations(v, hex_digest)
     pages[installers.OPENCODE_LATEST] = latest_answer(latest)
     return installers.OpenCode(serve(pages))
 
@@ -621,9 +702,11 @@ def test_opencode_installs_the_tarball_whose_integrity_the_registry_states(
 ) -> None:
     archive = oc_package()
     downloads = Downloads(monkeypatch, {tarball_url(): archive})
-    opencode = installers.OpenCode(
-        serve({installers.OPENCODE_LATEST: latest_answer(), meta_url(): oc_meta(V, archive)})
-    )
+    opencode = installers.OpenCode(serve({
+        installers.OPENCODE_LATEST: latest_answer(),
+        meta_url(): oc_meta(V, archive),
+        att_url(): oc_attestations(V, hashlib.sha512(archive).hexdigest()),
+    }))  # fmt: skip
     assert opencode.latest() == V
     found = opencode.install(V, into)
     assert found == into / "bin" / "opencode"
@@ -769,6 +852,372 @@ def test_opencode_refuses_a_version_in_other_digits(version: str) -> None:
     answer = serve({installers.OPENCODE_LATEST: latest_answer(version)})
     with pytest.raises(tools.InstallError, match="unexpected version"):
         installers.OpenCode(answer).latest()
+
+
+# Provenance: presence and content only (card tsk-jpffh4vavy3z, option E).
+
+
+def attested(
+    monkeypatch: pytest.MonkeyPatch, archive: bytes, answer: bytes | None, **meta_change: Any
+) -> tuple[installers.OpenCode, Downloads]:  # fmt: skip
+    """OpenCode against a fake registry serving `answer` as the attestations (none: 404)."""
+    downloads = Downloads(monkeypatch, {tarball_url(): archive})
+    pages = {meta_url(): oc_meta(V, archive, **meta_change)}
+    if answer is not None:
+        pages[att_url()] = answer
+    return installers.OpenCode(serve(pages)), downloads
+
+
+def answer_of(*entries: dict[str, Any]) -> bytes:
+    return json.dumps({"attestations": list(entries)}).encode()
+
+
+def slsa_with(**workflow: Any) -> Any:
+    return lambda h: answer_of(oc_entry(oc_statement(V, h, **workflow)))
+
+
+def statement_with(change: Callable[[dict[str, Any]], None]) -> Any:
+    def build(h: str) -> bytes:
+        statement = oc_statement(V, h)
+        change(statement)
+        return answer_of(oc_entry(statement))
+
+    return build
+
+
+def b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+OTHER = hashlib.sha512(b"another tarball").hexdigest()
+UNQUOTED = "pkg:npm/@opencode/cli-linux-x64@2.4.4"  # the purl writes the scope's @ as %40
+SELF = "https://example.com/self-hosted/v1"
+# JSON nesting in well under 1 MiB. Python up to 3.13 raises RecursionError on it; 3.14 checks
+# the real stack and parses it, so the tests that need the error raise it themselves.
+NESTED = b"[" * 100_000 + b"]" * 100_000
+
+
+def only_publish(h: str) -> bytes:
+    return answer_of(oc_entry(oc_statement(V, h, predicate_type=PUBLISH), PUBLISH, BUNDLE_02))
+
+
+@pytest.mark.parametrize(
+    "build, why",
+    [
+        # Missing.
+        (lambda h: None, "HTTP 404"),
+        (lambda h: answer_of(), "provenance: no attestation"),
+        (lambda h: b'{"attestations": {}}', "provenance: no attestation"),
+        (lambda h: b"{}", "provenance: no attestation"),
+        (only_publish, "no SLSA v1 provenance attestation"),
+        (lambda h: answer_of(oc_entry(oc_statement(V, h)), oc_entry(oc_statement(V, h))),
+         "more than one SLSA v1"),  # fmt: skip
+        # Subject.
+        (lambda h: answer_of(oc_entry(oc_statement(V, h, target="linux-arm64"))),
+         "no single subject pkg:npm/%40opencode/cli-linux-x64@2.4.4"),  # fmt: skip
+        (lambda h: answer_of(oc_entry(oc_statement("2.4.3", h))), "no single subject"),
+        (statement_with(lambda s: s["subject"][0].update(name=UNQUOTED)), "no single subject"),
+        (statement_with(lambda s: s["subject"].append(dict(s["subject"][0]))),
+         "no single subject"),  # fmt: skip
+        (statement_with(lambda s: s.pop("subject")), "no single subject"),
+        (statement_with(lambda s: s.update(subject={"name": "x"})), "no single subject"),
+        # Digest.
+        (lambda h: answer_of(oc_entry(oc_statement(V, OTHER))), "SHA-512 is not the tarball's"),
+        (statement_with(lambda s: s["subject"][0].update(digest={"sha256": "0" * 64})),
+         "SHA-512 is not the tarball's"),  # fmt: skip
+        (statement_with(lambda s: s["subject"][0].update(
+            digest={"sha512": b64(bytes.fromhex(s["subject"][0]["digest"]["sha512"]))})),
+         "SHA-512 is not the tarball's"),  # fmt: skip
+        # Source and builder.
+        (slsa_with(repository="https://github.com/evil/opencode"),
+         "not built from https://github.com/anomalyco/opencode"),  # fmt: skip
+        (slsa_with(repository="https://github.com/anomalyco/opencode-fork"), "not built from"),
+        (slsa_with(repository="github.com/anomalyco/opencode"), "not built from"),
+        (slsa_with(repository=None), "not built from"),
+        (slsa_with(path=".github/workflows/other.yml"),
+         "not built by .github/workflows/release.yml"),  # fmt: skip
+        (slsa_with(path=None), "not built by .github/workflows/release.yml"),
+        (statement_with(lambda s: s["predicate"]["buildDefinition"].update(buildType=SELF)),
+         "not built by a GitHub Actions"),  # fmt: skip
+        (statement_with(lambda s: s.pop("predicate")), "not built by a GitHub Actions"),
+        (statement_with(lambda s: s.update(predicateType=PUBLISH)), "not SLSA v1 provenance"),
+        # The statement's own type and version, checked before any other field.
+        (statement_with(lambda s: s.pop("_type")),
+         "the statement is not an https://in-toto.io/Statement/v1"),  # fmt: skip
+        (statement_with(lambda s: s.update(_type="https://in-toto.io/Statement/v0.1")),
+         "not an https://in-toto.io/Statement/v1"),  # fmt: skip
+        (statement_with(lambda s: s.update(_type="https://evil.example/not-intoto")),
+         "not an https://in-toto.io/Statement/v1"),  # fmt: skip
+        (statement_with(lambda s: s.update(_type=["https://in-toto.io/Statement/v1"])),
+         "not an https://in-toto.io/Statement/v1"),  # fmt: skip
+        (statement_with(lambda s: s.update(_type=None, predicateType=PUBLISH)),
+         "not an https://in-toto.io/Statement/v1"),  # fmt: skip
+        # Malformed.
+        (lambda h: b"<html>blocked</html>", "provenance: npm attestations is not JSON"),
+        (lambda h: b"[]", "provenance: npm attestations is not an object"),
+        (lambda h: answer_of({"predicateType": SLSA}), "not a known Sigstore bundle"),
+        (lambda h: answer_of(oc_entry(oc_statement(V, h), media_type="application/json")),
+         "not a known Sigstore bundle"),  # fmt: skip
+        (lambda h: answer_of(oc_entry(oc_statement(V, h), media_type=[BUNDLE_03])),
+         "not a known Sigstore bundle"),  # fmt: skip
+        (lambda h: answer_of(oc_entry(oc_statement(V, h), media_type={BUNDLE_03: 1})),
+         "not a known Sigstore bundle"),  # fmt: skip
+        (lambda h: answer_of(oc_entry(oc_statement(V, h), payload_type="text/plain")),
+         "no in-toto DSSE payload"),  # fmt: skip
+        (lambda h: answer_of(oc_entry(None, payload="not*base64")), "not base64 JSON"),
+        (lambda h: answer_of(oc_entry(None, payload=b64(b"not json"))), "not base64 JSON"),
+        (lambda h: answer_of(oc_entry(None, payload=b64(b"\xff\xfe"))), "not base64 JSON"),
+        (lambda h: answer_of(oc_entry(None, payload=b64(b"[]"))), "not an in-toto statement"),
+        (lambda h: answer_of({"predicateType": SLSA, "bundle": {
+            "mediaType": BUNDLE_03, "dsseEnvelope": {"payloadType": "application/vnd.in-toto+json",
+                                                     "payload": 7}}}),
+         "no in-toto DSSE payload"),  # fmt: skip
+    ],
+)
+def test_opencode_refuses_a_version_without_the_vendors_provenance(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, build: Any,
+    why: str,
+) -> None:  # fmt: skip
+    """Before anything is downloaded; the message names what failed."""
+    archive = oc_package()
+    opencode, downloads = attested(monkeypatch, archive, build(hashlib.sha512(archive).hexdigest()))
+    with pytest.raises(tools.InstallError, match=re.escape(why)) as refused:
+        opencode.install(V, into)
+    # A page that is no JSON at all is the network's (a portal's answer), as for the metadata.
+    assert refused.value.reason == ("network" if why.endswith("not JSON") else "installer_failed")
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "change, why",
+    [
+        ({"attestations": None}, "lists no attestations for this version"),
+        ({"attestations": {"provenance": {"predicateType": SLSA}}}, "lists no attestations"),
+        ({"attestations": {"url": att_url("2.4.3"), "provenance": {"predicateType": SLSA}}},
+         "lists no attestations"),  # fmt: skip
+        ({"attestations": {"url": att_url(target="linux-arm64"),
+                           "provenance": {"predicateType": SLSA}}},
+         "lists no attestations"),  # fmt: skip
+        ({"attestations": {"url": "https://evil.example/-/npm/v1/attestations/@opencode%2fcli-"
+                                  "linux-x64@2.4.4", "provenance": {"predicateType": SLSA}}},
+         "lists no attestations"),  # fmt: skip
+        # Only the scope's slash may be written otherwise; no other part percent-encoded.
+        ({"attestations": {"url": att_url().replace("registry.npmjs.org", "registry%2Enpmjs.org"),
+                           "provenance": {"predicateType": SLSA}}},
+         "lists no attestations"),  # fmt: skip
+        ({"attestations": {"url": att_url().replace("attestations", "attestation%73"),
+                           "provenance": {"predicateType": SLSA}}},
+         "lists no attestations"),  # fmt: skip
+        ({"attestations": {"url": att_url().replace("%2f", "/"),
+                           "provenance": {"predicateType": SLSA}}},
+         "lists no attestations"),  # fmt: skip
+        ({"attestations": {"url": att_url()}}, "lists no SLSA v1 provenance"),
+        ({"attestations": {"url": att_url(), "provenance": {"predicateType": PUBLISH}}},
+         "lists no SLSA v1 provenance"),  # fmt: skip
+    ],
+)
+def test_opencode_refuses_metadata_that_lists_no_provenance(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, Any], why: str,
+) -> None:  # fmt: skip
+    archive = oc_package()
+    answer = oc_attestations(V, hashlib.sha512(archive).hexdigest())
+    opencode, downloads = attested(monkeypatch, archive, answer, **change)
+    with pytest.raises(tools.InstallError, match=why) as refused:
+        opencode.install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "stated, workflow",
+    [
+        (att_url(), {"ref": "refs/tags/v2.4.4"}),  # the ref is not pinned
+        (att_url().replace("%2f", "%2F"), {}),  # the registry may write either case
+    ],
+)
+def test_opencode_takes_the_vendors_provenance(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, stated: str,
+    workflow: dict[str, str],
+) -> None:  # fmt: skip
+    archive = oc_package()
+    answer = slsa_with(**workflow)(hashlib.sha512(archive).hexdigest())
+    meta = {"attestations": {"url": stated, "provenance": {"predicateType": SLSA}}}
+    opencode, downloads = attested(monkeypatch, archive, answer, **meta)
+    assert opencode.install(V, into) == into / "bin" / "opencode"
+    assert downloads.hosts == [frozenset({"registry.npmjs.org"})]
+
+
+def registry_pages(archive: bytes) -> dict[str, bytes]:
+    return {
+        meta_url(): oc_meta(V, archive),
+        att_url(): oc_attestations(V, hashlib.sha512(archive).hexdigest()),
+        tarball_url(): archive,
+    }
+
+
+def test_opencode_fetches_the_attestations_from_the_registry_only(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the default fetch: every request, the attestations included, held to the
+    registry's host."""
+    archive = oc_package()
+    downloads = Downloads(monkeypatch, registry_pages(archive))
+    assert installers.OpenCode().install(V, into) == into / "bin" / "opencode"
+    assert downloads.hosts == [frozenset({"registry.npmjs.org"})] * 3
+
+
+class Reads(io.BytesIO):
+    """An answer that records how many bytes each read asked for."""
+
+    def __init__(self, data: bytes, asked: list[int]) -> None:
+        super().__init__(data)
+        self.asked = asked
+
+    def read(self, size: int | None = -1) -> bytes:
+        self.asked.append(-1 if size is None else size)
+        return super().read(size)
+
+
+def test_opencode_reads_no_more_than_1_mib_of_the_attestations(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default fetch stops reading the attestations at 1 MiB and one byte, and refuses
+    them as provenance; a larger answer is never read whole (the metadata may be 4 MiB)."""
+    archive = oc_package()
+    pages = registry_pages(archive)
+    pages[att_url()] = b" " * (8 << 20) + pages[att_url()]  # 8 MiB of JSON whitespace first
+    asked: dict[str, list[int]] = {}
+
+    def open_(url: str, hosts: frozenset[str] | None = None) -> io.BytesIO:
+        if url not in pages:
+            raise tools.InstallError("installer_failed", f"HTTP 404 {url}")
+        return Reads(pages[url], asked.setdefault(url, []))
+
+    monkeypatch.setattr(installers, "_open", open_)
+    capped = r"^provenance: .*larger than 1048576 bytes$"
+    with pytest.raises(tools.InstallError, match=capped) as refused:
+        installers.OpenCode().install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert asked == {meta_url(): [(4 << 20) + 1], att_url(): [(1 << 20) + 1]}
+    assert list(into.iterdir()) == []
+
+
+def test_opencode_still_refuses_attestations_past_the_cap_from_a_get_of_its_own(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `get` that ignores the limit is held to it after the read."""
+    archive = oc_package()
+    answer = b" " * (1 << 20) + oc_attestations(V, hashlib.sha512(archive).hexdigest())
+    opencode, downloads = attested(monkeypatch, archive, answer)
+    with pytest.raises(tools.InstallError, match="provenance: attestations larger than 1048576"):
+        opencode.install(V, into)
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize("error", [TypeError("unhashable type: 'list'"), RecursionError()])
+@pytest.mark.parametrize("where", ["_provenance_statement", "check_provenance"])
+def test_opencode_refuses_what_the_provenance_checks_did_not_foresee_as_provenance(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch,
+    error: Exception, where: str,
+) -> None:  # fmt: skip
+    """The outer handler: a TypeError or RecursionError from reading a hostile answer is a
+    provenance refusal with its diagnostic, before the download, not a bare crash."""
+    archive = oc_package()
+    opencode, downloads = attested(
+        monkeypatch, archive, oc_attestations(V, hashlib.sha512(archive).hexdigest())
+    )
+
+    def fail(*args: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(installers, where, fail)
+    why = f"provenance: unreadable attestations ({type(error).__name__})"
+    with pytest.raises(tools.InstallError, match=re.escape(why)) as refused:
+        opencode.install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+def nested_answer(h: str, where: str) -> bytes:
+    """The attestations answer with NESTED as the whole answer, or as the DSSE payload."""
+    return NESTED if where == "answer" else answer_of(oc_entry(None, payload=b64(NESTED)))
+
+
+@pytest.mark.parametrize(
+    "where, why",
+    [
+        ("answer", "provenance: npm attestations is nested too deeply"),
+        ("payload", "provenance: the DSSE payload is nested too deeply"),
+    ],
+)
+def test_opencode_refuses_json_the_parser_cannot_nest_that_deep(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, where: str,
+    why: str,
+) -> None:  # fmt: skip
+    """The parser's RecursionError, raised here for NESTED whatever the Python version, is
+    a provenance refusal naming it, before the download."""
+    archive = oc_package()
+    answer = nested_answer(hashlib.sha512(archive).hexdigest(), where)
+    opencode, downloads = attested(monkeypatch, archive, answer)
+    loads = json.loads
+
+    def too_deep(data: Any, *args: Any, **kwargs: Any) -> Any:
+        if data == NESTED:
+            raise RecursionError("maximum recursion depth exceeded")
+        return loads(data, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", too_deep)
+    with pytest.raises(tools.InstallError, match=re.escape(why)) as refused:
+        opencode.install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize("where", ["answer", "payload"])
+def test_opencode_refuses_deeply_nested_json_on_any_python(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """The real parser on NESTED: up to 3.13 it raises RecursionError, 3.14 parses it into a
+    list. Either way the install is refused as provenance, never crashes or goes on."""
+    archive = oc_package()
+    answer = nested_answer(hashlib.sha512(archive).hexdigest(), where)
+    opencode, downloads = attested(monkeypatch, archive, answer)
+    with pytest.raises(tools.InstallError, match="^provenance: ") as refused:
+        opencode.install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+def test_opencode_refuses_a_redirect_of_the_attestations_off_the_registry(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real opener and redirect handler: the attestations answer a redirect elsewhere."""
+    archive = oc_package()
+    pages = registry_pages(archive)
+
+    class Opener:
+        def __init__(self, handler: installers._Redirects) -> None:
+            self.handler = handler
+
+        def open(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
+            if request.full_url == att_url():
+                self.handler.redirect_request(
+                    request, None, 302, "Found", {}, "https://evil.example/attestations"
+                )
+            return io.BytesIO(pages[request.full_url])
+
+    opened: list[frozenset[str] | None] = []
+
+    def build_opener(handler: installers._Redirects) -> Opener:
+        opened.append(handler.hosts)
+        return Opener(handler)
+
+    monkeypatch.setattr(urllib.request, "build_opener", build_opener)
+    with pytest.raises(tools.InstallError, match="redirect refused: https://evil.example/"):
+        installers.OpenCode().install(V, into)
+    assert opened == [frozenset({"registry.npmjs.org"})] * 2  # no tarball was asked for
+    assert list(into.iterdir()) == []
 
 
 def truncated(archive: bytes) -> bytes:

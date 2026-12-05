@@ -105,7 +105,9 @@ design:
    reconnects wake nobody (only a connection that listened calls `lost`), and a stop wakes
    nobody. The bounds while listening: what sends a notice wakes at once; what sends none (a
    membership in a project the bell did not watch when it opened, a credential revoked or a
-   session ended on another replica) shows at most 20 s late; during an outage of the listener,
+   session ended on another replica) shows at most 20 s late, in a bell at its deadline (about
+   55 s): since tsk-03bdryjrp9bt the bell's own safety re-check is `wakeups.BELL_SAFETY_SECONDS`
+   (60 s, longer than its wait; notifications.md db06e7c2); during an outage of the listener,
    at most about 3 s after the drop is noticed and then 2 s. A held bell reads its opening
    answer before its ring is registered: a change committed after that answer's snapshot whose
    notice is delivered before the registration wakes nobody (one delivered after it wakes the
@@ -205,14 +207,16 @@ design:
      ended), and expiry, which nothing writes, are left to the fallback.
    - What wakes nothing, such as a membership that changes the bell's projects (written in many
      places), shows at the fallback, at most 2 s late. SQLite and MariaDB keep the polls.
-     Since tsk-pekzwky49pa8 the bell's fallback is the safety re-check of point 2 (20 s) while
+     Since tsk-pekzwky49pa8 the bell's fallback is the safety re-check of point 2 (20 s, the
+     bell's own 60 s since tsk-03bdryjrp9bt, so an idle bell looks at its deadline alone) while
      the listener listens, except for a human whom one of their projects names its coordinator
      substitute: that seat stands in when the coordinator's grace runs out, by the clock, with
      no row and no notice, so such a bell keeps the 2 s (`routes/notifications.projects`).
      That qualification is decided once, when the wait is admitted: a human named substitute,
      or taking up a membership in a project that names them, during a wait gets the 2 s from
      the next wait on, so within the current one such a change shows at most at the safety
-     re-check (20 s) or at the wait's deadline, whichever comes first.
+     re-check or at the wait's deadline, whichever comes first (since tsk-03bdryjrp9bt the
+     deadline: the bell's re-check is longer than its wait).
    - Built in card tsk-az67x29mc2yg, 2026-10-31.
 
 **Constraint:** PostgreSQL keeps notices in one queue (8 GB by default) until every listening

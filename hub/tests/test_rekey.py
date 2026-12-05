@@ -5,8 +5,10 @@ MAITY_SECRET_KEY_OLD is set, which reads what either key sealed or keyed."""
 from __future__ import annotations
 
 import base64
+import gc
 import hashlib
 import hmac
+import weakref
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -24,7 +26,7 @@ from maity_hub.mail import address as addresses
 from maity_hub.mail import settings as mail_settings
 from maity_hub.notifications import positions
 from maity_hub.routes.registration import lock_address
-from tests import concurrency, flow
+from tests import concurrency, factory, flow
 from tests.conftest import ClientFactory
 from tests.test_runners import call, paired
 from tests.test_sealed_verifiers import RUNNER_ROUTE, Holder, _me
@@ -385,7 +387,7 @@ def test_the_output_names_keys_by_id_and_holds_no_secret(
         assert secret.hex() not in text and base64.b64encode(secret).decode() not in text
         assert secret.decode("latin-1") not in text
     assert seeded.address not in text and "@" not in text
-    assert "recovery codes on another key: 1 human(s)" in text
+    assert "recovery codes on the old key: 1 human(s)" in text
     assert text.endswith("left with old key 0")
 
 
@@ -403,6 +405,88 @@ def test_keys_that_share_a_key_id_refuse_before_anything_is_read_or_written(
     assert rekey.lines(report, dry_run=False)[-1].startswith(
         "refused: the two keys have the same key id"
     )
+
+
+def _factors(engine: Engine, keys: list[bytes]) -> list[str]:
+    """One enrolled factor per key, each human's secret sealed with it; the human ids in key
+    order, the order the pages walk."""
+    ids = []
+    for n, key in enumerate(keys):
+        human_id = factory.human(engine, f"paged-{n}")
+        with engine.begin() as conn:
+            conn.execute(
+                insert(t.second_factor).values(
+                    human_id=human_id,
+                    secret=secretbox.seal(key, second_factor.SECRET_FIELD, TOTP),
+                    enrolled_at=clock.now(),
+                )
+            )
+        ids.append(human_id)
+    return sorted(ids)
+
+
+class _Page(list):  # type: ignore[type-arg]
+    """A judged page that a weak reference can follow."""
+
+
+def _pages_in_hand(monkeypatch: pytest.MonkeyPatch) -> tuple[list[int], list[int]]:
+    """For each page judged: its rows, and how many pages judged before it are still alive
+    while it is decrypted. One page in hand means 0 every time."""
+    sizes: list[int] = []
+    alive: list[int] = []
+    earlier: list[weakref.ref[_Page]] = []
+    judge = rekey._judge
+
+    def tracking(kind: Any, rows: Any, new: bytes, old: bytes | None) -> Any:
+        rows = list(rows)
+        sizes.append(len(rows))
+        gc.collect()
+        alive.append(sum(1 for ref in earlier if ref() is not None))
+        page = _Page(judge(kind, rows, new, old))
+        earlier.append(weakref.ref(page))
+        return page
+
+    monkeypatch.setattr(rekey, "_judge", tracking)
+    return sizes, alive
+
+
+def test_a_run_over_more_rows_than_a_page_reseals_them_all_one_page_at_a_time(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rekey, "PAGE", 2)
+    _factors(migrated, [OLD] * 5)
+    sizes, alive = _pages_in_hand(monkeypatch)
+    report = rekey.run(migrated, NEW, OLD)
+    assert not report.refused and report.left == 0
+    assert report.sealed["second-factor secrets"].done == 5
+    assert sizes and max(sizes) <= 2  # no page larger than PAGE
+    # and no earlier page alive while the next is decrypted, in the check, the reseal and
+    # the scan after: one page of plaintexts in hand, not two
+    assert len(alive) >= 9 and max(alive) == 0
+    assert all(_opens_with(migrated, NEW)["second-factor secrets"])
+    before = _snapshot(migrated)
+    again = rekey.run(migrated, NEW, OLD)
+    assert again.sealed["second-factor secrets"].done == 0
+    assert _snapshot(migrated) == before
+
+
+def test_a_value_no_key_opens_on_a_later_page_refuses_with_nothing_written(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check before the first write still covers every page: a bad value on the last one
+    stops the run before the first page is resealed."""
+    monkeypatch.setattr(rekey, "PAGE", 2)
+    ids = _factors(migrated, [OLD] * 5)
+    with migrated.begin() as conn:  # the last human in key order: the third page
+        conn.execute(
+            t.second_factor.update()
+            .where(t.second_factor.c.human_id == ids[-1])
+            .values(secret=secretbox.seal(WRONG, second_factor.SECRET_FIELD, TOTP))
+        )
+    before = _snapshot(migrated)
+    report = rekey.run(migrated, NEW, OLD)
+    assert report.refused and report.sealed["second-factor secrets"].neither == 1
+    assert _snapshot(migrated) == before
 
 
 def test_a_value_changed_between_the_scan_and_the_reseal_is_left_as_it_is(
@@ -470,11 +554,13 @@ def test_recovery_codes_made_under_the_new_key_are_not_counted(
     make_client: ClientFactory, migrated: Engine
 ) -> None:
     seeded = _seed(make_client, migrated)
+    old, new = secretbox.key_id(OLD), secretbox.key_id(NEW)
     with migrated.begin() as conn:
-        assert rekey._recovery_humans(conn, secretbox.key_id(NEW)) == 1
+        assert rekey._recovery_humans(conn, old) == 1  # from before key ids: the old key's
         second_factor._new_recovery_codes(conn, NEW, seeded.human_id)
-        assert rekey._recovery_humans(conn, secretbox.key_id(NEW)) == 0
-        assert rekey._recovery_humans(conn, secretbox.key_id(OLD)) == 1  # under another key
+        assert rekey._recovery_humans(conn, old) == 0
+        assert rekey._recovery_dead(conn, new, old) == 0
+        assert rekey._recovery_dead(conn, old, None) == 1  # under a key no longer held
 
 
 # --- the command -------------------------------------------------------------------------

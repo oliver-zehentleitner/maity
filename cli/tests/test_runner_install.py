@@ -580,21 +580,31 @@ def test_the_starter_configuration_quotes_any_url_as_toml_reads_it() -> None:
     assert tomllib.loads(install.starter_config(url))["hub"]["url"] == url
 
 
-def test_the_fuller_configuration_of_the_service_steps_in_the_docs_parses() -> None:
-    """docs/runners.md, step 4 of "As a service on Linux", shows a fuller runner.toml after
-    the minimal one: it parses as written and keeps install's state_dir and workspaces."""
+def test_the_grant_written_by_hand_in_the_service_steps_of_the_docs_parses() -> None:
+    """docs/runners.md, step 4 of "As a service on Linux", shows the dashboard's proposal and
+    then the proposal's grant with `allow` and `network` written by hand: the proposal parses
+    as written and keeps install's state_dir and workspaces, and so does it with that grant in
+    the place of its own."""
     docs = Path(__file__).resolve().parents[2] / "docs" / "runners.md"
     step = docs.read_text(encoding="utf-8").split("4. **Give the runner its configuration.**")[1]
     blocks = step.split("5. **Start it:**")[0].split("```toml\n")[1:]
-    assert len(blocks) == 2, "the minimal file, then the fuller one"
-    lines = blocks[1].split("```", 1)[0].splitlines()
-    example = "\n".join(line.removeprefix("   ") for line in lines)
-    cfg = config.parse(tomllib.loads(example), install.CONFIG)
+    assert len(blocks) == 2, "the dashboard's proposal, then its grant written by hand"
+    proposal, by_hand = (
+        "\n".join(line.removeprefix("   ") for line in block.split("```", 1)[0].splitlines())
+        for block in blocks
+    )
+    table = '[repositories."github.com/you/demo"]\n'
+    assert "[hub]" in proposal and proposal.count(table) == 1, "the first block is the proposal"
+    assert by_hand.startswith(table) and by_hand.count("\n[") == 0, "the second is one grant only"
+    cfg = config.parse(tomllib.loads(proposal), install.CONFIG)
     assert cfg.state_dir == install.STATE_DIR
     assert cfg.local is not None and cfg.local.workspaces == install.WORKSPACES
     assert cfg.git.configured and cfg.harnesses["claude-code"].models
     (grant,) = cfg.repositories.values()
-    assert grant.allow and grant.network and grant.pull_requests
+    assert grant.pull_requests and not grant.allow and not grant.network
+    merged = config.parse(tomllib.loads(proposal.split(table)[0] + by_hand), install.CONFIG)
+    (grant,) = merged.repositories.values()
+    assert grant.allow == ("make *",) and grant.network == ("pypi.org",) and grant.pull_requests
 
 
 @pytest.mark.parametrize(
