@@ -1879,6 +1879,41 @@ def test_a_parent_segment_in_a_path_is_folded_before_it_is_compared_with_the_roo
     assert why is not None and "/none/../here/ws/bin" in why
 
 
+def test_two_leading_slashes_in_a_path_are_compared_as_one(tmp_path: Path) -> None:
+    """POSIX keeps exactly two leading slashes apart from one, and nothing is resolved on an
+    ssh host, so the comparison takes them as one: a need given as `//srv/ws/bin` lies under
+    the root `/srv/ws`, and a root given as `//srv/ws` holds a need under `/srv/ws`. A path
+    outside the root stays allowed, and the log line names the path as it was given."""
+    assert adapters.folded(Path("//srv/ws/bin")) == Path("/srv/ws/bin")
+    assert adapters.folded(Path("//srv/x/../ws")) == Path("/srv/ws")
+    assert adapters.folded(Path("//")) == Path("/")
+    root = Path("/srv/ws")
+    needs = [("the agent_path entry", Path("//srv/ws/bin"))]
+    assert adapters.lying_under(root, needs) == ["the agent_path entry //srv/ws/bin"]
+    assert adapters.lying_under(Path("//srv/ws"), [("it", Path("/srv/ws/bin"))])
+    assert adapters.lying_under(Path("//srv/ws"), [("it", Path("/srv/ws"))])
+    assert adapters.lying_under(root, [("it", Path("//srv/tools/bin"))]) == []
+    assert adapters.lying_under(Path("//srv/ws"), [("it", Path("/srv/tools/bin"))]) == []
+    reopened = [Path("//srv/ws/p/agent-1")]
+    assert adapters.lying_under(root, [("it", Path("/srv/ws/p/agent-1/bin"))], reopened) == []
+    ssh = Ssh(name="h1", address="h1.example", login="agent", known_hosts=tmp_path / "known")
+    ctx = _rooted(tmp_path, workspaces=root, clone=root / "maity" / "agent-3",
+                  scratch=root / ".scratch" / "maity" / "plc-0003", as_user=ssh,
+                  agents_home=Path("/home/agent"), agent_path="/usr/bin:/bin")  # fmt: skip
+    assert adapters.root_refusal(ctx) is None
+    doubled = dataclasses.replace(ctx, agent_path="/usr/bin://srv/ws/bin")
+    why = adapters.root_refusal(doubled)
+    assert why is not None and "the agent_path entry //srv/ws/bin" in why
+    assert not adapters.hides_root(doubled)
+    # The root given with two slashes: the clone still lies under it, and so does the need.
+    given = dataclasses.replace(ctx, workspaces=Path("//srv/ws"))
+    assert adapters.root_refusal(given) is None
+    under = adapters.root_refusal(dataclasses.replace(given, agent_path="/usr/bin:/srv/ws/bin"))
+    assert under is not None and "the agent_path entry /srv/ws/bin" in under
+    outside = dataclasses.replace(ctx, agent_path="/usr/bin://srv/tools/bin")
+    assert adapters.root_refusal(outside) is None
+
+
 def test_codex_agy_and_opencode_settings_do_not_change_with_the_claude_code_root_rules(
     tmp_path: Path,
 ) -> None:

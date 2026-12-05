@@ -24,9 +24,10 @@
   dev venv lies under the root, or the root is not known for the target. `maity-runner check`
   names it as an error beforehand: from the local configuration and the Claude Code binary it
   found, each path as given and as resolved, and for each ssh host from the remote home, the
-  host's `agent_path` and the Claude Code binary found there. A `..` segment in a path is
-  folded before the comparison, at a start and in `check`, on an ssh host by the path's text
-  alone.
+  host's `agent_path` and the Claude Code binary found there, or a `binary` configured as a
+  path where none was found. A `..` segment in a path is folded before the comparison and two
+  leading slashes are taken as one, at a start and in `check`, on an ssh host by the path's
+  text alone.
 - runner: `maity-runner check` and the runner's log take Claude Code 2.1.336 as the version
   whose sandbox was checked (2.1.330 before), and a runner's own Claude Code update under
   `track = "checked"` installs at most 2.1.336.

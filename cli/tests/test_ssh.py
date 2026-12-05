@@ -505,6 +505,37 @@ def test_check_names_what_lies_under_the_workspaces_root_on_an_ssh_host(
     assert "the harness binary" in text and "harness_refused" in text, text
 
 
+def test_check_compares_a_configured_binary_path_where_none_was_found_on_an_ssh_host(
+    tmp_path: Path, fake_ssh: Path
+) -> None:
+    """Where the host has no Claude Code at the configured place, `check` still compares a
+    `binary` configured as a path with the host's workspaces root, by its text, as it does on
+    this machine: under the root it is named; outside it, or given as a bare name, it is not."""
+    (tmp_path / "st").mkdir(mode=0o700, exist_ok=True)
+    ws = tmp_path / "remote" / "ws"
+    ws.mkdir(parents=True)
+    path = tmp_path / "runner.toml"
+
+    def said(binary: str) -> tuple[list[tuple[str, str]], list[str]]:
+        path.write_text(CONFIG.format(root=tmp_path)
+                        + f'\n[harness.claude-code]\nbinary = "{binary}"\n')  # fmt: skip
+        cfg = config.load(path)
+        report = commands.Report()
+        commands._check_host(report, cfg, targets.ssh_hosts(cfg)[1])
+        missing = [t for _, t in report.lines if "binary not found" in t]
+        return [(lvl, t) for lvl, t in report.lines if "the workspaces root" in t], missing
+
+    lines, missing = said(f"{ws}/tools/claude")
+    assert missing == ["build-2: harness claude-code: binary not found"]
+    ((level, text),) = lines
+    assert level == "error" and text.startswith("build-2: harness claude-code: "), text
+    assert f"the harness binary {ws}/tools/claude lies under the workspaces root {ws}" in text
+    lines, missing = said(f"{tmp_path}/remote/opt/claude")
+    assert missing and [level for level, _ in lines] == ["ok"], lines
+    lines, missing = said("claude")
+    assert missing and [level for level, _ in lines] == ["ok"], lines
+
+
 @pytest.mark.parametrize(
     ("hooks_off", "version"), [(False, "2.1.325"), (True, "2.1.325"), (False, "2.1.40")]
 )

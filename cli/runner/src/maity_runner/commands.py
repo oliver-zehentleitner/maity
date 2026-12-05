@@ -1014,13 +1014,16 @@ def _report_claude_root(
 
 
 def _check_claude_root_remote(
-    report: Report, target: targets.Target, home: Path, binary: str | None
-) -> None:
+    report: Report, target: targets.Target, home: Path, binary: str | None,
+    configured: str | None = None,
+) -> None:  # fmt: skip
     """The same for an ssh host, from what `check` has read there already: the remote home,
-    the host's agent_path and the Claude Code binary found on it, under the host's workspaces
-    root. Every path is the host's and is compared by its text; nothing is resolved on this
-    machine, and a link on the host is not followed."""
+    the host's agent_path and the Claude Code binary found on it (else the `configured` one
+    where that is a path, as on this machine), under the host's workspaces root. Every path is
+    the host's and is compared by its text; nothing is resolved on this machine, and a link on
+    the host is not followed."""
     needs = [("the agents' home", home), *_path_needs(target.agent_path)]
+    binary = binary or (configured if configured and configured.startswith("/") else None)
     if binary is not None:
         needs.append(("the harness binary", Path(binary)))
     _report_claude_root(report, target.workspaces, needs, f"{target.name}: ")
@@ -1454,7 +1457,8 @@ def _check_host(report: Report, cfg: config.Config, target: targets.Target) -> N
     else:
         report.ok(f"{name}: workspaces {root}")
     if "claude-code" in cfg.harnesses:
-        _check_claude_root_remote(report, target, home, probes["claude-code"].path)
+        _check_claude_root_remote(report, target, home, probes["claude-code"].path,
+                                  cfg.harnesses["claude-code"].binary)  # fmt: skip
         _check_claude_settings(report, as_user, f"{name}: ")
         _check_leftover_worktrees(report, cfg, as_user, target.host, f"{name}: ")
     if "antigravity" in cfg.harnesses:

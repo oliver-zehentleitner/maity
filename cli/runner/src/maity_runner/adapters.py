@@ -446,8 +446,11 @@ def folded(path: Path) -> Path:
     """`path` with its `.` and `..` segments folded by its text alone (`posixpath.normpath`),
     for a comparison: `/opt/../srv/ws/bin` is `/srv/ws/bin`. No file system is asked, so it
     serves for a path on an ssh host too; a link on the way is not followed (on this machine
-    the callers also pass each path as resolved)."""
-    return Path(posixpath.normpath(path))
+    the callers also pass each path as resolved). POSIX keeps exactly two leading slashes
+    apart from one, and so do `normpath` and `Path`; here they are taken as one, so
+    `//srv/ws/bin` is compared as `/srv/ws/bin` and lies under `/srv/ws`."""
+    text = posixpath.normpath(path)
+    return Path(text[1:] if text.startswith("//") else text)
 
 
 def lying_under(root: Path, needs: Sequence[tuple[str, Path]],

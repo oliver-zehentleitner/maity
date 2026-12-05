@@ -8678,9 +8678,12 @@ runner's log), and `maity-runner check` names it as an error
 beforehand: on this machine from the configuration and the Claude Code
 binary it found, each path as given and as resolved, and for each ssh
 host from the remote home, the host's `agent_path` and the binary found
-there (the delivered skill, the dev venvs and the clone are compared at
-the start only). Every path is compared with its `..` segments folded
-by its text, at a start and in `check`; on an ssh host that is all,
+there, or a `binary` configured as a path where none was found, as on
+this machine (the delivered skill, the dev venvs and the clone are
+compared at the start only). Every path is compared with its `..`
+segments folded by its text and two leading slashes taken as one
+(`adapters.folded`: POSIX, `normpath` and `Path` keep exactly two
+apart), at a start and in `check`; on an ssh host that is all,
 since nothing there is resolved from this machine. Refuse, not warn: a session that cannot have the rule must
 not start without it, as the starts without a denied scratch holder and
 without a private TMPDIR are refused. Codex's profile hides the same
