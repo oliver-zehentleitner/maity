@@ -302,6 +302,7 @@ window.MAITY_I18N["es"] = {
   "attach.delete": "Eliminar",
   "attach.delete.confirm": "¿Eliminar {name} para todos los que pueden leer este mensaje? El mensaje se conserva.",
   "attach.delete.label": "Eliminar el archivo {name} para todos",
+  "attach.drop": "Suelta los archivos aquí para adjuntarlos",
   "attach.earlier": "Tus archivos en espera de antes",
   "attach.earlier.failed": "No se pudieron leer tus archivos en espera de antes: {reason}",
   "attach.earlier.hint": "Tus archivos en espera de antes, aún sin enviar:",

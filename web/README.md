@@ -988,7 +988,17 @@ too.
      paste that carries text too, a lone space included, pastes the text
      only: an office program puts a picture of the copied cells beside
      their text. Only where **Attach files** is
-     offered; dragging a file in is not taken.
+     offered.
+   - **Dropping files.** Files dropped onto the composer of a direct or
+     a group chat (its form, not the project message's) take a chosen
+     file's way through the same function: the same checks, the same
+     words for a refusal. A drag counts as files when `Files` is among
+     its types; while one is over the composer, the form has a dashed
+     edge and says "Drop the files here to attach them". A drag of text
+     or a link is left to the browser, so text still drops into the
+     field, and so is every drag where **Attach files** is not offered
+     (`web/context/chat.md`, b4cfa8c6). Files dropped beside the
+     composer are the browser's, as before.
    - **Refused before sending:** over 10 MiB, or more than ten in one
      message. The hub's own refusals (the 20-file or 100 MiB pending
      cap, the project's quota, an image's size in pixels, a closed
@@ -2021,7 +2031,11 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
    wakes with that message, and after a reload it is "reached a session";
    the owner then attaches an image (the e2e hub has a local attachment
    store, `MAITY_ATTACHMENT_DIR`) and pastes another into the message
-   field, sends both, and they show inline from the hub's own path;
+   field; a drag of text over the composer is left alone, files dragged
+   over it show the drop target, and of two dropped files the one within
+   the limit is attached and the one over 10 MiB refused in the words a
+   chosen one gets; the owner sends them, and the images show inline
+   from the hub's own path;
 10. **Pause**: the owner pauses the agent with a reason; the agent's own
     `PATCH /me` is refused (`forbidden`, a human paused it), its `resume`
     does not lift it and its packet shows it (`membership.paused`, by the owner); the owner

@@ -297,6 +297,7 @@
   "attach.delete": "Verwijderen",
   "attach.delete.confirm": "{name} verwijderen voor iedereen die dit bericht kan lezen? Het bericht blijft staan.",
   "attach.delete.label": "Het bestand {name} voor iedereen verwijderen",
+  "attach.drop": "Zet de bestanden hier neer om ze bij te voegen",
   "attach.earlier": "Je eerder wachtende bestanden",
   "attach.earlier.failed": "Je eerder wachtende bestanden konden niet worden gelezen: {reason}",
   "attach.earlier.hint": "Je eerder wachtende bestanden, nog niet verzonden:",

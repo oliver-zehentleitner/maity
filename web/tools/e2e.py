@@ -1930,6 +1930,38 @@ def attachments_step(run: Run, page: Page, agent_id: str) -> None:
     )
     pasted = page.locator(".attach-pending li", has_text=re.compile(r"pasted-image-\d{8}-\d{6}\.png"))
     expect(pasted.get_by_role("button", name=re.compile(r"^Remove pasted-image-\d{8}-\d{6}\.png$"))).to_be_visible()
+    # Files dropped onto the composer (tsk-2fcatmk0bwzm) take the chosen file's way: real DragEvents
+    # in Chromium on the message field, so they reach the form as a drag over one of its parts does.
+    run.step("attachments: a drag of text leaves the composer alone; files dragged over it show where to drop")
+    drag = """(field, [type, names, words]) => {
+        const data = new DataTransfer();
+        if (words) data.setData("text/plain", words);
+        for (const [name, body] of names) data.items.add(new File([typeof body === "number" ? new Uint8Array(body) : body], name, { type: "text/plain" }));
+        return !field.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+    }"""
+    field = page.locator("#chat-text")
+    target = page.locator("form.compose.drop-files .attach-drop-hint")
+    assert field.evaluate(drag, ["dragover", [], "just words"]) is False, "attachments: a drag of text over the composer was taken from the browser"
+    expect(target).to_have_count(0)
+    assert field.evaluate(drag, ["dragover", [["e2e-notes.txt", "notes"]], None]) is True, "attachments: files dragged over the composer were not taken"
+    expect(target).to_be_visible()
+    expect(target).to_have_text("Drop the files here to attach them")
+    run.a11y(page, "chat composer with files dragged over it")
+    run.step("attachments: of two dropped files the one within the limit is attached, the one over 10 MiB refused as a chosen one is")
+    too_big = 10 * 1024 * 1024 + 1
+    assert field.evaluate(drag, ["drop", [["e2e-notes.txt", "notes"], ["e2e-too-big.bin", too_big]], None]) is True, "attachments: a drop of files was not taken"
+    expect(target).to_have_count(0)
+    expect(page.locator(".attach-pending li", has_text="e2e-notes.txt").get_by_role("button", name="Remove e2e-notes.txt", exact=True)).to_be_visible()
+    refusal = page.locator("form.compose .attach .send-status")
+    expect(refusal).to_have_text("Not attached: e2e-too-big.bin is larger than 10 MiB")
+    expect(page.locator(".attach-pending li", has_text="e2e-too-big.bin")).to_have_count(0)
+    # The chooser's way with a file of that name and size: the same line, word for word.
+    dropped_words = refusal.inner_text()
+    page.locator("#chat-files").set_input_files(files=[{"name": "e2e-notes-2.txt", "mimeType": "text/plain", "buffer": b"again"}])
+    expect(page.locator(".attach-pending li", has_text="e2e-notes-2.txt").get_by_role("button", name="Remove e2e-notes-2.txt", exact=True)).to_be_visible()
+    expect(refusal).to_have_text("")
+    page.locator("#chat-files").set_input_files(files=[{"name": "e2e-too-big.bin", "mimeType": "application/octet-stream", "buffer": bytes(too_big)}])
+    expect(refusal).to_have_text(dropped_words)
     run.step("attachments: the owner sends an image to the agent; it shows inline from the hub")
     page.locator("#chat-text").fill("a picture")
     page.locator("form.compose").get_by_role("button", name="Send", exact=True).click()

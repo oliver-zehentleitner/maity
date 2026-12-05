@@ -961,3 +961,51 @@ second builder would drift from Chats'.
   from a project view the hub no longer gives, and would show stale or empty data instead of not
   found.
 - Falling back on any route: an outsider would get a tab of views the hub refuses.
+
+## Files dropped onto a chat's composer are attached like chosen ones; a drag counts as files by its types, and only the composer takes it
+
+**Id:** b4cfa8c6-d4fa-4bac-8c22-2f3cf866842b
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-2fcatmk0bwzm (the maintainer's yes to the request req-6t28rtzs80b5, 2026-11-17: drop files onto the chat composer besides the attach button, through the composer's one add-files path, a visible drop target, drops without files ignored, keyboard and button unchanged); how a drag is told apart, where the target ends and what happens where the chooser is not offered are the implementer's, 2026-12-05
+**See:** rendering.md#attachments-an-image-is-shown-from-the-hubs-own-path-every-other-file-is-only-ever-a-download-link-and-nothing-is-previewed-before-it-is-sent — 52e88bfb-69a5-4f6d-95e8-a2a3dd8acdd7 — as of 2026-12-05
+**Revisit when:** a project message's composer or another form is to take dropped files, the page gets a handler for files dropped beside a composer, or a browser is found whose file drags do not name `Files` among their types
+
+Files dropped onto the composer of a direct or a group chat (its form:
+the field, the pending list, the row of actions) go to the picker's
+`addFiles` in `js/attachments.js`, the function the chooser's `change`
+calls: the same 10 MiB and ten-per-message checks, the same upload at
+once, the same words for a refusal. There is no second path. A drag
+counts as files when `Files` is among its `dataTransfer.types`; while
+such a drag is over the form, the form gets a dashed edge and a line of
+words over it ("Drop the files here to attach them"), out of the page
+otherwise. Any other drag (text, a link) is not touched: no mark, no
+`preventDefault`, so text still drops into the field as the browser
+does it. The same holds where the chooser is not offered: a composer
+without a picker (a closed project, an outsider, the chat with an agent
+from outside) has no handler, and once the hub has attachments off the
+handler leaves every drag alone. The mark is set on every `dragover`
+and taken off by a `dragleave` whose `relatedTarget` is not inside the
+form, by the drop and by `dragend`. The card asked for the drop on the
+composer, the one path, the visible target and ignoring drops without
+files (confirmed); the rest is the implementer's (inferred).
+
+**Reason:** before the drop a page can read only the drag's types, not
+its files, so the target has to be decided by the types. Marking again
+on each `dragover` needs no count of entered children, which goes wrong
+when the pending list is redrawn under the pointer while an earlier
+upload ends, and would leave the mark standing. The composer as the
+target keeps the drop where the files then show, and adds no handler
+outside the form.
+
+**Rejected alternative:** text in the same drag wins, as it does for a
+paste: a file dragged from a file manager carries its path as text or a
+URI list beside `Files` in some browsers, so every such drop would be
+refused. The whole chat pane or the window as the target: a larger
+target, but it needs a handler outside the composer and takes drags
+meant for nothing, and the card names the composer. Stopping the
+browser's own handling of files dropped beside the composer (it opens
+the file): a page-wide handler the card did not ask for; the page did
+nothing there before either. A counter of `dragenter` and `dragleave`:
+see the reason. The project message's form: the card is about chats.
