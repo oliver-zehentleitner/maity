@@ -149,7 +149,7 @@ def test_the_pass_completes_a_request_and_a_second_pass_writes_nothing(migrated:
     is not redacted stay as they are; a second pass writes nothing."""
     earlier = Earlier(migrated, "once")
     before = earlier.events()
-    assert worker.complete_redactions(migrated) == 4
+    assert redaction.complete_all(migrated) == 4
     after = earlier.events()
     was = {r.seq: r.redacted for r in before}
     replaced = [r for r in after[: len(before)] if r.redacted and not was[r.seq]]
@@ -171,7 +171,7 @@ def test_the_pass_completes_a_request_and_a_second_pass_writes_nothing(migrated:
     assert all(n.audience == ["trust:admin"] for n in notices)
     assert {n.actor_membership for n in notices} == {earlier.member}
     assert TEXT not in str([r.payload for r in after if r.subject_id == earlier.request])
-    assert worker.complete_redactions(migrated) == 0
+    assert redaction.complete_all(migrated) == 0
     assert [tuple(r) for r in earlier.events()] == [tuple(r) for r in after]
 
 
@@ -182,7 +182,7 @@ def test_an_event_whose_place_is_unknown_is_left_as_it_is(migrated: Engine) -> N
     shown = {"personal": True, "status": "withdrawn"}
     placed = Earlier(migrated, "placed")
     late = placed.add("request_withdrawn", {"id": placed.request, **shown})  # after the notice
-    assert worker.complete_redactions(migrated) == 4
+    assert redaction.complete_all(migrated) == 4
     assert not {r.seq: r for r in placed.events()}[late].redacted
     for slug, created_redacted in (("unannounced", True), ("live", False)):
         project = factory.project(migrated, slug)
@@ -208,7 +208,7 @@ def test_an_event_whose_place_is_unknown_is_left_as_it_is(migrated: Engine) -> N
                         subject_id=request_id, audience=[], payload=payload, redacted=redacted,
                     )
                 )  # fmt: skip
-    assert worker.complete_redactions(migrated) == 0
+    assert redaction.complete_all(migrated) == 0
     with migrated.connect() as conn:
         left = conn.execute(
             select(t.event.c.redacted).where(t.event.c.kind == "request_withdrawn")
@@ -224,14 +224,14 @@ def test_the_pass_and_the_revision_do_the_same(migrated: Engine) -> None:
     nothing left to do after the other."""
     revision = _revision()
     by_pass = Earlier(migrated, "pass")
-    assert worker.complete_redactions(migrated) == 4
+    assert redaction.complete_all(migrated) == 4
     by_revision = Earlier(migrated, "revision")
     with migrated.begin() as conn:
         assert revision.repair(conn) == 4  # nothing in the project the pass completed
     assert by_pass.outcome() == by_revision.outcome()
     assert [row[3] for row in by_pass.outcome()].count(True) == 6  # two there, four replaced
     assert len(by_pass.outcome()) == 16
-    assert worker.complete_redactions(migrated) == 0  # nor does the pass after the revision
+    assert redaction.complete_all(migrated) == 0  # nor does the pass after the revision
     with migrated.begin() as conn:
         assert revision.repair(conn) == 0
 
@@ -269,27 +269,28 @@ def test_a_failure_in_one_project_does_not_stop_the_pass(
         return real(conn, project_id, request_id, mark)
 
     monkeypatch.setattr(redaction, "complete_request", fails_once)
-    assert worker.complete_redactions(migrated) == 4  # the other project's
+    assert redaction.complete_all(migrated) == 4  # the other project's
     monkeypatch.undo()
-    assert worker.complete_redactions(migrated) == 4  # and the failed one at the next pass
+    assert redaction.complete_all(migrated) == 4  # and the failed one at the next pass
 
 
 def test_the_first_pass_comes_a_few_minutes_after_the_start_then_hourly(
     migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The worker runs the pass once its first delay is over, without waiting an interval,
-    and then not again before the interval is over."""
+    """The worker asks for the pass once its first delay is over, without waiting an
+    interval. A refused claim is asked again at the next tick; once the pass ran, not again
+    before the interval is over."""
     import threading
 
     ran: list[float] = []
     twice = threading.Event()
     monkeypatch.setattr(worker, "sweep", lambda _engine: None)
 
-    def passed(_engine: Engine, interval: float) -> int:
+    def passed(_engine: Engine, interval: float) -> int | None:
         ran.append(interval)
-        if len(ran) > 1:
+        if len(ran) > 2:
             twice.set()
-        return 0
+        return None if len(ran) == 1 else 0  # refused the first time, then it runs
 
     monkeypatch.setattr(worker, "complete_redactions", passed)
     assert (worker.REDACTIONS_FIRST, worker.REDACTIONS_INTERVAL) == (300.0, 3600.0)
@@ -297,7 +298,7 @@ def test_the_first_pass_comes_a_few_minutes_after_the_start_then_hourly(
     clock_worker.redactions_first = 0.05
     clock_worker.start()
     try:
-        assert not twice.wait(1.0)  # many ticks later: still the one pass
+        assert not twice.wait(1.0)  # many ticks later: the refusal, the pass, and no third
     finally:
         clock_worker.stop()
-    assert ran == [3600.0]
+    assert ran == [3600.0, 3600.0]

@@ -894,13 +894,13 @@ def test_a_personal_request_of_an_owners_round_is_completed_up_to_its_redaction(
     after = shown("withdrawn")
     stored = {r.seq: r for r in _events_of_request(circle.engine, asked.id)}
     assert [r.redacted for r in stored.values()] == [True, False, False]  # created alone
-    assert worker.complete_redactions(circle.engine) == 1
+    assert redaction.complete_all(circle.engine) == 1
     stored = {r.seq: r for r in _events_of_request(circle.engine, asked.id)}
     assert stored[before].redacted and stored[before].payload == {"redacted": True, **mark}
     assert not stored[after].redacted and stored[after].payload["status"] == "withdrawn"
     count = len(_kinds(circle.engine, "event_redacted"))
     for _ in range(2):
-        assert worker.complete_redactions(circle.engine) == 0
+        assert redaction.complete_all(circle.engine) == 0
     assert len(_kinds(circle.engine, "event_redacted")) == count
     assert not _events_of_request(circle.engine, asked.id)[-1].redacted
     replaced = {seq for seq, r in stored.items() if r.redacted}

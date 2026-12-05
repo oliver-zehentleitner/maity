@@ -338,7 +338,7 @@ def test_a_redaction_that_left_request_events_is_completed(
     hourly pass, gives each the tombstone of the stored redaction and one notice; the answer
     written after the redaction, which shows the placeholder, stays as it is; a further
     repeat and a further pass write nothing."""
-    from maity_hub.jourfixe import redaction, worker
+    from maity_hub.jourfixe import redaction
 
     with round_.engine.connect() as conn:
         project_id = conn.execute(select(t.project.c.id)).scalar_one()
@@ -349,7 +349,7 @@ def test_a_redaction_that_left_request_events_is_completed(
     path_ = f"/projects/maintainer/maity/requests/{request_id}"
     assert round_.owner.post(f"{path_}/forward", {"to": "trust:admin"}).status_code == 200
     assert ada.post(f"{path_}/claim", {}).status_code == 200
-    assert worker.complete_redactions(round_.engine) == 0  # nothing is redacted yet
+    assert redaction.complete_all(round_.engine) == 0  # nothing is redacted yet
     monkeypatch.setattr(redaction, "_redact_request", created_and_answered)
     assert redact(round_.owner, round_, "proposal:r1").status_code == 200
     monkeypatch.undo()
@@ -379,15 +379,16 @@ def test_a_redaction_that_left_request_events_is_completed(
     assert before["request_answered"].payload["title"] == "[redacted jour fixe proposal]"
     mark = round_.get()["report"]["proposals"][0]["redaction"]
 
-    def again() -> int | None:
+    def again(replaced: int) -> None:
+        """The pass, which says how many events it replaced, or the redaction once more."""
         if path == "pass":
-            return worker.complete_redactions(round_.engine)
+            assert redaction.complete_all(round_.engine) == replaced
+            return
         done = redact(round_.owner, round_, "proposal:r1", reason="another reason")
         assert done.status_code == 200, done.text
         assert done.json()["report"]["proposals"][0]["redaction"] == mark  # as it was stored
-        return None
 
-    assert again() in (None, 2)
+    again(2)
     after = stored()
     tombstone = {"redacted": True, "at": mark["at"], "by": round_.owner.id, "reason": "a secret"}
     for kind in ("request_forwarded", "request_claimed"):
@@ -405,8 +406,8 @@ def test_a_redaction_that_left_request_events_is_completed(
         ).scalar_one()
     assert {n.actor_membership for n in new} == {owner}  # by the proposal's redactor
     count = len(kinds(round_.engine, "event_redacted"))
-    assert again() in (None, 0)
-    assert worker.complete_redactions(round_.engine) == 0
+    again(0)
+    assert redaction.complete_all(round_.engine) == 0
     assert redact(round_.owner, round_, "proposal:r1").status_code == 200
     assert len(kinds(round_.engine, "event_redacted")) == count
     assert {k: tuple(r) for k, r in stored().items()} == {k: tuple(r) for k, r in after.items()}

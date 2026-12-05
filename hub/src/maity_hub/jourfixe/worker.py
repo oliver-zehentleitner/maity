@@ -81,8 +81,12 @@ class Worker:
                 log.exception("the jour fixe sweep failed")
             if time.monotonic() < due:
                 continue
-            due = time.monotonic() + self.redactions_interval
             try:
-                complete_redactions(self.engine, self.redactions_interval)
+                ran = complete_redactions(self.engine, self.redactions_interval)
             except Exception:
                 log.exception("the pass over the redactions failed")
+                ran = 0  # the next one an interval from now, as after a pass
+            # A refused claim is asked again at the next tick, not an interval later: this
+            # clock and the database's, which the claim compares, are not the same clock.
+            if ran is not None:
+                due = time.monotonic() + self.redactions_interval
