@@ -436,10 +436,11 @@ review (A3262, A3263), within that decision: the placement stays
 so the member's limit, its outage and its cover do not end and restart
 around an unconfirmed wake-up, and the outage's start keeps bounding the
 lease hold. The harness working again ends the limit and the backoff
-row; a fresh limit message after the nudge continues the diagnosis,
-because the hub's `not_listening` is suppressed while the member is
-limited or offline; a screen the nudge did not change is no answer and
-goes to the own check's end. A reset time needs an explicit zone or
+row; a limit line the harness wrote anew after the nudge continues the
+diagnosis, because the hub's `not_listening` is suppressed while the
+member is limited or offline; anything else, the old limit line still
+visible beside an unrelated change included, is no answer and goes to
+the own check's end. A reset time needs an explicit zone or
 offset, and a message still on screen after the nudge is not read again,
 so a stale or planted message holds the placement for one reset at
 most. Rejected: reporting `running` at the nudge (the first draft), which

@@ -24980,19 +24980,21 @@ changes nothing about the diagnosis, since the reaction ends nothing.
     waiting` or `working`). The runner reports `running`, which ends the
     runner's limit as any `running` report does, and starts the backoff
     row over.
-  - **It answers with the limit again:** the visible screen has changed
-    since the nudge beyond the echo of the nudge's own line (the harness
-    wrote something), nothing runs below the harness, and the limit signature is on
-    the visible screen again. This continues the diagnosis already made:
+  - **It answers with the limit again:** the harness has written the
+    limit signature's whole line anew after the nudge, below the nudge's
+    own echo, and nothing runs below the harness. A screen that changed
+    elsewhere (a status line, a clock) while the line matched before the
+    nudge is still the one visible does not count: that is no answer
+    (below). This continues the diagnosis already made:
     the hub's `not_listening` cannot be asked again here, since §5.3
     suppresses it while the member is `limited` or `offline`. The runner
     reports `rate_limited` again with the next `retry_at`: a reset time
     read from the new message as above, else the backoff row continued
     as for `reset_unknown`.
-  - **No answer:** within that time the screen has not changed beyond
-    the nudge's echo, or it changed without showing the limit or any
-    work. A limit is no longer
-    shown, so this ends `usage_limit_open`: the runner reports
+  - **No answer:** within that time no limit line was written anew
+    after the nudge and no work started: the screen has not changed
+    beyond the nudge's echo, or it changed only elsewhere, the old limit
+    line included. No fresh limit is shown, so this ends `usage_limit_open`: the runner reports
     `running`, and the own check takes the session from there as after
     an unanswered nudge (§15.14): it ends it as `hung`/`idle`, counted
     toward `crash_cap`.
@@ -25012,8 +25014,9 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   with `maity limit` (§6.12). A pane that shows the limit message by
   accident (a file printed into it) costs at most a pause until the
   reset time read or the backoff: the harness working again ends it
-  early (above, "While limited"), and at the wake-up a screen the nudge
-  did not change is "no answer", never a renewed limit, so a stale or
+  early (above, "While limited"), and at the wake-up a screen without a
+  limit line written anew after the nudge is "no answer", never a
+  renewed limit, so a stale or
   planted message cannot hold the placement beyond one `retry_at`, and
   a hung harness under it reaches the own check's end. A pane-read
   reset time is capped at 24 hours rather than 7 days for that reason

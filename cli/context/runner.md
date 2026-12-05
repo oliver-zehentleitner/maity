@@ -7726,9 +7726,10 @@ harness hold together; the session is kept and nudged once after the
 reset, and a reset time read from the pane holds for at most 24 hours.
 The pane match alone still decides nothing; every other cause keeps the
 rule above. The match is a verified whole-line signature on the visible
-screen, never scrollback; after the wake-up's nudge only a screen the
-harness changed counts as a renewed limit, so an unchanged screen still
-reaches the own check's end.
+screen, never scrollback; after the wake-up's nudge only a limit line
+the harness wrote anew counts as a renewed limit, so a screen with the
+old line still on it, changed elsewhere or not, still reaches the own
+check's end.
 
 2026-11-21, the hub's part (tsk-n50ez67he2pz): the hub computes `session`
 on each placement the runner reads, in a fixed number of statements per
