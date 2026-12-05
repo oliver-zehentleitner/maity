@@ -915,7 +915,8 @@ on from there. One that stopped
 after the account was gone finishes, since the record still names it;
 its directories are first checked against the uid in the record (owned
 by it, no link, not writable by group or others). The hub keeps listing the runner until you
-remove it in the dashboard.
+remove it in the dashboard. docs/runners.md, "Remove a runner", has the
+steps in order, the packages included.
 
 `maity-runner unit` prints the systemd unit shipped in the package
 ([`src/maity_runner/maity-runner.service`](https://github.com/oliver-zehentleitner/maity/blob/main/cli/runner/src/maity_runner/maity-runner.service)). It runs the
