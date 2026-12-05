@@ -485,6 +485,9 @@ window.Maity = window.Maity || {};
         // Only the participants: a group chat resolves a mention against them alone (§8.6),
         // and @all beside them, which mentions every one of them.
         text, M.projectMentionPicker(ctx, text, { allowed: (m) => view.participants.some((p) => p.member_id === m.id), onPick: typedInChat, everyone: true }), hint, files ? files.el : null, parts.actionRow(files, button, meat, status));
+      // Files dropped onto the composer go the chooser's way (js/attachments.js); a drop that is
+      // taken opens a folded composer as a quote does (js/chat.js composeHead).
+      if (files) files.dropOnto(compose, () => { if (text.composeOpen) text.composeOpen(); });
     }
 
     const heading = h("h2", { class: "group-title", tabindex: "-1" }, titleOf());

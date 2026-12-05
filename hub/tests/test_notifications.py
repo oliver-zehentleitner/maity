@@ -3,14 +3,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock
+from maity_hub import clock, wakeups
 from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.notifications import positions, records
@@ -431,6 +433,47 @@ def test_a_session_ended_right_after_the_first_snapshot_gets_nothing(
     response = owner.get(N, params={"after": start, "wait": 5})
     assert ended
     assert response.status_code == 401, response.text
+
+
+def _slow_registration(monkeypatch: pytest.MonkeyPatch, during: Callable[[Any], None]) -> None:
+    """`wakeups.opened` that outlasts a `wait` of 1 s, as an announcement on PostgreSQL may
+    when it waits for a pooled connection; `during` runs inside it, given `on_superseded`."""
+
+    async def opened(_engine: Any, _kind: str, _key: str, on_superseded: Any, *_: Any) -> Any:
+        during(on_superseded)
+        await asyncio.sleep(1.5)
+        return lambda: None
+
+    monkeypatch.setattr(wakeups, "opened", opened)
+
+
+def test_a_session_ended_during_a_slow_registration_gets_nothing(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait's time runs from its registration, and a look follows it: a registration that
+    outlasted the wait answered the opening read with a 200 for a session ended meanwhile
+    (reviews A3223, A3224)."""
+    mine = owner.get("/auth/session").json()["session_id"]
+    start = bell(owner, limit=0)["next_after"]
+
+    def end(_superseded: Any) -> None:
+        with migrated.begin() as conn:
+            sessions.end_where(conn, t.human_session.c.public_id == mine, "revoked")
+
+    _slow_registration(monkeypatch, end)
+    response = owner.get(N, params={"after": start, "wait": 1})
+    assert response.status_code == 401, response.text
+
+
+def test_a_wait_superseded_during_a_slow_registration_says_so(
+    owner: flow.Human, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A newer wait of the session on another replica announced while this one registered:
+    the answer says `superseded`, past the wait's time as well (reviews A3223, A3224)."""
+    start = bell(owner, limit=0)["next_after"]
+    _slow_registration(monkeypatch, lambda superseded: superseded())
+    answer = bell(owner, after=start, wait=1)
+    assert answer["superseded"] is True and answer["items"] == []
 
 
 def test_two_first_uses_agree_on_one_position_key(

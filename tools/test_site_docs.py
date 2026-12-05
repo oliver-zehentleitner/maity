@@ -6,7 +6,9 @@ Needs `markdown` and `PyYAML` (skipped without them):
 
 from __future__ import annotations
 
+import html
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -141,6 +143,27 @@ class SiteDocsTest(unittest.TestCase):
             self.assertFalse(list((out / "api").glob("14-*")))
             self.assertNotIn("/docs/api/14-", (out / "_assets" / "search.json").read_text("utf-8"))
             self.assertIn('href="/docs/api/', (out / "cli" / "index.html").read_text("utf-8"))
+
+    def test_the_runner_guides_pairing_commands_are_blocks_of_their_own(self):
+        # docs.js gives a Copy button to a `pre` only, and fenced_code reads a fence only at
+        # the start of a line: one indented under a list item becomes inline code that starts
+        # with its language. Each of these commands is the whole text of one block (A3245).
+        repo = Path(__file__).resolve().parent.parent
+        body, _ = site_docs.render((repo / "docs/runners.md").read_text(encoding="utf-8"), {})
+        blocks = [
+            html.unescape(code).removesuffix("\n")
+            for code in re.findall(r"<pre><code[^>]*>(.*?)</code></pre>", body, flags=re.S)
+        ]
+        for command in (
+            "systemctl status maity-runner",
+            "journalctl -u maity-runner",
+            "sudo journalctl -u maity-runner --no-pager",
+            "pipx install maity-runner && pipx install maity",
+            "maity-runner check",
+            "maity-runner serve",
+            "caffeinate -i maity-runner serve",
+        ):
+            self.assertIn(command, blocks)
 
 
 if __name__ == "__main__":

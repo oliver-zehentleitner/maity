@@ -71,11 +71,15 @@ class WakeHint:
     (`longpoll.could_concern`, hub/context/events.md c6d62f26): never on the
     PostgreSQL notice, whose payload stays `project:seq`. `tokens` is the audience as written,
     `watchers` the private watcher list written to `event_watcher` (§6.4), and `always` marks
-    an event that may wake a reader its audience does not name (`WAKES_OUTSIDE_AUDIENCE`)."""
+    an event that may wake a reader its audience does not name (`WAKES_OUTSIDE_AUDIENCE`).
+    `bell` is whether the event wakes the held bells of the project
+    (`notifications.bell_wake.wakes`); unlike the rest it does travel with the notice
+    (`notice`), as one mark that names nobody."""
 
     tokens: frozenset[str]
     watchers: frozenset[int]
     always: bool
+    bell: bool = True
 
 
 # Kinds `wakes` may wake a reader for without a token of the audience naming it: a card's
@@ -83,6 +87,46 @@ class WakeHint:
 # role (§6.6), a forward by its payload's holder (§7), a ticker item by its payload's reasons
 # (§17.5). Their hint wakes every waiter of the project, as every event did before.
 WAKES_OUTSIDE_AUDIENCE = frozenset({restricted.KIND, "task_merged", "request_forwarded", "ticker"})
+
+# Another replica's event that wakes no bell (`notice`, `parse_notice`): all this process
+# knows of it. Every other waiter wakes for it as for a notice without a hint.
+ELSEWHERE_NO_BELL = WakeHint(frozenset(), frozenset(), always=True, bell=False)
+
+
+def notice(project_id: str, seq: int, *, bell: bool) -> str:
+    """The payload on `CHANNEL`: `<project_id>:<seq>`, the seq written with a leading `0` for
+    an event that wakes no bell. A replica of a release before the mark reads either form as
+    the same project and seq (`int("0412") == 412`) and wakes every waiter, as it always did;
+    a payload such a replica wrote carries no mark and wakes the bells here. So replicas of
+    both releases may run side by side during an update
+    (hub/context/replicas.md 7030a981)."""
+    return f"{project_id}:{seq}" if bell else f"{project_id}:0{seq}"
+
+
+_BIGINT_MAX = 2**63 - 1  # the most a `bigint` column holds (`types.BIG_ID`, `event.seq`)
+_BIGINT_DIGITS = len(str(_BIGINT_MAX))  # 19
+
+
+def bigint(text: str, *, mark: bool = False) -> int | None:
+    """The number `text` writes in ASCII digits when a `bigint` column can hold it, else None;
+    it never raises. A notice's payload is read with it: whoever may publish on a channel can
+    send up to 8000 bytes, and `int()` of a digit string past Python's limit (4300 digits)
+    raises, which would end the listener's connection and wake every wait of the process.
+    `mark`: one digit more may stand in front, the `0` of `notice`."""
+    if not (text.isascii() and text.isdigit()) or len(text) > _BIGINT_DIGITS + mark:
+        return None
+    value = int(text)
+    return value if value <= _BIGINT_MAX else None
+
+
+def parse_notice(payload: str) -> tuple[str, int, bool] | None:
+    """`(project_id, seq, bell)` of a payload `notice` wrote; None for anything else, a seq
+    no `event.seq` can be included (`bigint`)."""
+    project_id, _, digits = payload.rpartition(":")
+    seq = bigint(digits, mark=True) if project_id else None
+    if seq is None:
+        return None
+    return project_id, seq, not digits.startswith("0")
 
 
 Listener = Callable[[str, int], None]
@@ -131,15 +175,17 @@ class Notifier:
             listeners = list(self._listeners)
         self._call(listeners, project_id, seq, hint)
 
-    def notify_from_elsewhere(self, project_id: str, seq: int) -> None:
+    def notify_from_elsewhere(self, project_id: str, seq: int, *, bell: bool = True) -> None:
         """An event another replica committed (`wakeups`); this process's own (`own`), which
         it announces at its commit itself, comes back through PostgreSQL too and is skipped.
-        It carries no hint: the notice names only the project and the seq."""
+        It carries no hint, the notice naming only the project and the seq, unless the notice
+        is marked as waking no bell: then the hint says that and nothing else
+        (`ELSEWHERE_NO_BELL`)."""
         with self._lock:
             if (project_id, seq) in self._announced:
                 return
             listeners = list(self._listeners)
-        self._call(listeners, project_id, seq, None)
+        self._call(listeners, project_id, seq, None if bell else ELSEWHERE_NO_BELL)
 
     @staticmethod
     def _call(
@@ -376,6 +422,7 @@ def emit(
     restricted_list: Sequence[int] | None = None,
     card_watchers: Sequence[int] | None = None,
     review_record: tuple[bool, int | None] | None = None,
+    moves_bell_counts: bool = False,
 ) -> int:
     """Append one event inside the caller's transaction; returns its `seq`. A
     `restricted_changed` names its private list (`restricted_list`, §6.4): stored apart from
@@ -383,7 +430,10 @@ def emit(
     watcher list (§6.4) the caller already read with `card_watches.at_write` for this event's
     card, so that what it decided from that list and the list stored here are one read.
     `review_record` is a `review_result`'s `(review_signer, review_pr)` (§2.3 "Own approvals"),
-    written with the row, so the event stays insert-only but for its tombstone."""
+    written with the row, so the event stays insert-only but for its tombstone.
+    `moves_bell_counts`: the write this event belongs to changes a count a held bell answers
+    on although the event's kind makes no notification (a claim request's confirmation,
+    §18.2), so it wakes the bells all the same (`notifications.bell_wake.wakes`)."""
     project = lock_project(conn, project_id)
     if actor is not None and actor.bridge is not None:
         # The connection was read live before the route ran (`bridges.carry`); ended since, under
@@ -484,6 +534,7 @@ def emit(
             insert(t.restricted_event_list),
             [{"seq": seq, "membership_id": member} for member in restricted_list],
         )
+    recipients: list[dict[str, Any]] = []
     if kind == "message":
         recipients = notification_recipients(audience, conversation_id, payload)
         if recipients:
@@ -507,19 +558,24 @@ def emit(
         raise RuntimeError("events.emit outside events.transaction(): nobody would be woken")
     # Only this process's waiters read the hint; a token that is no string cannot be judged,
     # so its event wakes every waiter, as `always` does.
+    from maity_hub.notifications import bell_wake  # the notifications read events
+
+    bell = moves_bell_counts or bell_wake.wakes(kind, recipients=bool(recipients))
     hint = WakeHint(
         tokens=frozenset(token for token in audience if isinstance(token, str)),
         watchers=frozenset(watchers),
         always=kind in WAKES_OUTSIDE_AUDIENCE
         or any(not isinstance(token, str) for token in audience),
+        bell=bell,
     )
     pending.append((project_id, seq, hint))
     notifier.own(project_id, seq)
     if conn.dialect.name == "postgresql":
         # Every replica's listener hears it at commit, never for a rollback, so a wake-up
         # neither precedes its row nor announces one that does not exist. Only where to look,
-        # never what happened: the row is read with the reader's own rights.
-        conn.execute(select(func.pg_notify(CHANNEL, f"{project_id}:{seq}")))
+        # never what happened: the row is read with the reader's own rights. The one mark it
+        # may carry says that no bell needs to look (`notice`).
+        conn.execute(select(func.pg_notify(CHANNEL, notice(project_id, seq, bell=bell))))
     if kind in MEMBER_KINDS and project.public_page == "on" and _shown_member_change(kind, payload):
         # Who a public page shows follows who is a member (§16.9): a join adds, any other
         # change may take someone off. A change no page shows renders nothing: this

@@ -5274,7 +5274,7 @@ configured `agent_path` is the one `check` reported.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02; its head branch check by reviews A3182 and A3183 of #2364 and the closing review of its second round (exactly `HEAD`), and the lead's brief and go on them (git's rules, fail closed on a name refused, non-ASCII letters taken, Unicode spaces and format characters refused, a 1024-byte bound), 2026-12-03
+**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02; its head branch check by reviews A3182 and A3183 of #2364 and the closing review of its second round (exactly `HEAD`), and the lead's brief and go on them (git's rules, fail closed on a name refused, non-ASCII letters taken, Unicode spaces and format characters refused, a 1024-byte bound), 2026-12-03; the test through overlap.sh itself by card tsk-mee02aedta3t after #2396 (PRs 2364 and 2396), 2026-12-04
 **Revisit when:** the runner gets a forge credential per placement or per repository (tsk-anek9pkb5r82), a harness's sandbox can deny reading a file to one command and allow it to another, a placed agent's tool needs more than the open pull requests' four fields from `pr list` (closed or merged history, files, the base), or git changes its rules for a branch name or `tools/overlap.sh` its row check
 
 Every placed session denies `gh` and `gh *` (`adapters.GH_DENIED`);
@@ -5317,15 +5317,17 @@ Dependabot `dependabot/npm_and_yarn/@scope/pkg-1.2.3`, `a=b`), one git refuses n
 (`version.`, `a..b`, `a@{b}`, exactly `HEAD` while `head` and `x/HEAD` pass, a leading `-`,
 which would also read as an option on a command line), and each printed name is one token of no space and no control character, the field
 `tools/overlap.sh`'s row check takes (reviews A3182 and A3183 of #2364). A non-ASCII letter or
-symbol passes, as git and overlap.sh in a UTF-8 locale take it; a Unicode space or separator, a
-control or format character (a direction override, a zero-width space), a private-use or
-unassigned code point or a longer name refuses the list, though git takes them: overlap.sh's
-`[:space:]` counts some of them as space, and the others print as something other than what
-they are. One refused name refuses the whole list, not only its row. A known gap: Git for
-Windows' bash in the C locale matches no non-ASCII byte with overlap.sh's
-`[^[:space:][:cntrl:]]`, so there overlap.sh refuses a saved list with a non-ASCII branch that
-maity printed (exit 2, failing closed, never a wrong 0; #2364's Windows CI run); a
-locale-independent branch-field check in overlap.sh is card tsk-enwdjj893ebj. An `allow` entry naming gh is not applied:
+symbol passes, as git and overlap.sh take it in every locale (overlap.sh tests the name only for
+the ASCII space and control bytes since #2396); a Unicode space or separator, a control or format
+character (a direction override, a zero-width space), a private-use or unassigned code point or a
+longer name refuses the list, though git takes them: they print as something other than what
+they are. One refused name refuses the whole list, not only its row. `cli/tests/test_ghpr.py`
+saves what `pr list` prints for every name it keeps and runs `tools/overlap.sh --prs-file` on
+it, in the C and a UTF-8 locale, on Linux and in Git Bash on Windows, so a change to either that parts them fails
+the CLI tests (a pull request that changes only `tools/` does not run them; every push to main
+does). Until #2396, Git for Windows' bash in the C locale refused there a non-ASCII
+branch maity printed (exit 2, failing closed; #2364's Windows CI run), and the test skipped that
+case and checked a copy of the old pattern; both are gone (tsk-mee02aedta3t). An `allow` entry naming gh is not applied:
 `maity runner check` warns about it and names `pull_requests`, and the
 runner still starts. Codex gets neither `allow` nor `pull_requests`
 (79837674-493a-43dd-8670-e8b163309bca): it cannot honour a command
@@ -5384,6 +5386,10 @@ the repository. A glob rule cannot.
   which git takes, would refuse the whole list.
 - Asking git itself (`git check-ref-format`) for each name: one process
   per pull request, and a `pr list` that needs no git of its own.
+- Testing the printed lines against a copy of overlap.sh's row pattern
+  (the test until tsk-mee02aedta3t): the copy kept the old pattern after
+  the script changed; running the script itself on the saved list follows
+  every change to it.
 
 maity reads a body file through descriptors only. It works out on the
 text alone which names lead from the clone's root to the file, refusing a
@@ -6205,8 +6211,9 @@ passes, before anything is unpacked or run:
   HTTPS.
 - **opencode** had no installer here, since its install script checks
   no checksum; it has one now, OpenCode 2 from the npm registry checked
-  against the registry's SHA-512 (2026-12-03, the next entry). agy still
-  has none.
+  against the registry's SHA-512 (2026-12-03, the next entry). agy has
+  one since 2026-12-04, on the checks of Google's own installer
+  (9c6dd430-0ef5-416a-b294-b18b3233e146).
 
 Every request and every redirect is https (urllib alone would follow an
 https answer down to http); a download is capped at 2 GiB whatever size
@@ -6253,7 +6260,7 @@ changes the version.
 
 **Id:** 34f47f6e-068d-4a45-b6fc-a59457c67763
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-9hs09m3y4cm1 (the owner's wish of 2026-12-03 that the runner install agy and OpenCode as it does Claude Code and Codex); the lead's look at the vendors' releases (message seq 265573, 2026-12-03: OpenCode's GitHub releases, a SHA-256 `digest` per asset, no checksum file or signature; agy's official installer reading a manifest with `version`, `url` and `sha512` from the same server as the binary, no signature); the owner's decision of 2026-12-03, relayed by the lead (message seq 266080), that the managed install takes OpenCode 2 from the npm registry, checked against the registry's `dist.integrity` for the exact `@opencode/cli-<target>@<version>`, the version from opencode.ai's update endpoint or as asked, any major but 2 refused, the binary at `package/bin/opencode`, provenance deferred to card tsk-jpffh4vavy3z; the lead's description of the endpoint, the registry's fields and the targets (message seq 265927); a reviewer's live check of 2026-12-03 (message seq 266569): the endpoint naming @opencode/cli 2.4.4, the vendor's v2 installer using the same target names, suffix order, tarball and binary member, and a real OpenCode 2.3.0 accepting `--standalone` and resolving both self-update switches to `update: disable`; a second reviewer's run of a real OpenCode 2.4.0 (message seq 266645): `--standalone`, `--prompt`, `run --model` and `--continue` present, `autoupdate: false` parsed to `update: disable`, the npm registry not reachable for either reviewer
 **Revisit when:** the owner decides how agy is verified, card tsk-jpffh4vavy3z adds the provenance check, OpenCode 3 is released, the registry or the update endpoint changes the fields used here, or a first live install from the registry shows a fact below other than described
@@ -6298,11 +6305,12 @@ What stands behind these facts, as of 2026-12-03:
   unattended with its updater switched off. The tests stand on fixtures
   built to that description.
 
-agy stays refused (`install` and `update` under `[harness.antigravity]`).
-Its checksum comes from the same server as its binary, so it proves the
-download arrived whole, not that it is Google's; the choice between
-pinning the checksums in maity, accepting that check, or refusing is a
-security decision that is the owner's.
+agy stayed refused here (`install` and `update` under
+`[harness.antigravity]`): its checksum comes from the same server as its
+binary, so it proves the download arrived whole, not that it is Google's,
+and the choice between pinning the checksums in maity, accepting that
+check, or refusing was the owner's. The owner has since decided; see
+runner.md#agy-is-installed-as-googles-own-installer-checks-it.
 
 `maity-runner check` warns when a managed tool shares a `single`-layout
 runner with opencode: an installed opencode still has no OS sandbox and
@@ -6327,7 +6335,8 @@ and the updater itself running unattended.
 - The vendor's install script: it runs what the server sends and checks
   nothing (the runner's rule against install scripts).
 - Verifying the npm package's provenance attestation now: stronger, but
-  it is a separate card (tsk-jpffh4vavy3z), after this one.
+  it is a separate card (tsk-jpffh4vavy3z), after this one. Since
+  checked for presence and content (the next entry).
 - A size check of the tarball like Codex's: the registry states none to
   compare with; the cap and the SHA-512 stand in for it.
 - A prerelease (`2.5.0-beta.1`), even when asked for: the runner orders
@@ -6337,9 +6346,165 @@ and the updater itself running unattended.
   own version before it is used; the answer is read tolerantly instead
   (the first word of the form 1.2.3, a leading `v` dropped).
 - Building agy's installer on its manifest's SHA-512 now: that would
-  decide the security question for the owner.
+  decide the security question for the owner (who later chose exactly
+  that, 9c6dd430-0ef5-416a-b294-b18b3233e146).
 - Always taking OpenCode's plain x64 build: it needs AVX2 and fails on
   older CPUs; the baseline build is the safe fallback.
+
+## OpenCode's npm provenance is checked for presence and content only, not cryptographically
+
+**Id:** 94699f34-6870-4843-aebe-afb5076e11b3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-jpffh4vavy3z (verify the npm provenance of the managed OpenCode download, closing the gap of a compromised publish token); the feasibility brief on that card (2026-12-04: the runner is standard library only, which has no X.509 or ECDSA, so no Sigstore bundle and no `dist.signatures` can be verified without a new dependency or host tool); the lead's decision of 2026-12-04 to build option E now, the owner still choosing between A and E; the lead's live read of 2026-12-04 for `@opencode/cli-linux-x64@2.4.4`: the attestations endpoint and its two entries (npm publish v0.1 in a v0.2 bundle, SLSA v1 provenance in a v0.3 bundle), the build type, `externalParameters.workflow` with ref `refs/heads/dev`, repository and path, the DSSE subject `pkg:npm/%40opencode/cli-linux-x64@2.4.4` with a sha512 digest, and the packument's `dist.signatures` and `dist.attestations`; the reviews A3218 and A3219 of #2404 (messages seq 276888 and 276864, 2026-12-04: the statement's `_type` not required, the 1 MiB cap only checked after a 4 MiB read, an unhashable `mediaType` and deep nesting escaping as TypeError and RecursionError)
+**Revisit when:** the owner decides between A and E, the runner gains a Sigstore verifier, the vendor moves its release workflow or repository, the registry serves another bundle version or changes the attestation fields, or a live install shows the subject digest in another form than hex
+**See:** runner.md#opencode-2-is-installed-from-the-npm-registry-on-its-sha-512-integrity-agy-waits-for-a-decision — 34f47f6e-068d-4a45-b6fc-a59457c67763 — as of 2026-12-04
+
+Before the download, OpenCode's installer requires the npm provenance
+of exactly `@opencode/cli-<target>@<version>`. The metadata's
+`dist.attestations` must name the registry's attestations endpoint for
+it, with an SLSA v1 provenance. That endpoint, fetched from the
+registry like the metadata (host, redirects, https) and read no further
+than 1 MiB, must hold one SLSA v1 entry in a known Sigstore bundle whose
+DSSE payload is an in-toto Statement v1 (`_type`
+`https://in-toto.io/Statement/v1`) for `pkg:npm/%40opencode/cli-<target>@<version>`
+with the tarball's SHA-512 in hex, the GitHub Actions workflow build
+type, the repository `https://github.com/anomalyco/opencode` and the
+workflow `.github/workflows/release.yml`. Anything else is refused
+(`installer_failed`, `provenance: <what failed>`). The SHA-512 check of
+`dist.integrity` stays as it was.
+
+It is presence-and-content only, not cryptographic verification: no
+DSSE signature, Fulcio certificate, Rekor entry or registry signature
+is checked. It refuses a version published without provenance, or with
+provenance naming another source, workflow, package or digest; it does
+not refuse a forged attestation served by the registry itself. The
+card stays open for real verification.
+
+The workflow's ref is not pinned: the vendor releases from the branch
+`refs/heads/dev`, not from a tag, so a ref pin would either break every
+release or pin a branch that proves nothing extra. The bundle's
+`mediaType` is held to the two versions seen live, so a new layout is
+refused rather than guessed at. The location of the DSSE payload
+(`dsseEnvelope.payload`, base64, `application/vnd.in-toto+json`) and the
+SLSA v1 nesting (`predicate.buildDefinition`) follow the Sigstore and
+SLSA specifications; they were not read in the live answer.
+
+The statement's `_type` is required to be exactly in-toto Statement v1
+before any other field is read (review of #2404, 2026-12-04): the
+subject, predicate type and predicate mean what is checked here only in
+that layout, so another or a missing type is refused rather than read
+as if it were v1. The 1 MiB cap is passed to the fetch itself, which
+stops reading at 1 MiB and one byte; a check of the length after a read
+under the metadata's 4 MiB cap would first take up to 4 MiB of a hostile
+answer into memory (same review). The live answer is two bundles of a
+few KiB each, so 1 MiB leaves ample room. An answer that is nested past
+the JSON parser's recursion limit, or that holds a value of a type the
+checks do not foresee, is refused as provenance with that named
+(`provenance: ... nested too deeply`, `unreadable attestations`), not
+left to escape as a bare RecursionError or TypeError, which would lose
+the diagnostic. Python 3.14 checks recursion against the real stack and
+parses 100,000 levels of nesting without the error (CI of #2404, cli
+3.14 and 3.15); such input is then refused by the next check instead,
+so the tests raise the parser's RecursionError themselves.
+
+Open, pending the owner: A against E.
+- **A, the `sigstore` library in the runner, pinned:** full
+  verification (chain, transparency log, DSSE, certificate identity,
+  trust root from Sigstore's TUF repository); breaks the stdlib-only
+  rule and adds a native dependency to every runner host. It would also
+  cover Codex's Sigstore bundle. A builds on E's content checks.
+- **E, this entry:** standard library only, content checks, trust left
+  with the registry.
+
+**Rejected alternatives:**
+- An external verifier such as `cosign`, as Claude Code uses `gpgv`:
+  every host without it would refuse managed OpenCode, and its support
+  for npm's bundle format was not established.
+- A hand-written verifier on `cryptography`: a new dependency all the
+  same, with chain, transparency-log and DSSE code and a pinned trust
+  root to maintain here.
+- The registry's signature (`dist.signatures`) alone: it needs ECDSA as
+  well, and a stolen publish token gets a valid registry signature, so
+  it does not address the card's threat.
+- Waiting for the owner's choice before checking anything: E catches a
+  token used to publish without provenance today, and A keeps it.
+
+## agy is installed as Google's own installer checks it
+
+**Id:** 9c6dd430-0ef5-416a-b294-b18b3233e146
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-p2hsxnhydz0w; the owner's decision req-d0y0e1cgkk90 ("A, like Google's installer"); the lead's direction (message seq 276731/276733): pin the manifest host and the payload's bucket path, caps as for OpenCode, the pclmul check, no signature recorded plainly; Google's installer `https://antigravity.google/cli/install.sh` and the live manifest for `linux_amd64` (1.5.24), both read 2026-12-04 from copies the coordinator fetched
+**Verification:** uncorroborated — the tests stand on fixtures built to the installer and the live manifest; no live download, tarball layout or downloaded agy binary was seen in this change
+**Revisit when:** Google signs agy releases or changes the installer's host, manifest fields or payload location; agy gains a switch for its own updater; a first live install shows a fact below other than described
+**See:** runner.md#opencode-2-is-installed-from-the-npm-registry-on-its-sha-512-integrity-agy-waits-for-a-decision — 34f47f6e-068d-4a45-b6fc-a59457c67763 — as of 2026-12-04
+
+The runner installs agy with the checks of Google's own installer and
+nothing weaker. The manifest is
+`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json`,
+fetched only from that host (redirects too) and capped at 64 KiB;
+`<platform>` is the installer's name (`linux_amd64`, `linux_arm64`, `_musl`
+on a musl Linux, `darwin_<arch>`; the installer's Termux build is
+refused, as the runner runs on no Android). The manifest must give
+`version`, `url` and `sha512`, as the installer refuses one without `url`
+or `sha512`. The payload is taken only from `https://storage.googleapis.com`
+under `/antigravity-public/antigravity-cli/` (the lead's pin, from the live
+manifest's URL), and must match the SHA-512. Every redirect of the
+payload download must meet the whole payload rule (https, that host and
+path prefix, no port, user, escape or dot segment, and no space, control
+character, `?` or `#` anywhere in the raw string), not
+only the host: `storage.googleapis.com` serves every bucket, so a
+host-only rule would let a redirect leave Google's agy path (review
+A3225). Every transfer is capped at 512 MiB, the raw binary too; of a
+`.tar.gz` only the regular file `antigravity` is taken, at most 1 GiB,
+written as `agy`; any other payload is the binary itself. The installer's
+last step, `agy install` (shell setup), is not run: the runner keeps its
+tools in its own directory.
+
+Added beyond the installer, all stricter: a plain `X.Y.Z` version, each
+part at most 9 digits since it names a directory, that must be the one
+asked for (the manifest names only the newest, so an
+older one cannot be installed again, while the kept one still serves a
+rollback), a lowercase 128-digit SHA-512, a payload URL with no query,
+escape or dot segment, and the new binary's version answer before use.
+Musl is found by the installer's two loader paths or Python's libc probe,
+not by its `ldd /bin/ls`.
+
+**There is no signature.** The SHA-512 comes from the same vendor's
+servers as the binary, so it shows the download is the one the manifest
+names, not that the manifest is Google's beyond HTTPS. The owner accepted
+that check as Google's own installer makes it.
+
+**CPU.** agy failed on a host whose CPU lacks PCLMULQDQ. On a Linux x86-64
+the runner reads the `flags` of `/proc/cpuinfo` (a flag every CPU names):
+`check` reports such a CPU as an error, managed agy or not, and the
+runner refuses it before any fetch, the manifest included (the update
+check asks for the newest version first), its log naming the reason, since
+`tools.take` keeps only the reason code. Elsewhere, or where cpuinfo
+cannot be read, nothing is said and nothing refused.
+
+**agy updates itself** in the background during runs (its installer says
+so), and no switch for that is known, so unlike the other managed tools
+it runs with its updater on. That conflicts with the runner's rules for
+managed tools: only the runner changes the version, a version is used
+only after the runner checked it, and never under a running session.
+Where agy writes the new version is not known. If it replaces the binary
+it runs from, the version directory named for one version then holds
+another, unchecked by the runner, `maity-runner tools` and the hub keep
+showing the old version, and a rollback swaps to a directory whose binary
+may have moved on as well; the runner's own update still goes beside it
+into a new directory and switches atomically, so the runner's switch
+itself is not broken. `check` warns when a managed binary answers a
+version other than the one the runner installed. Whether to accept this,
+find or ask Google for a switch, or keep agy unmanaged is open and not
+decided here.
+
+Alternatives: unknown beyond what the earlier entry records (pinning the
+checksums in maity, accepting the vendor's check, refusing); the owner
+chose accepting the vendor's check.
 
 ## Placed sessions commit as the runner's `[git]` identity, set through the environment
 

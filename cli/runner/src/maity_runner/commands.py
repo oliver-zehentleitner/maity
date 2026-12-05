@@ -24,6 +24,7 @@ from . import (
     capabilities,
     config,
     install,
+    installers,
     keeper,
     operate,
     scratch,
@@ -617,6 +618,8 @@ def _check_harness(
         report.ok("harness stub (test adapter)")
         return
     found = capabilities.probe(harness, agent_path, as_user, tools_dir)
+    if harness.id == "antigravity":  # before an install too: agy fails on such a CPU
+        _check_agy_cpu(report, managed=tools_dir is not None and keeper.managed(harness))
     if found.reason == "binary_not_found" and tools_dir is not None and harness.install:
         report.ok(f"harness {harness.id}: not installed yet; `serve` installs it (§15.16)")
         if harness.id == "opencode":  # unsandboxed whether installed yet or not
@@ -634,6 +637,7 @@ def _check_harness(
         report.error(f"harness {harness.id}: `{found.path} --version` failed")
         return
     report.ok(f"harness {harness.id}: {found.path} ({found.version})")
+    _check_managed_version(report, harness, found.version, tools_dir)
     _check_version(report, harness, found.version, tools_dir)
     if harness.env_file is not None:
         if harness.env_file.is_file():
@@ -657,6 +661,37 @@ def _check_harness(
         login = Path(own or home / ".codex") / "auth.json"
         if not as_user.exists(login, "-f"):
             report.warn(f"harness codex: no login at {login}; agents would start without one")
+
+
+def _check_agy_cpu(report: Report, managed: bool) -> None:
+    """agy fails on a CPU without PCLMULQDQ (seen on a host), so `check` names that before
+    anything starts: an error where /proc/cpuinfo shows it missing (Linux x86-64 only), and
+    nothing where it cannot be told (installers.pclmul)."""
+    found = installers.pclmul()
+    if found is False:
+        report.error(
+            f"harness antigravity: {installers.AGY_CPU}, so no agy agent can start on this host"
+            + ("; the runner's install and update refuse it here" if managed else "")
+        )
+    elif found:
+        report.ok("harness antigravity: the CPU has PCLMULQDQ, which agy needs")
+
+
+def _check_managed_version(
+    report: Report, harness: config.Harness, version: str | None, tools_dir: Path | None
+) -> None:  # fmt: skip
+    """A managed binary whose own version answer is not the version the runner installed was
+    changed outside the runner: agy updates itself in the background, and the runner has no
+    switch for that (docs/runners.md, Keeping the harness tools current)."""
+    if tools_dir is None or not keeper.managed(harness):
+        return
+    installed = tools.load(tools_dir, harness.id).version
+    if installed is not None and version is not None and version != installed:
+        report.warn(
+            f"harness {harness.id}: the binary answers {version}, but the runner installed "
+            f"{installed}; it was changed outside the runner, unchecked by it"
+            + (" (agy updates itself)" if harness.id == "antigravity" else "")
+        )
 
 
 def _check_user_skill(report: Report, as_user: AsUser) -> None:

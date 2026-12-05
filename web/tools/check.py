@@ -878,7 +878,11 @@ NOT_PROSE = {"use strict", " · Maity", "Codex", "Antigravity", "Hermes", "Kimi 
              "Oliver Zehentleitner",
              # The steward's `expert_for` as the hub stores it at a join (docs/api.md §2.3 "The
              # steward", hub scopes.STEWARD_EXPERT_FOR): a value, the same in every language.
-             "`context/`: the project's reasoning"}
+             "`context/`: the project's reasoning",
+             # The pair dialog's line that installs gh, a command with its copy button like
+             # every other. CONFIG_OR_SHELL takes `sudo apt install` as a command only with
+             # three or more packages, so that words after it stay prose; this one has one.
+             "sudo apt install gh"}
 
 
 # What comes before a literal that is code whatever it reads like: a class, an

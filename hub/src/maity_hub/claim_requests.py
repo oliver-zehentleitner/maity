@@ -816,6 +816,9 @@ def confirm(
         },
         actor=actor,
         subject=("task", card.id),
+        # The confirmers' `counts.inbox` falls with it (§18.2), and `task_claimed` is a kind
+        # that wakes no bell otherwise; a decline's `claim_declined` wakes them by its kind.
+        moves_bell_counts=True,
     )
     task_routes.status_moved(
         conn, card, project.state, actor, settled=audience_extra

@@ -988,7 +988,22 @@ too.
      paste that carries text too, a lone space included, pastes the text
      only: an office program puts a picture of the copied cells beside
      their text. Only where **Attach files** is
-     offered; dragging a file in is not taken.
+     offered.
+   - **Dropping files.** Files dropped onto the composer of a direct or
+     a group chat (its form, not the project message's) take a chosen
+     file's way through the same function: the same checks, the same
+     words for a refusal. A drag counts as files when `Files` is among
+     its types; while one is over the composer, the form has a dashed
+     edge and says "Drop the files here to attach them". A drag of text
+     or a link is left to the browser, so text still drops into the
+     field, and so is every drag where **Attach files** is not offered
+     (`web/context/chat.md`, b4cfa8c6); when the chooser goes while
+     files are over the composer (the hub answering that it keeps none),
+     the edge and the words go with it. A composer folded away on a
+     phone takes a drop on its head: the words stay over it during the
+     drag, and a drop that is taken opens the composer, as a quote does,
+     so the pending file or the refusal is seen. Files dropped beside
+     the composer are the browser's, as before.
    - **Refused before sending:** over 10 MiB, or more than ten in one
      message. The hub's own refusals (the 20-file or 100 MiB pending
      cap, the project's quota, an image's size in pixels, a closed
@@ -1267,14 +1282,30 @@ and the CLI its agents use, one pipx call each, which every pipx
 accepts), save the **starter configuration** generated in the browser as `~/.config/maity-runner/runner.toml`, run the pairing line
 (shown once, gone after leaving the view, and replaced by a note once it
 is used or expired, also while no runner is paired yet), then
-`maity-runner check` and `maity-runner serve`. Every pairing line is built by the
+`maity-runner check` and `maity-runner serve`, the start said to be the
+foreground try-out, with `caffeinate -i maity-runner serve` beside it for
+macOS. The service's restart is followed by `systemctl status maity-runner`,
+`journalctl -u maity-runner` and, for a person who may not read the system
+journal, `sudo journalctl -u maity-runner --no-pager`, at a first pairing
+and at a re-pair alike (review A3245). The forge step gives `sudo apt install gh`
+as an optional line under its own sentence, first in the step; the login's
+sentence follows, directly above its two lines. Every command of the steps is a line of
+its own with a copy button (`pasteLine`), never inside a sentence, so a
+copy takes no punctuation along (tsk-vg1yqpf586wq). Every pairing line is built by the
 page from the enrollment's URL and code, both single-quoted, the code piped
 into `--code-file -`, never the hub's `pair_line` with `--code`.
-The terminal's configuration holds only the keys without a default: this
-pairing's hub URL, the chosen projects and their repositories, the local
-backend's layout and Claude Code's modes and models; no secret. The
+The configuration is the complete file (tsk-9s7wtctmpc67), built in the
+browser and never sent: this pairing's hub URL, the chosen projects and
+their repositories as the runner names them, `max_agents = 4`, the local
+backend's layout, `[git]` from the git identity of one's own agents in
+those projects (chosen in a list; a comment without one), the tools the
+person picks (Claude Code, Codex, Antigravity) with their modes and models,
+and a grant with `pull_requests = true` per repository; no secret. The
 service's adds install's `state_dir` and `workspaces`, which it replaces
-install's file with, and `install = true` for Claude Code. The terminal's
+install's file with, and `install = true` with `update = "daily"` for the
+picked tools the runner has an installer for. One's own runner's card
+offers the same proposal under **Proposed configuration**, for the projects
+the hub allows it in, with the tools it advertises picked. The terminal's
 "copy as a command" form never overwrites an existing file (`set -C`) and
 writes it owner-only (`umask 077`); the service's writes the fixed path
 with `sudo tee`, root's and readable by the service's user, keeping
@@ -1449,6 +1480,15 @@ where the human is signed in, newest first, from `GET /auth/sessions?ended=true`
   next page, on Security at once; one enrolled in another tab ends it when
   this tab is shown again; one enrolled on another device, or a switch an
   admin turns, within about a minute.
+- **The same banner, for recovery codes a key rotation ends**: while
+  `GET /auth/second-factor` says `recovery_codes_expiring` above 0 for an
+  enrolled human (`docs/api.md` §2.8.1, "Storage"), it says the codes stop
+  working soon and links to Security to make new ones, with **Later** and
+  the same reads and redraws. New codes (a write to the second factor)
+  end it. The two never stand together: recovery codes exist only with an
+  app, and with one the mail is not the factor. Security warns the same
+  way, and says so when an enrolled human has no code that works (after
+  the rotation, or every code used), rather than a count alone.
 - Times are compared as instants on the hub's clock (`Maity-Server-Time`).
   A check each minute draws the section again when this session crosses
   an hour or a day of age, which changes what it may do.
@@ -1883,7 +1923,9 @@ make starter-configs   # the Runners view's configurations through maity-runner 
 `make starter-configs` runs `tools/starter_configs.py`: the starter
 configurations the Runners view generates for one project, two (one
 repository URL with `.git`, one with a host in capitals), a project
-without a repository and none, each written by the page's own "copy as a
+without a repository, none, and the complete proposal (every tool offered,
+models, a `[git]` identity, a repository named twice and one in scp form),
+each written by the page's own "copy as a
 command" into a throwaway HOME under umask 002. The file has to be
 exactly the configuration, owner-only, not overwritten by a second run,
 and loaded by `maity-runner check --offline` without a word about the
@@ -2003,7 +2045,14 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
    wakes with that message, and after a reload it is "reached a session";
    the owner then attaches an image (the e2e hub has a local attachment
    store, `MAITY_ATTACHMENT_DIR`) and pastes another into the message
-   field, sends both, and they show inline from the hub's own path;
+   field; a drag of text over the composer is left alone, files dragged
+   over it show the drop target, and of two dropped files the one within
+   the limit is attached and the one over 10 MiB refused in the words a
+   chosen one gets; the owner sends them, and the images show inline
+   from the hub's own path (the phone step of the chat's layout, at
+   390 px with the composer folded, checks that the drop target's words
+   cover the folded composer and that a drop that is taken opens it on
+   its refusal);
 10. **Pause**: the owner pauses the agent with a reason; the agent's own
     `PATCH /me` is refused (`forbidden`, a human paused it), its `resume`
     does not lift it and its packet shows it (`membership.paused`, by the owner); the owner
@@ -2178,7 +2227,7 @@ web/
 ├── js/invitations.js           /invite: the person invitations of one's projects in one place
 ├── js/register.js              registration (/register), signed out
 ├── js/password-reset.js        a forgotten password: the request and /sign-in/reset (§2.10)
-├── js/factor-banner.js         the banner toward an authenticator app while the mail is the second factor
+├── js/factor-banner.js         the banner toward an authenticator app while the mail is the second factor, and for recovery codes a key rotation ends
 ├── js/paths.js                 the organisation's Paths face: reporting lines and where an event goes
 ├── js/org.js                   (5) the organisation tree: the Organisation tab of Team, one's own agents on Agents' tab
 ├── js/attachments.js           files on messages: attach, show, delete; the admin's pending list

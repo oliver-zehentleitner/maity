@@ -106,6 +106,10 @@ class Waiter:
     # Set for a held `…/events` wait: an in-process event whose hint cannot concern it does
     # not wake it (`could_concern`); without it every notice wakes, as before.
     identity: Identity | None = None
+    # Set for a held bell (`wakeups.held`): an event marked as waking no bell, this process's
+    # or another replica's, leaves it asleep (`events.WakeHint.bell`). Nothing is kept for its
+    # look, which compares a stamp and reads no event by seq.
+    bell: bool = False
     # The seqs it was not woken for, which its look leaves out (at most SKIPPED_MAX), whether
     # one more did not fit (`saturated`), and how many it skipped in all during the wait. The
     # notifier writes them from the committing thread, the wait reads them in the loop.
@@ -201,8 +205,10 @@ class Registry:
     def notify(self, project_id: str, seq: int, hint: events.WakeHint | None = None) -> None:
         """Wake each waiter of the project, but for a held `…/events` wait (`identity`) an
         event this process wrote whose hint cannot concern it (`could_concern`): that one is
-        skipped (`Waiter.skip`). A waiter of several projects (a bell, a device, a runner) and
-        any notice without a hint (another replica's) wake as before."""
+        skipped (`Waiter.skip`). A held bell stays asleep for an event whose hint says it
+        wakes no bell (`hint.bell`), another replica's included. Any other waiter of several
+        projects (a device, a runner) and any notice without a hint (another replica's) wake
+        as before."""
         with self._lock:
             waiting = [
                 w
@@ -210,7 +216,10 @@ class Registry:
                 if w.project_id == project_id or project_id in w.project_ids
             ]
         for waiter in waiting:
-            if (
+            if waiter.bell:
+                if hint is None or hint.bell:
+                    waiter.wake()
+            elif (
                 hint is None
                 or waiter.project_ids
                 or waiter.identity is None
