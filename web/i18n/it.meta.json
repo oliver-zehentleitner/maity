@@ -21352,8 +21352,8 @@
     "text": "77a9e73d63ddb0cf"
   },
   "trust.any.role.blue_team": {
-    "en": "45d5b11d71695fe1",
-    "text": "be420300167c5541"
+    "en": "1ab6a9076a696e3d",
+    "text": "a46442e22902e96a"
   },
   "trust.any.role.coder": {
     "en": "34a98a4d1f1bd45f",
@@ -21373,23 +21373,23 @@
   },
   "trust.any.role.marketing": {
     "en": "9ebac88a58cc1e7b",
-    "text": "1bf4edbf1125b092"
+    "text": "be9ff178a5432926"
   },
   "trust.any.role.ops": {
-    "en": "22829d8487a1a66d",
-    "text": "b6238c5337a47ec8"
+    "en": "00d555361d1c6bd3",
+    "text": "f47776f69c5d21ed"
   },
   "trust.any.role.proxy": {
     "en": "7b1ab1749ddcad57",
     "text": "29f0b5553fdb75b6"
   },
   "trust.any.role.purple_team": {
-    "en": "ebee285f77532e8f",
-    "text": "65250930be5ce516"
+    "en": "4cb191f4283de268",
+    "text": "457878fe1d0ed272"
   },
   "trust.any.role.red_team": {
-    "en": "91a4a96c013a91db",
-    "text": "1a17b3d6ecc0525c"
+    "en": "fb6402b6625ad9d4",
+    "text": "369948db0c3c58c4"
   },
   "trust.any.role.reviewer": {
     "en": "bbf01e8b60d29e73",

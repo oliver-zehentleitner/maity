@@ -15559,9 +15559,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(twords("trust:admin") === "every admin" && twords("role:red-team") === "every red-team" && twords("role:legal") === "every legal" && twords("trust:steward") === "every steward" && twords("other") === "other", "trust: a token in its words");
   // Where one of them is meant (the inbox's To row), each token has a sentence of its own with "any" (tsk-pzx7bdc3a3d1).
   const twordsAny = win.Maity.trust.tokenWordsAny;
-  expect(twordsAny("trust:admin") === "any admin" && twordsAny("role:red-team") === "any red-team" && twordsAny("role:marketing") === "any marketing member"
+  expect(twordsAny("trust:admin") === "any admin" && twordsAny("role:red-team") === "any red-team member" && twordsAny("role:ops") === "any ops member"
+    && twordsAny("role:marketing") === "any marketing member" && twordsAny("role:reviewer") === "any reviewer"
     && twordsAny("role:legal") === "any legal member" && twordsAny("trust:steward") === "any steward member" && twordsAny("other") === "other"
     && twords("role:legal") === "every legal", "trust: a token in its words where one of them is meant");
+  {
+    // A role named after a team or a department (red-team, blue-team, purple-team, marketing, ops) reads as one of its
+    // members in every language, never as the group: the catalogs themselves, as translators edit them (i18n/<lang>.json).
+    const anyGroups = ["blue_team", "marketing", "ops", "purple_team", "red_team"];
+    const anyWant = {
+      en: [/\bmember$/, "any red-team member", "any marketing member"],
+      de: [/^ein Mitglied (des|aus) /, "ein Mitglied des Red Teams", "ein Mitglied aus Marketing"],
+      fr: [/^un membre d/, "un membre de la red-team", "un membre du marketing"],
+      es: [/^cualquier miembro de/, "cualquier miembro del red team", "cualquier miembro de marketing"],
+      pt: [/^qualquer membro d/, "qualquer membro do red team", "qualquer membro de marketing"],
+      it: [/^qualsiasi membro d/, "qualsiasi membro del red team", "qualsiasi membro del marketing"],
+      nl: [/^een lid van /, "een lid van het red team", "een lid van marketing"],
+      ja: [/のメンバーのいずれか$/, "red-team のメンバーのいずれか", "marketing のメンバーのいずれか"],
+      ko: [/ 멤버 중 한 명$/, "red-team 멤버 중 한 명", "marketing 멤버 중 한 명"],
+      "zh-Hans": [/ 成员$/, "任一 red-team 成员", "任一 marketing 成员"],
+    };
+    const anyBad = [];
+    for (const [lang, [member, red, marketing]] of Object.entries(anyWant)) {
+      const cat = JSON.parse(fs.readFileSync(path.join(WEB, "i18n", lang + ".json"), "utf8"));
+      for (const g of anyGroups) if (!member.test(String(cat["trust.any.role." + g]))) anyBad.push(lang + " " + g + ": " + cat["trust.any.role." + g]);
+      if (cat["trust.any.role.red_team"] !== red) anyBad.push(lang + " red_team: " + cat["trust.any.role.red_team"]);
+      if (cat["trust.any.role.marketing"] !== marketing) anyBad.push(lang + " marketing: " + cat["trust.any.role.marketing"]);
+    }
+    expect(Object.keys(anyWant).length === 10 && !anyBad.length,
+      "trust: a team's or a department's role asked of one names a member of it, in all ten languages " + JSON.stringify(anyBad));
+  }
   // A 300 KB picture refused by a hub's 64 KiB body cap (no upload route yet): its own words and the real size, no 10 MiB.
   win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("the body is over 64 KiB", 413, "/x", "payload_too_large", {}));
   await atPick("chat-files", [atFile("shot300.png", PNG, 300 * 1024, "image/png")]);
