@@ -4863,6 +4863,7 @@ window.MAITY_I18N["it"] = {
     "other": "{project}: l'hub chiude le collocazioni di {count} agenti che vi girano, e il runner li ferma."
   },
   "runners.projects.detach.line.none": "{project}: lì non gira niente su di esso.",
+  "runners.projects.detach.line.unknown": "{project}: non è stato possibile leggere quanti agenti vi girano; l'hub chiude le collocazioni di quelli che vi girano, e il runner li ferma.",
   "runners.projects.detach_failed": "Scollegamento da {project} non riuscito ({code}): {reason}",
   "runners.projects.detached": "Scollegato da {project}.",
   "runners.projects.docs": "Come si impostano i progetti di un runner (docs/runners.md)",

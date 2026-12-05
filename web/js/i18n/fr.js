@@ -4863,6 +4863,7 @@ window.MAITY_I18N["fr"] = {
     "other": "{project} : le hub ferme les placements des {count} agents qu'il y exécute, et le runner les arrête."
   },
   "runners.projects.detach.line.none": "{project} : rien n'y tourne sur lui.",
+  "runners.projects.detach.line.unknown": "{project} : impossible de lire combien d'agents il y exécute ; le hub ferme les placements de ceux qu'il y exécute, et le runner les arrête.",
   "runners.projects.detach_failed": "Échec du détachement de {project} ({code}) : {reason}",
   "runners.projects.detached": "Détaché de {project}.",
   "runners.projects.docs": "Comment se fixent les projets d'un runner (docs/runners.md)",

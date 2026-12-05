@@ -4691,6 +4691,7 @@
     "other": "{project}：hub 会关闭它在那里运行的 {count} 个智能体的部署，运行器会停止它们。"
   },
   "runners.projects.detach.line.none": "{project}：那里没有在它上面运行的内容。",
+  "runners.projects.detach.line.unknown": "{project}：无法读取它在那里运行的智能体数量；hub 会关闭它在那里运行的所有智能体的部署，运行器会停止它们。",
   "runners.projects.detach_failed": "从 {project} 解除关联失败（{code}）：{reason}",
   "runners.projects.detached": "已从 {project} 解除关联。",
   "runners.projects.docs": "如何设置运行器的项目（docs/runners.md）",

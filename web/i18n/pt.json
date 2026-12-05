@@ -4806,6 +4806,7 @@
     "other": "{project}: o hub encerra as alocações dos {count} agentes que ele executa lá, e o runner os para."
   },
   "runners.projects.detach.line.none": "{project}: nada roda nele lá.",
+  "runners.projects.detach.line.unknown": "{project}: não foi possível ler quantos agentes ele executa lá; o hub encerra as alocações dos que ele executar lá, e o runner os para.",
   "runners.projects.detach_failed": "A desvinculação de {project} falhou ({code}): {reason}",
   "runners.projects.detached": "Desvinculado de {project}.",
   "runners.projects.docs": "Como os projetos de um runner são definidos (docs/runners.md)",

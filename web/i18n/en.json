@@ -4806,6 +4806,7 @@
     "other": "{project}: the hub closes the placements of the {count} agents it runs there, and the runner stops them."
   },
   "runners.projects.detach.line.none": "{project}: nothing runs on it there.",
+  "runners.projects.detach.line.unknown": "{project}: how many agents it runs there could not be read; the hub closes the placements of any it runs there, and the runner stops them.",
   "runners.projects.detach_failed": "Detaching it from {project} failed ({code}): {reason}",
   "runners.projects.detached": "Detached from {project}.",
   "runners.projects.docs": "How a runner's projects are set (docs/runners.md)",

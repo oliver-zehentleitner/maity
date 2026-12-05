@@ -4691,6 +4691,7 @@
     "other": "{project}: 허브가 이 러너가 거기서 실행 중인 에이전트 {count}개의 배치를 닫고, 러너가 해당 에이전트를 중지해요."
   },
   "runners.projects.detach.line.none": "{project}: 거기서는 아무것도 실행되고 있지 않아요.",
+  "runners.projects.detach.line.unknown": "{project}: 거기서 실행 중인 에이전트 수를 읽지 못했어요. 허브가 거기서 실행 중인 에이전트의 배치를 모두 닫고, 러너가 해당 에이전트를 중지해요.",
   "runners.projects.detach_failed": "{project}에서 분리하지 못했어요 ({code}): {reason}",
   "runners.projects.detached": "{project}에서 분리했어요.",
   "runners.projects.docs": "러너의 프로젝트를 정하는 방법 (docs/runners.md)",

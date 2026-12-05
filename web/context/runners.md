@@ -331,12 +331,15 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
 **See:** runners.md#project--runners-is-the-project-admins-tab-refreshes-redraw-in-place-and-a-missing-list-fails-loud — 1cf107b2-991d-42e4-aa35-9dd8f84216eb — as of 2026-12-05
 
 On one's own runner's card, **Edit projects** lists the projects one administers
-(`M.trust.governs` on the session's projects, the list the pairing form offers) with a box each,
-ticked from the runner view's `projects`. **Save** sends `POST …/runners` for each newly ticked
-project and `DELETE …/runners/{id}` for each unticked one, one after the other, attaches first.
-Before any detach one `confirm` names, per project, the agents it closes: each attachment's
-`active_placements` read at that moment, as the Settings tab's Detach reads it, the runner's own
-list of agents there when that read fails. Afterwards the card lists per project what changed
+(`M.trust.governs` on the session's projects as `GET /me` last read them, at each drawing and
+again at Save; a change on a project no longer listed is dropped) with a box each,
+ticked from the runner view's `projects`. What is not saved yet is only the boxes one changed;
+**Save** sends `POST …/runners` for each of them newly ticked and `DELETE …/runners/{id}` for
+each unticked, one after the other, attaches first, and holds the form (boxes, Save, Cancel)
+from the press until it ends. Before any detach one `confirm` names, per project, the agents it
+closes: each attachment's `active_placements` read at that moment, as the Settings tab's Detach
+reads it, the runner's own list of agents there when that read fails, and that the count is
+unknown when both failed. Afterwards the card lists per project what changed
 and what the hub refused (its `code` and words), `already_attached` counted as done, and the
 boxes are drawn from what the answers say and then from the next read. Projects the runner is
 attached to that one does not administer are not listed and not touched. A project missing from
@@ -360,4 +363,5 @@ already uses for attaching at pairing and on the Settings tab (1cf107b2).
   names the projects one administers, as the rest of the dashboard does; the API still takes
   the others.
 - Parallel calls: the result's order would follow the answers, not the list.
-
+- Keeping every box's tick as the draft (review A3248): after a periodic read, a project attached
+  or detached elsewhere that one never touched would be detached or attached again by Save.

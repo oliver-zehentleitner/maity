@@ -4863,6 +4863,7 @@ window.MAITY_I18N["de"] = {
     "other": "{project}: Der Hub schließt die Platzierungen der {count} Agents, die er dort betreibt, und der Runner stoppt sie."
   },
   "runners.projects.detach.line.none": "{project}: Dort läuft nichts auf ihm.",
+  "runners.projects.detach.line.unknown": "{project}: Wie viele Agents er dort betreibt, ließ sich nicht lesen; der Hub schließt die Platzierungen aller, die er dort betreibt, und der Runner stoppt sie.",
   "runners.projects.detach_failed": "Trennen von {project} fehlgeschlagen ({code}): {reason}",
   "runners.projects.detached": "Von {project} getrennt.",
   "runners.projects.docs": "Wie die Projekte eines Runners festgelegt werden (docs/runners.md)",

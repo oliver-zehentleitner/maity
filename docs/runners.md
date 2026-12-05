@@ -324,7 +324,7 @@ The first run on a real Mac is still to come; [`maity-runner`](../cli/README.md#
 
 A runner starts agents in a project only when both sides allow it:
 
-- **The hub:** the runner is allowed in (attached to) the project. You set that in the dashboard, either per project in the project's **Settings** › **Runners** (below), or for all your projects at once on the runner's card under **Runners**: **Edit projects** lists the projects you administer, each with a box ticked where the runner is allowed now. Tick or untick them and choose **Save**.
+- **The hub:** the runner is allowed in (attached to) the project. You set that in the dashboard, either per project in the project's **Settings** › **Runners** (below), or for all your projects at once on the runner's card under **Runners**: **Edit projects** lists the projects you administer, each with a box ticked where the runner is allowed now. Tick or untick them and choose **Save**: it changes only the projects whose box you changed, so one allowed or detached elsewhere meanwhile stays as it is.
 - **The runner:** its own `runner.toml` lists the project under `[limits] projects` (`owner/slug`), with the project's repository under `[limits] repositories`. Change the file on the runner's machine and restart the runner (`sudo systemctl restart maity-runner` for the service). The hub never changes that file.
 
 **Edit projects** marks a project whose name the runner's last report leaves out of its `[limits] projects` ("its runner.toml does not allow it"): allowing it there does nothing until you add it to the file too. A runner that has not reported yet (never online since pairing) has nothing to compare with, and the card says so instead of marking anything.

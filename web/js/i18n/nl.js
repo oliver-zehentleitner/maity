@@ -4863,6 +4863,7 @@ window.MAITY_I18N["nl"] = {
     "other": "{project}: de hub sluit de plaatsingen van de {count} agents die daar draaien, en de runner stopt ze."
   },
   "runners.projects.detach.line.none": "{project}: daar draait niets op.",
+  "runners.projects.detach.line.unknown": "{project}: hoeveel agents daar draaien kon niet worden gelezen; de hub sluit de plaatsingen van de agents die daar draaien, en de runner stopt ze.",
   "runners.projects.detach_failed": "Loskoppelen van {project} mislukt ({code}): {reason}",
   "runners.projects.detached": "Losgekoppeld van {project}.",
   "runners.projects.docs": "Hoe de projecten van een runner worden ingesteld (docs/runners.md)",

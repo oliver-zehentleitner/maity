@@ -4863,6 +4863,7 @@ window.MAITY_I18N["es"] = {
     "other": "{project}: el hub cierra las ubicaciones de {count} agentes que ejecuta allí, y el runner los detiene."
   },
   "runners.projects.detach.line.none": "{project}: allí no se ejecuta nada en él.",
+  "runners.projects.detach.line.unknown": "{project}: no se pudo leer cuántos agentes ejecuta allí; el hub cierra las ubicaciones de los que ejecute allí, y el runner los detiene.",
   "runners.projects.detach_failed": "Falló la desvinculación de {project} ({code}): {reason}",
   "runners.projects.detached": "Desvinculado de {project}.",
   "runners.projects.docs": "Cómo se fijan los proyectos de un runner (docs/runners.md)",

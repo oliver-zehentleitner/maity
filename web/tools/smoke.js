@@ -4366,7 +4366,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // one call each and nothing else, with one confirm that names the agents each detach closes.
   // A hub of its own here: the attachments, the agents per attachment and the refusals.
   {
-    const peAll = win.Maity.api.getAll, pePost = win.Maity.api.post, peDel = win.Maity.api.del, peConfirm = win.confirm;
+    const peAll = win.Maity.api.getAll, pePost = win.Maity.api.post, peDel = win.Maity.api.del, peGet = win.Maity.api.get, peConfirm = win.confirm;
     const peProto = Object.getPrototypeOf(main), peFocus = peProto.focus;
     peProto.focus = function () { document.activeElement = this; };
     const peAttached = { "rnr-0002": ["maintainer/maity", "maintainer/sample"], "rnr-0003": [], "rnr-0004": ["maintainer/maity"], "rnr-0098": [] };
@@ -4374,28 +4374,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const peRefuse = {};
     const peSent = [], peAsked = [];
     let peAnswer = false;
+    // Held answers and failing reads (review A3248): the agents' read before the question
+    // (peCountGate), an attach (pePostGate), the runners' list, the agents per runner and per
+    // attachment failing.
+    let peCountGate = null, pePostGate = null, peRunnersFail = false, peLinesFail = false, peCountFail = false;
+    const peDown = (p) => new win.Maity.api.ApiError("the hub is down", 503, p, "unavailable");
+    const peHold = () => { let open; const gate = new Promise((r) => { open = r; }); return { gate, open }; };
     const peRunner = (id, name, owner) => ({ id, name, owner_id: owner, presence: "offline", listening: false, last_seen_at: null, credential_state: "active",
       credential: null, version: null, capabilities: null, projects: [], created_at: "2026-11-01T10:00:00Z", updated_at: "2026-11-01T10:00:00Z", removed_at: null });
     const peExtra = [peRunner("rnr-0098", "fresh-box", "hum-maintainer"), Object.assign(peRunner("rnr-0099", "their-box", "hum-other"), { projects: ["maintainer/maity"] })];
     win.Maity.api.getAll = (p, ...rest) => {
       if (p === "/runners") {
+        if (peRunnersFail) return Promise.reject(peDown(p));
         return peAll(p, ...rest).then((a) => ({ items: a.items.concat(peExtra).map((r) => Object.assign({}, r,
           Object.hasOwn(peAttached, r.id) ? { projects: peAttached[r.id].slice() } : {})), next_cursor: null }));
       }
+      if (peLinesFail && /^\/runners\/[^/]+\/placements$/.test(p)) return Promise.reject(peDown(p));
       const m = /^\/projects\/(maintainer\/[^/]+)\/runners$/.exec(p);
       if (m) {
-        return Promise.resolve({ items: Object.keys(peAttached).filter((id) => peAttached[id].includes(m[1]))
+        if (peCountFail) return Promise.reject(peDown(p));
+        const answer = () => ({ items: Object.keys(peAttached).filter((id) => peAttached[id].includes(m[1]))
           .map((id) => ({ runner: { id }, project: m[1], active_placements: peAgents[id + " " + m[1]] || 0 })), next_cursor: null });
+        return peCountGate ? peCountGate.then(answer) : Promise.resolve(answer());
       }
       return peAll(p, ...rest);
     };
-    win.Maity.api.post = (p, b) => {
+    win.Maity.api.post = async (p, b) => {
       const m = /^\/projects\/(maintainer\/[^/]+)\/runners$/.exec(p);
       if (!m) return pePost(p, b);
       peSent.push(["POST", p, b]);
-      if (peRefuse["POST " + m[1]]) return Promise.reject(peRefuse["POST " + m[1]]);
+      if (pePostGate) await pePostGate;
+      if (peRefuse["POST " + m[1]]) throw peRefuse["POST " + m[1]];
       peAttached[b.runner_id] = peAttached[b.runner_id].concat(m[1]);
-      return Promise.resolve({ runner: { id: b.runner_id }, project: m[1] });
+      return { runner: { id: b.runner_id }, project: m[1] };
     };
     win.Maity.api.del = (p) => {
       const m = /^\/projects\/(maintainer\/[^/]+)\/runners\/([^/]+)$/.exec(p);
@@ -4411,84 +4422,270 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const peToggle = (name) => card(name) && card(name).querySelector(".projects-open");
     const peBody = (name) => card(name).querySelector(".runner-projects-body");
     const peBoxes = (name) => peBody(name).querySelectorAll("input").filter((b) => b.getAttribute("type") === "checkbox");
-    const peTicks = (name) => peBoxes(name).map((b) => [b.getAttribute("id").slice(peBody(name).getAttribute("id").length + 1), b.checked]);
+    // A box's project from its data-focus key (projects:<runner>:<owner/slug>).
+    const peName = (b) => b.getAttribute("data-focus").split(":").slice(2).join(":");
+    const peTicks = (name) => peBoxes(name).map((b) => [peName(b), b.checked]);
     const peOpen = async (name) => { if (peToggle(name).getAttribute("aria-expanded") !== "true") { peToggle(name).click(); await tick(); } };
+    const peHeldNow = (name) => peBoxes(name).every((b) => b.disabled) && btn(peBody(name), "Save").disabled && btn(peBody(name), "Cancel").disabled;
+    // Each step on its own: one that cannot run (no Edit projects, a control missing) fails by
+    // itself and the next still runs, so a broken page fails per assertion (review A3248).
+    const peStep = async (what, fn) => { try { await fn(); } catch (err) { expect(false, what + ": could not be checked: " + (err && err.message)); } };
     expect(peToggle("home-laptop") && text(peToggle("home-laptop")) === "Edit projects" && peToggle("home-laptop").getAttribute("aria-expanded") === "false"
       && peBody("home-laptop").hidden && peToggle("build-box") && peToggle("fresh-box"),
       "runners: Edit projects on each runner of one's own, closed");
     expect(card("their-box") && !peToggle("their-box") && !card("their-box").querySelector(".runner-projects"),
       "runners: no Edit projects on someone else's runner");
-    if (peToggle("home-laptop") && peToggle("build-box") && peToggle("fresh-box")) { // the rest needs Edit projects; without it the first expect failed
-    await peOpen("home-laptop"); await peOpen("build-box"); await peOpen("fresh-box");
-    expect(JSON.stringify(peTicks("home-laptop")) === JSON.stringify([["maintainer-maity", true], ["maintainer-sample", true]])
-      && JSON.stringify(peTicks("build-box")) === JSON.stringify([["maintainer-maity", false], ["maintainer-sample", false]])
-      && peBoxes("home-laptop").every((b) => peBody("home-laptop").querySelectorAll("label").some((l) => l.getAttribute("for") === b.getAttribute("id"))),
-      "runners: Edit projects lists the projects one administers, each labelled, ticked where the runner is allowed now " + JSON.stringify([peTicks("home-laptop"), peTicks("build-box")]));
-    const peLabel = (name, full) => text(peBody(name).querySelectorAll("label").find((l) => l.getAttribute("for") === "runner-projects-" + { "home-laptop": "rnr-0002", "build-box": "rnr-0003", "fresh-box": "rnr-0098" }[name] + "-" + full.replace("/", "-")));
-    const peLink = peBody("home-laptop").querySelectorAll("a").find((a) => (a.getAttribute("href") || "").endsWith("docs/runners.md#a-runners-projects"));
-    expect(peLink && text(peBody("home-laptop")).includes("only if its own runner.toml lists that project under [limits] projects too")
-      && !peBody("home-laptop").querySelector(".flag-inline") && !text(peBody("home-laptop")).includes("has not reported its configuration"),
-      "runners: Edit projects reminds of the runner's own [limits] projects with a link to docs/runners.md; nothing marked where its runner.toml allows both");
-    expect(peLabel("build-box", "maintainer/maity").includes("its runner.toml does not allow it") && !peLabel("build-box", "maintainer/sample").includes("runner.toml")
-      && peBody("build-box").querySelectorAll(".flag-inline").length === 1,
-      "runners: a project the runner's advertised projects leave out is marked, the other not " + JSON.stringify([peLabel("build-box", "maintainer/maity"), peLabel("build-box", "maintainer/sample")]));
-    expect(!peBody("fresh-box").querySelector(".flag-inline")
-      && text(peBody("fresh-box")).includes("The runner has not reported its configuration yet, so which of these projects its runner.toml allows cannot be shown."),
-      "runners: a runner that has not reported marks nothing and says it cannot tell");
+    const peLabel = (name, full) => text(peBody(name).querySelectorAll("label").find((l) => l.getAttribute("for") === (peBoxes(name).find((b) => peName(b) === full) || { getAttribute: () => null }).getAttribute("id")));
+    const peResult = (name) => card(name).querySelector(".runner-projects-result");
+    const peTicked = (name, ticks) => JSON.stringify(peTicks(name)) === JSON.stringify(ticks);
+    const peTick = (name, full, on) => { const b = peBoxes(name).find((x) => peName(x) === full); b.checked = on; b.dispatch("change"); };
+    const peRedraw = async () => { await fireIntervals(); await settle(); };
+    const peReset = () => { peSent.length = 0; peAsked.length = 0; };
+    await peStep("runners: Edit projects lists the projects one administers", async () => {
+      await peOpen("home-laptop"); await peOpen("build-box"); await peOpen("fresh-box");
+      expect(peTicked("home-laptop", [["maintainer/maity", true], ["maintainer/sample", true]]) && peTicked("build-box", [["maintainer/maity", false], ["maintainer/sample", false]])
+        && peBoxes("home-laptop").every((b) => peBody("home-laptop").querySelectorAll("label").some((l) => l.getAttribute("for") === b.getAttribute("id"))),
+        "runners: Edit projects lists the projects one administers, each labelled, ticked where the runner is allowed now " + JSON.stringify([peTicks("home-laptop"), peTicks("build-box")]));
+      // Ids by position, never the full name with its slash made a hyphen (two projects could share it).
+      const ids = peBoxes("home-laptop").map((b) => b.getAttribute("id"));
+      expect(new Set(ids).size === ids.length && ids.every((id) => !/maintainer/.test(id)), "runners: Edit projects' box ids do not come from the project's name " + JSON.stringify(ids));
+    });
+    await peStep("runners: the [limits] projects reminder and marks", async () => {
+      const peLink = peBody("home-laptop").querySelectorAll("a").find((a) => (a.getAttribute("href") || "").endsWith("docs/runners.md#a-runners-projects"));
+      expect(peLink && text(peBody("home-laptop")).includes("only if its own runner.toml lists that project under [limits] projects too")
+        && !peBody("home-laptop").querySelector(".flag-inline") && !text(peBody("home-laptop")).includes("has not reported its configuration"),
+        "runners: Edit projects reminds of the runner's own [limits] projects with a link to docs/runners.md; nothing marked where its runner.toml allows both");
+      expect(peLabel("build-box", "maintainer/maity").includes("its runner.toml does not allow it") && !peLabel("build-box", "maintainer/sample").includes("runner.toml")
+        && peBody("build-box").querySelectorAll(".flag-inline").length === 1,
+        "runners: a project the runner's advertised projects leave out is marked, the other not " + JSON.stringify([peLabel("build-box", "maintainer/maity"), peLabel("build-box", "maintainer/sample")]));
+      expect(!peBody("fresh-box").querySelector(".flag-inline")
+        && text(peBody("fresh-box")).includes("The runner has not reported its configuration yet, so which of these projects its runner.toml allows cannot be shown."),
+        "runners: a runner that has not reported marks nothing and says it cannot tell");
+    });
     // Unticking both on home-laptop: one question, the agents each detach closes, read now;
     // declined, nothing is sent and the ticks stay as chosen, through a periodic redraw too.
-    peBoxes("home-laptop").forEach((b) => { b.checked = false; b.dispatch("change"); });
-    peBody("home-laptop").dispatch("submit"); await settle();
-    expect(peAsked.length === 1 && peAsked[0] === "Detach home-laptop from 2 projects?\n"
-      + "maintainer/maity: the hub closes the placements of the 2 agents it runs there, and the runner stops them.\n"
-      + "maintainer/sample: nothing runs on it there." && !peSent.length,
-      "runners: one confirm before detaching names the agents it closes per project; declined, nothing is sent " + JSON.stringify([peAsked, peSent]));
-    const peHeld = peBoxes("home-laptop")[1];
-    document.activeElement = peHeld;
-    await fireIntervals(); await settle();
-    expect(!peBody("home-laptop").hidden && JSON.stringify(peTicks("home-laptop")) === JSON.stringify([["maintainer-maity", false], ["maintainer-sample", false]])
-      && document.activeElement !== peHeld && document.activeElement === peBoxes("home-laptop")[1],
-      "runners: the periodic redraw keeps Edit projects open with what was ticked, the focus on the same box");
+    await peStep("runners: one confirm before detaching", async () => {
+      peBoxes("home-laptop").forEach((b) => { b.checked = false; b.dispatch("change"); });
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && peAsked[0] === "Detach home-laptop from 2 projects?\n"
+        + "maintainer/maity: the hub closes the placements of the 2 agents it runs there, and the runner stops them.\n"
+        + "maintainer/sample: nothing runs on it there." && !peSent.length,
+        "runners: one confirm before detaching names the agents it closes per project; declined, nothing is sent " + JSON.stringify([peAsked, peSent]));
+      const peHeld = peBoxes("home-laptop")[1];
+      document.activeElement = peHeld;
+      await peRedraw();
+      expect(!peBody("home-laptop").hidden && peTicked("home-laptop", [["maintainer/maity", false], ["maintainer/sample", false]])
+        && document.activeElement !== peHeld && document.activeElement === peBoxes("home-laptop")[1],
+        "runners: the periodic redraw keeps Edit projects open with what was ticked, the focus on the same box");
+    });
     // Confirmed: exactly the two DELETEs; the one the hub refuses is said with its code and words,
-    // the boxes follow what is attached now, and the focus goes to the result.
-    peAnswer = true; peAsked.length = 0;
-    peRefuse["DELETE maintainer/sample"] = new win.Maity.api.ApiError("the hub is busy, try again", 503, "/projects/maintainer/sample/runners/rnr-0002", "unavailable");
-    peBody("home-laptop").dispatch("submit"); await settle();
-    const peResult = (name) => card(name).querySelector(".runner-projects-result");
-    expect(peAsked.length === 1 && JSON.stringify(peSent) === JSON.stringify([["DELETE", "/projects/maintainer/maity/runners/rnr-0002"], ["DELETE", "/projects/maintainer/sample/runners/rnr-0002"]]),
-      "runners: Save detaches exactly the unticked projects, nothing else " + JSON.stringify(peSent));
-    expect(JSON.stringify(peTicks("home-laptop")) === JSON.stringify([["maintainer-maity", false], ["maintainer-sample", true]])
-      && text(peResult("home-laptop")).includes("1 change did not go through. The boxes show where it is allowed now.")
-      && text(peResult("home-laptop")).includes("Detached from maintainer/maity.")
-      && text(peResult("home-laptop")).includes("Detaching it from maintainer/sample failed (unavailable): the hub is busy, try again")
-      && peResult("home-laptop").getAttribute("aria-live") === "polite" && document.activeElement === peResult("home-laptop"),
-      "runners: a partial failure says what changed and what did not, and why; the boxes show the real state, the focus on the result " + JSON.stringify(text(peResult("home-laptop"))));
+    // the boxes follow what is attached now, and the focus goes to the result, kept there by the
+    // periodic redraw.
+    await peStep("runners: Save detaches, a partial failure said", async () => {
+      peAnswer = true; peAsked.length = 0;
+      peRefuse["DELETE maintainer/sample"] = new win.Maity.api.ApiError("the hub is busy, try again", 503, "/projects/maintainer/sample/runners/rnr-0002", "unavailable");
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && JSON.stringify(peSent) === JSON.stringify([["DELETE", "/projects/maintainer/maity/runners/rnr-0002"], ["DELETE", "/projects/maintainer/sample/runners/rnr-0002"]]),
+        "runners: Save detaches exactly the unticked projects, nothing else " + JSON.stringify(peSent));
+      expect(peTicked("home-laptop", [["maintainer/maity", false], ["maintainer/sample", true]])
+        && text(peResult("home-laptop")).includes("1 change did not go through. The boxes show where it is allowed now.")
+        && text(peResult("home-laptop")).includes("Detached from maintainer/maity.")
+        && text(peResult("home-laptop")).includes("Detaching it from maintainer/sample failed (unavailable): the hub is busy, try again")
+        && peResult("home-laptop").getAttribute("aria-live") === "polite" && document.activeElement === peResult("home-laptop"),
+        "runners: a partial failure says what changed and what did not, and why; the boxes show the real state, the focus on the result " + JSON.stringify(text(peResult("home-laptop"))));
+      const before = peResult("home-laptop");
+      await peRedraw();
+      expect(peResult("home-laptop") !== before && document.activeElement === peResult("home-laptop") && text(peResult("home-laptop")).includes("Detached from maintainer/maity."),
+        "runners: the periodic redraw keeps the focus on Edit projects' result");
+    });
     // Attaching asks nothing: build-box ticked in both, one refused.
-    peSent.length = 0; peAsked.length = 0;
-    peRefuse["POST maintainer/sample"] = new win.Maity.api.ApiError("you may not bring an agent of your own here", 403, "/projects/maintainer/sample/runners", "forbidden");
-    peBoxes("build-box").forEach((b) => { b.checked = true; b.dispatch("change"); });
-    peBody("build-box").dispatch("submit"); await settle();
-    expect(!peAsked.length && JSON.stringify(peSent) === JSON.stringify([["POST", "/projects/maintainer/maity/runners", { runner_id: "rnr-0003" }],
-      ["POST", "/projects/maintainer/sample/runners", { runner_id: "rnr-0003" }]])
-      && JSON.stringify(peTicks("build-box")) === JSON.stringify([["maintainer-maity", true], ["maintainer-sample", false]])
-      && text(peResult("build-box")).includes("Allowed in maintainer/maity.")
-      && text(peResult("build-box")).includes("Allowing it in maintainer/sample failed (forbidden): you may not bring an agent of your own here"),
-      "runners: Save attaches exactly the newly ticked projects without a confirm; a refusal is said per project " + JSON.stringify([peSent, text(peResult("build-box"))]));
+    await peStep("runners: Save attaches", async () => {
+      peReset();
+      peRefuse["POST maintainer/sample"] = new win.Maity.api.ApiError("you may not bring an agent of your own here", 403, "/projects/maintainer/sample/runners", "forbidden");
+      peBoxes("build-box").forEach((b) => { b.checked = true; b.dispatch("change"); });
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(!peAsked.length && JSON.stringify(peSent) === JSON.stringify([["POST", "/projects/maintainer/maity/runners", { runner_id: "rnr-0003" }],
+        ["POST", "/projects/maintainer/sample/runners", { runner_id: "rnr-0003" }]])
+        && peTicked("build-box", [["maintainer/maity", true], ["maintainer/sample", false]])
+        && text(peResult("build-box")).includes("Allowed in maintainer/maity.")
+        && text(peResult("build-box")).includes("Allowing it in maintainer/sample failed (forbidden): you may not bring an agent of your own here"),
+        "runners: Save attaches exactly the newly ticked projects without a confirm; a refusal is said per project " + JSON.stringify([peSent, text(peResult("build-box"))]));
+    });
     // Saved with nothing changed: nothing sent, said so.
-    peSent.length = 0;
-    peBody("build-box").dispatch("submit"); await settle();
-    expect(!peSent.length && text(peResult("build-box")) === "Nothing to change: the boxes show where it is allowed now.",
-      "runners: Save without a change sends nothing");
+    await peStep("runners: Save without a change", async () => {
+      peSent.length = 0;
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(!peSent.length && text(peResult("build-box")) === "Nothing to change: the boxes show where it is allowed now.",
+        "runners: Save without a change sends nothing");
+    });
     // Cancel puts the ticks back, closes it and gives the focus to Edit projects.
-    peBoxes("build-box")[0].checked = false; peBoxes("build-box")[0].dispatch("change");
-    btn(peBody("build-box"), "Cancel").click(); await tick();
-    expect(peBody("build-box").hidden && peToggle("build-box").getAttribute("aria-expanded") === "false" && document.activeElement === peToggle("build-box")
-      && JSON.stringify(peTicks("build-box")) === JSON.stringify([["maintainer-maity", true], ["maintainer-sample", false]]) && !peSent.length,
-      "runners: Cancel discards the ticks, closes Edit projects and gives the focus back");
-    } else {
-      expect(false, "runners: Edit projects' ticks, marks, confirm, saves, partial failure and Cancel could not be checked: no Edit projects");
-    }
-    win.Maity.api.getAll = peAll; win.Maity.api.post = pePost; win.Maity.api.del = peDel; win.confirm = peConfirm;
+    await peStep("runners: Cancel", async () => {
+      peBoxes("build-box")[0].checked = false; peBoxes("build-box")[0].dispatch("change");
+      btn(peBody("build-box"), "Cancel").click(); await tick();
+      expect(peBody("build-box").hidden && peToggle("build-box").getAttribute("aria-expanded") === "false" && document.activeElement === peToggle("build-box")
+        && peTicked("build-box", [["maintainer/maity", true], ["maintainer/sample", false]]) && !peSent.length,
+        "runners: Cancel discards the ticks, closes Edit projects and gives the focus back");
+    });
+    delete peRefuse["POST maintainer/sample"]; delete peRefuse["DELETE maintainer/sample"];
+    // An attach and a detach in one save: declining the question sends neither; the ticks stay and
+    // the form is free again.
+    await peStep("runners: declining a mixed save", async () => {
+      peReset(); peAnswer = false;
+      await peOpen("build-box");
+      peTick("build-box", "maintainer/maity", false); peTick("build-box", "maintainer/sample", true);
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && peAsked[0] === "Detach build-box from 1 project?\nmaintainer/maity: nothing runs on it there." && !peSent.length
+        && peTicked("build-box", [["maintainer/maity", false], ["maintainer/sample", true]])
+        && !btn(peBody("build-box"), "Save").disabled && !btn(peBody("build-box"), "Cancel").disabled && peBoxes("build-box").every((b) => !b.disabled),
+        "runners: declining the question of a save that attaches and detaches sends neither; the ticks stay, the form free " + JSON.stringify([peAsked, peSent]));
+      btn(peBody("build-box"), "Cancel").click(); await tick();
+    });
+    // What is not saved is only the boxes changed (review A3248): a project attached or detached
+    // elsewhere meanwhile that was not touched here is left as it is by Save.
+    await peStep("runners: an untouched project detached elsewhere", async () => {
+      peReset(); peAttached["rnr-0003"] = ["maintainer/maity"]; await peRedraw();
+      await peOpen("build-box");
+      peTick("build-box", "maintainer/sample", true);
+      peAttached["rnr-0003"] = []; await peRedraw();
+      expect(peTicked("build-box", [["maintainer/maity", false], ["maintainer/sample", true]]),
+        "runners: after a redraw an untouched box follows a detach elsewhere, the changed one keeps its tick " + JSON.stringify(peTicks("build-box")));
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(!peAsked.length && JSON.stringify(peSent) === JSON.stringify([["POST", "/projects/maintainer/sample/runners", { runner_id: "rnr-0003" }]]),
+        "runners: Save does not attach again a project detached elsewhere that was not touched here " + JSON.stringify(peSent));
+    });
+    await peStep("runners: an untouched project attached elsewhere", async () => {
+      peReset(); peAnswer = true;
+      peTick("build-box", "maintainer/sample", false);
+      peAttached["rnr-0003"] = ["maintainer/sample", "maintainer/maity"]; await peRedraw();
+      expect(peTicked("build-box", [["maintainer/maity", true], ["maintainer/sample", false]]),
+        "runners: after a redraw an untouched box follows an attach elsewhere " + JSON.stringify(peTicks("build-box")));
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && !peAsked[0].includes("maintainer/maity") && JSON.stringify(peSent) === JSON.stringify([["DELETE", "/projects/maintainer/sample/runners/rnr-0003"]]),
+        "runners: Save does not detach a project attached elsewhere that was not touched here " + JSON.stringify([peAsked, peSent]));
+    });
+    // One save at a time: from the press on, while the agents are read for the question, the
+    // boxes, Save and Cancel are held; a second Save asks and sends nothing more.
+    await peStep("runners: one save at a time", async () => {
+      peReset(); peAnswer = true;
+      peAttached["rnr-0002"] = ["maintainer/sample"]; await peRedraw();
+      await peOpen("home-laptop");
+      peTick("home-laptop", "maintainer/sample", false);
+      const hold = peHold(); peCountGate = hold.gate;
+      peBody("home-laptop").dispatch("submit"); await tick();
+      const held = peHeldNow("home-laptop");
+      peBody("home-laptop").dispatch("submit"); await tick();
+      btn(peBody("home-laptop"), "Cancel").click(); await tick();
+      const open = !peBody("home-laptop").hidden;
+      peCountGate = null; hold.open(); await settle();
+      expect(held, "runners: while a save runs its boxes, Save and Cancel are disabled");
+      expect(open && peAsked.length === 1 && JSON.stringify(peSent) === JSON.stringify([["DELETE", "/projects/maintainer/sample/runners/rnr-0002"]]),
+        "runners: a second Save and Cancel while a save runs do nothing: one question, one request " + JSON.stringify([open, peAsked.length, peSent]));
+      expect(!btn(peBody("home-laptop"), "Save").disabled && !btn(peBody("home-laptop"), "Cancel").disabled, "runners: the form is free again once the save ended");
+    });
+    // The agents a detach closes, unknown when neither the attachment nor the runner's own list
+    // could be read: said so, never "nothing runs".
+    await peStep("runners: an unknown count", async () => {
+      peReset(); peAnswer = false;
+      peAttached["rnr-0002"] = ["maintainer/maity"]; peLinesFail = true; await peRedraw();
+      peCountFail = true;
+      peTick("home-laptop", "maintainer/maity", false);
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && peAsked[0] === "Detach home-laptop from 1 project?\n"
+        + "maintainer/maity: how many agents it runs there could not be read; the hub closes the placements of any it runs there, and the runner stops them." && !peSent.length,
+        "runners: the question says when the agents a detach closes could not be read " + JSON.stringify(peAsked));
+      peReset(); peLinesFail = false; await peRedraw();
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && !peAsked[0].includes("could not be read"), "runners: with the runner's own list read, the question counts from it " + JSON.stringify(peAsked));
+      peCountFail = false;
+      btn(peBody("home-laptop"), "Cancel").click(); await tick();
+    });
+    // Left while the agents are read: no question on the next page, nothing sent.
+    await peStep("runners: leaving during a save", async () => {
+      peReset(); peAnswer = true;
+      await peOpen("home-laptop");
+      peTick("home-laptop", "maintainer/maity", false);
+      const hold = peHold(); peCountGate = hold.gate;
+      peBody("home-laptop").dispatch("submit"); await tick();
+      await go("#/all");
+      peCountGate = null; hold.open(); await settle();
+      expect(!peAsked.length && !peSent.length, "runners: a save whose page was left asks nothing and sends nothing " + JSON.stringify([peAsked, peSent]));
+      await go("#/runners"); await settle();
+    });
+    // A periodic read during a save draws new runners: the answers go onto the one drawn now,
+    // and a project attached elsewhere meanwhile stays, even when the read after fails.
+    await peStep("runners: a redraw during a save", async () => {
+      peReset();
+      await peOpen("fresh-box");
+      peTick("fresh-box", "maintainer/maity", true);
+      const hold = peHold(); pePostGate = hold.gate;
+      peBody("fresh-box").dispatch("submit"); await tick();
+      peAttached["rnr-0098"] = ["maintainer/sample"]; await peRedraw();
+      const heldOnRedraw = peHeldNow("fresh-box");
+      peRunnersFail = true; pePostGate = null; hold.open(); await settle();
+      peRunnersFail = false;
+      expect(heldOnRedraw, "runners: a redraw during a save draws the form held");
+      expect(peTicked("fresh-box", [["maintainer/maity", true], ["maintainer/sample", true]]) && text(peResult("fresh-box")).includes("Allowed in maintainer/maity."),
+        "runners: a save's answers go onto the runner drawn now, a project attached meanwhile kept, though the read after failed " + JSON.stringify(peTicks("fresh-box")));
+    });
+    // already_attached counts as done.
+    await peStep("runners: already attached", async () => {
+      peReset(); peAttached["rnr-0003"] = ["maintainer/maity"]; await peRedraw();
+      peRefuse["POST maintainer/sample"] = new win.Maity.api.ApiError("the runner is attached already", 409, "/projects/maintainer/sample/runners", "already_attached");
+      await peOpen("build-box");
+      peTick("build-box", "maintainer/sample", true);
+      peAttached["rnr-0003"] = ["maintainer/maity", "maintainer/sample"]; // attached elsewhere, not drawn yet
+      peBody("build-box").dispatch("submit"); await settle();
+      delete peRefuse["POST maintainer/sample"];
+      expect(text(peResult("build-box")).includes("Allowed in maintainer/sample; it was already.") && text(peResult("build-box")).includes("Saved.")
+        && peTicked("build-box", [["maintainer/maity", true], ["maintainer/sample", true]]),
+        "runners: an attach the hub answers already_attached is said as done, its box ticked " + JSON.stringify(text(peResult("build-box"))));
+    });
+    // capabilities.projects [] is a report that allows nothing: both marked, not "unreported".
+    await peStep("runners: an empty capabilities.projects", async () => {
+      peExtra[0].capabilities = { projects: [] }; await peRedraw();
+      expect(peBody("fresh-box").querySelectorAll(".flag-inline").length === 2 && !text(peBody("fresh-box")).includes("has not reported its configuration"),
+        "runners: a runner reporting no projects marks every box, and is not unreported");
+      peExtra[0].capabilities = null; await peRedraw();
+    });
+    // The list follows the projects one administers as GET /me reads them again.
+    await peStep("runners: the list follows the session's projects", async () => {
+      let demoted = ["maintainer/sample"], added = [];
+      win.Maity.api.get = (p, ...rest) => (p !== "/me" ? peGet(p, ...rest) : peGet(p, ...rest).then((me) => Object.assign({}, me,
+        { projects: me.projects.map((x) => (demoted.includes(x.full_name) ? Object.assign({}, x, { trust: "member" }) : x)).concat(added) })));
+      peReset(); peAnswer = true;
+      peAttached["rnr-0002"] = ["maintainer/maity"]; await peRedraw();
+      await peOpen("home-laptop");
+      peTick("home-laptop", "maintainer/sample", true);
+      await peRedraw(); await peRedraw();
+      expect(JSON.stringify(peTicks("home-laptop").map((x) => x[0])) === JSON.stringify(["maintainer/maity"]),
+        "runners: a project one no longer administers leaves Edit projects at the next redraw " + JSON.stringify(peTicks("home-laptop")));
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(!peSent.length && !peAsked.length, "runners: a change on a project one no longer administers is dropped, Save sends nothing for it " + JSON.stringify(peSent));
+      demoted = []; await peRedraw(); await peRedraw();
+      expect(peTicked("home-laptop", [["maintainer/maity", true], ["maintainer/sample", false]]),
+        "runners: administered again, the dropped change does not come back " + JSON.stringify(peTicks("home-laptop")));
+      // Two names that read alike with the slash made a hyphen: each label is its own box's.
+      added = [{ id: "prj-ab0000000001", slug: "c", full_name: "a-b/c", name: "C", state: "build", trust: "owner", role: "coder" },
+        { id: "prj-ab0000000002", slug: "b-c", full_name: "a/b-c", name: "B-c", state: "build", trust: "owner", role: "coder" }];
+      await peRedraw(); await peRedraw();
+      const twins = ["a-b/c", "a/b-c"].map((n) => peBoxes("home-laptop").find((b) => peName(b) === n));
+      const twinLabels = twins.map((b) => b && peBody("home-laptop").querySelectorAll("label").filter((l) => l.getAttribute("for") === b.getAttribute("id")));
+      expect(twins.every(Boolean) && twins[0].getAttribute("id") !== twins[1].getAttribute("id")
+        && twinLabels.every((ls, i) => ls.length === 1 && ls[0].childNodes.includes(twins[i]) && text(ls[0]).includes(["a-b/c", "a/b-c"][i])),
+        "runners: a-b/c and a/b-c get boxes of their own, each label naming its own box " + JSON.stringify(twins.map((b) => b && b.getAttribute("id"))));
+      added = []; demoted = ["maintainer/sample"];
+      peAttached["rnr-0002"] = ["maintainer/maity", "maintainer/sample"];
+      await peRedraw(); await peRedraw();
+      expect(text(peBody("home-laptop")).includes("It is also allowed in maintainer/sample, which you do not administer; those stay as they are."),
+        "runners: a project it is allowed in that one does not administer is named, not listed");
+      demoted = ["maintainer/sample", "maintainer/maity"];
+      await peRedraw(); await peRedraw();
+      expect(!peBoxes("home-laptop").length && text(peBody("home-laptop")).includes("You administer no project to allow it in.") && !btn(peBody("home-laptop"), "Save"),
+        "runners: administering no project, Edit projects says so and offers no Save");
+      win.Maity.api.get = peGet;
+      await peRedraw(); await peRedraw();
+    });
+    win.Maity.api.getAll = peAll; win.Maity.api.post = pePost; win.Maity.api.del = peDel; win.Maity.api.get = peGet; win.confirm = peConfirm;
     peProto.focus = peFocus; document.activeElement = undefined;
     await go("#/all"); await go("#/runners"); await tick();
   }

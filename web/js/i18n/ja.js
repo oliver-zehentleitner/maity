@@ -4748,6 +4748,7 @@ window.MAITY_I18N["ja"] = {
     "other": "{project}: ハブは、そこで動いている {count} 個のエージェントの配置を閉じ、ランナーがそれらを停止します。"
   },
   "runners.projects.detach.line.none": "{project}: そこでは何も動いていません。",
+  "runners.projects.detach.line.unknown": "{project}: そこで動いているエージェントの数を読み取れませんでした。ハブはそこで動いているエージェントの配置をすべて閉じ、ランナーがそれらを停止します。",
   "runners.projects.detach_failed": "{project} から切り離せませんでした ({code}): {reason}",
   "runners.projects.detached": "{project} から切り離しました。",
   "runners.projects.docs": "ランナーのプロジェクトの設定方法 (docs/runners.md)",
