@@ -1420,6 +1420,7 @@ def test_emit_announces_its_audience_and_watchers_after_the_commit(
         frozenset({f"member:{world.other.agent_id}", f"watchers:{world.card}"}),
         frozenset({world.reader.membership_id}),
         False,
+        bell=False,  # a card's update wakes no held bell (`notifications.bell_wake`)
     )
     assert hints[merged].always is True
 

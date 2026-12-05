@@ -1,6 +1,7 @@
 """Wake-ups across replicas on PostgreSQL (hub/context/replicas.md 387c2409).
 
-`events.emit` adds `pg_notify('maity_events', '<project_id>:<seq>')` to the writing transaction;
+`events.emit` adds `pg_notify('maity_events', '<project_id>:<seq>')` to the writing transaction,
+the seq with a leading `0` for an event that wakes no bell (`events.notice`, 7030a981);
 PostgreSQL delivers it at commit. Each process holds one connection outside the pool that runs
 `LISTEN maity_events` in a thread and hands every wake-up to the notifier, as a commit in this
 process does, so a long-poll on one replica wakes when another writes. The same connection
@@ -208,8 +209,9 @@ def held(
     safety: float | None = None,
 ) -> Held:
     """Hold a bell or device-code wait (`wait_key`, one per key as before), woken by `ring`
-    of `ring_key` and by every event in `project_ids`. A newer wait of the same key in this
-    process wakes the older one at once. `slow` and `safety`: see `Held`."""
+    of `ring_key` and by the events in `project_ids`: a bell by those that wake bells
+    (`notifications.bell_wake`), any other kind by every one. A newer wait of the same key in
+    this process wakes the older one at once. `slow` and `safety`: see `Held`."""
     if engine.dialect.name != "postgresql":
         return Held(poll)
     waiter = longpoll.Waiter(
@@ -218,6 +220,7 @@ def held(
         session_id=None,
         loop=asyncio.get_running_loop(),
         project_ids=project_ids,
+        bell=kind == "bell",
     )
     longpoll.registry.enter(waiter)
     digest = _digest(kind, ring_key)
@@ -229,15 +232,16 @@ def held(
 def supersede(payload: str) -> None:
     """A wait opened somewhere: every wait of the same key here that started before it ends.
     This process's own announcement comes back too and ends nothing (it is not older)."""
-    digest, _, started = payload.rpartition(":")
-    if not digest or not started.isdigit():
+    digest, _, digits = payload.rpartition(":")
+    # The start is microseconds on the database clock (`_announce`), which a `bigint` holds
+    # for every timestamp PostgreSQL has; anything longer is no start (`events.bigint`).
+    started = events.bigint(digits) if digest else None
+    if started is None:
         log.warning("a supersede notice that is not <hash>:<start> was ignored")
         return
     with _held_lock:
         older = [
-            (token, end)
-            for token, (begun, end) in _held.get(digest, {}).items()
-            if begun < int(started)
+            (token, end) for token, (begun, end) in _held.get(digest, {}).items() if begun < started
         ]
         for token, _ in older:
             _held[digest].pop(token, None)
@@ -246,12 +250,14 @@ def supersede(payload: str) -> None:
 
 
 def handle(payload: str) -> None:
-    """One wake-up: `<project_id>:<seq>`; anything else is ignored."""
-    project_id, _, seq = payload.rpartition(":")
-    if not project_id or not seq.isdigit():
+    """One wake-up: `<project_id>:<seq>`, marked or not as waking no bell (`events.notice`);
+    anything else is ignored."""
+    found = events.parse_notice(payload)
+    if found is None:
         log.warning("a wake-up that is not <project>:<seq> was ignored")
         return
-    events.notifier.notify_from_elsewhere(project_id, int(seq))
+    project_id, seq, bell = found
+    events.notifier.notify_from_elsewhere(project_id, seq, bell=bell)
 
 
 # --- what no replica may keep using (hub/context/replicas.md 83da2bfa) ----------------------
@@ -312,9 +318,12 @@ def forgotten(payload: str) -> None:
     if kind == "repository" and rest:
         _forget_reads(rest)
         return
-    app_id, _, installation = rest.rpartition(":")
-    if kind == "token" and app_id and installation.isdigit():
-        github_app.forget_token(app_id, int(installation))
+    app_id, _, digits = rest.rpartition(":")
+    # An installation id as its column holds it (`forge_link.installation_id`, a
+    # `bigint`): a longer digit string names none (`events.bigint`).
+    installation = events.bigint(digits) if kind == "token" and app_id else None
+    if installation is not None:
+        github_app.forget_token(app_id, installation)
         return
     log.warning("a notice to forget that names nothing known was ignored")
 

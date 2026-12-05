@@ -240,7 +240,9 @@ async def list_notifications(
     token = object()
     _holding[session] = token  # held before the announcement, which may supersede it at once
     # Woken by an event in the human's projects and by the human's own records and read
-    # marks; every event there wakes it, and the stamp tells whether the answer moved. With
+    # marks; every event there that wakes bells does (`notifications.bell_wake`: not one of
+    # a kind on `listing.QUIET_KINDS`, nor a message that names no human), and the stamp
+    # tells whether the answer moved. With
     # nothing woken it looks again only at the bell's slow safety re-check while this process
     # listens (`wakeups.BELL_SAFETY_SECONDS`, longer than a wait: only the deadline's look),
     # unless a seat of the human follows the clock.
