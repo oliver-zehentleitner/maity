@@ -8,7 +8,9 @@
   `docs/install/quickstart.md`, `docs/install/README.md` and `docs/api.md`.
   The renderer now moves such a block to the start of the line before it
   renders the page (`tools/site_fences.py`); what the code indents itself
-  is kept, and a fence at the start of the line is read as before.
+  is kept, and a fence at the start of the line is read as before. A step's
+  text after such a block stays text. On the site the block ends its list:
+  the next step starts a new one and keeps its number.
 
 ### Changed
 

@@ -227,6 +227,59 @@ class SiteDocsTest(unittest.TestCase):
         # and a line break.
         self.assertEqual([code for code in self.inline_code(body) if re.match(r"(?:sh|toml)?[ ]*\n", code)], [])
 
+    def test_the_install_guides_text_after_a_block_is_prose(self):
+        # Reviews A3252 and A3253: fenced_code sets a block apart with a blank line on each
+        # side, so the step's text after a moved block started anew at five columns and was
+        # an indented code block, backticks and all, with a Copy button. It moves with it.
+        repo = Path(__file__).resolve().parent.parent
+        body, _ = site_docs.render((repo / "docs/install/README.md").read_text(encoding="utf-8"), {})
+        blocks = self.blocks(body)
+        prose = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<pre>.*?</pre>", "", body, flags=re.S)))
+        for sentence in (
+            "kubectl port-forward is not pod traffic and arrives on loopback",
+            "Check from outside that the public address no longer reaches the hub",
+            "Then check that the public address answers.",
+        ):
+            self.assertEqual([code for _, code in blocks if sentence.removeprefix("kubectl port-forward ") in code], [], sentence)
+            self.assertIn(sentence, prose)
+        self.assertEqual([code for _, code in blocks if "`kubectl port-forward`" in code], [])
+        self.assertIn("<code>kubectl port-forward</code> is not pod traffic", body)
+        self.assertRegex(body, r"<p>\s*<code>kubectl port-forward</code> is not pod traffic")
+        self.assertRegex(body, r"<p>\s*Then check that the public address answers\.")
+        # The four blocks of the restore and the roles steps are blocks, each once.
+        for start in (
+            "sh -eu -c '\n  ctx=$1\n  k() { kubectl --context \"$ctx\" -n maity \"$@\"; }\n  want=",
+            "sh -eu -c '\n  ctx=$1 f=hub-ingress-rules.json\n  k() { kubectl --context \"$ctx\" -n maity \"$@\"; }\n  rules() {",
+            "(umask 077; for v in MAITY_DB_OWNER_PASSWORD MAITY_DB_APP_PASSWORD; do\n   printf ",
+        ):
+            self.assertTrue([1 for lang, code in blocks if lang == "sh" and code.startswith(start)], start)
+
+    def test_no_page_shows_text_after_a_block_as_code(self):
+        repo = Path(__file__).resolve().parent.parent
+        nav = site_docs.yaml.safe_load((repo / "docs/nav.yml").read_text(encoding="utf-8"))
+        for src in [entry["src"] for group in nav for entry in group["pages"] if "src" in entry]:
+            with self.subTest(src=src):
+                body, _ = site_docs.render((repo / src).read_text(encoding="utf-8"), {})
+                for _, code in self.blocks(body):
+                    self.assertNotIn("`kubectl port-forward` is not pod traffic", code)
+                    self.assertNotIn("Then check that the public address answers.", code)
+
+    def test_a_fence_left_open_in_one_step_leaves_the_next_steps_block_alone(self):
+        fence = "```"
+        body, _ = site_docs.render(f"1. One:\n\n   {fence}sh\n   first\n\n2. Two:\n\n   {fence}sh\n   second\n   {fence}\n\n3. Three\n", {})
+        self.assertEqual(self.blocks(body), [("sh", "second\n")])
+        self.assertRegex(body, r'<ol start="2">\s*<li>\s*(?:<p>)?Two:')
+        self.assertRegex(body, r'<ol start="3">\s*<li>\s*(?:<p>)?Three')
+
+    def test_an_open_fence_at_the_line_start_is_read_as_without_the_pass(self):
+        # Review A3253: a block moved under an open fence closed that fence, and the block's
+        # body left the code as raw HTML. Such a page renders as Markdown alone renders it.
+        fence = "```"
+        text = f"{fence}sh\nleft open\n\n- item\n\n  {fence}\n  <script>alert(1)</script>\n  {fence}\n"
+        self.assertEqual(site_fences.dedent_fences(text), text)
+        body, _ = site_docs.render(text, {})
+        self.assertEqual(body, site_docs.markdown.markdown(text, extensions=site_docs.EXTENSIONS, output_format="html"))
+
     def test_the_other_pages_fences_under_list_items_are_blocks(self):
         repo = Path(__file__).resolve().parent.parent
         for src, lang, start in (
