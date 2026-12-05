@@ -43,6 +43,7 @@ WHITE_FLAG, RAINBOW, HEART, FIRE, MEDIUM_SKIN = (
     u(0x1F3FD),
 )
 KEYCAP = u(0x20E3)
+BACKSLASH = u(0x5C)
 
 
 def tags(text: str) -> str:
@@ -170,6 +171,23 @@ class AllowsTest(unittest.TestCase):
         self.assertEqual(iu.findings_in(f"{BOM}line\n"), [])
         self.assertEqual(codes(f"line\n{BOM}line\n"), ["U+FEFF"])
 
+    def test_the_emoji_join_rule_agrees_with_the_hubs_name_rule(self) -> None:
+        # Parity with plain_text.plain_name for U+200D and U+FE0F: the tool flags one of them
+        # exactly when the hub refuses the name. Keycaps only on their own bases, since the
+        # hub also refuses a misplaced U+20E3, which this check does not flag.
+        bases = ["a", "1", "#", u(0x00A9), u(0x2122), u(0x231A), u(0x2800), HEART, WOMAN,
+                 LAPTOP, MEDIUM_SKIN, WHITE_FLAG, RAINBOW]
+        samples = [b + VS16 for b in bases] + [b + VS16 + KEYCAP for b in "1#*"]
+        samples += [b + ZWJ + c for b in bases for c in bases]
+        samples += [b + VS16 + ZWJ + c for b in bases for c in bases]
+        samples += [ZWJ + c for c in bases] + [b + ZWJ for b in bases]
+        mismatches = []
+        for text in samples:
+            flagged = any(ch in (ZWJ, VS16) for _, _, ch, _ in iu.findings_in(text))
+            if flagged == iu.plain_text.plain_name(text):
+                mismatches.append(" ".join(f"U+{ord(ch):04X}" for ch in text))
+        self.assertEqual(mismatches, [])
+
     def test_an_allowed_code_point_passes_and_the_others_do_not(self) -> None:
         text = f"a{ZWSP}b{ZWNJ}" + tags("x")
         self.assertEqual(codes(text), ["U+200B", "U+200C", "U+E0078"])
@@ -261,8 +279,131 @@ class FilesTest(unittest.TestCase):
         (self.root / "latin1.txt").write_bytes(b"caf\xe9\n")
         code, out, err = self.run_main(str(self.root / "img.png"), str(self.root / "latin1.txt"))
         self.assertEqual(code, 0)
-        self.assertIn("img.png: skipped, binary or not UTF-8", err)
-        self.assertIn("latin1.txt: skipped, binary or not UTF-8", err)
+        self.assertIn("img.png: skipped, binary (a NUL byte in its first 8 KiB)", err)
+        # Not UTF-8 but no NUL: read, the stray byte as U+FFFD, which shows.
+        self.assertNotIn("latin1.txt", err)
+        self.assertIn("1 file(s) checked", out)
+
+    def test_a_stray_byte_does_not_hide_the_rest_of_a_text_file(self) -> None:
+        # Git shows this file as text; one 0xFF byte must not make it skipped.
+        (self.root / "a.md").write_bytes(("x" + tags("hide") + "\n").encode() + b"\xff\n")
+        code, out, err = self.run_main(str(self.root / "a.md"))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out.splitlines()), 4)
+        self.assertNotIn("skipped", err)
+
+    def test_a_symlink_target_is_checked_and_the_link_not_followed(self) -> None:
+        (self.root / "outside.md").write_text(f"a{RLO}b\n", encoding="utf-8")
+        os.symlink("outside.md", self.root / "fine-link")
+        os.symlink("x" + tags("run") + "y", self.root / "bad-link")
+        code, out, _ = self.run_main(
+            str(self.root / "fine-link"), str(self.root / "bad-link")
+        )
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # The fine link's target file holds U+202E, but the link is not followed.
+        self.assertFalse([line for line in lines if "fine-link" in line], lines)
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all("bad-link: the link target holds U+E00" in line for line in lines))
+
+    def test_a_dangling_symlink_with_a_clean_target_passes(self) -> None:
+        os.symlink("does/not/exist", self.root / "dangling")
+        code, _, _ = self.run_main(str(self.root / "dangling"))
+        self.assertEqual(code, 0)
+
+    def test_a_committed_symlink_target_is_checked_in_a_diff(self) -> None:
+        self.git("init", "-q")
+        self.write("a.md", "a\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "base")
+        base = self.git("rev-parse", "HEAD")
+        # A leading U+FEFF: a link target gets no byte-order-mark exemption.
+        os.symlink(BOM + "a.md", self.root / "link")
+        self.git("add", ".")
+        self.git("commit", "-qm", "link")
+        code, out, _ = self.run_main("--diff", base)
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            out, "link: the link target holds U+FEFF ZERO WIDTH NO-BREAK SPACE (zero-width)\n"
+        )
+
+    def test_names_get_no_bom_tab_or_line_end_exemption(self) -> None:
+        cases = ((BOM + "a.md", 0xFEFF), ("a\tb.md", 0x09), ("a\rb.md", 0x0D), ("a\nb.md", 0x0A))
+        for name, code in cases:
+            with self.subTest(code=f"U+{code:04X}"):
+                found = iu.findings_in(name, name=True)
+                self.assertEqual([f"U+{ord(ch):04X}" for _, _, ch, _ in found], [f"U+{code:04X}"])
+
+    def test_a_root_file_name_with_a_leading_bom_or_a_tab_fails(self) -> None:
+        self.git("init", "-q")
+        self.write(BOM + "readme.md", "fine\n")
+        self.write("a\tb.md", "fine\n")
+        self.git("add", ".")
+        code, out, _ = self.run_main("--all")
+        self.assertEqual(code, 1)
+        self.assertIn("the file name holds U+FEFF", out)
+        self.assertIn("the file name holds U+0009", out)
+
+    def test_names_keep_the_emoji_exemptions(self) -> None:
+        self.assertEqual(iu.findings_in(f"{ENGLAND}{WOMAN}{ZWJ}{LAPTOP}.md", name=True), [])
+
+    def test_a_given_path_is_looked_up_in_allowed_from_the_root(self) -> None:
+        self.write("sub/held.md", f"a{ZWSP}b\n")
+        with mock.patch.dict(iu.ALLOWED, {"sub/held.md": frozenset({0x200B})}):
+            with contextlib.chdir(self.root / "sub"):
+                code, out, _ = self.run_main("./held.md")
+        self.assertEqual((code, out), (0, "invisible Unicode: 1 file(s) checked, none found\n"))
+
+    def test_a_missing_or_directory_path_exits_2(self) -> None:
+        (self.root / "dir").mkdir()
+        self.assertEqual(self.run_main(str(self.root / "missing.md"))[0], 2)
+        self.assertEqual(self.run_main(str(self.root / "dir"))[0], 2)
+
+    def test_a_name_with_a_line_end_stays_on_one_line_escaped(self) -> None:
+        self.git("init", "-q")
+        self.write("a\nb" + RLO + ".md", f"x{ZWSP}\n")
+        self.git("add", ".")
+        code, out, _ = self.run_main("--all")
+        self.assertEqual(code, 1)
+        shown = "a" + BACKSLASH + "u000ab" + BACKSLASH + "u202e.md"
+        self.assertEqual(
+            out.splitlines(),
+            [
+                f"{shown}: the file name holds U+000A <Cc> (control character)",
+                f"{shown}: the file name holds U+202E RIGHT-TO-LEFT OVERRIDE (bidi control)",
+                f"{shown}:1:2: U+200B ZERO WIDTH SPACE (zero-width)",
+            ],
+        )
+
+    def test_display_escapes_backslashes_and_keeps_visible_text(self) -> None:
+        self.assertEqual(iu.display("a" + BACKSLASH + "b/Grüße.md"), "a" + BACKSLASH * 2 + "b/Grüße.md")
+        self.assertEqual(iu.display("x" + u(0xE0041)), "x" + BACKSLASH + "U000e0041")
+
+    def test_only_files_read_count_as_checked(self) -> None:
+        (self.root / "img.png").write_bytes(b"PNG\x00\x00")
+        (self.root / "a.md").write_text("fine\n", encoding="utf-8")
+        code, out, _ = self.run_main(str(self.root / "img.png"), str(self.root / "a.md"))
+        self.assertEqual(
+            (code, out),
+            (0, "invisible Unicode: 1 file(s) checked, none found (1 skipped as binary: names only)\n"),
+        )
+
+    def test_a_tracked_file_missing_from_the_work_tree_is_not_counted_as_checked(self) -> None:
+        self.git("init", "-q")
+        self.write("gone.md", "fine\n")
+        self.write("here.md", "fine\n")
+        self.git("add", ".")
+        (self.root / "gone.md").unlink()
+        code, out, err = self.run_main("--all")
+        self.assertEqual(
+            (code, out),
+            (0, "invisible Unicode: 1 file(s) checked, none found (1 not in the work tree: names only)\n"),
+        )
+        self.assertIn("gone.md: not a file in the work tree; name checked", err)
+
+    def test_a_diff_revision_that_looks_like_an_option_exits_2(self) -> None:
+        self.git("init", "-q")
+        self.assertEqual(self.run_main("--diff", "--stat")[0], 2)
 
     def test_a_file_name_with_an_invisible_character_fails(self) -> None:
         self.git("init", "-q")

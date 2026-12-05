@@ -35,8 +35,15 @@ What it allows:
 - the code points `ALLOWED` names for one file, for the files that hold such characters
   on purpose (tests of the hub's and the CLI's escaping, the contract's examples).
 
-Files with a NUL byte in their first 8 KiB, or that are not UTF-8, are skipped as binary
-and named on stderr; a symbolic link is not followed. Standard library only; this file
+A file with a NUL byte in its first 8 KiB is skipped as binary and named on stderr (git
+calls it binary by the same probe); any other file is read, a byte that is not UTF-8 as
+U+FFFD, which shows. A symbolic link is never followed: its target, which git stores and
+a diff shows as text, is checked like a file name. File names and link targets get none
+of the exemptions above for a leading U+FEFF or for tab and line ends, and no `ALLOWED`.
+Given paths must be regular files or links; anything else exits 2. A path is printed with
+every flagged or unprintable character escaped (`display`), so a finding is one line, and
+only files read count as checked: binary and absent entries are counted apart, their names
+checked. Standard library only; this file
 holds none of the characters it flags, each is written as a number. Prints every finding as
 `file:line:column: U+XXXX NAME (class)`, the column counted in characters from 1, and
 exits 1; exits 2 when git or the arguments fail.
@@ -178,24 +185,27 @@ def _emoji_join(text: str, at: int) -> bool:
 
 
 def findings_in(
-    text: str, allowed: frozenset[int] = frozenset()
+    text: str, allowed: frozenset[int] = frozenset(), *, name: bool = False
 ) -> list[tuple[int, int, str, str]]:
     """(line, column, character, class) of every invisible character `text` holds, but
-    the code points `allowed` names."""
+    the code points `allowed` names. With `name` (a file name or a link target, one line),
+    a leading U+FEFF, a tab and the line ends are findings too."""
     flags: set[int] = set()
     for match in FLAG.finditer(text):
         flags.update(range(match.start() + 1, match.end()))
     found: list[tuple[int, int, str, str]] = []
     line, column = 1, 0
     for at, ch in enumerate(text):
-        if ch == "\n":
+        if ch == "\n" and not name:
             line, column = line + 1, 0
             continue
         column += 1
         kind = classify(ch)
+        if kind is None and name and ch in KEPT_CONTROLS:
+            kind = CONTROL
         if kind is None or ord(ch) in allowed:
             continue
-        if ch == BOM and at == 0:
+        if ch == BOM and at == 0 and not name:
             continue
         if kind == TAG and at in flags:
             continue
@@ -212,25 +222,64 @@ def describe(ch: str, kind: str) -> str:
     return f"U+{ord(ch):04X} {name} ({kind})"
 
 
-def check_file(path: Path, shown: str) -> tuple[list[str], bool]:
-    """The findings in one file and in its name, and whether its content was read."""
+BACKSLASH = chr(0x5C)
+
+
+def display(path: str) -> str:
+    """`path` as one line of plain output: a backslash, a character this check flags, a tab,
+    a line end and any other character Python calls unprintable as a backslash escape of
+    its code point (`u` and four hex digits, `U` and eight above U+FFFF), so a finding is
+    always one line and shows what the name holds."""
+    out: list[str] = []
+    for ch in path:
+        code = ord(ch)
+        if ch == BACKSLASH:
+            out.append(BACKSLASH * 2)
+        elif ch.isprintable() and classify(ch) is None:
+            out.append(ch)
+        elif code <= 0xFFFF:
+            out.append(f"{BACKSLASH}u{code:04x}")
+        else:
+            out.append(f"{BACKSLASH}U{code:08x}")
+    return "".join(out)
+
+
+READ = "read"
+BINARY = "binary"
+ABSENT = "absent"
+
+
+def check_file(path: Path, shown: str, key: str | None = None) -> tuple[list[str], str]:
+    """The findings in one file and in its name, and what was examined: READ (the content,
+    or a link's target), BINARY (skipped) or ABSENT (nothing on disk, the name only). `key`
+    is the file's path from the repository root, for `ALLOWED` (default: `shown`)."""
+    where = display(shown)
     findings = [
-        f"{shown}: the file name holds {describe(ch, kind)}"
-        for _, _, ch, kind in findings_in(shown)
+        f"{where}: the file name holds {describe(ch, kind)}"
+        for _, _, ch, kind in findings_in(shown, name=True)
     ]
-    if path.is_symlink() or not path.is_file():
-        return findings, True
+    if path.is_symlink():
+        # Never followed: the target may be outside the tree or missing. Git stores the
+        # target as the link's content and a diff shows it as text, so it is checked; a
+        # checkout writes exactly that stored text as the link, so os.readlink reads it.
+        target = os.readlink(path)
+        findings.extend(
+            f"{where}: the link target holds {describe(ch, kind)}"
+            for _, _, ch, kind in findings_in(target, name=True)
+        )
+        return findings, READ
+    if not path.is_file():
+        return findings, ABSENT
     data = path.read_bytes()
     if b"\0" in data[:BINARY_PROBE]:
-        return findings, False
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return findings, False
-    allowed = ALLOWED.get(shown, frozenset())
+        return findings, BINARY
+    # Git shows a file without a NUL as text, valid UTF-8 or not: read it all, a stray
+    # byte as U+FFFD (category So, not flagged), so it cannot hide the rest of the file.
+    text = data.decode("utf-8", errors="replace")
+    allowed = ALLOWED.get(shown if key is None else key, frozenset())
     for line, column, ch, kind in findings_in(text, allowed):
-        findings.append(f"{shown}:{line}:{column}: {describe(ch, kind)}")
-    return findings, True
+        findings.append(f"{where}:{line}:{column}: {describe(ch, kind)}")
+    return findings, READ
 
 
 def _git_paths(root: Path, args: list[str]) -> list[str]:
@@ -253,15 +302,33 @@ def tracked(root: Path) -> list[str]:
     return _git_paths(root, ["ls-files", "-z"])
 
 
+def repository_key(path: Path, root: Path) -> str:
+    """A given path as the repository-relative POSIX path `ALLOWED` is keyed on; a path
+    outside `root` keeps its own spelling."""
+    try:
+        return (path.parent.resolve() / path.name).relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 def main(argv: list[str], root: Path = ROOT) -> int:
     usage = "usage: python3 tools/invisible_unicode.py --diff <rev> | --all | <path>..."
+    keys: dict[str, str] = {}
     try:
-        if argv[:1] == ["--diff"] and len(argv) == 2:
+        if argv[:1] == ["--diff"] and len(argv) == 2 and not argv[1].startswith("-"):
             names, base = changed(root, argv[1]), root
         elif argv == ["--all"]:
             names, base = tracked(root), root
         elif argv and not any(arg.startswith("-") for arg in argv):
             names, base = argv, Path.cwd()
+            for name in names:
+                path = base / name
+                if not (path.is_symlink() or path.is_file()):
+                    print(
+                        f"{display(name)}: no such file (or not a regular file)", file=sys.stderr
+                    )
+                    return 2
+                keys[name] = repository_key(path, root)
         else:
             print(usage, file=sys.stderr)
             return 2
@@ -269,14 +336,19 @@ def main(argv: list[str], root: Path = ROOT) -> int:
         print(error, file=sys.stderr)
         return 2
     findings: list[str] = []
-    skipped: list[str] = []
+    states: dict[str, list[str]] = {READ: [], BINARY: [], ABSENT: []}
     for name in names:
-        found, read = check_file(base / name, name)
+        found, state = check_file(base / name, name, keys.get(name))
         findings.extend(found)
-        if not read:
-            skipped.append(name)
-    for name in skipped:
-        print(f"{name}: skipped, binary or not UTF-8", file=sys.stderr)
+        states[state].append(name)
+    for name in states[BINARY]:
+        print(
+            f"{display(name)}: skipped, binary (a NUL byte in its first 8 KiB); name checked",
+            file=sys.stderr,
+        )
+    for name in states[ABSENT]:
+        # A tracked path the work tree lacks, or a submodule: only its name was examined.
+        print(f"{display(name)}: not a file in the work tree; name checked", file=sys.stderr)
     for finding in findings:
         print(finding)
     if findings:
@@ -287,7 +359,14 @@ def main(argv: list[str], root: Path = ROOT) -> int:
             file=sys.stderr,
         )
         return 1
-    print(f"invisible Unicode: {len(names) - len(skipped)} file(s) checked, none found")
+    # Only what was read counts as checked; skipped and absent entries are counted apart.
+    summary = f"invisible Unicode: {len(states[READ])} file(s) checked, none found"
+    apart = [
+        f"{len(states[state])} {label}"
+        for state, label in ((BINARY, "skipped as binary"), (ABSENT, "not in the work tree"))
+        if states[state]
+    ]
+    print(summary + (f" ({', '.join(apart)}: names only)" if apart else ""))
     return 0
 
 

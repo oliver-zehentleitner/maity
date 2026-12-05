@@ -3671,7 +3671,7 @@ were the gap.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the implementer's choices on card tsk-cjzsbyb57vsf, 2026-12-05, where the card names examples and no full list; `tools/invisible_unicode.py`; a `--all` run with an empty allowlist over the files tracked at c66ab3d5 (75 findings in 24 files, no tag character among them)
+**Source:** the implementer's choices on card tsk-cjzsbyb57vsf, 2026-12-05, where the card names examples and no full list; `tools/invisible_unicode.py`; a `--all` run with an empty allowlist over the files tracked at c66ab3d5 (75 findings in 24 files, no tag character among them); reviews A3273 (seq 282819) and seq 284636 of #2426 for the rules on link targets, bytes that are not UTF-8, file names, escaped paths and the count
 **Revisit when:** the review or the lead rules on any of the points below, or the allowlist grows past about 30 files
 **See:** process.md#ci-fails-on-invisible-unicode-in-the-files-a-pull-request-changes-with-a-check-of-our-own — 0f98f55a-7122-4348-a607-137fac80878f — as of 2026-12-05
 
@@ -3685,9 +3685,20 @@ the soft hyphen). A flag tag sequence passes only when its tags spell a
 subdivision id (two tag letters or three tag digits, then one to four tag
 letters or digits): at most seven hidden lower-case characters, drawn as a flag.
 The allowlist names, per file, exactly the characters that file holds, and a
-test fails when an entry names a character its file no longer holds. Files with
-a NUL byte or that are not UTF-8 are skipped and named. The emoji rule is loaded
-from the hub's `plain_text.py` by its path, so the two never differ.
+test fails when an entry names a character its file no longer holds. A file with
+a NUL byte in its first 8 KiB is skipped as binary and named, as git itself calls
+it binary there; any other file is read, bytes that are not UTF-8 read as U+FFFD,
+which shows. A symbolic link is never followed, but its target, which git stores
+and a diff shows as text, is checked like a file name: file names and link targets
+get no byte-order-mark, tab or line-end exemption and no allowlist. The emoji rule
+is loaded from the hub's `plain_text.py` by its path, so the two never differ, and
+a test holds the tool's joiner and selector verdicts to `plain_name`'s. A path is
+printed with each flagged or unprintable character escaped, so a name with a line
+end cannot split or forge a finding line, and only files actually read count as
+checked.
+These three rules came from the reviews of #2426, which showed each one as a way
+past the first version: a link target with tag characters, one stray 0xFF byte that
+made a whole text file skipped, and a leading U+FEFF or a tab in a file name.
 
 **Reason:** a class left out is one an attacker uses next; the hub's own rule
 refuses every Cf, Zl and Zp in a name for the same reason. A tag run of any length
@@ -3707,5 +3718,7 @@ does not.
   later, unrelated pull request edits it; the whole tree on main keeps the
   allowlist complete now.
 
-**Known gap:** a UTF-16 file (NUL bytes) and a file in another 8-bit encoding are
-skipped, not read; an allowlisted file may hold more of its listed characters.
+**Known gap:** a UTF-16 file (NUL bytes) is skipped as binary, not read; a file in
+another 8-bit encoding is read as UTF-8, so an invisible character written in that
+encoding's own bytes is not seen; an allowlisted file may hold more of its listed
+characters.

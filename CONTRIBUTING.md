@@ -169,8 +169,8 @@ the guards could not run, and it never ends in 0 then.
 
 ## Invisible Unicode in a changed file
 
-CI's `invisible-unicode` job fails when a file the pull request changes, or
-its name, holds a character that shows as nothing: tag characters
+CI's `invisible-unicode` job fails when a file the pull request changes, its
+name or a symbolic link's target holds a character that shows as nothing: tag characters
 (U+E0000–U+E007F), bidi controls, zero-width characters, variation
 selectors, control characters other than tab and line ends, and the other
 format characters. A byte order mark at the start of a file, an emoji flag
