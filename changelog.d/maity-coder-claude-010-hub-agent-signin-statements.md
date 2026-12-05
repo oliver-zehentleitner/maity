@@ -9,10 +9,11 @@
   credential. A signed `GET …/tasks` of an instance without a claim sends
   11 statements instead of 19 on SQLite, a notice 27 instead of 37. A
   credential's `last_used_at` may now be up to 60 s older than its latest
-  call, and an agent instance's presence, the landing's and the
-  statistics' counts of instances online read it from the latest call it
-  may stand for, so an instance stays `online` up to 60 s longer, as a
-  member already did. Which listening instance of a team is "idle
+  call; of two calls that overlap, one signed and one Bearer, either's
+  may be the one stored as `last_used_via` (§10). An agent instance's
+  presence, the landing's and the statistics' counts of instances online
+  read the stored time from the latest call it may stand for, so an
+  instance stays `online` up to 60 s longer, as a member already did. Which listening instance of a team is "idle
   longest" (`wake: next_free`) or has "the most recent call" (the jour
   fixe under `wake: all`) is decided by that stored last use, so two
   instances that called within the same minute may be ordered either way

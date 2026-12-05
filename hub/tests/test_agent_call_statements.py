@@ -420,8 +420,11 @@ def test_the_last_use_and_presence_are_written_once_a_minute(
 def test_a_call_authenticated_another_way_writes_the_last_use_at_once(
     make_client: ClientFactory, agent: factory.Agent, migrated: Engine
 ) -> None:
-    """`last_used_via` is the latest call's (§6.17): a Bearer call a second after a signed one
-    is stored, so an admin sees whom `signing: required` would lock out."""
+    """A call authenticated the other way than the stored `last_used_via` is written at once
+    (§10): a Bearer call a second after a signed one is stored, so an admin sees whom
+    `signing: required` would lock out (§6.17). Of two calls that overlap either's may be
+    the one stored
+    (`test_of_two_overlapping_calls_within_the_minute_either_s_method_may_be_stored`)."""
     first = clock.now() + timedelta(hours=1)
     now = [first]
     clock.set_source(lambda: now[0])
@@ -500,7 +503,9 @@ def test_two_calls_that_overlap_when_the_last_use_is_due_write_it_once(
     other = now[0] - timedelta(milliseconds=5)  # the other call's clock, a moment earlier
     _overlapping(monkeypatch, agent, first, last_used_at=other, last_used_via="signed")
     before_route, _ = _sent(migrated, _get(make_client, agent, TASKS))
-    assert "UPDATE credential" in _kinds(before_route)  # sent: the row it read was due
+    # Two: the other call's, made by `_overlapping` on this connection, and this call's own,
+    # sent because the row it read was due.
+    assert _kinds(before_route).count("UPDATE credential") == 2
     assert _stored(migrated, agent)[:2] == (other, "signed")  # and matched nothing
 
 
@@ -510,8 +515,12 @@ def test_an_overlapping_call_authenticated_another_way_is_still_written_at_once(
     migrated: Engine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The stored `last_used_via` is tested in the update too: after a Bearer call's write a
-    moment earlier, this signed call's is written, as it is without an overlap (§6.17)."""
+    """The stored `last_used_via` is tested in the update too. Where this signed call sends
+    its update, here because the row it read was a minute old, a Bearer call's write a moment
+    earlier does not make it match nothing: the stored method is another one, so this call's
+    is written. Only there: a call whose read row was not due sends no update, and of two
+    calls that overlap within the minute either's may be the one stored (§10; the test
+    below)."""
     first = clock.now() + timedelta(hours=1)
     now = [first]
     clock.set_source(lambda: now[0])
@@ -521,6 +530,47 @@ def test_an_overlapping_call_authenticated_another_way_is_still_written_at_once(
     _overlapping(monkeypatch, agent, first, last_used_at=other, last_used_via="bearer")
     assert _get(make_client, agent, TASKS)().status_code == 200
     assert _stored(migrated, agent)[:2] == (now[0], "signed")
+
+
+def test_of_two_overlapping_calls_within_the_minute_either_s_method_may_be_stored(
+    make_client: ClientFactory,
+    agent: factory.Agent,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§10: "Of two calls that overlap, either's may be the one stored." A call decides from
+    the credential row it read whether to send the last use's update (`_present`). Within the
+    minute a signed call that read a fresh signed row sends none, though a Bearer call's use
+    was stored before it settled: the stored method is the Bearer call's, one of the two, and
+    not the later settler's. The mirror image likewise. Two calls in flight at once have no
+    order outside the hub, and the next call authenticated the other way than the stored one
+    is written at once, within the minute
+    (`test_a_call_authenticated_another_way_writes_the_last_use_at_once`), so the stored
+    method follows the calls again (the maintainer's decision, 2026-12-05;
+    hub/context/auth.md)."""
+    first = clock.now() + timedelta(hours=1)
+    now = [first]
+    clock.set_source(lambda: now[0])
+    assert _get(make_client, agent, TASKS)().status_code == 200
+    assert _stored(migrated, agent)[:2] == (first, "signed")
+    # A signed call reads the fresh signed row; a Bearer call's use is stored before it settles.
+    now[0] = first + timedelta(seconds=1)
+    bearer_use = now[0] - timedelta(milliseconds=5)
+    with monkeypatch.context() as overlap:
+        _overlapping(overlap, agent, first, last_used_at=bearer_use, last_used_via="bearer")
+        before_route, _ = _sent(migrated, _get(make_client, agent, TASKS))
+    # One: the Bearer call's, made by `_overlapping` on this connection; none of this call's.
+    assert _kinds(before_route).count("UPDATE credential") == 1
+    assert _stored(migrated, agent)[:2] == (bearer_use, "bearer")
+    # The mirror image: a Bearer call reads the fresh Bearer row, a signed call's use is stored.
+    now[0] = first + timedelta(seconds=2)
+    signed_use = now[0] - timedelta(milliseconds=5)
+    client = make_client()
+    with monkeypatch.context() as overlap:
+        _overlapping(overlap, agent, bearer_use, last_used_at=signed_use, last_used_via="signed")
+        before_route, _ = _sent(migrated, lambda: client.get(TASKS, headers=bearer(agent)))
+    assert _kinds(before_route).count("UPDATE credential") == 1
+    assert _stored(migrated, agent)[:2] == (signed_use, "signed")
 
 
 def test_a_reseal_is_written_within_the_minute_and_by_one_of_two_overlapping_calls(
@@ -561,7 +611,9 @@ def test_a_reseal_is_written_within_the_minute_and_by_one_of_two_overlapping_cal
             overlap, agent, first, last_used_at=other, last_used_via="signed", verifier=sealed
         )
         before_route, _ = _sent(migrated, call)
-    assert "UPDATE credential" in _kinds(before_route)  # sent: the row it read was plain
+    # Two: the other call's, made by `_overlapping`, and this call's own, sent because the row
+    # it read was plain.
+    assert _kinds(before_route).count("UPDATE credential") == 2
     assert (verifier(), *_stored(migrated, agent)[:2]) == (sealed, other, "signed")
     # Without an overlap: a plain row is sealed by the call that verified it, within the minute.
     with migrated.begin() as conn:

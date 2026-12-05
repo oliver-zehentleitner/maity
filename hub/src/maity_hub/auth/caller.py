@@ -976,7 +976,9 @@ def _last_use(credential_id: str, via: str, due: datetime, plain: str | None) ->
     `SEEN_EVERY`. Due is what `_present` calls due: never written, `SEEN_EVERY` old, or
     stored with another authentication than this call's (`via`); and, for a call that
     reseals (`plain`, the verifier it read), a row that still holds that plain value, so the
-    reseal is written by the first call that verified it and by no second one."""
+    reseal is written by the first call that verified it and by no second one. A call whose
+    read row was not due sends nothing, whatever another call has stored since: of two calls
+    that overlap, either's may be the one stored (§10)."""
     c = t.credential.c
     still_due = [
         c.last_used_at.is_(None),
@@ -1030,9 +1032,13 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
         "credential", t.credential.c.verifier, credential_id, row.verifier
     )
     # The last use at most once every `SEEN_EVERY`, like the presence, and at once when the
-    # call's authentication differs from the stored one: `last_used_via` is always the latest
-    # call's (§6.17), so an admin sees a Bearer call the moment it was made. The update tests
-    # the stored row again (`_last_use`): of two calls that overlap, one writes.
+    # call's authentication differs from the one stored in the row it read, so an admin sees a
+    # Bearer call after signed ones within the minute (§6.17, §10). The update tests the stored
+    # row again (`_last_use`): of two calls that overlap when it is due, one writes. Decided
+    # from the row this call read, not from the row as it is now: of two calls that overlap,
+    # one signed and one Bearer, either's may be the one stored (§10), not always the one
+    # that settles last; the next call authenticated the other way than the stored one
+    # writes at once (the entry of hub/context/auth.md named above).
     if reseal or _due(row.last_used_at, due) or row.last_used_via != caller.via:
         conn.execute(
             _last_use(credential_id, caller.via, due, row.verifier if reseal else None).values(

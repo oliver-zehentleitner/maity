@@ -20940,7 +20940,7 @@ it would cut off. The value is never part of any response after the exchange.
 `last_used_at` is written at most once every 60 seconds (§2.4), so it may
 be up to 60 s older than the credential's latest call; a call
 authenticated the other way than the stored `last_used_via` is written at
-once.
+once. Of two calls that overlap, either's may be the one stored.
 `detached_at` (not built yet, not in the example above) is the time the
 credential's instance was detached from this project while it stayed
 attached elsewhere, or, as this project reads it, ended here in any way

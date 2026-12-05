@@ -1356,7 +1356,7 @@ human's next dashboard call writes presence and renews leases as always.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-gccb30n012ea, 2026-12-04 (the agent sign-in check in a few statements); implementation session, 2026-12-04; `auth/caller.py` `_present`, `attachments`, `_credential`; `hub/tests/test_agent_call_statements.py`; docs/api.md §2.4, §5.3, §10, §20.2
+**Source:** card tsk-gccb30n012ea, 2026-12-04 (the agent sign-in check in a few statements); implementation session, 2026-12-04; closure reviews of the pull request, 2026-12-04; maintainer's decision, 2026-12-05; `auth/caller.py` `_present`, `attachments`, `_credential`; `hub/tests/test_agent_call_statements.py`; docs/api.md §2.4, §5.3, §10, §20.2
 **Revisit when:** a reader needs an agent credential's `last_used_at` fresher than a minute (the order of two listening instances within one minute among them), a new reader turns it into a state without `seen.latest_call`, or a claim comes to be handed to an instance in a way the attachments' read cannot see
 **See:** auth.md#presence-and-a-sessions-address-are-written-at-most-once-a-minute-not-on-every-call — dea949c1-d5ec-4781-b618-884abfd151d0 — as of 2026-12-04
 
@@ -1376,7 +1376,14 @@ decides each of them from a row the call reads anyway:
   reseal the WHERE also admits a row that still holds the plain verifier the call read, so
   the first call that verified a plain row seals it within the minute too, and a second
   overlapping one, which finds it sealed, writes nothing. The stored `last_used_via` is
-  compared NULL-safely (`IS DISTINCT FROM`, which each engine spells its own way).
+  compared NULL-safely (`IS DISTINCT FROM`, which each engine spells its own way). Whether
+  to send the update at all is decided from the row the call read, not from the row as it
+  is when the call settles: of two calls that overlap, one signed and one Bearer, either's
+  method may be the one stored, and the contract says so (§10, "Of two calls that overlap,
+  either's may be the one stored."). A signed call that read a fresh signed row sends no
+  update though a Bearer call's use was stored before it settled, and the other way round;
+  the next call authenticated the other way than the stored one is written at once, within
+  the minute, so the stored method follows the calls again.
 - **The presence** of the membership and the session from the attachments' read
   (`membership.last_seen_at`) and the session's own read: sent when due, the stored-time test
   kept in the update's WHERE, as the human path does.
@@ -1432,11 +1439,20 @@ from statements the call sends anyway, so the test itself costs no statement.
   the database already answers in the rows the call reads.
 - Keeping the conditional updates and sending them every call (the state before, for
   presence): correct, and the statements this removes.
+- Deciding the last use's method against the stored row as it is when the call settles, by
+  sending the guarded update on every call and letting its WHERE decide (the closure
+  reviews' first option for two overlapping calls, one signed and one Bearer): it gives
+  back one statement on every agent call, about a tenth of what the change saves, for an
+  order that does not exist outside the hub: two calls in flight at once have none a client
+  or an admin could name, and the next call by the other method is written at once. The
+  maintainer decided for the contract sentence instead, with no change of behaviour
+  (2026-12-05).
 
 **Not confirmed:** the choice against the in-process memo was made in the implementation
-session and accepted by the project's lead on the push go request (2026-12-04); the contract
+session and accepted by the project's lead on the push go request (2026-12-04). The contract
 sentences on `last_used_at` (§10, §20.2) and on the order of two instances within a minute
-(§6.18, §20.2) were still with the maintainer for adoption when this was written. The
+(§6.18, §20.2) were adopted by the maintainer on 2026-12-04, and the sentence on two
+overlapping calls (§10) on 2026-12-05, both as relayed to the fix sessions. The
 statement counts are measured on SQLite; the PostgreSQL run was not available to that
 session, so the update's WHERE was read as compiled for PostgreSQL and MySQL
 (`test_the_last_use_s_update_compiles_on_every_engine`), not run there.
