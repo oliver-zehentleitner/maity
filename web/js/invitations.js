@@ -33,17 +33,28 @@ window.Maity = window.Maity || {};
       }
       return map.get(key);
     };
-    // A panel whose invitations read failed (at first, or after a create or a revoke) shows the
-    // failure and is not kept: choosing the project again reads anew. Only that panel is dropped,
-    // never a newer one made since.
+    // A panel whose invitations read failed (at first, or after a create or a revoke), or a form
+    // whose project roles could not be read, is not kept: choosing the project again reads anew.
+    // Only that panel is dropped, never a newer one made since.
     const panelOf = (p, pctx, form) => {
       const map = form ? forms : lists;
       let made = null;
       const failed = () => { if (made && map.get(p.full_name) === made) map.delete(p.full_name); };
       return kept(map, p.full_name, () => (made = M.invite.invitationsPanel(pctx, form
-        ? { heading: M.t("invitations.for_project", { project: p.name || p.full_name }), changed: () => lists.delete(p.full_name), failed }
-        : { heading: p.name || p.full_name, listOnly: true, changed: () => forms.delete(p.full_name), failed })));
+        ? { heading: M.t("invitations.for_project", { project: p.name || p.full_name }), changed: () => changedIn(p.full_name, true), failed }
+        : { heading: p.name || p.full_name, listOnly: true, changed: () => changedIn(p.full_name, false), failed })));
     };
+    // Each project's revision, raised by a create or a revoke in one of its panels. The write may
+    // answer after another project was chosen: the other panel is dropped and, where it is what
+    // the page shows now (or is drawing), the page draws again, so the list shows the write. A
+    // panel a draw waited for while the revision moved is not shown.
+    const revs = new Map();
+    const revOf = (full) => revs.get(full) || 0;
+    function changedIn(full, form) {
+      revs.set(full, revOf(full) + 1);
+      (form ? lists : forms).delete(full);
+      if ((full === chosen) !== form) draw();
+    }
     // The chosen project with its form; the others' lists below it. A choice
     // made while a draw still reads starts a new one; the older one stops.
     let drawSeq = 0;
@@ -61,8 +72,10 @@ window.Maity = window.Maity || {};
           append(p.full_name === chosen ? clear(formSlot) : others, h("p", { class: "send-status failed" }, M.t("invitations.project_failed", { project: p.name || p.full_name, reason: err.message })));
           continue;
         }
+        const rev = revOf(p.full_name);
         const panel = await panelOf(p, pctx, p.full_name === chosen);
         if (seq !== drawSeq) return;
+        if (rev !== revOf(p.full_name)) { draw(); return; }
         if (p.full_name === chosen) append(clear(formSlot), panel);
         else append(others, panel);
       }

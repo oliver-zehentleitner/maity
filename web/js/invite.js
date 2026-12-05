@@ -198,7 +198,9 @@ window.Maity = window.Maity || {};
     trust.value = "member";
     const role = h("select", { id: "invite-role" });
     // The project's own roles follow the built-in ones, on any base (§2.3, §3.4).
-    let own = M.trust.projectRoles(ctx, (list) => { own = list; roles(); });
+    // Their read failing leaves the built-in ones; a page that keeps the form is told (o.failed),
+    // so that the form drawn again asks for them anew.
+    let own = M.trust.projectRoles(ctx, (list) => { own = list; roles(); }, o.listOnly ? null : () => { if (o.failed) o.failed(); });
     const roles = () => {
       const wanted = role.value || "coder";
       // No steward where the project has no memory provider (§2.3 "The steward").

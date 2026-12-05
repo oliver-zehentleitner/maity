@@ -18439,6 +18439,38 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await ifChoose("maintainer/maity"); await ifChoose("maintainer/sample");
     expect(ifHeld.length === 1 && ifNewer > 0 && !ifReads.includes(IFM) && ifListed(ifOther()) === ifNewer && !ifFailed(ifOther()),
       "invite: an older list's read failing late does not drop the newer list kept since " + JSON.stringify([ifHeld.length, ifNewer, ifReads]));
+    // A create answering after another project was chosen: the project's list shown now has it.
+    const wrHold = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => wrHold.push(() => ifPost(p, b).then(resolve, reject))) : ifPost(p, b));
+    await ifFresh();
+    const wrBefore = ifListed(ifForm());
+    byId("invite-address").value = "switched@example.org";
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    const wrStale = ifListed(ifOther());
+    if (wrHold[0]) wrHold[0]();
+    await ifSettle();
+    expect(wrHold.length === 1 && wrBefore > 0 && wrStale === wrBefore && ifListed(ifOther()) === wrBefore + 1 && text(ifOther()).includes("switched@example.org"),
+      "invite: a create answering after another project was chosen shows in that project's list drawn now " + JSON.stringify([wrBefore, wrStale, ifListed(ifOther())]));
+    win.Maity.api.post = ifPost;
+    // A revoke in a project's list answering after that project was chosen: its form's list says revoked.
+    const ifDel = win.Maity.api.del, rvHold = [];
+    win.Maity.api.del = (p) => (p.startsWith(IFM + "/") ? new Promise((resolve, reject) => rvHold.push(() => ifDel(p).then(resolve, reject))) : ifDel(p));
+    await ifFresh("maintainer/sample");
+    const rvLi = ifOther() && ifOther().querySelectorAll("li.invite-item").find((li) => btn(li, "Revoke"));
+    const rvId = rvLi && rvLi.getAttribute("data-invitation");
+    if (rvLi) { btn(rvLi, "Revoke").click(); await ifSettle(); }
+    await ifChoose("maintainer/maity");
+    const rvState = () => {
+      const li = ifForm() && ifForm().querySelectorAll("li.invite-item").find((x) => x.getAttribute("data-invitation") === rvId);
+      return li ? text(li.querySelector(".invite-state")) : null;
+    };
+    const rvStale = rvState();
+    if (rvHold[0]) rvHold[0]();
+    await ifSettle();
+    expect(rvId && rvHold.length === 1 && rvStale === "open" && rvState() === "revoked",
+      "invite: a revoke answering after its project was chosen shows as revoked in the form's list " + JSON.stringify([rvId, rvStale, rvState()]));
+    win.Maity.api.del = ifDel;
     win.Maity.api.getAll = ifGetAll; win.Maity.api.post = ifPost;
   }
   // A project's own roles can be invited to (tsk-0e7mrvccjttn): after the built-in ones, with their base,
@@ -18461,6 +18493,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ivOwnHas && ivPosts[ivOwnSent] && ivPosts[ivOwnSent][1].role === "popelwerfer" && ivItems().length === ivOwnBefore + 1 && ivItems()[0].endsWith(":open")
     && ivNope === JSON.stringify({ role: "unknown" }),
     "invite: an invitation to an own role is sent with its name and made; one the project does not have is refused " + JSON.stringify([ivPosts[ivOwnSent], ivNope]));
+  // The project roles' read failing keeps the built-in choices; it is not kept for the visit: the
+  // project chosen again offers its own roles (review of PR #2433).
+  {
+    const orGet = win.Maity.api.get;
+    let orFail = 1;
+    win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/roles" && orFail-- > 0 ? Promise.reject(new Error("roles down")) : orGet(p, o));
+    const orHas = () => !!byId("invite-role") && byId("invite-role").querySelectorAll("option").some((x) => x.getAttribute("value") === "popelwerfer");
+    const orChoose = async (full) => { const pick = byId("invitations-project"); pick.value = full; pick.dispatch("change"); for (let k = 0; k < 10; k++) await tick(); };
+    await go("#/maintainer/maity/inbox"); await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 10; k++) await tick();
+    const orFirst = byId("invite-role") ? byId("invite-role").querySelectorAll("option").map((x) => x.getAttribute("value")) : null;
+    await orChoose("maintainer/sample"); await orChoose("maintainer/maity");
+    expect(orFail < 0 && orFirst && orFirst.includes("coder") && !orFirst.includes("popelwerfer") && orHas(),
+      "invite: a failed read of the project roles keeps the built-in roles, and the project chosen again offers its own " + JSON.stringify(orFirst));
+    win.Maity.api.get = orGet;
+  }
   await ivOwnPut([]);
   // A member without members:admin sees no inviting.
   const ivGet = win.Maity.api.get;

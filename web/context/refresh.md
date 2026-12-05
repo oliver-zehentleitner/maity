@@ -620,7 +620,12 @@ Four reads are kept for one drawing of a view and dropped by the write that chan
   project's other panel. A panel whose invitations read failed (at first, or after a create or
   a revoke) says so and is not kept: the panel catches that failure to show it, so it tells the
   page (`failed`), which drops that panel only, never a newer one made since; choosing the
-  project again reads anew, as it did before the panels were kept.
+  project again reads anew, as it did before the panels were kept. The same holds for a form
+  whose project roles could not be read (`M.trust.projectRoles` keeps no failed read: the
+  pickers keep the built-in roles, the next ask reads again). A write may answer after another
+  project was chosen: the project's revision moves, and where its other panel is what the page
+  shows or is drawing, the page draws again, so a create shows in the list and a revoke in the
+  form; a panel a draw waited for while the revision moved is not shown.
 
 **Reason:** each of these was read again for every row opened, every section, every save or
 every choice, with nothing new to show. A cache that the writes on the same page drop, and

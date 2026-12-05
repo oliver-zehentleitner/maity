@@ -6,4 +6,6 @@
   **Your agents** reads your runners once for all its projects; and choosing
   a project again on **Invite a person** draws it from what was read. Each
   save, revocation, join, invitation made or revoked still shows at once, and
-  a read that failed is tried again the next time.
+  a read that failed is tried again the next time. An invitation made or
+  revoked while you chose another project shows in the project's panel drawn
+  then.
