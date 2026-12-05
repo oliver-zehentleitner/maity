@@ -4056,7 +4056,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: the service's steps: packages, the CLI for every user, install with the code on stdin, restart, tool and forge login from a directory maity-runner can enter, then check " + JSON.stringify(serviceLines));
   expect(text(service).includes("with its home in /var/lib/maity-runner (not /home/maity-runner). Do not create that user by hand")
     && text(service).includes("until then it names what is missing (limits: required, harness: required)")
-    && text(service).includes("install = true works for Claude Code and Codex only")
+    && text(service).includes("The runner installs Claude Code, Codex, OpenCode and agy itself (install = true); agy needs a CPU with PCLMULQDQ")
     && text(service).includes("socat and bubblewrap give Claude Code its OS sandbox") && text(service).includes("git fetches the Keep the Why skill")
     && text(service).includes("/usr/lib/postgresql/<version>/bin") && text(service).includes("type /login"),
     "runners: the service's steps say who makes the user, what install waits for, which tools to list, and why each package");
@@ -4069,9 +4069,73 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(service, "Copy as a command that writes the file").click(); await tick();
   expect(ctx.copied === "{ sudo test -e /etc/maity-runner/runner.toml.install || sudo cp -p /etc/maity-runner/runner.toml /etc/maity-runner/runner.toml.install; } && sudo tee /etc/maity-runner/runner.toml > /dev/null <<'EOF'\n" + serviceConfig + "EOF",
     "runners: the service's command writes /etc/maity-runner/runner.toml, install's file kept beside it " + JSON.stringify(ctx.copied));
+  // The proposal is the complete file (tsk-9s7wtctmpc67): max_agents, a grant per repository,
+  // [git] (a comment while no agent of one's own in these projects has an identity), and the
+  // tools the person picks, each with install and update where the runner has an installer.
+  {
+    const boxes = service.querySelectorAll(".proposal-tools input");
+    const pre = () => service.querySelector(".runner-config").textContent;
+    const val = (b) => b.getAttribute("value");
+    expect(JSON.stringify(boxes.map((b) => [val(b), b.checked])) === JSON.stringify([["claude-code", true], ["codex", false], ["antigravity", false]])
+      && text(service.querySelector(".proposal-tools")).includes("Tools for its agents") && text(service.querySelector(".proposal-tools")).includes("OpenCode is not proposed")
+      && text(service).includes("None of your agents in these projects has a git identity") && !service.querySelector("select.proposal-git"),
+      "runners: the service's proposal offers Claude Code, Codex and Antigravity, Claude Code picked; no git identity is said " + JSON.stringify(boxes.map(val)));
+    expect(serviceConfig.includes("[harness.claude-code]\ninstall = true\nupdate = \"daily\"\nmodes = [\"interactive\", \"supervised\"]\nmodels = [\"opus\", \"sonnet\"]\n")
+      && serviceConfig.includes("max_agents = 4\n") && serviceConfig.includes('repositories = ["github.com/oliver-zehentleitner/maity", "github.com/example/sample-shop"]')
+      && serviceConfig.includes('[repositories."github.com/oliver-zehentleitner/maity"]\npull_requests = true\n# allow = ')
+      && serviceConfig.includes('[repositories."github.com/example/sample-shop"]\npull_requests = true\n')
+      && serviceConfig.includes("\n# [git]\n# name = \"Your agents\"\n# email = \"agents@example.org\"\n") && !serviceConfig.includes("\n[git]")
+      && serviceConfig.includes("it holds no secret") && !serviceConfig.includes("[harness.codex]") && !serviceConfig.includes("[harness.opencode]"),
+      "runners: the service's proposal: Claude Code installed and kept current, max_agents, a grant per repository, [git] as a comment " + JSON.stringify(serviceConfig));
+    const pick = (id, on) => { const b = boxes.find((x) => val(x) === id); if (!b) return; b.checked = on; b.dispatch("change"); };
+    // The login step names the tools picked on the service way, each with its own commands
+    // (review A3212): no Claude Code login for a runner without Claude Code.
+    const login = () => service.querySelector(".pair-login");
+    const loginLines = () => login().querySelectorAll("pre.paste-line").map((p) => text(p));
+    const CLAUDE_LOGIN = "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'";
+    const CODEX_LOGIN = "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'";
+    const AGY_VERSIONS = "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions";
+    const AGY_LOGIN = "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions/<version>/bin/agy'";
+    pick("codex", true); pick("antigravity", true); await tick();
+    const three = pre();
+    // Review A3231: the runner installs agy too (installers.py), so it is installed and kept
+    // current like Codex, with a comment on the CPU it needs and its own updates.
+    expect(three.includes("[harness.codex]\ninstall = true\nupdate = \"daily\"\nmodes = [\"interactive\", \"supervised\"]\n\n")
+      && three.includes("[harness.antigravity]\ninstall = true\nupdate = \"daily\"\n# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself")
+      && !three.includes("has no installer"),
+      "runners: Codex and Antigravity picked are installed and kept current " + JSON.stringify(three));
+    expect(login() && JSON.stringify(loginLines()) === JSON.stringify(["sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions", CLAUDE_LOGIN,
+      "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions", CODEX_LOGIN, AGY_VERSIONS, AGY_LOGIN])
+      && text(login()).includes("type /login") && text(login()).includes("runs codex login") && text(login()).includes("The second line starts agy in maity-runner's home (/var/lib/maity-runner)")
+      && !text(login()).includes("does not install agy"),
+      "runners: with Claude Code, Codex and Antigravity picked, the login step names each with its version and login lines " + JSON.stringify(login() && loginLines()));
+    pick("claude-code", false); pick("codex", false); pick("antigravity", false); await tick();
+    expect(boxes.some((b) => val(b) === "antigravity" && b.checked) && pre().includes("[harness.antigravity]") && !pre().includes("[harness.claude-code]"),
+      "runners: the last tool cannot be unpicked: the runner needs one harness");
+    expect(login() && JSON.stringify(loginLines()) === JSON.stringify([AGY_VERSIONS, AGY_LOGIN]) && text(login()).includes("drop install and update from [harness.antigravity]")
+      && !text(login()).includes("/login"),
+      "runners: Antigravity alone: the login step names agy's version and login lines only " + JSON.stringify(login() && text(login())));
+    ctx.copied = null;
+    btn(service, "Copy the configuration").click(); await tick();
+    expect(ctx.copied === pre(), "runners: the copy button copies the proposal as now picked");
+    pick("codex", true); pick("antigravity", false); await tick();
+    expect(login() && JSON.stringify(loginLines()) === JSON.stringify(["sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions", CODEX_LOGIN])
+      && !text(login()).includes("claude-code") && !text(login()).includes("/login"),
+      "runners: Codex alone: the login step names Codex's commands and no Claude Code login " + JSON.stringify(login() && loginLines()));
+    // Claude Code and Codex picked on the service way: the terminal, shown for the first time,
+    // starts from them (review A3213).
+    pick("claude-code", true); await tick();
+  }
   byId("pair-way-terminal").checked = true; byId("pair-way-terminal").dispatch("change"); await tick();
   expect(service.hidden && !steps.hidden, "runners: choosing the terminal shows its steps instead");
-  const config = text(steps.querySelector(".runner-config"));
+  {
+    const termBoxes = steps.querySelectorAll(".proposal-tools input");
+    const termPicked = termBoxes.filter((b) => b.checked).map((b) => b.getAttribute("value"));
+    const termConfig = steps.querySelector(".runner-config") ? steps.querySelector(".runner-config").textContent : "";
+    expect(JSON.stringify(termPicked) === JSON.stringify(["claude-code", "codex"]) && termConfig.includes("[harness.codex]\nmodes = "),
+      "runners: at pairing the terminal, shown for the first time, starts from the tools picked on the service way " + JSON.stringify(termPicked));
+  }
+  const config = steps.querySelector(".runner-config").textContent;
   const pairText = text(steps.querySelector(".pair-line-step pre"));
   expect(/^printf '%s\\n' 'FIXT-URE0-RUNR' \| maity-runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(pairText)
     && !text(steps).includes("--code FIXT"), "runners: the terminal's pair line pipes the code in too " + JSON.stringify(pairText));
@@ -4081,8 +4145,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && config.includes('"github.com/oliver-zehentleitner/maity"') && config.includes('"github.com/example/sample-shop"')
     && config.includes("[harness.claude-code]") && config.includes('layout = "single"') && !config.includes("FIXT-URE0") && !config.includes("/r/FIXTURE"),
     "runners: the starter configuration names the hub, the projects and their repositories, and no secret");
-  expect(["state_dir", "workspaces", "tmux_socket", "max_agents", "default_mode", "default_model", "binary"].every((k) => !config.includes(k + " =")),
-    "runners: the starter configuration holds only the keys without a default");
+  // The terminal's proposal is complete too (tsk-9s7wtctmpc67), without the service's paths and
+  // installs: the person's own tools and default directories.
+  expect(["state_dir", "workspaces", "tmux_socket", "install", "update", "default_mode", "default_model", "binary"].every((k) => !config.includes(k + " ="))
+    && config.includes("max_agents = 4\n") && config.includes('[repositories."github.com/oliver-zehentleitner/maity"]\npull_requests = true\n')
+    && config.includes("\n# [git]\n# name = ") && config.includes("[harness.claude-code]\nmodes = [\"interactive\", \"supervised\"]\nmodels = [\"opus\", \"sonnet\"]\n"),
+    "runners: the terminal's proposal names max_agents, a grant per repository, [git] as a comment and Claude Code, and none of the service's paths or installs " + JSON.stringify(config));
   expect(text(steps).includes("Install the Maity runner and CLI:")
     && text(steps).includes("installs the runner (maity-runner pair, check, serve, stop-all) and the maity CLI its agents use")
     && text(steps).includes("Start it: maity-runner serve.") && !text(steps).includes("not in the CLI yet"),
@@ -4093,6 +4161,122 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(win.Maity.runnerConfigCommand("x\n").includes("(set -C; umask 077; cat > ~/.config/maity-runner/runner.toml) <<'EOF'\nx\nEOF"),
     "runners: the command writes the configuration owner-only and never over an existing one");
   expect(win.Maity.runnerShellWord("a'b c") === "'a'\\''b c'", "runners: a pairing line's words are single-quoted, a quote in one closed and escaped");
+  // The proposal's [git] and grants (tsk-9s7wtctmpc67): the identities of one's own agents in
+  // the chosen projects, the most common first, only those the runner takes; a repository once,
+  // as the runner names it, and none the runner would refuse.
+  {
+    const agent = (owner, project, git, extra) => Object.assign({ owner_id: owner, deleted_at: null, git_identity: git, memberships: [{ project }] }, extra || {});
+    const team = { name: "Shop agents", email: "agents@shop.example" };
+    const solo = { name: "Solo", email: "solo@shop.example" };
+    const ids = (win.Maity.runnerGitIdentities || (() => null))([
+      agent("hum-me", "me/shop", solo), agent("hum-me", "me/shop", team), agent("hum-me", "me/shop", team),
+      agent("hum-other", "me/shop", { name: "Other", email: "o@x.example" }),
+      agent("hum-me", "me/shop", { name: "Gone", email: "g@x.example" }, { deleted_at: "2026-11-01T00:00:00Z" }),
+      agent("hum-me", "me/elsewhere", { name: "Elsewhere", email: "e@x.example" }),
+      agent("hum-me", "me/shop", { name: "A <b>", email: "a@x.example" }), agent("hum-me", "me/shop", { name: " Padded", email: "p@x.example" }),
+      agent("hum-me", "me/shop", { name: "Zero​width", email: "z@x.example" }), agent("hum-me", "me/shop", { name: "Two", email: "two@@x.example" }),
+      agent("hum-me", "me/shop", null)], "hum-me", ["me/shop"]);
+    expect(JSON.stringify(ids) === JSON.stringify([team, solo]),
+      "runners: [git] is offered from one's own live agents in the chosen projects, most common first, never an identity the runner refuses " + JSON.stringify(ids));
+    const cfg = win.Maity.runnerStarterConfig("https://h.example", [
+      { full_name: "me/shop", repository: { url: "https://GitHub.com/Me/Shop.git/" } },
+      { full_name: "me/shop2", repository: { url: "ssh://git@github.com/Me/Shop" } },
+      { full_name: "me/odd", repository: { url: "git@github.com:me/odd.git" } }], "service", { harnesses: ["codex"], git: team, models: { codex: ["gpt-x", "gpt-x"] } });
+    expect(cfg.includes('repositories = ["github.com/Me/Shop"]\n') && cfg.split("[repositories.").length === 2 && !cfg.includes("github.com/me/odd") && !cfg.includes("github.com:me")
+      && cfg.includes('\n[git]\nname = "Shop agents"\nemail = "agents@shop.example"\n') && !cfg.includes("# [git]")
+      && cfg.includes('[harness.codex]\ninstall = true\nupdate = "daily"\nmodes = ["interactive", "supervised"]\nmodels = ["gpt-x"]\n') && !cfg.includes("[harness.claude-code]"),
+      "runners: a repository named twice is granted once, as the runner names it; one that is no host/owner/name is left out; [git] names the chosen identity " + JSON.stringify(cfg));
+    const bad = win.Maity.runnerStarterConfig("https://h.example", [], "terminal", { harnesses: [], git: { name: "x\ny", email: "a@b" } });
+    expect(bad.includes("[harness.claude-code]") && bad.includes("# [git]") && !bad.includes("\n[git]"),
+      "runners: no tool picked still names Claude Code, and an identity the runner would refuse stays a comment");
+    // Models that are not a list are no models (review A3213): the defaults, no TypeError.
+    let odd = null;
+    try {
+      odd = win.Maity.runnerStarterConfig("https://h.example", [], "terminal", { harnesses: ["claude-code", "codex"], models: { "claude-code": "opus", codex: { 0: "x" } } });
+    } catch (err) { odd = null; }
+    expect(odd && odd.includes("[harness.claude-code]\nmodes = [\"interactive\", \"supervised\"]\nmodels = [\"opus\", \"sonnet\"]\n") && !/\[harness\.codex\][^[]*models/.test(odd),
+      "runners: models that are no list are left to the defaults and throw nothing " + JSON.stringify(odd));
+    // A paired runner's proposal is settings to merge (review A3212): what it reports it
+    // restricts is kept, and nothing of [hub] or [backend], which the page cannot see.
+    const existingOf = win.Maity.runnerExistingOf || (() => null);
+    const merged = win.Maity.runnerStarterConfig("https://h.example", [
+      { full_name: "me/shop", repository: { url: "https://github.com/me/shop" } },
+      { full_name: "me/new", repository: { url: "https://github.com/other/new" } }], "service", { harnesses: ["codex"], git: team, models: { codex: [] },
+      existing: existingOf({ projects: ["me/shop"], repositories: ["github.com/me/*"], max_agents: 2, require_local_approval: true,
+        harnesses: [{ id: "codex", modes: ["supervised"], default_mode: "supervised", efforts: ["low", "high"], models: [] }],
+        tools: [{ id: "codex", install: true, update: "never" }] }) });
+    expect(merged.startsWith("# Maity runner: settings to merge into /etc/maity-runner/runner.toml\n")
+      && merged.includes("\nrequire_local_approval = true\n") && merged.includes("\nmax_agents = 2\n")
+      && merged.includes('projects = ["me/shop"]\n# the hub attaches it to these too, which this file does not allow yet: "me/new"\n')
+      && merged.includes('repositories = ["github.com/me/*"]\n# these projects\' repositories, which this file does not allow yet: "github.com/other/new"\n')
+      && merged.includes('[harness.codex]\ninstall = true\nupdate = "never"\nmodes = ["supervised"]\nefforts = ["low", "high"]\n')
+      && merged.includes('[repositories."github.com/me/shop"]\n# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
+      && !/^pull_requests/m.test(merged) && !merged.includes('[repositories."github.com/other/new"]')
+      && !/^\[(hub|backend)/m.test(merged) && !/^(url|state_dir|kind|layout|workspaces) =/m.test(merged) && !merged.includes('update = "daily"'),
+      "runners: a paired runner's proposal keeps local approval, max_agents, its lists, modes, efforts and installs, and names no [hub] or [backend] " + JSON.stringify(merged));
+    // A runner that reports a managed agy keeps its install and update on the card (review
+    // A3231); one that reports agy but no install for it gets no install key, nor a CPU comment.
+    const agyCard = (tools) => win.Maity.runnerStarterConfig("https://h.example", [], "service", { harnesses: ["antigravity"],
+      existing: existingOf({ projects: [], repositories: [], harnesses: [{ id: "antigravity", modes: ["supervised"], default_mode: "supervised", efforts: [], models: [] }], tools }) });
+    const agyManaged = agyCard([{ id: "antigravity", install: true, update: "daily" }]);
+    const agyOwn = agyCard([{ id: "claude-code", install: true, update: "daily" }]);
+    expect(agyManaged.includes('[harness.antigravity]\ninstall = true\nupdate = "daily"\n# installs agy: an unsigned download, needs a CPU with PCLMULQDQ')
+      && !/\[harness\.antigravity\][^[]*(install|update) = /.test(agyOwn) && !agyOwn.includes("PCLMULQDQ"),
+      "runners: a card keeps a reported managed agy and writes no install for an agy it does not report managed " + JSON.stringify([agyManaged, agyOwn]));
+    // Review A3231 closure: install = false and update = "never" are written as reported too, for
+    // agy and any other tool, since a merge over a file with them on would keep them on; agy's
+    // comment says what the pair does: installs, only updates one installed earlier, or nothing.
+    const policyCard = (install, update) => win.Maity.runnerStarterConfig("https://h.example", [], "service", { harnesses: ["codex", "antigravity"],
+      existing: existingOf({ projects: [], repositories: [], harnesses: ["codex", "antigravity"].map((id) => ({ id, modes: ["supervised"], default_mode: "supervised", efforts: [], models: [] })),
+        tools: [{ id: "codex", install, update }, { id: "antigravity", install, update }] }) });
+    const fullNote = "# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself";
+    const updateNote = "# updates an agy the runner installed earlier, never installs a missing one: each update is an unsigned download, needs a CPU with PCLMULQDQ, and agy updates itself";
+    const policies = [[false, "daily", updateNote], [true, "never", fullNote], [false, "never", null], [true, "daily", fullNote]].map(([install, update, note]) => {
+      const card = policyCard(install, update);
+      const keys = "install = " + install + "\nupdate = \"" + update + "\"\n";
+      return { card, ok: card.includes("[harness.codex]\n" + keys + "modes") && card.includes("[harness.antigravity]\n" + keys + (note ? note + " (docs/runners.md" : "modes"))
+        && (note === fullNote) === card.includes(fullNote) && (note === updateNote) === card.includes(updateNote) && (note !== null || !card.includes("unsigned")) };
+    });
+    expect(policies.every((p) => p.ok),
+      "runners: a card writes install and update exactly as reported, off too, with agy's comment per pair " + JSON.stringify(policies.map((p) => p.card)));
+    // Nothing reported yet: no active key that could allow more than its file (review A3212):
+    // the lists, modes and pull requests are comments, the hub's attachments suggestions.
+    const unknown = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
+      { harnesses: ["claude-code"], existing: existingOf(null) });
+    expect(unknown.includes("# require_local_approval: keep yours") && unknown.includes("# max_agents: keep yours") && !/^\[(hub|backend)/m.test(unknown)
+      && unknown.includes('# projects: keep yours; the hub attaches it to these, which you may add: "me/shop"\n')
+      && unknown.includes('# repositories: keep yours; these projects\' repositories, which you may add: "github.com/me/shop"\n')
+      && !/^(projects|repositories|pull_requests|modes|models|default_model) =/m.test(unknown)
+      && unknown.includes('# models: keep yours; for example ["opus", "sonnet"]\n')
+      && unknown.includes('# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
+      && unknown.includes('# modes = ["interactive", "supervised"]   # keep yours'),
+      "runners: a paired runner that reported nothing yet: approval, max_agents, lists, modes and pull requests left to its file " + JSON.stringify(unknown));
+    // A report without require_local_approval leaves it to the file, as no report does (review A3213).
+    const noKey = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
+      { harnesses: ["claude-code"], existing: existingOf({ projects: ["me/shop"], repositories: ["github.com/me/shop"], max_agents: 2, harnesses: [], tools: [] }) });
+    const offKey = win.Maity.runnerStarterConfig("https://h.example", [], "terminal",
+      { harnesses: ["claude-code"], existing: existingOf({ projects: [], repositories: [], require_local_approval: false, harnesses: [], tools: [] }) });
+    expect(noKey.includes("# require_local_approval: keep yours") && !/^require_local_approval/m.test(noKey) && !offKey.includes("require_local_approval"),
+      "runners: a report without require_local_approval keeps the comment, one with false names nothing " + JSON.stringify([noKey, offKey]));
+    // Models on a card are the runner's as reported (review A3213): an empty report names none
+    // (no default that would widen it), a reported list is written as it is, and a report
+    // whose modes are unknown writes no default_mode its file's modes might lack.
+    const cardOf = (harnesses, models) => win.Maity.runnerStarterConfig("https://h.example", [], "terminal",
+      { harnesses: ["claude-code"], models, existing: existingOf({ projects: [], repositories: [], harnesses, tools: [] }) });
+    const noModels = cardOf([{ id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: [] }], { "claude-code": [] });
+    const oneModel = cardOf([{ id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: ["haiku"] }], { "claude-code": ["haiku"] });
+    const noModes = cardOf([{ id: "claude-code", modes: [], default_mode: "supervised", models: ["haiku"] }], { "claude-code": ["haiku"] });
+    expect(!/models/.test(noModels) && noModels.includes('[harness.claude-code]\nmodes = ["supervised"]')
+      && oneModel.includes('[harness.claude-code]\nmodes = ["supervised"]\nmodels = ["haiku"]\n') && !/^models = \["opus"/m.test(oneModel)
+      && !/default_(mode|model)/.test(noModes) && noModes.includes('\nmodels = ["haiku"]\n'),
+      "runners: a card's models are the runner's as reported, none when it reports none, never the defaults " + JSON.stringify([noModels, oneModel, noModes]));
+    // Pairing a new runner still proposes the complete file, pull requests on.
+    const fresh = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
+      { harnesses: ["claude-code"] });
+    expect(fresh.includes('projects = ["me/shop"]\nrepositories = ["github.com/me/shop"]\n') && fresh.includes('[repositories."github.com/me/shop"]\npull_requests = true\n')
+      && fresh.includes('\nmodes = ["interactive", "supervised"]\n'),
+      "runners: pairing proposes the complete file, its lists, modes and pull requests active " + JSON.stringify(fresh));
+  }
   // A tool the runner installs itself is not "not installed" while its install runs or after
   // it failed (review A2146): the runner's `tools` entry says which.
   {
@@ -4108,6 +4292,75 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("Open pairings") && text(main).includes("new-laptop"), "runners: the open pairing is listed, revocable");
   await go("#/all"); await go("#/runners"); await tick();
   expect(!main.querySelector(".pair-steps") && !text(main).includes("FIXT-URE0-RUNR"), "runners: the pairing line is gone after leaving the view");
+  // On one's own runner's card the same proposal (tsk-9s7wtctmpc67), closed until asked for: for
+  // the projects the hub allows it in, the tools it advertises picked with their models, the hub
+  // this page's own address, [git] from one's own agents. A periodic redraw keeps it as it was.
+  {
+    const pcAll = win.Maity.api.getAll, pcOrigin = win.location.origin;
+    win.location.origin = "https://maity.example";
+    win.Maity.api.getAll = (p) => (p !== "/agents" ? pcAll(p) : pcAll(p).then((a) => ({ items: a.items.map((x) => (x.id !== "agt-a" ? x
+      : Object.assign({}, x, { git_identity: { name: "Maity agents", email: "agents@maity.example" } }))), next_cursor: null })));
+    await go("#/all"); await go("#/runners"); await tick(); await tick();
+    const home = () => card("home-laptop");
+    const toggle = () => home().querySelector(".proposal-open");
+    const body = () => home().querySelector(".runner-proposal-body");
+    expect(toggle() && text(toggle()) === "Proposed configuration" && toggle().getAttribute("aria-expanded") === "false" && body().hidden,
+      "runners: one's own runner's card offers the proposal, closed");
+    if (toggle()) { // the rest needs the card's proposal; without it the expect above failed
+    toggle().click(); await tick();
+    const shown = () => body().querySelector(".runner-config").textContent;
+    const picked = () => body().querySelectorAll(".proposal-tools input").filter((b) => b.checked).map((b) => b.getAttribute("value"));
+    // Settings to merge, not the file (review A3212): the runner's own lists, max_agents and
+    // modes as it reports them, no [hub] or [backend], no install it does not report.
+    expect(!body().hidden && toggle().getAttribute("aria-expanded") === "true"
+      && text(body()).includes("the hub neither stores nor sends a runner's configuration") && text(body()).includes("Settings to merge into this runner's runner.toml")
+      && JSON.stringify(picked()) === JSON.stringify(["claude-code", "codex"])
+      && shown().startsWith("# Maity runner: settings to merge into /etc/maity-runner/runner.toml\n")
+      && shown().includes('projects = ["maintainer/maity", "maintainer/sample"]\nrepositories = ["github.com/oliver-zehentleitner/*"]\nmax_agents = 4\n')
+      && shown().includes('\n[git]\nname = "Maity agents"\nemail = "agents@maity.example"\n')
+      && shown().includes('[harness.claude-code]\nmodes = ["interactive", "supervised"]\nmodels = ["opus", "sonnet"]\n')
+      && shown().includes('[harness.codex]\nmodes = ["supervised"]\n')
+      && shown().includes('[repositories."github.com/oliver-zehentleitner/maity"]\n# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
+      && !/^pull_requests/m.test(shown())
+      && !shown().includes("opencode") && !shown().includes("install =") && !shown().includes("require_local_approval ="),
+      "runners: the card's proposal: the runner's lists, max_agents and modes kept, the tools it advertises with their models, [git] from one's agent " + JSON.stringify(shown()));
+    expect(!/^\[(hub|backend)/m.test(shown()) && !/^(url|state_dir|kind|layout|workspaces) =/m.test(shown()),
+      "runners: the card's proposal names no [hub] or [backend]: the page cannot see them, the person keeps theirs " + JSON.stringify(shown()));
+    expect(!btn(body(), "Copy as a command that writes the file") && btn(body(), "Copy the configuration"),
+      "runners: the card offers no command that overwrites the runner's file, only the text to copy");
+    expect(body().querySelector("select.proposal-git") && JSON.stringify(body().querySelector("select.proposal-git").querySelectorAll("option").map((o) => text(o)))
+      === JSON.stringify(["Maity agents <agents@maity.example>", "Nobody yet ([git] stays a comment)"]),
+      "runners: the identity is chosen in a list that can also leave [git] a comment");
+    const sel = body().querySelector("select.proposal-git");
+    sel.value = "-1"; sel.dispatch("change"); await tick();
+    expect(shown().includes("\n# [git]\n") && !shown().includes("\n[git]\n"), "runners: Nobody yet leaves [git] a comment");
+    const wayInput = (way) => body().querySelectorAll("input").find((b) => b.getAttribute("type") === "radio" && b.getAttribute("value") === way);
+    const term = wayInput("terminal");
+    term.checked = true; term.dispatch("change"); await tick();
+    expect(shown().startsWith("# Maity runner: settings to merge into ~/.config/maity-runner/runner.toml\n") && !shown().includes("state_dir") && !shown().includes("install ="),
+      "runners: the card's proposal for a runner in a terminal has no service paths or installs");
+    await fireIntervals(); await tick();
+    expect(!body().hidden && wayInput("terminal").checked && shown().startsWith("# Maity runner: settings to merge into ~/.config/")
+      && body().querySelector("select.proposal-git").value === "-1",
+      "runners: the periodic redraw keeps the card's proposal open, its way and its choice");
+    ctx.copied = null;
+    btn(body(), "Copy the configuration").click(); await tick();
+    expect(ctx.copied === shown() && !btn(body(), "Copy as a command that writes the file"), "runners: the card's proposal copies as text, never as a command that writes the file");
+    expect(!rWrites.some((w) => /config|toml/i.test(JSON.stringify(w))), "runners: the proposal is never sent to the hub");
+    }
+    // A runner that reports require_local_approval keeps it in its card's proposal (review A3212).
+    {
+      const box = () => card("build-box");
+      const boxToggle = box() && box().querySelector(".proposal-open");
+      if (boxToggle) { boxToggle.click(); await tick(); }
+      const boxShown = boxToggle ? box().querySelector(".runner-config").textContent : "";
+      expect(boxToggle && boxShown.includes("\nrequire_local_approval = true\n") && boxShown.includes('repositories = ["github.com/example/*"]\n')
+        && boxShown.includes('[harness.codex]\nmodes = ["supervised"]\nmodels = ["gpt-5.5"]\n') && !/^\[backend/m.test(boxShown),
+        "runners: a runner that reports local approval keeps it in its card's proposal, with its own repositories and modes " + JSON.stringify(boxShown));
+    }
+    win.Maity.api.getAll = pcAll; win.location.origin = pcOrigin;
+    await go("#/all"); await go("#/runners"); await tick();
+  }
   // Re-pair keeps the runner and the configuration.
   btn(card("home-laptop"), "Re-pair").click(); await tick(); await tick(); await tick();
   expect(rWrites.some((w) => JSON.stringify(w[2]) === JSON.stringify({ runner_id: "rnr-0002" })) && text(main.querySelector(".pair-steps")).includes("Keep your existing configuration"),
@@ -11762,6 +12015,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, enrolled_at: "2026-10-20T09:00:00Z", recovery_codes_left: 3, last_used_at: null, required: true, via: "totp" }) : secGet(p));
   await go("#/account/security"); await secPass();
   expect(secBtn("New recovery codes") && !secBtn("Turn off"), "security: a required factor cannot be turned off here");
+  // A key rotation (§2.8.1, tsk-zrq6xd39axpw): codes that end with it are warned of; after it, or
+  // once all are used, none work, and the page says so rather than a count; new codes either way.
+  const secState = (left, expiring) => (p) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, enrolled_at: "2026-10-20T09:00:00Z",
+    recovery_codes_left: left, recovery_codes_expiring: expiring, last_used_at: null, required: false, via: "totp" }) : secGet(p));
+  win.Maity.api.get = secState(10, 10);
+  await go("#/account/security"); await secPass();
+  expect(text(secBox()).includes("Your recovery codes stop working soon: this hub is changing its key, and codes made before the change end with it. Make new ones below.")
+    && secBtn("New recovery codes"), "security: codes that end with the key rotation are warned of, new ones offered");
+  win.Maity.api.get = secState(0, 0);
+  await go("#/account/security"); await secPass();
+  expect(text(secBox()).includes("You have no recovery codes that work.") && !text(secBox()).includes("stop working soon") && secBtn("New recovery codes"),
+    "security: no working recovery codes is said, new ones offered");
+  win.Maity.api.get = secState(8, 0);
+  await go("#/account/security"); await secPass();
+  expect(!text(secBox()).includes("stop working soon") && !text(secBox()).includes("no recovery codes that work"), "security: working codes, no warning");
+  // With the factor off for the instance, new codes are refused: no warning asks for them.
+  win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.resolve({ instance_off: true, enrolled: true, enrolled_at: "2026-10-20T09:00:00Z",
+    recovery_codes_left: 10, recovery_codes_expiring: 10, last_used_at: null, required: false, via: null }) : secGet(p));
+  await go("#/account/security"); await secPass();
+  expect(!text(secBox()).includes("stop working soon"), "security: no codes warning while the instance has the factor off");
   win.Maity.api.get = secGet;
   await win.Maity.api.post("/auth/second-factor/totp/confirm", { code: "123456" });
   // A view left open when the hub moves the session into enrolment (§2.8.5): a real refusal, through the
@@ -19024,9 +19297,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fbStore = {};
     win.localStorage = { getItem: (k) => (k in fbStore ? fbStore[k] : null), setItem: (k, v) => { fbStore[k] = String(v); }, removeItem: (k) => { delete fbStore[k]; } };
     const fbBox = () => main.querySelector(".factor-banner");
-    let fbVia = "totp", fbOffered = true, fbOwn = true, fbReads = 0;
+    let fbVia = "totp", fbOffered = true, fbOwn = true, fbReads = 0, fbExpiring = 0;
     win.Maity.api.get = async (p, o) => {
-      if (p === "/auth/second-factor") { fbReads += 1; return { enrolled: fbVia === "totp", enrolled_at: null, recovery_codes_left: 0, last_used_at: null, required: false, via: fbVia }; }
+      if (p === "/auth/second-factor") { fbReads += 1; return { enrolled: fbVia === "totp", enrolled_at: null, recovery_codes_left: 0, recovery_codes_expiring: fbVia === "totp" ? fbExpiring : 0, last_used_at: null, required: false, via: fbVia }; }
       const v = await fbGet(p, o);
       if (p === "/auth/methods") return Object.assign({}, v, { password_reset: fbOffered });
       if (p === "/me/notification-settings") return Object.assign({}, v, { email: Object.assign({}, v.email, { password_reset: fbOwn }) });
@@ -19154,6 +19427,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await fbGo("#/maintainer/maity/board");
     expect(!fbBox(), "authenticator banner: Later without storage holds for this page load");
     fbVia = "totp"; win.Maity.factorBanner.forget();
+    // A key rotation's end (§2.8.1, tsk-zrq6xd39axpw): an app enrolled and recovery codes that stop
+    // working with the rotation; the same banner says so, linked to Security; new codes end it.
+    // A browser that keeps things again, with no Later in it (the case above held it for this page
+    // load, under another session id than this one).
+    win.localStorage = { getItem: (k) => (k in fbStore ? fbStore[k] : null), setItem: (k, v) => { fbStore[k] = String(v); }, removeItem: (k) => { delete fbStore[k]; } };
+    delete fbStore["maity.factor-banner.later"];
+    fbExpiring = 10; win.Maity.factorBanner.forget();
+    await fbGo("#/maintainer/maity/inbox");
+    const fbCodes = fbBox() && fbBox().querySelector('a[href="#/account/security"]');
+    expect(fbBox() && text(fbBox()).startsWith("Your recovery codes stop working soon: this hub is changing its key, and codes made before the change end with it. Make new recovery codes.")
+      && fbCodes && text(fbCodes) === "Make new recovery codes" && btn(fbBox(), "Later"),
+      "recovery codes banner: codes that end with the key rotation, linked to Security, with Later");
+    fbExpiring = 0; win.Maity.onWrite("/auth/second-factor/recovery-codes");
+    await fbGo("#/maintainer/maity/board");
+    expect(!fbBox(), "recovery codes banner: new recovery codes end it");
+    win.Maity.factorBanner.forget();
     win.localStorage = fbLs;
     win.Maity.api.get = fbGet;
   }

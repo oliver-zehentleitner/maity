@@ -272,16 +272,25 @@ async def list_notifications(
         hold.wake()
 
     closed: Callable[[], None] | None = None
-    deadline = time.monotonic() + wait
     try:
         closed = await wakeups.opened(engine, "bell", session, taken_over)
-        # A stopping hub answers with what it has; the dashboard simply waits again.
-        while time.monotonic() < deadline and not longpoll.stopping.is_set():
-            await hold.pause(deadline - time.monotonic())
+        # The wait's time runs from its registration, and the loop looks at least once after
+        # it: on PostgreSQL the announcement takes a pooled connection in a worker, and a
+        # registration that outlasted `wait` left no pass of the loop, so the deadline answered
+        # the opening read with a 200 for a session ended meanwhile and without `superseded`
+        # (reviews A3223, A3224). Each look checks the session (`_look`).
+        deadline = time.monotonic() + wait
+        looked = False
+        # A stopping hub answers with what it has, a fresh derivation below, which checks the
+        # session; the dashboard simply waits again.
+        while not longpoll.stopping.is_set() and (not looked or time.monotonic() < deadline):
+            if _holding.get(session) is token:
+                await hold.pause(deadline - time.monotonic())
             if _holding.get(session) is not token:
                 await run_in_threadpool(still_live)
                 return JSONResponse({**first, "superseded": True})
             same, seen = await run_in_threadpool(unchanged, seen)
+            looked = True
             if same:
                 continue
             again, seen, _ = await _limited(request, answer)
@@ -292,10 +301,11 @@ async def list_notifications(
             # last look may lie a pause back, answer from a fresh derivation, as before.
             last, _, _ = await _limited(request, answer)
             return JSONResponse(last)
-        # The deadline answers from the last look, which ran at the deadline and found the
-        # session live and nothing moved that `moved` answers on: the opening answer again
-        # (a re-derivation since had its counts, `by_project` and `sessions_rev`, or it would
-        # have answered), with the current `server_time`. Its `next_after` lies at or below
+        # The deadline answers from the last look, which ran after the registration (`looked`),
+        # at the deadline or past it, and found the session live and nothing moved that `moved`
+        # answers on: the opening answer again (a re-derivation since had its counts,
+        # `by_project` and `sessions_rev`, or it would have answered), with the current
+        # `server_time`. Its `next_after` lies at or below
         # every row the loop passed over as quiet, so a row that a relation changed since makes
         # an item of is still past it for the next wait's opening answer, where a later head
         # could step past it. Deriving everything again cost about 40 statements per idle wait

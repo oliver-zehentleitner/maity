@@ -239,6 +239,10 @@
     "en": "dfaef747e184ddf6",
     "text": "b6e995cf63c98800"
   },
+  "mail.two_factor_codes_expiring": {
+    "en": "d40a9ec375d0b0ba",
+    "text": "334623c840493bc3"
+  },
   "mail.two_factor_unlock": {
     "en": "995dd8064280fd52",
     "text": "24e617de81d6a305"
@@ -502,6 +506,10 @@
   "notify.tf_recovery_codes": {
     "en": "28a03d5b74eeee24",
     "text": "e65291a873410344"
+  },
+  "notify.tf_recovery_codes_expiring": {
+    "en": "27d9cfa0ee1efd54",
+    "text": "9158fd3904e3df38"
   },
   "notify.tf_reset": {
     "en": "515f3177da9bc9f0",

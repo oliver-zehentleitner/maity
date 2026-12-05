@@ -5271,6 +5271,14 @@
     "en": "66d7dfa128f2c01b",
     "text": "c51a568670ce20ac"
   },
+  "factor_banner.codes": {
+    "en": "89a861aa5dc4f623",
+    "text": "61e19dd12e6acbfc"
+  },
+  "factor_banner.codes_link": {
+    "en": "6e09daf88c494524",
+    "text": "e598a45c979997dc"
+  },
   "factor_banner.label": {
     "en": "ca4ae1ba2d424523",
     "text": "1ece2e7329f2c592"
@@ -17796,8 +17804,8 @@
     "text": "40e4e4aa1a5bf59d"
   },
   "runners.pair.save": {
-    "en": "4caae70996a2e1cd",
-    "text": "8ed23413a92dfd9e"
+    "en": "cba21336b345bbd5",
+    "text": "750ba26c2ba4223e"
   },
   "runners.pair.service.check": {
     "en": "8fb6ecf995a16906",
@@ -17836,12 +17844,20 @@
     "text": "333f96e47928181c"
   },
   "runners.pair.service.login": {
-    "en": "de2e704b6a1307f8",
-    "text": "365f7b36bf4997e2"
+    "en": "b9fac68c6301a2be",
+    "text": "6d086e5d4f4505a4"
+  },
+  "runners.pair.service.login_agy": {
+    "en": "ebccc544983058f1",
+    "text": "b5aaffbd29a87dba"
+  },
+  "runners.pair.service.login_codex": {
+    "en": "5049ce86dbb0df8d",
+    "text": "f7fb01c13f04533c"
   },
   "runners.pair.service.login_hint": {
-    "en": "a60e298294e6d9b9",
-    "text": "6d2897d4eca7c2bd"
+    "en": "f9c97ce8a79e5efc",
+    "text": "846a547636789334"
   },
   "runners.pair.service.packages": {
     "en": "d9bb5dc6f69f6a0a",
@@ -17860,16 +17876,16 @@
     "text": "9bc5f2369bde7d61"
   },
   "runners.pair.service.save": {
-    "en": "d9a15c61818681bf",
-    "text": "30060beeac437ae9"
+    "en": "afe227bc0d8b2660",
+    "text": "588b3c54d1c3daf9"
   },
   "runners.pair.service.save_hint": {
-    "en": "07162ca59e4ed3f0",
-    "text": "a7248412760b570e"
+    "en": "04ff2e0c12ed363b",
+    "text": "19d81285dea8dcad"
   },
   "runners.pair.service.start": {
-    "en": "4ba1097ada4a75f4",
-    "text": "1c19e6507a8a1906"
+    "en": "6db82d8d3e9c0d37",
+    "text": "8a14287096f0193e"
   },
   "runners.pair.start": {
     "en": "1fc9d7b62256de1d",
@@ -18006,6 +18022,34 @@
   "runners.presence.unpaired": {
     "en": "e3de3d5490f1c73a",
     "text": "be912852a8015c3b"
+  },
+  "runners.proposal.card_hint": {
+    "en": "59e1cf1a2d310337",
+    "text": "baac77a1f9273bc9"
+  },
+  "runners.proposal.git": {
+    "en": "29acd8ebb1e1fb6e",
+    "text": "7cc88912b9c9f53e"
+  },
+  "runners.proposal.git_later": {
+    "en": "68c9b05ba752d175",
+    "text": "36f7e8cc3235bda1"
+  },
+  "runners.proposal.git_none": {
+    "en": "6fc1d6a8a1cc9c82",
+    "text": "2baea84abf06c323"
+  },
+  "runners.proposal.title": {
+    "en": "e7125b3528e73f1b",
+    "text": "bcdc5f8be88af9e6"
+  },
+  "runners.proposal.tools": {
+    "en": "2dd61ab30fcfc881",
+    "text": "e9eaea166a3d911b"
+  },
+  "runners.proposal.tools_hint": {
+    "en": "60cbd6a8f135836c",
+    "text": "467edd7647fd224d"
   },
   "runners.remove": {
     "en": "9469a102f04ea196",
@@ -18150,6 +18194,14 @@
   "security.codes.title": {
     "en": "76c9cf9570646666",
     "text": "f45c920e193e9cf1"
+  },
+  "security.codes_expiring": {
+    "en": "2a6cebcfc279c155",
+    "text": "2ca342021f2d3752"
+  },
+  "security.codes_none": {
+    "en": "5081d5780326ece4",
+    "text": "d2ec6af85e23c99c"
   },
   "security.confirm": {
     "en": "4716744f82ea9a0d",

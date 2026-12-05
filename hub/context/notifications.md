@@ -331,6 +331,14 @@ per connected client:
    once, so the delay is that round trip (docs/api.md §18.2). A seat that stands in by the clock
    (`held_projects`' `by_clock`) and a stopping hub still derive the deadline answer, as the
    analysis advised: the first follows the clock, the second's last look may lie a pause back.
+   The deadline answer needs a look after the registration: the wait's time runs from
+   `wakeups.opened`, not from before it, and the loop looks at least once whatever the clock
+   (`looked`). On PostgreSQL the announcement takes a pooled connection in a worker; with the
+   deadline set before it, a registration that outlasted `wait` left the loop no pass, and the
+   deadline answered the opening read with a 200 for a session ended meanwhile, and without
+   `superseded` for a wait superseded meanwhile (reviews A3223, A3224, both blocking;
+   `test_a_session_ended_during_a_slow_registration_gets_nothing`). Before this change the
+   deadline's derivation checked the session, so the gap came with answering from the look.
    A look whose positions alone moved now reads the rows past the seen positions as well
    (`quietly_moved`; quiet keeps holding with the new positions, not quiet derives). Before, it
    counted as unchanged and a relation change with no head move (a cover, a role) waited for the
@@ -358,6 +366,20 @@ per connected client:
    reading a stamp it would not compare, a cost the merge removes). `listing.stamp` stays for the
    mail pass, which stores it; `tests/test_bell_statements.py` and the stamp tests of the outside
    chat and the claim requests compare the two field by field.
+   The chat marks are two pairs of scalar
+   subqueries added up in Python: the human's own marks by `reader IN (their memberships)`, the
+   marks of their agents with trust `outside` by a join from `agent_profile` (by `owner_id`)
+   through the agent's membership to `conversation_read`'s key `(reader, conversation_id)`. The
+   two never share a row, since a membership is a human's or an agent's (`one_principal`), so
+   the sums add up; the sum stays None when neither part has a row, as `stamp`'s does. The
+   first form put both under one OR, the second a correlated EXISTS, and that scanned the whole
+   `conversation_read`, every tenant's chats, twice per look (review A3224, by SQLite's query
+   plan); `stamp` had resolved the outside agents in Python first and searched by key.
+   `test_a_look_is_one_statement_that_searches_the_chat_marks` asserts one statement and a
+   search on the key in the plan (on PostgreSQL with sequential scans priced out, since a
+   test's few rows make any scan cheapest). The human's memberships are still found by
+   `membership.human_id`, which no index leads (SQLite's plan scans `membership` for them), as
+   `stamp` found them before; that is not this change's and stays for its own card.
 
 By the analysis's arithmetic an idle 55-second bell on PostgreSQL goes from about 145 statements
 to about 50. The tests measure on SQLite with one look per wait; the PostgreSQL figure adds the

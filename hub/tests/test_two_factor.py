@@ -99,6 +99,7 @@ def test_enrolment_needs_a_fresh_password_and_turns_on_with_a_code(
         "enrolled": False,
         "enrolled_at": None,
         "recovery_codes_left": 0,
+        "recovery_codes_expiring": 0,
         "last_used_at": None,
         "via": None,
         "required": False,

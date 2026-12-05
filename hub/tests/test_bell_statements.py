@@ -15,7 +15,7 @@ import time
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, Engine, func, select
+from sqlalchemy import Connection, Engine, event, func, select, update
 
 from maity_hub import claim_requests, wakeups
 from maity_hub import tables as t
@@ -59,6 +59,7 @@ def _ask(agent: flow.Agent) -> None:
 def test_an_idle_held_bell_answers_its_deadline_from_its_last_look(
     make_client: ClientFactory,
     owner: flow.Human,
+    migrated: Engine,
     one_look: None,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -78,6 +79,11 @@ def test_an_idle_held_bell_answers_its_deadline_from_its_last_look(
     assert [i["kind"] for i in answers[0]["items"]] == ["inbox"]
     print(f"\nbell sql: idle deadline={idle} woken={woken}")  # noqa: T201
     assert idle < woken
+    if migrated.dialect.name == "sqlite":
+        # Measured 44 and 93 (tsk-03bdryjrp9bt): a derivation more at the deadline, or a
+        # look of more than one statement, breaks the first bound (review A3224).
+        assert idle <= 46, idle
+        assert 88 <= woken <= 98, woken
 
 
 def _separately(conn: Connection, session_hash: str, human_id: str) -> tuple[Any, ...]:
@@ -194,6 +200,45 @@ def test_the_one_statement_look_without_a_membership(
     assert in_one[0] is not None and in_one[2] == ()
 
 
+def test_the_one_statement_look_over_several_projects_and_tenants(
+    make_client: ClientFactory, owner: flow.Human, migrated: Engine
+) -> None:
+    """Several active memberships, an ended one, and another human's projects, agents and chat
+    marks beside them: the look reads the owner's alone, as the separate statements do, and
+    the owner's id with another human's session reads no session (review A3224)."""
+    for slug in ("second", "third", "gone"):
+        flow.project(owner, slug)
+    agents = [flow.agent(make_client, owner, slug) for slug in ("maity", "second")]
+    for agent, slug in zip(agents, ("maity", "second"), strict=True):
+        chat = f"/projects/maintainer/{slug}/conversations/{agent.id}/messages"
+        assert agent.post(chat, {"body": "hi"}).status_code in (200, 201)
+        assert owner.get(chat).status_code == 200
+    _ask(agents[0])
+    with migrated.begin() as conn:
+        gone = conn.execute(select(t.project.c.id).where(t.project.c.slug == "gone")).scalar_one()
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.project_id == gone, t.membership.c.human_id == owner.id)
+            .values(active=None)
+        )
+    other = flow.human(make_client, migrated, "other")
+    flow.project(other, "theirs")
+    theirs = flow.agent(make_client, other, "other/theirs")
+    their_chat = f"/projects/other/theirs/conversations/{theirs.id}/messages"
+    assert theirs.post(their_chat, {"body": "hi"}).status_code in (200, 201)
+    assert other.get(their_chat).status_code == 200
+    asked = {"class": "decision", "title": "Theirs?", "to": "owner"}
+    assert theirs.post("/projects/other/theirs/requests", asked).status_code == 201
+
+    mine = look_matches(migrated, owner.id)
+    members = mine[1][0][0]
+    assert len(members) == 3  # maity, second, third; not gone
+    look_matches(migrated, other.id)
+    with migrated.connect() as conn:
+        theirs_hash = _session_hash(migrated, other.id)
+        assert listing.look(conn, theirs_hash, owner.id).session is None
+
+
 def test_the_bell_sleeps_the_bell_safety(
     owner: flow.Human, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -216,14 +261,113 @@ def test_a_look_costs_one_statement(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Three looks instead of one add the two looks' statements alone."""
+    """Three looks instead of one add the two looks' statements alone: two each on SQLite, the
+    look and its transaction's explicit `BEGIN` (`db._sqlite_begin_immediate`), one elsewhere.
+    The pause can fit two looks or three into the wait, so the bound is one of at most two
+    looks more (reviews A3223, A3224: the parity alone held for any cost). The pause is set
+    for every engine: without a listener a hold sleeps `routes.POLL`, with one (PostgreSQL) the
+    fallback or the bell's safety (`wakeups.Held.pause`), both longer than the wait, which
+    left PostgreSQL the same looks in both calls (A3224 closure)."""
+
+    def pause(seconds: float) -> None:
+        monkeypatch.setattr(routes, "POLL", seconds)
+        monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", seconds)
+        monkeypatch.setattr(wakeups, "fallback", lambda short, safety=None: short)
+
     start = bell(owner, limit=0)["next_after"]
     bell(owner, after=start, wait=1)
-    monkeypatch.setattr(routes, "POLL", 30.0)
+    pause(30.0)
     once = _held(caplog, lambda: bell(owner, after=start, wait=1))
-    monkeypatch.setattr(routes, "POLL", 0.4)  # looks at 0.4 s, 0.8 s and the deadline
+    pause(0.4)  # looks at 0.4 s, 0.8 s and the deadline
     began = time.monotonic()
     thrice = _held(caplog, lambda: bell(owner, after=start, wait=1))
     assert time.monotonic() - began < 2
     print(f"\nbell sql: one look={once} three looks={thrice}")  # noqa: T201
-    assert (thrice - once) % 2 == 0
+    assert 0 < thrice - once <= 4
+
+
+def _statements(engine: Engine, human_id: str) -> list[tuple[str, Any]]:
+    """The statements `listing.look` sends for the human's newest session, in a transaction
+    open already, so its `BEGIN` is not among them."""
+    session_hash = _session_hash(engine, human_id)
+    sent: list[tuple[str, Any]] = []
+
+    def count(_conn: Any, _cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        sent.append((statement, parameters))
+
+    with engine.begin() as conn:
+        conn.execute(select(1))
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            found = listing.look(conn, session_hash, human_id)
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+    assert found.session is not None
+    return sent
+
+
+def _plan(engine: Engine, statement: str, parameters: Any) -> list[str]:
+    """The query plan of a statement `look` sent, a line per step: SQLite's `EXPLAIN QUERY
+    PLAN`; PostgreSQL's `EXPLAIN` with sequential scans priced out, since a test's few rows make
+    any table cheaper to scan than to search, and what is asked is whether an index can serve
+    each read; MariaDB's tabular `EXPLAIN`, a line per row of `table`, `type` and `key`, with
+    `max_seeks_for_key` at 1, MariaDB's way to price a key's lookups below a full scan."""
+    dialect = engine.dialect.name
+    with engine.begin() as conn:
+        if dialect == "sqlite":
+            rows = conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters).all()
+            return [str(row[-1]) for row in rows]
+        if dialect == "postgresql":
+            conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
+            found = conn.exec_driver_sql(f"EXPLAIN {statement}", parameters)
+            return [str(row[0]) for row in found]
+        assert dialect in ("mysql", "mariadb"), dialect
+        conn.exec_driver_sql("SET SESSION max_seeks_for_key = 1")
+        try:
+            steps = conn.exec_driver_sql(f"EXPLAIN {statement}", parameters).mappings().all()
+        finally:
+            conn.exec_driver_sql("SET SESSION max_seeks_for_key = DEFAULT")
+        return [f"table={row['table']} type={row['type']} key={row['key']}" for row in steps]
+
+
+def look_searches_the_chat_marks(engine: Engine, human_id: str) -> None:
+    """`listing.look` of the human's newest session, a human who is no coordinator substitute,
+    sends exactly one statement, and its plan reads `conversation_read` by its key in each part:
+    the human's own marks by `reader IN (…)`, those of their outside agents by an explicit join
+    to `(reader, conversation_id)`. With the two under one OR, the second a correlated EXISTS,
+    the table was scanned twice per look (review A3224). The outside chat calls it as well
+    (`test_outside_owner_chat.py`)."""
+    [(statement, parameters)] = _statements(engine, human_id)
+    plan = _plan(engine, statement, parameters)
+    print("\nlook plan:\n" + "\n".join(plan))  # noqa: T201
+    marks = [line for line in plan if "conversation_read" in line]
+    assert len(marks) >= 2, plan  # the two parts
+    dialect = engine.dialect.name
+    if dialect == "sqlite":
+        assert all(line.startswith("SEARCH") for line in marks), marks
+    elif dialect == "postgresql":
+        assert not any("Seq Scan on conversation_read" in line for line in marks), marks
+    else:  # MariaDB: an access by a chosen key, no full scan (`type` ALL)
+        assert all(
+            " type=ALL " not in line and not line.endswith(("key=None", "key=")) for line in marks
+        ), marks
+
+
+def test_a_look_is_one_statement_that_searches_the_chat_marks(
+    make_client: ClientFactory, owner: flow.Human, migrated: Engine
+) -> None:
+    """`look_searches_the_chat_marks` for a member with two projects and the chat of an agent
+    of theirs that is a member, read, beside another human's project and chat. The chat of an
+    agent with trust `outside` is in `test_outside_owner_chat.py`."""
+    flow.project(owner, "second")
+    agent = flow.agent(make_client, owner)
+    chat = f"{PROJECT}/conversations/{agent.id}/messages"
+    assert agent.post(chat, {"body": "hi"}).status_code in (200, 201)
+    assert owner.get(chat).status_code == 200
+    other = flow.human(make_client, migrated, "other")
+    flow.project(other, "theirs")
+    theirs = flow.agent(make_client, other, "other/theirs")
+    their_chat = f"/projects/other/theirs/conversations/{theirs.id}/messages"
+    assert theirs.post(their_chat, {"body": "hi"}).status_code in (200, 201)
+    assert other.get(their_chat).status_code == 200
+    look_searches_the_chat_marks(migrated, owner.id)
