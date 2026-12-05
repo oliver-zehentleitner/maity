@@ -1227,6 +1227,33 @@ sentence of its own.
 reader's decimal separator. One sentence `every {who}` with the word put in,
 which is a sentence from pieces.
 
+## A request asked of a role or a trust says "any reviewer", a message to one says "every reviewer"
+
+**Id:** 5366311f-6b53-4835-aa54-90afc229d3ca
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on card tsk-pzx7bdc3a3d1, 2026-12-05, on the first build of the inbox's To row; `web/js/trust.js` (`tokenWords`, `tokenWordsAny`), `web/js/inbox.js` (`addressee`)
+**See:** rendering.md#a-size-is-handed-to-the-catalog-as-a-finished-string-each-role-and-trust-token-has-its-own-sentence — 3ffde266-1d35-4e6a-8ce3-516e13c620e7 — as of 2026-12-05
+**Revisit when:** the hub lets a request need an answer from every member of a role, or a language's speakers find its `trust.any.*` sentences wrong
+
+The inbox's To row reads a `role:` or `trust:` token through `M.trust.tokenWordsAny`: a
+key per token the web knows (`trust.any.<trust>`, `trust.any.role.<role>`), "any owner",
+"any reviewer", and `trust.any.custom` for a project's own role, "any legal member".
+Messages and Message the project keep `M.trust.tokenWords` and "every reviewer". Both
+read the token in one place (`tokenIn`), so the two families cannot drift in what counts
+as a token.
+
+**Reason:** a message to a role goes to all of them, but a request asked of a role is
+answered by one member. "To: every reviewer" on a request reads as if each of them had
+to answer. The custom sentence names the slug with "member" after it, since a slug alone
+after "any" ("any legal") reads as an adjective without its noun.
+
+**Rejected alternative:** the inbox reusing the `trust.every.*` sentences, which was
+built first: one family of keys, but the wrong meaning on a request. The former
+`inbox.to.role` and `inbox.to.trust` ("role {role}", "trust {trust}"): the hub's slug
+after a word, a sentence from pieces.
+
 ## The proof that the texts are in the catalog
 
 **Id:** ce9ba9bb-087c-44bd-b1af-3a697a7727d3
