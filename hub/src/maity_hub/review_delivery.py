@@ -5,8 +5,9 @@ The author of the reviewed work, the member the reviewer reports to and the memb
 reports to, each boss only when it is of the same owner as its subordinate (an owner that
 cannot be resolved on either side leaves it out). The card is the one the message's `task_id`
 names, or without it the card whose latest report names the pull request `#<n>` when
-`review.subject` is exactly that; its author is the holding instance, or on a card nobody holds
-the instance that sent its latest report.
+`review.subject` is exactly that, for a sender that reads from outside only among the cards it
+reads (§2.3); its author is the holding instance, or on a card nobody holds the instance that
+sent its latest report.
 A part that resolves to nobody is left out; `routes/events._deliver_review` drops whoever the
 audience already reaches (the author's instance only that same instance; `all` never).
 
@@ -31,7 +32,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
-from maity_hub import cards, cross_owner, instances, restricted
+from maity_hub import cards, cross_owner, instances, public_cards, restricted
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 
@@ -91,7 +92,18 @@ def _lead(conn: Connection, membership: Any) -> Recipient | None:
     return Recipient(member_id, instances.token(member_id, None))
 
 
-def _card(conn: Connection, project_id: str, task_id: str | None, review: dict[str, Any]) -> Any:
+def _card(
+    conn: Connection,
+    project_id: str,
+    task_id: str | None,
+    review: dict[str, Any],
+    outside: bool = False,
+) -> Any:
+    """The card the result is about: the one `task_id` names, or the newest card whose
+    current report names the pull request its subject `#<n>` names exactly. A sender that
+    reads from outside (`outside`, §2.3) finds the pull request only among the cards it reads
+    (`public_cards.outside_clause`, in the statement that reads them): one only a hidden card
+    names answers as a number no card names."""
     if task_id is not None:
         return conn.execute(
             select(t.card).where(t.card.c.id == task_id, t.card.c.project_id == project_id)
@@ -99,7 +111,8 @@ def _card(conn: Connection, project_id: str, task_id: str | None, review: dict[s
     match = PULL_REQUEST.fullmatch(review["subject"].strip())
     if match is None:
         return None
-    named = cards.naming_pr(conn, project_id, int(match.group(1)))
+    readable = [public_cards.outside_clause()] if outside else []
+    named = cards.naming_pr(conn, project_id, int(match.group(1)), *readable)
     if not named:
         return None
     return max(named, key=lambda row: ((row.report or {}).get("reported_at") or "", row.id))
@@ -233,6 +246,7 @@ def recipients(
     answered: Any = None,
     sender_instance: str | None = None,
     admits: Callable[[Recipient], bool] = lambda _: True,
+    outside: bool = False,
 ) -> list[Recipient]:
     """Author, the orderer (with `answered`, the event row `in_reply_to` names), the sender's
     lead, the author's lead: in that order, without the sender. An instance is kept once per
@@ -241,9 +255,10 @@ def recipients(
     the orderer's is replaced by that one. An orderer that is not `ungated` is kept only where
     `admits` lets it through (the §9.6 gate, §8.4), judged before that de-duplication: one left
     out never takes the place of a lead of the same member. `sender` is the sender's
-    membership row."""
+    membership row; `outside`, whether it reads the project from outside (§2.3), which
+    limits the card a subject `#<n>` finds to the cards it reads (`_card`)."""
     found: list[Recipient] = []
-    card = _card(conn, project.id, task_id, review)
+    card = _card(conn, project.id, task_id, review, outside)
     author = _author(conn, project.id, card) if card is not None else None
     me = _principal(sender)
     if author is not None and author[0].member_id != me:

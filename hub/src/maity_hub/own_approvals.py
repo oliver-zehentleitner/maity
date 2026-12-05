@@ -16,7 +16,7 @@ from typing import Any
 
 from sqlalchemy import Connection, case, select
 
-from maity_hub import agent_owners, cards, policy, review_delivery, scopes
+from maity_hub import agent_owners, cards, policy, scopes
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 
@@ -225,8 +225,9 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
     """The principals whose latest review result for the card is an `approve` on exactly
     `head` that may count, by principal with `agent` or `human` (the lead's ruling of
     2026-11-23). A card's results are those tied to it by `task_id` and those whose subject
-    names only its current pull request (§8.4), read through the event's own columns: the
-    read is bounded by the card's results, never the project's chat.
+    names only its current pull request (§8.4) while the forge shows that pull request as the
+    card's own (`cards.pr_names_card`, §2.3), read through the event's own columns: the read
+    is bounded by the card's results, never the project's chat.
 
     The latest result is the principal's, from any of its memberships, a redacted one
     included: a later `changes`, `comment` or redacted result withdraws an earlier `approve`.
@@ -267,16 +268,17 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
         ).all()
     rows.sort(key=lambda row: int(row.seq))
     # Every row named by its pull request alone names `pr` (the second read): whether `#pr` is
-    # this card's is one resolution for all of them (§8.4), made only when there is such a row.
+    # this card's is one answer for all of them, asked only when there is such a row. The
+    # answer is the forge's: its stored read of the pull request names the card (§2.3, the
+    # tie a merge needs, §6.6), else nothing counts by the subject alone.
     pr_is_this_card = False
     if pr is not None and any(row.subject_id is None for row in rows):
-        named = review_delivery._card(conn, card.project_id, None, {"subject": f"#{pr}"})
-        pr_is_this_card = named is not None and named.id == card.id
+        pr_is_this_card = cards.pr_names_card(conn, card, pr)
     principals: dict[int, Any] = {}
     latest: dict[str, Any] = {}
     for row in rows:
         if row.subject_id is None and not pr_is_this_card:
-            continue  # named by a pull request another card's report names now
+            continue  # named by a pull request the forge does not show as this card's
         membership_id = int(row.actor_membership)
         if membership_id not in principals:
             principals[membership_id] = conn.execute(

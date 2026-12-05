@@ -188,11 +188,16 @@ _SECRET = "a credential, code or sign-in state: never in the export (§2.9)"
 _BOOKKEEPING = "the hub's own bookkeeping, not the caller's data"
 _UNLISTED = "not in §2.9's list of what the export holds"
 _INSTANCE = f"the instance's, not the caller's; {_UNLISTED}"
+# The owner's decision of 2026-12-05 (tsk-ne6hk5m95dr4): left out of §2.9 by name.
+_WORKING_STATE = (
+    "the agents' and runners' working state beyond what the agent profiles and runners "
+    "already give, not the person's data (§2.9)"
+)
 EXPORT_LEAVES_OUT = {
     "account_deletion": _UNLISTED,
     "account_lock": _BOOKKEEPING,
-    "account_record": _UNLISTED,
-    "account_registration": _UNLISTED,
+    "account_registration": "the record of a registration once completed; its address is in "
+    "the account's addresses (§2.9, §2.7.5)",
     "attachment": f"names a person only as who deleted it; {_UNLISTED}",
     "avatar_size": "smaller copies of the picture, which the export names by its URL only",
     "bridge": f"names a person only as who asked for or ended a connection; {_UNLISTED}",
@@ -213,7 +218,7 @@ EXPORT_LEAVES_OUT = {
     "human_device": _SECRET,
     "known_source": "not part of the export, by the maintainer's decision (§2.1)",
     "idempotency_key": _BOOKKEEPING,
-    "instance_attachment": f"an agent instance's projects, not the caller's data; {_UNLISTED}",
+    "instance_attachment": f"an agent instance's projects: {_WORKING_STATE}",
     "not_listening_seen": f"what the digest's `seen` silences (§5.3): {_BOOKKEEPING}",
     "instance_landing": _INSTANCE,
     "instance_legal": _INSTANCE,
@@ -221,15 +226,12 @@ EXPORT_LEAVES_OUT = {
     "instance_secret": _INSTANCE,
     "instance_setting": _INSTANCE,
     "limit_override": _INSTANCE,
-    "invitation": _UNLISTED,
-    "join_link": _UNLISTED,
     "jour_fixe_moderator": f"names a person only as who granted a right; {_UNLISTED}",
     "jour_fixe_series": f"the project's jour fixe, not the caller's data; {_UNLISTED}",
     "mail_item_sent": _BOOKKEEPING,
     "maintenance_change": _INSTANCE,
     "maintenance_window": _INSTANCE,
     "mail_outbox": _BOOKKEEPING,
-    "memory_entry": _UNLISTED,
     "notification_mail_state": _BOOKKEEPING,
     "notification_position": _BOOKKEEPING,
     "notification_read": _BOOKKEEPING,
@@ -237,16 +239,14 @@ EXPORT_LEAVES_OUT = {
     "outsider_setting": "a project's block of a person, which the project never tells them "
     f"(§3.1); {_UNLISTED}",
     "pending_registration": _SECRET,  # the password chosen with it
-    "placement": _UNLISTED,
-    "preferences_version": f"the current preferences are exported; {_UNLISTED}",
-    "project_alias": _UNLISTED,
+    "placement": _WORKING_STATE,
+    "project_alias": "a project's former name: the project's, not the person's (§2.9, §6.25)",
     "registration_block": _INSTANCE,
-    "runner_attachment": _UNLISTED,
+    "runner_attachment": _WORKING_STATE,
     "runner_credential": _SECRET,
     "runner_enrollment": _SECRET,
     "second_factor_reset": _SECRET,
     "second_factor_day": _BOOKKEEPING,
-    "soul_version": f"the current souls are exported; {_UNLISTED}",
 }
 
 

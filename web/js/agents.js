@@ -23,10 +23,6 @@ window.Maity = window.Maity || {};
   // of them is revoked (tsk-s0jb9wkdp41j). The #id links to that instance's Sessions only where the
   // member lists it: Sessions shows the active instances (§6.2), so a revoked one's would lead to
   // "not listed"; its #id is then plain text beside the linked handle.
-  const PRESENCES = {
-    online: () => M.t("members.presence.online"), away: () => M.t("members.presence.away"),
-    offline: () => M.t("members.presence.offline"), paused: () => M.t("members.presence.paused"),
-  };
   function instanceOfCredential(m, c) {
     return c.instance ? (m.instances || []).find((i) => i.id === c.instance) || null : null;
   }
@@ -37,9 +33,9 @@ window.Maity = window.Maity || {};
       ? M.dom.memberRef(ctx, m.id, { instance: { instance: c.instance, harness: inst.harness, model: inst.model } })
       : h("span", { class: "member-ref-instance" }, M.dom.memberRef(ctx, m.id, { text: handleIn(ctx, m) }),
         h("span", { class: "member-instance muted" }, "#" + c.instance));
-    const presence = !c.revoked_at && inst && Object.prototype.hasOwnProperty.call(PRESENCES, inst.presence)
+    const presence = !c.revoked_at && inst && M.presence.known(inst.presence)
       ? h("span", { class: "credential-presence" }, " ", h("span", { class: "dot " + inst.presence, "aria-hidden": "true" }), " ",
-        PRESENCES[inst.presence]())
+        M.presence.word(inst.presence))
       : null;
     return h("span", { class: "credential-instance" }, " · ", ref, presence);
   }

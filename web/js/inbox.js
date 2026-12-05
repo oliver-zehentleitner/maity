@@ -767,7 +767,8 @@ window.Maity = window.Maity || {};
     // and for a personal request only.
     if (ctx.scope !== "project" || items.some((r) => r.personal)) {
       try {
-        own = new Set((await M.api.getAll("/agents")).items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at).map((a) => a.id));
+        // GET /agents lists the reader's own profiles that are not deleted, and only those (§6.3).
+        own = new Set((await M.api.getAll("/agents")).items.map((a) => a.id));
       } catch (ignored) { /* no Talk where the reader's agents are unknown */ }
       if (left) return;
     }

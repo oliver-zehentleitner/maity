@@ -32,7 +32,7 @@ window.Maity = window.Maity || {};
         if (seq !== drawSeq) return;
         let pctx;
         try {
-          pctx = await M.projectContext(ctx, p.full_name, (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : ""));
+          pctx = await M.projectContext(ctx, p.full_name, M.projectChatLink);
         } catch (err) {
           if (seq !== drawSeq) return;
           append(p.full_name === chosen ? clear(formSlot) : others, h("p", { class: "send-status failed" }, M.t("invitations.project_failed", { project: p.name || p.full_name, reason: err.message })));

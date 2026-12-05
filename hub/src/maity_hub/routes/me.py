@@ -13,6 +13,7 @@ from maity_hub import (
     account_deletion,
     avatars,
     clock,
+    db,
     events,
     export,
     handles,
@@ -305,7 +306,9 @@ def export_own_data(request: Request, caller: AnyCaller) -> JSONResponse:
         raise rate_limited(wait)
     now = clock.now()
     try:
-        with engine_of(request).begin() as conn:
+        # One moment for the whole document: the memberships the export decides by and the
+        # records it decides on are read from the same snapshot (§2.9).
+        with db.snapshot(engine_of(request)) as conn:
             body = export.build(conn, caller.human_id, now)
     except BaseException:
         EXPORTS.release(caller.human_id, mark)  # no document, no attempt spent
