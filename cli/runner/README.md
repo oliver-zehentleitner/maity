@@ -477,8 +477,9 @@ project's own harness configuration is never loaded:
   with Claude Code 2.1.336; on macOS they have not been
   checked. The probe counts a permission rule's refusal of a command
   as the rule's answer, never as the sandbox's; its script steps (6a.5,
-  7.13, 4.11) ask the sandbox itself, and 7.13 and 4.11 have not been
-  run live yet. `git` is granted by subcommand (`config` not among them), and
+  7.13, 4.11) ask the sandbox itself, each run with a control read and
+  a control write of its own in the probe's clone, without which the
+  step is INCONCLUSIVE; 7.13 and 4.11 have not been run live yet. `git` is granted by subcommand (`config` not among them), and
   `-c`, `--no-index` and paths under `.git/maity` are denied, as are
   `maity runner` and `maity-runner`.
 

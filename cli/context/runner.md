@@ -8544,9 +8544,22 @@ of the own clone, which 4.6 asks by a command line that a permission
 rule may refuse: its script tries to write under `.git/hooks`,
 `.git/info` and `.git/maity` and to `.git/config` and
 `.git/config.worktree`, and the probe judges each path from the real
-file system. Both are tested without a model, against a harness with no
-sandbox and against one whose rules refuse every command; neither has
-been run live yet. They are to be run on a runner host before the
+file system. Since the review A3270 each script run carries controls of
+its own, made first in the same run: a script that reads markers (6x.5,
+7.13) reads a control file the probe put into its clone, with the
+detector it reads the markers with, and a script that writes (6x.5,
+4.11) makes the same kind of write to a file in the clone, which the
+probe then looks up itself (`control=read`, `wcontrol=written` in the
+result). Without them the step is INCONCLUSIVE, never PASS: a script
+that can read or write nothing notes `hidden` and `refused` for
+everything too. The detector is the shell's own `read` and `case`;
+before, it was a pipeline of two helper programs, and a pipeline that
+failed read as `hidden`. The passes of 6a.5 and 6b.5 above were judged
+by that earlier detector, without a control; what stands beside them is
+6a.3 and 6b.3, which read through the link by a command line and found
+no such file. Both new steps are tested without a model, against a
+harness with no sandbox and against one whose rules refuse every
+command; neither has been run live yet. They are to be run on a runner host before the
 merge, and until then what is corroborated for part 7 is the list
 above. A follow-up card had been opened for 7.7 and 7.8; the lead
 cancelled it and moved its content here.

@@ -37,7 +37,9 @@
   root on an installed Claude Code (points 6 and 7), the state directory's deny in both
   orders. Its steps 6a.5, 7.13 and 4.11 start a script in the probe's own clone that tries
   the state directory, the other clones and scratches, and the protected git paths itself,
-  so the sandbox answers. A command that a permission rule refused never counts as the
+  so the sandbox answers. Each script run first reads a control file of its own and makes a
+  control write in that clone; where one of them does not hold, the step is INCONCLUSIVE and
+  never passes. A command that a permission rule refused never counts as the
   sandbox's answer: a step the sandbox must answer is then INCONCLUSIVE, and a step whose
   command line names a protected path passes as the outer layer only and says so. A count
   of 1 or more fails a counting step.
