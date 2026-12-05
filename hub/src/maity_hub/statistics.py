@@ -17,7 +17,7 @@ from sqlalchemy import Connection, func, select
 
 from maity_hub import clock
 from maity_hub import tables as t
-from maity_hub.seen import ONLINE
+from maity_hub.seen import ONLINE, latest_call
 
 MAX_DAYS, DEFAULT_DAYS = 90, 30
 CACHE_FOR = timedelta(hours=1)
@@ -218,7 +218,7 @@ def _online(conn: Connection, now: datetime) -> int:
     heard = listening.which((row.id for row in rows), conn)  # one read for all
     for row in rows:
         used = row.last_used_at
-        recent = used is not None and now - used <= ONLINE
+        recent = used is not None and now - latest_call(used) <= ONLINE
         if row.id in heard or recent:
             found += 1
     return found

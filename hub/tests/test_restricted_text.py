@@ -468,6 +468,110 @@ def test_a_set_change_before_the_project_lock_stops_the_write(
     assert after["text"] == MARKER and after["version"] == 1
 
 
+@pytest.mark.parametrize("call", ["read", "write", "clear"])
+def test_an_agent_removed_from_the_set_after_its_authentication_is_refused(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    call: str,
+) -> None:
+    """The set closes after the agent's call was authenticated, where its project route's
+    name was resolved, and before the route admits it: the route decides on the set as its
+    own transaction finds it, never on what the authentication read (review A3227 of #2409).
+    The change commits on a connection of its own, where the endpoint asks for its engine:
+    the caller is authenticated by then, and no transaction of the route has begun."""
+    agent = flow.agent(make_client, owner)
+    card = _card(owner)
+    _set(migrated, "nobody_except", [agent.id])
+    _write(agent, card["id"], MARKER)
+    from maity_hub import deps
+
+    real = deps.engine_of  # the one the route imported
+    closed: list[bool] = []
+
+    def closing_first(request: Any) -> Any:
+        if not closed:
+            closed.append(True)
+            _set(migrated, "nobody_except", [])
+        return real(request)
+
+    monkeypatch.setattr(routes, "engine_of", closing_first)
+    response = {
+        "read": lambda: get(agent, card["id"]),
+        "write": lambda: put(agent, card["id"], {"text": "after", "base_version": 1}),
+        "clear": lambda: delete(agent, card["id"], base=1),
+    }[call]()
+    assert closed and response.status_code == 403 and _reason(response) == "restricted"
+    assert MARKER not in response.text
+    monkeypatch.setattr(routes, "engine_of", real)
+    _set(migrated, "nobody_except", [agent.id])
+    after = get(agent, card["id"]).json()
+    assert after["text"] == MARKER and after["version"] == 1  # nothing was written
+
+
+@pytest.mark.parametrize("call", ["write", "clear"])
+@pytest.mark.parametrize("moment", ["before the lock", "before a run again"])
+def test_an_agent_removed_from_the_set_inside_the_run_writes_nothing(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    call: str,
+    moment: str,
+) -> None:
+    """Past the access check ahead of the run, for an agent, whose authentication resolved
+    the route's name (review A3228 of #2409). "before the lock": the set closes after the
+    run read its membership and before it takes the project lock; the check under the lock
+    reads the project's row again, after the lock, and refuses. "before a run again": the
+    run's transaction is rolled back by a deadlock, the set closes meanwhile, and the run
+    again reads the row again too: nothing a first run read, and nothing the authentication
+    read, admits it."""
+    from sqlalchemy.exc import OperationalError
+
+    from maity_hub import db
+
+    agent = flow.agent(make_client, owner)
+    card = _card(owner)
+    _set(migrated, "nobody_except", [agent.id])
+    _write(agent, card["id"], MARKER)
+    project = _project(migrated)
+    closed = dict(project.settings or {}) | {
+        "restricted_access": {"mode": "nobody_except", "members": []}
+    }
+    real, pause = tasks_routes._locked, db._again_after
+    runs: list[list[str]] = []  # the set as each run's first read of the project found it
+
+    def locking(conn: Any, mine: Any) -> Any:
+        runs.append(mine.project.settings["restricted_access"]["members"])
+        if moment == "before the lock":
+            conn.execute(
+                update(t.project).where(t.project.c.id == project.id).values(settings=closed)
+            )
+        elif len(runs) == 1:
+            raise OperationalError("UPDATE \u2026", {}, Exception(1213, "Deadlock found"))
+        return real(conn, mine)
+
+    def paused(error: Any, attempt: int) -> float:
+        wait = pause(error, attempt)
+        _set(migrated, "nobody_except", [])  # committed between the run and the run again
+        return wait
+
+    monkeypatch.setattr(routes, "_locked", locking)
+    monkeypatch.setattr(db, "_again_after", paused)
+    if call == "write":
+        response = put(agent, card["id"], {"text": "after", "base_version": 1})
+    else:
+        response = delete(agent, card["id"], base=1)
+    assert response.status_code == 403 and _reason(response) == "restricted", response.text
+    assert runs == ([[agent.id]] if moment == "before the lock" else [[agent.id], []])
+    monkeypatch.setattr(routes, "_locked", real)
+    monkeypatch.setattr(db, "_again_after", pause)
+    _set(migrated, "nobody_except", [agent.id])
+    after = get(agent, card["id"]).json()
+    assert after["text"] == MARKER and after["version"] == 1  # nothing was written
+
+
 @pytest.mark.parametrize(
     "given",
     ["\u00b2", "\u0661", "1\u00b2", "9" * 5000, "-1", " 1", "1.0"],
