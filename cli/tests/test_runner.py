@@ -2190,6 +2190,103 @@ def test_runner_check_errors_when_codex_home_would_be_hidden_under_the_state_dir
                for level, text in report.lines if level == "error")  # fmt: skip
 
 
+def test_runner_check_passes_when_nothing_a_claude_code_session_needs_lies_under_the_root() -> None:
+    cfg = parse(minimal(c="\n[harness.claude-code]\n",
+                        ws='\n[backend.local]\nworkspaces = "/srv/ws"\n'))  # fmt: skip
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/local/bin:/usr/bin:/bin")
+    assert not report.failed
+    assert any("nothing a session needs lies under the workspaces root /srv/ws" in text
+               for level, text in report.lines if level == "ok")  # fmt: skip
+    quiet = commands.Report()  # no Claude Code harness: nothing is said
+    commands._check_claude_root(quiet, parse(minimal(c="\n[harness.codex]\n")), agent_path="/bin")
+    assert quiet.lines == []
+
+
+def test_runner_check_errors_when_something_a_claude_code_session_needs_lies_under_the_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """tsk-667qbcp9ea4e: `check` names, before any placement starts, what the start's own rule
+    refuses for (adapters.root_refusal): an agent_path entry or the agents' home under the
+    workspaces root that a Claude Code sandbox hides."""
+    cfg = parse(minimal(c="\n[harness.claude-code]\n",
+                        ws='\n[backend.local]\nworkspaces = "/srv/ws"\n'))  # fmt: skip
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/bin:/srv/ws/tools/bin")
+    assert report.failed
+    said = [text for level, text in report.lines if level == "error"]
+    assert len(said) == 1 and "the agent_path entry /srv/ws/tools/bin" in said[0]
+    assert "lies under the workspaces root /srv/ws" in said[0] and "harness_refused" in said[0]
+    monkeypatch.setattr(Path, "home", lambda: Path("/srv/ws/home"))
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/bin")
+    assert report.failed
+    assert any("the agents' home /srv/ws/home" in text for _, text in report.lines)
+
+
+def test_runner_check_names_a_claude_code_binary_under_the_root_as_a_start_would(
+    tmp_path: Path,
+) -> None:
+    """`check` reports what a start refuses for (adapters.root_refusal) for the Claude Code
+    binary too: the one it found, as given and as resolved, so a link outside the workspaces
+    root to a binary inside it is an error here as it is a refusal there; and the configured
+    binary where that is a path and none was found."""
+    ws = tmp_path / "ws"
+    (ws / "tools").mkdir(parents=True)
+    (ws / "tools" / "claude").write_text("#!/bin/sh\n")
+    (tmp_path / "bin").mkdir()
+    link = tmp_path / "bin" / "claude"
+    link.symlink_to(ws / "tools" / "claude")
+    where = f'\n[backend.local]\nworkspaces = "{ws}"\n'
+    cfg = parse(minimal(c="\n[harness.claude-code]\n", ws=where))
+    path = f"{tmp_path / 'bin'}:/usr/bin"
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path=path, binary=str(link))
+    said = [text for level, text in report.lines if level == "error"]
+    assert len(said) == 1 and f"the harness binary {(ws / 'tools' / 'claude').resolve()}" in (
+        said[0]
+    ), report.lines
+    assert "harness_refused" in said[0]
+    # The start's own rule refuses the same placement for the same binary.
+    ctx = adapters.Context(
+        placement={"id": "plc-1", "mode": "supervised"},
+        harness=cfg.harnesses["claude-code"], binary=str(link),
+        clone=ws / "maity" / "agent-1", agent_dir=tmp_path / "agent",
+        grant=config.RepositoryGrant(), restart=config.Restart(), sandbox=True,
+        workspaces=ws.resolve(), scratch=ws / ".scratch" / "maity" / "plc-1",
+        agents_home=tmp_path / "home", agent_path=path,
+    )  # fmt: skip
+    why = adapters.root_refusal(ctx)
+    assert why is not None and "the harness binary" in why
+    # Without the binary the same configuration is in order: the binary is what is named.
+    quiet = commands.Report()
+    commands._check_claude_root(quiet, cfg, agent_path=path)
+    assert not quiet.failed, quiet.lines
+    # A binary outside the root, and one configured as a path under it.
+    outside = commands.Report()
+    commands._check_claude_root(outside, cfg, agent_path=path, binary="/usr/bin/claude")
+    assert not outside.failed, outside.lines
+    named = parse(minimal(c=f'\n[harness.claude-code]\nbinary = "{ws}/tools/claude"\n', ws=where))
+    configured = commands.Report()
+    commands._check_claude_root(configured, named, agent_path=path)
+    assert configured.failed
+    assert any(f"the harness binary {ws}/tools/claude" in t for _, t in configured.lines)
+
+
+def test_runner_check_folds_a_parent_segment_before_it_compares_with_the_root() -> None:
+    """An agent_path entry that reaches the workspaces root through `..` lies under it, and
+    `check` says so with the entry as it was given; one that leaves the root does not."""
+    cfg = parse(minimal(c="\n[harness.claude-code]\n",
+                        ws='\n[backend.local]\nworkspaces = "/srv/ws"\n'))  # fmt: skip
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/bin:/opt/../srv/ws/bin")
+    said = [text for level, text in report.lines if level == "error"]
+    assert len(said) == 1 and "the agent_path entry /opt/../srv/ws/bin" in said[0], report.lines
+    leaving = commands.Report()
+    commands._check_claude_root(leaving, cfg, agent_path="/usr/bin:/srv/ws/../tools/bin")
+    assert not leaving.failed, leaving.lines
+
+
 # --- the agents' git identity (cli/context/runner.md, tsk-z27pwcfr03wm) --------------------
 
 

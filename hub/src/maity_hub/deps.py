@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import Depends, Request
@@ -102,11 +103,20 @@ async def _resolve(
                 # counted first, as a probe of another project always was), then its
                 # isolation (no count), then the read's count and this membership's presence
                 # and leases, in that order.
-                attachment = _route_attachment(conn, caller, slug)
-                if attachment is None:
+                project = namespace.resolve(conn, slug)
+                attachment = None
+                if project is not None:  # with its claims: this read settles the call
+                    attachment = attachment_in(conn, caller, project.id, claims=True)
+                if project is None or attachment is None:
                     count_agent_read(conn, caller, facts)
                     raise not_found()
                 caller = settle_in_project(conn, caller, attachment, facts, renew_leases)
+                # The route is told which project this name resolved to, by its id alone
+                # (`Caller.project_id_named`): it reads the row itself, in its own
+                # transaction and with one statement instead of the name's two or more
+                # (`namespace.resolve_known`), so no setting it decides on is older than
+                # that transaction.
+                caller = replace(caller, route_project_id=(slug, project.id))
         if "maity-for" in facts.headers:  # a bridge calling for an agent (§2.3)
             from maity_hub import bridges
 

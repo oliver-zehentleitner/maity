@@ -3056,6 +3056,9 @@ window.Maity = window.Maity || {};
   // Read again after a write that may have changed them (a save on /agents draws again): the next
   // M.membersOnce of this drawing answers with this read, never the one from before the write.
   M.membersAgain = membersRead;
+  // The chatLink of a project's context that /agents and /invite open (projectContext below): the
+  // chat on Chats, /chats/<owner>/<slug>[/<id>].
+  M.projectChatLink = (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : "");
   // One project's context inside a view that is not the project's (the
   // global chat, js/chats.js): its project, members and role, its own
   // listeners and no events feed of its own. chatLink builds the links of

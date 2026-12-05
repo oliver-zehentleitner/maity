@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -613,10 +614,11 @@ def _check_harness(
     tools_dir: Path | None = None,
     layout: str | None = None,
     state_dir: Path | None = None,
-) -> None:
+) -> str | None:
+    """The lines of `check` for one harness; the binary it found for it, or None."""
     if harness.id == "stub":
         report.ok("harness stub (test adapter)")
-        return
+        return None
     found = capabilities.probe(harness, agent_path, as_user, tools_dir)
     if harness.id == "antigravity":  # before an install too: agy fails on such a CPU
         _check_agy_cpu(report, managed=tools_dir is not None and keeper.managed(harness))
@@ -624,18 +626,18 @@ def _check_harness(
         report.ok(f"harness {harness.id}: not installed yet; `serve` installs it (§15.16)")
         if harness.id == "opencode":  # unsandboxed whether installed yet or not
             _check_opencode(report, harness, layout)
-        return
+        return None
     if found.reason == "binary_not_found" and tools_dir is not None and harness.update != "never":
         report.error(
             f"harness {harness.id}: no version installed by the runner; set install = true"
         )
-        return
+        return None
     if found.reason == "binary_not_found":
         report.error(f"harness {harness.id}: `{harness.binary}` not found on {agent_path}")
-        return
+        return None
     if found.reason == "version_failed":
         report.error(f"harness {harness.id}: `{found.path} --version` failed")
-        return
+        return found.path
     report.ok(f"harness {harness.id}: {found.path} ({found.version})")
     _check_managed_version(report, harness, found.version, tools_dir)
     _check_version(report, harness, found.version, tools_dir)
@@ -661,6 +663,7 @@ def _check_harness(
         login = Path(own or home / ".codex") / "auth.json"
         if not as_user.exists(login, "-f"):
             report.warn(f"harness codex: no login at {login}; agents would start without one")
+    return found.path
 
 
 def _check_agy_cpu(report: Report, managed: bool) -> None:
@@ -945,6 +948,85 @@ def _check_codex_home(report: Report, cfg: config.Config, as_user: AsUser = RUNN
             f"harness codex: CODEX_HOME lies in each placement's scratch under {workspaces}, "
             "which the codex sandbox re-opens"
         )
+
+
+def _check_claude_root(
+    report: Report,
+    cfg: config.Config,
+    as_user: AsUser = RUNNER,
+    agent_path: str = "",
+    binary: str | None = None,
+) -> None:
+    """A sandboxed Claude Code placement starts only where its sandbox can hide the workspaces
+    root (adapters.root_refusal): nothing its commands need may lie under that root. `check`
+    reports it from the local configuration before a placement starts: the agents' home, the
+    directories of agent_path, the Claude Code binary (`binary`, the one `check` found, else
+    the configured one where that is a path), and the runner's directories for the harness
+    tools, the skills and the dev venvs. Each as given and, on this machine, as resolved, as a
+    start compares them: a link outside the root to a binary inside it is named here too. A
+    start's clone is checked at that start."""
+    if "claude-code" not in cfg.harnesses or cfg.local is None:
+        return
+    here = as_user.here
+    root = cfg.local.workspaces.resolve() if here else cfg.local.workspaces
+    try:
+        home: Path | None = config.home_of(as_user.user) if as_user.user else Path.home()
+    except (OSError, KeyError):
+        home = None
+    needs = [("the agents' home", home)] if home is not None else []
+    needs += _path_needs(agent_path)
+    configured = cfg.harnesses["claude-code"].binary
+    binary = binary or (configured if configured and configured.startswith("/") else None)
+    if binary is not None:
+        needs.append(("the harness binary", Path(binary)))
+    needs += [("tools_dir", cfg.tools_dir), ("skills_dir", cfg.skills_dir),
+              ("venvs_dir", cfg.venvs_dir)]  # fmt: skip
+    if here:
+        needs += [(what, path.resolve()) for what, path in list(needs)]
+    _report_claude_root(report, root, needs)
+
+
+def _path_needs(agent_path: str) -> list[tuple[str, Path]]:
+    """The directories of an agent_path, as adapters.root_needs names them."""
+    return [("the agent_path entry", Path(entry))
+            for entry in agent_path.split(os.pathsep) if entry.startswith("/")]  # fmt: skip
+
+
+def _report_claude_root(
+    report: Report, root: Path, needs: Sequence[tuple[str, Path]], where: str = ""
+) -> None:
+    """The line of `check` for the workspaces root of a target (`where`: an ssh host's name):
+    an error naming what lies under it (adapters.lying_under, compared by the paths' text),
+    else that nothing does."""
+    found = adapters.lying_under(root, needs)
+    if found:
+        report.error(
+            f"{where}harness claude-code: {'; '.join(found)} lies under the workspaces root "
+            f"{root}, which a Claude Code sandbox hides; a sandboxed Claude Code start that "
+            "needs it is refused (harness_refused). Set a workspaces root that holds the "
+            "clones and nothing the sessions need"
+        )
+    else:
+        report.ok(
+            f"{where}harness claude-code: nothing a session needs lies under the workspaces "
+            f"root {root}, which is hidden from its commands"
+        )
+
+
+def _check_claude_root_remote(
+    report: Report, target: targets.Target, home: Path, binary: str | None,
+    configured: str | None = None,
+) -> None:  # fmt: skip
+    """The same for an ssh host, from what `check` has read there already: the remote home,
+    the host's agent_path and the Claude Code binary found on it (else the `configured` one
+    where that is a path, as on this machine), under the host's workspaces root. Every path is
+    the host's and is compared by its text; nothing is resolved on this machine, and a link on
+    the host is not followed."""
+    needs = [("the agents' home", home), *_path_needs(target.agent_path)]
+    binary = binary or (configured if configured and configured.startswith("/") else None)
+    if binary is not None:
+        needs.append(("the harness binary", Path(binary)))
+    _report_claude_root(report, target.workspaces, needs, f"{target.name}: ")
 
 
 def _check_claude_code(
@@ -1314,7 +1396,7 @@ def _check_ssh(report: Report, cfg: config.Config, only: str | None) -> None:
 def _check_host(report: Report, cfg: config.Config, target: targets.Target) -> None:
     name, as_user = target.name, target.as_user
     try:
-        as_user.home()
+        home = as_user.home()
     except OSError as exc:
         report.error(f"{name}: {onboarding.inline(str(exc))[:200]}")
         return
@@ -1375,6 +1457,8 @@ def _check_host(report: Report, cfg: config.Config, target: targets.Target) -> N
     else:
         report.ok(f"{name}: workspaces {root}")
     if "claude-code" in cfg.harnesses:
+        _check_claude_root_remote(report, target, home, probes["claude-code"].path,
+                                  cfg.harnesses["claude-code"].binary)  # fmt: skip
         _check_claude_settings(report, as_user, f"{name}: ")
         _check_leftover_worktrees(report, cfg, as_user, target.host, f"{name}: ")
     if "antigravity" in cfg.harnesses:
@@ -1440,8 +1524,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         else:
             report.ok("maity found on agent_path")
         _check_grant_programs(report, cfg, agent_path)
+        binaries = {}
         for harness in cfg.harnesses.values():
-            _check_harness(
+            binaries[harness.id] = _check_harness(
                 report, harness, agent_path, supervisor.agents_user(cfg), cfg.tools_dir,
                 cfg.local.layout, cfg.state_dir,
             )  # fmt: skip
@@ -1451,6 +1536,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         if "codex" in cfg.harnesses:
             _check_codex_home(report, cfg, supervisor.agents_user(cfg))
         if "claude-code" in cfg.harnesses:
+            _check_claude_root(report, cfg, supervisor.agents_user(cfg), agent_path,
+                               binaries.get("claude-code"))  # fmt: skip
             _check_leftover_worktrees(report, cfg, supervisor.agents_user(cfg))
     if not args.offline:
         _check_hub(report, cfg)

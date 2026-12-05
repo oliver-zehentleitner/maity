@@ -3646,12 +3646,13 @@ window.Maity = window.Maity || {};
       });
       return set;
     }],
-    // A deleted profile (tombstone) is never listed (§6.3).
+    // The caller's own profiles, as the hub lists them (hub routes/agents.py); a deleted profile
+    // (tombstone) is never listed (§6.3).
     ["GET", /^\/agents$/, (m, body, path, query) => {
       // ?allowed_in= (§6.3): only the profiles whose list admits the project.
       const inProject = query && query.get("allowed_in");
       if (inProject !== null && inProject !== undefined && !/^[^/]+\/[^/]+$/.test(inProject)) fail(400, "invalid", "allowed_in is a project's full name", path, { fields: { allowed_in: "format" } });
-      return Object.assign({}, fixtures()["agents.json"], { items: fixtures()["agents.json"].items.filter((a) => !a.deleted_at
+      return Object.assign({}, fixtures()["agents.json"], { items: fixtures()["agents.json"].items.filter((a) => !a.deleted_at && a.owner_id === me().member.id
         && (!inProject || !a.allowed_projects || a.allowed_projects.includes(inProject))) });
     }],
     // §6.3: a human's new profile; its handle unique among the owner's profiles.

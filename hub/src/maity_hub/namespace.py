@@ -186,6 +186,33 @@ def resolve(conn: Connection, full_name: str) -> Any | None:
     return conn.execute(select(t.project).where(t.project.c.id == project_id)).first()
 
 
+def resolve_known(conn: Connection, full_name: str, project_id: str | None) -> Any | None:
+    """`resolve(conn, full_name)`, read now on `conn`, for a caller that knows which project
+    the name named a moment ago (`project_id`; an agent's project route, whose authentication
+    resolved it, `Caller.project_id_named`). The id is a hint only, never the answer: one
+    statement reads that project's row where `full_name` is its current name, its owner's
+    current handle and its slug, which is exactly the row `resolve` finds for such a name (a
+    handle is one owner's and a slug one project's in a namespace, §6.24, §6.25). When it
+    matches nothing (the name is an alias, the project was renamed or transferred since, or
+    there was no hint) the name is resolved in full. So the row is always the one the name
+    means in this transaction, with its settings as they are now, and never one read before
+    it (hub/context/auth.md 9157690d)."""
+    found = FULL_NAME.fullmatch(full_name) if project_id is not None else None
+    if found is not None:
+        row = conn.execute(
+            select(t.project)
+            .select_from(join_owner(t.project))
+            .where(
+                t.project.c.id == project_id,
+                t.project.c.slug == found[2],
+                owner_handle() == found[1],
+            )
+        ).first()
+        if row is not None:
+            return row
+    return resolve(conn, full_name)
+
+
 def owner_of(conn: Connection, project: Any) -> dict[str, str]:
     """`{id, handle}` of the project's namespace owner, by its current handle."""
     handle = conn.execute(

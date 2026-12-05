@@ -11553,10 +11553,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("No conversation of yours"), "unknown conversation id reported");
 
   // A new profile's handle, free or taken while it is typed (§6.3); a deleted profile frees its handle.
+  // GET /agents never lists a deleted profile (§6.3; the fixture hub as the hub), so the page needs
+  // no filter of its own (tsk-j58bws3b3e8e): the tombstone stands in the fixtures, not in the answer.
   const hcAll = win.Maity.api.getAll;
-  win.Maity.api.getAll = (p) => (p === "/agents"
-    ? hcAll(p).then((r) => ({ items: r.items.concat([{ id: "agt-old", handle: "old-one", display_name: "Old one", owner_id: "hum-maintainer", memberships: [], deleted_at: "2026-10-01T00:00:00Z" }]), next_cursor: null }))
-    : hcAll(p));
+  const hcFixtures = win.Maity.api.fixturesLive()["agents.json"];
+  hcFixtures.items.push({ id: "agt-old", handle: "old-one", display_name: "Old one", owner_id: "hum-maintainer", memberships: [], deleted_at: "2026-10-01T00:00:00Z" });
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/join"); for (let k = 0; k < 4; k++) await tick();
   byId("join-agent").value = ""; byId("join-agent").dispatch("change");
   const hcType = (v) => { byId("join-handle").value = v; byId("join-handle").dispatch("input"); };
@@ -11569,6 +11570,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(hcState()) === "@agent-zz is free." && hcState().className.includes("ok"), "handle check: an unused handle is free");
   hcType("old-one");
   expect(text(hcState()) === "@old-one is free.", "handle check: a deleted profile does not block its handle");
+  hcFixtures.items = hcFixtures.items.filter((a) => a.id !== "agt-old");
   hcType("a_");
   expect(text(hcState()).startsWith("Not a handle yet: Lowercase letters") && hcState().className.includes("field-error"), "handle check: the pattern is said too");
   // An upper-case letter has its own word, before anything is sent, and nothing is lower-cased (tsk-pxc5cx4hgb0y).
@@ -13472,6 +13474,68 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const raRedact = () => main.querySelector("details.jfa-report-redact");
     expect(raRedact() && raRedact().querySelectorAll("li").length === 5, "jour fixe report: its summary, findings and proposals may be removed by an invited human");
     win.Maity.api.post = raPost; win.Maity.api.del = raDel;
+  }
+  // The round's actions when a read fails (tsk-ep6n18b16wq3): a failed read of the preferences sends no decision,
+  // a failed read of one's own answer or of the answers is said, never drawn as none; the admin team is ctx.canAdmin.
+  {
+    const rfGet = win.Maity.api.get, rfPost = win.Maity.api.post;
+    const rfPosts = [];
+    const rfDown = (p) => Promise.reject(new win.Maity.api.ApiError("down", 503, p, "unavailable", {}));
+    let rfFail = () => false, rfCanned = () => null, rfRound = (x) => x;
+    win.Maity.api.get = (p) => (rfFail(p) ? rfDown(p) : rfCanned(p) ? Promise.resolve(rfCanned(p))
+      : /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? rfGet(p).then(rfRound) : rfGet(p));
+    win.Maity.api.post = (p, b) => {
+      if (!p.includes("/jour-fixe/rounds/")) return rfPost(p, b);
+      rfPosts.push([p.replace(/^.*\/rounds\//, ""), JSON.parse(JSON.stringify(b))]);
+      return Promise.resolve({});
+    };
+    // The report with a decision: the preferences not read, nothing is sent, the form and its choices stay for another try.
+    rfRound = (x) => (x.id === "jfx-s1" ? Object.assign({}, x, { status: "reporting", report: null }) : x);
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); for (let k = 0; k < 10; k++) await tick();
+    const rfRep = () => main.querySelector("section.jfa-report-form");
+    byId("jfa-report-summary").value = "Kept.";
+    // The shim's select has no first option chosen by itself, as a browser's has: each row's triage is set.
+    byId("jfa-triage-t1-s1").value = "adopt"; byId("jfa-triage-t1-s1-reason").value = "Within the rules."; byId("jfa-triage-t1-s2").value = "to_owner";
+    rfFail = (p) => p === "/me/preferences";
+    rfRep().querySelector("form").dispatch("submit"); for (let k = 0; k < 12; k++) await tick();
+    expect(rfPosts.length === 0 && text(rfRep()).includes("Not sent: your preferences could not be read") && text(rfRep()).includes("down")
+      && byId("jfa-report-summary").value === "Kept." && byId("jfa-triage-t1-s1").value === "adopt",
+      "jour fixe report: a failed preferences read sends no decision, says so, and keeps the form " + JSON.stringify(rfPosts));
+    rfFail = () => false;
+    const rfSaid = text(rfRep());
+    rfRep().querySelector("form").dispatch("submit"); for (let k = 0; k < 40 && !rfPosts.length; k++) await tick();
+    const rfPrefs = await rfGet("/me/preferences");
+    expect(rfPosts.length === 1 && rfPosts[0][0] === "jfx-s1/report" && rfPosts[0][1].proposals[0].decision.basis.preferences_version === rfPrefs.version,
+      "jour fixe report: tried again, the decision names the preferences version read " + JSON.stringify([rfPosts, rfPrefs.version, rfSaid.slice(-160), rfRep() && text(rfRep()).slice(-160)]));
+    // One's own answer not read while the window is open: the error, no empty answer form.
+    rfRound = (x) => (x.id === "jfx-s2" ? Object.assign({}, x, { status: "answering" }) : x);
+    rfFail = (p) => p.endsWith("/jfx-s2/answers?mine=true");
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s2"); for (let k = 0; k < 10; k++) await tick();
+    const rfOwn = main.querySelector("section.jfa-answer");
+    expect(rfOwn && text(rfOwn).includes("Your answer could not be read: down") && !main.querySelector("form.jfa-answer-form") && !text(rfOwn).includes("Your answer, by name"),
+      "jour fixe answer: a failed read of one's own answer is said, no empty form in its place");
+    // The answers not read by their moderator: the error, and no statement form on an empty list of names.
+    rfRound = (x) => (x.id === "jfx-s3" ? Object.assign({}, x, { status: "statement", statement: null }) : x);
+    rfFail = (p) => p.endsWith("/jfx-s3/answers");
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s3"); for (let k = 0; k < 10; k++) await tick();
+    const rfAnswers = main.querySelector("section.jfa-answers");
+    expect(rfAnswers && text(rfAnswers).includes("The answers could not be read: down") && !rfAnswers.querySelector("ol") && !main.querySelector("section.jfa-statement"),
+      "jour fixe answers: a failed read is said, no statement form drawn on it");
+    // The admin team: a human whom the project's governance rule admits (owner or admin, never a proxy); no agent.
+    rfFail = () => false; rfRound = (x) => x;
+    rfCanned = (p) => (p.endsWith("/answers") ? { items: [] } : null);
+    const rfTeam = async (kind, trust, role) => {
+      const ctx = { me: { id: "mem-rf", kind }, trust, role, canAdmin: win.Maity.trust.governs({ trust, role }), base: "/projects/maintainer/sample", project: {}, members: [] };
+      const r = { id: "jfx-s1", status: "reported", moderator: { member_id: "mem-other" }, participants: [], invited: [], report: { summary: "S", findings: [], proposals: [] } };
+      const out = await win.Maity.jourFixeAct.parts(ctx, r, () => {});
+      const has = (c) => out.some((n) => (n.getAttribute("class") || "").split(" ").includes(c));
+      return has("jfa-report-redact") && has("jfa-answers");
+    };
+    const rfTeams = [await rfTeam("human", "owner", "member"), await rfTeam("human", "admin", "developer"), await rfTeam("human", "owner", "proxy"),
+      await rfTeam("human", "member", "developer"), await rfTeam("agent", "admin", "developer")];
+    expect(JSON.stringify(rfTeams) === JSON.stringify([true, true, false, false, false]),
+      "jour fixe: the admin team is a human owner or admin, never a proxy, never an agent " + JSON.stringify(rfTeams));
+    win.Maity.api.get = rfGet; win.Maity.api.post = rfPost;
   }
   // Organisations (docs/api.md §6.26) under the account: the list and a new one, then one organisation's
   // members, invitations, settings and deletion, each refusal of the hub in words.
@@ -16344,6 +16408,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(szOf(1023) === "1023 B" && szOf(1536) === "1.5 KB" && szOf(20480) === "20 KB" && szOf(1572864) === "1.5 MB", "attachments: sizes stay as they read " + szOf(1023));
   const twords = win.Maity.trust.tokenWords;
   expect(twords("trust:admin") === "every admin" && twords("role:red-team") === "every red-team" && twords("role:legal") === "every legal" && twords("trust:steward") === "every steward" && twords("other") === "other", "trust: a token in its words");
+  // The reporting-line helpers Team's Manage, an owner's Reports to and the join panel share (tsk-j58bws3b3e8e).
+  {
+    const ccT = win.Maity.trust;
+    // a → b → c, c reports to nobody; d and e report to each other, a loop of the data's own.
+    const ccList = [{ id: "a", reports_to: "b" }, { id: "b", reports_to: "c" }, { id: "c", reports_to: null },
+      { id: "d", reports_to: "e" }, { id: "e", reports_to: "d" }];
+    const cc = (m, boss) => ccT.closesCircle(ccList, { id: m }, boss);
+    expect(cc("a", "a") && cc("b", "a") && cc("c", "a") && cc("c", "b"),
+      "trust: closesCircle finds a member reporting to itself, to its own report, and to the end of a longer line");
+    expect(!cc("a", "c") && !cc("x", "a") && !cc("a", "unknown") && !cc("a", "d") && !cc("x", null) && !ccT.closesCircle(null, { id: "a" }, "b"),
+      "trust: closesCircle lets a boss above, an unknown boss, a loop that never reaches the member and no list through");
+    expect(ccT.isConsent({ class: "consent", id: "req-1" }) && !ccT.isConsent({ class: "consent", id: "nte-1" })
+      && !ccT.isConsent({ class: "notice", id: "req-1" }) && !ccT.isConsent({ id: "req-1" }) && !ccT.isConsent(null) && !ccT.isConsent({ class: "consent" }),
+      "trust: isConsent only for a consent request's answer (class consent, a req- id)");
+    const bxCtx = { me: { id: "hum-me", kind: "human" }, members: [
+      { id: "hum-me", kind: "human", handle: "me", display_name: "Me" },
+      { id: "agt-1", kind: "agent", owner_id: "hum-me", handle: "bot", name: "me/bot", display_name: "My Bot" },
+      { id: "agt-2", kind: "agent", owner_id: "hum-x", handle: "bot", name: "x/bot", display_name: "Their Bot" },
+      { id: "hum-x", kind: "human", handle: "x", display_name: "X" }] };
+    const bx = (id) => ccT.bossLabel(bxCtx, bxCtx.members.find((x) => x.id === id));
+    expect(JSON.stringify(["hum-me", "agt-1", "agt-2", "hum-x"].map(bx)) === JSON.stringify(["you (Me)", "My Bot (@me/bot)", "Their Bot (@x/bot), waits for consent", "X (@x), waits for consent"])
+      && ccT.ownBoss(bxCtx, bxCtx.members[1]) && !ccT.ownBoss(bxCtx, bxCtx.members[2]) && !ccT.ownBoss(bxCtx, bxCtx.members[3]),
+      "trust: a boss's option names oneself, one's own agent by its handle, and anyone else as waiting for consent " + JSON.stringify(["hum-me", "agt-1", "agt-2", "hum-x"].map(bx)));
+    // The presence words Team, a member's page and an agent's credentials share.
+    const pw = win.Maity.presence;
+    expect(pw.word("online") === "Online" && pw.word("paused") === "Paused" && pw.known("away") && pw.known("offline")
+      && !pw.known("revoked") && pw.word("revoked") === "revoked" && pw.word(undefined) === undefined && !pw.known("toString"),
+      "presence: a known presence in words, an unknown one as it comes");
+  }
   // Where one of them is meant (the inbox's To row), each token has a sentence of its own with "any" (tsk-pzx7bdc3a3d1).
   const twordsAny = win.Maity.trust.tokenWordsAny;
   expect(twordsAny("trust:admin") === "any admin" && twordsAny("role:red-team") === "any red-team member" && twordsAny("role:ops") === "any ops member"
@@ -20839,6 +20932,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "member page: Activity says what it lists, without a count of the project's events it cannot know");
   expect(mpTabs.map((a) => text(a)).join() === "Activity,Cards,Briefing,Sessions & credentials" && mpTabs[0].getAttribute("aria-current") === "page"
     && mpTabs[1].getAttribute("href") === "#/maintainer/maity/team/agt-b/cards", "member page: four tabs, Activity first and current");
+  // The tab bar is the one every page with tabs draws (M.tabBar, tsk-j58bws3b3e8e), named Sections.
+  const mpNav = main.querySelector("nav.member-tabs");
+  expect(mpNav && mpNav.classList.contains("view-tabs") && mpNav.getAttribute("aria-label") === "Sections"
+    && mpTabs.every((a) => a.classList.contains("view-tab")) && mpTabs.filter((a) => a.getAttribute("aria-current")).length === 1,
+    "member page: its tabs are M.tabBar's, one marked current");
   // Activity keeps the window (§8.3 has no actor filter, §8.8 lists only messages): a long log is read
   // from its latest events, and that is said; a cursor that does not move fails loud.
   const mpwGet = win.Maity.api.get;
@@ -21795,7 +21893,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     await go("#/stranger/tool/team/agt-tool-mine"); for (let k = 0; k < 6; k++) await tick();
     {
-      const tabs = main.querySelectorAll("a.member-tab").map(text);
+      const tabs = main.querySelectorAll("nav.member-tabs a").map(text);
       expect(JSON.stringify(tabs) === '["Cards"]' && !main.querySelector("a.member-chat") && !main.querySelector(".member-actions-menu") && text(main).includes("Helper"),
         "outsider: a member's page offers Cards alone, no Chat and no Actions, their own agent's too " + JSON.stringify(tabs));
     }
