@@ -319,3 +319,45 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
 - **On the card, the page's own origin is the hub's URL**, since the dashboard is served by its
   hub; at pairing it is the enrollment's `pair_url` origin as before. The card keeps whether it
   is open, the way and what is ticked per runner across the 30-second redraw.
+
+## Edit projects on the runner's card: one call per project through the existing routes, a partial save said per project
+
+**Id:** 84b61f6c-0837-4030-9b4d-601186d2f7b4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-8s2je4hdksx6 (the maintainer, 2026-11-17: with 20 projects a runner's projects should be changed in one place, not in 20; the card names the projects one administers, the existing routes, one confirm with the agents per project, the partial failure shown, the `[limits] projects` reminder and marks, and no new hub route unless reviewers find atomicity needs one); docs/api.md §15.4; the order, the data behind "may attach" and the marks' source are the implementer's, 2026-12-05
+**Revisit when:** the hub gets a route that sets a runner's attachments in one call, the dashboard lets a member who is no admin attach a runner where the hub allows it (§15.4's join right), or the runner reports `[limits] projects` in another form
+**See:** runners.md#project--runners-is-the-project-admins-tab-refreshes-redraw-in-place-and-a-missing-list-fails-loud — 1cf107b2-991d-42e4-aa35-9dd8f84216eb — as of 2026-12-05
+
+On one's own runner's card, **Edit projects** lists the projects one administers
+(`M.trust.governs` on the session's projects, the list the pairing form offers) with a box each,
+ticked from the runner view's `projects`. **Save** sends `POST …/runners` for each newly ticked
+project and `DELETE …/runners/{id}` for each unticked one, one after the other, attaches first.
+Before any detach one `confirm` names, per project, the agents it closes: each attachment's
+`active_placements` read at that moment, as the Settings tab's Detach reads it, the runner's own
+list of agents there when that read fails. Afterwards the card lists per project what changed
+and what the hub refused (its `code` and words), `already_attached` counted as done, and the
+boxes are drawn from what the answers say and then from the next read. Projects the runner is
+attached to that one does not administer are not listed and not touched. A project missing from
+the runner's reported `capabilities.projects` is marked; a runner that reported nothing marks
+none and says it cannot tell.
+
+**Reason:** the card asks for the existing routes and no hub route. Without one there is no
+transaction, so a save can go through in part; saying it per project with the hub's reason, and
+drawing the boxes from what is attached now, leaves nothing the person has to guess. Calls one
+after the other keep the result's lines in the boxes' order and send no second request while a
+refusal comes in. The admin set is the card's (`members:admin`) and the one the dashboard
+already uses for attaching at pairing and on the Settings tab (1cf107b2).
+
+**Rejected alternatives:**
+- A hub route that sets all of a runner's attachments at once: the card excludes a new route
+  unless the review finds atomicity needs one. Each attach and detach is complete on its own
+  (§15.4), so a partial save leaves a consistent state, only not the whole one asked for.
+- Undoing the changes that went through when one fails: a detach has closed placements and
+  stopped agents already, which an attach does not bring back.
+- Every project where the hub would let the owner attach (the join right of §15.4): the card
+  names the projects one administers, as the rest of the dashboard does; the API still takes
+  the others.
+- Parallel calls: the result's order would follow the answers, not the list.
+

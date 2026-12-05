@@ -4557,6 +4557,7 @@
   "runners.backend.ssh": "主机 {targets}",
   "runners.backend.unreported": "尚未报告它能做什么",
   "runners.busy.pairing": "正在创建配对行…",
+  "runners.busy.projects": "正在保存项目…",
   "runners.busy.removing": "正在移除…",
   "runners.busy.removing_agent": "正在移除智能体…",
   "runners.busy.renaming": "正在重命名…",
@@ -4679,6 +4680,33 @@
   "runners.presence.removed": "{ago}移除",
   "runners.presence.revoked": "已撤销",
   "runners.presence.unpaired": "尚未配对",
+  "runners.projects.already": "已允许用于 {project}；之前就已允许。",
+  "runners.projects.attach_failed": "允许用于 {project} 失败（{code}）：{reason}",
+  "runners.projects.attached": "已允许用于 {project}。",
+  "runners.projects.cancel": "取消",
+  "runners.projects.detach.ask": {
+    "other": "将 {runner} 从 {count} 个项目解除关联？"
+  },
+  "runners.projects.detach.line": {
+    "other": "{project}：hub 会关闭它在那里运行的 {count} 个智能体的部署，运行器会停止它们。"
+  },
+  "runners.projects.detach.line.none": "{project}：那里没有在它上面运行的内容。",
+  "runners.projects.detach_failed": "从 {project} 解除关联失败（{code}）：{reason}",
+  "runners.projects.detached": "已从 {project} 解除关联。",
+  "runners.projects.docs": "如何设置运行器的项目（docs/runners.md）",
+  "runners.projects.elsewhere": "它也被允许用于你不管理的 {projects}；那些保持不变。",
+  "runners.projects.legend": "允许用于",
+  "runners.projects.limits": "允许是 hub 这一侧：只有当运行器自己的 runner.toml 也在 [limits] projects 中列出某个项目时，它才会在该项目中启动智能体。{docs}",
+  "runners.projects.none": "你没有管理任何可以允许它的项目。",
+  "runners.projects.not_in_config": "它的 runner.toml 不允许",
+  "runners.projects.partial": {
+    "other": "{count} 项更改未生效。复选框显示它现在被允许的位置。"
+  },
+  "runners.projects.save": "保存",
+  "runners.projects.saved": "已保存。复选框显示它现在被允许的位置。",
+  "runners.projects.title": "编辑项目",
+  "runners.projects.unchanged": "没有需要更改的：复选框显示它现在被允许的位置。",
+  "runners.projects.unreported": "运行器尚未报告其配置，因此无法显示它的 runner.toml 允许其中哪些项目。",
   "runners.proposal.card_hint": "要合并到此运行器 runner.toml 中的设置，在这里根据你所见的信息和运行器的报告生成，并保留它的限制。只修改或添加这些键，保留文件的其余部分，例如 [hub] 和 [backend]：页面看不到它们，因此不提供替换整个文件的命令。请自己把它们复制到运行器所在的机器：中心既不保存也不发送运行器的配置。",
   "runners.proposal.git": "智能体提交时的身份",
   "runners.proposal.git_later": "暂不指定（[git] 保持为注释）",

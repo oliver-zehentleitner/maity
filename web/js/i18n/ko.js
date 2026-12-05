@@ -4614,6 +4614,7 @@ window.MAITY_I18N["ko"] = {
   "runners.backend.ssh": "호스트 {targets}",
   "runners.backend.unreported": "아직 무엇을 할 수 있는지 보고하지 않았어요",
   "runners.busy.pairing": "페어링 줄을 만드는 중…",
+  "runners.busy.projects": "프로젝트를 저장하는 중…",
   "runners.busy.removing": "제거하는 중…",
   "runners.busy.removing_agent": "에이전트를 제거하는 중…",
   "runners.busy.renaming": "이름을 바꾸는 중…",
@@ -4736,6 +4737,33 @@ window.MAITY_I18N["ko"] = {
   "runners.presence.removed": "{ago} 제거됨",
   "runners.presence.revoked": "폐기됨",
   "runners.presence.unpaired": "아직 페어링되지 않음",
+  "runners.projects.already": "{project}에서 이미 허용돼 있었어요.",
+  "runners.projects.attach_failed": "{project}에서 허용하지 못했어요 ({code}): {reason}",
+  "runners.projects.attached": "{project}에서 허용했어요.",
+  "runners.projects.cancel": "취소",
+  "runners.projects.detach.ask": {
+    "other": "{runner}을(를) 프로젝트 {count}개에서 분리할까요?"
+  },
+  "runners.projects.detach.line": {
+    "other": "{project}: 허브가 이 러너가 거기서 실행 중인 에이전트 {count}개의 배치를 닫고, 러너가 해당 에이전트를 중지해요."
+  },
+  "runners.projects.detach.line.none": "{project}: 거기서는 아무것도 실행되고 있지 않아요.",
+  "runners.projects.detach_failed": "{project}에서 분리하지 못했어요 ({code}): {reason}",
+  "runners.projects.detached": "{project}에서 분리했어요.",
+  "runners.projects.docs": "러너의 프로젝트를 정하는 방법 (docs/runners.md)",
+  "runners.projects.elsewhere": "내가 관리하지 않는 {projects}에서도 허용돼 있어요. 그쪽은 그대로예요.",
+  "runners.projects.legend": "허용된 프로젝트",
+  "runners.projects.limits": "허용은 허브 쪽 설정이에요. 러너는 자신의 runner.toml의 [limits] projects에도 그 프로젝트가 있을 때만 그 프로젝트에서 에이전트를 시작해요. {docs}",
+  "runners.projects.none": "허용할 수 있는, 내가 관리하는 프로젝트가 없어요.",
+  "runners.projects.not_in_config": "runner.toml에서 허용하지 않음",
+  "runners.projects.partial": {
+    "other": "변경 {count}개가 반영되지 않았어요. 체크박스는 지금 허용된 곳을 보여 줘요."
+  },
+  "runners.projects.save": "저장",
+  "runners.projects.saved": "저장했어요. 체크박스는 지금 허용된 곳을 보여 줘요.",
+  "runners.projects.title": "프로젝트 편집",
+  "runners.projects.unchanged": "바꿀 것이 없어요. 체크박스는 지금 허용된 곳을 보여 줘요.",
+  "runners.projects.unreported": "러너가 아직 설정을 보고하지 않아서, runner.toml이 이 중 어떤 프로젝트를 허용하는지 보여 줄 수 없어요.",
   "runners.proposal.card_hint": "이 러너의 runner.toml에 합칠 설정이에요. 여기서 보이는 정보와 러너가 보고한 내용으로 만들어졌고, 러너가 제한하는 내용은 그대로 유지해요. 이 키만 바꾸거나 추가하고 [hub], [backend] 같은 파일의 나머지는 그대로 두세요. 페이지에서는 그 부분이 보이지 않으므로 파일을 바꾸는 명령은 제공하지 않아요. 러너의 머신에 직접 복사하세요. 허브는 러너의 설정을 저장하지도 보내지도 않아요.",
   "runners.proposal.git": "에이전트의 커밋 이름",
   "runners.proposal.git_later": "아직 없음([git]은 주석으로 남아요)",

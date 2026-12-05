@@ -4614,6 +4614,7 @@ window.MAITY_I18N["ja"] = {
   "runners.backend.ssh": "ホスト {targets}",
   "runners.backend.unreported": "何ができるか、まだ報告されていません",
   "runners.busy.pairing": "ペアリング用の行を作成しています…",
+  "runners.busy.projects": "プロジェクトを保存しています…",
   "runners.busy.removing": "取り除いています…",
   "runners.busy.removing_agent": "エージェントを削除中…",
   "runners.busy.renaming": "名前を変更しています…",
@@ -4736,6 +4737,33 @@ window.MAITY_I18N["ja"] = {
   "runners.presence.removed": "{ago} に取り除かれました",
   "runners.presence.revoked": "失効",
   "runners.presence.unpaired": "まだペアリングされていません",
+  "runners.projects.already": "{project} では既に許可されていました。",
+  "runners.projects.attach_failed": "{project} で許可できませんでした ({code}): {reason}",
+  "runners.projects.attached": "{project} で許可しました。",
+  "runners.projects.cancel": "キャンセル",
+  "runners.projects.detach.ask": {
+    "other": "{runner} を {count} 個のプロジェクトから切り離しますか?"
+  },
+  "runners.projects.detach.line": {
+    "other": "{project}: ハブは、そこで動いている {count} 個のエージェントの配置を閉じ、ランナーがそれらを停止します。"
+  },
+  "runners.projects.detach.line.none": "{project}: そこでは何も動いていません。",
+  "runners.projects.detach_failed": "{project} から切り離せませんでした ({code}): {reason}",
+  "runners.projects.detached": "{project} から切り離しました。",
+  "runners.projects.docs": "ランナーのプロジェクトの設定方法 (docs/runners.md)",
+  "runners.projects.elsewhere": "あなたが管理していない {projects} でも許可されています。そちらはそのままです。",
+  "runners.projects.legend": "許可されているプロジェクト",
+  "runners.projects.limits": "許可はハブ側の設定です。ランナーがプロジェクトでエージェントを起動するのは、ランナー自身の runner.toml の [limits] projects にもそのプロジェクトがある場合だけです。{docs}",
+  "runners.projects.none": "許可できる、あなたが管理するプロジェクトはありません。",
+  "runners.projects.not_in_config": "runner.toml で許可されていません",
+  "runners.projects.partial": {
+    "other": "{count} 件の変更が反映されませんでした。チェックボックスは現在許可されている場所を示しています。"
+  },
+  "runners.projects.save": "保存",
+  "runners.projects.saved": "保存しました。チェックボックスは現在許可されている場所を示しています。",
+  "runners.projects.title": "プロジェクトを編集",
+  "runners.projects.unchanged": "変更はありません。チェックボックスは現在許可されている場所を示しています。",
+  "runners.projects.unreported": "ランナーはまだ設定を報告していないため、runner.toml がどのプロジェクトを許可しているかは表示できません。",
   "runners.proposal.card_hint": "このランナーの runner.toml に取り込む設定です。ここで、あなたに見えている情報とランナーの報告から作られ、ランナーが制限している内容はそのまま保たれます。変更・追加するのはこれらのキーだけにして、[hub] や [backend] などファイルの残りはそのままにしてください。ページからは見えないため、ファイルを置き換えるコマンドはありません。ランナーのマシンへは自分でコピーしてください。ハブはランナーの設定を保存も送信もしません。",
   "runners.proposal.git": "エージェントのコミット名義",
   "runners.proposal.git_later": "まだ指定しない ([git] はコメントのまま)",

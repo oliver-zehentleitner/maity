@@ -4,7 +4,9 @@
 // within what its own configuration allows. This view pairs a runner (the
 // line shown once, with the starter configuration and the steps that make
 // it start), lists them in plain words, and renames, revokes, re-pairs and
-// removes them. What a runner advertises is data and rendered as text.
+// removes them; on one's own runner's card, Edit projects allows it in or detaches it from
+// the projects one administers, all in one place. What a runner advertises is data and
+// rendered as text.
 // Pair a runner is one button at the head that opens the pairing form, as Join an agent opens
 // its panel (tsk-raghxwjf3e0e): closed by default, open at once at /runners/pair (the "+"
 // menu's Runner, the project's "Pair one" link) and while no runner is paired yet. The address
@@ -722,8 +724,8 @@ window.Maity = window.Maity || {};
     // runner owner's line: Stop and Remove are the owner's in any project, a member there or
     // not (§15.6); a `foreign` one was placed by someone else before only the owner could.
     const linesOf = new Map();
-    const placementPath = (line) => "/projects/" + line.project.split("/").map(encodeURIComponent).join("/")
-      + "/placements/" + encodeURIComponent(line.id);
+    const projectPath = (full) => "/projects/" + full.split("/").map(encodeURIComponent).join("/");
+    const placementPath = (line) => projectPath(line.project) + "/placements/" + encodeURIComponent(line.id);
     function agentsOn(r) {
       const lines = linesOf.get(r.id);
       if (!lines) return null;
@@ -809,6 +811,140 @@ window.Maity = window.Maity || {};
       return h("section", { class: "runner-proposal" }, toggle, body);
     }
 
+    // Edit projects on one's own runner's card (tsk-8s2je4hdksx6): the projects one administers
+    // (the pairing form's list, M.trust.governs), ticked where the runner is allowed now. Saving
+    // sends what changed through the project routes the Settings tab uses (§15.4), one call per
+    // project: no route of its own, so a save can go through in part, and the card then says per
+    // project what changed and what did not, with the hub's code and words (web/context/runners.md).
+    // What is ticked and not saved yet is kept per runner across the periodic redraw.
+    const projectEdits = new Map();
+    const PROJECTS_DOCS = "https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#a-runners-projects";
+    // One question before detaching, with the agents it closes per project read now, as the
+    // Settings tab's Detach does (the attachment's active_placements); a read that fails counts
+    // the runner's own list of agents there instead. The hub still decides.
+    async function detachQuestion(r, drop) {
+      const counts = await Promise.all(drop.map((n) => M.api.getAll(projectPath(n) + "/runners").then((a) => {
+        const now = a.items.find((x) => x.runner.id === r.id);
+        return now ? now.active_placements || 0 : 0;
+      }, () => (linesOf.get(r.id) || []).filter((line) => line.project === n).length)));
+      return [M.t("runners.projects.detach.ask", { runner: r.name, count: drop.length }),
+        ...drop.map((n, i) => (counts[i] ? M.t("runners.projects.detach.line", { project: n, count: counts[i] })
+          : M.t("runners.projects.detach.line.none", { project: n })))].join("\n");
+    }
+    function resultLine(line) {
+      const project = line.project;
+      const code = (line.err && line.err.code) || "error";
+      const reason = (line.err && line.err.message) || String(line.err);
+      const words = line.kind === "attached" ? M.t("runners.projects.attached", { project })
+        : line.kind === "already" ? M.t("runners.projects.already", { project })
+          : line.kind === "detached" ? M.t("runners.projects.detached", { project })
+            : line.kind === "attach_failed" ? M.t("runners.projects.attach_failed", { project, code, reason })
+              : M.t("runners.projects.detach_failed", { project, code, reason });
+      return h("li", { class: line.err ? "failed" : "ok" }, words);
+    }
+    function resultNodes(res) {
+      if (!res.lines.length) return h("p", null, M.t("runners.projects.unchanged"));
+      const failed = res.lines.filter((line) => line.err).length;
+      return [h("p", null, failed ? M.t("runners.projects.partial", { count: failed }) : M.t("runners.projects.saved")),
+        h("ul", null, res.lines.map(resultLine))];
+    }
+    async function saveProjects(r, st, want) {
+      const attached = new Set(r.projects || []);
+      const listed = adminProjects.map((p) => p.full_name);
+      const add = listed.filter((n) => want.has(n) && !attached.has(n));
+      const drop = listed.filter((n) => !want.has(n) && attached.has(n));
+      if (drop.length && !window.confirm(await detachQuestion(r, drop))) return;
+      st.saving = true;
+      status.busy(M.t("runners.busy.projects"));
+      const lines = [];
+      for (const n of add) {
+        try {
+          await M.api.post(projectPath(n) + "/runners", { runner_id: r.id });
+          lines.push({ project: n, kind: "attached" });
+        } catch (err) {
+          lines.push(err && err.code === "already_attached" ? { project: n, kind: "already" } : { project: n, kind: "attach_failed", err });
+        }
+      }
+      for (const n of drop) {
+        try {
+          await M.api.del(projectPath(n) + "/runners/" + encodeURIComponent(r.id));
+          lines.push({ project: n, kind: "detached" });
+        } catch (err) {
+          lines.push({ project: n, kind: "detach_failed", err });
+        }
+      }
+      st.saving = false;
+      st.draft = null;
+      st.result = { lines };
+      status.done();
+      // The boxes follow what the answers say at once; the read after it has the hub's word.
+      lines.forEach((line) => {
+        if (line.kind === "attached" || line.kind === "already") attached.add(line.project);
+        if (line.kind === "detached") attached.delete(line.project);
+      });
+      r.projects = [...attached];
+      drawRunners(lastItems);
+      try {
+        await reload();
+      } catch (err) {
+        status.fail(M.t("runners.failed.refresh"), err);
+      }
+      const shown = Array.from(list.querySelectorAll(".runner-projects-result")).find((el) => el.getAttribute("id") === "runner-projects-" + r.id + "-result");
+      if (shown) shown.focus();
+    }
+    function projectsOn(r) {
+      if (r.owner_id !== ctx.me.id || r.removed_at) return null;
+      const st = projectEdits.get(r.id) || { open: false, draft: null, saving: false, result: null };
+      projectEdits.set(r.id, st);
+      const attached = new Set(r.projects || []);
+      const ticked = st.draft || attached;
+      // capabilities.projects: what its runner.toml allows, as it last reported; none reported,
+      // nothing is marked and the card says it cannot tell.
+      const caps = r.capabilities;
+      const allowed = caps && Array.isArray(caps.projects) ? caps.projects : null;
+      const prefix = "runner-projects-" + r.id;
+      const rows = adminProjects.map((p) => {
+        const box = h("input", { type: "checkbox", id: prefix + "-" + p.full_name.replace("/", "-"), "data-focus": "projects:" + r.id + ":" + p.full_name,
+          onchange: () => { st.draft = new Set(rows.filter((x) => x.box.checked).map((x) => x.p.full_name)); } });
+        box.checked = ticked.has(p.full_name);
+        box.disabled = st.saving;
+        const mark = allowed && !allowed.includes(p.full_name) ? [" · ", h("span", { class: "flag-inline" }, M.t("runners.projects.not_in_config"))] : [];
+        return { p, box, label: h("label", { class: "check", for: box.id }, box, " " + p.full_name, ...mark) };
+      });
+      const listed = new Set(adminProjects.map((p) => p.full_name));
+      const elsewhere = [...attached].filter((n) => !listed.has(n));
+      const save = h("button", { type: "submit", class: "small", "data-focus": "projects-save:" + r.id }, M.t("runners.projects.save"));
+      save.disabled = st.saving;
+      const result = h("div", { class: "runner-projects-result", id: prefix + "-result", tabindex: "-1", "aria-live": "polite" },
+        st.result ? resultNodes(st.result) : null);
+      const body = h("form", { class: "runner-projects-body", id: prefix,
+        onsubmit: (e) => {
+          e.preventDefault();
+          if (st.saving) return;
+          saveProjects(r, st, new Set(rows.filter((x) => x.box.checked).map((x) => x.p.full_name)));
+        } },
+      rows.length ? h("fieldset", { class: "pair-projects" }, h("legend", null, M.t("runners.projects.legend")), rows.map((x) => x.label))
+        : h("p", { class: "muted" }, M.t("runners.projects.none")),
+      elsewhere.length ? h("p", { class: "hint" }, M.t("runners.projects.elsewhere", { projects: names(elsewhere) })) : null,
+      h("p", { class: "hint" }, M.tn("runners.projects.limits", { docs: h("a", { href: PROJECTS_DOCS, target: "_blank", rel: "noopener" }, M.t("runners.projects.docs")) })),
+      allowed ? null : h("p", { class: "hint" }, M.t("runners.projects.unreported")),
+      rows.length ? h("div", { class: "actions" },
+        h("button", { type: "button", class: "small", "data-focus": "projects-cancel:" + r.id, onclick: () => {
+          st.open = false; st.draft = null; st.result = null;
+          rows.forEach((x) => { x.box.checked = attached.has(x.p.full_name); });
+          clear(result);
+          body.hidden = true;
+          toggle.setAttribute("aria-expanded", "false");
+          toggle.focus();
+        } }, M.t("runners.projects.cancel")), " ", save) : null,
+      result);
+      body.hidden = !st.open;
+      const toggle = h("button", { type: "button", class: "small projects-open", "aria-expanded": String(st.open), "aria-controls": prefix, "data-focus": "projects-open:" + r.id,
+        onclick: () => { st.open = !st.open; body.hidden = !st.open; toggle.setAttribute("aria-expanded", String(st.open)); } },
+      M.t("runners.projects.title"));
+      return h("section", { class: "runner-projects" }, toggle, body);
+    }
+
     function runnerCard(r) {
       const id = "runner-name-" + r.id;
       const nameInput = h("input", { id, value: r.name, pattern: NAME_PATTERN, required: true });
@@ -832,6 +968,7 @@ window.Maity = window.Maity || {};
         r.projects && r.projects.length
           ? h("p", null, M.t("runners.allowed_in", { projects: names(r.projects) }))
           : h("p", { class: "muted" }, M.t("runners.allowed_nowhere")),
+        projectsOn(r),
         capabilities(r),
         agentsOn(r),
         proposalOn(r),
@@ -963,7 +1100,12 @@ window.Maity = window.Maity || {};
     formSlot.hidden = true;
 
     let hadLive = null; // whether the last drawing listed a runner
+    let lastItems = [];
     function drawRunners(items) {
+      lastItems = items;
+      // A control of Edit projects that has the focus has it again after the redraw (its
+      // data-focus key), as on the Settings tab: the periodic read must not take it away.
+      const had = document.activeElement && list.contains(document.activeElement) ? document.activeElement.getAttribute("data-focus") : null;
       clear(list);
       const live = items.filter((r) => !r.removed_at);
       if (!live.length) append(list, h("div", { class: "empty-state" }, h("p", null, M.t("runners.empty"))));
@@ -973,6 +1115,8 @@ window.Maity = window.Maity || {};
       if (!live.length && hadLive) openPair(false);
       hadLive = live.length > 0;
       live.forEach((r) => append(list, runnerCard(r)));
+      const again = had && Array.from(list.querySelectorAll("input, button")).find((el) => el.getAttribute("data-focus") === had);
+      if (again) again.focus();
       // The pairing on screen, also while no runner is paired yet: say when its runner has paired and come online;
       // once the line is used or expired it leaves the page.
       const wait = panel.querySelector(".pair-wait");
