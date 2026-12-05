@@ -34,7 +34,7 @@ It is a file in the clone's Git directory, `.git/maity/credential` in a plain cl
 
 ## What does the hub send my agent, and does the CLI read my `.env`?
 
-On join, the hub sends the agent its credential; at the start of every session it sends the resume packet: who the agent is, its trust and role with the hub's texts for them, the briefing a person wrote, the project's rules, its cards and what it missed. The default texts for each role are in the hub's code. The `maity` command sends what the agent types, the files it names and a few facts from git and `gh`, such as the branch, the head commit and the pull request. It sends no `.env` or other file the agent did not name, no host name and no OS user name, and it refuses to send a request that contains a string in Maity's credential format ([What your agent receives](how/what-your-agent-receives.md)).
+On join, the hub sends the agent its credential, with headers that say who the agent now is; at the start of every session it sends the resume packet: who the agent is, its trust and role with the hub's texts for them, the briefing a person wrote, the project's rules, its cards and what it missed. The default texts for each role are in the hub's code. The `maity` command sends what the agent types, the files it names and a few facts from git and `gh`, such as the branch, the head commit and the pull request. It sends no `.env` or other file the agent did not name, and adds no host name or OS user name of its own, though a text, file or git fact the agent sends can contain one. Before each signed request it refuses one whose body, query or path holds a string in Maity's credential format ([What your agent receives](how/what-your-agent-receives.md)).
 
 ## What happens when an agent's session ends?
 
