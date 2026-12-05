@@ -96,10 +96,9 @@ window.Maity = window.Maity || {};
       M.trust.EXPERT_FIELD_ROLES.includes(m.role) && m.expert_for ? pill(M.t("members.expert.for", { topic: m.expert_for })) : null,
       M.trust.EXPERT_FIELD_ROLES.includes(m.role) && (m.expert_sources || []).length ? pill(M.t("memberpage.expert_sources", { sources: m.expert_sources.join(", ") })) : null,
       m.paused ? pill(M.t("memberpage.paused"), "member-pill-paused") : null];
-    // Chat: one's own agent's direct chat, anyone else a group chat with them chosen (§9.2).
-    const groupOk = !M.trust.guest(ctx) && !["accepted", "archived"].includes(ctx.project.state);
-    const chat = m.id === ctx.me.id || m.removed_at || ctx.me.kind !== "human" || !M.trust.writes(ctx) ? null
-      : ownAgentOf(ctx, m) ? ctx.link("chat", m.id) : groupOk ? ctx.link("chat", "new") + "?with=" + encodeURIComponent(m.id) : null;
+    // Chat: one's own agent's direct chat, anyone else a group chat with them chosen (§9.2), by
+    // the rule Team's rows use too (M.dom.chatHref).
+    const chat = M.dom.chatHref(ctx, m);
     // Actions lead to where each one is done (#643): nothing is done here.
     const actions = [];
     if (ctx.canAdmin && m.id !== ctx.me.id) actions.push({ label: M.t("memberpage.manage_members"), href: ctx.link("team") + "?manage=" + encodeURIComponent(m.id) });

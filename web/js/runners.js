@@ -199,7 +199,17 @@ window.Maity = window.Maity || {};
       h("p", { class: "muted" }, allows(c)));
   }
 
-  M.runnerWords = { toolName, backendLabel, presenceText, presenceClass, capabilities, isolationSentence, unavailableText, MODES };
+  // A runner card's head, the same on Runners and a project's Settings → Runners: its presence
+  // dot, name, presence in words, backend and version.
+  function head(runner) {
+    return h("header", null,
+      h("span", { class: "dot " + presenceClass(runner) }),
+      h("h3", null, runner.name),
+      h("span", { class: "presence " + presenceClass(runner) }, presenceText(runner)),
+      h("span", { class: "muted" }, " · " + backendLabel(runner) + (runner.version ? " · " + runner.version : "")));
+  }
+
+  M.runnerWords = { toolName, backendLabel, presenceText, presenceClass, capabilities, head, isolationSentence, unavailableText, MODES };
 
   // ---- the proposed configuration -------------------------------------------
 
@@ -1086,11 +1096,7 @@ window.Maity = window.Maity || {};
       }, h("label", { for: id }, M.t("runners.name")), nameInput, h("button", { type: "submit", class: "small" }, M.t("runners.rename")));
       const cred = r.credential;
       return h("article", { class: "runner", "aria-label": r.name },
-        h("header", null,
-          h("span", { class: "dot " + presenceClass(r) }),
-          h("h3", null, r.name),
-          h("span", { class: "presence " + presenceClass(r) }, presenceText(r)),
-          h("span", { class: "muted" }, " · " + backendLabel(r) + (r.version ? " · " + r.version : ""))),
+        head(r),
         r.projects && r.projects.length
           ? h("p", null, M.t("runners.allowed_in", { projects: names(r.projects) }))
           : h("p", { class: "muted" }, M.t("runners.allowed_nowhere")),
