@@ -25110,14 +25110,34 @@ stored limit while it has `source: self` and lies in the future, else
 own check and the watch (§15.14) rest for the placement, as for a
 paused agent: the agent declared that its provider refuses it, so a
 nudge would only meet the limit and an end would count a hang that is
-none. At `limit_until`, measured in hub time as the watch measures, the
-runner wakes the placement once, and only when all of these hold:
-`session.limit_until` still had that value at the runner's last read
-(a limit cleared early, with `maity limit --clear` or a `resume`,
-reads `null` and needs no wake, since the agent cleared it itself;
-one moved later waits for its new value); `session.paused` and
-`session.dormant` are `false`; and for an `interactive` session nothing
-runs below the harness (`below: idle`). It then nudges an `interactive`
+none.
+
+The field shows only a deadline still ahead, so a read made after the
+deadline shows `null` whether the limit ran out or was cleared. The
+runner tells the two apart by when it read the `null`, in hub time as
+the watch measures: when the read was answered, by the runner's clock
+corrected by its offset from the hub's last `server_time` (§15.8; the
+placements read itself carries none). A clearing within that offset
+of the deadline may count as a run-out and get its one wake, which
+costs a nudge and nothing else.
+
+- It keeps the last non-null value it read as the placement's
+  **scheduled wake**. A later read with another non-null value replaces
+  it, earlier or later.
+- A read with `null` answered **before** the scheduled wake means the limit was cleared early (`maity limit --clear`, a
+  `resume`, or a limit replaced by one with another source): the runner
+  drops the scheduled wake and wakes nothing, since the agent ended the
+  limit itself. The own check and the watch apply again from that read.
+- A read with `null` answered **at or after** the scheduled wake means the limit ran out: the scheduled wake stands.
+  So does a missed read, a hub that does not answer, or a runner restart
+  that kept its records: the wake is due at the scheduled time whether
+  or not a read came in between.
+
+At the scheduled wake, measured in hub time as the watch measures, the
+runner wakes the placement once, and only when, at that moment,
+`session.paused` and `session.dormant` are `false` at its last read and,
+for an `interactive` session, nothing runs below the harness (`below:
+idle`). It then nudges an `interactive`
 session once as above, waiting while someone is attached, and starts a
 `supervised` placement's next run as it does on a wake. From then on
 the own check and the watch apply again as usual. Nothing about it is

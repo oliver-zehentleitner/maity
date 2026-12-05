@@ -415,7 +415,7 @@ would turn real crashes into limits (924bb731).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's answer to request req-s6jnd25wmzw5 (option 1), 2026-12-05, relayed by the lead on card tsk-0mc4eghn51mm; `docs/api.md` §15.7.1 (L5 and L6) and §15.14, not built yet
+**Source:** the maintainer's answer to request req-s6jnd25wmzw5 (option 1), 2026-12-05, relayed by the lead on card tsk-0mc4eghn51mm; `docs/api.md` §15.7.1 (L5 and L6) and §15.14, not built yet. The nudge check below comes from the pull request's review (A3262, A3263, and the review of 2026-12-06), not from the maintainer; its continuation after a renewed limit line is pending his answer to request req-tq7xacrb96z7, put to him on 2026-12-05
 **Revisit when:** a harness shows the limit message in the pane while it still works, or a pane-read reset time turns out wrong often enough that the backoff would serve better
 **See:** trust.md#a-provider-limits-wake-up-reuses-the-existing-report-read-and-event-and-the-runners-recognition-waits-for-a-real-capture — 6bed292c-56b5-409f-aa6d-e1cefe10835c — as of 2026-12-05
 **See:** trust.md#a-limit-without-a-reset-time-is-retried-on-a-fixed-backoff-not-on-the-restart-policy — 43285f03-e565-446e-bd22-ea929fb571ad — as of 2026-12-05
@@ -430,15 +430,22 @@ crash and toward no cap. A reset time read from the pane holds for at
 most 24 hours; one it cannot read unambiguously falls back to the fixed
 backoff.
 
-How the nudge is checked was settled in round 1 of the pull request's
-review (A3262, A3263), within that decision: the placement stays
+How the nudge is checked was worked out in the pull request's review
+(A3262, A3263 and the review of 2026-12-06), not decided by the
+maintainer: the placement stays
 `rate_limited` after the nudge until the runner has seen what it did,
-so the member's limit, its outage and its cover do not end and restart
+and the runner reports every outcome before the stored `until` passes
+(the reported `retry_at` is the end of the check, the nudge comes
+earlier), so the member's limit, its outage and its cover do not end and restart
 around an unconfirmed wake-up, and the outage's start keeps bounding the
 lease hold. The harness working again ends the limit and the backoff
-row; a limit line the harness wrote anew after the nudge continues the
-diagnosis, because the hub's `not_listening` is suppressed while the
-member is limited or offline; anything else, the old limit line still
+row. A limit line the harness wrote anew after the nudge continues the
+limit, because the hub's `not_listening` is suppressed while the
+member is limited or offline; **this continuation is pending**: it is
+an exception to the decision's three signs that the maintainer has not
+seen, put to him as request req-tq7xacrb96z7 on 2026-12-05 with the
+lead's recommendation to adopt it, and unanswered at this writing; if
+he declines it, a renewed limit line counts as no answer. Anything else, the old limit line still
 visible beside an unrelated change included, is no answer and goes to
 the own check's end. A reset time needs an explicit zone or
 offset, and a message still on screen after the nudge is not read again,
