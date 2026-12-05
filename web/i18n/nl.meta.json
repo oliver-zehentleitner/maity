@@ -17767,6 +17767,14 @@
     "en": "a73f15cf9fd1048c",
     "text": "d89cda52e8bdd34d"
   },
+  "runners.pair.copy_line": {
+    "en": "c2b5371b407019ae",
+    "text": "ef83a0d94c4d88e7"
+  },
+  "runners.pair.copy_pair_line": {
+    "en": "7d1a750dd5df49ee",
+    "text": "768afb5a798b4296"
+  },
   "runners.pair.hint": {
     "en": "5304b292558621c1",
     "text": "ac99083af5dda800"

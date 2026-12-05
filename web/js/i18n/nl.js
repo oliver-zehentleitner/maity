@@ -4782,6 +4782,8 @@ window.MAITY_I18N["nl"] = {
   "runners.pair.config_label": "Startconfiguratie",
   "runners.pair.copy_command": "Kopiëren als commando dat het bestand schrijft",
   "runners.pair.copy_config": "De configuratie kopiëren",
+  "runners.pair.copy_line": "Kopiëren: {line}",
+  "runners.pair.copy_pair_line": "Kopiëren: de koppelregel",
   "runners.pair.hint": "Een runner is een kleine service op een van je machines die agents voor je start, in de projecten die je toestaat. De hub start zelf nooit iets.",
   "runners.pair.install": "Installeer de Maity-runner en de CLI:",
   "runners.pair.install_hint": "Dit installeert de runner (maity-runner pair, check, serve, stop-all) en de maity-CLI die zijn agents gebruiken.",

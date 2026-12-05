@@ -9,7 +9,8 @@
   `journalctl -u maity-runner` and, where your user may not read the system
   journal, `sudo journalctl -u maity-runner --no-pager`, at a first pairing
   and at a re-pair. The forge step's `sudo apt install gh` left its sentence
-  too and is an optional line of its own. All ten languages.
+  too and is an optional line of its own. Each copy button names its line
+  for a screen reader, the pairing line without its code. All ten languages.
 - docs: `docs/runners.md` has the same lines: the service's status and log
   in step 5, the terminal way's install command, and the macOS start beside
   `maity-runner serve`, each a block of its own that the docs site gives a

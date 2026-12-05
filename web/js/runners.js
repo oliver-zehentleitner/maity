@@ -459,10 +459,13 @@ window.Maity = window.Maity || {};
     ].join("\n");
   }
 
-  function copyButton(textOf, label) {
+  // `name`: the accessible name of a button whose visible text is the bare "Copy", for where
+  // several stand in one step; it starts with that word, as placements.js names its Copy.
+  function copyButton(textOf, label, name) {
     const b = h("button", {
       type: "button",
       class: "small",
+      "aria-label": name || null,
       onclick: async () => {
         try {
           await navigator.clipboard.writeText(textOf());
@@ -496,8 +499,12 @@ window.Maity = window.Maity || {};
   // The service's re-pair: pair again as maity-runner, into install's state directory.
   const servicePairLine = (enrollment) => "cd / && " + piped(enrollment, "sudo -u maity-runner -H maity-runner pair") + " --config " + SERVICE.config;
 
-  // A command to paste, with its copy button.
-  const pasteLine = (command) => [h("pre", { class: "paste-line" }, command), copyButton(() => command)];
+  // A command to paste, with its copy button. The button names its line, since a step may
+  // hold several: a constant command by its text, a line built from the enrollment by
+  // pairingLine's fixed words, so the one-time code never stands in an attribute.
+  const pasteLine = (command, name) => [h("pre", { class: "paste-line" }, command),
+    copyButton(() => command, null, name || M.t("runners.pair.copy_line", { line: command }))];
+  const pairingLine = (command) => pasteLine(command, M.t("runners.pair.copy_pair_line"));
 
   // The proposal with what the person picks: the tools (one at least, the runner needs a
   // harness) and which of their agents' git identities [git] names. Text only, copied by
@@ -561,7 +568,7 @@ window.Maity = window.Maity || {};
         h("p", { class: "hint" }, M.t("runners.pair.install_hint"))),
       step ? h("li", null, step.nodes)
         : h("li", null, M.t("runners.pair.keep_config"), " ", M.t("runners.pair.aside"), pasteLine(TERMINAL_ASIDE)),
-      h("li", { class: "pair-line-step" }, M.t("runners.pair.line", { time: formatTime(enrollment.expires_at) }), pasteLine(pairLine(enrollment))),
+      h("li", { class: "pair-line-step" }, M.t("runners.pair.line", { time: formatTime(enrollment.expires_at) }), pairingLine(pairLine(enrollment))),
       h("li", null, M.t("runners.pair.check"), pasteLine(TERMINAL.check)),
       h("li", null, M.t("runners.pair.start"), pasteLine(TERMINAL.serve),
         h("p", null, M.t("runners.pair.start_macos")), pasteLine(TERMINAL.serveMac)));
@@ -589,7 +596,7 @@ window.Maity = window.Maity || {};
       h("li", null, M.t("runners.pair.service.cli"), pasteLine(SERVICE.cli),
         h("p", { class: "hint" }, M.t("runners.pair.service.cli_hint"))),
       h("li", null,
-        h("div", { class: "pair-line-step" }, M.t("runners.pair.service.install", { time: formatTime(enrollment.expires_at) }), pasteLine(line)),
+        h("div", { class: "pair-line-step" }, M.t("runners.pair.service.install", { time: formatTime(enrollment.expires_at) }), pairingLine(line)),
         h("p", { class: "hint" }, M.t("runners.pair.service.install_hint", { home: SERVICE.home, path: SERVICE.config }))),
       h("li", null, step.nodes,
         h("p", { class: "hint" }, M.t("runners.pair.service.save_hint"))),
@@ -615,7 +622,7 @@ window.Maity = window.Maity || {};
       const ids = HARNESS_CHOICES.filter((id) => (state ? state.harnesses : proposal.harnesses || ["claude-code"]).includes(id));
       clear(li);
       append(li, M.t("runners.pair.service.login"), ...ids.map((id) => h("div", { class: "pair-login-tool", "data-tool": id },
-        h("p", null, h("strong", null, toolName(id))), ...LOGINS[id].lines.map(pasteLine),
+        h("p", null, h("strong", null, toolName(id))), ...LOGINS[id].lines.map((line) => pasteLine(line)),
         h("p", { class: "hint" }, LOGINS[id].hint()))));
     };
     draw();
@@ -640,7 +647,7 @@ window.Maity = window.Maity || {};
   function serviceRepairSteps(enrollment) {
     const ol = h("ol", { class: "pair-way-service" },
       h("li", null, M.t("runners.pair.service.repair_stop"), pasteLine(SERVICE.stop), pasteLine(SERVICE.aside)),
-      h("li", { class: "pair-line-step" }, M.t("runners.pair.service.repair_line", { time: formatTime(enrollment.expires_at) }), pasteLine(servicePairLine(enrollment))),
+      h("li", { class: "pair-line-step" }, M.t("runners.pair.service.repair_line", { time: formatTime(enrollment.expires_at) }), pairingLine(servicePairLine(enrollment))),
       startStep(),
       h("li", null, M.t("runners.pair.service.check"), pasteLine(SERVICE.check)));
     ol.showProposal = noProposal;

@@ -332,7 +332,9 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
 
 In the pairing steps a command the person is to run is never part of a sentence: it is a
 `pre.paste-line` with its copy button (`pasteLine` in `js/runners.js`), and the sentence before
-it ends in a colon. No catalog text of a step has a `{command}` placeholder. The terminal way's
+it ends in a colon. A copy button names its line in its `aria-label`, which starts with the
+visible "Copy", since a step may hold several; the pairing line's name is fixed words and never
+holds the code or the URL (review A3246). No catalog text of a step has a `{command}` placeholder. The terminal way's
 last two steps, `maity-runner check` and `maity-runner serve`, were the last ones written as
 `<code>` inside "Check it: … says …" and "Start it: … ." and are lines now. The forge step's
 `sudo apt install gh`, which stood in that step's sentence in parentheses, is a line of its own

@@ -4670,6 +4670,8 @@ window.MAITY_I18N["ko"] = {
   "runners.pair.config_label": "시작용 설정",
   "runners.pair.copy_command": "파일을 쓰는 명령으로 복사",
   "runners.pair.copy_config": "설정 복사",
+  "runners.pair.copy_line": "복사: {line}",
+  "runners.pair.copy_pair_line": "복사: 페어링 줄",
   "runners.pair.hint": "러너는 내 머신 중 하나에서 허용한 프로젝트의 에이전트를 시작해 주는 작은 서비스예요. 허브는 직접 아무것도 시작하지 않아요.",
   "runners.pair.install": "Maity 러너와 CLI를 설치하세요:",
   "runners.pair.install_hint": "러너(maity-runner pair, check, serve, stop-all)와 그 에이전트가 쓰는 maity CLI가 설치돼요.",

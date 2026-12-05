@@ -4782,6 +4782,8 @@ window.MAITY_I18N["de"] = {
   "runners.pair.config_label": "Start-Konfiguration",
   "runners.pair.copy_command": "Als Befehl kopieren, der die Datei schreibt",
   "runners.pair.copy_config": "Konfiguration kopieren",
+  "runners.pair.copy_line": "Kopieren: {line}",
+  "runners.pair.copy_pair_line": "Kopieren: die Kopplungszeile",
   "runners.pair.hint": "Ein Runner ist ein kleiner Dienst auf einem deiner Rechner, der Agents für dich startet, in den Projekten, die du erlaubst. Der Hub startet nie selbst etwas.",
   "runners.pair.install": "Installiere den Maity-Runner und die CLI:",
   "runners.pair.install_hint": "Das installiert den Runner (maity-runner pair, check, serve, stop-all) und die maity-CLI, die seine Agents nutzen.",

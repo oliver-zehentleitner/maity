@@ -4782,6 +4782,8 @@ window.MAITY_I18N["en"] = {
   "runners.pair.config_label": "Starter configuration",
   "runners.pair.copy_command": "Copy as a command that writes the file",
   "runners.pair.copy_config": "Copy the configuration",
+  "runners.pair.copy_line": "Copy: {line}",
+  "runners.pair.copy_pair_line": "Copy the pairing line",
   "runners.pair.hint": "A runner is a small service on one of your machines that starts agents for you, in the projects you allow. The hub never starts anything itself.",
   "runners.pair.install": "Install the Maity runner and CLI:",
   "runners.pair.install_hint": "This installs the runner (maity-runner pair, check, serve, stop-all) and the maity CLI its agents use.",

@@ -4215,6 +4215,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     ctx.copied = null;
     serveCopy.click(); await tick();
     expect(ctx.copied === "maity-runner serve", "runners: the start's copy button copies the command alone " + JSON.stringify(ctx.copied));
+    // Several "Copy" buttons stand in one step, so each names its line (review A3246): a
+    // constant command by its text, the line built from the enrollment by fixed words, since
+    // the one-time code must not stand in an attribute. The name starts with the visible word.
+    const label = (b) => b.getAttribute("aria-label") || "";
+    const named = (root) => root.querySelectorAll("button").filter((b) => label(b).startsWith("Copy"));
+    const linesOf = (root) => root.querySelectorAll("pre.paste-line").map((p) => text(p));
+    const wanted = (root, pairAt) => linesOf(root).map((line, i) => (i === pairAt ? "Copy the pairing line" : "Copy: " + line));
+    const svcNames = named(service).map(label);
+    const termNames = named(steps).map(label);
+    expect(JSON.stringify(svcNames) === JSON.stringify(wanted(service, 3)) && JSON.stringify(termNames) === JSON.stringify(wanted(steps, 1)),
+      "runners: every copy button of the pairing steps names its line, the pairing line by fixed words " + JSON.stringify(svcNames) + " " + JSON.stringify(termNames));
+    expect(new Set(svcNames).size === svcNames.length && new Set(termNames).size === termNames.length,
+      "runners: no two copy buttons of a way share a name");
+    expect(svcNames.concat(termNames).every((n) => !n.includes("FIXT-URE0") && !n.includes("maity.example") && !n.includes("/r/")),
+      "runners: no copy button's name holds the enrollment's code or URL");
+    const press = async (root, name) => {
+      const b = named(root).find((x) => label(x) === name);
+      ctx.copied = null;
+      if (b) { b.click(); await tick(); }
+      return ctx.copied;
+    };
+    const pressed = [
+      [await press(service, "Copy: systemctl status maity-runner"), "systemctl status maity-runner"],
+      [await press(service, "Copy: sudo journalctl -u maity-runner --no-pager"), "sudo journalctl -u maity-runner --no-pager"],
+      [await press(service, "Copy: sudo apt install gh"), "sudo apt install gh"],
+      [await press(steps, "Copy: maity-runner check"), "maity-runner check"],
+      [await press(service, "Copy the pairing line"), serviceLines[3]],
+      [await press(steps, "Copy the pairing line"), pairText],
+    ];
+    expect(pressed.every(([got, want]) => got === want),
+      "runners: each copy button copies exactly its own line, the pairing line with its code " + JSON.stringify(pressed.map(([got]) => got)));
+    expect(named(service).map(label).join("\n") === svcNames.join("\n"),
+      "runners: a copy button keeps its name after it was pressed");
   }
   const hostile = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "a\"b\\c\u007f\n\ud800", repository: null }]);
   expect(hostile.includes('projects = ["a\\"b\\\\c\\u007f\\u000a\ufffd"]'), "runners: TOML strings escape quotes, backslashes, control characters and DEL; a lone surrogate is replaced");
