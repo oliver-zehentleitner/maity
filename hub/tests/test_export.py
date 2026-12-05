@@ -552,9 +552,36 @@ def test_a_record_shows_only_the_fields_its_type_names(owner: flow.Human, migrat
             conn, owner.id, "password_changed", {"ip": "198.51.100.45", "later_field": "LATER-1"}
         )
         records.write(conn, owner.id, "a_later_kind", {"what": "LATER-2"})
+        # The fields the writers of these two types store besides the common ones (§2.8.2).
+        records.write(
+            conn,
+            owner.id,
+            "second_factor_changed",
+            {"change": "recovery_code_used", "by": "maintainer", "recovery_codes_left": 7},
+        )
+        records.write(
+            conn,
+            owner.id,
+            "second_factor_failed",
+            {"method": "daily_limit", "ip": "198.51.100.46", "browser": None, "os": None,
+             "day": "2026-12-05", "unlocks": 1, "password_generation": 3},
+        )  # fmt: skip
     response = export(owner)
     shown = {r["type"]: r["data"] for r in response.json()["account_records"]}
     assert shown["password_changed"] == {"ip": "198.51.100.45"}
+    assert shown["second_factor_changed"] == {
+        "change": "recovery_code_used",
+        "recovery_codes_left": 7,
+    }
+    assert shown["second_factor_failed"] == {
+        "method": "daily_limit",
+        "ip": "198.51.100.46",
+        "browser": None,
+        "os": None,
+        "day": "2026-12-05",
+        "unlocks": 1,
+        "password_generation": 3,
+    }
     assert "a_later_kind" not in shown
     for later in ("LATER-1", "LATER-2", "later_field"):
         assert later not in response.text

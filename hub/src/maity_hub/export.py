@@ -599,8 +599,12 @@ _PERSONAL_REQUEST = ("request_id", "project_id", "org_id", "status")
 _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "session_created": ("session_id", "method", *_DEVICE, "approved_by", "second_factor"),
     "session_ended": ("session_id", "ended_by"),
-    "second_factor_changed": ("change", "rotation"),
-    "second_factor_failed": ("method", *_DEVICE),
+    # `recovery_codes_left` after a recovery code was used, `rotation` the key id a rotation's
+    # warning names (auth/second_factor.py `changed`).
+    "second_factor_changed": ("change", "rotation", "recovery_codes_left"),
+    # The daily limit's alert adds the day, how often the cap was lifted that day and the
+    # password generation (§2.8.2, auth/second_factor.py): counters, no secret.
+    "second_factor_failed": ("method", *_DEVICE, "day", "unlocks", "password_generation"),
     "password_reset": _DEVICE,
     "password_changed": _DEVICE,
     "forge_access_changed": ("forge", "source", "change", "login"),

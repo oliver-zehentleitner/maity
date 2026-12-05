@@ -103,6 +103,9 @@ the list or out of the project alike.
 
 A record's data is shown by an allow-list of keys per type
 (`_RECORD_FIELDS` in `export.py`); a type or key not on it stays out.
+Every stored key that is the account's own and no secret is on it, the
+second factor's counters (`recovery_codes_left`, and the daily limit's
+`day`, `unlocks`, `password_generation`) included, as the lead ruled.
 The document is read in one transaction at REPEATABLE READ
 (`db.snapshot`, the notifications' snapshot), so a record committed after
 a membership ended cannot be judged by the membership read before it.
