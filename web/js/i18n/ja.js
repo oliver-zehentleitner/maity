@@ -4757,6 +4757,7 @@ window.MAITY_I18N["ja"] = {
   "runners.projects.legend": "許可されているプロジェクト",
   "runners.projects.limits": "許可はハブ側の設定です。ランナーがプロジェクトでエージェントを起動するのは、ランナー自身の runner.toml の [limits] projects にもそのプロジェクトがある場合だけです。{docs}",
   "runners.projects.none": "許可できる、あなたが管理するプロジェクトはありません。",
+  "runners.projects.not_admin": "{project}: 変更されていません。あなたはもう管理していません。",
   "runners.projects.not_in_config": "runner.toml で許可されていません",
   "runners.projects.partial": {
     "other": "{count} 件の変更が反映されませんでした。チェックボックスは現在許可されている場所を示しています。"

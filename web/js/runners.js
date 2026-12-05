@@ -856,13 +856,14 @@ window.Maity = window.Maity || {};
       const words = line.kind === "attached" ? M.t("runners.projects.attached", { project })
         : line.kind === "already" ? M.t("runners.projects.already", { project })
           : line.kind === "detached" ? M.t("runners.projects.detached", { project })
-            : line.kind === "attach_failed" ? M.t("runners.projects.attach_failed", { project, code, reason })
-              : M.t("runners.projects.detach_failed", { project, code, reason });
-      return h("li", { class: line.err ? "failed" : "ok" }, words);
+            : line.kind === "not_admin" ? M.t("runners.projects.not_admin", { project })
+              : line.kind === "attach_failed" ? M.t("runners.projects.attach_failed", { project, code, reason })
+                : M.t("runners.projects.detach_failed", { project, code, reason });
+      return h("li", { class: line.err || line.skipped ? "failed" : "ok" }, words);
     }
     function resultNodes(res) {
       if (!res.lines.length) return h("p", null, M.t("runners.projects.unchanged"));
-      const failed = res.lines.filter((line) => line.err).length;
+      const failed = res.lines.filter((line) => line.err || line.skipped).length;
       return [h("p", null, failed ? M.t("runners.projects.partial", { count: failed }) : M.t("runners.projects.saved")),
         h("ul", null, res.lines.map(resultLine))];
     }
@@ -883,18 +884,36 @@ window.Maity = window.Maity || {};
       try {
         const now = lastItems.find((x) => x.id === r.id) || r;
         const attached = new Set(now.projects || []);
-        // The projects one administers read again at the press: a change on one dropped since is not sent.
+        // The projects one administers read again at the press, again once the agents are read and
+        // again before each write (review A3247): the session read again meanwhile (GET /me) can
+        // take one away, and the hub lets the runner's owner detach anywhere. A change on such a
+        // project is dropped, neither asked about nor sent, and said on the card.
+        const governed = () => new Set(adminProjects().map((p) => p.full_name));
+        const lines = [];
+        const lost = (n) => { st.draft.delete(n); lines.push({ project: n, kind: "not_admin", skipped: true }); };
         const listed = adminProjects().map((p) => p.full_name);
-        const add = listed.filter((n) => want.get(n) === true && !attached.has(n));
-        const drop = listed.filter((n) => want.get(n) === false && attached.has(n));
-        if (drop.length) {
+        let add = listed.filter((n) => want.get(n) === true && !attached.has(n));
+        let drop = listed.filter((n) => want.get(n) === false && attached.has(n));
+        // The question names only what is still one's own to change: when a project left while
+        // the agents were read, it is asked again over the rest, read anew; none left, nothing is asked.
+        while (drop.length) {
           const question = await detachQuestion(now, drop);
-          if (gone || !window.confirm(question)) return;
+          if (gone) return;
+          const still = governed();
+          add.filter((n) => !still.has(n)).forEach(lost);
+          add = add.filter((n) => still.has(n));
+          const left = drop.filter((n) => still.has(n));
+          if (left.length === drop.length) {
+            if (!window.confirm(question)) return;
+            break;
+          }
+          drop.filter((n) => !still.has(n)).forEach(lost);
+          drop = left;
         }
         if (gone) return;
         status.busy(M.t("runners.busy.projects"));
-        const lines = [];
         for (const n of add) {
+          if (!governed().has(n)) { lost(n); continue; }
           try {
             await M.api.post(projectPath(n) + "/runners", { runner_id: r.id });
             lines.push({ project: n, kind: "attached" });
@@ -903,6 +922,7 @@ window.Maity = window.Maity || {};
           }
         }
         for (const n of drop) {
+          if (!governed().has(n)) { lost(n); continue; }
           try {
             await M.api.del(projectPath(n) + "/runners/" + encodeURIComponent(r.id));
             lines.push({ project: n, kind: "detached" });
@@ -934,7 +954,8 @@ window.Maity = window.Maity || {};
           await reload();
         } catch (err) {
           // The boxes stay on what the answers said; the failure is said, the next read draws again.
-          status.fail(M.t("runners.failed.refresh"), err);
+          // Not once the page was left: its status line is no longer shown.
+          if (!gone) status.fail(M.t("runners.failed.refresh"), err);
         }
         if (gone || !st.open) return;
         const shown = Array.from(list.querySelectorAll(".runner-projects-result")).find((el) => el.getAttribute("id") === "runner-projects-" + r.id + "-result");
@@ -1209,11 +1230,13 @@ window.Maity = window.Maity || {};
     // The newest read draws: a periodic one still in flight when an action
     // reloads would otherwise answer last and undo what the action shows.
     let reads = 0;
+    // Nothing once the page was left: a read answering late draws on no page.
     async function reload() {
+      if (gone) return;
       const read = ++reads;
       const [r, e] = await Promise.all([M.api.getAll("/runners"), M.api.getAll("/runners/enrollments")]);
       const lines = await readLines(r.items);
-      if (read !== reads) return;
+      if (read !== reads || gone) return;
       keepLines(lines);
       drawRunners(r.items);
       drawEnrollments(e.items);

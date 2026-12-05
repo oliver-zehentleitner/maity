@@ -331,8 +331,10 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
 **See:** runners.md#project--runners-is-the-project-admins-tab-refreshes-redraw-in-place-and-a-missing-list-fails-loud — 1cf107b2-991d-42e4-aa35-9dd8f84216eb — as of 2026-12-05
 
 On one's own runner's card, **Edit projects** lists the projects one administers
-(`M.trust.governs` on the session's projects as `GET /me` last read them, at each drawing and
-again at Save; a change on a project no longer listed is dropped) with a box each,
+(`M.trust.governs` on the session's projects as `GET /me` last read them, at each drawing, at
+Save, again once the agents for the question are read and before each write; a change on a
+project no longer listed is dropped, neither asked about nor sent, and a save it leaves out says
+so per project (review A3247): the hub lets the owner detach anywhere) with a box each,
 ticked from the runner view's `projects`. What is not saved yet is only the boxes one changed;
 **Save** sends `POST …/runners` for each of them newly ticked and `DELETE …/runners/{id}` for
 each unticked, one after the other, attaches first, and holds the form (boxes, Save, Cancel)

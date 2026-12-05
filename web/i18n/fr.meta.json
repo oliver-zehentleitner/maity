@@ -18091,6 +18091,10 @@
     "en": "44ddf823e555c5d1",
     "text": "dc436f9a05164576"
   },
+  "runners.projects.not_admin": {
+    "en": "e1a3b4d9dd6ccd2c",
+    "text": "00a9a845825fd32a"
+  },
   "runners.projects.not_in_config": {
     "en": "6ead87f578acf5a4",
     "text": "7b4af7efb9ebc84b"

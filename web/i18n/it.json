@@ -4815,6 +4815,7 @@
   "runners.projects.legend": "Consentito in",
   "runners.projects.limits": "Consentirlo è la parte dell'hub: il runner avvia agenti in un progetto solo se anche il suo runner.toml lo elenca in [limits] projects. {docs}",
   "runners.projects.none": "Non amministri nessun progetto in cui consentirlo.",
+  "runners.projects.not_admin": "{project}: non modificato: non lo amministri più.",
   "runners.projects.not_in_config": "il suo runner.toml non lo consente",
   "runners.projects.partial": {
     "one": "{count} modifica non è andata a buon fine. Le caselle mostrano dove è consentito ora.",

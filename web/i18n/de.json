@@ -4815,6 +4815,7 @@
   "runners.projects.legend": "Erlaubt in",
   "runners.projects.limits": "Das Erlauben ist die Seite des Hubs: Der Runner startet Agents in einem Projekt nur, wenn seine eigene runner.toml das Projekt auch unter [limits] projects nennt. {docs}",
   "runners.projects.none": "Du verwaltest kein Projekt, in dem du ihn erlauben könntest.",
+  "runners.projects.not_admin": "{project}: nicht geändert: Du verwaltest es nicht mehr.",
   "runners.projects.not_in_config": "seine runner.toml erlaubt es nicht",
   "runners.projects.partial": {
     "one": "{count} Änderung ging nicht durch. Die Kästchen zeigen, wo er jetzt erlaubt ist.",

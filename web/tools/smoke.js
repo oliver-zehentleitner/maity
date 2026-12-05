@@ -4554,7 +4554,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "runners: Save does not attach again a project detached elsewhere that was not touched here " + JSON.stringify(peSent));
     });
     await peStep("runners: an untouched project attached elsewhere", async () => {
+      // From its own start (review A3248): attached to sample only, not to what a step before left.
       peReset(); peAnswer = true;
+      peAttached["rnr-0003"] = ["maintainer/sample"]; await peRedraw();
+      await peOpen("build-box");
+      expect(peTicked("build-box", [["maintainer/maity", false], ["maintainer/sample", true]]), "runners: the attached-elsewhere step starts attached to sample only " + JSON.stringify(peTicks("build-box")));
       peTick("build-box", "maintainer/sample", false);
       peAttached["rnr-0003"] = ["maintainer/sample", "maintainer/maity"]; await peRedraw();
       expect(peTicked("build-box", [["maintainer/maity", true], ["maintainer/sample", false]]),
@@ -4685,6 +4689,61 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       win.Maity.api.get = peGet;
       await peRedraw(); await peRedraw();
     });
+    // A project one stops administering while a save runs (review A3247): the session's projects
+    // read again (GET /me) while the agents are counted, or between two writes. Its change is
+    // neither asked about nor sent, and the card says so; the hub would let the owner detach.
+    {
+      let demoted = [];
+      const peMe = (p, ...rest) => (p !== "/me" ? peGet(p, ...rest) : peGet(p, ...rest).then((me) => Object.assign({}, me,
+        { projects: me.projects.map((x) => (demoted.includes(x.full_name) ? Object.assign({}, x, { trust: "member" }) : x)) })));
+      const peNotAdmin = "maintainer/sample: not changed: you no longer administer it.";
+      await peStep("runners: admin taken while the agents are read", async () => {
+        win.Maity.api.get = peMe; demoted = [];
+        peReset(); peAnswer = true;
+        peAttached["rnr-0002"] = ["maintainer/maity", "maintainer/sample"]; await peRedraw(); await peRedraw();
+        await peOpen("home-laptop");
+        peTick("home-laptop", "maintainer/maity", false); peTick("home-laptop", "maintainer/sample", false);
+        const hold = peHold(); peCountGate = hold.gate;
+        peBody("home-laptop").dispatch("submit"); await tick();
+        demoted = ["maintainer/sample"]; await peRedraw(); await peRedraw();
+        peCountGate = null; hold.open(); await settle();
+        expect(peAsked.length === 1 && peAsked[0] === "Detach home-laptop from 1 project?\n"
+          + "maintainer/maity: the hub closes the placements of the 2 agents it runs there, and the runner stops them."
+          && JSON.stringify(peSent) === JSON.stringify([["DELETE", "/projects/maintainer/maity/runners/rnr-0002"]])
+          && text(peResult("home-laptop")).includes(peNotAdmin) && text(peResult("home-laptop")).includes("Detached from maintainer/maity."),
+          "runners: a project one stops administering while the agents are read is not in the question and not detached " + JSON.stringify([peAsked, peSent, text(peResult("home-laptop"))]));
+      });
+      await peStep("runners: admin taken on the only project to detach", async () => {
+        demoted = []; await peRedraw(); await peRedraw();
+        peReset(); peAnswer = true;
+        peAttached["rnr-0002"] = ["maintainer/sample"]; await peRedraw();
+        await peOpen("home-laptop");
+        peTick("home-laptop", "maintainer/sample", false);
+        const hold = peHold(); peCountGate = hold.gate;
+        peBody("home-laptop").dispatch("submit"); await tick();
+        demoted = ["maintainer/sample"]; await peRedraw(); await peRedraw();
+        peCountGate = null; hold.open(); await settle();
+        expect(!peAsked.length && !peSent.length && text(peResult("home-laptop")).includes(peNotAdmin),
+          "runners: nothing left to detach once admin is taken: no question, nothing sent, said on the card " + JSON.stringify([peAsked, peSent, text(peResult("home-laptop"))]));
+      });
+      await peStep("runners: admin taken between two writes", async () => {
+        demoted = []; await peRedraw(); await peRedraw();
+        peReset(); peAnswer = true;
+        peAttached["rnr-0002"] = ["maintainer/sample"]; await peRedraw();
+        await peOpen("home-laptop");
+        peTick("home-laptop", "maintainer/maity", true); peTick("home-laptop", "maintainer/sample", false);
+        const hold = peHold(); pePostGate = hold.gate;
+        peBody("home-laptop").dispatch("submit"); await settle();
+        demoted = ["maintainer/sample"]; await peRedraw(); await peRedraw();
+        pePostGate = null; hold.open(); await settle();
+        expect(peAsked.length === 1 && JSON.stringify(peSent) === JSON.stringify([["POST", "/projects/maintainer/maity/runners", { runner_id: "rnr-0002" }]])
+          && text(peResult("home-laptop")).includes("Allowed in maintainer/maity.") && text(peResult("home-laptop")).includes(peNotAdmin)
+          && text(peResult("home-laptop")).includes("1 change did not go through."),
+          "runners: a queued write on a project one stopped administering meanwhile is skipped and said " + JSON.stringify([peSent, text(peResult("home-laptop"))]));
+      });
+      demoted = []; win.Maity.api.get = peGet; peCountGate = null; pePostGate = null;
+      await peRedraw(); await peRedraw();
+    }
     win.Maity.api.getAll = peAll; win.Maity.api.post = pePost; win.Maity.api.del = peDel; win.Maity.api.get = peGet; win.confirm = peConfirm;
     peProto.focus = peFocus; document.activeElement = undefined;
     await go("#/all"); await go("#/runners"); await tick();

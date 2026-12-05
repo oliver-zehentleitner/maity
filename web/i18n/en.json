@@ -4815,6 +4815,7 @@
   "runners.projects.legend": "Allowed in",
   "runners.projects.limits": "Allowing it is the hub's side: the runner starts agents in a project only if its own runner.toml lists that project under [limits] projects too. {docs}",
   "runners.projects.none": "You administer no project to allow it in.",
+  "runners.projects.not_admin": "{project}: not changed: you no longer administer it.",
   "runners.projects.not_in_config": "its runner.toml does not allow it",
   "runners.projects.partial": {
     "one": "{count} change did not go through. The boxes show where it is allowed now.",

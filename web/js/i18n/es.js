@@ -4872,6 +4872,7 @@ window.MAITY_I18N["es"] = {
   "runners.projects.legend": "Permitido en",
   "runners.projects.limits": "Permitirlo es la parte del hub: el runner solo inicia agentes en un proyecto si su propio runner.toml también lo incluye en [limits] projects. {docs}",
   "runners.projects.none": "No administras ningún proyecto en el que permitirlo.",
+  "runners.projects.not_admin": "{project}: sin cambios: ya no lo administras.",
   "runners.projects.not_in_config": "su runner.toml no lo permite",
   "runners.projects.partial": {
     "one": "{count} cambio no se aplicó. Las casillas muestran dónde tiene permiso ahora.",

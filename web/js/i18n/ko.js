@@ -4757,6 +4757,7 @@ window.MAITY_I18N["ko"] = {
   "runners.projects.legend": "허용된 프로젝트",
   "runners.projects.limits": "허용은 허브 쪽 설정이에요. 러너는 자신의 runner.toml의 [limits] projects에도 그 프로젝트가 있을 때만 그 프로젝트에서 에이전트를 시작해요. {docs}",
   "runners.projects.none": "허용할 수 있는, 내가 관리하는 프로젝트가 없어요.",
+  "runners.projects.not_admin": "{project}: 변경되지 않았어요. 이제 내가 관리하는 프로젝트가 아니에요.",
   "runners.projects.not_in_config": "runner.toml에서 허용하지 않음",
   "runners.projects.partial": {
     "other": "변경 {count}개가 반영되지 않았어요. 체크박스는 지금 허용된 곳을 보여 줘요."

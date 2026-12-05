@@ -4700,6 +4700,7 @@
   "runners.projects.legend": "允许用于",
   "runners.projects.limits": "允许是 hub 这一侧：只有当运行器自己的 runner.toml 也在 [limits] projects 中列出某个项目时，它才会在该项目中启动智能体。{docs}",
   "runners.projects.none": "你没有管理任何可以允许它的项目。",
+  "runners.projects.not_admin": "{project}：未更改：你已不再管理它。",
   "runners.projects.not_in_config": "它的 runner.toml 不允许",
   "runners.projects.partial": {
     "other": "{count} 项更改未生效。复选框显示它现在被允许的位置。"

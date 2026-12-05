@@ -4872,6 +4872,7 @@ window.MAITY_I18N["nl"] = {
   "runners.projects.legend": "Toegestaan in",
   "runners.projects.limits": "Toestaan is de kant van de hub: de runner start alleen agents in een project als zijn eigen runner.toml dat project ook onder [limits] projects noemt. {docs}",
   "runners.projects.none": "Je beheert geen project om de runner in toe te staan.",
+  "runners.projects.not_admin": "{project}: niet gewijzigd: je beheert het niet meer.",
   "runners.projects.not_in_config": "zijn runner.toml staat het niet toe",
   "runners.projects.partial": {
     "one": "{count} wijziging is niet doorgegaan. De vakjes tonen waar hij nu is toegestaan.",

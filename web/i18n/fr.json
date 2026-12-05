@@ -4815,6 +4815,7 @@
   "runners.projects.legend": "Autorisé dans",
   "runners.projects.limits": "L'autoriser est la part du hub : le runner ne démarre des agents dans un projet que si son propre runner.toml le liste aussi sous [limits] projects. {docs}",
   "runners.projects.none": "Vous n'administrez aucun projet où l'autoriser.",
+  "runners.projects.not_admin": "{project} : non modifié : vous ne l'administrez plus.",
   "runners.projects.not_in_config": "son runner.toml ne l'autorise pas",
   "runners.projects.partial": {
     "one": "{count} modification n'est pas passée. Les cases montrent où il est autorisé maintenant.",
