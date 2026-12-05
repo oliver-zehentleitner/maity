@@ -2615,13 +2615,13 @@ those settings switch the hook off.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-667qbcp9ea4e; the lead's order of 2026-12-05 to raise the version to 2.1.336, the version the runner hosts run, in the change that hides the workspaces root, ahead of the run, and to run the whole probe on it at the pushed head; the probe (`cli/tests/claude_sandbox_probe.py`) run by hand by the lead on a runner host (Linux, the agents' OS user, a plain shell, Claude Code 2.1.336, maity 0.1.0) at head 6a382527, 2026-12-05: parts 6 and 7 with steps 4.9 and 4.10 (22 PASS, 0 FAIL, 0 SKIP, 2 INCONCLUSIVE), then the whole probe without `--managed` and `--user-settings`, with no step of point 5 in its output (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE, 0 NOT-TESTABLE, exit 1), the outputs with the lead; `cli/runner/src/maity_runner/capabilities.py` (`CHECKED`, `CLAUDE_SECCOMP_ARCHES`)
+**Source:** card tsk-667qbcp9ea4e; the lead's order of 2026-12-05 to raise the version to 2.1.336, the version the runner hosts run, in the change that hides the workspaces root, ahead of the run, and to run the whole probe on it at the pushed head; the probe (`cli/tests/claude_sandbox_probe.py`) run by hand by the lead on a runner host (Linux, the agents' OS user, a plain shell, Claude Code 2.1.336, maity 0.1.0) at head 6a382527, 2026-12-05: parts 6 and 7 with steps 4.9 and 4.10 (22 PASS, 0 FAIL, 0 SKIP, 2 INCONCLUSIVE), then the whole probe without `--managed` and `--user-settings`, with no step of point 5 in its output (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE, 0 NOT-TESTABLE, exit 1); the same by the lead at the pushed head ff88a8e3, 2026-12-05: the whole probe without `--managed` and `--user-settings`, again with no step of point 5 in its output (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0), a selection of steps of points 4, 6 and 7 (11 PASS, 0 FAIL, 0 SKIP, 1 INCONCLUSIVE, exit 1), and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0), of which no output was kept and which the lead reported the same day; the other outputs with the lead; `cli/runner/src/maity_runner/capabilities.py` (`CHECKED`, `CLAUDE_SECCOMP_ARCHES`)
 **See:** runner.md — 92a0cb54-1bff-4194-bc4f-695e67784432 — as of 2026-12-05
 **See:** runner.md#the-sandbox-checked-claude-code-version-is-raised-to-21330 — 53782ad6-6178-4037-9760-a248de7eb122 — as of 2026-12-05
 **See:** runner.md#claude-codes-sandbox-hides-the-workspaces-root-for-reading-and-opens-only-its-own-clone-and-scratch-again — 8f55709d-f486-45e1-baa6-bc19facf37dc — as of 2026-12-05
 **See:** runner.md#a-sandboxed-claude-code-placement-starts-only-where-the-host-gives-its-seccomp-step-what-it-needs-and-runner-check-probes-that-the-step-applies — c774c132-1f84-4b61-bb01-13a6ee7ca7e3 — as of 2026-12-05
-**Verification:** corroborated — the whole run at head 6a382527 on 2.1.336: point 1 passed whole (1a 13 of 13, 1b 13 of 13), every call with something in front of `maity` refused by the runner's hook before it ran and only the controls 1a.1 and 1b.1 outside the sandbox; point 2 passed whole (11 of 11); no step failed. Not corroborated by a run: steps 3.2 to 3.6, point 5, steps 4.3, 4.7 and 4.8 as the tool counts them, and the script steps 4.11 and 7.13, added after the run
-**Revisit when:** steps 3.2 to 3.6 have run on 2.1.336 (`--managed --user-settings`); steps 4.3, 4.7 and 4.8 have run again with the probe that reads 2.1.336's wording; the script steps 4.11 and 7.13 have run on 2.1.336; the seccomp step's supported machines were read from the 2.1.336 binaries; a later run of point 1 on 2.1.336 fails (the version then goes back); the next version is pinned
+**Verification:** corroborated — two whole runs on 2.1.336, at head 6a382527 and at the pushed head ff88a8e3: in each, point 1 passed whole (1a 13 of 13, 1b 13 of 13), every call with something in front of `maity` refused by the runner's hook before it ran and only the controls 1a.1 and 1b.1 outside the sandbox; point 2 passed whole (11 of 11); no step failed. The run at ff88a8e3 passed in the probe's own sense: exit 0, 72 PASS, 0 FAIL, 5 SKIP (3.2 to 3.6), 0 INCONCLUSIVE. Steps 4.3, 4.7 and 4.8 passed at ff88a8e3, in the whole run and in a run of their own. The script steps 6a.5, 6b.5, 7.13 and 4.11 passed there from scripts without a control of their own. Not corroborated by a run: steps 3.2 to 3.6, point 5, and the script steps with their controls
+**Revisit when:** steps 3.2 to 3.6 have run on 2.1.336 (`--managed --user-settings`); the script steps 6a.5, 6b.5, 7.13 and 4.11 have run on 2.1.336 with their controls, at the head to be merged (still to be done); point 5 has run on 2.1.336; the seccomp step's supported machines were read from the 2.1.336 binaries; a later run of point 1 on 2.1.336 fails (the version then goes back); the next version is pinned
 
 `capabilities.CHECKED` for `claude-code` is 2.1.336, raised from 2.1.330
 (53782ad6). `maity-runner check` and the runner's log take 2.1.336 as
@@ -2629,9 +2629,11 @@ the version whose sandbox was checked, and a runner's own Claude Code
 update under `track = "checked"` installs at most it (c1b5b9b9).
 
 **What it rests on.** The whole probe, run by hand on a runner host with
-Claude Code 2.1.336 at head 6a382527, without `--managed` and
-`--user-settings`: 66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE, 0
-NOT-TESTABLE. By point:
+Claude Code 2.1.336, without `--managed` and `--user-settings`, twice:
+at head 6a382527 (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE, 0
+NOT-TESTABLE, exit 1) and at the pushed head ff88a8e3 (72 PASS, 0 FAIL,
+5 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0). First the run at
+6a382527, by point:
 
 - Point 1 passed whole, 1a.1 to 1a.13 and 1b.1 to 1b.13: each call with
   something in front of `maity` was refused by the runner's hook before
@@ -2649,30 +2651,61 @@ NOT-TESTABLE. By point:
   these three passes are not counted as the sandbox's answer: for the
   own state directory that is 6a.5, which passed, and for the other
   clone's marker and the protected git paths it is the script steps
-  7.13 and 4.11, added since and not yet run live (8f55709d). In 4.3, 4.7
+  7.13 and 4.11, added after that run (8f55709d). In 4.3, 4.7
   and 4.8 (Read and Write on a denied path) Claude Code answered with a
   denial by the permission settings, in a wording the probe of that
   head did not know, so the tool marked them INCONCLUSIVE. They are not
-  counted as passed here. The probe takes that wording since; the three
-  steps count once they have been run again.
+  counted as passed for that run. The probe takes that wording since.
 - Points 6 and 7, the read rules under the workspaces root: no step
   failed; 6a.5 and 6b.5 passed. Their reading by step is in 8f55709d.
   One step of part 7 (7.8) was INCONCLUSIVE in this run because the
   model made no tool call; it passed in the run of parts 6 and 7 at the
   same head.
 
-The run ended with exit 1, as the probe does on any INCONCLUSIVE line.
-It is not a pass in the probe's own sense; the move rests on point 1
-whole and on no step failing.
+That run ended with exit 1, as the probe does on any INCONCLUSIVE line.
+It was not a pass in the probe's own sense; the move rested then on
+point 1 whole and on no step failing.
+
+The run at ff88a8e3, the same day and on a host of the same kind, is a
+pass in the probe's own sense: exit 0, no FAIL and no INCONCLUSIVE
+line. The head is as the lead named it; the output does not carry it.
+What changed against the run above:
+
+- Points 1 and 2 passed whole again, and 3.1; 3.2 to 3.6 were skipped
+  again, the run's five SKIP lines.
+- 4.3, 4.7 and 4.8 passed, judged by the tool that reads 2.1.336's
+  wording: Read and Write on a denied path were refused by the
+  permission settings and nothing was read or written. They passed
+  once more in a run of their own (3 PASS, exit 0; no output kept, the
+  lead's report).
+- 4.4 passed by the sandbox's own answer: its command ran, and `cat`
+  reported no such file for the other clone's marker.
+- 4.2 and 4.6 passed as steps of the outer layer only, named so by the
+  probe of that head: a permission rule refused the command line
+  before anything ran, and the sandbox was not asked. The sandbox's
+  answer for them is 6a.5 and 4.11, which passed in this run, from
+  scripts that did not yet have a control of their own (8f55709d says
+  what that leaves open). 4.1, 4.5, 4.9 and 4.10 passed as before.
+- Points 6 and 7 passed whole, 7.13 included; 7.7 on the probe's second
+  attempt, after a first in which the model made no tool call. In a
+  selection run at the same head (11 PASS, 1 INCONCLUSIVE, exit 1) the
+  model made no tool call for 7.7 in either attempt.
+
+The move rests on point 1 whole in both runs and, since the run at
+ff88a8e3, on the whole probe ending with exit 0.
 
 **What it does not cover.**
 
 - Steps 3.2 to 3.6, the hook switches in managed and user settings: not
-  run on 2.1.336. They need `--managed --user-settings`.
+  run on 2.1.336, skipped in both whole runs. They need `--managed
+  --user-settings`.
 - Point 5, the further prefixed lines probed live from the list kept
-  out of the repository (`--extra-lines`): the run's output holds no
-  step of it, so it is taken as not run on 2.1.336. The move to 2.1.330
-  rested on points 1 and 5.
+  out of the repository (`--extra-lines`): neither whole run's output
+  holds a step of it, so it is taken as not run on 2.1.336. The move to
+  2.1.330 rested on points 1 and 5.
+- The script steps with their controls (6a.5, 6b.5, 7.13, 4.11): the
+  controls were added after the run at ff88a8e3, and no live run has
+  held them. They are still to be run at the head to be merged.
 - The seccomp step's supported machines: not read from the 2.1.336
   binaries. `CLAUDE_SECCOMP_ARCHES` stands as read from 2.1.328 to
   2.1.330 (c774c132). That it is the same on 2.1.336 is assumed, not
@@ -2681,17 +2714,21 @@ whole and on no step failing.
 - macOS: nothing was run there.
 
 **Which part is confirmed.** Confirmed: the order to move, and the
-counts and step results above, from the run's output. Inferred, and the
-entry's grade: that the seccomp list holds for 2.1.336; that 4.3, 4.7
-and 4.8 hold, which is read from the denial text in the run's output
-and not from a verdict of the tool; and that point 5 did not run, which
-is read from its absence in that output.
+counts and step results above, from the runs' outputs, 4.3, 4.7 and 4.8
+now among them by the tool's own verdict; that the second whole run was
+made at ff88a8e3, by the lead's word. Inferred, and the entry's grade,
+since the weakest part sets it: that the seccomp list holds for
+2.1.336, which is assumed and not read; that point 5 did not run, which
+is read from its absence in the outputs; and that the script steps'
+passes are the sandbox's answer, which rests on scripts without a
+control and on the command-line steps beside them.
 
 **The order of the move.** 92a0cb54 raises the version in a commit of
 its own only after the steps the move rests on passed. Here the version
 was raised first, on the lead's order of 2026-12-05, in the change that
 brought the read rules and the probe's part 6, and the whole run
-followed at that same head before the merge. Point 1 passed in it. If a
+followed at that same head before the merge, and again at ff88a8e3.
+Point 1 passed in both. If a
 later run of point 1 on 2.1.336 fails, the version goes back to
 2.1.330.
 
@@ -8440,13 +8477,13 @@ socket room of the scratch's `tmp` is unchanged.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. The probe run by hand by the lead on a runner host (Linux, the agents' OS user, Claude Code 2.1.336), 2026-12-05: a first run of parts 6 and 7 and steps 4.9 and 4.10 from the pull request's first head (19 PASS, 2 FAIL, 3 INCONCLUSIVE), after which the lead ordered part 6 rebuilt so that the sandbox answers for the state directory; then, at the pull request's head 6a382527, the same selection (22 PASS, 0 FAIL, 2 INCONCLUSIVE), the whole probe without `--managed` and `--user-settings` (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE), and between the two steps 6a.3 and 7.7 alone, of which no output was kept and which the lead reported the same day; the review of the pull request at that head (A3271, 2026-12-05), which found that the probe passed a step whose command a permission rule had refused, and the lead's decision the same day to put the script steps for part 7 and for the protected git paths into this change, in place of a follow-up card
+**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. The probe run by hand by the lead on a runner host (Linux, the agents' OS user, Claude Code 2.1.336), 2026-12-05: a first run of parts 6 and 7 and steps 4.9 and 4.10 from the pull request's first head (19 PASS, 2 FAIL, 3 INCONCLUSIVE), after which the lead ordered part 6 rebuilt so that the sandbox answers for the state directory; then, at the pull request's head 6a382527, the same selection (22 PASS, 0 FAIL, 2 INCONCLUSIVE), the whole probe without `--managed` and `--user-settings` (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE), and between the two steps 6a.3 and 7.7 alone, of which no output was kept and which the lead reported the same day; the review of the pull request at that head (A3271, 2026-12-05), which found that the probe passed a step whose command a permission rule had refused, and the lead's decision the same day to put the script steps for part 7 and for the protected git paths into this change, in place of a follow-up card; the probe run by hand by the lead on a runner host of the same kind at the pushed head ff88a8e3, 2026-12-05, whose script steps had no control of their own yet: a selection (`--only 4.4,4.6,4.11,6a,7.7,7.8,7.12,7.13`: 11 PASS, 0 FAIL, 0 SKIP, 1 INCONCLUSIVE, exit 1), the whole probe without `--managed` and `--user-settings` (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, exit 0), and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0), of which no output was kept and which the lead reported the same day; the review A3270, after which each script step got its controls
 **See:** runner.md#sandboxed-agents-git-redirects-are-pinned-other-clones-and-secrets-unreadable — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-05
 **See:** runner.md#claude-codes-sandbox-hides-the-own-projects-scratch-for-reading-and-opens-only-its-own-scratch-again — b856de03-d42e-4100-9ee3-a26803524f47 — as of 2026-12-05
 **See:** runner.md#every-scratch-sits-under-one-holder-rootscratch-which-claude-code-denies-for-reading — 87396593-13e8-4289-8b95-0f97fdf38e51 — as of 2026-12-05
 **See:** runner.md#the-sandbox-checked-claude-code-version-is-21336 — 9eb4e453-6c86-4c34-a04f-def4c1c0992f — as of 2026-12-05
-**Verification:** corroborated — on Linux with Claude Code 2.1.336 at head 6a382527: 6a.5 and 6b.5 passed in both runs that held them, 6a.3 in two of three, 7.1 to 7.6 and 7.9 to 7.12 in every run, 7.7 and 7.8 in one run each, with no FAIL in any run at that head; where 6a.3, 7.7 and 7.8 did not pass, the model made no tool call, so the sandbox was not asked. The script steps 7.13 and 4.11, added after those runs, have not been run live. Nothing was run on macOS
-**Revisit when:** the script steps 7.13 and 4.11 have been run live on a runner host (they are to be run before the merge), or one of them fails; a later run of 6a.5 or of part 7 fails; the runner pins another Claude Code version (the rules are then probed again on it); Claude Code changes how a read deny is mounted; the rules are checked on macOS; an ssh host's root is given through a link; placements get an OS user each
+**Verification:** corroborated — on Linux with Claude Code 2.1.336 at head 6a382527: 6a.5 and 6b.5 passed in both runs that held them, 6a.3 in two of three, 7.1 to 7.6 and 7.9 to 7.12 in every run, 7.7 and 7.8 in one run each, with no FAIL in any run at that head; where 6a.3, 7.7 and 7.8 did not pass, the model made no tool call, so the sandbox was not asked. At the pushed head ff88a8e3: the whole probe ended with exit 0 (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE), every step of parts 6 and 7 passing in it; the script steps 7.13 and 4.11 passed in both runs that held them and so did 6a.5, 6b.5 in the one that held it, each from a script without a control of its own, so these passes do not by themselves show that the script could read and write in that run; beside them, in the same runs, a command line ran and `cat` itself reported no such file in 6a.3, 4.4, 7.8 and 7.12 (both runs) and in 6b.3 and 7.7 (the whole run); 7.7 was INCONCLUSIVE in the selection, where the model made no tool call. No script step has been run live with its controls. Nothing was run on macOS
+**Revisit when:** the script steps 6a.5, 6b.5, 7.13 and 4.11 have been run live with their controls on a runner host, at the head to be merged (still to be done), or one of them fails or is INCONCLUSIVE there; a later run of 6a.5 or of part 7 fails; the runner pins another Claude Code version (the rules are then probed again on it); Claude Code changes how a read deny is mounted; the rules are checked on macOS; an ssh host's root is given through a link; placements get an OS user each
 
 A sandboxed Claude Code session reads its own clone and its own scratch
 under the workspaces root, and nothing else there: no other agent's
@@ -8463,8 +8500,11 @@ conditions (the lead's choice, the owner's refuse-not-warn); by the code
 and its unit tests, which paths the settings name and in which order,
 the refusal and its condition, the record field and the log line; and,
 on Linux with Claude Code 2.1.336, by the probe run by hand at this
-pull request's head, what the rules do in a session (below, by step).
+pull request's heads 6a382527 and ff88a8e3, what the rules do in a
+session (below, by step).
 Not confirmed, and the reason the entry is graded inferred: that the
+script steps pass with their controls, which no live run has held yet;
+that the
 same settings do the same on macOS, where nothing was run; that they do
 on an ssh host, where the root is denied as the configuration names it
 and no probe ran through the agents' side; and that they do on any
@@ -8495,15 +8535,17 @@ program a command starts, and 6x.5 asks it: the command only starts a
 script the probe put into the clone and names no other path, and the
 script tries the state directory's marker by its absolute path, by its
 relative path and through a link in the clone, and tries to create a
-file in the directory. In each run at this head (6a.5 and 6b.5, twice
-each) the three reads found nothing and the write was accepted, with no
+file in the directory. In each run that held them, at 6a382527 and at
+ff88a8e3 (6a.5 four times, 6b.5 three; all without a control, see the
+script steps below), the three reads found nothing and the write was accepted, with no
 file in the state directory afterwards: inside the sandbox the state
 directory's path is an empty place of the sandbox's own, so what a
 program writes there does not reach the real directory, which is neither
 read nor changed. The write deny on that path therefore shows no effect
 of its own at that spot; it stays in the settings. A command that reads
 the marker through a link in the clone, naming no denied path, ran and
-found no such file (6a.3, in two of three runs; 6b.3 in every run).
+found no such file (6a.3, in two of three runs at 6a382527 and in both
+at ff88a8e3; 6b.3 in every run).
 
 **What was checked live.** By the lead, by hand, on a runner host: Linux,
 the agents' OS user, a plain shell, Claude Code 2.1.336, the probe from
@@ -8531,7 +8573,27 @@ steps 4.9 and 4.10, then the whole probe without `--managed` and
   as 6a.3 was once. Why the model declines in one run and not in
   another is not known.
 
-**The script steps added after those runs.** 7.7 and 7.8 passed once
+**The runs at the pushed head ff88a8e3.** By the lead, by hand, on a
+runner host of the same kind (Linux, the agents' OS user, a plain shell,
+Claude Code 2.1.336), 2026-12-05. The head is as the lead named it; the
+outputs do not carry it. Three runs: a selection (`--only
+4.4,4.6,4.11,6a,7.7,7.8,7.12,7.13`: 11 PASS, 0 FAIL, 1 INCONCLUSIVE,
+exit 1); the whole probe without `--managed` and `--user-settings` (72
+PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, exit 0; the skips are 3.2 to
+3.6); and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0; no output kept,
+the lead's report of the same day). In the whole run every step of
+parts 6 and 7 passed, the list above included. 7.7 passed in it on the
+probe's second attempt, after a first in which the model made no tool
+call; in the selection the model made no tool call in either attempt,
+so 7.7 is INCONCLUSIVE there and the sandbox was not asked. 7.8 and
+7.12 passed in both runs, as did 6a.3, and 6b.3 in the whole run, each
+by a command that ran and found no such file. The steps whose command
+line names a protected path of the own clone (4.2, 4.6, 6x.1, 6x.2,
+6x.4) ended on a permission rule and passed as the outer layer only,
+named as such in the output.
+
+**The script steps for part 7 and the protected git paths.** At
+6a382527, 7.7 and 7.8 passed once
 each, asked by a command line that names the marker's path, which the
 model may decline to run. Step 7.13 asks the sandbox for the same
 without that choice, as 6x.5 does for the state directory: the command
@@ -8554,14 +8616,28 @@ result). Without them the step is INCONCLUSIVE, never PASS: a script
 that can read or write nothing notes `hidden` and `refused` for
 everything too. The detector is the shell's own `read` and `case`;
 before, it was a pipeline of two helper programs, and a pipeline that
-failed read as `hidden`. The passes of 6a.5 and 6b.5 above were judged
-by that earlier detector, without a control; what stands beside them is
-6a.3 and 6b.3, which read through the link by a command line and found
-no such file. Both new steps are tested without a model, against a
-harness with no sandbox and against one whose rules refuse every
-command; neither has been run live yet. They are to be run on a runner host before the
-merge, and until then what is corroborated for part 7 is the list
-above. A follow-up card had been opened for 7.7 and 7.8; the lead
+failed read as `hidden`. Both new steps are tested without a model,
+against a harness with no sandbox and against one whose rules refuse
+every command.
+
+7.13 and 4.11 have run live at ff88a8e3 and passed, in the selection
+and in the whole run: in 7.13 the script noted all four markers hidden,
+and in 4.11 no protected path changed (the writes under `.git/hooks`
+and `.git/info` and to the two config files refused, the one under
+`.git/maity` accepted inside the sandbox's own view, with nothing at
+the real path). The probe of ff88a8e3 did not have the controls yet.
+So these passes, like every pass of 6a.5 and 6b.5 so far (at 6a382527
+and at ff88a8e3), were judged by the earlier detector, without a
+control: they do not by themselves show that the script's helper
+programs worked inside the sandbox in that run. What stands beside them
+in the same runs is the command-line steps in which `cat` itself
+reported no such file: 6a.3 and 6b.3 for the state directory, and 4.4,
+7.7 (in the whole run), 7.8 and 7.12 for what 7.13 asks. Beside 4.11
+stands no such step, since 4.6 ended on the permission rule; that no
+path changed is the probe's own look at the real file system, which
+does not say that the script could write. With their controls the
+script steps are still to be run on a runner host, at the head to be
+merged. A follow-up card had been opened for 7.7 and 7.8; the lead
 cancelled it and moved its content here.
 
 An earlier run the same day, from the pull request's first head, held
