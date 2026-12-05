@@ -3,7 +3,8 @@
 // when it becomes present again; the session's tabs and page loads share the minute. A hidden or
 // idle tab sends nothing, so the hub lets the mail of an immediate item go about two minutes
 // after the last call and the grace after that. Nothing on the page reads it: it is no presence
-// anyone sees, and it keeps no session alive (§2.4).
+// anyone sees, and it keeps no session alive (§2.4). Below it, the words for the presence the
+// hub reports of members, which the pages do show.
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -98,5 +99,15 @@ window.Maity = window.Maity || {};
     lastSent = 0;
   }
 
-  M.presence = { start, stop, running: () => running };
+  // A member's or an instance's presence as the hub reports it (§5.3), in words: the same on Team,
+  // a member's page and an agent's credentials (js/members.js, js/member-page.js, js/agents.js).
+  // `known` says whether the page has a word, and a dot, for it; one it has not stays as it comes.
+  const WORDS = {
+    online: () => M.t("members.presence.online"), away: () => M.t("members.presence.away"),
+    offline: () => M.t("members.presence.offline"), paused: () => M.t("members.presence.paused"),
+  };
+  const known = (p) => Object.hasOwn(WORDS, p);
+  const word = (p) => (known(p) ? WORDS[p]() : p);
+
+  M.presence = { start, stop, running: () => running, known, word };
 })(window.Maity);
