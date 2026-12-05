@@ -364,7 +364,7 @@ hold a card for days against a human.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's answers of 2026-12-05 to requests req-qpzfhdvddera (option 1: L1 to L4 and L7 to L10 as proposed) and req-s6jnd25wmzw5 (option 1: L5 and L6, entry b7b9fefe), relayed by the lead on card tsk-0mc4eghn51mm; contract in `docs/api.md` §15.7.1, with pointers in §6.12, §8.2, §13, §15.7, §15.8 and §15.14; not built yet. The gaps were read from main at 219b1d44 (`LIMIT_EXITS` empty in `cli/runner/src/maity_runner/adapters.py`, `_rate_limited` in `supervisor.py` always `reset_unknown`, `end_limit` in `hub/src/maity_hub/availability.py` silent while a placement is active)
+**Source:** the maintainer's answers of 2026-12-05 to requests req-qpzfhdvddera (option 1: L1 to L4 and L7 to L10 as proposed) and req-s6jnd25wmzw5 (option 1: L5 and L6, entry b7b9fefe), relayed by the lead on card tsk-0mc4eghn51mm; contract in `docs/api.md` §15.7.1, with pointers in §6.12, §8.2, §13, §15.7, §15.8, §15.10 and §15.14; not built yet. The gaps were read from main at 219b1d44 (`LIMIT_EXITS` empty in `cli/runner/src/maity_runner/adapters.py`, `_rate_limited` in `supervisor.py` always `reset_unknown`, `end_limit` in `hub/src/maity_hub/availability.py` silent while a placement is active)
 **Revisit when:** a captured limit of Codex or Claude Code shows no structured error event to read the reset time from; or a self-set limit's wake-up at `until` meets a harness that is still limited
 **See:** trust.md#a-members-outage-is-handled-by-its-own-policy-wait-for-it-or-hand-its-open-work-to-a-named-substitute — 10798a45-310b-4c30-859f-30fea2454ece — as of 2026-12-05
 **See:** trust.md#a-limit-without-a-reset-time-is-retried-on-a-fixed-backoff-not-on-the-restart-policy — 43285f03-e565-446e-bd22-ea929fb571ad — as of 2026-12-05
@@ -428,7 +428,23 @@ then keeps the session, reports `rate_limited` (`detail: limit_open`),
 and nudges the session once after the reset; the stop counts as no
 crash and toward no cap. A reset time read from the pane holds for at
 most 24 hours; one it cannot read unambiguously falls back to the fixed
-backoff. This narrows the watch's rule that a pane match alone never
+backoff.
+
+How the nudge is checked was settled in round 1 of the pull request's
+review (A3262, A3263), within that decision: the placement stays
+`rate_limited` after the nudge until the runner has seen what it did,
+so the member's limit, its outage and its cover do not end and restart
+around an unconfirmed wake-up, and the outage's start keeps bounding the
+lease hold. The harness working again ends the limit and the backoff
+row; a fresh limit message after the nudge continues the diagnosis,
+because the hub's `not_listening` is suppressed while the member is
+limited or offline; a screen the nudge did not change is no answer and
+goes to the own check's end. A reset time needs an explicit zone or
+offset, and a message still on screen after the nudge is not read again,
+so a stale or planted message holds the placement for one reset at
+most. Rejected: reporting `running` at the nudge (the first draft), which
+ended the limit and cover before the agent answered and, past two hours,
+left no trigger to notice the limit again. This narrows the watch's rule that a pane match alone never
 decides a limit (`cli/context/runner.md` e6a12eff), which stays for
 every other case.
 

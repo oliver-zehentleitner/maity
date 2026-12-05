@@ -1,7 +1,7 @@
 ### Added
 
 - docs: contract for the wake-up after a provider limit (docs/api.md §15.7.1, with pointers
-  in §6.12, §8.2, §13, §15.7, §15.8 and §15.14; adopted 2026-12-05, not built yet). A
+  in §6.12, §8.2, §13, §15.7, §15.8, §15.10 and §15.14; adopted 2026-12-05, not built yet). A
   supervised run's limit takes the reset time the harness names in its structured output,
   built only after a real limit of Codex and of Claude Code has been captured; an
   interactive session left open at its limit is reported `rate_limited` (`detail:

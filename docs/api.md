@@ -12585,8 +12585,9 @@ handing over its cards.
 an agent without an active placement. It cannot start or wake a desktop app or a terminal session:
 someone — the coordinator, the human, a scheduler the operator runs —
 starts that agent again. Under a runner the restart is the runner's
-(§15.7), and the hub emits no `member_limit_ended` for a limit with
-`source: runner`. Adopted on 2026-12-05, not built yet (§15.7.1): at the
+(§15.7), and the hub emits no `member_limit_ended`. Adopted on
+2026-12-05, not built yet (§15.7.1): it emits none for a limit with
+`source: runner`, and at the
 end of every limit with `source: self` the hub emits `member_limit_ended`,
 whether or not the agent has an active placement **[L8]**, and the
 runner, which reads that limit's `until` on its placements
@@ -12601,7 +12602,9 @@ holds a card — the moved claim, or the moved assignment nobody else has
 claimed — or has an open request, with `cover.by` naming it; `since` the
 earliest of those items' `cover.since`, so each substitute of a run
 lists the member, not only the first). The dashboard shows who is out, until
-when, and who covers whom from these fields. The resume packet's
+when, and who covers whom from these fields (adopted on 2026-12-05, not
+built yet: an agent `limited` with `reason: quota` as "Limit until …",
+every other limit as "Away until …", §15.7.1, L10). The resume packet's
 `membership` gains `availability_policy` and `covering`; each of `peers`
 gains `availability` and `covered_by`. Availability changes never emit
 `member_updated`.
@@ -24464,7 +24467,8 @@ it, adopted on 2026-12-05 and not built yet (§15.7.1, L5): `limit_open`
 with `rate_limited` (the harness is still open at its limit in an
 interactive session; the runner keeps it and nudges it once at
 `retry_at`). Until then it is a code outside the table, which the hub
-refuses, and no runner sends it.
+refuses, and a runner sends it only to a hub whose placements carry
+`session.limit_until` (§15.7.1, "Rollout").
 
 Two details of the set-aside for a layout change (§15.5) join the
 table above once the hub takes them, not built yet (tsk-9f69y1hr1m6z):
@@ -24542,6 +24546,14 @@ Every field but `log`, and every key of `signals`, is required. The causes:
 | `login_invalid` | the harness's login probe says `needed`; a pane match `login_prompt` goes with it as a signal but never decides it alone, and where the harness has no probe (agy) nothing decides it: `login` is `unknown`, the match stays in `pane_match`, and the diagnosis goes on |
 | `pickup_refused` | the hub refused the placement's pickup or join (`pickup_code`); reported at the refusal itself, not by a trigger (§15.14) |
 | `unknown` | none of the above |
+
+One cause joins the table above once the hub takes it, adopted on
+2026-12-05 and not built yet (§15.7.1, L5): `usage_limit_open`, the
+harness still open at its limit in an interactive session, known by the
+pane match `usage_limit`, the hub's `not_listening` and `below: idle`
+together. Until then it is a code outside the table, which the hub
+refuses, and a runner sends it only to a hub whose placements carry
+`session.limit_until` (§15.7.1, "Rollout").
 
 The pane codes, the same for every harness:
 
@@ -24834,7 +24846,7 @@ creator is no longer told (§18.1).
 "Rate-limit pause and automatic wake-up". The maintainer adopted every
 point as proposed on 2026-12-05: L5 and L6 in req-s6jnd25wmzw5, L1 to
 L4 and L7 to L10 in req-qpzfhdvddera. **[Ln]** marks where each point
-lands; the sections it changes (§6.12, §8.2, §13, §15.7, §15.8, §15.14)
+lands; the sections it changes (§6.12, §8.2, §13, §15.7, §15.8, §15.10, §15.14)
 say so where they change and point here. **The order of building:** the
 runner's recognition (the supervised reset time, L2 to L4) is built only
 after ops has captured one real provider limit of Codex, first, and then
@@ -24911,22 +24923,33 @@ untrusted input read as today (512 bytes, no link, no FIFO). A signal is
 added per harness only after a real run of that harness version showed
 it (§15.7, "Recognition", unchanged); ops captures one for Codex first
 and then one for Claude Code before this part is built (above) **[L4]**.
+What ops attaches of a capture to a card or a commit is the exit code
+and the error event's shape, with bearer tokens, account and
+organisation ids and private paths removed.
 
 **A limit in an open session (interactive).** A new cause in the watch's
 diagnosis (§15.14), `usage_limit_open`, after `login_invalid` and before
 `usage_limit`: the trigger `not_listening` holds, the harness process
 still runs, nothing runs below it (`below: idle`), and the pane matches
-`usage_limit` **[L5]**: all three signs together, never one alone. Nobody attached to the session changes nothing
-about the diagnosis, since the reaction ends nothing.
+`usage_limit` **[L5]**: all three signs together, never one alone.
+The pane match is the adapter's verified, whole-line signature for that
+harness version, read on the visible screen only, never in scrollback,
+as every pane signature of §15.14 is. Someone attached to the session
+changes nothing about the diagnosis, since the reaction ends nothing.
 
 - **The reaction.** The runner keeps the session as it is, types
   nothing, and reports `rate_limited`, `reason: quota`, `detail:
   limit_open`, the finding, and `retry_at`: the reset time read from the
-  pane's limit message when the adapter reads one unambiguously (a time
-  with a date, or with a zone it names), plus the margin above, the
-  24-hour cap applying to that final `retry_at`, at most 24 hours after
-  the report in hub time **[L6]**; else the `reset_unknown` backoff of
-  §15.7. The hub treats the report as any `rate_limited` one (§6.12):
+  pane's limit message, plus the margin above, the 24-hour cap applying
+  to that final `retry_at`, at most 24 hours after the report in hub
+  time **[L6]**; else the `reset_unknown` backoff of §15.7. The runner
+  reads a reset time only when the message names its zone or offset
+  explicitly, never as the runner's or the agent's local time (§6.12,
+  §13 refuse that too). A time with a zone but no date is the next
+  occurrence after the runner first saw that message, never after a
+  later look; a message still on screen after the wake-up below is not
+  read again. Anything else (no zone, two readings, a time already
+  past) takes the backoff. The hub treats the report as any `rate_limited` one (§6.12):
   it files no outage request, and it recomputes the runner's limit,
   which makes the placement **limited**. Whether that reaches the
   member follows §6.12 unchanged: the member becomes `limited` with
@@ -24937,17 +24960,48 @@ about the diagnosis, since the reaction ends nothing.
   the runner's limit is stored does it extend leases (§6.12, "Leases
   under a limit") and may cover run after the grace; without it neither
   happens.
+- **While limited.** The own check (§15.14) and the watch rest for the
+  placement, as for a paused agent: no `not_waiting` nudge, no `hung`
+  end. Before `retry_at` the runner reports `running` as soon as the
+  harness works again by itself: something runs below it (`below:
+  waiting` or `working`), say because a person typed into the pane.
+  That `running` report ends the runner's limit early and starts the
+  backoff row over.
 - **The wake-up.** At `retry_at` the runner nudges the session once, as
-  the own check nudges (one line into the pane while nobody is
-  attached; with someone attached it waits until the last client has
-  left), and reports `running`. Its report ends the runner's limit as
-  any `running` report does. A session that answers with the limit
-  again is diagnosed again at the next trigger, its backoff row
-  continued as for `reset_unknown`.
-- **Counting.** `usage_limit_open` is never turned into `failed`/`hung`
-  by the cap and counts toward neither `auto_restarts`, `crash_count` nor
-  the own check's `crash_cap`; the nudge at `retry_at` is not a
-  `not_waiting` nudge and does not use up an episode's one nudge.
+  the own check nudges (its fixed line, typed while nobody is attached;
+  with someone attached it waits until the last client has left). It
+  does not report `running` at the nudge: the placement stays
+  `rate_limited` while the runner checks what the nudge did, for up to
+  the own check's `reply_within_minutes` (§15.14). The member's limit,
+  its outage and any cover therefore run on unchanged through the check,
+  and the outage's start, which bounds the lease extension to 24 hours
+  (§6.12), stays the same. The check has three outcomes:
+  - **It works again:** something runs below the harness (`below:
+    waiting` or `working`). The runner reports `running`, which ends the
+    runner's limit as any `running` report does, and starts the backoff
+    row over.
+  - **It answers with the limit again:** the visible screen has changed
+    since the nudge beyond the echo of the nudge's own line (the harness
+    wrote something), nothing runs below the harness, and the limit signature is on
+    the visible screen again. This continues the diagnosis already made:
+    the hub's `not_listening` cannot be asked again here, since §5.3
+    suppresses it while the member is `limited` or `offline`. The runner
+    reports `rate_limited` again with the next `retry_at`: a reset time
+    read from the new message as above, else the backoff row continued
+    as for `reset_unknown`.
+  - **No answer:** within that time the screen has not changed beyond
+    the nudge's echo, or it changed without showing the limit or any
+    work. A limit is no longer
+    shown, so this ends `usage_limit_open`: the runner reports
+    `running`, and the own check takes the session from there as after
+    an unanswered nudge (§15.14): it ends it as `hung`/`idle`, counted
+    toward `crash_cap`.
+- **Counting.** `usage_limit_open` and its continuations are never
+  turned into `failed`/`hung` by the cap and count toward neither
+  `auto_restarts`, `crash_count` nor the own check's `crash_cap`; the
+  nudge at `retry_at` is not a `not_waiting` nudge and does not use up
+  an episode's one nudge. The "no answer" end above is the own check's
+  and counts as its ends do.
 - **Capacity** as for `rate_limited` (§15.7): the placement keeps its
   slot; its process still runs.
 - **The pane rule.** A pane match alone still decides neither
@@ -24957,9 +25011,13 @@ about the diagnosis, since the reaction ends nothing.
   agent can already have by itself: a self-set limit of up to 7 days
   with `maity limit` (§6.12). A pane that shows the limit message by
   accident (a file printed into it) costs at most a pause until the
-  reset time read or the backoff, ended early by any `running` report.
-  A pane-read reset time is capped at 24 hours rather than 7 days for
-  that reason **[L6]**. The maintainer chose this narrowing on
+  reset time read or the backoff: the harness working again ends it
+  early (above, "While limited"), and at the wake-up a screen the nudge
+  did not change is "no answer", never a renewed limit, so a stale or
+  planted message cannot hold the placement beyond one `retry_at`, and
+  a hung harness under it reaches the own check's end. A pane-read
+  reset time is capped at 24 hours rather than 7 days for that reason
+  **[L6]**. The maintainer chose this narrowing on
   2026-12-05 (req-s6jnd25wmzw5, option 1): the session is kept and
   nudged once after the reset, the stop counts as no crash, and a reset
   time read from the pane holds for at most 24 hours.
@@ -24967,12 +25025,23 @@ about the diagnosis, since the reaction ends nothing.
 **The wake-up after a self-set limit.** `session` on the runner's
 placement read (§15.8) gains `limit_until`: the `until` of the member's
 stored limit while it has `source: self` and lies in the future, else
-`null` **[L7]**. At `limit_until`, measured in hub time as the watch
-measures, the runner nudges an `interactive` session once as above when
-the session is not listening or does not yet have an episode, and
-starts a `supervised` placement's next run as it does on a wake.
-Nothing about it is an event: the runner reads the field on its next
-read, as it reads `session` today.
+`null` **[L7]**. While `session.limit_until` lies in the future, the
+own check and the watch (§15.14) rest for the placement, as for a
+paused agent: the agent declared that its provider refuses it, so a
+nudge would only meet the limit and an end would count a hang that is
+none. At `limit_until`, measured in hub time as the watch measures, the
+runner wakes the placement once, and only when all of these hold:
+`session.limit_until` still had that value at the runner's last read
+(a limit cleared early, with `maity limit --clear` or a `resume`,
+reads `null` and needs no wake, since the agent cleared it itself;
+one moved later waits for its new value); `session.paused` and
+`session.dormant` are `false`; and for an `interactive` session nothing
+runs below the harness (`below: idle`). It then nudges an `interactive`
+session once as above, waiting while someone is attached, and starts a
+`supervised` placement's next run as it does on a wake. From then on
+the own check and the watch apply again as usual. Nothing about it is
+an event: the runner reads the field on its next read, as it reads
+`session` today.
 
 **`member_limit_ended`** **[L8]**: emitted at the end of every limit
 with `source: self`, whether or not the agent has an active placement,
@@ -24986,16 +25055,31 @@ it (§6.12, "What the hub cannot do", unchanged).
 prints `limit cleared`) and `--project <owner>/<slug>` for an instance
 attached to several projects (§6.17), both of which `POST /me/limit`
 already takes. No `--harness`: the hub takes the session's harness, and
-a limit of another harness is not this session's.
+a limit of another harness is not this session's. Exactly one of
+`--until` and `--clear` is given; `--clear` with `--until` or
+`--reason`, or neither of the two, is refused locally (exit 2). When a
+runner's limit keeps the member `limited` after the clearing (§6.12),
+`--clear` prints `limit cleared; still limited until <until> by the
+runner`; an answer with `projects` (several attached projects, no
+`--project`) prints one line per project.
 
 **The dashboard** **[L10]**: an agent `limited` with `reason: quota`
 shows "Limit until <until>"; a human and every other agent limit keep
 "Away until <until>".
 
-**Errors and fields.** §15.7's `detail` table gains `limit_open`
-(`rate_limited`: the harness is still open at its limit; the runner
-nudges it at `retry_at`); §15.14's causes gain `usage_limit_open`. No
-new error code, endpoint or event kind.
+**Errors and fields.** Once the hub takes them, §15.7's `detail` table
+gains `limit_open` (`rate_limited`: the harness is still open at its
+limit; the runner nudges it at `retry_at`), §15.7's closed `cause` table
+gains `usage_limit_open`, and §15.14's diagnosis and reaction table
+gain it too; until then both are codes outside the tables, which the
+hub refuses (the notes below each table in §15.7). **Rollout:** the hub
+takes `limit_open`, `usage_limit_open` and carries `session.limit_until`
+in the same change, and a runner sends `limit_open` and
+`usage_limit_open` only to a hub whose placements carry the key
+`session.limit_until` (`null` included), as it sends
+`keep_the_why_unavailable` only to a hub whose placements carry
+`keep_the_why`. To an older hub it reports such a limit as it would
+without this section. No new error code, endpoint or event kind.
 
 ### 15.8 Runner endpoints
 
@@ -25086,8 +25170,12 @@ A placement as the runner reads it:
     placement's project (§6.17); else `false`.
   - `limit_until` (adopted on 2026-12-05, not built yet; §15.7.1, L7):
     the `until` of the member's stored limit while it has `source:
-    self` and lies in the future, else `null`; the runner wakes the
-    session at that time.
+    self` and lies in the future, else `null`; while it lies in the
+    future the own check and the watch rest for the placement, and the
+    runner wakes the session at that time under the conditions of
+    §15.7.1. Its key's presence, `null` included, tells the runner that
+    the hub takes `limit_open` and `usage_limit_open` (§15.7.1,
+    "Rollout").
 
   The hub computes it at each read: `/runner/placements`, the `hello`
   packet and the answer to a status report. Nothing about it is an
@@ -26327,6 +26415,9 @@ cause.
   match `usage_limit`, the trigger `not_listening` and `below: idle`
   hold together while the harness still runs; it reports `rate_limited`,
   `detail: limit_open`, ends nothing, and is never counted toward a cap.
+  While the placement is so limited, and while `session.limit_until`
+  lies in the future, the watch and the own check rest for it as for a
+  paused agent; the wake-up at the reset and its check are §15.7.1's.
   A process other than `maity wait` below the harness (`below:
   working`) is work, as for the own check: the runner looks again at
   its next pass, and only once the session has stayed not listening for
