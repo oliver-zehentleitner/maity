@@ -161,13 +161,16 @@ out_old="$(render -f "$minimal" --set secretKey.existingSecret=s --set secretKey
     && ok "the old key reaches the hub and the migrate Job, once each, from its own Secret" \
     || bad "the old key is not in both the hub and the migrate Job"
 # The end of a rotation (README, "Rotating the instance key", step 5): the old key goes, whichever way
-# the operator removes it; the new key stays in both. `old=null` removes the whole object.
+# the operator removes it; the new key stays in both. Each form is rendered over a set old Secret (`o`),
+# as the values of a running rotation hold it, the later --set winning: `old=null` removes the whole
+# object, the emptied leaf keeps it without a Secret.
 for gone in "secretKey.old=null" "secretKey.old.existingSecret="; do
-    if out_gone="$(render -f "$minimal" --set secretKey.existingSecret=s --set "$gone" 2>&1)"; then
-        if grep -q "MAITY_SECRET_KEY_OLD" <<<"$out_gone"; then
-            bad "$gone: the old key still rendered"
+    if out_gone="$(render -f "$minimal" --set secretKey.existingSecret=s --set secretKey.old.existingSecret=o \
+        --set "$gone" 2>&1)"; then
+        if grep -q "MAITY_SECRET_KEY_OLD" <<<"$out_gone" || grep -q '^ *name: o$' <<<"$out_gone"; then
+            bad "$gone: the old key or its Secret still rendered"
         elif [ "$(grep -c 'name: MAITY_SECRET_KEY$' <<<"$out_gone")" = 2 ]; then
-            ok "$gone: renders without the old key, the new key in the hub and the migrate Job"
+            ok "$gone over a set old Secret: renders without it, the new key in the hub and the migrate Job"
         else
             bad "$gone: the new key is not in both the hub and the migrate Job"
         fi
@@ -177,6 +180,13 @@ for gone in "secretKey.old=null" "secretKey.old.existingSecret="; do
 done
 render -f "$minimal" --set secretKey.old=null >/dev/null 2>&1 && ok "secretKey.old=null without a key renders" \
     || bad "secretKey.old=null without a key breaks the template"
+# `old.key: null` drops the key's name: the old key still comes from its Secret, under the default name.
+out_oldkey="$(render -f "$minimal" --set secretKey.existingSecret=s --set secretKey.old.existingSecret=o \
+    --set secretKey.old.key=null 2>&1)" \
+    && [ "$(grep -c 'name: MAITY_SECRET_KEY_OLD' <<<"$out_oldkey")" = 2 ] \
+    && [ "$(grep -A4 'name: MAITY_SECRET_KEY_OLD' <<<"$out_oldkey" | grep -c 'key: secret-key$')" = 2 ] \
+    && ok "secretKey.old.key=null: the old key from its Secret under the default key, in both" \
+    || bad "secretKey.old.key=null: no old key under the default key in both: $out_oldkey"
 out_seal="$(render -f "$minimal" --set secretKey.existingSecret=s --set secretKey.sealVerifiers=true)"
 [ "$(grep -c 'name: MAITY_SEAL_VERIFIERS' <<<"$out_seal")" = 2 ] && ok "sealVerifiers reaches the hub and the migrate Job, once each" \
     || bad "sealVerifiers is not in both the hub and the migrate Job"
