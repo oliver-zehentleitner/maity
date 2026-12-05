@@ -25,6 +25,7 @@ from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project, transaction
 from maity_hub.jourfixe import answers, circle
 from maity_hub.jourfixe.answers import refused
+from maity_hub.worker_runs import Stopping
 
 log = logging.getLogger(__name__)
 
@@ -270,21 +271,30 @@ def _open_requests(conn: Connection, project_id: str, request_ids: list[str]) ->
     return sorted(found)
 
 
-def complete_all(engine: Engine) -> int:
+def complete_all(engine: Engine, stop: Stopping | None = None) -> int:
     """The pass over every redacted proposal with a request (`jourfixe.worker`, hourly):
     `complete_request` for each request that still has an event not replaced, one
     transaction per project under its lock, the projects in the order of their ids. One
-    project's failure does not stop the others. Returns how many events it replaced."""
+    project's failure does not stop the others, and what it wrote is undone with its
+    transaction. Returns how many events it replaced in the projects that committed.
+
+    `stop` is the worker's claim of the pass (`worker_runs.Claim`), asked before each
+    project: asking renews its lease, so a long pass keeps the claim, and a pass whose claim
+    another hub has, or whose worker is stopping, ends there; the next pass does the rest."""
     with engine.connect() as conn:
         found = redacted_requests(conn)
     written = 0
     for project_id in sorted(found):
+        if stop is not None and stop.is_set():
+            break
         try:
             with transaction(engine) as conn:
                 lock_project(conn, project_id)
                 marks = found[project_id]
+                here = 0
                 for request_id in _open_requests(conn, project_id, sorted(marks)):
-                    written += complete_request(conn, project_id, request_id, marks[request_id])
+                    here += complete_request(conn, project_id, request_id, marks[request_id])
+            written += here  # committed
         except Exception:
             log.exception("completing the redactions of %s failed", project_id)
     return written

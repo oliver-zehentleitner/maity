@@ -10,10 +10,10 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, insert, select, text
 
 import maity_hub
-from maity_hub import clock
+from maity_hub import clock, worker_runs
 from maity_hub import tables as t
 from maity_hub.jourfixe import redaction, worker
 from tests import factory
@@ -274,6 +274,103 @@ def test_a_failure_in_one_project_does_not_stop_the_pass(
     assert redaction.complete_all(migrated) == 4  # and the failed one at the next pass
 
 
+def test_a_project_that_fails_at_its_second_request_counts_nothing(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project's requests are completed in one transaction. When the second fails, what
+    the first wrote is undone with it: the events are as they were, the pass counts none of
+    them, and the next pass completes both."""
+    earlier = Earlier(migrated, "half")
+    before = [tuple(r) for r in earlier.events()]
+    real, asked = redaction.complete_request, []
+
+    def fails_second(conn: Any, project_id: str, request_id: str, mark: dict[str, Any]) -> int:
+        asked.append(request_id)
+        if len(asked) == 2:
+            raise RuntimeError("the second request fails")
+        return real(conn, project_id, request_id, mark)
+
+    monkeypatch.setattr(redaction, "complete_request", fails_second)
+    assert redaction.complete_all(migrated) == 0
+    assert asked == [earlier.request, earlier.personal]
+    assert [tuple(r) for r in earlier.events()] == before
+    monkeypatch.undo()
+    assert redaction.complete_all(migrated) == 4
+
+
+class Asked:
+    """A claim as the pass asks it: lost from its `lost`-th asking on."""
+
+    def __init__(self, lost: int) -> None:
+        self.lost, self.times = lost, 0
+
+    def is_set(self) -> bool:
+        self.times += 1
+        return self.times >= self.lost
+
+
+def test_the_pass_asks_its_claim_before_each_project_and_ends_where_it_is_lost(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass asks the worker's claim before each project, which is what renews the claim's
+    lease. Lost before the second project, the pass ends there with the first one's count,
+    and the next pass does the rest. The worker hands the pass its claim."""
+    projects = sorted([Earlier(migrated, "kept"), Earlier(migrated, "left")], key=_project)
+    claim = Asked(lost=2)
+    assert redaction.complete_all(migrated, claim) == 4
+    assert claim.times == 2
+    assert [
+        any(r.redacted and r.kind == "request_forwarded" for r in p.events()) for p in projects
+    ] == [
+        True,
+        False,
+    ]
+    never = Asked(lost=99)
+    assert redaction.complete_all(migrated, never) == 4 and never.times == 2
+    handed: list[Any] = []
+    monkeypatch.setattr(redaction, "complete_all", lambda _engine, stop=None: handed.append(stop))
+    worker.complete_redactions(migrated, 0.0)
+    assert [type(stop) for stop in handed] == [worker_runs.Claim]
+
+
+def _project(earlier: Earlier) -> str:
+    return earlier.project
+
+
+def test_a_pass_longer_than_its_interval_and_its_lease_keeps_the_claim(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On PostgreSQL: while the first project is completed, the interval and the lease run
+    out by the database's clock. The pass asks its claim before the second project, which
+    renews the lease, so another pod that asks for the pass then is refused."""
+    if migrated.dialect.name != "postgresql":
+        pytest.skip("only PostgreSQL claims")
+    monkeypatch.setattr(worker_runs, "RENEW_EVERY", 0.0)
+    projects = sorted([Earlier(migrated, "long"), Earlier(migrated, "later")], key=_project)
+    real, taken = redaction.complete_request, []
+    name = "jour-fixe-redactions"
+
+    def slow(conn: Any, project_id: str, request_id: str, mark: dict[str, Any]) -> int:
+        if project_id == projects[1].project:
+            taken.append(worker_runs._take(migrated, name, 3600.0, "b"))  # another pod asks
+        else:  # an hour and the lease go by
+            with migrated.begin() as other:
+                other.execute(
+                    text(
+                        "UPDATE worker_run"
+                        " SET started_at = started_at - make_interval(secs => 3601),"
+                        " lease_until = lease_until - make_interval(secs => :lease)"
+                        " WHERE name = :n"
+                    ),
+                    {"lease": worker_runs.LEASE.total_seconds() + 1, "n": name},
+                )
+        return real(conn, project_id, request_id, mark)
+
+    monkeypatch.setattr(redaction, "complete_request", slow)
+    assert worker.complete_redactions(migrated, 3600.0, pod="a") == 8
+    assert taken and not any(taken)
+
+
 def test_the_first_pass_comes_a_few_minutes_after_the_start_then_hourly(
     migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -286,7 +383,7 @@ def test_the_first_pass_comes_a_few_minutes_after_the_start_then_hourly(
     twice = threading.Event()
     monkeypatch.setattr(worker, "sweep", lambda _engine: None)
 
-    def passed(_engine: Engine, interval: float) -> int | None:
+    def passed(_engine: Engine, interval: float, stop: Any = None) -> int | None:
         ran.append(interval)
         if len(ran) > 2:
             twice.set()

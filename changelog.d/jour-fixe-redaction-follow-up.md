@@ -22,12 +22,12 @@
   nothing. The downgrade does nothing: a tombstone is not undone.
 - hub: the hub completes a redaction of a jour fixe proposal whose request events were not
   all replaced: in a pass five minutes after a hub starts and then about once an hour, one
-  hub at a time (a hub that finds the hour's pass taken asks again half a minute later), it
-  gives each such event written before the redaction the tombstone of the proposal's stored
-  redaction and one `event_redacted`, and repeating the proposal's redaction
-  (`POST …/rounds/{id}/redact`) does the same at once, with the stored redaction unchanged.
-  An event written after the redaction stays as it is, and a request that is complete is
-  not written to again.
+  hub at a time (a pass renews its claim between two projects, and a hub that finds the
+  hour's pass taken asks again half a minute later), it gives each such event written
+  before the redaction the tombstone of the proposal's stored redaction and one
+  `event_redacted`, and repeating the proposal's redaction (`POST …/rounds/{id}/redact`)
+  does the same at once, with the stored redaction unchanged. An event written after the
+  redaction stays as it is, and a request that is complete is not written to again.
 - hub: upgrade note: stop the old hub before `maity-hub migrate`, as
   `deploy/scripts/helm-upgrade.sh`, the Compose steps and the plain Python steps do. After a
   plain `helm upgrade` on a serving hub, a proposal that a pod of the release before redacts

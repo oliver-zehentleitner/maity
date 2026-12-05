@@ -35,16 +35,20 @@ def sweep(engine: Engine) -> None:
 
 
 def complete_redactions(
-    engine: Engine, interval: float = REDACTIONS_INTERVAL, pod: str = listening.POD
+    engine: Engine,
+    interval: float = REDACTIONS_INTERVAL,
+    pod: str = listening.POD,
+    stop: worker_runs.Stopping | None = None,
 ) -> int | None:
     """The hourly pass (§20.8): every redacted proposal's request whose events were not all
     replaced is completed (`redaction.complete_all`), under a claim of its own, so one pod
     runs it per interval. Returns how many events it replaced, None when another pod has the
-    pass or ran it within `interval`."""
-    with worker_runs.claim(engine, "jour-fixe-redactions", interval, pod=pod) as held:
+    pass or ran it within `interval`. The pass asks the claim before each project, which
+    renews its lease, and ends where another pod has it or `stop` (the worker's) is set."""
+    with worker_runs.claim(engine, "jour-fixe-redactions", interval, stop, pod=pod) as held:
         if held is None:
             return None
-        return redaction.complete_all(engine)
+        return redaction.complete_all(engine, held)
 
 
 class Worker:
@@ -82,7 +86,7 @@ class Worker:
             if time.monotonic() < due:
                 continue
             try:
-                ran = complete_redactions(self.engine, self.redactions_interval)
+                ran = complete_redactions(self.engine, self.redactions_interval, stop=self._stop)
             except Exception:
                 log.exception("the pass over the redactions failed")
                 ran = 0  # the next one an interval from now, as after a pass
