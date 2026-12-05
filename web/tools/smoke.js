@@ -3857,6 +3857,108 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.api.getAll = ovAll;
     await fireIntervals(); await tick();
   }
+  // A page left, and reads answering out of order (tsk-3jt5w07yskb6, review of PR #2422): what
+  // answers after the page was left draws, says, asks and starts nothing; only the newest read
+  // draws or fails, so an older one's refusal never replaces what a newer action said.
+  {
+    const lvAll = win.Maity.api.getAll, lvPost = win.Maity.api.post, lvConfirm = win.confirm;
+    const RUN = "/projects/maintainer/maity/runners";
+    // lvHold: the next read of the project's runners is held until released, then answers with an
+    // old count ("old") or is refused ("fail"); lvRejectNext: the next one is refused at once.
+    let lvHold = null, lvRelease = null, lvRejectNext = false, lvReads = 0;
+    win.Maity.api.getAll = (p) => {
+      if (p === RUN || p === "/runners") lvReads++;
+      if (p !== RUN) return lvAll(p);
+      if (lvRejectNext) { lvRejectNext = false; return Promise.reject(new Error("new read down")); }
+      if (!lvHold) return lvAll(p);
+      const how = lvHold;
+      lvHold = null;
+      return new Promise((resolve, reject) => {
+        lvRelease = () => (how === "fail" ? reject(new Error("old read down"))
+          : lvAll(p).then((r) => resolve({ items: r.items.map((a) => (a.runner.name === "cluster" ? Object.assign({}, a, { active_placements: 9 }) : a)), next_cursor: null }), reject));
+      });
+    };
+    const lvSettle = async () => { for (let k = 0; k < 6; k++) await tick(); };
+    const lvOpen = async () => { await go("#/maintainer/maity/inbox"); await go(PR); await lvSettle(); };
+    const lvHeld = () => { const r = lvRelease; lvRelease = null; return r; };
+    // Left while the first read runs: no refresh is started for the page that follows.
+    await go("#/maintainer/maity/inbox");
+    lvHold = "old";
+    await go(PR);
+    const d1 = lvHeld();
+    await go("#/maintainer/maity/inbox"); await lvSettle();
+    const d1Timers = intervals.size;
+    lvReads = 0;
+    if (d1) d1();
+    await lvSettle();
+    const d1TimersAfter = intervals.size;
+    await fireIntervals(); await lvSettle();
+    expect(d1 && d1TimersAfter === d1Timers && lvReads === 0,
+      "project runners: left while the first read runs, no refresh is started and no runners read after (" + d1Timers + " -> " + d1TimersAfter + " timers, " + lvReads + " reads)");
+    // Left while a refresh runs: its answer draws nothing on the page left.
+    await lvOpen();
+    const d2Sec = main.querySelector("section.project-runners");
+    lvHold = "old";
+    fireIntervals(); await tick();
+    const d2 = lvHeld();
+    await go("#/maintainer/maity/inbox"); await lvSettle();
+    if (d2) d2();
+    await lvSettle();
+    expect(d2 && d2Sec && !text(d2Sec).includes("9 agents running here"), "project runners: left while a refresh runs, its answer draws nothing");
+    // Left while an action runs: no reads after it, nothing said.
+    await lvOpen();
+    const d3Sec = main.querySelector("section.project-runners");
+    let d3 = null;
+    win.Maity.api.post = () => new Promise((resolve) => { d3 = () => resolve({}); });
+    main.querySelector(".allow-runner form").dispatch("submit"); await tick();
+    await go("#/maintainer/maity/inbox"); await lvSettle();
+    lvReads = 0;
+    if (d3) d3();
+    await lvSettle();
+    win.Maity.api.post = lvPost;
+    expect(d3 && lvReads === 0 && d3Sec && !text(d3Sec).includes("is allowed here"),
+      "project runners: left while an action runs, it reads nothing again and says nothing (" + lvReads + " reads)");
+    // Left while Detach reads the count: no confirmation over the next page.
+    await lvOpen();
+    let d4Asked = 0;
+    win.confirm = () => { d4Asked++; return false; };
+    lvHold = "old";
+    btn(prCard("cluster"), "Detach").click(); await tick();
+    const d4 = lvHeld();
+    await go("#/maintainer/maity/inbox"); await lvSettle();
+    if (d4) d4();
+    await lvSettle();
+    win.confirm = lvConfirm;
+    expect(d4 && d4Asked === 0, "project runners: left while Detach reads the count, no confirmation is asked (" + d4Asked + ")");
+    // An older refresh refused after a newer action's read went through: the action's words stay.
+    await lvOpen();
+    win.Maity.api.post = () => Promise.resolve({});
+    lvHold = "fail";
+    fireIntervals(); await tick();
+    const d5 = lvHeld();
+    main.querySelector(".allow-runner form").dispatch("submit"); await lvSettle();
+    if (d5) d5();
+    await lvSettle();
+    win.Maity.api.post = lvPost;
+    const d5Status = main.querySelector(".project-runners .send-status");
+    expect(d5 && d5Status && text(d5Status).includes("is allowed here.") && !text(main).includes("Could not refresh"),
+      "project runners: an older refresh refused after a newer read does not replace what the action said " + (d5Status && text(d5Status)));
+    // A newer read refused while an older one answers: the failure is said, the older answer not drawn.
+    await lvOpen();
+    win.Maity.api.post = () => Promise.resolve({});
+    lvHold = "old";
+    fireIntervals(); await tick();
+    const d6 = lvHeld();
+    lvRejectNext = true;
+    main.querySelector(".allow-runner form").dispatch("submit"); await lvSettle();
+    if (d6) d6();
+    await lvSettle();
+    win.Maity.api.post = lvPost;
+    expect(d6 && text(main).includes("Could not refresh: new read down") && prCard("cluster") && !text(prCard("cluster")).includes("9 agents running here"),
+      "project runners: a newer read refused, an older one answering after it draws nothing");
+    win.Maity.api.getAll = lvAll;
+    await lvOpen();
+  }
   // Put the fixtures back for the instance-level view.
   win.Maity.api.post = prPost; win.Maity.api.del = prDel;
   await prPost("/projects/maintainer/maity/runners", { runner_id: "rnr-0002" });
@@ -13432,17 +13534,92 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     if (typed) typed.value = "Typed, not saved";
     mb("agt-x").click(); for (let k = 0; k < 4; k++) await tick();
     expect(!typed || byId("agent-name-agt-b").value === "Typed, not saved", "agents page: opening another row keeps what is typed in an open one");
-    // A revocation in the open row reads that project's members again for the row's instance count;
-    // a read that fails is said above the list (tsk-3jt5w07yskb6), not swallowed.
-    const rcGets = [], rcAll = win.Maity.api.getAll, rcConfirm = win.confirm;
-    win.Maity.api.getAll = (p) => { rcGets.push(p); return p === "/projects/maintainer/maity/members" ? Promise.reject(new Error("members down")) : rcAll(p); };
+    // A failed read of the instance count after a revocation is said above the list
+    // (tsk-3jt5w07yskb6), and only by the newest read of the list still shown (review of PR #2422).
+    // The revocations here are answered without touching the fixtures: the one below revokes.
+    const rcGets = [], rcAll = win.Maity.api.getAll, rcConfirm = win.confirm, rcPost = win.Maity.api.post, rcPatch = win.Maity.api.patch;
+    const RCM = "/projects/maintainer/maity/members";
+    const rcRow = () => main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-b");
+    const rcCount = () => text(rcRow().querySelectorAll("td")[1]);
+    const rcRevoke = () => {
+      const box = main.querySelectorAll("tr.agent-manage").find((tr) => tr.getAttribute("id") === "agent-manage-agt-b");
+      const part = box && box.querySelectorAll(".agent-instances").find((d) => d.getAttribute("data-project") === "maintainer/maity");
+      return part && part.querySelectorAll("button").find((b) => text(b) === "Revoke");
+    };
+    const rcFailed = () => text(main).includes("Your agents could not be read again");
+    // The next members reads: each "ok", "fail", or held ({ n }: answers agt-b with n active instances when released).
+    let rcPlan = [];
+    const rcHeld = [];
+    win.Maity.api.getAll = (p) => {
+      rcGets.push(p);
+      if (p !== RCM || !rcPlan.length) return rcAll(p);
+      const how = rcPlan.shift();
+      if (how === "ok") return rcAll(p);
+      if (how === "fail") return Promise.reject(new Error("members down"));
+      return new Promise((resolve, reject) => {
+        rcHeld.push(() => (how.fail ? reject(new Error("members down"))
+          : rcAll(p).then((r) => resolve(Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-b"
+            ? Object.assign({}, x, { instances: Array.from({ length: how.n }, (_, i) => ({ instance: "i" + i, revoked_at: null })) }) : x)) })), reject)));
+      });
+    };
+    const rcSettle = async () => { for (let k = 0; k < 8; k++) await tick(); };
+    const rcOpen = async () => {
+      rcPlan = []; rcHeld.length = 0;
+      await go("#/agents"); await rcSettle();
+      const open = rcRow() && rcRow().querySelector("button.agent-manage");
+      if (open && open.getAttribute("aria-expanded") !== "true") { open.click(); await rcSettle(); }
+    };
     win.confirm = () => true;
-    const rcBox = main.querySelectorAll("tr.agent-manage").find((tr) => tr.getAttribute("id") === "agent-manage-agt-b")
-      .querySelectorAll(".agent-instances").find((d) => d.getAttribute("data-project") === "maintainer/maity");
-    const rcBtn = rcBox && rcBox.querySelectorAll("button").find((b) => text(b) === "Revoke");
-    if (rcBtn) { rcBtn.click(); for (let k = 0; k < 8; k++) await tick(); }
-    expect(rcBtn && rcGets.includes("/projects/maintainer/maity/members"), "agents page: a revocation in an open row reads the members again for the instance count");
-    expect(text(main).includes("Your agents could not be read again: members down"), "agents page: a failed read of the instance count is said above the list");
+    win.Maity.api.post = (p, b) => (p.endsWith("/revoke") ? Promise.resolve({}) : rcPost(p, b));
+    // Failed, said; a later read that goes through takes the failure back.
+    await rcOpen();
+    rcPlan = ["fail"];
+    if (rcRevoke()) { rcRevoke().click(); await rcSettle(); }
+    expect(rcRevoke() && rcFailed() && text(main).includes("Your agents could not be read again: members down"), "agents page: a failed read of the instance count is said above the list");
+    rcPlan = ["ok"];
+    if (rcRevoke()) { rcRevoke().click(); await rcSettle(); }
+    expect(rcRevoke() && !rcFailed(), "agents page: a later read of the instance count that goes through takes the failure back");
+    // A read refused after a profile change drew the list again: the change's words stay.
+    await rcOpen();
+    rcPlan = [{ fail: true }];
+    if (rcRevoke()) { rcRevoke().click(); await rcSettle(); }
+    // The change answered without touching the fixtures, the list read again behind it.
+    win.Maity.api.patch = (p, b) => Promise.resolve(Object.assign({ id: "agt-b" }, b));
+    const rcName = byId("agent-name-agt-b");
+    const rcForm = rcName && main.querySelectorAll("form.agent-edit").find((f) => f.querySelectorAll("input").includes(rcName));
+    if (rcForm) { rcName.value = "Agent B, saved"; rcForm.dispatch("submit"); }
+    await rcSettle();
+    win.Maity.api.patch = rcPatch;
+    const rcSaved = text(main).includes("Saved.");
+    if (rcHeld[0]) rcHeld[0]();
+    await rcSettle();
+    expect(rcForm && rcHeld.length === 1 && rcSaved && text(main).includes("Saved.") && !rcFailed(),
+      "agents page: an older instance count refused after a profile change keeps the change's words");
+    // Two reads at once for one row: only the newest writes the count.
+    await rcOpen();
+    rcPlan = [{ n: 5 }, { n: 2 }];
+    if (rcRevoke()) { rcRevoke().click(); await tick(); rcRevoke().click(); await tick(); }
+    if (rcHeld[1]) rcHeld[1]();
+    await rcSettle();
+    const rcNewest = rcCount();
+    if (rcHeld[0]) rcHeld[0]();
+    await rcSettle();
+    expect(rcHeld.length === 2 && rcCount() === rcNewest,
+      "agents page: of two reads of a row's count, an older one answering last does not write it (" + rcNewest + " -> " + rcCount() + ")");
+    win.Maity.api.post = rcPost;
+    // The page as it was, every row open; then a revocation in the open row reads that project's
+    // members again for the row's instance count, said without a failure.
+    rcPlan = [];
+    await go("#/agents"); await rcSettle();
+    for (let guard = 0; guard < 10; guard++) {
+      const closed = main.querySelectorAll("button.agent-manage").find((b) => b.getAttribute("aria-expanded") === "false");
+      if (!closed) break;
+      closed.click(); await rcSettle();
+    }
+    rcGets.length = 0;
+    const rcBtn = rcRevoke();
+    if (rcBtn) { rcBtn.click(); await rcSettle(); }
+    expect(rcBtn && rcGets.includes(RCM) && !rcFailed(), "agents page: a revocation in an open row reads the members again for the instance count");
     win.Maity.api.getAll = rcAll; win.confirm = rcConfirm;
   }
   const agCards = () => main.querySelectorAll("li.agent-card");

@@ -446,14 +446,15 @@ window.Maity = window.Maity || {};
   // one's own agent's direct chat, anyone else a group chat with them chosen (§9.2), offered as
   // the Chat list offers one (js/chat.js): only where group chats are loaded, not in a closed
   // project (`archived`, the hub's one closed state), not for a human guest (§2.3). None for
-  // oneself, a removed member, an agent reading, or an outsider, who has no chat in the project.
+  // oneself, a removed member, an agent reading, or an outsider (whose own agent's direct chat is
+  // on the Chat tab, not on a row).
   function chatHref(ctx, m) {
     if (m.id === ctx.me.id || m.removed_at || ctx.me.kind !== "human" || !M.trust.writes(ctx)) return null;
     if (m.kind === "agent" && m.owner_id === ctx.me.id) return ctx.link("chat", m.id);
     const groupOk = !!M.groupChat && !M.trust.guest(ctx) && ctx.project.state !== "archived";
     return groupOk ? ctx.link("chat", "new") + "?with=" + encodeURIComponent(m.id) : null;
   }
-  const INSTANCE =/^[2-9a-hjkmnp-z]{4,5}$/; // an instance id (§6.17)
+  const INSTANCE = /^[2-9a-hjkmnp-z]{4,5}$/; // an instance id (§6.17)
   function instanceOf(x) {
     const src = typeof x === "string" ? { instance: x } : x;
     const iid = src && src.instance;

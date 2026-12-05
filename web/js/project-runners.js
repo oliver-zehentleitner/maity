@@ -22,30 +22,41 @@ window.Maity = window.Maity || {};
     const list = h("div", { class: "runners full-width" });
     const allow = h("div", { class: "allow-runner" });
     const projectName = ctx.project.name || ctx.slug;
+    // Left (another page drawn): nothing answering late draws, says, asks or starts a timer here,
+    // as on the Runners page (js/runners.js). Set before the first read, which can answer after.
+    let gone = false;
+    ctx.onDispose(() => { gone = true; });
 
     // The dashboard ships with its hub, which has attachments: any refusal
     // fails loud like every other view's. The attachments and one's own runners
     // are read side by side, as every later read reads them.
     const [attached, own] = await Promise.all([M.api.getAll(ctx.base + "/runners"), M.api.getAll("/runners")]);
+    if (gone) return;
     status.el.setAttribute("tabindex", "-1");
 
     // busy and failed: the status line's words while it runs and when it is
     // refused; done: what went through, for the status line that gets the focus.
     async function act(busy, failed, done, call) {
       status.busy(busy);
+      let failure = null;
       try {
         await call();
+      } catch (err) {
+        failure = err;
+      }
+      // The write went through or not either way; a page left meanwhile reads nothing again.
+      if (gone) return;
+      if (!failure) {
         status.done();
         append(status.el, h("span", { class: "ok" }, done));
-      } catch (err) {
-        if (err.code === "already_attached") {
-          status.done();
-          append(status.el, h("span", { class: "ok" }, M.t("prunners.already")));
-        } else {
-          status.fail(failed, err);
-        }
+      } else if (failure.code === "already_attached") {
+        status.done();
+        append(status.el, h("span", { class: "ok" }, M.t("prunners.already")));
+      } else {
+        status.fail(failed, failure);
       }
       await reload().catch((err) => status.fail(M.t("prunners.refresh_failed"), err));
+      if (gone) return;
       // The control that acted may be gone: the line that says what happened has the focus.
       status.el.focus();
     }
@@ -85,6 +96,8 @@ window.Maity = window.Maity || {};
               } catch (ignored) {
                 // The last refresh's count, then: the hub still decides.
               }
+              // Left while the count was read: no question over another page.
+              if (gone) return;
               // The hub closes the placements; the runner, still connected, ends the agents.
               const ask = n
                 ? M.t("prunners.detach.confirm", { runner: r.name, project: projectName, count: n })
@@ -147,11 +160,19 @@ window.Maity = window.Maity || {};
 
     // The newest read draws, as on the Runners page (js/runners.js): a periodic read still in
     // flight when an action reloads would otherwise answer last and undo what the action shows.
+    // An older read's refusal is as old as its answer: only the newest read on a page still
+    // shown draws or fails, so a stale error never replaces what a newer read or action said.
     let reads = 0;
     async function reload() {
       const read = ++reads;
-      const [a, mine] = await Promise.all([M.api.getAll(ctx.base + "/runners"), M.api.getAll("/runners")]);
-      if (read !== reads) return;
+      let a, mine;
+      try {
+        [a, mine] = await Promise.all([M.api.getAll(ctx.base + "/runners"), M.api.getAll("/runners")]);
+      } catch (err) {
+        if (read !== reads || gone) return;
+        throw err;
+      }
+      if (read !== reads || gone) return;
       draw(a.items, mine.items);
     }
 
@@ -165,7 +186,7 @@ window.Maity = window.Maity || {};
     // would leave every answer discarded and the page old.
     let polling = false;
     ctx.every(PRESENCE_MS, async () => {
-      if (polling) return;
+      if (polling || gone) return;
       polling = true;
       try {
         await reload();
