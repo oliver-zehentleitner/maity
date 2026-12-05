@@ -291,6 +291,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "attach.delete": "删除",
   "attach.delete.confirm": "为所有能阅读此消息的成员删除 {name}？消息会保留。",
   "attach.delete.label": "为所有人删除文件 {name}",
+  "attach.drop": "将文件拖放到此处即可附加",
   "attach.earlier": "你之前待发送的文件",
   "attach.earlier.failed": "无法读取你之前待发送的文件： {reason}",
   "attach.earlier.hint": "你之前待发送、尚未发出的文件：",

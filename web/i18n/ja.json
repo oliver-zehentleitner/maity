@@ -286,6 +286,7 @@
   "attach.delete": "削除",
   "attach.delete.confirm": "{name} を、このメッセージを読める全員に対して削除しますか? メッセージは残ります。",
   "attach.delete.label": "ファイル {name} を全員に対して削除",
+  "attach.drop": "ここにファイルをドロップすると添付されます",
   "attach.earlier": "以前から送信待ちのファイル",
   "attach.earlier.failed": "以前から送信待ちのファイルを読み込めませんでした: {reason}",
   "attach.earlier.hint": "以前から送信待ちで、まだ送信されていないファイル:",

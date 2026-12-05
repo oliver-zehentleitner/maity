@@ -286,6 +286,7 @@
   "attach.delete": "삭제",
   "attach.delete.confirm": "{name} 파일을 삭제할까요? 이 메시지를 읽을 수 있는 모두에게서 삭제되며, 메시지는 남아요.",
   "attach.delete.label": "모두에게서 파일 삭제: {name}",
+  "attach.drop": "파일을 여기에 놓으면 첨부돼요",
   "attach.earlier": "이전부터 대기 중인 내 파일",
   "attach.earlier.failed": "이전부터 대기 중인 내 파일을 읽지 못했어요: {reason}",
   "attach.earlier.hint": "아직 보내지 않은, 이전부터 대기 중인 내 파일:",

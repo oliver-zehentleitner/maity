@@ -297,6 +297,7 @@
   "attach.delete": "Delete",
   "attach.delete.confirm": "Delete {name} for everyone who can read this message? The message stays.",
   "attach.delete.label": "Delete the file {name} for everyone",
+  "attach.drop": "Drop the files here to attach them",
   "attach.earlier": "Your files waiting from before",
   "attach.earlier.failed": "Could not read your files waiting from before: {reason}",
   "attach.earlier.hint": "Your files waiting from before, not sent yet:",
