@@ -1843,6 +1843,42 @@ def test_a_root_on_an_ssh_host_is_denied_as_given_and_never_resolved_here(
     assert adapters.root_refusal(hidden) is not None
 
 
+def test_a_parent_segment_in_a_path_is_folded_before_it_is_compared_with_the_root(
+    tmp_path: Path,
+) -> None:
+    """A `..` segment is folded by the path's text before the comparison, on an ssh host too,
+    where nothing is resolved: a directory that reaches the root through `..` lies under it,
+    one that leaves the root through `..` does not, and the same holds for the clone and for a
+    root given with such a segment. The log line names the path as it was given."""
+    assert adapters.folded(Path("/opt/../srv/ws/bin")) == Path("/srv/ws/bin")
+    assert adapters.folded(Path("/srv/ws/./a/../b")) == Path("/srv/ws/b")
+    root = Path("/srv/ws")
+    needs = [("the agent_path entry", Path("/opt/../srv/ws/bin"))]
+    assert adapters.lying_under(root, needs) == ["the agent_path entry /opt/../srv/ws/bin"]
+    assert adapters.lying_under(Path("/srv/x/../ws"), [("it", Path("/srv/ws/bin"))])
+    assert adapters.lying_under(root, [("it", Path("/srv/ws/../tools/bin"))]) == []
+    reopened = [Path("/srv/ws/p/../p/agent-1")]
+    assert adapters.lying_under(root, [("it", Path("/srv/ws/p/agent-1/bin"))], reopened) == []
+    assert adapters.lying_under(root, [("it", Path("/srv/ws/p/agent-1/../agent-2"))], reopened)
+    ssh = Ssh(name="h1", address="h1.example", login="agent", known_hosts=tmp_path / "known")
+    ctx = _rooted(tmp_path, workspaces=root, clone=root / "maity" / "agent-3",
+                  scratch=root / ".scratch" / "maity" / "plc-0003", as_user=ssh,
+                  agents_home=Path("/home/agent"), agent_path="/usr/bin:/bin")  # fmt: skip
+    assert adapters.root_refusal(ctx) is None
+    dotted = dataclasses.replace(ctx, agent_path="/usr/bin:/opt/../srv/ws/bin")
+    why = adapters.root_refusal(dotted)
+    assert why is not None and "the agent_path entry /opt/../srv/ws/bin" in why
+    assert not adapters.hides_root(dotted)
+    leaving = dataclasses.replace(ctx, agent_path="/usr/bin:/srv/ws/../tools/bin")
+    assert adapters.root_refusal(leaving) is None
+    apart = adapters.root_refusal(dataclasses.replace(ctx, clone=root / ".." / "other" / "a"))
+    assert apart is not None and "does not lie under" in apart
+    # On this machine the same, beside the resolved form.
+    here = _rooted(tmp_path / "here", agent_path=f"/usr/bin:{tmp_path}/none/../here/ws/bin")
+    why = adapters.root_refusal(here)
+    assert why is not None and "/none/../here/ws/bin" in why
+
+
 def test_codex_agy_and_opencode_settings_do_not_change_with_the_claude_code_root_rules(
     tmp_path: Path,
 ) -> None:

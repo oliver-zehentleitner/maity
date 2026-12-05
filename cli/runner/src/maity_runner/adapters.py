@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -441,18 +442,30 @@ CLONE_IN_ALLOW_WRITE = False
 ROOT_RULES = "root"
 
 
+def folded(path: Path) -> Path:
+    """`path` with its `.` and `..` segments folded by its text alone (`posixpath.normpath`),
+    for a comparison: `/opt/../srv/ws/bin` is `/srv/ws/bin`. No file system is asked, so it
+    serves for a path on an ssh host too; a link on the way is not followed (on this machine
+    the callers also pass each path as resolved)."""
+    return Path(posixpath.normpath(path))
+
+
 def lying_under(root: Path, needs: Sequence[tuple[str, Path]],
                 reopened: Sequence[Path] = ()) -> list[str]:  # fmt: skip
     """Those of `needs` (what it is, where) that are `root` or lie under it and not in a
-    directory opened again (`reopened`), each as a phrase for a log line. Compared as given:
-    the caller passes each path in every form it has (as configured, resolved)."""
+    directory opened again (`reopened`), each as a phrase for a log line that names the path as
+    it was given. Every path is compared with its `..` segments folded (`folded`), the root and
+    the reopened directories too; the caller passes each path in every form it has (as
+    configured, resolved)."""
     found: list[str] = []
-    for what, path in needs:
+    root, opened = folded(root), [folded(r) for r in reopened]
+    for what, given in needs:
+        path = folded(given)
         if path != root and root not in path.parents:
             continue
-        if any(path == r or r in path.parents for r in reopened):
+        if any(path == r or r in path.parents for r in opened):
             continue
-        phrase = f"{what} {path}"
+        phrase = f"{what} {given}"
         if phrase not in found:
             found.append(phrase)
     return found
@@ -488,7 +501,7 @@ def root_blockers(ctx: Context) -> list[str]:
     root = ctx.workspaces
     if root is None:
         return ["the workspaces root of its target is not known"]
-    if root not in ctx.clone.parents:
+    if folded(root) not in folded(ctx.clone).parents:  # by their text, as lying_under compares
         return [f"its clone {ctx.clone} does not lie under the workspaces root {root}"]
     reopened = (ctx.clone, *((ctx.scratch,) if ctx.scratch is not None else ()))
     return lying_under(root, root_needs(ctx), reopened)
