@@ -50,6 +50,7 @@ on:
       - "hub/src/maity_hub/notifications/address.py"
       - "hub/src/maity_hub/notifications/mailer.py"
       - "hub/src/maity_hub/notifications/preferences.py"
+      - "hub/src/maity_hub/notifications/quotes.py"
       - "hub/src/maity_hub/notifications/records.py"
       - "hub/src/maity_hub/orgs.py"
       - "hub/src/maity_hub/preferences.py"

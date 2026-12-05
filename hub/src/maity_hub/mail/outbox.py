@@ -109,6 +109,7 @@ def send_due(
             .limit(50)
         ).all()
     sent = 0
+    legacy = {"rebuilt": 0, "dropped": 0}
     for row in due:
         if stop is not None and stop.is_set():
             break
@@ -116,24 +117,37 @@ def send_due(
         if resolved is None:
             break
         try:
-            sent += _deliver(engine, resolved, row)
+            sent += _deliver(engine, resolved, row, legacy)
         except SQLAlchemyError:
             raise  # the database, not this row: the pass ends and the worker tries again
         except Exception as error:  # one row never stops the outbox
             _failed(engine, row, "sent", error)
+    if legacy["rebuilt"] or legacy["dropped"]:
+        # One line per pass, counts only: these rows are left once, after the upgrade.
+        log.info(
+            "mail: %s queued notification mails built before the upgrade were not sent: "
+            "%s handed back to be built again, %s dropped with items that could not be found",
+            legacy["rebuilt"] + legacy["dropped"],
+            legacy["rebuilt"],
+            legacy["dropped"],
+        )
     return sent
 
 
-def _deliver(engine: Engine, resolved: settings.Resolved, row: Any) -> int:
+def _deliver(
+    engine: Engine, resolved: settings.Resolved, row: Any, legacy: dict[str, int] | None = None
+) -> int:
     """Claim, build, admit and send one row; 1 when it left the hub.
 
     The message is built before the row is admitted: a row that cannot be built is
     `failed` in the claim's own transaction and takes no place in its kind's budget, so
-    it neither comes back on the next pass nor holds back the mail behind it."""
+    it neither comes back on the next pass nor holds back the mail behind it. `legacy`
+    counts the notification mails queued before the marks, which are never sent as built."""
     marks = row.headers or {}
     quoting = row.human_id is not None and bool(marks.get(quotes.QUOTES_MARK))
+    old = quotes.legacy(row)
     with engine.begin() as conn:
-        if quoting:
+        if quoting or old:
             # The human's account lock first, shared, before the claim: a give-back writes the
             # human's rows, and a deletion takes this lock exclusively before it empties the
             # outbox rows, so taken after the claim the two could wait for each other.
@@ -151,6 +165,17 @@ def _deliver(engine: Engine, resolved: settings.Resolved, row: Any) -> int:
             # to the mailer, which builds a new mail from them as they are now (§18.5).
             _finish(conn, row.id, "dropped")
             quotes.give_back(conn, row.human_id, marks)
+            return 0
+        if old:
+            # Queued before the marks: what it quotes cannot be compared, and it may have waited
+            # any time. Its items, where its own sent marks still name them, go back to the
+            # mailer, which builds the mail again with the marks; else it is dropped (§18.5).
+            _finish(conn, row.id, "dropped")
+            keys = quotes.legacy_items(conn, row)
+            if keys:
+                quotes.give_back(conn, row.human_id, {quotes.ITEMS_MARK: " ".join(keys)})
+            if legacy is not None:
+                legacy["rebuilt" if keys else "dropped"] += 1
             return 0
         try:
             mail = _built(resolved, row)

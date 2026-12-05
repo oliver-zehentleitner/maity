@@ -8,8 +8,11 @@ goes out as before."""
 
 from __future__ import annotations
 
+import logging
+from datetime import timedelta
 from typing import Any
 
+import pytest
 from sqlalchemy import Engine, event, select, update
 
 from maity_hub import events
@@ -133,27 +136,113 @@ def test_a_mail_waiting_for_its_retry_is_checked_again_before_the_retry(
     assert again.commands == []  # the retry never reached the server
 
 
-def test_a_mail_queued_before_the_marks_existed_goes_out_as_before(
-    make_client: ClientFactory, migrated: Engine, at: Any
-) -> None:
-    """A row without `_quotes` (queued by the release before) is not compared."""
-    owner, agent = setup(make_client, migrated)
-    _content_on(owner)
-    seq = _chat(agent, "the old words")
-    at(minutes=3)
-    run(migrated)
-    [mail] = notifications(migrated)
+def _as_legacy(engine: Engine, mail: Any, **values: Any) -> None:
+    """The row as the release before queued it: no `_quotes`, no `_items`."""
     legacy = {
         k: v for k, v in mail.headers.items() if k not in (quotes.QUOTES_MARK, quotes.ITEMS_MARK)
     }
-    with migrated.begin() as conn:
+    with engine.begin() as conn:
         conn.execute(
-            update(t.mail_outbox).where(t.mail_outbox.c.id == mail.id).values(headers=legacy)
+            update(t.mail_outbox)
+            .where(t.mail_outbox.c.id == mail.id)
+            .values(headers=legacy, **values)
         )
-    _redact(owner, seq)
+
+
+LEGACY_LOG = "queued notification mails built before the upgrade were not sent"
+
+
+def test_a_mail_queued_before_the_marks_is_built_again_with_them_and_sent_once(
+    make_client: ClientFactory, migrated: Engine, at: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Its items are found by its own sent marks and handed back; a security item the same
+    pass mailed on its own stays marked, so no second security mail follows."""
+    from maity_hub.notifications import records
+
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    seq = _chat(agent, "the old words")
+    with migrated.begin() as conn:
+        record_n = records.write(conn, owner.id, "second_factor_changed", {"change": "enabled"})
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    assert {f"e:{seq}", f"r:{record_n}"} <= _sent_marks(migrated, owner.id)
+    _as_legacy(migrated, mail)
+    caplog.set_level(logging.INFO, logger="maity_hub.mail.outbox")
     after, record = _deliver(migrated, mail.id)
-    assert after.status == "sent"
-    assert b"the old words" in record.data
+    assert after.status == "dropped" and record.commands == []
+    lines = [r.getMessage() for r in caplog.records if LEGACY_LOG in r.getMessage()]
+    assert lines == [
+        f"mail: 1 {LEGACY_LOG}: 1 handed back to be built again, "
+        "0 dropped with items that could not be found"
+    ]
+    marks = _sent_marks(migrated, owner.id)
+    assert f"e:{seq}" not in marks and f"r:{record_n}" in marks
+    at(minutes=4)
+    run(migrated)
+    [rebuilt] = notifications(migrated)  # no second security mail
+    assert rebuilt.headers[quotes.QUOTES_MARK].startswith(f"{seq}:")
+    out, sent = _deliver(migrated, rebuilt.id)
+    assert out.status == "sent" and b"the old words" in sent.data
+    at(minutes=6)
+    run(migrated)
+    assert notifications(migrated) == []  # once
+    assert [r for r in outbox_rows(migrated) if r.status == "waiting"] == []
+
+
+def test_a_mail_queued_before_the_marks_whose_items_are_not_found_is_dropped(
+    make_client: ClientFactory, migrated: Engine, at: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No sent mark of its build left (pruned, or out of the window): dropped unsent, counted
+    in the pass's one line, and its items stay marked as mailed."""
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    _chat(agent, "the old words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    _as_legacy(migrated, mail, created_at=mail.created_at - timedelta(hours=1))
+    caplog.set_level(logging.INFO, logger="maity_hub.mail.outbox")
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "dropped" and record.commands == []
+    lines = [r.getMessage() for r in caplog.records if LEGACY_LOG in r.getMessage()]
+    assert lines == [
+        f"mail: 1 {LEGACY_LOG}: 0 handed back to be built again, "
+        "1 dropped with items that could not be found"
+    ]
+    at(minutes=5)
+    run(migrated)
+    assert notifications(migrated) == []
+
+
+def test_a_security_mail_without_marks_is_sent(
+    make_client: ClientFactory, migrated: Engine, at: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only notification mail carries the marks; every other kind goes out as before."""
+    from maity_hub.notifications import records
+
+    owner, _ = setup(make_client, migrated)
+    with migrated.begin() as conn:
+        records.write(conn, owner.id, "second_factor_changed", {"change": "enabled"})
+    at(minutes=1)
+    run(migrated)
+    [security] = [
+        r
+        for r in outbox_rows(migrated)
+        if r.kind == "security" and r.status == "waiting" and "Two-factor" in r.subject
+    ]
+    assert quotes.QUOTES_MARK not in security.headers
+    caplog.set_level(logging.INFO, logger="maity_hub.mail.outbox")
+    after, record = _deliver(migrated, security.id)
+    assert after.status == "sent" and b"Two-factor sign-in changed" in record.data
+    assert not [r for r in caplog.records if LEGACY_LOG in r.getMessage()]
+
+
+def test_the_record_types_mailed_on_their_own_are_the_mailers() -> None:
+    from maity_hub.notifications import mailer
+
+    assert set(quotes.MAILED_ON_THEIR_OWN) == {*mailer.AT_ONCE, mailer.SIGN_IN_ALERT}
 
 
 # --- digests -------------------------------------------------------------------------------

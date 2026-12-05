@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import Connection, delete, func, select, update
@@ -22,6 +23,7 @@ from sqlalchemy import Connection, delete, func, select, update
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
+from maity_hub.notifications import records
 
 # Marks on the outbox row, never headers (every name with `_`, `outbox._message`).
 QUOTES_MARK = "_quotes"  # "<seq>:<digest> …" of the events the mail quotes
@@ -109,6 +111,63 @@ def changed(conn: Connection, headers: dict[str, Any]) -> bool:
         return False
     now = state(conn, marked)
     return any(now.get(seq) != value for seq, value in marked.items())
+
+
+def legacy(row: Any) -> bool:
+    """A notification mail queued by the release before the marks: it is not sent as built,
+    since it may have waited any time (mail off, incomplete settings) and nothing tells what it
+    quotes now (context/notifications.md e16ac0fb)."""
+    return (
+        row.kind == "notification"
+        and row.human_id is not None
+        and QUOTES_MARK not in (row.headers or {})
+    )
+
+
+# The record items a pass mails on their own, never in the notification mail; one marked in the
+# same moment as a legacy mail was not its item (`mailer.AT_ONCE` and the sign-in alert, which
+# goes on its own while `security` is immediate). Held equal to the mailer's by a test.
+MAILED_ON_THEIR_OWN = (
+    "second_factor_changed",
+    "second_factor_failed",
+    "password_reset",
+    "password_changed",
+    records.SIGN_IN,
+)
+# The release before marked a mail's items right after it queued the row, in the same
+# transaction (`mailer._send`), and builds one notification mail per human and pass, a pass a
+# minute: what that human had marked from the row's `created_at` to this much after it were
+# that mail's items.
+LEGACY_WINDOW = timedelta(seconds=5)
+
+
+def legacy_items(conn: Connection, row: Any) -> list[str]:
+    """The keys a legacy mail's build marked as mailed, found by its own sent marks: every event
+    item marked within `LEGACY_WINDOW` of the row, and every record item but those a pass mails
+    on their own (left marked: a second security mail is worse than none in a digest). Empty
+    when the marks are gone (`retention`) or were never written."""
+    marked = list(
+        conn.execute(
+            select(t.mail_item_sent.c.item).where(
+                t.mail_item_sent.c.human_id == row.human_id,
+                t.mail_item_sent.c.mailed_at >= row.created_at,
+                t.mail_item_sent.c.mailed_at <= row.created_at + LEGACY_WINDOW,
+            )
+        ).scalars()
+    )
+    found = [key for key in marked if key.startswith("e:")]
+    numbers = [int(key[2:]) for key in marked if key.startswith("r:") and key[2:].isdigit()]
+    for part in chunks(numbers):
+        found += [
+            f"r:{n}"
+            for n in conn.execute(
+                select(t.account_record.c.n).where(
+                    t.account_record.c.n.in_(part),
+                    t.account_record.c.type.not_in(MAILED_ON_THEIR_OWN),
+                )
+            ).scalars()
+        ]
+    return sorted(found)
 
 
 def give_back(conn: Connection, human_id: str, headers: dict[str, Any]) -> None:
