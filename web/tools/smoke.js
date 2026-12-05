@@ -13262,7 +13262,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); for (let k = 0; k < 10; k++) await tick();
     const rfRep = () => main.querySelector("section.jfa-report-form");
     byId("jfa-report-summary").value = "Kept.";
-    byId("jfa-triage-t1-s1").value = "adopt"; byId("jfa-triage-t1-s1-reason").value = "Within the rules.";
+    // The shim's select has no first option chosen by itself, as a browser's has: each row's triage is set.
+    byId("jfa-triage-t1-s1").value = "adopt"; byId("jfa-triage-t1-s1-reason").value = "Within the rules."; byId("jfa-triage-t1-s2").value = "to_owner";
     rfFail = (p) => p === "/me/preferences";
     rfRep().querySelector("form").dispatch("submit"); for (let k = 0; k < 12; k++) await tick();
     expect(rfPosts.length === 0 && text(rfRep()).includes("Not sent: your preferences could not be read") && text(rfRep()).includes("down")
