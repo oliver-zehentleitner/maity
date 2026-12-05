@@ -181,6 +181,31 @@ window.Maity = window.Maity || {};
   // read-along. Card and request ids in text stay unlinked for any outsider (js/ids.js `where`).
   const opensViews = (ctx) => !!ctx && (!outsider(ctx) || ctx.outsideViews === true);
 
+  // Reporting lines (§2.3, §6.2), asked the same way by Team's Manage, an owner's Reports to and
+  // the join panel. Would `m` reporting to `boss` close a circle? `boss`'s chain is followed
+  // upwards through `members`; a loop in the data that never reaches `m` closes nothing new.
+  function closesCircle(members, m, boss) {
+    const byId = Object.fromEntries((members || []).map((x) => [x.id, x]));
+    const seen = new Set();
+    for (let at = boss; at; at = byId[at] && byId[at].reports_to) {
+      if (at === m.id) return true;
+      if (seen.has(at)) return false;
+      seen.add(at);
+    }
+    return false;
+  }
+  // A boss as its option names it to the caller, who owns the subordinate: oneself, one of one's
+  // own agents, or anyone else, a cross-owner edge said as waiting for consent (§6.2 "Own consent").
+  const ownBoss = (ctx, x) => x.id === ctx.me.id || (x.kind === "agent" && x.owner_id === ctx.me.id);
+  function bossLabel(ctx, x) {
+    if (x.id === ctx.me.id) return M.t("members.reports.you", { name: x.display_name });
+    const values = { name: x.display_name, handle: M.dom.handleOf(ctx, x) };
+    return ownBoss(ctx, x) ? M.t("members.reports.agent", values) : M.t("members.reports.cross", values);
+  }
+  // A change an agent's rule holds for a human's go answers 202 with the consent request
+  // (docs/api.md §2.3, §6.2), not with the member.
+  const isConsent = (answer) => !!answer && answer.class === "consent" && /^req-/.test(answer.id || "");
+
   // "admin · reviewer"; the trust alone where the role says nothing more.
   function words(x) {
     if (!x) return "";
@@ -211,12 +236,37 @@ window.Maity = window.Maity || {};
     "role:expert": () => M.t("trust.every.role.expert"),
     "role:steward": () => M.t("trust.every.role.steward"),
   };
-  function tokenWords(token) {
-    if (Object.hasOwn(EVERY, token)) return EVERY[token]();
+  // The same tokens where one of them is meant, not all: a request asked of a role is answered by
+  // one member (the inbox's To row, web/context/rendering.md). "any reviewer", "any legal member".
+  const ANY = {
+    "trust:owner": () => M.t("trust.any.owner"),
+    "trust:admin": () => M.t("trust.any.admin"),
+    "trust:member": () => M.t("trust.any.member"),
+    "trust:guest": () => M.t("trust.any.guest"),
+    "role:coder": () => M.t("trust.any.role.coder"),
+    "role:reviewer": () => M.t("trust.any.role.reviewer"),
+    "role:tester": () => M.t("trust.any.role.tester"),
+    "role:designer": () => M.t("trust.any.role.designer"),
+    "role:writer": () => M.t("trust.any.role.writer"),
+    "role:marketing": () => M.t("trust.any.role.marketing"),
+    "role:ops": () => M.t("trust.any.role.ops"),
+    "role:proxy": () => M.t("trust.any.role.proxy"),
+    "role:manager": () => M.t("trust.any.role.manager"),
+    "role:red-team": () => M.t("trust.any.role.red_team"),
+    "role:blue-team": () => M.t("trust.any.role.blue_team"),
+    "role:purple-team": () => M.t("trust.any.role.purple_team"),
+    "role:expert": () => M.t("trust.any.role.expert"),
+    "role:steward": () => M.t("trust.any.role.steward"),
+  };
+  // One reading of a token for both: its own sentence, the neutral one for a token the web does
+  // not know (custom(slug)), and anything that is no token as it is.
+  function tokenIn(sentences, custom, token) {
+    if (Object.hasOwn(sentences, token)) return sentences[token]();
     const unknown = /^(?:role|trust):(.+)$/.exec(token);
-    if (unknown) return M.t("trust.every.custom", { role: unknown[1] });
-    return token;
+    return unknown ? custom(unknown[1]) : token;
   }
+  const tokenWords = (token) => tokenIn(EVERY, (role) => M.t("trust.every.custom", { role }), token);
+  const tokenWordsAny = (token) => tokenIn(ANY, (role) => M.t("trust.any.custom", { role }), token);
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, words, tokenWords };
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny };
 })(window.Maity);

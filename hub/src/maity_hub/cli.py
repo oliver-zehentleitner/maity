@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     # Every command reads with the key a rotation replaces, as an app does (`create_app`): the
     # parent of several workers checks the stored secrets before any app exists, and `owner`,
     # `migrate` and `seal-verifiers` read or lock without one (hub/context/secrets.md).
-    secretbox.configure(settings.secret_key_old)
+    secretbox.configure(settings.secret_key_old, settings.secret_key)
 
     if args.command == "migrate":
         return _migrate(settings)

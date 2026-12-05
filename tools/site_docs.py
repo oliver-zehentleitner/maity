@@ -8,7 +8,8 @@ listed in `docs/nav.yml` is rendered with one HTML template (`tools/site_docs/`)
 `site/docs/<path>/index.html`; `docs/README.md` becomes `/docs/` and `cli/README.md`
 `/docs/cli/`. A page marked `split` gets one page per `##` section (the API contract). Links
 between rendered pages point at their pages, every other link into the repository at GitHub.
-The pages work without JavaScript; `docs.js` only adds the copy buttons and the search, from
+A code fence may be indented under a list item, as GitHub reads it: it is rendered as a block
+with its Copy button like one at the start of the line (`tools/site_fences.py`). The pages work without JavaScript; `docs.js` only adds the copy buttons and the search, from
 `site/docs/_assets/search.json`. Each page's source is listed in `site/docs/_assets/sources.json`
 for the sitemap's dates (`tools/site_sitemap.py`), and its canonical link uses the same address
 as the sitemap (`--base`). Needs `markdown` and `PyYAML`.
@@ -29,6 +30,7 @@ from string import Template
 
 import markdown
 import yaml
+from site_fences import dedent_fences
 from site_sitemap import SITE, SOURCES
 
 GITHUB = "https://github.com/oliver-zehentleitner/maity"
@@ -94,8 +96,9 @@ def split_sections(text: str) -> tuple[str, list[str]]:
 
 def render(text: str, seen: dict[str, int]) -> tuple[str, list[tuple[int, str, str]]]:
     """Markdown to HTML with GitHub anchors on h1–h4 (unique across `seen`), GitHub alerts,
-    scrollable tables and anchor links; returns the HTML and its headings."""
-    body = markdown.markdown(text, extensions=EXTENSIONS, output_format="html")
+    scrollable tables and anchor links; returns the HTML and its headings. A code fence
+    indented under a list item is a block as on GitHub (`site_fences.py`)."""
+    body = markdown.markdown(dedent_fences(text), extensions=EXTENSIONS, output_format="html")
     headings: list[tuple[int, str, str]] = []
 
     def heading(m: re.Match) -> str:

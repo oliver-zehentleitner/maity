@@ -3561,10 +3561,11 @@ window.Maity = window.Maity || {};
       return { valid_until: new Date(Date.now() + 600000).toISOString().replace(/\.\d{3}Z$/, "Z") };
     }],
     // §2.8.1: enrolled with TOTP, so a step-up asks for the app's code.
+    // No key rotation in the mock: no code expires (`recovery_codes_expiring`, §2.8.1).
     ["GET", /^\/auth\/second-factor$/, () => (mockFactorOn ? { enrolled: true, enrolled_at: "2026-10-20T09:00:00Z", recovery_codes_left: 8,
-      last_used_at: "2026-10-21T13:00:00Z", required: false, via: "totp" }
+      recovery_codes_expiring: 0, last_used_at: "2026-10-21T13:00:00Z", required: false, via: "totp" }
       // Not enrolled under the instance's mail factor (§2.8.8): the mail is the factor.
-      : { enrolled: false, enrolled_at: null, recovery_codes_left: 0, last_used_at: null, required: false, via: signInSetting.second_factor.value === "email" ? "email" : null })],
+      : { enrolled: false, enrolled_at: null, recovery_codes_left: 0, recovery_codes_expiring: 0, last_used_at: null, required: false, via: signInSetting.second_factor.value === "email" ? "email" : null })],
     ["POST", /^\/auth\/second-factor\/totp$/, () => ({ secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
       otpauth_uri: "otpauth://totp/Maity:maintainer?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Maity&digits=6&period=30", expires_in: 600 })],
     ["POST", /^\/auth\/second-factor\/totp\/confirm$/, (m, body, path) => {
@@ -3574,7 +3575,7 @@ window.Maity = window.Maity || {};
       return { recovery_codes: Array.from({ length: 10 }, (_, i) => "abcde-fghi" + i) };
     }],
     ["POST", /^\/auth\/second-factor\/recovery-codes$/, () => ({ recovery_codes: Array.from({ length: 10 }, (_, i) => "klmno-pqrs" + i) })],
-    ["DELETE", /^\/auth\/second-factor$/, () => { mockFactorOn = false; return { enrolled: false, enrolled_at: null, recovery_codes_left: 0, last_used_at: null, required: false, via: null }; }],
+    ["DELETE", /^\/auth\/second-factor$/, () => { mockFactorOn = false; return { enrolled: false, enrolled_at: null, recovery_codes_left: 0, recovery_codes_expiring: 0, last_used_at: null, required: false, via: null }; }],
     // §2.8.8: the mail factor's code ("654321") or link ("mailtoken") besides the app's code and a recovery code.
     // The hub answers a step-up with valid_until and a sign-in's step with {member, next}, next "/"
     // without a stored one (§2.8.2); the mock cannot tell the two apart and answers both.
@@ -3645,12 +3646,13 @@ window.Maity = window.Maity || {};
       });
       return set;
     }],
-    // A deleted profile (tombstone) is never listed (§6.3).
+    // The caller's own profiles, as the hub lists them (hub routes/agents.py); a deleted profile
+    // (tombstone) is never listed (§6.3).
     ["GET", /^\/agents$/, (m, body, path, query) => {
       // ?allowed_in= (§6.3): only the profiles whose list admits the project.
       const inProject = query && query.get("allowed_in");
       if (inProject !== null && inProject !== undefined && !/^[^/]+\/[^/]+$/.test(inProject)) fail(400, "invalid", "allowed_in is a project's full name", path, { fields: { allowed_in: "format" } });
-      return Object.assign({}, fixtures()["agents.json"], { items: fixtures()["agents.json"].items.filter((a) => !a.deleted_at
+      return Object.assign({}, fixtures()["agents.json"], { items: fixtures()["agents.json"].items.filter((a) => !a.deleted_at && a.owner_id === me().member.id
         && (!inProject || !a.allowed_projects || a.allowed_projects.includes(inProject))) });
     }],
     // §6.3: a human's new profile; its handle unique among the owner's profiles.

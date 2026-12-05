@@ -1059,6 +1059,10 @@
     "en": "18836b9b62311fa1",
     "text": "b5a70434398e689c"
   },
+  "attach.drop": {
+    "en": "6a5b0f8c4fdf1ed6",
+    "text": "9d110b4c3eac3511"
+  },
   "attach.earlier": {
     "en": "44a7f24c96a58e6f",
     "text": "ca68ec38f312b240"
@@ -5271,6 +5275,14 @@
     "en": "66d7dfa128f2c01b",
     "text": "5ca1dcb5eb75734d"
   },
+  "factor_banner.codes": {
+    "en": "89a861aa5dc4f623",
+    "text": "acd53c067f6efde9"
+  },
+  "factor_banner.codes_link": {
+    "en": "6e09daf88c494524",
+    "text": "8c0275221cdea36a"
+  },
   "factor_banner.label": {
     "en": "ca4ae1ba2d424523",
     "text": "168ec8d2715a6c8c"
@@ -6587,14 +6599,6 @@
     "en": "409b60e9edc75acb",
     "text": "53d88a3beb92c923"
   },
-  "inbox.to.role": {
-    "en": "93d24c11a412bd3d",
-    "text": "35932e1f536c2722"
-  },
-  "inbox.to.trust": {
-    "en": "ed6a4922e7b6f733",
-    "text": "7d2f47debb0469e8"
-  },
   "inbox.to.you": {
     "en": "9d1a4d7e2b6e1f5d",
     "text": "df3acfb46acc5eb1"
@@ -7631,6 +7635,10 @@
     "en": "bb5a3fe1d8447450",
     "text": "9162570b030e9f3b"
   },
+  "jfa.answer.unread": {
+    "en": "1f4917f63f09d874",
+    "text": "9008dda6c4d4cef3"
+  },
   "jfa.answer.withdraw": {
     "en": "ba6f0e181173c31b",
     "text": "51e8cbd2a6764f1d"
@@ -7670,6 +7678,10 @@
   "jfa.answers.title": {
     "en": "e812ba460a034a9b",
     "text": "55b2986fb370993d"
+  },
+  "jfa.answers.unread": {
+    "en": "ee8f0a7676ae744f",
+    "text": "c1d85abf3c833740"
   },
   "jfa.failed": {
     "en": "06bf0159246b4b8e",
@@ -7854,6 +7866,10 @@
   "jfa.report.hint": {
     "en": "4ff90718ef994267",
     "text": "03b0a6b4d451ce78"
+  },
+  "jfa.report.prefs_unread": {
+    "en": "e3adbf179034d729",
+    "text": "693b22579e96446c"
   },
   "jfa.report.redact_title": {
     "en": "5bce72f14f4edc12",
@@ -12206,10 +12222,6 @@
   "messages.to.everyone": {
     "en": "e1a32caf9176bb67",
     "text": "7196231b9cd60164"
-  },
-  "messages.to.role": {
-    "en": "7482fb1064b3e4b8",
-    "text": "0f99741ef9dc54b0"
   },
   "messages.type.blocker": {
     "en": "c9af5019cc8a018c",
@@ -17535,6 +17547,10 @@
     "en": "62e4aeb71362958c",
     "text": "3eb50c0aab90536a"
   },
+  "runners.busy.projects": {
+    "en": "3cfd462821e043f0",
+    "text": "553ac64809c2e032"
+  },
   "runners.busy.removing": {
     "en": "e58493ed3baaf9ae",
     "text": "1f3b885bf29fadc6"
@@ -17744,8 +17760,8 @@
     "text": "af12de10a27c7e5c"
   },
   "runners.pair.check": {
-    "en": "96ef5f8b49aa23b9",
-    "text": "327902140cdbefb0"
+    "en": "130ca6b5e10404db",
+    "text": "e4a3b0111a38d0d5"
   },
   "runners.pair.config_label": {
     "en": "c0c1c5edb78c2d47",
@@ -17758,6 +17774,14 @@
   "runners.pair.copy_config": {
     "en": "a73f15cf9fd1048c",
     "text": "1649d9594a9efdd0"
+  },
+  "runners.pair.copy_line": {
+    "en": "c2b5371b407019ae",
+    "text": "45a327140d3d7c9f"
+  },
+  "runners.pair.copy_pair_line": {
+    "en": "7d1a750dd5df49ee",
+    "text": "88bde879ba617473"
   },
   "runners.pair.hint": {
     "en": "5304b292558621c1",
@@ -17796,8 +17820,8 @@
     "text": "fa888f3a8b59f152"
   },
   "runners.pair.save": {
-    "en": "4caae70996a2e1cd",
-    "text": "173faa57a0bae6dc"
+    "en": "cba21336b345bbd5",
+    "text": "4c52c2a213eb674f"
   },
   "runners.pair.service.check": {
     "en": "8fb6ecf995a16906",
@@ -17820,12 +17844,16 @@
     "text": "a67e11e0d03bf7a8"
   },
   "runners.pair.service.forge": {
-    "en": "24998d235accefc7",
-    "text": "9efa56ee1991bb68"
+    "en": "2b83857e43a4ebae",
+    "text": "8eab7f46003e91f7"
   },
   "runners.pair.service.forge_hint": {
     "en": "4d7ecf2bf72025b1",
     "text": "e78d2b3e6e3a0d49"
+  },
+  "runners.pair.service.forge_install": {
+    "en": "60874fec562d8cc8",
+    "text": "1d1d30159a37ddaa"
   },
   "runners.pair.service.install": {
     "en": "5b1a97d6d9bb0874",
@@ -17835,13 +17863,25 @@
     "en": "c7aa59392c3b9a4b",
     "text": "e8bcd69625fa3109"
   },
+  "runners.pair.service.log_sudo": {
+    "en": "443314695b5bebfa",
+    "text": "5e4280382e55b76b"
+  },
   "runners.pair.service.login": {
-    "en": "de2e704b6a1307f8",
-    "text": "eaafcf0febe86d0f"
+    "en": "b9fac68c6301a2be",
+    "text": "d5a5544be111675d"
+  },
+  "runners.pair.service.login_agy": {
+    "en": "ebccc544983058f1",
+    "text": "f03c12fb514fecbd"
+  },
+  "runners.pair.service.login_codex": {
+    "en": "5049ce86dbb0df8d",
+    "text": "14d07d70454c2bf6"
   },
   "runners.pair.service.login_hint": {
-    "en": "a60e298294e6d9b9",
-    "text": "9e38311774e2e6f7"
+    "en": "f9c97ce8a79e5efc",
+    "text": "c2001f9a296c4b30"
   },
   "runners.pair.service.packages": {
     "en": "d9bb5dc6f69f6a0a",
@@ -17860,20 +17900,28 @@
     "text": "f3eda7ab1ba0a32f"
   },
   "runners.pair.service.save": {
-    "en": "d9a15c61818681bf",
-    "text": "af1033d8c77a7c07"
+    "en": "afe227bc0d8b2660",
+    "text": "2187aaf11e5531d6"
   },
   "runners.pair.service.save_hint": {
-    "en": "07162ca59e4ed3f0",
-    "text": "bd4cea30098f9c1c"
+    "en": "04ff2e0c12ed363b",
+    "text": "d1560c6a16ec3bc2"
   },
   "runners.pair.service.start": {
-    "en": "4ba1097ada4a75f4",
-    "text": "fbe019aaf60d2aaa"
+    "en": "6db82d8d3e9c0d37",
+    "text": "ab6bbd225a65e53e"
+  },
+  "runners.pair.service.status": {
+    "en": "043d997470a7f0dd",
+    "text": "d0cfc41845ffaa41"
   },
   "runners.pair.start": {
-    "en": "1fc9d7b62256de1d",
-    "text": "eb0dc92a703345b6"
+    "en": "5b7aa59bc57fe66c",
+    "text": "2df3f8a316c451e5"
+  },
+  "runners.pair.start_macos": {
+    "en": "a5b5b840a5f0a5bb",
+    "text": "0141af197a899afe"
   },
   "runners.pair.step_up": {
     "en": "374c59e514baf630",
@@ -18006,6 +18054,126 @@
   "runners.presence.unpaired": {
     "en": "e3de3d5490f1c73a",
     "text": "8115ae35e395aadf"
+  },
+  "runners.projects.already": {
+    "en": "63c5e64ac984b211",
+    "text": "86dda67205d42c3f"
+  },
+  "runners.projects.attach_failed": {
+    "en": "bd8c44ba66ded049",
+    "text": "4dc1c11572017a7b"
+  },
+  "runners.projects.attached": {
+    "en": "858d2a5741423aa7",
+    "text": "d2f71dda52a8e1df"
+  },
+  "runners.projects.cancel": {
+    "en": "c0774c185060fc13",
+    "text": "af12de10a27c7e5c"
+  },
+  "runners.projects.detach.ask": {
+    "en": "652f644fa1afbcb6",
+    "text": "018c1aefbcd7995e"
+  },
+  "runners.projects.detach.line": {
+    "en": "f84414e3522a3e09",
+    "text": "88565c09565a78e7"
+  },
+  "runners.projects.detach.line.none": {
+    "en": "ac336723336f1060",
+    "text": "93e622f96f7a62f5"
+  },
+  "runners.projects.detach.line.unknown": {
+    "en": "f3040c03c6884e4a",
+    "text": "f755e7463b6d0f0b"
+  },
+  "runners.projects.detach_failed": {
+    "en": "3eac7f7a1ff18f57",
+    "text": "6cadc36616704f46"
+  },
+  "runners.projects.detached": {
+    "en": "1be1c658ed2b521b",
+    "text": "7e02be5281370807"
+  },
+  "runners.projects.docs": {
+    "en": "15b71d49b8e03059",
+    "text": "dcbb0db26fb2a4ef"
+  },
+  "runners.projects.elsewhere": {
+    "en": "afc1ff9c2edd9545",
+    "text": "22d9b4d61dcfc8e3"
+  },
+  "runners.projects.legend": {
+    "en": "91b70ae975c322b5",
+    "text": "4960da8898e60b72"
+  },
+  "runners.projects.limits": {
+    "en": "d4d2045031d18614",
+    "text": "2b974f69204c4c73"
+  },
+  "runners.projects.none": {
+    "en": "44ddf823e555c5d1",
+    "text": "dc436f9a05164576"
+  },
+  "runners.projects.not_admin": {
+    "en": "e1a3b4d9dd6ccd2c",
+    "text": "00a9a845825fd32a"
+  },
+  "runners.projects.not_in_config": {
+    "en": "6ead87f578acf5a4",
+    "text": "7b4af7efb9ebc84b"
+  },
+  "runners.projects.partial": {
+    "en": "caeae534c7ff639d",
+    "text": "fb30e153af842ebf"
+  },
+  "runners.projects.save": {
+    "en": "c1db83d165ed908a",
+    "text": "1f399a378a3ff3dc"
+  },
+  "runners.projects.saved": {
+    "en": "21c4fb961bb01cf8",
+    "text": "e201b05c9577f53c"
+  },
+  "runners.projects.title": {
+    "en": "d0dbcd8a36f2d75c",
+    "text": "2c62bc0f15646216"
+  },
+  "runners.projects.unchanged": {
+    "en": "7e66b70650e85c50",
+    "text": "e815875c7357dd03"
+  },
+  "runners.projects.unreported": {
+    "en": "ddfb1c17a41d856d",
+    "text": "369f75b4a4ecadf0"
+  },
+  "runners.proposal.card_hint": {
+    "en": "59e1cf1a2d310337",
+    "text": "79020eeec4af3b79"
+  },
+  "runners.proposal.git": {
+    "en": "29acd8ebb1e1fb6e",
+    "text": "f0f6dda109bfd469"
+  },
+  "runners.proposal.git_later": {
+    "en": "68c9b05ba752d175",
+    "text": "04155d52ce63a88e"
+  },
+  "runners.proposal.git_none": {
+    "en": "6fc1d6a8a1cc9c82",
+    "text": "a16959093e81d568"
+  },
+  "runners.proposal.title": {
+    "en": "e7125b3528e73f1b",
+    "text": "bc7e40bf229ebe17"
+  },
+  "runners.proposal.tools": {
+    "en": "2dd61ab30fcfc881",
+    "text": "b55b4e870362fbe9"
+  },
+  "runners.proposal.tools_hint": {
+    "en": "60cbd6a8f135836c",
+    "text": "27913cb84453a4ed"
   },
   "runners.remove": {
     "en": "9469a102f04ea196",
@@ -18150,6 +18318,14 @@
   "security.codes.title": {
     "en": "76c9cf9570646666",
     "text": "ed9cdce638d7b32d"
+  },
+  "security.codes_expiring": {
+    "en": "2a6cebcfc279c155",
+    "text": "3bb4809f6d557675"
+  },
+  "security.codes_none": {
+    "en": "5081d5780326ece4",
+    "text": "7f59bf197e205993"
   },
   "security.confirm": {
     "en": "4716744f82ea9a0d",
@@ -21262,6 +21438,82 @@
   "time.never": {
     "en": "48c4ee8f1739566a",
     "text": "7e8ba10d40d2509c"
+  },
+  "trust.any.admin": {
+    "en": "2698fefea582f7cf",
+    "text": "6a59ef8cd90f7e12"
+  },
+  "trust.any.custom": {
+    "en": "23b3ab9de62caa97",
+    "text": "1ba99650719f03af"
+  },
+  "trust.any.guest": {
+    "en": "e43d0337e78bea85",
+    "text": "12d715bb0a15d95a"
+  },
+  "trust.any.member": {
+    "en": "c8f03b4cca8fcd77",
+    "text": "25c8acfb2a6d0efb"
+  },
+  "trust.any.owner": {
+    "en": "2378a142dc0b5dce",
+    "text": "83ebc62ed74ea18b"
+  },
+  "trust.any.role.blue_team": {
+    "en": "1ab6a9076a696e3d",
+    "text": "25b01f34d84d5c8c"
+  },
+  "trust.any.role.coder": {
+    "en": "34a98a4d1f1bd45f",
+    "text": "522df94ca582651c"
+  },
+  "trust.any.role.designer": {
+    "en": "1c98648195d0b5ec",
+    "text": "b23cf16de9abba5f"
+  },
+  "trust.any.role.expert": {
+    "en": "77f04a4bea3a783a",
+    "text": "7a098af067a5f09d"
+  },
+  "trust.any.role.manager": {
+    "en": "234841500d36916f",
+    "text": "2fa98a56e03cee36"
+  },
+  "trust.any.role.marketing": {
+    "en": "9ebac88a58cc1e7b",
+    "text": "19562d96b7e43673"
+  },
+  "trust.any.role.ops": {
+    "en": "00d555361d1c6bd3",
+    "text": "88a34e3713b6769e"
+  },
+  "trust.any.role.proxy": {
+    "en": "7b1ab1749ddcad57",
+    "text": "d69ad82c7e4279b2"
+  },
+  "trust.any.role.purple_team": {
+    "en": "4cb191f4283de268",
+    "text": "4b7bc6b87f412338"
+  },
+  "trust.any.role.red_team": {
+    "en": "fb6402b6625ad9d4",
+    "text": "7a5e7a43410a7d6a"
+  },
+  "trust.any.role.reviewer": {
+    "en": "bbf01e8b60d29e73",
+    "text": "4b1d734bbc7dc71b"
+  },
+  "trust.any.role.steward": {
+    "en": "74c37f006ba86692",
+    "text": "4e3aa7ff955dbb9a"
+  },
+  "trust.any.role.tester": {
+    "en": "a5a72d0edcde653e",
+    "text": "ed18e9676685e169"
+  },
+  "trust.any.role.writer": {
+    "en": "bc29f3f704c9a623",
+    "text": "ce910ff4ffb94631"
   },
   "trust.every.admin": {
     "en": "440b0c642d92918c",

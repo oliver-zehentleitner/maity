@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import cast
 
-from sqlalchemy import Connection, delete, func, select
+from sqlalchemy import Connection, ScalarSelect, delete, func, select
 from sqlalchemy.dialects import postgresql
 
 from maity_hub import clock
@@ -34,6 +34,13 @@ _claims = [0]
 def shared(conn: Connection) -> bool:
     """Whether the nonces live in the database: on PostgreSQL, the one engine replicas run on."""
     return conn.dialect.name == "postgresql"
+
+
+def stored_epoch() -> ScalarSelect[datetime]:
+    """The stored epoch as a scalar subquery, NULL while the row is missing: for a statement
+    that reads it beside what it reads anyway (the credential of a signed call,
+    `caller._credential`). A reader that finds NULL asks `epoch`, which sets it."""
+    return select(t.nonce_epoch.c.since).where(t.nonce_epoch.c.id == EPOCH_ID).scalar_subquery()
 
 
 def epoch(conn: Connection) -> datetime:

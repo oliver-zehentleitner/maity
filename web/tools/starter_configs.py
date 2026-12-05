@@ -131,6 +131,10 @@ def main() -> int:
     failures = []
     with tempfile.TemporaryDirectory(prefix="maity-starter-") as tmp:
         for name, case in cases.items():
+            # A card's settings to merge are no file and have no command: the runner's tests
+            # read each merged into a complete one (cli/tests/test_dashboard_proposal.py).
+            if case.get("merge"):
+                continue
             failures += check_case(name, case, Path(tmp))
     for failure in failures:
         print(failure, file=sys.stderr)

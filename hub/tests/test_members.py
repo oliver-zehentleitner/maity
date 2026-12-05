@@ -128,7 +128,10 @@ def test_presence_is_computed_from_the_last_call(
     )  # no session
     agent.resume()
     start = clock.now()
-    for offset, expected in ((60, "online"), (121, "away"), (2 * 3600 + 1, "offline")):
+    # An instance's last use is written at most once a minute, so its presence counts from
+    # the latest call the stored time may stand for, 60 s after it (§2.4, §5.3).
+    steps = ((60, "online"), (179, "online"), (181, "away"), (2 * 3600 + 61, "offline"))
+    for offset, expected in steps:
         clock.set_source(lambda offset=offset: start + timedelta(seconds=offset))  # type: ignore[misc]
         view = owner.get(f"/projects/maintainer/maity/members/{agent.id}").json()
         assert view["presence"] == expected, offset

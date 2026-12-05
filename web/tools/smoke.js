@@ -1633,6 +1633,38 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.api.getAll = tkAll;
     await go("#/maintainer/maity/settings"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   }
+  {
+    // Asked of a trust or a role (§7): the To row names it in its own sentence (js/trust.js tokenWordsAny), "any owner" since
+    // one of them answers, never "trust owner" or the token, a project's own role by the neutral sentence; the card's
+    // status beside it is the board's word (tsk-pzx7bdc3a3d1).
+    const adAll = win.Maity.api.getAll;
+    const adReq = (id, to) => ({ id, class: "decision", title: "Addressed " + id, summary: "", tried: "", priority: "normal", to,
+      options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], replies: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+      asked_by: { member_id: "agt-a", display_name: "Agent A", trust: "admin", role: "coder", session_id: null }, on_behalf_of: null,
+      task_id: "tsk-0001", task: { id: "tsk-0001", title: "A card", status: "in_progress" },
+      while_open: "wait", needs_in_session: null, ktw_ref: null, personal: false, status: "open", answer: null,
+      created_at: "2026-10-21T16:00:00Z", answered_at: null });
+    const adReqs = [adReq("req-ad01", "trust:owner"), adReq("req-ad02", "role:marketing"), adReq("req-ad03", "role:legal")];
+    win.Maity.api.getAll = (p) => adAll(p).then((r) => (/\/requests(\?|$)/.test(p) && r && Array.isArray(r.items) ? Object.assign({}, r, { items: adReqs.concat(r.items) }) : r));
+    const adFact = (name) => {
+      const dt = main.querySelectorAll(".current .entry-body .facts dt").find((x) => text(x) === name);
+      let dd = dt && dt.nextSibling; while (dd && dd.tagName !== "DD") dd = dd.nextSibling;
+      return dd ? text(dd) : "none";
+    };
+    const adTo = [];
+    let adCard = "none";
+    for (const r of adReqs) {
+      await go("#/maintainer/maity/settings"); await go("#/maintainer/maity/inbox/" + r.id); for (let k = 0; k < 6; k++) await tick();
+      const cur = main.querySelector(".current");
+      adTo.push(cur && text(cur).includes(r.title) ? adFact("To") : "not open");
+      adCard = adFact("Card");
+    }
+    expect(JSON.stringify(adTo) === JSON.stringify(["any owner", "any marketing member", "any legal member"]),
+      "inbox: a request to a trust or a role names it in words, never as its token " + JSON.stringify(adTo));
+    expect(adCard.startsWith("tsk-0001") && adCard.endsWith("A card (in progress)"), "inbox: the card's status is the board's word, not the hub's " + adCard);
+    win.Maity.api.getAll = adAll;
+    await go("#/maintainer/maity/settings"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
+  }
   win.Maity.api.post = ansPost;
   expect(text(main).includes("No open requests."), "inbox empty");
   // The inbox reads its open requests first; Show → all reads the answered and withdrawn ones,
@@ -3694,6 +3726,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "placements: a project without a repository offers no form, says why and reads no runners " + (srNoRepo() && text(srNoRepo())));
   win.Maity.api.getAll = srGetAll; win.Maity.api.get = srGet;
   win.Maity.api.post = srPost;
+  // A placements section that fails to come says why under the tabs, not a blank tab (tsk-3jt5w07yskb6).
+  {
+    const psSection = win.Maity.placements.section;
+    win.Maity.placements.section = () => Promise.reject(new Error("placements down"));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 6; k++) await tick();
+    const psSlot = main.querySelector(".placements-slot");
+    expect(psSlot && psSlot.querySelector(".error") && text(psSlot).includes("placements down"),
+      "placements: a section that fails to come says why where it would stand");
+    win.Maity.placements.section = psSection;
+  }
   await go("#/maintainer/maity/inbox");
   // Settings → Runners (docs/api.md §15.4, §16.11): the runners allowed in a project, a tab of
   // the project's Settings since tsk-ert2k23kr5m4; the old /<owner>/<slug>/runners is gone.
@@ -3734,6 +3776,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(prCard("cluster")).includes("It has not been paired yet: it starts nothing until it is") && !text(prCard("cluster")).includes("again"),
     "project runners: a runner never paired is not told to pair again");
   win.Maity.api.getAll = prAllN;
+  // The first draw reads the attachments and one's own runners side by side (tsk-3jt5w07yskb6),
+  // not one's own runners only once the attachments answered.
+  {
+    const foAll = win.Maity.api.getAll;
+    await go("#/maintainer/maity/inbox");
+    let foRelease = null;
+    const foReads = [];
+    win.Maity.api.getAll = (p) => {
+      foReads.push(p);
+      if (p === "/projects/maintainer/maity/runners" && !foRelease) return new Promise((resolve, reject) => { foRelease = () => foAll(p).then(resolve, reject); });
+      return foAll(p);
+    };
+    await go(PR); await tick();
+    expect(foRelease && foReads.includes("/runners") && !main.querySelector("article.runner"),
+      "project runners: one's own runners are read while the attachments are still being read " + JSON.stringify(foReads));
+    if (foRelease) foRelease();
+    for (let k = 0; k < 4; k++) await tick();
+    win.Maity.api.getAll = foAll;
+    expect(prCard("cluster") && byId("allow-runner"), "project runners: drawn once both reads answered");
+  }
   await go("#/maintainer/maity/inbox"); await go(PR); await tick();
   const prSelect = byId("allow-runner");
   expect(prSelect && prSelect.querySelectorAll("option").length === 1 && prSelect.value === "rnr-0003", "project runners: only the own runners not attached here are offered");
@@ -3802,6 +3864,133 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.post = (p, b) => Promise.reject(new win.Maity.api.ApiError("the runner is attached already", 409, p, "already_attached", {}));
   main.querySelector(".allow-runner form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
   expect(text(main).includes("It was allowed here already."), "project runners: already attached is no failure");
+  // One periodic read at a time, as on the Runners page (tsk-3jt5w07yskb6): a slow read is not
+  // started again by the next tick; and the newest read draws, so a slow periodic read answering
+  // after an action's read does not undo what the action shows.
+  {
+    const ovAll = win.Maity.api.getAll;
+    let ovRelease = null, ovReads = 0;
+    win.Maity.api.getAll = (p) => {
+      if (p !== "/projects/maintainer/maity/runners") return ovAll(p);
+      ovReads++;
+      if (ovRelease) return ovAll(p);
+      // The first read held, and answered with an old count when released.
+      return new Promise((resolve, reject) => {
+        ovRelease = () => ovAll(p).then((r) => resolve({ items: r.items.map((a) => (a.runner.name === "cluster" ? Object.assign({}, a, { active_placements: 9 }) : a)), next_cursor: null }), reject);
+      });
+    };
+    // Not awaited: the held read keeps the tick's round open.
+    fireIntervals(); await tick(); fireIntervals(); await tick();
+    expect(ovReads === 1, "project runners: a periodic read still running is not started again by the next tick (" + ovReads + " reads)");
+    main.querySelector(".allow-runner form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    ovRelease(); for (let k = 0; k < 4; k++) await tick();
+    expect(prCard("cluster") && !text(prCard("cluster")).includes("9 agents running here"),
+      "project runners: a slow periodic read answering after an action's read draws nothing");
+    win.Maity.api.getAll = ovAll;
+    await fireIntervals(); await tick();
+  }
+  // A page left, and reads answering out of order (tsk-3jt5w07yskb6, review of PR #2422): what
+  // answers after the page was left draws, says, asks and starts nothing; only the newest read
+  // draws or fails, so an older one's refusal never replaces what a newer action said.
+  {
+    const lvAll = win.Maity.api.getAll, lvPost = win.Maity.api.post, lvConfirm = win.confirm;
+    const RUN = "/projects/maintainer/maity/runners";
+    // lvHold: the next read of the project's runners is held until released, then answers with an
+    // old count ("old") or is refused ("fail"); lvRejectNext: the next one is refused at once.
+    let lvHold = null, lvRelease = null, lvRejectNext = false, lvReads = 0;
+    win.Maity.api.getAll = (p) => {
+      if (p === RUN || p === "/runners") lvReads++;
+      if (p !== RUN) return lvAll(p);
+      if (lvRejectNext) { lvRejectNext = false; return Promise.reject(new Error("new read down")); }
+      if (!lvHold) return lvAll(p);
+      const how = lvHold;
+      lvHold = null;
+      return new Promise((resolve, reject) => {
+        lvRelease = () => (how === "fail" ? reject(new Error("old read down"))
+          : lvAll(p).then((r) => resolve({ items: r.items.map((a) => (a.runner.name === "cluster" ? Object.assign({}, a, { active_placements: 9 }) : a)), next_cursor: null }), reject));
+      });
+    };
+    const lvSettle = async () => { for (let k = 0; k < 6; k++) await tick(); };
+    const lvOpen = async () => { await go("#/maintainer/maity/inbox"); await go(PR); await lvSettle(); };
+    const lvHeld = () => { const r = lvRelease; lvRelease = null; return r; };
+    // Left while the first read runs: no refresh is started for the page that follows.
+    await go("#/maintainer/maity/inbox");
+    lvHold = "old";
+    await go(PR);
+    const d1 = lvHeld();
+    await go("#/maintainer/maity/inbox"); await lvSettle();
+    const d1Timers = intervals.size;
+    lvReads = 0;
+    if (d1) d1();
+    await lvSettle();
+    const d1TimersAfter = intervals.size;
+    await fireIntervals(); await lvSettle();
+    expect(d1 && d1TimersAfter === d1Timers && lvReads === 0,
+      "project runners: left while the first read runs, no refresh is started and no runners read after (" + d1Timers + " -> " + d1TimersAfter + " timers, " + lvReads + " reads)");
+    // Left while a refresh runs: its answer draws nothing on the page left.
+    await lvOpen();
+    const d2Sec = main.querySelector("section.project-runners");
+    lvHold = "old";
+    fireIntervals(); await tick();
+    const d2 = lvHeld();
+    await go("#/maintainer/maity/inbox"); await lvSettle();
+    if (d2) d2();
+    await lvSettle();
+    expect(d2 && d2Sec && !text(d2Sec).includes("9 agents running here"), "project runners: left while a refresh runs, its answer draws nothing");
+    // Left while an action runs: no reads after it, nothing said.
+    await lvOpen();
+    const d3Sec = main.querySelector("section.project-runners");
+    let d3 = null;
+    win.Maity.api.post = () => new Promise((resolve) => { d3 = () => resolve({}); });
+    main.querySelector(".allow-runner form").dispatch("submit"); await tick();
+    await go("#/maintainer/maity/inbox"); await lvSettle();
+    lvReads = 0;
+    if (d3) d3();
+    await lvSettle();
+    win.Maity.api.post = lvPost;
+    expect(d3 && lvReads === 0 && d3Sec && !text(d3Sec).includes("is allowed here"),
+      "project runners: left while an action runs, it reads nothing again and says nothing (" + lvReads + " reads)");
+    // Left while Detach reads the count: no confirmation over the next page.
+    await lvOpen();
+    let d4Asked = 0;
+    win.confirm = () => { d4Asked++; return false; };
+    lvHold = "old";
+    btn(prCard("cluster"), "Detach").click(); await tick();
+    const d4 = lvHeld();
+    await go("#/maintainer/maity/inbox"); await lvSettle();
+    if (d4) d4();
+    await lvSettle();
+    win.confirm = lvConfirm;
+    expect(d4 && d4Asked === 0, "project runners: left while Detach reads the count, no confirmation is asked (" + d4Asked + ")");
+    // An older refresh refused after a newer action's read went through: the action's words stay.
+    await lvOpen();
+    win.Maity.api.post = () => Promise.resolve({});
+    lvHold = "fail";
+    fireIntervals(); await tick();
+    const d5 = lvHeld();
+    main.querySelector(".allow-runner form").dispatch("submit"); await lvSettle();
+    if (d5) d5();
+    await lvSettle();
+    win.Maity.api.post = lvPost;
+    const d5Status = main.querySelector(".project-runners .send-status");
+    expect(d5 && d5Status && text(d5Status).includes("is allowed here.") && !text(main).includes("Could not refresh"),
+      "project runners: an older refresh refused after a newer read does not replace what the action said " + (d5Status && text(d5Status)));
+    // A newer read refused while an older one answers: the failure is said, the older answer not drawn.
+    await lvOpen();
+    win.Maity.api.post = () => Promise.resolve({});
+    lvHold = "old";
+    fireIntervals(); await tick();
+    const d6 = lvHeld();
+    lvRejectNext = true;
+    main.querySelector(".allow-runner form").dispatch("submit"); await lvSettle();
+    if (d6) d6();
+    await lvSettle();
+    win.Maity.api.post = lvPost;
+    expect(d6 && text(main).includes("Could not refresh: new read down") && prCard("cluster") && !text(prCard("cluster")).includes("9 agents running here"),
+      "project runners: a newer read refused, an older one answering after it draws nothing");
+    win.Maity.api.getAll = lvAll;
+    await lvOpen();
+  }
   // Put the fixtures back for the instance-level view.
   win.Maity.api.post = prPost; win.Maity.api.del = prDel;
   await prPost("/projects/maintainer/maity/runners", { runner_id: "rnr-0002" });
@@ -4047,16 +4236,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "sudo apt install make python3-venv python3-dev build-essential postgresql && sudo systemctl disable --now postgresql", "sudo pipx install --global maity-runner && sudo pipx install --global maity"])
     && /^printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo maity-runner install 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(serviceLines[3])
     && JSON.stringify(serviceLines.slice(4)) === JSON.stringify(["sudo systemctl restart maity-runner",
+      "systemctl status maity-runner", "journalctl -u maity-runner", "sudo journalctl -u maity-runner --no-pager",
       "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
       "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
-      "cd / && sudo -u maity-runner -H gh auth login", "cd / && sudo -u maity-runner -H gh auth setup-git",
+      "sudo apt install gh", "cd / && sudo -u maity-runner -H gh auth login", "cd / && sudo -u maity-runner -H gh auth setup-git",
       "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
     && text(service).includes("Without it the first push fails with \"could not read Username\".")
     && text(service).includes("in maity-runner's home (/var/lib/maity-runner); trust that folder"),
     "runners: the service's steps: packages, the CLI for every user, install with the code on stdin, restart, tool and forge login from a directory maity-runner can enter, then check " + JSON.stringify(serviceLines));
   expect(text(service).includes("with its home in /var/lib/maity-runner (not /home/maity-runner). Do not create that user by hand")
     && text(service).includes("until then it names what is missing (limits: required, harness: required)")
-    && text(service).includes("install = true works for Claude Code and Codex only")
+    && text(service).includes("The runner installs Claude Code, Codex, OpenCode and agy itself (install = true); agy needs a CPU with PCLMULQDQ")
     && text(service).includes("socat and bubblewrap give Claude Code its OS sandbox") && text(service).includes("git fetches the Keep the Why skill")
     && text(service).includes("/usr/lib/postgresql/<version>/bin") && text(service).includes("type /login"),
     "runners: the service's steps say who makes the user, what install waits for, which tools to list, and why each package");
@@ -4069,9 +4259,73 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(service, "Copy as a command that writes the file").click(); await tick();
   expect(ctx.copied === "{ sudo test -e /etc/maity-runner/runner.toml.install || sudo cp -p /etc/maity-runner/runner.toml /etc/maity-runner/runner.toml.install; } && sudo tee /etc/maity-runner/runner.toml > /dev/null <<'EOF'\n" + serviceConfig + "EOF",
     "runners: the service's command writes /etc/maity-runner/runner.toml, install's file kept beside it " + JSON.stringify(ctx.copied));
+  // The proposal is the complete file (tsk-9s7wtctmpc67): max_agents, a grant per repository,
+  // [git] (a comment while no agent of one's own in these projects has an identity), and the
+  // tools the person picks, each with install and update where the runner has an installer.
+  {
+    const boxes = service.querySelectorAll(".proposal-tools input");
+    const pre = () => service.querySelector(".runner-config").textContent;
+    const val = (b) => b.getAttribute("value");
+    expect(JSON.stringify(boxes.map((b) => [val(b), b.checked])) === JSON.stringify([["claude-code", true], ["codex", false], ["antigravity", false]])
+      && text(service.querySelector(".proposal-tools")).includes("Tools for its agents") && text(service.querySelector(".proposal-tools")).includes("OpenCode is not proposed")
+      && text(service).includes("None of your agents in these projects has a git identity") && !service.querySelector("select.proposal-git"),
+      "runners: the service's proposal offers Claude Code, Codex and Antigravity, Claude Code picked; no git identity is said " + JSON.stringify(boxes.map(val)));
+    expect(serviceConfig.includes("[harness.claude-code]\ninstall = true\nupdate = \"daily\"\nmodes = [\"interactive\", \"supervised\"]\nmodels = [\"opus\", \"sonnet\"]\n")
+      && serviceConfig.includes("max_agents = 4\n") && serviceConfig.includes('repositories = ["github.com/oliver-zehentleitner/maity", "github.com/example/sample-shop"]')
+      && serviceConfig.includes('[repositories."github.com/oliver-zehentleitner/maity"]\npull_requests = true\n# allow = ')
+      && serviceConfig.includes('[repositories."github.com/example/sample-shop"]\npull_requests = true\n')
+      && serviceConfig.includes("\n# [git]\n# name = \"Your agents\"\n# email = \"agents@example.org\"\n") && !serviceConfig.includes("\n[git]")
+      && serviceConfig.includes("it holds no secret") && !serviceConfig.includes("[harness.codex]") && !serviceConfig.includes("[harness.opencode]"),
+      "runners: the service's proposal: Claude Code installed and kept current, max_agents, a grant per repository, [git] as a comment " + JSON.stringify(serviceConfig));
+    const pick = (id, on) => { const b = boxes.find((x) => val(x) === id); if (!b) return; b.checked = on; b.dispatch("change"); };
+    // The login step names the tools picked on the service way, each with its own commands
+    // (review A3212): no Claude Code login for a runner without Claude Code.
+    const login = () => service.querySelector(".pair-login");
+    const loginLines = () => login().querySelectorAll("pre.paste-line").map((p) => text(p));
+    const CLAUDE_LOGIN = "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'";
+    const CODEX_LOGIN = "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'";
+    const AGY_VERSIONS = "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions";
+    const AGY_LOGIN = "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions/<version>/bin/agy'";
+    pick("codex", true); pick("antigravity", true); await tick();
+    const three = pre();
+    // Review A3231: the runner installs agy too (installers.py), so it is installed and kept
+    // current like Codex, with a comment on the CPU it needs and its own updates.
+    expect(three.includes("[harness.codex]\ninstall = true\nupdate = \"daily\"\nmodes = [\"interactive\", \"supervised\"]\n\n")
+      && three.includes("[harness.antigravity]\ninstall = true\nupdate = \"daily\"\n# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself")
+      && !three.includes("has no installer"),
+      "runners: Codex and Antigravity picked are installed and kept current " + JSON.stringify(three));
+    expect(login() && JSON.stringify(loginLines()) === JSON.stringify(["sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions", CLAUDE_LOGIN,
+      "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions", CODEX_LOGIN, AGY_VERSIONS, AGY_LOGIN])
+      && text(login()).includes("type /login") && text(login()).includes("runs codex login") && text(login()).includes("The second line starts agy in maity-runner's home (/var/lib/maity-runner)")
+      && !text(login()).includes("does not install agy"),
+      "runners: with Claude Code, Codex and Antigravity picked, the login step names each with its version and login lines " + JSON.stringify(login() && loginLines()));
+    pick("claude-code", false); pick("codex", false); pick("antigravity", false); await tick();
+    expect(boxes.some((b) => val(b) === "antigravity" && b.checked) && pre().includes("[harness.antigravity]") && !pre().includes("[harness.claude-code]"),
+      "runners: the last tool cannot be unpicked: the runner needs one harness");
+    expect(login() && JSON.stringify(loginLines()) === JSON.stringify([AGY_VERSIONS, AGY_LOGIN]) && text(login()).includes("drop install and update from [harness.antigravity]")
+      && !text(login()).includes("/login"),
+      "runners: Antigravity alone: the login step names agy's version and login lines only " + JSON.stringify(login() && text(login())));
+    ctx.copied = null;
+    btn(service, "Copy the configuration").click(); await tick();
+    expect(ctx.copied === pre(), "runners: the copy button copies the proposal as now picked");
+    pick("codex", true); pick("antigravity", false); await tick();
+    expect(login() && JSON.stringify(loginLines()) === JSON.stringify(["sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions", CODEX_LOGIN])
+      && !text(login()).includes("claude-code") && !text(login()).includes("/login"),
+      "runners: Codex alone: the login step names Codex's commands and no Claude Code login " + JSON.stringify(login() && loginLines()));
+    // Claude Code and Codex picked on the service way: the terminal, shown for the first time,
+    // starts from them (review A3213).
+    pick("claude-code", true); await tick();
+  }
   byId("pair-way-terminal").checked = true; byId("pair-way-terminal").dispatch("change"); await tick();
   expect(service.hidden && !steps.hidden, "runners: choosing the terminal shows its steps instead");
-  const config = text(steps.querySelector(".runner-config"));
+  {
+    const termBoxes = steps.querySelectorAll(".proposal-tools input");
+    const termPicked = termBoxes.filter((b) => b.checked).map((b) => b.getAttribute("value"));
+    const termConfig = steps.querySelector(".runner-config") ? steps.querySelector(".runner-config").textContent : "";
+    expect(JSON.stringify(termPicked) === JSON.stringify(["claude-code", "codex"]) && termConfig.includes("[harness.codex]\nmodes = "),
+      "runners: at pairing the terminal, shown for the first time, starts from the tools picked on the service way " + JSON.stringify(termPicked));
+  }
+  const config = steps.querySelector(".runner-config").textContent;
   const pairText = text(steps.querySelector(".pair-line-step pre"));
   expect(/^printf '%s\\n' 'FIXT-URE0-RUNR' \| maity-runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(pairText)
     && !text(steps).includes("--code FIXT"), "runners: the terminal's pair line pipes the code in too " + JSON.stringify(pairText));
@@ -4081,18 +4335,231 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && config.includes('"github.com/oliver-zehentleitner/maity"') && config.includes('"github.com/example/sample-shop"')
     && config.includes("[harness.claude-code]") && config.includes('layout = "single"') && !config.includes("FIXT-URE0") && !config.includes("/r/FIXTURE"),
     "runners: the starter configuration names the hub, the projects and their repositories, and no secret");
-  expect(["state_dir", "workspaces", "tmux_socket", "max_agents", "default_mode", "default_model", "binary"].every((k) => !config.includes(k + " =")),
-    "runners: the starter configuration holds only the keys without a default");
+  // The terminal's proposal is complete too (tsk-9s7wtctmpc67), without the service's paths and
+  // installs: the person's own tools and default directories.
+  expect(["state_dir", "workspaces", "tmux_socket", "install", "update", "default_mode", "default_model", "binary"].every((k) => !config.includes(k + " ="))
+    && config.includes("max_agents = 4\n") && config.includes('[repositories."github.com/oliver-zehentleitner/maity"]\npull_requests = true\n')
+    && config.includes("\n# [git]\n# name = ") && config.includes("[harness.claude-code]\nmodes = [\"interactive\", \"supervised\"]\nmodels = [\"opus\", \"sonnet\"]\n"),
+    "runners: the terminal's proposal names max_agents, a grant per repository, [git] as a comment and Claude Code, and none of the service's paths or installs " + JSON.stringify(config));
   expect(text(steps).includes("Install the Maity runner and CLI:")
     && text(steps).includes("installs the runner (maity-runner pair, check, serve, stop-all) and the maity CLI its agents use")
-    && text(steps).includes("Start it: maity-runner serve.") && !text(steps).includes("not in the CLI yet"),
+    && text(steps).includes("Start it in the foreground, to try it out.") && !text(steps).includes("not in the CLI yet"),
     "runners: the steps name the runner's package beside the CLI and how to start the runner");
+  // Every command of the pairing steps is a line of its own with a copy button, never inside a
+  // sentence with its punctuation (tsk-vg1yqpf586wq): "Start it: maity-runner serve." copied
+  // the full stop along.
+  {
+    const termLines = steps.querySelectorAll("pre.paste-line").map((p) => text(p));
+    const copies = (root) => root.querySelectorAll("button").filter((b) => text(b) === "Copy");
+    const bare = (line) => !/[.,;:!?。、：；]$/.test(line);
+    expect(JSON.stringify(termLines.slice(2)) === JSON.stringify(["maity-runner check", "maity-runner serve", "caffeinate -i maity-runner serve"])
+      && termLines[0] === "pipx install maity-runner && pipx install maity" && termLines[1] === pairText,
+      "runners: the terminal's check and start are lines to paste, the macOS start beside them " + JSON.stringify(termLines));
+    expect(!steps.querySelector("code") && !service.querySelector("code")
+      && !text(steps).includes("maity-runner serve.") && !text(steps).includes("maity-runner check says"),
+      "runners: no command of the pairing steps stands inside a sentence");
+    // Nor in a step's plain text, where no <code> gives it away (review A3245: the forge
+    // step said "(sudo apt install gh)"). Every text node of both lists outside the lines to
+    // paste, the configuration and the buttons is held against the shape of a command to run:
+    // sudo with a word after it, gh auth, systemctl, journalctl or caffeinate with an
+    // argument, pipx installing a Maity package, the runner's serve, install or unit, its
+    // check or pair with an option. A name alone is no command: "as maity-runner", "maity gh",
+    // "git push", "codex login", "a pipx install in your own home", "maity-runner check says",
+    // "(maity-runner pair, check, serve, stop-all)" and "with sudo, without the pager" stay.
+    const COMMAND = /\bsudo\s+\S|\bgh auth\b|\b(?:systemctl|journalctl|caffeinate)\s+\S|\bpipx install (?:--global )?maity|\bmaity-runner (?:serve|install|unit)\b|\bmaity-runner (?:check|pair) --/;
+    const said = (root) => {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.childNodes || []) {
+          if (c.nodeType === 3) { out.push(c.textContent); continue; }
+          const classes = String(c.className || "").split(" ");
+          if (String(c.tagName).toLowerCase() === "button" || classes.includes("paste-line") || classes.includes("runner-config")) continue;
+          walk(c);
+        }
+      };
+      walk(root);
+      return out;
+    };
+    const inText = said(steps).concat(said(service)).filter((t) => COMMAND.test(t));
+    expect(COMMAND.test("for GitHub with gh (sudo apt install gh): an agent's git push") && COMMAND.test("Start it: maity-runner serve.")
+      && !COMMAND.test("Log the forge in as maity-runner, for GitHub with gh: an agent's git push uses this login, and its pull requests (maity gh) need it.")
+      && said(service).length > 10 && said(steps).length > 4,
+      "runners: the shape of a command catches one in a sentence and leaves the names alone");
+    expect(inText.length === 0, "runners: no command of the pairing steps stands in a step's plain text " + JSON.stringify(inText));
+    expect(text(service).includes("If gh is not installed yet, on Debian 13 or Ubuntu:") && !text(service).includes("(sudo apt install gh)"),
+      "runners: the forge step gives gh's install as a line of its own, under its own sentence");
+    expect(termLines.every(bare) && service.querySelectorAll("pre.paste-line").map((p) => text(p)).every(bare),
+      "runners: no command to paste ends in punctuation " + JSON.stringify(termLines));
+    expect(copies(steps).length === termLines.length
+      && copies(service).length === service.querySelectorAll("pre.paste-line").length,
+      "runners: every command to paste has its copy button " + copies(steps).length + " for " + termLines.length);
+    expect(text(steps).includes("Check it; it says what is still missing")
+      && text(steps).includes("Until it runs, the runner stays offline and starts nothing:")
+      && text(steps).includes("On macOS, start it this way instead, so the Mac does not sleep while it runs:"),
+      "runners: the terminal's start is said to be the foreground try-out, with macOS's way labelled");
+    expect(text(service).includes("See its status and its log:") && serviceLines[3].includes("| sudo maity-runner install ")
+      && text(service).includes("If the log shows no entries, your user may not read the system journal. Then read it with sudo, without the pager:"),
+      "runners: the service way installs with maity-runner install and says how to see its status and log, with sudo where the journal is not the person's to read");
+    const serveCopy = copies(steps)[3];
+    ctx.copied = null;
+    serveCopy.click(); await tick();
+    expect(ctx.copied === "maity-runner serve", "runners: the start's copy button copies the command alone " + JSON.stringify(ctx.copied));
+    // Several "Copy" buttons stand in one step, so each names its line (review A3246): a
+    // constant command by its text, the line built from the enrollment by fixed words, since
+    // the one-time code must not stand in an attribute. The name starts with the visible word.
+    const label = (b) => b.getAttribute("aria-label") || "";
+    const named = (root) => root.querySelectorAll("button").filter((b) => label(b).startsWith("Copy"));
+    const linesOf = (root) => root.querySelectorAll("pre.paste-line").map((p) => text(p));
+    const wanted = (root, pairAt) => linesOf(root).map((line, i) => (i === pairAt ? "Copy the pairing line" : "Copy: " + line));
+    const svcNames = named(service).map(label);
+    const termNames = named(steps).map(label);
+    expect(JSON.stringify(svcNames) === JSON.stringify(wanted(service, 3)) && JSON.stringify(termNames) === JSON.stringify(wanted(steps, 1)),
+      "runners: every copy button of the pairing steps names its line, the pairing line by fixed words " + JSON.stringify(svcNames) + " " + JSON.stringify(termNames));
+    expect(new Set(svcNames).size === svcNames.length && new Set(termNames).size === termNames.length,
+      "runners: no two copy buttons of a way share a name");
+    expect(svcNames.concat(termNames).every((n) => !n.includes("FIXT-URE0") && !n.includes("maity.example") && !n.includes("/r/")),
+      "runners: no copy button's name holds the enrollment's code or URL");
+    const press = async (root, name) => {
+      const b = named(root).find((x) => label(x) === name);
+      ctx.copied = null;
+      if (b) { b.click(); await tick(); }
+      return ctx.copied;
+    };
+    const pressed = [
+      [await press(service, "Copy: systemctl status maity-runner"), "systemctl status maity-runner"],
+      [await press(service, "Copy: sudo journalctl -u maity-runner --no-pager"), "sudo journalctl -u maity-runner --no-pager"],
+      [await press(service, "Copy: sudo apt install gh"), "sudo apt install gh"],
+      [await press(steps, "Copy: maity-runner check"), "maity-runner check"],
+      [await press(service, "Copy the pairing line"), serviceLines[3]],
+      [await press(steps, "Copy the pairing line"), pairText],
+    ];
+    expect(pressed.every(([got, want]) => got === want),
+      "runners: each copy button copies exactly its own line, the pairing line with its code " + JSON.stringify(pressed.map(([got]) => got)));
+    expect(named(service).map(label).join("\n") === svcNames.join("\n"),
+      "runners: a copy button keeps its name after it was pressed");
+  }
   const hostile = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "a\"b\\c\u007f\n\ud800", repository: null }]);
   expect(hostile.includes('projects = ["a\\"b\\\\c\\u007f\\u000a\ufffd"]'), "runners: TOML strings escape quotes, backslashes, control characters and DEL; a lone surrogate is replaced");
   expect(win.Maity.runnerStarterConfig("https://h.example", []).includes("projects = []   # none chosen"), "runners: no project chosen is said in the configuration");
   expect(win.Maity.runnerConfigCommand("x\n").includes("(set -C; umask 077; cat > ~/.config/maity-runner/runner.toml) <<'EOF'\nx\nEOF"),
     "runners: the command writes the configuration owner-only and never over an existing one");
   expect(win.Maity.runnerShellWord("a'b c") === "'a'\\''b c'", "runners: a pairing line's words are single-quoted, a quote in one closed and escaped");
+  // The proposal's [git] and grants (tsk-9s7wtctmpc67): the identities of one's own agents in
+  // the chosen projects, the most common first, only those the runner takes; a repository once,
+  // as the runner names it, and none the runner would refuse.
+  {
+    const agent = (owner, project, git, extra) => Object.assign({ owner_id: owner, deleted_at: null, git_identity: git, memberships: [{ project }] }, extra || {});
+    const team = { name: "Shop agents", email: "agents@shop.example" };
+    const solo = { name: "Solo", email: "solo@shop.example" };
+    const ids = (win.Maity.runnerGitIdentities || (() => null))([
+      agent("hum-me", "me/shop", solo), agent("hum-me", "me/shop", team), agent("hum-me", "me/shop", team),
+      agent("hum-other", "me/shop", { name: "Other", email: "o@x.example" }),
+      agent("hum-me", "me/shop", { name: "Gone", email: "g@x.example" }, { deleted_at: "2026-11-01T00:00:00Z" }),
+      agent("hum-me", "me/elsewhere", { name: "Elsewhere", email: "e@x.example" }),
+      agent("hum-me", "me/shop", { name: "A <b>", email: "a@x.example" }), agent("hum-me", "me/shop", { name: " Padded", email: "p@x.example" }),
+      agent("hum-me", "me/shop", { name: "Zero​width", email: "z@x.example" }), agent("hum-me", "me/shop", { name: "Two", email: "two@@x.example" }),
+      agent("hum-me", "me/shop", null)], "hum-me", ["me/shop"]);
+    expect(JSON.stringify(ids) === JSON.stringify([team, solo]),
+      "runners: [git] is offered from one's own live agents in the chosen projects, most common first, never an identity the runner refuses " + JSON.stringify(ids));
+    const cfg = win.Maity.runnerStarterConfig("https://h.example", [
+      { full_name: "me/shop", repository: { url: "https://GitHub.com/Me/Shop.git/" } },
+      { full_name: "me/shop2", repository: { url: "ssh://git@github.com/Me/Shop" } },
+      { full_name: "me/odd", repository: { url: "git@github.com:me/odd.git" } }], "service", { harnesses: ["codex"], git: team, models: { codex: ["gpt-x", "gpt-x"] } });
+    expect(cfg.includes('repositories = ["github.com/Me/Shop"]\n') && cfg.split("[repositories.").length === 2 && !cfg.includes("github.com/me/odd") && !cfg.includes("github.com:me")
+      && cfg.includes('\n[git]\nname = "Shop agents"\nemail = "agents@shop.example"\n') && !cfg.includes("# [git]")
+      && cfg.includes('[harness.codex]\ninstall = true\nupdate = "daily"\nmodes = ["interactive", "supervised"]\nmodels = ["gpt-x"]\n') && !cfg.includes("[harness.claude-code]"),
+      "runners: a repository named twice is granted once, as the runner names it; one that is no host/owner/name is left out; [git] names the chosen identity " + JSON.stringify(cfg));
+    const bad = win.Maity.runnerStarterConfig("https://h.example", [], "terminal", { harnesses: [], git: { name: "x\ny", email: "a@b" } });
+    expect(bad.includes("[harness.claude-code]") && bad.includes("# [git]") && !bad.includes("\n[git]"),
+      "runners: no tool picked still names Claude Code, and an identity the runner would refuse stays a comment");
+    // Models that are not a list are no models (review A3213): the defaults, no TypeError.
+    let odd = null;
+    try {
+      odd = win.Maity.runnerStarterConfig("https://h.example", [], "terminal", { harnesses: ["claude-code", "codex"], models: { "claude-code": "opus", codex: { 0: "x" } } });
+    } catch (err) { odd = null; }
+    expect(odd && odd.includes("[harness.claude-code]\nmodes = [\"interactive\", \"supervised\"]\nmodels = [\"opus\", \"sonnet\"]\n") && !/\[harness\.codex\][^[]*models/.test(odd),
+      "runners: models that are no list are left to the defaults and throw nothing " + JSON.stringify(odd));
+    // A paired runner's proposal is settings to merge (review A3212): what it reports it
+    // restricts is kept, and nothing of [hub] or [backend], which the page cannot see.
+    const existingOf = win.Maity.runnerExistingOf || (() => null);
+    const merged = win.Maity.runnerStarterConfig("https://h.example", [
+      { full_name: "me/shop", repository: { url: "https://github.com/me/shop" } },
+      { full_name: "me/new", repository: { url: "https://github.com/other/new" } }], "service", { harnesses: ["codex"], git: team, models: { codex: [] },
+      existing: existingOf({ projects: ["me/shop"], repositories: ["github.com/me/*"], max_agents: 2, require_local_approval: true,
+        harnesses: [{ id: "codex", modes: ["supervised"], default_mode: "supervised", efforts: ["low", "high"], models: [] }],
+        tools: [{ id: "codex", install: true, update: "never" }] }) });
+    expect(merged.startsWith("# Maity runner: settings to merge into /etc/maity-runner/runner.toml\n")
+      && merged.includes("\nrequire_local_approval = true\n") && merged.includes("\nmax_agents = 2\n")
+      && merged.includes('projects = ["me/shop"]\n# the hub attaches it to these too, which this file does not allow yet: "me/new"\n')
+      && merged.includes('repositories = ["github.com/me/*"]\n# these projects\' repositories, which this file does not allow yet: "github.com/other/new"\n')
+      && merged.includes('[harness.codex]\ninstall = true\nupdate = "never"\nmodes = ["supervised"]\nefforts = ["low", "high"]\n')
+      && merged.includes('[repositories."github.com/me/shop"]\n# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
+      && !/^pull_requests/m.test(merged) && !merged.includes('[repositories."github.com/other/new"]')
+      && !/^\[(hub|backend)/m.test(merged) && !/^(url|state_dir|kind|layout|workspaces) =/m.test(merged) && !merged.includes('update = "daily"'),
+      "runners: a paired runner's proposal keeps local approval, max_agents, its lists, modes, efforts and installs, and names no [hub] or [backend] " + JSON.stringify(merged));
+    // A runner that reports a managed agy keeps its install and update on the card (review
+    // A3231); one that reports agy but no install for it gets no install key, nor a CPU comment.
+    const agyCard = (tools) => win.Maity.runnerStarterConfig("https://h.example", [], "service", { harnesses: ["antigravity"],
+      existing: existingOf({ projects: [], repositories: [], harnesses: [{ id: "antigravity", modes: ["supervised"], default_mode: "supervised", efforts: [], models: [] }], tools }) });
+    const agyManaged = agyCard([{ id: "antigravity", install: true, update: "daily" }]);
+    const agyOwn = agyCard([{ id: "claude-code", install: true, update: "daily" }]);
+    expect(agyManaged.includes('[harness.antigravity]\ninstall = true\nupdate = "daily"\n# installs agy: an unsigned download, needs a CPU with PCLMULQDQ')
+      && !/\[harness\.antigravity\][^[]*(install|update) = /.test(agyOwn) && !agyOwn.includes("PCLMULQDQ"),
+      "runners: a card keeps a reported managed agy and writes no install for an agy it does not report managed " + JSON.stringify([agyManaged, agyOwn]));
+    // Review A3231 closure: install = false and update = "never" are written as reported too, for
+    // agy and any other tool, since a merge over a file with them on would keep them on; agy's
+    // comment says what the pair does: installs, only updates one installed earlier, or nothing.
+    const policyCard = (install, update) => win.Maity.runnerStarterConfig("https://h.example", [], "service", { harnesses: ["codex", "antigravity"],
+      existing: existingOf({ projects: [], repositories: [], harnesses: ["codex", "antigravity"].map((id) => ({ id, modes: ["supervised"], default_mode: "supervised", efforts: [], models: [] })),
+        tools: [{ id: "codex", install, update }, { id: "antigravity", install, update }] }) });
+    const fullNote = "# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself";
+    const updateNote = "# updates an agy the runner installed earlier, never installs a missing one: each update is an unsigned download, needs a CPU with PCLMULQDQ, and agy updates itself";
+    const policies = [[false, "daily", updateNote], [true, "never", fullNote], [false, "never", null], [true, "daily", fullNote]].map(([install, update, note]) => {
+      const card = policyCard(install, update);
+      const keys = "install = " + install + "\nupdate = \"" + update + "\"\n";
+      return { card, ok: card.includes("[harness.codex]\n" + keys + "modes") && card.includes("[harness.antigravity]\n" + keys + (note ? note + " (docs/runners.md" : "modes"))
+        && (note === fullNote) === card.includes(fullNote) && (note === updateNote) === card.includes(updateNote) && (note !== null || !card.includes("unsigned")) };
+    });
+    expect(policies.every((p) => p.ok),
+      "runners: a card writes install and update exactly as reported, off too, with agy's comment per pair " + JSON.stringify(policies.map((p) => p.card)));
+    // Nothing reported yet: no active key that could allow more than its file (review A3212):
+    // the lists, modes and pull requests are comments, the hub's attachments suggestions.
+    const unknown = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
+      { harnesses: ["claude-code"], existing: existingOf(null) });
+    expect(unknown.includes("# require_local_approval: keep yours") && unknown.includes("# max_agents: keep yours") && !/^\[(hub|backend)/m.test(unknown)
+      && unknown.includes('# projects: keep yours; the hub attaches it to these, which you may add: "me/shop"\n')
+      && unknown.includes('# repositories: keep yours; these projects\' repositories, which you may add: "github.com/me/shop"\n')
+      && !/^(projects|repositories|pull_requests|modes|models|default_model) =/m.test(unknown)
+      && unknown.includes('# models: keep yours; for example ["opus", "sonnet"]\n')
+      && unknown.includes('# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
+      && unknown.includes('# modes = ["interactive", "supervised"]   # keep yours'),
+      "runners: a paired runner that reported nothing yet: approval, max_agents, lists, modes and pull requests left to its file " + JSON.stringify(unknown));
+    // A report without require_local_approval leaves it to the file, as no report does (review A3213).
+    const noKey = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
+      { harnesses: ["claude-code"], existing: existingOf({ projects: ["me/shop"], repositories: ["github.com/me/shop"], max_agents: 2, harnesses: [], tools: [] }) });
+    const offKey = win.Maity.runnerStarterConfig("https://h.example", [], "terminal",
+      { harnesses: ["claude-code"], existing: existingOf({ projects: [], repositories: [], require_local_approval: false, harnesses: [], tools: [] }) });
+    expect(noKey.includes("# require_local_approval: keep yours") && !/^require_local_approval/m.test(noKey) && !offKey.includes("require_local_approval"),
+      "runners: a report without require_local_approval keeps the comment, one with false names nothing " + JSON.stringify([noKey, offKey]));
+    // Models on a card are the runner's as reported (review A3213): an empty report names none
+    // (no default that would widen it), a reported list is written as it is, and a report
+    // whose modes are unknown writes no default_mode its file's modes might lack.
+    const cardOf = (harnesses, models) => win.Maity.runnerStarterConfig("https://h.example", [], "terminal",
+      { harnesses: ["claude-code"], models, existing: existingOf({ projects: [], repositories: [], harnesses, tools: [] }) });
+    const noModels = cardOf([{ id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: [] }], { "claude-code": [] });
+    const oneModel = cardOf([{ id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: ["haiku"] }], { "claude-code": ["haiku"] });
+    const noModes = cardOf([{ id: "claude-code", modes: [], default_mode: "supervised", models: ["haiku"] }], { "claude-code": ["haiku"] });
+    expect(!/models/.test(noModels) && noModels.includes('[harness.claude-code]\nmodes = ["supervised"]')
+      && oneModel.includes('[harness.claude-code]\nmodes = ["supervised"]\nmodels = ["haiku"]\n') && !/^models = \["opus"/m.test(oneModel)
+      && !/default_(mode|model)/.test(noModes) && noModes.includes('\nmodels = ["haiku"]\n'),
+      "runners: a card's models are the runner's as reported, none when it reports none, never the defaults " + JSON.stringify([noModels, oneModel, noModes]));
+    // Pairing a new runner still proposes the complete file, pull requests on.
+    const fresh = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
+      { harnesses: ["claude-code"] });
+    expect(fresh.includes('projects = ["me/shop"]\nrepositories = ["github.com/me/shop"]\n') && fresh.includes('[repositories."github.com/me/shop"]\npull_requests = true\n')
+      && fresh.includes('\nmodes = ["interactive", "supervised"]\n'),
+      "runners: pairing proposes the complete file, its lists, modes and pull requests active " + JSON.stringify(fresh));
+  }
   // A tool the runner installs itself is not "not installed" while its install runs or after
   // it failed (review A2146): the runner's `tools` entry says which.
   {
@@ -4108,6 +4575,462 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("Open pairings") && text(main).includes("new-laptop"), "runners: the open pairing is listed, revocable");
   await go("#/all"); await go("#/runners"); await tick();
   expect(!main.querySelector(".pair-steps") && !text(main).includes("FIXT-URE0-RUNR"), "runners: the pairing line is gone after leaving the view");
+  // On one's own runner's card the same proposal (tsk-9s7wtctmpc67), closed until asked for: for
+  // the projects the hub allows it in, the tools it advertises picked with their models, the hub
+  // this page's own address, [git] from one's own agents. A periodic redraw keeps it as it was.
+  {
+    const pcAll = win.Maity.api.getAll, pcOrigin = win.location.origin;
+    win.location.origin = "https://maity.example";
+    win.Maity.api.getAll = (p) => (p !== "/agents" ? pcAll(p) : pcAll(p).then((a) => ({ items: a.items.map((x) => (x.id !== "agt-a" ? x
+      : Object.assign({}, x, { git_identity: { name: "Maity agents", email: "agents@maity.example" } }))), next_cursor: null })));
+    await go("#/all"); await go("#/runners"); await tick(); await tick();
+    const home = () => card("home-laptop");
+    const toggle = () => home().querySelector(".proposal-open");
+    const body = () => home().querySelector(".runner-proposal-body");
+    expect(toggle() && text(toggle()) === "Proposed configuration" && toggle().getAttribute("aria-expanded") === "false" && body().hidden,
+      "runners: one's own runner's card offers the proposal, closed");
+    if (toggle()) { // the rest needs the card's proposal; without it the expect above failed
+    toggle().click(); await tick();
+    const shown = () => body().querySelector(".runner-config").textContent;
+    const picked = () => body().querySelectorAll(".proposal-tools input").filter((b) => b.checked).map((b) => b.getAttribute("value"));
+    // Settings to merge, not the file (review A3212): the runner's own lists, max_agents and
+    // modes as it reports them, no [hub] or [backend], no install it does not report.
+    expect(!body().hidden && toggle().getAttribute("aria-expanded") === "true"
+      && text(body()).includes("the hub neither stores nor sends a runner's configuration") && text(body()).includes("Settings to merge into this runner's runner.toml")
+      && JSON.stringify(picked()) === JSON.stringify(["claude-code", "codex"])
+      && shown().startsWith("# Maity runner: settings to merge into /etc/maity-runner/runner.toml\n")
+      && shown().includes('projects = ["maintainer/maity", "maintainer/sample"]\nrepositories = ["github.com/oliver-zehentleitner/*"]\nmax_agents = 4\n')
+      && shown().includes('\n[git]\nname = "Maity agents"\nemail = "agents@maity.example"\n')
+      && shown().includes('[harness.claude-code]\nmodes = ["interactive", "supervised"]\nmodels = ["opus", "sonnet"]\n')
+      && shown().includes('[harness.codex]\nmodes = ["supervised"]\n')
+      && shown().includes('[repositories."github.com/oliver-zehentleitner/maity"]\n# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
+      && !/^pull_requests/m.test(shown())
+      && !shown().includes("opencode") && !shown().includes("install =") && !shown().includes("require_local_approval ="),
+      "runners: the card's proposal: the runner's lists, max_agents and modes kept, the tools it advertises with their models, [git] from one's agent " + JSON.stringify(shown()));
+    expect(!/^\[(hub|backend)/m.test(shown()) && !/^(url|state_dir|kind|layout|workspaces) =/m.test(shown()),
+      "runners: the card's proposal names no [hub] or [backend]: the page cannot see them, the person keeps theirs " + JSON.stringify(shown()));
+    expect(!btn(body(), "Copy as a command that writes the file") && btn(body(), "Copy the configuration"),
+      "runners: the card offers no command that overwrites the runner's file, only the text to copy");
+    expect(body().querySelector("select.proposal-git") && JSON.stringify(body().querySelector("select.proposal-git").querySelectorAll("option").map((o) => text(o)))
+      === JSON.stringify(["Maity agents <agents@maity.example>", "Nobody yet ([git] stays a comment)"]),
+      "runners: the identity is chosen in a list that can also leave [git] a comment");
+    const sel = body().querySelector("select.proposal-git");
+    sel.value = "-1"; sel.dispatch("change"); await tick();
+    expect(shown().includes("\n# [git]\n") && !shown().includes("\n[git]\n"), "runners: Nobody yet leaves [git] a comment");
+    const wayInput = (way) => body().querySelectorAll("input").find((b) => b.getAttribute("type") === "radio" && b.getAttribute("value") === way);
+    const term = wayInput("terminal");
+    term.checked = true; term.dispatch("change"); await tick();
+    expect(shown().startsWith("# Maity runner: settings to merge into ~/.config/maity-runner/runner.toml\n") && !shown().includes("state_dir") && !shown().includes("install ="),
+      "runners: the card's proposal for a runner in a terminal has no service paths or installs");
+    await fireIntervals(); await tick();
+    expect(!body().hidden && wayInput("terminal").checked && shown().startsWith("# Maity runner: settings to merge into ~/.config/")
+      && body().querySelector("select.proposal-git").value === "-1",
+      "runners: the periodic redraw keeps the card's proposal open, its way and its choice");
+    ctx.copied = null;
+    btn(body(), "Copy the configuration").click(); await tick();
+    expect(ctx.copied === shown() && !btn(body(), "Copy as a command that writes the file"), "runners: the card's proposal copies as text, never as a command that writes the file");
+    expect(!rWrites.some((w) => /config|toml/i.test(JSON.stringify(w))), "runners: the proposal is never sent to the hub");
+    }
+    // A runner that reports require_local_approval keeps it in its card's proposal (review A3212).
+    {
+      const box = () => card("build-box");
+      const boxToggle = box() && box().querySelector(".proposal-open");
+      if (boxToggle) { boxToggle.click(); await tick(); }
+      const boxShown = boxToggle ? box().querySelector(".runner-config").textContent : "";
+      expect(boxToggle && boxShown.includes("\nrequire_local_approval = true\n") && boxShown.includes('repositories = ["github.com/example/*"]\n')
+        && boxShown.includes('[harness.codex]\nmodes = ["supervised"]\nmodels = ["gpt-5.5"]\n') && !/^\[backend/m.test(boxShown),
+        "runners: a runner that reports local approval keeps it in its card's proposal, with its own repositories and modes " + JSON.stringify(boxShown));
+    }
+    win.Maity.api.getAll = pcAll; win.location.origin = pcOrigin;
+    await go("#/all"); await go("#/runners"); await tick();
+  }
+  // Edit projects on one's own runner's card (tsk-8s2je4hdksx6): the projects one administers,
+  // ticked where it is allowed now; Save sends what changed through the project routes (§15.4),
+  // one call each and nothing else, with one confirm that names the agents each detach closes.
+  // A hub of its own here: the attachments, the agents per attachment and the refusals.
+  {
+    const peAll = win.Maity.api.getAll, pePost = win.Maity.api.post, peDel = win.Maity.api.del, peGet = win.Maity.api.get, peConfirm = win.confirm;
+    const peProto = Object.getPrototypeOf(main), peFocus = peProto.focus;
+    peProto.focus = function () { document.activeElement = this; };
+    const peAttached = { "rnr-0002": ["maintainer/maity", "maintainer/sample"], "rnr-0003": [], "rnr-0004": ["maintainer/maity"], "rnr-0098": [] };
+    const peAgents = { "rnr-0002 maintainer/maity": 2 };
+    const peRefuse = {};
+    const peSent = [], peAsked = [];
+    let peAnswer = false;
+    // Held answers and failing reads (review A3248): the agents' read before the question
+    // (peCountGate), an attach (pePostGate), the runners' list, the agents per runner and per
+    // attachment failing.
+    let peCountGate = null, pePostGate = null, peRunnersFail = false, peLinesFail = false, peCountFail = false;
+    const peDown = (p) => new win.Maity.api.ApiError("the hub is down", 503, p, "unavailable");
+    const peHold = () => { let open; const gate = new Promise((r) => { open = r; }); return { gate, open }; };
+    const peRunner = (id, name, owner) => ({ id, name, owner_id: owner, presence: "offline", listening: false, last_seen_at: null, credential_state: "active",
+      credential: null, version: null, capabilities: null, projects: [], created_at: "2026-11-01T10:00:00Z", updated_at: "2026-11-01T10:00:00Z", removed_at: null });
+    const peExtra = [peRunner("rnr-0098", "fresh-box", "hum-maintainer"), Object.assign(peRunner("rnr-0099", "their-box", "hum-other"), { projects: ["maintainer/maity"] })];
+    win.Maity.api.getAll = (p, ...rest) => {
+      if (p === "/runners") {
+        if (peRunnersFail) return Promise.reject(peDown(p));
+        return peAll(p, ...rest).then((a) => ({ items: a.items.concat(peExtra).map((r) => Object.assign({}, r,
+          Object.hasOwn(peAttached, r.id) ? { projects: peAttached[r.id].slice() } : {})), next_cursor: null }));
+      }
+      if (peLinesFail && /^\/runners\/[^/]+\/placements$/.test(p)) return Promise.reject(peDown(p));
+      const m = /^\/projects\/(maintainer\/[^/]+)\/runners$/.exec(p);
+      if (m) {
+        if (peCountFail) return Promise.reject(peDown(p));
+        const answer = () => ({ items: Object.keys(peAttached).filter((id) => peAttached[id].includes(m[1]))
+          .map((id) => ({ runner: { id }, project: m[1], active_placements: peAgents[id + " " + m[1]] || 0 })), next_cursor: null });
+        return peCountGate ? peCountGate.then(answer) : Promise.resolve(answer());
+      }
+      return peAll(p, ...rest);
+    };
+    win.Maity.api.post = async (p, b) => {
+      const m = /^\/projects\/(maintainer\/[^/]+)\/runners$/.exec(p);
+      if (!m) return pePost(p, b);
+      peSent.push(["POST", p, b]);
+      if (pePostGate) await pePostGate;
+      if (peRefuse["POST " + m[1]]) throw peRefuse["POST " + m[1]];
+      peAttached[b.runner_id] = peAttached[b.runner_id].concat(m[1]);
+      return { runner: { id: b.runner_id }, project: m[1] };
+    };
+    win.Maity.api.del = (p) => {
+      const m = /^\/projects\/(maintainer\/[^/]+)\/runners\/([^/]+)$/.exec(p);
+      if (!m) return peDel(p);
+      peSent.push(["DELETE", p]);
+      if (peRefuse["DELETE " + m[1]]) return Promise.reject(peRefuse["DELETE " + m[1]]);
+      peAttached[m[2]] = peAttached[m[2]].filter((n) => n !== m[1]);
+      return Promise.resolve({ runner: { id: m[2] }, project: m[1] });
+    };
+    win.confirm = (q) => { peAsked.push(q); return peAnswer; };
+    const settle = async () => { for (let k = 0; k < 10; k++) await tick(); };
+    await go("#/all"); await go("#/runners"); await settle();
+    const peToggle = (name) => card(name) && card(name).querySelector(".projects-open");
+    const peBody = (name) => card(name).querySelector(".runner-projects-body");
+    const peBoxes = (name) => peBody(name).querySelectorAll("input").filter((b) => b.getAttribute("type") === "checkbox");
+    // A box's project from its data-focus key (projects:<runner>:<owner/slug>).
+    const peName = (b) => b.getAttribute("data-focus").split(":").slice(2).join(":");
+    const peTicks = (name) => peBoxes(name).map((b) => [peName(b), b.checked]);
+    const peOpen = async (name) => { if (peToggle(name).getAttribute("aria-expanded") !== "true") { peToggle(name).click(); await tick(); } };
+    const peHeldNow = (name) => peBoxes(name).every((b) => b.disabled) && btn(peBody(name), "Save").disabled && btn(peBody(name), "Cancel").disabled;
+    // Each step on its own: one that cannot run (no Edit projects, a control missing) fails by
+    // itself and the next still runs, so a broken page fails per assertion (review A3248).
+    const peStep = async (what, fn) => { try { await fn(); } catch (err) { expect(false, what + ": could not be checked: " + (err && err.message)); } };
+    expect(peToggle("home-laptop") && text(peToggle("home-laptop")) === "Edit projects" && peToggle("home-laptop").getAttribute("aria-expanded") === "false"
+      && peBody("home-laptop").hidden && peToggle("build-box") && peToggle("fresh-box"),
+      "runners: Edit projects on each runner of one's own, closed");
+    expect(card("their-box") && !peToggle("their-box") && !card("their-box").querySelector(".runner-projects"),
+      "runners: no Edit projects on someone else's runner");
+    const peLabel = (name, full) => text(peBody(name).querySelectorAll("label").find((l) => l.getAttribute("for") === (peBoxes(name).find((b) => peName(b) === full) || { getAttribute: () => null }).getAttribute("id")));
+    const peResult = (name) => card(name).querySelector(".runner-projects-result");
+    const peTicked = (name, ticks) => JSON.stringify(peTicks(name)) === JSON.stringify(ticks);
+    const peTick = (name, full, on) => { const b = peBoxes(name).find((x) => peName(x) === full); b.checked = on; b.dispatch("change"); };
+    const peRedraw = async () => { await fireIntervals(); await settle(); };
+    const peReset = () => { peSent.length = 0; peAsked.length = 0; };
+    await peStep("runners: Edit projects lists the projects one administers", async () => {
+      await peOpen("home-laptop"); await peOpen("build-box"); await peOpen("fresh-box");
+      expect(peTicked("home-laptop", [["maintainer/maity", true], ["maintainer/sample", true]]) && peTicked("build-box", [["maintainer/maity", false], ["maintainer/sample", false]])
+        && peBoxes("home-laptop").every((b) => peBody("home-laptop").querySelectorAll("label").some((l) => l.getAttribute("for") === b.getAttribute("id"))),
+        "runners: Edit projects lists the projects one administers, each labelled, ticked where the runner is allowed now " + JSON.stringify([peTicks("home-laptop"), peTicks("build-box")]));
+      // Ids by position, never the full name with its slash made a hyphen (two projects could share it).
+      const ids = peBoxes("home-laptop").map((b) => b.getAttribute("id"));
+      expect(new Set(ids).size === ids.length && ids.every((id) => !/maintainer/.test(id)), "runners: Edit projects' box ids do not come from the project's name " + JSON.stringify(ids));
+    });
+    await peStep("runners: the [limits] projects reminder and marks", async () => {
+      const peLink = peBody("home-laptop").querySelectorAll("a").find((a) => (a.getAttribute("href") || "").endsWith("docs/runners.md#a-runners-projects"));
+      expect(peLink && text(peBody("home-laptop")).includes("only if its own runner.toml lists that project under [limits] projects too")
+        && !peBody("home-laptop").querySelector(".flag-inline") && !text(peBody("home-laptop")).includes("has not reported its configuration"),
+        "runners: Edit projects reminds of the runner's own [limits] projects with a link to docs/runners.md; nothing marked where its runner.toml allows both");
+      expect(peLabel("build-box", "maintainer/maity").includes("its runner.toml does not allow it") && !peLabel("build-box", "maintainer/sample").includes("runner.toml")
+        && peBody("build-box").querySelectorAll(".flag-inline").length === 1,
+        "runners: a project the runner's advertised projects leave out is marked, the other not " + JSON.stringify([peLabel("build-box", "maintainer/maity"), peLabel("build-box", "maintainer/sample")]));
+      expect(!peBody("fresh-box").querySelector(".flag-inline")
+        && text(peBody("fresh-box")).includes("The runner has not reported its configuration yet, so which of these projects its runner.toml allows cannot be shown."),
+        "runners: a runner that has not reported marks nothing and says it cannot tell");
+    });
+    // Unticking both on home-laptop: one question, the agents each detach closes, read now;
+    // declined, nothing is sent and the ticks stay as chosen, through a periodic redraw too.
+    await peStep("runners: one confirm before detaching", async () => {
+      peBoxes("home-laptop").forEach((b) => { b.checked = false; b.dispatch("change"); });
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && peAsked[0] === "Detach home-laptop from 2 projects?\n"
+        + "maintainer/maity: the hub closes the placements of the 2 agents it runs there, and the runner stops them.\n"
+        + "maintainer/sample: nothing runs on it there." && !peSent.length,
+        "runners: one confirm before detaching names the agents it closes per project; declined, nothing is sent " + JSON.stringify([peAsked, peSent]));
+      const peHeld = peBoxes("home-laptop")[1];
+      document.activeElement = peHeld;
+      await peRedraw();
+      expect(!peBody("home-laptop").hidden && peTicked("home-laptop", [["maintainer/maity", false], ["maintainer/sample", false]])
+        && document.activeElement !== peHeld && document.activeElement === peBoxes("home-laptop")[1],
+        "runners: the periodic redraw keeps Edit projects open with what was ticked, the focus on the same box");
+    });
+    // Confirmed: exactly the two DELETEs; the one the hub refuses is said with its code and words,
+    // the boxes follow what is attached now, and the focus goes to the result, kept there by the
+    // periodic redraw.
+    await peStep("runners: Save detaches, a partial failure said", async () => {
+      peAnswer = true; peAsked.length = 0;
+      peRefuse["DELETE maintainer/sample"] = new win.Maity.api.ApiError("the hub is busy, try again", 503, "/projects/maintainer/sample/runners/rnr-0002", "unavailable");
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && JSON.stringify(peSent) === JSON.stringify([["DELETE", "/projects/maintainer/maity/runners/rnr-0002"], ["DELETE", "/projects/maintainer/sample/runners/rnr-0002"]]),
+        "runners: Save detaches exactly the unticked projects, nothing else " + JSON.stringify(peSent));
+      expect(peTicked("home-laptop", [["maintainer/maity", false], ["maintainer/sample", true]])
+        && text(peResult("home-laptop")).includes("1 change did not go through. The boxes show where it is allowed now.")
+        && text(peResult("home-laptop")).includes("Detached from maintainer/maity.")
+        && text(peResult("home-laptop")).includes("Detaching it from maintainer/sample failed (unavailable): the hub is busy, try again")
+        && peResult("home-laptop").getAttribute("aria-live") === "polite" && document.activeElement === peResult("home-laptop"),
+        "runners: a partial failure says what changed and what did not, and why; the boxes show the real state, the focus on the result " + JSON.stringify(text(peResult("home-laptop"))));
+      const before = peResult("home-laptop");
+      await peRedraw();
+      expect(peResult("home-laptop") !== before && document.activeElement === peResult("home-laptop") && text(peResult("home-laptop")).includes("Detached from maintainer/maity."),
+        "runners: the periodic redraw keeps the focus on Edit projects' result");
+    });
+    // Attaching asks nothing: build-box ticked in both, one refused.
+    await peStep("runners: Save attaches", async () => {
+      peReset();
+      peRefuse["POST maintainer/sample"] = new win.Maity.api.ApiError("you may not bring an agent of your own here", 403, "/projects/maintainer/sample/runners", "forbidden");
+      peBoxes("build-box").forEach((b) => { b.checked = true; b.dispatch("change"); });
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(!peAsked.length && JSON.stringify(peSent) === JSON.stringify([["POST", "/projects/maintainer/maity/runners", { runner_id: "rnr-0003" }],
+        ["POST", "/projects/maintainer/sample/runners", { runner_id: "rnr-0003" }]])
+        && peTicked("build-box", [["maintainer/maity", true], ["maintainer/sample", false]])
+        && text(peResult("build-box")).includes("Allowed in maintainer/maity.")
+        && text(peResult("build-box")).includes("Allowing it in maintainer/sample failed (forbidden): you may not bring an agent of your own here"),
+        "runners: Save attaches exactly the newly ticked projects without a confirm; a refusal is said per project " + JSON.stringify([peSent, text(peResult("build-box"))]));
+    });
+    // Saved with nothing changed: nothing sent, said so.
+    await peStep("runners: Save without a change", async () => {
+      peSent.length = 0;
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(!peSent.length && text(peResult("build-box")) === "Nothing to change: the boxes show where it is allowed now.",
+        "runners: Save without a change sends nothing");
+    });
+    // Cancel puts the ticks back, closes it and gives the focus to Edit projects.
+    await peStep("runners: Cancel", async () => {
+      peBoxes("build-box")[0].checked = false; peBoxes("build-box")[0].dispatch("change");
+      btn(peBody("build-box"), "Cancel").click(); await tick();
+      expect(peBody("build-box").hidden && peToggle("build-box").getAttribute("aria-expanded") === "false" && document.activeElement === peToggle("build-box")
+        && peTicked("build-box", [["maintainer/maity", true], ["maintainer/sample", false]]) && !peSent.length,
+        "runners: Cancel discards the ticks, closes Edit projects and gives the focus back");
+    });
+    delete peRefuse["POST maintainer/sample"]; delete peRefuse["DELETE maintainer/sample"];
+    // An attach and a detach in one save: declining the question sends neither; the ticks stay and
+    // the form is free again.
+    await peStep("runners: declining a mixed save", async () => {
+      peReset(); peAnswer = false;
+      await peOpen("build-box");
+      peTick("build-box", "maintainer/maity", false); peTick("build-box", "maintainer/sample", true);
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && peAsked[0] === "Detach build-box from 1 project?\nmaintainer/maity: nothing runs on it there." && !peSent.length
+        && peTicked("build-box", [["maintainer/maity", false], ["maintainer/sample", true]])
+        && !btn(peBody("build-box"), "Save").disabled && !btn(peBody("build-box"), "Cancel").disabled && peBoxes("build-box").every((b) => !b.disabled),
+        "runners: declining the question of a save that attaches and detaches sends neither; the ticks stay, the form free " + JSON.stringify([peAsked, peSent]));
+      btn(peBody("build-box"), "Cancel").click(); await tick();
+    });
+    // What is not saved is only the boxes changed (review A3248): a project attached or detached
+    // elsewhere meanwhile that was not touched here is left as it is by Save.
+    await peStep("runners: an untouched project detached elsewhere", async () => {
+      peReset(); peAttached["rnr-0003"] = ["maintainer/maity"]; await peRedraw();
+      await peOpen("build-box");
+      peTick("build-box", "maintainer/sample", true);
+      peAttached["rnr-0003"] = []; await peRedraw();
+      expect(peTicked("build-box", [["maintainer/maity", false], ["maintainer/sample", true]]),
+        "runners: after a redraw an untouched box follows a detach elsewhere, the changed one keeps its tick " + JSON.stringify(peTicks("build-box")));
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(!peAsked.length && JSON.stringify(peSent) === JSON.stringify([["POST", "/projects/maintainer/sample/runners", { runner_id: "rnr-0003" }]]),
+        "runners: Save does not attach again a project detached elsewhere that was not touched here " + JSON.stringify(peSent));
+    });
+    await peStep("runners: an untouched project attached elsewhere", async () => {
+      // From its own start (review A3248): attached to sample only, not to what a step before left.
+      peReset(); peAnswer = true;
+      peAttached["rnr-0003"] = ["maintainer/sample"]; await peRedraw();
+      await peOpen("build-box");
+      expect(peTicked("build-box", [["maintainer/maity", false], ["maintainer/sample", true]]), "runners: the attached-elsewhere step starts attached to sample only " + JSON.stringify(peTicks("build-box")));
+      peTick("build-box", "maintainer/sample", false);
+      peAttached["rnr-0003"] = ["maintainer/sample", "maintainer/maity"]; await peRedraw();
+      expect(peTicked("build-box", [["maintainer/maity", true], ["maintainer/sample", false]]),
+        "runners: after a redraw an untouched box follows an attach elsewhere " + JSON.stringify(peTicks("build-box")));
+      peBody("build-box").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && !peAsked[0].includes("maintainer/maity") && JSON.stringify(peSent) === JSON.stringify([["DELETE", "/projects/maintainer/sample/runners/rnr-0003"]]),
+        "runners: Save does not detach a project attached elsewhere that was not touched here " + JSON.stringify([peAsked, peSent]));
+    });
+    // One save at a time: from the press on, while the agents are read for the question, the
+    // boxes, Save and Cancel are held; a second Save asks and sends nothing more.
+    await peStep("runners: one save at a time", async () => {
+      peReset(); peAnswer = true;
+      peAttached["rnr-0002"] = ["maintainer/sample"]; await peRedraw();
+      await peOpen("home-laptop");
+      peTick("home-laptop", "maintainer/sample", false);
+      const hold = peHold(); peCountGate = hold.gate;
+      peBody("home-laptop").dispatch("submit"); await tick();
+      const held = peHeldNow("home-laptop");
+      peBody("home-laptop").dispatch("submit"); await tick();
+      btn(peBody("home-laptop"), "Cancel").click(); await tick();
+      const open = !peBody("home-laptop").hidden;
+      peCountGate = null; hold.open(); await settle();
+      expect(held, "runners: while a save runs its boxes, Save and Cancel are disabled");
+      expect(open && peAsked.length === 1 && JSON.stringify(peSent) === JSON.stringify([["DELETE", "/projects/maintainer/sample/runners/rnr-0002"]]),
+        "runners: a second Save and Cancel while a save runs do nothing: one question, one request " + JSON.stringify([open, peAsked.length, peSent]));
+      expect(!btn(peBody("home-laptop"), "Save").disabled && !btn(peBody("home-laptop"), "Cancel").disabled, "runners: the form is free again once the save ended");
+    });
+    // The agents a detach closes, unknown when neither the attachment nor the runner's own list
+    // could be read: said so, never "nothing runs".
+    await peStep("runners: an unknown count", async () => {
+      peReset(); peAnswer = false;
+      peAttached["rnr-0002"] = ["maintainer/maity"]; peLinesFail = true; await peRedraw();
+      peCountFail = true;
+      peTick("home-laptop", "maintainer/maity", false);
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && peAsked[0] === "Detach home-laptop from 1 project?\n"
+        + "maintainer/maity: how many agents it runs there could not be read; the hub closes the placements of any it runs there, and the runner stops them." && !peSent.length,
+        "runners: the question says when the agents a detach closes could not be read " + JSON.stringify(peAsked));
+      peReset(); peLinesFail = false; await peRedraw();
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(peAsked.length === 1 && !peAsked[0].includes("could not be read"), "runners: with the runner's own list read, the question counts from it " + JSON.stringify(peAsked));
+      peCountFail = false;
+      btn(peBody("home-laptop"), "Cancel").click(); await tick();
+    });
+    // Left while the agents are read: no question on the next page, nothing sent.
+    await peStep("runners: leaving during a save", async () => {
+      peReset(); peAnswer = true;
+      await peOpen("home-laptop");
+      peTick("home-laptop", "maintainer/maity", false);
+      const hold = peHold(); peCountGate = hold.gate;
+      peBody("home-laptop").dispatch("submit"); await tick();
+      await go("#/all");
+      peCountGate = null; hold.open(); await settle();
+      expect(!peAsked.length && !peSent.length, "runners: a save whose page was left asks nothing and sends nothing " + JSON.stringify([peAsked, peSent]));
+      await go("#/runners"); await settle();
+    });
+    // A periodic read during a save draws new runners: the answers go onto the one drawn now,
+    // and a project attached elsewhere meanwhile stays, even when the read after fails.
+    await peStep("runners: a redraw during a save", async () => {
+      peReset();
+      await peOpen("fresh-box");
+      peTick("fresh-box", "maintainer/maity", true);
+      const hold = peHold(); pePostGate = hold.gate;
+      peBody("fresh-box").dispatch("submit"); await tick();
+      peAttached["rnr-0098"] = ["maintainer/sample"]; await peRedraw();
+      const heldOnRedraw = peHeldNow("fresh-box");
+      peRunnersFail = true; pePostGate = null; hold.open(); await settle();
+      peRunnersFail = false;
+      expect(heldOnRedraw, "runners: a redraw during a save draws the form held");
+      expect(peTicked("fresh-box", [["maintainer/maity", true], ["maintainer/sample", true]]) && text(peResult("fresh-box")).includes("Allowed in maintainer/maity."),
+        "runners: a save's answers go onto the runner drawn now, a project attached meanwhile kept, though the read after failed " + JSON.stringify(peTicks("fresh-box")));
+    });
+    // already_attached counts as done.
+    await peStep("runners: already attached", async () => {
+      peReset(); peAttached["rnr-0003"] = ["maintainer/maity"]; await peRedraw();
+      peRefuse["POST maintainer/sample"] = new win.Maity.api.ApiError("the runner is attached already", 409, "/projects/maintainer/sample/runners", "already_attached");
+      await peOpen("build-box");
+      peTick("build-box", "maintainer/sample", true);
+      peAttached["rnr-0003"] = ["maintainer/maity", "maintainer/sample"]; // attached elsewhere, not drawn yet
+      peBody("build-box").dispatch("submit"); await settle();
+      delete peRefuse["POST maintainer/sample"];
+      expect(text(peResult("build-box")).includes("Allowed in maintainer/sample; it was already.") && text(peResult("build-box")).includes("Saved.")
+        && peTicked("build-box", [["maintainer/maity", true], ["maintainer/sample", true]]),
+        "runners: an attach the hub answers already_attached is said as done, its box ticked " + JSON.stringify(text(peResult("build-box"))));
+    });
+    // capabilities.projects [] is a report that allows nothing: both marked, not "unreported".
+    await peStep("runners: an empty capabilities.projects", async () => {
+      peExtra[0].capabilities = { projects: [] }; await peRedraw();
+      expect(peBody("fresh-box").querySelectorAll(".flag-inline").length === 2 && !text(peBody("fresh-box")).includes("has not reported its configuration"),
+        "runners: a runner reporting no projects marks every box, and is not unreported");
+      peExtra[0].capabilities = null; await peRedraw();
+    });
+    // The list follows the projects one administers as GET /me reads them again.
+    await peStep("runners: the list follows the session's projects", async () => {
+      let demoted = ["maintainer/sample"], added = [];
+      win.Maity.api.get = (p, ...rest) => (p !== "/me" ? peGet(p, ...rest) : peGet(p, ...rest).then((me) => Object.assign({}, me,
+        { projects: me.projects.map((x) => (demoted.includes(x.full_name) ? Object.assign({}, x, { trust: "member" }) : x)).concat(added) })));
+      peReset(); peAnswer = true;
+      peAttached["rnr-0002"] = ["maintainer/maity"]; await peRedraw();
+      await peOpen("home-laptop");
+      peTick("home-laptop", "maintainer/sample", true);
+      await peRedraw(); await peRedraw();
+      expect(JSON.stringify(peTicks("home-laptop").map((x) => x[0])) === JSON.stringify(["maintainer/maity"]),
+        "runners: a project one no longer administers leaves Edit projects at the next redraw " + JSON.stringify(peTicks("home-laptop")));
+      peBody("home-laptop").dispatch("submit"); await settle();
+      expect(!peSent.length && !peAsked.length, "runners: a change on a project one no longer administers is dropped, Save sends nothing for it " + JSON.stringify(peSent));
+      demoted = []; await peRedraw(); await peRedraw();
+      expect(peTicked("home-laptop", [["maintainer/maity", true], ["maintainer/sample", false]]),
+        "runners: administered again, the dropped change does not come back " + JSON.stringify(peTicks("home-laptop")));
+      // Two names that read alike with the slash made a hyphen: each label is its own box's.
+      added = [{ id: "prj-ab0000000001", slug: "c", full_name: "a-b/c", name: "C", state: "build", trust: "owner", role: "coder" },
+        { id: "prj-ab0000000002", slug: "b-c", full_name: "a/b-c", name: "B-c", state: "build", trust: "owner", role: "coder" }];
+      await peRedraw(); await peRedraw();
+      const twins = ["a-b/c", "a/b-c"].map((n) => peBoxes("home-laptop").find((b) => peName(b) === n));
+      const twinLabels = twins.map((b) => b && peBody("home-laptop").querySelectorAll("label").filter((l) => l.getAttribute("for") === b.getAttribute("id")));
+      expect(twins.every(Boolean) && twins[0].getAttribute("id") !== twins[1].getAttribute("id")
+        && twinLabels.every((ls, i) => ls.length === 1 && ls[0].childNodes.includes(twins[i]) && text(ls[0]).includes(["a-b/c", "a/b-c"][i])),
+        "runners: a-b/c and a/b-c get boxes of their own, each label naming its own box " + JSON.stringify(twins.map((b) => b && b.getAttribute("id"))));
+      added = []; demoted = ["maintainer/sample"];
+      peAttached["rnr-0002"] = ["maintainer/maity", "maintainer/sample"];
+      await peRedraw(); await peRedraw();
+      expect(text(peBody("home-laptop")).includes("It is also allowed in maintainer/sample, which you do not administer; those stay as they are."),
+        "runners: a project it is allowed in that one does not administer is named, not listed");
+      demoted = ["maintainer/sample", "maintainer/maity"];
+      await peRedraw(); await peRedraw();
+      expect(!peBoxes("home-laptop").length && text(peBody("home-laptop")).includes("You administer no project to allow it in.") && !btn(peBody("home-laptop"), "Save"),
+        "runners: administering no project, Edit projects says so and offers no Save");
+      win.Maity.api.get = peGet;
+      await peRedraw(); await peRedraw();
+    });
+    // A project one stops administering while a save runs (review A3247): the session's projects
+    // read again (GET /me) while the agents are counted, or between two writes. Its change is
+    // neither asked about nor sent, and the card says so; the hub would let the owner detach.
+    {
+      let demoted = [];
+      const peMe = (p, ...rest) => (p !== "/me" ? peGet(p, ...rest) : peGet(p, ...rest).then((me) => Object.assign({}, me,
+        { projects: me.projects.map((x) => (demoted.includes(x.full_name) ? Object.assign({}, x, { trust: "member" }) : x)) })));
+      const peNotAdmin = "maintainer/sample: not changed: you no longer administer it.";
+      await peStep("runners: admin taken while the agents are read", async () => {
+        win.Maity.api.get = peMe; demoted = [];
+        peReset(); peAnswer = true;
+        peAttached["rnr-0002"] = ["maintainer/maity", "maintainer/sample"]; await peRedraw(); await peRedraw();
+        await peOpen("home-laptop");
+        peTick("home-laptop", "maintainer/maity", false); peTick("home-laptop", "maintainer/sample", false);
+        const hold = peHold(); peCountGate = hold.gate;
+        peBody("home-laptop").dispatch("submit"); await tick();
+        demoted = ["maintainer/sample"]; await peRedraw(); await peRedraw();
+        peCountGate = null; hold.open(); await settle();
+        expect(peAsked.length === 1 && peAsked[0] === "Detach home-laptop from 1 project?\n"
+          + "maintainer/maity: the hub closes the placements of the 2 agents it runs there, and the runner stops them."
+          && JSON.stringify(peSent) === JSON.stringify([["DELETE", "/projects/maintainer/maity/runners/rnr-0002"]])
+          && text(peResult("home-laptop")).includes(peNotAdmin) && text(peResult("home-laptop")).includes("Detached from maintainer/maity."),
+          "runners: a project one stops administering while the agents are read is not in the question and not detached " + JSON.stringify([peAsked, peSent, text(peResult("home-laptop"))]));
+      });
+      await peStep("runners: admin taken on the only project to detach", async () => {
+        demoted = []; await peRedraw(); await peRedraw();
+        peReset(); peAnswer = true;
+        peAttached["rnr-0002"] = ["maintainer/sample"]; await peRedraw();
+        await peOpen("home-laptop");
+        peTick("home-laptop", "maintainer/sample", false);
+        const hold = peHold(); peCountGate = hold.gate;
+        peBody("home-laptop").dispatch("submit"); await tick();
+        demoted = ["maintainer/sample"]; await peRedraw(); await peRedraw();
+        peCountGate = null; hold.open(); await settle();
+        expect(!peAsked.length && !peSent.length && text(peResult("home-laptop")).includes(peNotAdmin),
+          "runners: nothing left to detach once admin is taken: no question, nothing sent, said on the card " + JSON.stringify([peAsked, peSent, text(peResult("home-laptop"))]));
+      });
+      await peStep("runners: admin taken between two writes", async () => {
+        demoted = []; await peRedraw(); await peRedraw();
+        peReset(); peAnswer = true;
+        peAttached["rnr-0002"] = ["maintainer/sample"]; await peRedraw();
+        await peOpen("home-laptop");
+        peTick("home-laptop", "maintainer/maity", true); peTick("home-laptop", "maintainer/sample", false);
+        const hold = peHold(); pePostGate = hold.gate;
+        peBody("home-laptop").dispatch("submit"); await settle();
+        demoted = ["maintainer/sample"]; await peRedraw(); await peRedraw();
+        pePostGate = null; hold.open(); await settle();
+        expect(peAsked.length === 1 && JSON.stringify(peSent) === JSON.stringify([["POST", "/projects/maintainer/maity/runners", { runner_id: "rnr-0002" }]])
+          && text(peResult("home-laptop")).includes("Allowed in maintainer/maity.") && text(peResult("home-laptop")).includes(peNotAdmin)
+          && text(peResult("home-laptop")).includes("1 change did not go through."),
+          "runners: a queued write on a project one stopped administering meanwhile is skipped and said " + JSON.stringify([peSent, text(peResult("home-laptop"))]));
+      });
+      demoted = []; win.Maity.api.get = peGet; peCountGate = null; pePostGate = null;
+      await peRedraw(); await peRedraw();
+    }
+    win.Maity.api.getAll = peAll; win.Maity.api.post = pePost; win.Maity.api.del = peDel; win.Maity.api.get = peGet; win.confirm = peConfirm;
+    peProto.focus = peFocus; document.activeElement = undefined;
+    await go("#/all"); await go("#/runners"); await tick();
+  }
   // Re-pair keeps the runner and the configuration.
   btn(card("home-laptop"), "Re-pair").click(); await tick(); await tick(); await tick();
   expect(rWrites.some((w) => JSON.stringify(w[2]) === JSON.stringify({ runner_id: "rnr-0002" })) && text(main.querySelector(".pair-steps")).includes("Keep your existing configuration"),
@@ -4122,9 +5045,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "sudo -u maity-runner mv /var/lib/maity-runner/state/credential /var/lib/maity-runner/state/credential.old"])
     && /^cd \/ && printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo -u maity-runner -H maity-runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file - --config \/etc\/maity-runner\/runner\.toml$/.test(rpLines[2])
     && JSON.stringify(rpLines.slice(3)) === JSON.stringify(["sudo systemctl restart maity-runner",
+      "systemctl status maity-runner", "journalctl -u maity-runner", "sudo journalctl -u maity-runner --no-pager",
       "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
     && !rpService.querySelector(".runner-config") && rpService.querySelectorAll(".pair-line-step").length === 1,
-    "runners: a service's re-pair stops it, moves the credential aside, pairs as maity-runner with install's file, starts and checks it " + JSON.stringify(rpLines));
+    "runners: a service's re-pair stops it, moves the credential aside, pairs as maity-runner with install's file, starts it, shows its status and log, and checks it " + JSON.stringify(rpLines));
+  // The re-pair's start has the first pairing's status and log lines (review A3245), each with
+  // its copy button and none inside a sentence.
+  expect(text(rpService).includes("See its status and its log:")
+    && text(rpService).includes("If the log shows no entries, your user may not read the system journal. Then read it with sudo, without the pager:")
+    && !rpService.querySelector("code")
+    && rpService.querySelectorAll("button").filter((b) => text(b) === "Copy").length === rpLines.length,
+    "runners: a service's re-pair says how to see its status and log after the restart, every line with its copy button");
   expect(rpTerminal.querySelectorAll("pre.paste-line").map((p) => text(p)).includes("mv ~/.local/state/maity-runner/credential ~/.local/state/maity-runner/credential.old"),
     "runners: the terminal's re-pair moves the default state directory's credential aside");
   await fireIntervals(); await tick();
@@ -5481,6 +6412,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = coGetOther;
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 4; k++) await tick();
   expect(chatOther() && chatOther().getAttribute("href") === "#/maintainer/maity/chat/new?with=agt-b", "members: another owner's agent's Chat is a new group chat with it chosen");
+  // Where group chats are not loaded, no new one is offered; a member's page follows the same rule (M.dom.chatHref).
+  const coGroup = win.Maity.groupChat;
+  win.Maity.groupChat = undefined;
+  await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 4; k++) await tick();
+  expect(!chatOther() && chatOf("Agent A"), "members: without group chats no new group chat from a row, one's own agent's chat stays");
+  win.Maity.groupChat = coGroup;
   win.Maity.api.get = (p) => (p === "/projects/maintainer/maity" ? coGet(p).then((x) => Object.assign({}, x, { state: "archived" })) : coGetOther(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 4; k++) await tick();
   expect(!chatOther() && chatOf("Agent A"), "members: a closed project offers no new group chat from a row, one's own agent's chat stays");
@@ -10587,10 +11524,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("No conversation of yours"), "unknown conversation id reported");
 
   // A new profile's handle, free or taken while it is typed (§6.3); a deleted profile frees its handle.
+  // GET /agents never lists a deleted profile (§6.3; the fixture hub as the hub), so the page needs
+  // no filter of its own (tsk-j58bws3b3e8e): the tombstone stands in the fixtures, not in the answer.
   const hcAll = win.Maity.api.getAll;
-  win.Maity.api.getAll = (p) => (p === "/agents"
-    ? hcAll(p).then((r) => ({ items: r.items.concat([{ id: "agt-old", handle: "old-one", display_name: "Old one", owner_id: "hum-maintainer", memberships: [], deleted_at: "2026-10-01T00:00:00Z" }]), next_cursor: null }))
-    : hcAll(p));
+  const hcFixtures = win.Maity.api.fixturesLive()["agents.json"];
+  hcFixtures.items.push({ id: "agt-old", handle: "old-one", display_name: "Old one", owner_id: "hum-maintainer", memberships: [], deleted_at: "2026-10-01T00:00:00Z" });
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/join"); for (let k = 0; k < 4; k++) await tick();
   byId("join-agent").value = ""; byId("join-agent").dispatch("change");
   const hcType = (v) => { byId("join-handle").value = v; byId("join-handle").dispatch("input"); };
@@ -10603,6 +11541,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(hcState()) === "@agent-zz is free." && hcState().className.includes("ok"), "handle check: an unused handle is free");
   hcType("old-one");
   expect(text(hcState()) === "@old-one is free.", "handle check: a deleted profile does not block its handle");
+  hcFixtures.items = hcFixtures.items.filter((a) => a.id !== "agt-old");
   hcType("a_");
   expect(text(hcState()).startsWith("Not a handle yet: Lowercase letters") && hcState().className.includes("field-error"), "handle check: the pattern is said too");
   // An upper-case letter has its own word, before anything is sent, and nothing is lower-cased (tsk-pxc5cx4hgb0y).
@@ -11138,6 +12077,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   mjFeed = [{ seq: 10100, kind: "member_joined", actor: { member_id: "agt-x" }, payload: {} }];
   await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
   expect(jpPanel() === mjBefore && mjMembers > mjMembersBefore, "join: an agent joining reads the members again while the panel is closed, the panel kept");
+  // That read failing is said in the status line (tsk-3jt5w07yskb6), not swallowed.
+  win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/members" ? Promise.reject(new Error("members down")) : jfAll(p));
+  mjFeed = [{ seq: 10100, kind: "member_joined", actor: { member_id: "agt-x" }, payload: {} }];
+  await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
+  expect(text(main).includes("Could not read your agents again: members down"), "join: a failed read after an agent joined is said in the status line");
+  win.Maity.api.getAll = (p) => { if (p === "/projects/maintainer/maity/joins") mjReads++; if (p === "/projects/maintainer/maity/members") mjMembers++; return jfAll(p); };
   await joinAny(); await tick();
   const mjOpen = jpPanel();
   mjReads = 0;
@@ -11762,6 +12707,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, enrolled_at: "2026-10-20T09:00:00Z", recovery_codes_left: 3, last_used_at: null, required: true, via: "totp" }) : secGet(p));
   await go("#/account/security"); await secPass();
   expect(secBtn("New recovery codes") && !secBtn("Turn off"), "security: a required factor cannot be turned off here");
+  // A key rotation (§2.8.1, tsk-zrq6xd39axpw): codes that end with it are warned of; after it, or
+  // once all are used, none work, and the page says so rather than a count; new codes either way.
+  const secState = (left, expiring) => (p) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, enrolled_at: "2026-10-20T09:00:00Z",
+    recovery_codes_left: left, recovery_codes_expiring: expiring, last_used_at: null, required: false, via: "totp" }) : secGet(p));
+  win.Maity.api.get = secState(10, 10);
+  await go("#/account/security"); await secPass();
+  expect(text(secBox()).includes("Your recovery codes stop working soon: this hub is changing its key, and codes made before the change end with it. Make new ones below.")
+    && secBtn("New recovery codes"), "security: codes that end with the key rotation are warned of, new ones offered");
+  win.Maity.api.get = secState(0, 0);
+  await go("#/account/security"); await secPass();
+  expect(text(secBox()).includes("You have no recovery codes that work.") && !text(secBox()).includes("stop working soon") && secBtn("New recovery codes"),
+    "security: no working recovery codes is said, new ones offered");
+  win.Maity.api.get = secState(8, 0);
+  await go("#/account/security"); await secPass();
+  expect(!text(secBox()).includes("stop working soon") && !text(secBox()).includes("no recovery codes that work"), "security: working codes, no warning");
+  // With the factor off for the instance, new codes are refused: no warning asks for them.
+  win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.resolve({ instance_off: true, enrolled: true, enrolled_at: "2026-10-20T09:00:00Z",
+    recovery_codes_left: 10, recovery_codes_expiring: 10, last_used_at: null, required: false, via: null }) : secGet(p));
+  await go("#/account/security"); await secPass();
+  expect(!text(secBox()).includes("stop working soon"), "security: no codes warning while the instance has the factor off");
   win.Maity.api.get = secGet;
   await win.Maity.api.post("/auth/second-factor/totp/confirm", { code: "123456" });
   // A view left open when the hub moves the session into enrolment (§2.8.5): a real refusal, through the
@@ -12481,6 +13446,68 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(raRedact() && raRedact().querySelectorAll("li").length === 5, "jour fixe report: its summary, findings and proposals may be removed by an invited human");
     win.Maity.api.post = raPost; win.Maity.api.del = raDel;
   }
+  // The round's actions when a read fails (tsk-ep6n18b16wq3): a failed read of the preferences sends no decision,
+  // a failed read of one's own answer or of the answers is said, never drawn as none; the admin team is ctx.canAdmin.
+  {
+    const rfGet = win.Maity.api.get, rfPost = win.Maity.api.post;
+    const rfPosts = [];
+    const rfDown = (p) => Promise.reject(new win.Maity.api.ApiError("down", 503, p, "unavailable", {}));
+    let rfFail = () => false, rfCanned = () => null, rfRound = (x) => x;
+    win.Maity.api.get = (p) => (rfFail(p) ? rfDown(p) : rfCanned(p) ? Promise.resolve(rfCanned(p))
+      : /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? rfGet(p).then(rfRound) : rfGet(p));
+    win.Maity.api.post = (p, b) => {
+      if (!p.includes("/jour-fixe/rounds/")) return rfPost(p, b);
+      rfPosts.push([p.replace(/^.*\/rounds\//, ""), JSON.parse(JSON.stringify(b))]);
+      return Promise.resolve({});
+    };
+    // The report with a decision: the preferences not read, nothing is sent, the form and its choices stay for another try.
+    rfRound = (x) => (x.id === "jfx-s1" ? Object.assign({}, x, { status: "reporting", report: null }) : x);
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); for (let k = 0; k < 10; k++) await tick();
+    const rfRep = () => main.querySelector("section.jfa-report-form");
+    byId("jfa-report-summary").value = "Kept.";
+    // The shim's select has no first option chosen by itself, as a browser's has: each row's triage is set.
+    byId("jfa-triage-t1-s1").value = "adopt"; byId("jfa-triage-t1-s1-reason").value = "Within the rules."; byId("jfa-triage-t1-s2").value = "to_owner";
+    rfFail = (p) => p === "/me/preferences";
+    rfRep().querySelector("form").dispatch("submit"); for (let k = 0; k < 12; k++) await tick();
+    expect(rfPosts.length === 0 && text(rfRep()).includes("Not sent: your preferences could not be read") && text(rfRep()).includes("down")
+      && byId("jfa-report-summary").value === "Kept." && byId("jfa-triage-t1-s1").value === "adopt",
+      "jour fixe report: a failed preferences read sends no decision, says so, and keeps the form " + JSON.stringify(rfPosts));
+    rfFail = () => false;
+    const rfSaid = text(rfRep());
+    rfRep().querySelector("form").dispatch("submit"); for (let k = 0; k < 40 && !rfPosts.length; k++) await tick();
+    const rfPrefs = await rfGet("/me/preferences");
+    expect(rfPosts.length === 1 && rfPosts[0][0] === "jfx-s1/report" && rfPosts[0][1].proposals[0].decision.basis.preferences_version === rfPrefs.version,
+      "jour fixe report: tried again, the decision names the preferences version read " + JSON.stringify([rfPosts, rfPrefs.version, rfSaid.slice(-160), rfRep() && text(rfRep()).slice(-160)]));
+    // One's own answer not read while the window is open: the error, no empty answer form.
+    rfRound = (x) => (x.id === "jfx-s2" ? Object.assign({}, x, { status: "answering" }) : x);
+    rfFail = (p) => p.endsWith("/jfx-s2/answers?mine=true");
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s2"); for (let k = 0; k < 10; k++) await tick();
+    const rfOwn = main.querySelector("section.jfa-answer");
+    expect(rfOwn && text(rfOwn).includes("Your answer could not be read: down") && !main.querySelector("form.jfa-answer-form") && !text(rfOwn).includes("Your answer, by name"),
+      "jour fixe answer: a failed read of one's own answer is said, no empty form in its place");
+    // The answers not read by their moderator: the error, and no statement form on an empty list of names.
+    rfRound = (x) => (x.id === "jfx-s3" ? Object.assign({}, x, { status: "statement", statement: null }) : x);
+    rfFail = (p) => p.endsWith("/jfx-s3/answers");
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s3"); for (let k = 0; k < 10; k++) await tick();
+    const rfAnswers = main.querySelector("section.jfa-answers");
+    expect(rfAnswers && text(rfAnswers).includes("The answers could not be read: down") && !rfAnswers.querySelector("ol") && !main.querySelector("section.jfa-statement"),
+      "jour fixe answers: a failed read is said, no statement form drawn on it");
+    // The admin team: a human whom the project's governance rule admits (owner or admin, never a proxy); no agent.
+    rfFail = () => false; rfRound = (x) => x;
+    rfCanned = (p) => (p.endsWith("/answers") ? { items: [] } : null);
+    const rfTeam = async (kind, trust, role) => {
+      const ctx = { me: { id: "mem-rf", kind }, trust, role, canAdmin: win.Maity.trust.governs({ trust, role }), base: "/projects/maintainer/sample", project: {}, members: [] };
+      const r = { id: "jfx-s1", status: "reported", moderator: { member_id: "mem-other" }, participants: [], invited: [], report: { summary: "S", findings: [], proposals: [] } };
+      const out = await win.Maity.jourFixeAct.parts(ctx, r, () => {});
+      const has = (c) => out.some((n) => (n.getAttribute("class") || "").split(" ").includes(c));
+      return has("jfa-report-redact") && has("jfa-answers");
+    };
+    const rfTeams = [await rfTeam("human", "owner", "member"), await rfTeam("human", "admin", "developer"), await rfTeam("human", "owner", "proxy"),
+      await rfTeam("human", "member", "developer"), await rfTeam("agent", "admin", "developer")];
+    expect(JSON.stringify(rfTeams) === JSON.stringify([true, true, false, false, false]),
+      "jour fixe: the admin team is a human owner or admin, never a proxy, never an agent " + JSON.stringify(rfTeams));
+    win.Maity.api.get = rfGet; win.Maity.api.post = rfPost;
+  }
   // Organisations (docs/api.md §6.26) under the account: the list and a new one, then one organisation's
   // members, invitations, settings and deletion, each refusal of the hub in words.
   await go("#/account/orgs"); for (let k = 0; k < 4; k++) await tick();
@@ -12603,15 +13630,92 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     if (typed) typed.value = "Typed, not saved";
     mb("agt-x").click(); for (let k = 0; k < 4; k++) await tick();
     expect(!typed || byId("agent-name-agt-b").value === "Typed, not saved", "agents page: opening another row keeps what is typed in an open one");
-    // A revocation in the open row reads that project's members again for the row's instance count.
-    const rcGets = [], rcAll = win.Maity.api.getAll, rcConfirm = win.confirm;
-    win.Maity.api.getAll = (p) => { rcGets.push(p); return rcAll(p); };
+    // A failed read of the instance count after a revocation is said above the list
+    // (tsk-3jt5w07yskb6), and only by the newest read of the list still shown (review of PR #2422).
+    // The revocations here are answered without touching the fixtures: the one below revokes.
+    const rcGets = [], rcAll = win.Maity.api.getAll, rcConfirm = win.confirm, rcPost = win.Maity.api.post, rcPatch = win.Maity.api.patch;
+    const RCM = "/projects/maintainer/maity/members";
+    const rcRow = () => main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-b");
+    const rcCount = () => text(rcRow().querySelectorAll("td")[1]);
+    const rcRevoke = () => {
+      const box = main.querySelectorAll("tr.agent-manage").find((tr) => tr.getAttribute("id") === "agent-manage-agt-b");
+      const part = box && box.querySelectorAll(".agent-instances").find((d) => d.getAttribute("data-project") === "maintainer/maity");
+      return part && part.querySelectorAll("button").find((b) => text(b) === "Revoke");
+    };
+    const rcFailed = () => text(main).includes("Your agents could not be read again");
+    // The next members reads: each "ok", "fail", or held ({ n }: answers agt-b with n active instances when released).
+    let rcPlan = [];
+    const rcHeld = [];
+    win.Maity.api.getAll = (p) => {
+      rcGets.push(p);
+      if (p !== RCM || !rcPlan.length) return rcAll(p);
+      const how = rcPlan.shift();
+      if (how === "ok") return rcAll(p);
+      if (how === "fail") return Promise.reject(new Error("members down"));
+      return new Promise((resolve, reject) => {
+        rcHeld.push(() => (how.fail ? reject(new Error("members down"))
+          : rcAll(p).then((r) => resolve(Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-b"
+            ? Object.assign({}, x, { instances: Array.from({ length: how.n }, (_, i) => ({ instance: "i" + i, revoked_at: null })) }) : x)) })), reject)));
+      });
+    };
+    const rcSettle = async () => { for (let k = 0; k < 8; k++) await tick(); };
+    const rcOpen = async () => {
+      rcPlan = []; rcHeld.length = 0;
+      await go("#/agents"); await rcSettle();
+      const open = rcRow() && rcRow().querySelector("button.agent-manage");
+      if (open && open.getAttribute("aria-expanded") !== "true") { open.click(); await rcSettle(); }
+    };
     win.confirm = () => true;
-    const rcBox = main.querySelectorAll("tr.agent-manage").find((tr) => tr.getAttribute("id") === "agent-manage-agt-b")
-      .querySelectorAll(".agent-instances").find((d) => d.getAttribute("data-project") === "maintainer/maity");
-    const rcBtn = rcBox && rcBox.querySelectorAll("button").find((b) => text(b) === "Revoke");
-    if (rcBtn) { rcBtn.click(); for (let k = 0; k < 8; k++) await tick(); }
-    expect(rcBtn && rcGets.includes("/projects/maintainer/maity/members"), "agents page: a revocation in an open row reads the members again for the instance count");
+    win.Maity.api.post = (p, b) => (p.endsWith("/revoke") ? Promise.resolve({}) : rcPost(p, b));
+    // Failed, said; a later read that goes through takes the failure back.
+    await rcOpen();
+    rcPlan = ["fail"];
+    if (rcRevoke()) { rcRevoke().click(); await rcSettle(); }
+    expect(rcRevoke() && rcFailed() && text(main).includes("Your agents could not be read again: members down"), "agents page: a failed read of the instance count is said above the list");
+    rcPlan = ["ok"];
+    if (rcRevoke()) { rcRevoke().click(); await rcSettle(); }
+    expect(rcRevoke() && !rcFailed(), "agents page: a later read of the instance count that goes through takes the failure back");
+    // A read refused after a profile change drew the list again: the change's words stay.
+    await rcOpen();
+    rcPlan = [{ fail: true }];
+    if (rcRevoke()) { rcRevoke().click(); await rcSettle(); }
+    // The change answered without touching the fixtures, the list read again behind it.
+    win.Maity.api.patch = (p, b) => Promise.resolve(Object.assign({ id: "agt-b" }, b));
+    const rcName = byId("agent-name-agt-b");
+    const rcForm = rcName && main.querySelectorAll("form.agent-edit").find((f) => f.querySelectorAll("input").includes(rcName));
+    if (rcForm) { rcName.value = "Agent B, saved"; rcForm.dispatch("submit"); }
+    await rcSettle();
+    win.Maity.api.patch = rcPatch;
+    const rcSaved = text(main).includes("Saved.");
+    if (rcHeld[0]) rcHeld[0]();
+    await rcSettle();
+    expect(rcForm && rcHeld.length === 1 && rcSaved && text(main).includes("Saved.") && !rcFailed(),
+      "agents page: an older instance count refused after a profile change keeps the change's words");
+    // Two reads at once for one row: only the newest writes the count.
+    await rcOpen();
+    rcPlan = [{ n: 5 }, { n: 2 }];
+    if (rcRevoke()) { rcRevoke().click(); await tick(); rcRevoke().click(); await tick(); }
+    if (rcHeld[1]) rcHeld[1]();
+    await rcSettle();
+    const rcNewest = rcCount();
+    if (rcHeld[0]) rcHeld[0]();
+    await rcSettle();
+    expect(rcHeld.length === 2 && rcCount() === rcNewest,
+      "agents page: of two reads of a row's count, an older one answering last does not write it (" + rcNewest + " -> " + rcCount() + ")");
+    win.Maity.api.post = rcPost;
+    // The page as it was, every row open; then a revocation in the open row reads that project's
+    // members again for the row's instance count, said without a failure.
+    rcPlan = [];
+    await go("#/agents"); await rcSettle();
+    for (let guard = 0; guard < 10; guard++) {
+      const closed = main.querySelectorAll("button.agent-manage").find((b) => b.getAttribute("aria-expanded") === "false");
+      if (!closed) break;
+      closed.click(); await rcSettle();
+    }
+    rcGets.length = 0;
+    const rcBtn = rcRevoke();
+    if (rcBtn) { rcBtn.click(); await rcSettle(); }
+    expect(rcBtn && rcGets.includes(RCM) && !rcFailed(), "agents page: a revocation in an open row reads the members again for the instance count");
     win.Maity.api.getAll = rcAll; win.confirm = rcConfirm;
   }
   const agCards = () => main.querySelectorAll("li.agent-card");
@@ -15150,6 +16254,67 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(szOf(1023) === "1023 B" && szOf(1536) === "1.5 KB" && szOf(20480) === "20 KB" && szOf(1572864) === "1.5 MB", "attachments: sizes stay as they read " + szOf(1023));
   const twords = win.Maity.trust.tokenWords;
   expect(twords("trust:admin") === "every admin" && twords("role:red-team") === "every red-team" && twords("role:legal") === "every legal" && twords("trust:steward") === "every steward" && twords("other") === "other", "trust: a token in its words");
+  // The reporting-line helpers Team's Manage, an owner's Reports to and the join panel share (tsk-j58bws3b3e8e).
+  {
+    const ccT = win.Maity.trust;
+    // a → b → c, c reports to nobody; d and e report to each other, a loop of the data's own.
+    const ccList = [{ id: "a", reports_to: "b" }, { id: "b", reports_to: "c" }, { id: "c", reports_to: null },
+      { id: "d", reports_to: "e" }, { id: "e", reports_to: "d" }];
+    const cc = (m, boss) => ccT.closesCircle(ccList, { id: m }, boss);
+    expect(cc("a", "a") && cc("b", "a") && cc("c", "a") && cc("c", "b"),
+      "trust: closesCircle finds a member reporting to itself, to its own report, and to the end of a longer line");
+    expect(!cc("a", "c") && !cc("x", "a") && !cc("a", "unknown") && !cc("a", "d") && !cc("x", null) && !ccT.closesCircle(null, { id: "a" }, "b"),
+      "trust: closesCircle lets a boss above, an unknown boss, a loop that never reaches the member and no list through");
+    expect(ccT.isConsent({ class: "consent", id: "req-1" }) && !ccT.isConsent({ class: "consent", id: "nte-1" })
+      && !ccT.isConsent({ class: "notice", id: "req-1" }) && !ccT.isConsent({ id: "req-1" }) && !ccT.isConsent(null) && !ccT.isConsent({ class: "consent" }),
+      "trust: isConsent only for a consent request's answer (class consent, a req- id)");
+    const bxCtx = { me: { id: "hum-me", kind: "human" }, members: [
+      { id: "hum-me", kind: "human", handle: "me", display_name: "Me" },
+      { id: "agt-1", kind: "agent", owner_id: "hum-me", handle: "bot", name: "me/bot", display_name: "My Bot" },
+      { id: "agt-2", kind: "agent", owner_id: "hum-x", handle: "bot", name: "x/bot", display_name: "Their Bot" },
+      { id: "hum-x", kind: "human", handle: "x", display_name: "X" }] };
+    const bx = (id) => ccT.bossLabel(bxCtx, bxCtx.members.find((x) => x.id === id));
+    expect(JSON.stringify(["hum-me", "agt-1", "agt-2", "hum-x"].map(bx)) === JSON.stringify(["you (Me)", "My Bot (@me/bot)", "Their Bot (@x/bot), waits for consent", "X (@x), waits for consent"])
+      && ccT.ownBoss(bxCtx, bxCtx.members[1]) && !ccT.ownBoss(bxCtx, bxCtx.members[2]) && !ccT.ownBoss(bxCtx, bxCtx.members[3]),
+      "trust: a boss's option names oneself, one's own agent by its handle, and anyone else as waiting for consent " + JSON.stringify(["hum-me", "agt-1", "agt-2", "hum-x"].map(bx)));
+    // The presence words Team, a member's page and an agent's credentials share.
+    const pw = win.Maity.presence;
+    expect(pw.word("online") === "Online" && pw.word("paused") === "Paused" && pw.known("away") && pw.known("offline")
+      && !pw.known("revoked") && pw.word("revoked") === "revoked" && pw.word(undefined) === undefined && !pw.known("toString"),
+      "presence: a known presence in words, an unknown one as it comes");
+  }
+  // Where one of them is meant (the inbox's To row), each token has a sentence of its own with "any" (tsk-pzx7bdc3a3d1).
+  const twordsAny = win.Maity.trust.tokenWordsAny;
+  expect(twordsAny("trust:admin") === "any admin" && twordsAny("role:red-team") === "any red-team member" && twordsAny("role:ops") === "any ops member"
+    && twordsAny("role:marketing") === "any marketing member" && twordsAny("role:reviewer") === "any reviewer"
+    && twordsAny("role:legal") === "any legal member" && twordsAny("trust:steward") === "any steward member" && twordsAny("other") === "other"
+    && twords("role:legal") === "every legal", "trust: a token in its words where one of them is meant");
+  {
+    // A role named after a team or a department (red-team, blue-team, purple-team, marketing, ops) reads as one of its
+    // members in every language, never as the group: the catalogs themselves, as translators edit them (i18n/<lang>.json).
+    const anyGroups = ["blue_team", "marketing", "ops", "purple_team", "red_team"];
+    const anyWant = {
+      en: [/\bmember$/, "any red-team member", "any marketing member"],
+      de: [/^ein Mitglied (des|aus) /, "ein Mitglied des Red Teams", "ein Mitglied aus Marketing"],
+      fr: [/^un membre d/, "un membre de la red-team", "un membre du marketing"],
+      es: [/^cualquier miembro de/, "cualquier miembro del red team", "cualquier miembro de marketing"],
+      pt: [/^qualquer membro d/, "qualquer membro do red team", "qualquer membro de marketing"],
+      it: [/^qualsiasi membro d/, "qualsiasi membro del red team", "qualsiasi membro del marketing"],
+      nl: [/^een lid van /, "een lid van het red team", "een lid van marketing"],
+      ja: [/のメンバーのいずれか$/, "red-team のメンバーのいずれか", "marketing のメンバーのいずれか"],
+      ko: [/ 멤버 중 한 명$/, "red-team 멤버 중 한 명", "marketing 멤버 중 한 명"],
+      "zh-Hans": [/ 成员$/, "任一 red-team 成员", "任一 marketing 成员"],
+    };
+    const anyBad = [];
+    for (const [lang, [member, red, marketing]] of Object.entries(anyWant)) {
+      const cat = JSON.parse(fs.readFileSync(path.join(WEB, "i18n", lang + ".json"), "utf8"));
+      for (const g of anyGroups) if (!member.test(String(cat["trust.any.role." + g]))) anyBad.push(lang + " " + g + ": " + cat["trust.any.role." + g]);
+      if (cat["trust.any.role.red_team"] !== red) anyBad.push(lang + " red_team: " + cat["trust.any.role.red_team"]);
+      if (cat["trust.any.role.marketing"] !== marketing) anyBad.push(lang + " marketing: " + cat["trust.any.role.marketing"]);
+    }
+    expect(Object.keys(anyWant).length === 10 && !anyBad.length,
+      "trust: a team's or a department's role asked of one names a member of it, in all ten languages " + JSON.stringify(anyBad));
+  }
   // A 300 KB picture refused by a hub's 64 KiB body cap (no upload route yet): its own words and the real size, no 10 MiB.
   win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("the body is over 64 KiB", 413, "/x", "payload_too_large", {}));
   await atPick("chat-files", [atFile("shot300.png", PNG, 300 * 1024, "image/png")]);
@@ -15230,12 +16395,92 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!(await atPaste("chat-text", atClip([atFile("image.png", PNG, 100, "image/png")], " "))) && atRaws().length === atBefore,
     "attachments: a paste whose text is only a space pastes the text and attaches no image");
   btn(main.querySelector(".attach-pending li"), "Remove").click(); for (let k = 0; k < 4; k++) await tick();
+  // Files dropped onto the composer (tsk-2fcatmk0bwzm) take a chosen file's way: the same checks, the same words.
+  // A drag says what it carries by its types; while files are over the composer it is marked, in words too.
+  const atForm = () => main.querySelector("form.compose");
+  const atHint = () => atForm().querySelector(".attach-drop-hint");
+  const atMarked = () => !!atHint() && atForm().classList.contains("drop-files") && !atHint().hidden;
+  const atUnmarked = () => !!atHint() && !atForm().classList.contains("drop-files") && atHint().hidden === true;
+  const atDrag = async (type, data, extra) => {
+    let stopped = false;
+    atForm().dispatch(type, Object.assign({ dataTransfer: data, preventDefault() { stopped = true; } }, extra || {}));
+    for (let k = 0; k < 8; k++) await tick();
+    return stopped;
+  };
+  const atCarry = (files, types) => ({ types: types || ["Files"], files, dropEffect: "none" });
+  const atWords = () => atCarry([], ["text/plain", "text/uri-list"]);
+  expect(atHint() && text(atHint()) === "Drop the files here to attach them" && atUnmarked(),
+    "attachments: the composer's drop target is not shown until files are dragged over it");
+  const atOver = atCarry([]);
+  expect(await atDrag("dragenter", atOver) && atMarked() && atOver.dropEffect === "copy",
+    "attachments: files dragged over the composer mark it as the place to drop, by a class and in words");
+  await atDrag("dragleave", atOver, { relatedTarget: byId("chat-text") });
+  expect(atMarked(), "attachments: a drag that goes on to a part of the composer keeps the mark");
+  await atDrag("dragleave", atOver, { relatedTarget: main });
+  expect(atUnmarked(), "attachments: a drag that leaves the composer takes the mark away");
+  const atAgain = await atDrag("dragover", atOver) && atMarked();
+  await atDrag("dragleave", atOver, { relatedTarget: null });
+  const atLeft = atUnmarked();
+  const atOnce = await atDrag("dragover", atOver) && atMarked();
+  await atDrag("dragend", null);
+  expect(atAgain && atLeft && atOnce && atUnmarked(), "attachments: the mark comes back with the drag and goes when it leaves the window or ends "
+    + JSON.stringify([atAgain, atLeft, atOnce]));
+  // Text or a link dragged in is the browser's: no mark, nothing stopped, so it still drops into the field.
+  atBefore = atRaws().length;
+  expect(!(await atDrag("dragenter", atWords())) && !(await atDrag("dragover", atWords())) && atUnmarked()
+    && !(await atDrag("drop", atWords())) && atRaws().length === atBefore && atUnmarked(),
+    "attachments: a drag of text or a link is left to the browser, unmarked, and its drop attaches nothing");
+  // One file the page takes and one it refuses, in one drop: the first uploaded and pending, the second said.
+  const atBig = () => atFile("dropped-big.bin", [1, 2, 3], 10 * 1024 * 1024 + 1, "application/octet-stream");
+  await atDrag("dragover", atOver);
+  expect(await atDrag("drop", atCarry([atFile("dropped.txt", [0x68, 0x69], 2, "text/plain"), atBig()])) && atUnmarked(),
+    "attachments: a drop of files is taken from the browser, and the mark goes");
+  const atDropped = atRaws().slice(atBefore);
+  const atDropSaid = text(main.querySelector(".attach"));
+  expect(atDropped.length === 1 && atDropped[0][1] === "/projects/maintainer/maity/attachments?name=dropped.txt" && atDropped[0][2] === "text/plain"
+    && main.querySelectorAll(".attach-pending li").length === 1 && text(main.querySelector(".attach-pending li")).includes("dropped.txt")
+    && btn(main.querySelector(".attach-pending li"), "Remove") && atDropSaid.includes("Not attached: dropped-big.bin is larger than 10 MiB"),
+    "attachments: of two dropped files the one within the limit is uploaded and pending, the one over 10 MiB refused before uploading");
+  // The chooser's way with the same file says the same, word for word.
+  await atPick("chat-files", [atBig()]);
+  expect(atRaws().length === atBefore + 1 && text(main.querySelector(".attach")) === atDropSaid,
+    "attachments: a dropped file is refused in the words a chosen one is");
+  // A folded composer (a phone's Hide the composer) still takes a drop on its head: the words stay over it while
+  // files are dragged (the stylesheet's part), and a drop that is taken opens it by the composer's own way, as a
+  // quote does, so the refusal or the pending file is seen. A drop of text opens nothing.
+  const atToggle = () => atForm().querySelector(".compose-toggle");
+  const atIsFolded = () => atForm().classList.contains("compose-hidden");
+  atToggle().click(); await tick();
+  const atFolded = atIsFolded() && text(atToggle()) === "Write a message";
+  const atFoldedMark = await atDrag("dragover", atOver) && atMarked() && atIsFolded();
+  await atPick("chat-files", [atFile("clears.txt", [0x68], 1, "text/plain")]);
+  const atFoldedTaken = await atDrag("drop", atCarry([atBig()]));
+  expect(atFolded && atFoldedMark && atFoldedTaken && !atIsFolded() && text(atToggle()) === "Hide the composer" && atUnmarked()
+    && text(main.querySelector(".attach")).includes("Not attached: dropped-big.bin is larger than 10 MiB"),
+    "attachments: a drop taken on a folded composer opens it, so its refusal is seen " + JSON.stringify([atFolded, atFoldedMark, atFoldedTaken, atIsFolded()]));
+  atToggle().click(); await tick();
+  const atTextNotTaken = !(await atDrag("drop", atWords()));
+  expect(!!atHint() && atTextNotTaken && atIsFolded(), "attachments: a drop of text leaves a folded composer folded");
+  atToggle().click(); await tick();
+  const atCss = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8");
+  const atFoldRule = atCss.indexOf(".compose.compose-hidden > :not(.compose-head) { display: none; }");
+  const atHintRule = atCss.indexOf(".compose.compose-hidden > .attach-drop-hint:not([hidden]) { display: flex;");
+  expect(atFoldRule > 0 && atHintRule > atFoldRule && !atCss.slice(atFoldRule, atHintRule).includes("@media")
+    && atCss.includes(".attach-drop-hint[hidden] { display: none; }"),
+    "attachments: the stylesheet keeps the drop words shown over a folded composer, after the rule that hides its parts and in the same block");
+  { const li = main.querySelectorAll(".attach-pending li").find((x) => text(x).includes("clears.txt")); if (li) { btn(li, "Remove").click(); for (let k = 0; k < 4; k++) await tick(); } }
+  btn(main.querySelector(".attach-pending li"), "Remove").click(); for (let k = 0; k < 4; k++) await tick();
   // A group chat: the participant attaches; a project message too.
   await go("#/maintainer/maity/chat/cnv-0007");
   expect(byId("group-files"), "attachments: a group chat's composer offers files");
   atBefore = atRaws().length;
   await atPaste("chat-text", atClip([atFile("image.png", PNG, 100, "image/png")]));
   expect(atRaws().length === atBefore + 1 && main.querySelectorAll(".attach-pending li").length === 1, "attachments: an image pasted into a group chat is attached");
+  expect(await atDrag("dragover", atOver) && atMarked() && await atDrag("drop", atCarry([atFile("group.txt", [0x68], 1, "text/plain")])) && atUnmarked()
+    && atRaws().length === atBefore + 2 && main.querySelectorAll(".attach-pending li").length === 2,
+    "attachments: a file dropped onto a group chat's composer is attached");
+  const atGroupLi = main.querySelectorAll(".attach-pending li").find((li) => text(li).includes("group.txt"));
+  if (atGroupLi) { btn(atGroupLi, "Remove").click(); for (let k = 0; k < 4; k++) await tick(); }
   await go("#/maintainer/maity/message");
   atBefore = atRaws().length;
   await atPaste("message-body", atClip([atFile("image.png", PNG, 100, "image/png")]));
@@ -15333,6 +16578,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.postRaw = atRaw; win.Maity.api.post = atPost; win.Maity.api.del = atDel; win.Maity.api.attachmentUrl = atUrl;
   await go("#/maintainer/maity/chat/agt-b"); for (let k = 0; k < 6; k++) await tick();
   expect(main.querySelector(".attach") && main.querySelector(".attach").hidden, "attachments: once the hub answered 409, the composer offers no Attach files");
+  // Dragged files are then the browser's too, as the chooser is gone: no mark, nothing taken, nothing uploaded.
+  let atOffRaws = 0;
+  win.Maity.api.postRaw = (p, b, t) => { atOffRaws++; return atRaw(p, b, t); };
+  const atOffDrop = atCarry([atFile("off.txt", [0x6f], 1, "text/plain")]);
+  expect(!(await atDrag("dragover", atOffDrop)) && atUnmarked() && !(await atDrag("drop", atOffDrop)) && !atOffRaws && atUnmarked(),
+    "attachments: where Attach files is not offered, dragged files are not marked, not taken and not uploaded");
+  win.Maity.api.postRaw = atRaw;
   await go("#/maintainer/maity/inbox");
 
   // Attachments off (§8.7, #477): 409 attachments_not_configured hides upload and delete, files stay as links.
@@ -15344,10 +16596,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.getAll = (p) => (/\/attachments\?status=pending&uploaded_by=/.test(p) ? Promise.resolve({ items: [], next_cursor: null }) : atAll2(p));
   await go("#/maintainer/maity/chat/agt-b"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelector(".attach").hidden && !main.querySelector("label.attach-button").hidden, "attachments off: before the hub said so, Attach files is offered");
+  // Files are over the composer, marked, when the hub's answer takes the chooser away.
+  const aoMarked = await atDrag("dragover", atOver) && atMarked();
   await atPick("chat-files", [atFile("late.txt", [0x6c], 1, "text/plain")]);
   expect(text(main.querySelector(".attach")).includes("Not attached: late.txt: attachments are not set up on this instance")
     && main.querySelector("label.attach-button").hidden && byId("chat-files").hidden && !main.querySelectorAll(".attach-pending li").length,
     "attachments off: an upload refused with 409 says so and Attach files goes");
+  // The mark goes with the chooser, and the same drag's next dragover and its drop are the browser's.
+  const aoGone = atUnmarked();
+  const aoRaws = atRaws().length;
+  const aoOver = await atDrag("dragover", atOver);
+  const aoStill = atUnmarked();
+  const aoDrop = await atDrag("drop", atCarry([atFile("after.txt", [0x61], 1, "text/plain")]));
+  expect(aoMarked && aoGone && !aoOver && aoStill && !aoDrop && atUnmarked() && atRaws().length === aoRaws,
+    "attachments off: a composer marked for a drop loses the mark when the chooser goes, and the drag's next dragover and drop are left to the browser "
+    + JSON.stringify([aoMarked, aoGone, aoOver, aoStill, aoDrop]));
   win.Maity.api.getAll = atAll2;
   // One's upload from before, removed after the hub turned them off: said, the list and the chooser gone.
   win.Maity.attachments.forget();
@@ -15478,6 +16741,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/messages"); for (let k = 0; k < 4; k++) await tick();
   expect(pmSeq(6005) && !main.querySelectorAll("ol.project-messages button").some((b) => b.textContent === "Remove"),
     "messages: a member reads what the hub lists for it, and removes nothing");
+  {
+    // An addressee that is a trust or a role reads in its own sentence (js/trust.js), never as its token (tsk-pzx7bdc3a3d1).
+    const pmMember = win.Maity.api.get;
+    const pmTo = { 6005: "trust:owner", 6013: "role:marketing" };
+    win.Maity.api.get = (p) => (String(p).startsWith("/projects/maintainer/maity/messages?")
+      ? pmMember(p).then((r) => (r && Array.isArray(r.items)
+        ? Object.assign({}, r, { items: r.items.map((x) => (pmTo[x.seq] && !x.redacted ? Object.assign({}, x, { to: pmTo[x.seq] }) : x)) }) : r))
+      : pmMember(p));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/messages"); for (let k = 0; k < 4; k++) await tick();
+    const pmHeadOf = (seq) => (pmSeq(seq) && pmSeq(seq).querySelector(".pmsg-head") ? text(pmSeq(seq).querySelector(".pmsg-head")) : "");
+    expect(pmHeadOf(6005).includes("Agent B to every owner") && pmHeadOf(6013).includes(" to every marketing member")
+      && !/(?:role|trust):/.test(pmHeadOf(6005) + pmHeadOf(6013)),
+      "messages: a message to a trust or a role names it in words, never as its token " + JSON.stringify([pmHeadOf(6005), pmHeadOf(6013)]));
+    win.Maity.api.get = pmMember;
+  }
   // A long log (§8.8): the oldest message sits more than 5,000 events behind the hub's head, and
   // paging back with the listing's cursor still reaches it; no window of /events cuts it off.
   for (let k = 0; k < 55; k++) await win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "long log " + k });
@@ -16647,7 +17925,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(ktCard("tsk-0006").querySelector(".report-why")) === "No why: a mechanical rename"
     && !ktCard("tsk-0007").querySelector(".report-why a") && text(ktCard("tsk-0007").querySelector(".report-why")).includes("../secret.md"),
     "keep the why: no why says the reason; a path out of the repository stays text");
+  // A repository URL h() refuses (a hidden character) goes through safeUrl first: the why's path as text, the board
+  // still drawn (tsk-pzx7bdc3a3d1). The project is read anew on entering it from another one.
+  win.Maity.api.get = (p) => (p === "/projects/maintainer/maity"
+    ? ktGet(p).then((x) => ({ ...x, repository: { ...x.repository, url: "https://github.com/oliver-zehentleitner/mai​ty" } }))
+    : p.includes("/tasks?") ? ktGet(p).then(ktDress) : ktGet(p));
+  await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
+  await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+  const ktHidden = ktCard("tsk-0005") ? ktCard("tsk-0005").querySelector(".report-why") : null;
+  expect(ktHidden && !ktHidden.querySelector("a") && ktHidden.querySelector("code") && text(ktHidden.querySelector("code")) === "context/cards.md"
+    && text(ktHidden).endsWith("#2280ced7-c51f-48f5-aab7-3bdacc7de21e") && !!ktCard("tsk-0006"),
+    "board: a why under a repository URL with a hidden character is its path as text, the board still drawn " + (ktHidden ? text(ktHidden) : "no card"));
   win.Maity.api.getAll = ktGetAll; win.Maity.api.get = ktGet;
+  await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
+  await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
   // Since 2026-10-26 the owner's notice is a personal request in the inbox (§6.23, §18.1): no kind of its own.
   // A personal request of a project the reader is no member of carries project.member false (§7, §18.2):
   // its notification leads to /all, also once by_project no longer lists that project.
@@ -19024,9 +20315,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fbStore = {};
     win.localStorage = { getItem: (k) => (k in fbStore ? fbStore[k] : null), setItem: (k, v) => { fbStore[k] = String(v); }, removeItem: (k) => { delete fbStore[k]; } };
     const fbBox = () => main.querySelector(".factor-banner");
-    let fbVia = "totp", fbOffered = true, fbOwn = true, fbReads = 0;
+    let fbVia = "totp", fbOffered = true, fbOwn = true, fbReads = 0, fbExpiring = 0;
     win.Maity.api.get = async (p, o) => {
-      if (p === "/auth/second-factor") { fbReads += 1; return { enrolled: fbVia === "totp", enrolled_at: null, recovery_codes_left: 0, last_used_at: null, required: false, via: fbVia }; }
+      if (p === "/auth/second-factor") { fbReads += 1; return { enrolled: fbVia === "totp", enrolled_at: null, recovery_codes_left: 0, recovery_codes_expiring: fbVia === "totp" ? fbExpiring : 0, last_used_at: null, required: false, via: fbVia }; }
       const v = await fbGet(p, o);
       if (p === "/auth/methods") return Object.assign({}, v, { password_reset: fbOffered });
       if (p === "/me/notification-settings") return Object.assign({}, v, { email: Object.assign({}, v.email, { password_reset: fbOwn }) });
@@ -19154,6 +20445,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await fbGo("#/maintainer/maity/board");
     expect(!fbBox(), "authenticator banner: Later without storage holds for this page load");
     fbVia = "totp"; win.Maity.factorBanner.forget();
+    // A key rotation's end (§2.8.1, tsk-zrq6xd39axpw): an app enrolled and recovery codes that stop
+    // working with the rotation; the same banner says so, linked to Security; new codes end it.
+    // A browser that keeps things again, with no Later in it (the case above held it for this page
+    // load, under another session id than this one).
+    win.localStorage = { getItem: (k) => (k in fbStore ? fbStore[k] : null), setItem: (k, v) => { fbStore[k] = String(v); }, removeItem: (k) => { delete fbStore[k]; } };
+    delete fbStore["maity.factor-banner.later"];
+    fbExpiring = 10; win.Maity.factorBanner.forget();
+    await fbGo("#/maintainer/maity/inbox");
+    const fbCodes = fbBox() && fbBox().querySelector('a[href="#/account/security"]');
+    expect(fbBox() && text(fbBox()).startsWith("Your recovery codes stop working soon: this hub is changing its key, and codes made before the change end with it. Make new recovery codes.")
+      && fbCodes && text(fbCodes) === "Make new recovery codes" && btn(fbBox(), "Later"),
+      "recovery codes banner: codes that end with the key rotation, linked to Security, with Later");
+    fbExpiring = 0; win.Maity.onWrite("/auth/second-factor/recovery-codes");
+    await fbGo("#/maintainer/maity/board");
+    expect(!fbBox(), "recovery codes banner: new recovery codes end it");
+    win.Maity.factorBanner.forget();
     win.localStorage = fbLs;
     win.Maity.api.get = fbGet;
   }
@@ -19288,6 +20595,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && mpPills().some((t) => t.startsWith("agent of")) && text(mpBox().querySelector(".member-line")).includes("Claude Code")
     && mpBox().querySelectorAll("a").some((a) => a.classList.contains("member-chat") && a.getAttribute("href") === "#/maintainer/maity/chat/agt-b"),
     "member page: breadcrumb, pills (agent of the owner), the line with the harness, Chat to one's own agent");
+  // Chat by Team's rule (M.dom.chatHref, tsk-3jt5w07yskb6): another owner's agent a new group chat
+  // with it chosen; none where group chats are not loaded or in a closed project, where one's own
+  // agent's direct chat stays.
+  {
+    const mpcGet = win.Maity.api.get, mpcAll = win.Maity.api.getAll;
+    const mpcOther = (r) => Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-b" ? Object.assign({}, x, { owner_id: "hum-other" }) : x)), next_cursor: null });
+    const mpcArchived = (p) => (p === "/projects/maintainer/maity" ? mpcGet(p).then((x) => Object.assign({}, x, { state: "archived" })) : null);
+    const mpcChat = () => mpBox() && mpBox().querySelector("a.member-chat");
+    const mpcOpen = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team/agt-b"); for (let k = 0; k < 6; k++) await tick(); };
+    win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/members" ? mpcAll(p).then(mpcOther) : mpcAll(p));
+    win.Maity.api.get = (p) => (p === "/projects/maintainer/maity/members" ? mpcGet(p).then(mpcOther) : mpcGet(p));
+    await mpcOpen();
+    expect(mpcChat() && mpcChat().getAttribute("href") === "#/maintainer/maity/chat/new?with=agt-b",
+      "member page: another owner's agent's Chat is a new group chat with it chosen, as on Team");
+    const mpcGroup = win.Maity.groupChat;
+    win.Maity.groupChat = undefined;
+    await mpcOpen();
+    win.Maity.groupChat = mpcGroup;
+    expect(mpBox() && !mpcChat(), "member page: without group chats no new group chat is offered, as on Team");
+    const mpcOtherGet = win.Maity.api.get;
+    win.Maity.api.get = (p) => mpcArchived(p) || mpcOtherGet(p);
+    await mpcOpen();
+    expect(mpBox() && !mpcChat(), "member page: a closed project offers no new group chat");
+    win.Maity.api.get = (p) => mpcArchived(p) || mpcGet(p);
+    win.Maity.api.getAll = mpcAll;
+    await mpcOpen();
+    expect(mpcChat() && mpcChat().getAttribute("href") === "#/maintainer/maity/chat/agt-b", "member page: in a closed project one's own agent's direct chat stays");
+    win.Maity.api.get = mpcGet;
+    await mpcOpen();
+  }
   // `manages` from the hub (§6.2): nothing for a member nobody reports to; the direct reports,
   // and the whole branch when it is larger, for a lead (the fixture counts as the hub does).
   expect(!mpBox().querySelector(".member-manages"), "member page: no manages line for a member nobody reports to");
@@ -19308,6 +20645,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "member page: Activity says what it lists, without a count of the project's events it cannot know");
   expect(mpTabs.map((a) => text(a)).join() === "Activity,Cards,Briefing,Sessions & credentials" && mpTabs[0].getAttribute("aria-current") === "page"
     && mpTabs[1].getAttribute("href") === "#/maintainer/maity/team/agt-b/cards", "member page: four tabs, Activity first and current");
+  // The tab bar is the one every page with tabs draws (M.tabBar, tsk-j58bws3b3e8e), named Sections.
+  const mpNav = main.querySelector("nav.member-tabs");
+  expect(mpNav && mpNav.classList.contains("view-tabs") && mpNav.getAttribute("aria-label") === "Sections"
+    && mpTabs.every((a) => a.classList.contains("view-tab")) && mpTabs.filter((a) => a.getAttribute("aria-current")).length === 1,
+    "member page: its tabs are M.tabBar's, one marked current");
   // Activity keeps the window (§8.3 has no actor filter, §8.8 lists only messages): a long log is read
   // from its latest events, and that is said; a cursor that does not move fails loud.
   const mpwGet = win.Maity.api.get;
@@ -20264,7 +21606,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     await go("#/stranger/tool/team/agt-tool-mine"); for (let k = 0; k < 6; k++) await tick();
     {
-      const tabs = main.querySelectorAll("a.member-tab").map(text);
+      const tabs = main.querySelectorAll("nav.member-tabs a").map(text);
       expect(JSON.stringify(tabs) === '["Cards"]' && !main.querySelector("a.member-chat") && !main.querySelector(".member-actions-menu") && text(main).includes("Helper"),
         "outsider: a member's page offers Cards alone, no Chat and no Actions, their own agent's too " + JSON.stringify(tabs));
     }

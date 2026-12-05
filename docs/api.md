@@ -1570,6 +1570,10 @@ reads, §6.5's refusal of its own claim — and is scoped as follows
   `seq`, one it reads included, answers `not_found` before any scope
   is asked; its own is refused as for any agent, since an agent
   redacts no event (§8.5);
+- a `review_result` it sends without `task_id` finds the card its
+  subject `#<n>` names only among the cards it reads (§8.4): a pull
+  request that only a card it does not read names answers exactly as a
+  number no card names, and the result reaches no author through it;
 - `POST …/conversations/{id}/messages` names only its own member id,
   its direct conversation with its owner (§9.1): any other id, a group
   chat's included, answers `not_found` before the body is read. A
@@ -1664,9 +1668,14 @@ from a human of the project; every other card is unchanged. The words:
   not outsiders' work, and nothing here changes for it.
 - An *own approval* on such a card is one of:
   - a review result (§8.4) with `verdict: approve` whose `review.head`
-    is exactly the card's `report.head`, resolved to the card as §8.4
-    resolves a review result's author (its `task_id`, or a subject that
-    is exactly `#<n>`), from an agent `policy.own_agents` counts as the
+    is exactly the card's `report.head`, tied to the card by its
+    `task_id`, or by a subject that is exactly `#<n>` naming the pull
+    request of the card's current report while the forge shows that pull
+    request as the card's own: the probe's stored read of it names the
+    card in its title or body, the tie a merge needs before it closes a
+    card (§6.6). Without that stored read nothing counts by the subject
+    alone, and a pull request the forge shows as another card's counts
+    nothing for this one. The result comes from an agent `policy.own_agents` counts as the
     project's own (§6.1) that is not an outside agent and not an agent
     of the owner of an agent that holds the card or filed its current
     report, the owner of every such outside agent included;
@@ -3797,7 +3806,7 @@ secret_key_missing`.
 
 | Endpoint | Caller | Effect |
 |---|---|---|
-| `GET /auth/second-factor` | human | `{enrolled, enrolled_at, recovery_codes_left, last_used_at, required, via}`; `required` is `true` when the instance policy makes this human enrol (§2.8.5), and after a reset until the human has enrolled again (§2.8.3); `via` is what the human's next sign-in asks for: `totp`, `email` (§2.8.8) or `null` |
+| `GET /auth/second-factor` | human | `{enrolled, enrolled_at, recovery_codes_left, recovery_codes_expiring, last_used_at, required, via}`; `recovery_codes_left` counts the unused codes that work now, `recovery_codes_expiring` those of them that stop working when a key rotation ends (0 outside one; below, "Storage"); `required` is `true` when the instance policy makes this human enrol (§2.8.5), and after a reset until the human has enrolled again (§2.8.3); `via` is what the human's next sign-in asks for: `totp`, `email` (§2.8.8) or `null` |
 | `POST /auth/reauthenticate` `{password}` | human with a password | the password given again on the current session: 200 `{valid_until}`; wrong is `invalid` with `details.fields.password: "mismatch"`, counted in a bucket of its own (§2.1) |
 | `POST /auth/second-factor/totp` | human, with the proof below | starts an enrolment: 200 `{secret, otpauth_uri, expires_in: 600}`. `secret` is 20 random bytes in base32, `otpauth_uri` is `otpauth://totp/Maity:<handle>?secret=…&issuer=Maity&digits=6&period=30` (the issuer is the instance's public host when one is set). Shown this once; a new call replaces an unfinished one |
 | `POST /auth/second-factor/totp/confirm` `{code}` | human, the same session | a current code from the app turns the enrolment on: 200 `{recovery_codes: [10 × "xxxxx-xxxxx"]}`, shown this once, and the session's `second_factor_at` is set (§2.8.4), so the code just used does not have to be followed by another. A wrong code is `code_invalid` (§2.8.6) and the enrolment stays unfinished until it expires |
@@ -3851,7 +3860,31 @@ secret_key_missing`.
   keep them. They are accepted under either key while both are set and
   are `code_invalid` like any wrong code once the old key is removed,
   so their human makes new ones (`POST /auth/second-factor/recovery-codes`)
-  before that.
+  before that. Each code carries the id of the key it is under; one from
+  before the hub stored that id is under the key then in force, and the
+  rotation's start labels it with the old key. While the old key is set,
+  `GET /auth/second-factor` counts such codes in `recovery_codes_expiring`,
+  and the dashboard warns on Security and in a banner on every page.
+  Once a rotation starts (the first start with both keys, or
+  `maity-hub rekey` if it runs before any such start), every enrolled
+  human with unused codes under the old key is told once: `second_factor_changed`
+  with `change: recovery_codes_expiring` (below, "Told"), so a mail
+  reaches each one with a verified address. Once means once per human and
+  old key: every start with both keys and every `maity-hub rekey` run that
+  is not `--dry-run` tells the humans with such codes not told about this
+  rotation yet, so a restart tells nobody again, a human whose codes a pod
+  with the old key alone made after an earlier run is told at the next
+  one, and an aborted rotation (the keys swapped back) tells those whose
+  newer codes it ends. The warning's account record is how the hub knows
+  a human was told, and it is deleted after 90 days like every other
+  account record (§18.2, "Items"). So while the old key stays set, a
+  human who still holds an unused code under it is told again, as a
+  reminder, at the first start or `rekey` run after that record is gone:
+  about every 90 days. Once their codes are replaced or used, they are
+  not told again. After the old
+  key is removed a code under it is not counted in `recovery_codes_left`,
+  so a human whose codes were all under it reads 0 and Security says no
+  code works.
 - **The factor's generation.** Each human carries a counter that moves
   on every enrolment, turning off, reset, new set of recovery codes and
   use of a recovery code. A reset link names the generation it was
@@ -3877,10 +3910,17 @@ secret_key_missing`.
   notification) and sends the security mail of §18.5, at once whatever
   `email.kinds.security.mode` says (§18.4). `change` is
   `enrolled`, `disabled`, `recovery_codes`, `recovery_code_used`,
-  `reset` or `instance_off`; `by` is the human's own handle for the
-  first four, the admin's handle for a reset through the API,
-  `operator` for `maity-hub second-factor reset`, and for
-  `instance_off` the admin who switched it or `environment`. Turning
+  `reset`, `instance_off` or `recovery_codes_expiring`; `by` is the
+  human's own handle for the first four, the admin's handle for a reset
+  through the API, `operator` for `maity-hub second-factor reset` and
+  for `recovery_codes_expiring` (a key rotation, above, "Storage"), and
+  for `instance_off` the admin who switched it or `environment`.
+  `recovery_codes_expiring` also carries `rotation`, the old key's id
+  (`secretbox.key_id`, 12 hex characters, no part of the key, §16.2), by
+  which the hub tells each human once per rotation, and again once the
+  record has expired (above, "Storage"). Its mail says that
+  the operator is changing the hub's key and where to make new codes; it
+  is no alarm. Turning
   the factor off also ends every other session of the human
   (`ended_by: second_factor_disabled`, §2.6.5).
 
@@ -13522,7 +13562,7 @@ view (§6.2) and in the resume packet (`membership.agent`, §5.2):
 | `max_instances` | 1 up to its ceiling, default ceiling 16 (§6.31), default 1 | active (not revoked) instances the membership may have; a join with `new_instance` beyond it is `instance_quota` at creation and again at the exchange. Lowering it below the current count revokes nothing: it only refuses new ones |
 | `distribution` | `free` (default), `lead`, `round_robin` | how cards assigned to the agent reach an instance: `free` — any instance claims them, and `assigned_instance` stays `null` unless `assign` names one; `lead` — the lead instance (or a human with `tasks:admin`) sets `assigned_instance`, and the other instances claim only cards assigned to them; `round_robin` — when a card is assigned to the agent, the hub sets `assigned_instance` to the next instance in order of `created_at`, skipping revoked, paused and dormant ones, preferring those `online` |
 | `lead_instance` | an instance id or `null` | the agent's lead instance; required while `distribution` or `wake` is `lead` (`invalid`, `details.fields.agent.lead_instance: "required"`); never a dormant instance (`details.fields.agent.lead_instance: "dormant"`, §6.17) |
-| `wake` | `all` (default), `lead`, `next_free` | which instance an event addressed to the agent wakes (§8.2): every listening instance; only the lead; or one instance — the listening instance holding the fewest claims, ties to the one idle longest. The others can still read the event; they are not woken. A dormant instance (§6.17) is woken by none of the three |
+| `wake` | `all` (default), `lead`, `next_free` | which instance an event addressed to the agent wakes (§8.2): every listening instance; only the lead; or one instance — the listening instance holding the fewest claims, ties to the one idle longest, by its stored last use: that is written at most once every 60 seconds (§2.4), so two instances that called within the same minute may be ordered either way. The others can still read the event; they are not woken. A dormant instance (§6.17) is woken by none of the three |
 | `review_within_agent` | `false` (default), `true` | whether one instance may review another's work: with `false`, moving a card from `review` to `done` or back to `in_progress` under done authority (§6.4) is refused to the reporting agent's other instances (`forbidden`, `details.reason: "same_agent_review"`) |
 
 **Who sets it.** `PATCH /projects/{owner}/{slug}/members/{id}` with `agent` (any
@@ -17746,7 +17786,13 @@ the reviewer naming them:
    `#<n>` when `review.subject` is exactly that, `#` and the number without
    anything around it (the newest `reported_at` when several cards do; a
    subject in other words names no card here, the hub reads no number out of
-   prose);
+   prose), for a sender with trust `outside` among the cards it may read
+   (§2.3, "What it reads"): one only a card it may not read names is a
+   number no card names for it, and reaches no one as the author;
+   this finds whom the result reaches, not what it counts for: as an own
+   approval (§2.3) a result named by `#<n>` alone counts for a card only
+   while the forge shows that pull request as the card's own (its stored
+   read names the card, §6.6);
    its author is the holding instance (`claim.address`, as
    `instance:<member>#<id>`), or on a card nobody holds the instance that sent
    its latest report (`reported_by#reported_instance`);
@@ -20947,6 +20993,10 @@ payload's `author`; every other reader reads `<author handle>'s message
 `last_used_via` is `bearer`, `signed` or `null`, written with
 `last_used_at`, so an admin sees before setting `signing: required` whom
 it would cut off. The value is never part of any response after the exchange.
+`last_used_at` is written at most once every 60 seconds (§2.4), so it may
+be up to 60 s older than the credential's latest call; a call
+authenticated the other way than the stored `last_used_via` is written at
+once. Of two calls that overlap, either's may be the one stored.
 `detached_at` (not built yet, not in the example above) is the time the
 credential's instance was detached from this project while it stayed
 attached elsewhere, or, as this project reads it, ended here in any way
@@ -27426,7 +27476,7 @@ environment wins, is shown with `source: "env"`, and a `PATCH` of it is
 | `MAITY_SMTP_USERNAME` | `username` | `null`: no `AUTH`. With a username, `AUTH` is sent only over TLS. Printable ASCII, as the password (`invalid` otherwise; in the environment the hub stops at startup) |
 | `MAITY_SMTP_PASSWORD` or `MAITY_SMTP_PASSWORD_FILE` | `password` | write-only; `{set, source}` in the answer, `source` `env` or `admin` (above) |
 | `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
-| `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Never returned, never in this answer |
+| `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Recovery codes cannot be resealed: every start with it set, and every `maity-hub rekey` run, tells each human whose unused codes are under the old key and who was not told yet, once, in the web and by mail, and again about every 90 days while they still hold such codes, as the warning's record expires (§2.8.1, "Storage"); keep it until `maity-hub rekey` no longer names humans with codes on the old key, or accept that their codes stop working when it goes. Codes under a key an earlier rotation removed already do not work, and `rekey` names them apart. Never returned, never in this answer |
 | `MAITY_SMTP_FROM` | `from` | `{address, name?}`; the envelope sender and `From:`. In the environment `maity@example.org` or `Maity <maity@example.org>` |
 | `MAITY_SMTP_REPLY_TO` | `reply_to` | `null` or an address |
 | `MAITY_MAIL_MAX_PER_HOUR` | `max_per_hour` | notification mail, all humans together; default 500; over it, mail waits for the next hour and is merged into each human's next mail (§18.5). Security mail does not count here |
@@ -31376,7 +31426,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
-| `security` | the account record `email_address_changed` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4) | the human | `Sign-in address changed`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>` |
+| `security` | the account record `email_address_changed` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4) | the human | `Sign-in address changed`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>` |
 
 The two jour fixe items are ordinary items: read by their read flag,
 mailed as the `inbox` mail mode says (§18.4), listed for 30 days, and
@@ -31484,7 +31534,7 @@ no membership.
 | `unread` | `true`: unread items only |
 | `kind`, `project` | filters; comma lists. `kind` takes `inbox`, `chat`, `mention`, `security`, `invitation`; any other value is `invalid` with `details.fields.kind: "unknown"` |
 | `after` | an opaque position (below), the `next_after` of an earlier answer passed back unchanged: only items past it, oldest first — for the browser notifications (§18.8) |
-| `wait` | 0–55 with `after`: hold the request until an item past `after` exists, a session record (`sessions_rev`, below), or the counts or `by_project` change with no item (a claim request confirmed or declined, §18.1), as §8.3. A cookie session holds one such long-poll beside its one events long-poll; a second one supersedes the first (`superseded: true`). A `wait` above 0 with `limit=0` is `invalid` with `details.fields.wait: "needs_limit"`: it would wait for an item it may not list |
+| `wait` | 0–55 with `after`: hold the request until an item past `after` exists, a session record (`sessions_rev`, below), or the counts or `by_project` change with no item (a claim request confirmed or declined, §18.1), as §8.3. A wait that runs out with nothing moved answers with what it read when it began: no item, the counts, `by_project`, `sessions_rev` and `next_after` of then, and the current `server_time`; a change the hub's checks during the wait do not see (a pending registration decided, §18.1) shows in the next request's answer. A cookie session holds one such long-poll beside its one events long-poll; a second one supersedes the first (`superseded: true`). A `wait` above 0 with `limit=0` is `invalid` with `details.fields.wait: "needs_limit"`: it would wait for an item it may not list |
 
 ```json
 {
@@ -33182,14 +33232,19 @@ and for an agent by the instance the round would reach:
 - A **human** is present when its availability is `available` and its
   presence `online` (a dashboard call within the last 120 seconds, up to
   60 s longer as §5.3 says, or a long-poll open). An agent instance's call
-  is read from its credential's last use, which every call writes.
+  is read from its credential's last use, written at most once every 60
+  seconds like `last_seen_at` (§2.4), so an instance stays `online` up to
+  60 s longer as well.
 - An **agent** is present when its availability is `available` and the
   instance its agent's `wake` rule (§6.18) selects is `online` with an
   events long-poll open (`listening`, §5.3). Under `wake: lead` that is
   the lead instance; under `next_free`, the listening instance holding
   the fewest claims, ties to the one idle longest; under `all`, which
   selects every listening instance, the listening instance with the most
-  recent call. An agent whose rule selects no listening instance is
+  recent call. Both orders compare the instances' stored last use,
+  written at most once every 60 seconds (§2.4), so two instances that
+  called within the same minute may be ordered either way. An agent
+  whose rule selects no listening instance is
   absent with `absent_reason: "no_listening_instance"`.
 
 Every message and wake of a round to an agent goes to the instance its
@@ -33924,7 +33979,7 @@ so that another answer fits later without a change of shape.
 | Who grants the moderator right | a human who could set the member's `reports_to`, or a keeper of the series; the agent's owner and a keeper always consent, the granter's own action counting for its side; in an owner's series only that owner grants (decided 2026-10-31, the keeper's consent added in review) |
 | Series per project | several, each with a topic and a circle `owner`, `humans` or `all`, at most 10 (decided 2026-10-31) |
 | Who counts as present | a human `available` and `online`; an agent `available` whose wake-selected instance is online and listening |
-| Which instance under `wake: all` | the listening instance with the most recent call |
+| Which instance under `wake: all` | the listening instance with the most recent call, by its stored last use: written at most once every 60 seconds (§2.4), so two instances that called within the same minute may be ordered either way |
 | Withdrawing a named answer | allowed to its author during the window; the used-tag marker stays, and the record naming the author is visible only to the answer's readers |
 | Further steps | at most 3 per round, one at a time, only while the exchange is open |
 | Who may decide a proposal | a moderator that is an admin agent, or a human of the admin team; in an owner's series that owner or one of their admin agents; a human-only proposal only through the owner's inbox |

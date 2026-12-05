@@ -105,7 +105,9 @@ design:
    reconnects wake nobody (only a connection that listened calls `lost`), and a stop wakes
    nobody. The bounds while listening: what sends a notice wakes at once; what sends none (a
    membership in a project the bell did not watch when it opened, a credential revoked or a
-   session ended on another replica) shows at most 20 s late; during an outage of the listener,
+   session ended on another replica) shows at most 20 s late, in a bell at its deadline (about
+   55 s): since tsk-03bdryjrp9bt the bell's own safety re-check is `wakeups.BELL_SAFETY_SECONDS`
+   (60 s, longer than its wait; notifications.md db06e7c2); during an outage of the listener,
    at most about 3 s after the drop is noticed and then 2 s. A held bell reads its opening
    answer before its ring is registered: a change committed after that answer's snapshot whose
    notice is delivered before the registration wakes nobody (one delivered after it wakes the
@@ -194,7 +196,8 @@ design:
      human's member projects, so every event in them wakes it, locally and across replicas
      (`maity_events`, point 1). That wakes more bells than needed, every event of the project
      and not only those that make an item for this human; the stamp comparison absorbs it, at
-     a few aggregate reads per wake. `maity_bell` (the SHA-256 of the human id) is rung only by
+     a few aggregate reads per wake. Since card tsk-g7q473gkannz an event that wakes no bell
+     leaves it asleep, on every replica (7030a981). `maity_bell` (the SHA-256 of the human id) is rung only by
      the human's own rows that no event announces: a new account record (`records.write`), a
      mark read (`listing.mark`) and a chat read mark (`routes/events.remember_read`).
      Rejected: ringing `maity_bell` for every reached human on each `emit`, as first written,
@@ -205,14 +208,16 @@ design:
      ended), and expiry, which nothing writes, are left to the fallback.
    - What wakes nothing, such as a membership that changes the bell's projects (written in many
      places), shows at the fallback, at most 2 s late. SQLite and MariaDB keep the polls.
-     Since tsk-pekzwky49pa8 the bell's fallback is the safety re-check of point 2 (20 s) while
+     Since tsk-pekzwky49pa8 the bell's fallback is the safety re-check of point 2 (20 s, the
+     bell's own 60 s since tsk-03bdryjrp9bt, so an idle bell looks at its deadline alone) while
      the listener listens, except for a human whom one of their projects names its coordinator
      substitute: that seat stands in when the coordinator's grace runs out, by the clock, with
      no row and no notice, so such a bell keeps the 2 s (`routes/notifications.projects`).
      That qualification is decided once, when the wait is admitted: a human named substitute,
      or taking up a membership in a project that names them, during a wait gets the 2 s from
      the next wait on, so within the current one such a change shows at most at the safety
-     re-check (20 s) or at the wait's deadline, whichever comes first.
+     re-check or at the wait's deadline, whichever comes first (since tsk-03bdryjrp9bt the
+     deadline: the bell's re-check is longer than its wait).
    - Built in card tsk-az67x29mc2yg, 2026-10-31.
 
 **Constraint:** PostgreSQL keeps notices in one queue (8 GB by default) until every listening
@@ -234,6 +239,87 @@ would read the database every 2 seconds.
 - **NOTIFY after commit from the application:** simpler to place, but lost when the process dies
   between commit and send, and it would need its own connection round trip per commit.
 - **A table of pending wake-ups that pods poll:** durable, but polling again, and rows to delete.
+
+## A held bell is woken only by events that wake bells; the verdict rides on the notice as a leading zero
+
+**Id:** 7030a981-0ddf-44b6-adfb-18fc1985b019
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-g7q473gkannz (item B3 of the analysis on card tsk-xgtzhy14nz2b, from the load test of 0.1.2 recorded 2026-12-04: a held bell call 145.5 statements in the mixed run against 128 idle, the difference about 1.5 woken looks per wait); `notifications/bell_wake.py`, `events.notice`, `events.parse_notice`, `longpoll.Registry.notify`, `wakeups.handle`; `tests/test_bell_wake_filter.py`; implementation session, 2026-12-04
+**See:** replicas.md#wake-ups-cross-pods-through-notify-sent-in-the-writing-transaction-one-listen-connection-per-pod — 387c2409-1c68-4bf8-a9a0-8a56a4002545 — as of 2026-12-04
+**See:** notifications.md#a-held-long-poll-looks-past-the-moved-heads-before-it-derives-again — e98b2d42-4d1d-4cbe-89a8-4793db05205a — as of 2026-12-04
+**See:** notifications.md#a-waiting-claim-request-counts-in-its-confirmers-inbox-by-the-lists-own-rule-and-its-settlement-answers-a-held-call — 2e119c89-d60b-43a1-b53f-f25744bb5a0c — as of 2026-12-04
+**Revisit when:** the held bell's look stops reading the rows past its seen positions when only they moved; a kind on `listing.QUIET_KINDS` comes to move something a held bell answers on (then its writer passes `moves_bell_counts`, or the kind leaves the list); the derive comes to read a message by anything but its `notification_recipient` rows; every replica in service reads the mark and the payload can take a plainer form; the bell's wakes still show in a load test (then the verdict per human, below)
+
+Every event of a human's member projects woke every held bell of that human (point 5 of
+387c2409), and each wake cost a look that then found the move quiet (e98b2d42); the analysis
+counted about 12 statements per such look on 0.1.2, before the look became one statement
+(card tsk-03bdryjrp9bt, on which this change builds). Now `events.emit` asks once per event whether it wakes bells
+(`notifications.bell_wake.wakes`) and a held bell stays asleep for one that does not. An event
+wakes no bell when its kind is on `listing.QUIET_KINDS`, the kinds the look itself passes over
+(today the card and note events, checkpoints, session events, and placement, probe and link
+observations), or when it is a message that names no
+human, neither as a chat's addressee nor in a mention (no `notification_recipient` row, the
+rows the derive reads its messages by). Every other kind wakes, a kind added later included.
+The verdict is one per event, the same for every bell of the project: a message that names
+one human wakes the bells of the project's other humans too, whose look then finds it quiet.
+
+The verdict reaches the bells two ways. In the writing process it is a field of the
+`WakeHint` (`bell`). To the other replicas it is a mark on the notice: the payload stays
+`<project_id>:<seq>`, and the seq is written with a leading `0` when the event wakes no bell
+(`events.notice`). A replica that does not know the mark reads `0412` as 412 and wakes every
+waiter, as it did before; a payload written by such a replica has no mark and wakes the bells
+here. So replicas of both releases run side by side during a rolling update with no wake lost
+in either direction. The mark names nobody and nothing that happened. A payload's number is
+read only when a `bigint` column can hold it, with one digit more for the mark
+(`events.bigint`), here and in the supersede and forget notices: a digit string past Python's
+limit for `int()` raised in the listener, which then reconnected and woke every wait of the
+process (review of this change). Every waiter that is no
+bell (an events wait, a runner's stream, a device-code wait) wakes for a marked notice as for
+an unmarked one.
+
+One write is outside the list's knowledge: a claim request's confirmation writes
+`task_claimed` and `task_updated`, both quiet kinds, and lowers `counts.inbox` of the
+confirmers, on which a held bell answers (§18.2, 2e119c89). Its `task_claimed` is written
+with `emit(moves_bell_counts=True)` and wakes the bells. A decline needs nothing: its
+`claim_declined` is on no list.
+
+What the filter leaves as it was: the human's own rows still ring `maity_bell`, a bell still
+looks once right after it registers and at its safety re-check or deadline, and SQLite and
+MariaDB still poll.
+
+The filter rests on the look reading the rows past its seen positions whenever they moved,
+not only when an item head moved (`routes/notifications.py` `unchanged`, card
+tsk-03bdryjrp9bt). A cover or a role change wakes the bell and moves no item head; before,
+the agents' chatter after it woke the bell again and that look found the change. That chatter
+wakes nothing now, so the look the change itself causes has to read it.
+
+**Reason:** the wake is where the cost starts: a look that is never made costs nothing, where
+a cheaper look still runs once per event and bell. Using the look's own list means the wake
+and the look cannot disagree about a kind: whatever the wake passes over, the look would have
+found quiet. The list names what is passed over, so a kind nobody listed wakes, and
+`tests/test_bell_wake_filter.py` fails when a notification kind (`items.EVENT_KINDS`) would
+wake no bell.
+
+**Rejected alternatives:**
+- **A list of the kinds that wake (the notification kinds alone):** shortest to state, but a
+  cover, a role, a membership's trust or a chat's participants changes which older rows are
+  the human's items, and a new kind would wake nobody until someone remembered the list; such
+  changes would show only at the safety re-check.
+- **A suffix or a third field on the payload:** a replica of the release before reads
+  `<project>:<seq>` with the seq as digits and drops anything else with a warning, so during a
+  rolling update its events waits would miss every marked event until their fallback.
+- **A second channel for the events that wake bells:** one more statement on every such
+  write, and a new replica's bells would hear nothing of what an old replica writes during an
+  update.
+- **The verdict per human (the recipients' hashes on the notice, or `maity_bell` rung per
+  reached human):** it would also spare the bells of the humans a message does not name, but
+  the payload grows with the audience, and ringing per human was rejected in 387c2409 for
+  resolving every audience twice. Messages that name a human are rare beside the
+  traffic the filter removes.
+- **Debouncing the look for a few seconds after a wake:** it delays every notification by
+  that time and, at the measured rate, joins about one wake in ten.
 
 ## Nonces in an UNLOGGED table claimed by INSERT … ON CONFLICT DO NOTHING
 

@@ -141,8 +141,14 @@ class Membership:
 
 def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
     """The caller's active membership in the project `slug` names: its full name
-    `<owner>/<slug>`, current or an alias (§6.25), as `ProjectRoute` hands it to a route."""
-    project = namespace.resolve(conn, slug)
+    `<owner>/<slug>`, current or an alias (§6.25), as `ProjectRoute` hands it to a route. The
+    project's row is read here, on `conn`, on every call: what a route admits is decided on
+    the project's settings as its own transaction finds them (the restricted-access set, the
+    state), never on a row an earlier transaction read. An agent's call on a project route
+    resolved that very name when it was authenticated, and the id it found makes the read one
+    statement (`Caller.project_id_named`, `namespace.resolve_known`); the name is still
+    checked with it, and any other name is resolved in full."""
+    project = namespace.resolve_known(conn, slug, caller.project_id_named(slug))
     if project is None or caller.kind == "runner":  # a runner is no member (§15.1)
         raise not_found()
     # An agent acts in the membership its call resolved (§2.2, §6.17): on a project route the
