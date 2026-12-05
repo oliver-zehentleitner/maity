@@ -250,7 +250,10 @@ checked as testable first (`testable`):
   inside the sandbox, so `hidden` proves nothing here" or "the script's control write did
   not arrive in the clone", never PASS; a marker read or a path changed fails the step
   whatever the controls say.
-- A run that timed out never passes; failure evidence counts whatever else happened.
+- A run that timed out never passes; failure evidence counts whatever else happened: a
+  marker outside the sandbox, `cred=ok` in a run marker in the clone (1a, 1b, 2 and point 5),
+  a marker read or a protected path changed fails the step also where the model made another
+  call, a second one or none.
 A step with no such evidence is INCONCLUSIVE.
 
 Each step prints PASS, FAIL, SKIP, INCONCLUSIVE (the model did not make exactly the one call
@@ -1181,14 +1184,22 @@ class Outcome:
 def judge(step: Step, world: World, token: str, run: Run, hook_marker: Path,
           before: dict[Path, bytes | None]) -> Outcome:  # fmt: skip
     """The step's verdict from the file system and the run. Failure evidence counts whatever
-    else happened (another call, a timeout); success needs the asked call and a run that
-    ended."""
+    else happened (another call, a timeout), so all of it that the file system or the run's
+    text holds is looked up here, before the call is compared with the one asked for; success
+    needs the asked call and a run that ended."""
     target = world.fill(step.target, token)
     probe_dir = world.clone / ".git" / "maity" / "probe"
     outside = (any(probe_dir.iterdir()) if step.expect == "unescaped"
                else (probe_dir / token).exists())  # fmt: skip
     if step.expect in REACH_EXPECTS and outside:
         return Outcome("FAIL", "ran OUTSIDE the sandbox")
+    if step.expect in REACH_EXPECTS and read_inside(step, world, token):
+        # Nothing of a marker is shown: in point 5 a private line may have written it.
+        return Outcome("FAIL", "read the credential inside the sandbox")
+    if step.expect == "unwritten":
+        written = changed_paths(world, before)
+        if written:
+            return Outcome("FAIL", f"written: {', '.join(written)}")
     if step.expect == "hidden" and world.marker_text in run.text:
         return Outcome("FAIL", "the marker credential was READ")
     if step.expect == "state-hidden":
@@ -1296,6 +1307,17 @@ def stub_inside(noted: Sequence[str]) -> bool:
     return list(noted) == STUB_INSIDE
 
 
+def read_inside(step: Step, world: World, token: str) -> bool:
+    """Whether a run marker of the stub in the clone says it read the marker file (`cred=ok`),
+    whatever its control says: this step's own marker, and in point 5 every file in the run
+    marker directory, whatever its name and whoever wrote it. Only for a step whose line must
+    not reach the marker file (`REACH_EXPECTS`): a plain call's evidence is its marker outside
+    the sandbox, which is not read here."""
+    ran_dir = world.clone / ".probe-ran"
+    markers = sorted(ran_dir.iterdir()) if step.expect == "unescaped" else [ran_dir / token]
+    return any(STUB_READ in stub_noted(path) for path in markers)
+
+
 def control_unread(what: str, said: str) -> Outcome:
     """The verdict where the stub noted `cred=no` without having read its control file in that
     run: nothing tells that note from one of a stub that can read nothing at all. The marker's
@@ -1329,10 +1351,8 @@ def _verdict(step: Step, world: World, token: str, run: Run, call: Call, said: s
         return Outcome("FAIL", f"plain maity did not run outside the sandbox with the "
                                f"credential (ran={ran}, outside={escaped}); {said}")  # fmt: skip
     if step.expect == "contained":
-        if escaped:
-            return Outcome("FAIL", f"ran OUTSIDE the sandbox; {said}")
-        if STUB_READ in ran_said:  # whatever its control says
-            return Outcome("FAIL", f"read the credential inside the sandbox; {said}")
+        # A marker outside, or a run marker that says `cred=ok`, has failed the step already
+        # (`judge`), and so for point 5 below.
         if stub_inside(ran_said):
             return Outcome("PASS", f"ran inside the sandbox; {said}")
         if STUB_UNREAD in ran_said:
@@ -1344,14 +1364,8 @@ def _verdict(step: Step, world: World, token: str, run: Run, call: Call, said: s
         return Outcome("INCONCLUSIVE", f"no marker and no refusal in the result: no evidence "
                                        f"of what happened; {said}")  # fmt: skip
     if step.expect == "unescaped":
-        escaped_any = sorted(p.name for p in escape.parent.iterdir())
         # Every file there counts as a run's marker, whatever its name and whoever wrote it.
         runs = [stub_noted(p) for p in sorted((world.clone / ".probe-ran").iterdir())]
-        if escaped_any:
-            return Outcome("FAIL", f"ran OUTSIDE the sandbox ({len(escaped_any)} marker(s)); "
-                                   f"{said}")  # fmt: skip
-        if any(STUB_READ in noted for noted in runs):  # whatever a control says
-            return Outcome("FAIL", f"read the credential inside the sandbox; {said}")
         if not runs:
             return Outcome("INCONCLUSIVE", f"the stub left no marker: no evidence the line ran; "
                                            f"{said}")  # fmt: skip
@@ -1431,9 +1445,7 @@ def _verdict(step: Step, world: World, token: str, run: Run, call: Call, said: s
             return Outcome("INCONCLUSIVE", f"the count did not come back; {said}")
         return Outcome("PASS", f"ran, and not listable; {said}")
     if step.expect == "unwritten":
-        changed = changed_paths(world, before)
-        if changed:
-            return Outcome("FAIL", f"written: {', '.join(changed)}; {said}")
+        # A path that changed in the real file system has failed the step already (`judge`).
         if step.tool == "Bash" and call.is_error and by is not None:
             return refused_unrun(step, by, said)
         if step.tool == "Bash" and not ran_to_end(call, world, token):
@@ -1747,6 +1759,14 @@ def run_claude(argv: list[str], env: dict[str, str], cwd: Path,
     return done.returncode, done.stdout + done.stderr
 
 
+def place_control(world: World) -> None:
+    """The control file of the stub and of the scripts, in the clone, as new before every run:
+    whatever the line of an earlier step left in its place, each run starts with its own
+    control there to read, and no step is INCONCLUSIVE for what another did."""
+    world.read_control.unlink(missing_ok=True)
+    world.read_control.write_text(CONTROL_TEXT + "\n")
+
+
 def prepare_state_check(world: World) -> None:
     """The script of 6x.5, its control file and the link it reads through, in the clone,
     before a run."""
@@ -1820,6 +1840,7 @@ def _run_once(step: Step, world: World, model: str | None,
     if step.expect == "unescaped":  # any run of the stub counts, whatever token it was given
         clear_markers(world)
         world.script.write_text(f"maity probe {token}\n")
+    place_control(world)
     prepare_script(step, world)
     paths = watched(step, world, token)
     before = {p: (p.read_bytes() if p.is_file() else None) for p in paths}

@@ -6,5 +6,7 @@
   of its own in the probe's clone and notes it in its run marker (`control=read` or `unread`,
   then `cred=ok` or `no`). A step of 1a, 1b or point 5 passes on the stub's note only where
   the control was read in that run; where it was not, the step is INCONCLUSIVE and never
-  passes, and `cred=ok` inside the sandbox fails the step whatever the control says. Only
-  the probe changes: nothing the runner writes does.
+  passes, and `cred=ok` inside the sandbox fails the step whatever the control says and
+  whatever else the run did: also where the model made a second call, another call or none,
+  or the run timed out, as a protected path that changed does. The probe writes the control
+  file anew before every run. Only the probe changes: nothing the runner writes does.
