@@ -968,7 +968,7 @@ second builder would drift from Chats'.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-2fcatmk0bwzm (the maintainer's yes to the request req-6t28rtzs80b5, 2026-11-17: drop files onto the chat composer besides the attach button, through the composer's one add-files path, a visible drop target, drops without files ignored, keyboard and button unchanged); how a drag is told apart, where the target ends and what happens where the chooser is not offered are the implementer's, 2026-12-05
+**Source:** card tsk-2fcatmk0bwzm (the maintainer's yes to the request req-6t28rtzs80b5, 2026-11-17: drop files onto the chat composer besides the attach button, through the composer's one add-files path, a visible drop target, drops without files ignored, keyboard and button unchanged); how a drag is told apart, where the target ends and what happens where the chooser is not offered are the implementer's, 2026-12-05; the first review of the pull request, 2026-12-05 (a folded composer took a drop while hiding the words and the result; the mark stayed when the hub's answer took the chooser away during a drag)
 **See:** rendering.md#attachments-an-image-is-shown-from-the-hubs-own-path-every-other-file-is-only-ever-a-download-link-and-nothing-is-previewed-before-it-is-sent — 52e88bfb-69a5-4f6d-95e8-a2a3dd8acdd7 — as of 2026-12-05
 **Revisit when:** a project message's composer or another form is to take dropped files, the page gets a handler for files dropped beside a composer, or a browser is found whose file drags do not name `Files` among their types
 
@@ -987,9 +987,19 @@ without a picker (a closed project, an outsider, the chat with an agent
 from outside) has no handler, and once the hub has attachments off the
 handler leaves every drag alone. The mark is set on every `dragover`
 and taken off by a `dragleave` whose `relatedTarget` is not inside the
-form, by the drop and by `dragend`. The card asked for the drop on the
-composer, the one path, the visible target and ignoring drops without
-files (confirmed); the rest is the implementer's (inferred).
+form, by the drop and by `dragend`, and when the chooser goes while
+files are over the form (the hub's answer that it keeps none arriving
+during the drag): the dragovers after that are the browser's and would
+never take it off. A composer folded away on a phone still takes a drop
+on its head, the one part of it shown: the words stay over the folded
+form during the drag (the stylesheet excepts them from the rule that
+hides a folded composer's parts), and a drop that is taken opens the
+composer through `composeOpen`, the way a quote opens it, before the
+files are checked, so the pending file or the refusal is seen. A drop
+that is not taken (text, no chooser) opens nothing. The card asked for
+the drop on the composer, the one path, the visible target and ignoring
+drops without files (confirmed); the rest is the implementer's and the
+review's (inferred).
 
 **Reason:** before the drop a page can read only the drag's types, not
 its files, so the target has to be decided by the types. Marking again
@@ -1009,3 +1019,12 @@ browser's own handling of files dropped beside the composer (it opens
 the file): a page-wide handler the card did not ask for; the page did
 nothing there before either. A counter of `dragenter` and `dragleave`:
 see the reason. The project message's form: the card is about chats.
+A folded composer left folded on a drop, as the first version had it:
+the upload started behind the fold, and a refusal (a file over 10 MiB)
+was not seen until the composer was opened by hand; the words were
+hidden with the rest, so only the edge said where to drop. A folded
+composer taking no drop at all: its head is in sight and under the
+pointer, and a file dropped there would open in the browser instead.
+The mark left to the next leave or drop after the chooser went, also as
+the first version had it: the form went on inviting a drop the page no
+longer takes.

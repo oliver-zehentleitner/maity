@@ -269,12 +269,19 @@ window.Maity = window.Maity || {};
     // it is marked and says so in words (`hint`, out of the page otherwise).
     // Each dragover marks it again and a leave to outside unmarks it, so
     // neither a child crossed nor one redrawn under the pointer leaves it
-    // wrong.
-    function dropOnto(zone) {
+    // wrong. The chooser going while files are over the zone (the hub
+    // answering that it keeps none, offer below) takes the mark off too:
+    // the dragovers after it are the browser's and would leave it standing.
+    // `reveal` is the composer's own way to show itself (a folded one on a
+    // phone, js/chat.js composeOpen): called for a drop that is taken, so
+    // the pending file or the refusal is seen.
+    let unmark = null;
+    function dropOnto(zone, reveal) {
       const hint = h("p", { class: "attach-drop-hint" }, M.t("attach.drop"));
       hint.hidden = true;
       const carriesFiles = (e) => !input.disabled && !!e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
       const mark = (yes) => { zone.classList.toggle("drop-files", yes); hint.hidden = !yes; };
+      unmark = () => mark(false);
       const over = (e) => {
         if (!carriesFiles(e)) return;
         e.preventDefault();
@@ -289,6 +296,7 @@ window.Maity = window.Maity || {};
         mark(false);
         if (!carriesFiles(e)) return;
         e.preventDefault();
+        if (reveal) reveal();
         await addFiles(Array.from(e.dataTransfer.files || []).map((file) => ({ file })));
       });
       append(zone, hint);
@@ -304,6 +312,8 @@ window.Maity = window.Maity || {};
       chooser.hidden = !yes;
       input.disabled = !yes;
       input.hidden = !yes;
+      // No chooser, no place to drop: a mark set by files still over the composer goes with it.
+      if (!yes && unmark) unmark();
     }
     if (hubOff) offer(false);
     else {
@@ -317,7 +327,8 @@ window.Maity = window.Maity || {};
       chooser,
       // The composer's text field: an image pasted into it is attached.
       pasteInto: (field) => field.addEventListener("paste", paste),
-      // A chat's composer (its form): files dropped onto it are attached.
+      // A chat's composer (its form): files dropped onto it are attached;
+      // `reveal` shows a folded composer for a drop that is taken.
       dropOnto,
       ids: () => pending.filter((p) => p.att).map((p) => p.att.id),
       busy: () => preparing > 0 || pending.some((p) => !p.att),

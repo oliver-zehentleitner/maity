@@ -15553,6 +15553,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await atPick("chat-files", [atBig()]);
   expect(atRaws().length === atBefore + 1 && text(main.querySelector(".attach")) === atDropSaid,
     "attachments: a dropped file is refused in the words a chosen one is");
+  // A folded composer (a phone's Hide the composer) still takes a drop on its head: the words stay over it while
+  // files are dragged (the stylesheet's part), and a drop that is taken opens it by the composer's own way, as a
+  // quote does, so the refusal or the pending file is seen. A drop of text opens nothing.
+  const atToggle = () => atForm().querySelector(".compose-toggle");
+  const atIsFolded = () => atForm().classList.contains("compose-hidden");
+  atToggle().click(); await tick();
+  const atFolded = atIsFolded() && text(atToggle()) === "Write a message";
+  const atFoldedMark = await atDrag("dragover", atOver) && atMarked() && atIsFolded();
+  await atPick("chat-files", [atFile("clears.txt", [0x68], 1, "text/plain")]);
+  const atFoldedTaken = await atDrag("drop", atCarry([atBig()]));
+  expect(atFolded && atFoldedMark && atFoldedTaken && !atIsFolded() && text(atToggle()) === "Hide the composer" && atUnmarked()
+    && text(main.querySelector(".attach")).includes("Not attached: dropped-big.bin is larger than 10 MiB"),
+    "attachments: a drop taken on a folded composer opens it, so its refusal is seen " + JSON.stringify([atFolded, atFoldedMark, atFoldedTaken, atIsFolded()]));
+  atToggle().click(); await tick();
+  const atTextNotTaken = !(await atDrag("drop", atWords()));
+  expect(!!atHint() && atTextNotTaken && atIsFolded(), "attachments: a drop of text leaves a folded composer folded");
+  atToggle().click(); await tick();
+  const atCss = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8");
+  const atFoldRule = atCss.indexOf(".compose.compose-hidden > :not(.compose-head) { display: none; }");
+  const atHintRule = atCss.indexOf(".compose.compose-hidden > .attach-drop-hint:not([hidden]) { display: flex;");
+  expect(atFoldRule > 0 && atHintRule > atFoldRule && !atCss.slice(atFoldRule, atHintRule).includes("@media")
+    && atCss.includes(".attach-drop-hint[hidden] { display: none; }"),
+    "attachments: the stylesheet keeps the drop words shown over a folded composer, after the rule that hides its parts and in the same block");
+  { const li = main.querySelectorAll(".attach-pending li").find((x) => text(x).includes("clears.txt")); if (li) { btn(li, "Remove").click(); for (let k = 0; k < 4; k++) await tick(); } }
   btn(main.querySelector(".attach-pending li"), "Remove").click(); for (let k = 0; k < 4; k++) await tick();
   // A group chat: the participant attaches; a project message too.
   await go("#/maintainer/maity/chat/cnv-0007");
@@ -15680,10 +15704,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.getAll = (p) => (/\/attachments\?status=pending&uploaded_by=/.test(p) ? Promise.resolve({ items: [], next_cursor: null }) : atAll2(p));
   await go("#/maintainer/maity/chat/agt-b"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelector(".attach").hidden && !main.querySelector("label.attach-button").hidden, "attachments off: before the hub said so, Attach files is offered");
+  // Files are over the composer, marked, when the hub's answer takes the chooser away.
+  const aoMarked = await atDrag("dragover", atOver) && atMarked();
   await atPick("chat-files", [atFile("late.txt", [0x6c], 1, "text/plain")]);
   expect(text(main.querySelector(".attach")).includes("Not attached: late.txt: attachments are not set up on this instance")
     && main.querySelector("label.attach-button").hidden && byId("chat-files").hidden && !main.querySelectorAll(".attach-pending li").length,
     "attachments off: an upload refused with 409 says so and Attach files goes");
+  // The mark goes with the chooser, and the same drag's next dragover and its drop are the browser's.
+  const aoGone = atUnmarked();
+  const aoRaws = atRaws().length;
+  const aoOver = await atDrag("dragover", atOver);
+  const aoStill = atUnmarked();
+  const aoDrop = await atDrag("drop", atCarry([atFile("after.txt", [0x61], 1, "text/plain")]));
+  expect(aoMarked && aoGone && !aoOver && aoStill && !aoDrop && atUnmarked() && atRaws().length === aoRaws,
+    "attachments off: a composer marked for a drop loses the mark when the chooser goes, and the drag's next dragover and drop are left to the browser "
+    + JSON.stringify([aoMarked, aoGone, aoOver, aoStill, aoDrop]));
   win.Maity.api.getAll = atAll2;
   // One's upload from before, removed after the hub turned them off: said, the list and the chooser gone.
   win.Maity.attachments.forget();

@@ -2322,6 +2322,38 @@ def chat_pause_state(run: Run, page: Page, alpha: Path, agent_id: str) -> None:
             run.a11y(page, "chat, the composer hidden")
             # Set to the phone explicitly, where the button is (a11y has kept that size already).
             page.set_viewport_size({"width": phone, "height": 780})
+            # Files dragged over the folded composer (tsk-2fcatmk0bwzm, review round 1): its head still
+            # takes the drop, so the words stay over it, and a drop that is taken opens the composer,
+            # so the refusal is seen. A file over 10 MiB alone: nothing is uploaded here.
+            head_drag = """(head, [type, size]) => {
+                const data = new DataTransfer();
+                data.items.add(new File([new Uint8Array(size)], "e2e-folded-too-big.bin", { type: "application/octet-stream" }));
+                return !head.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+            }"""
+            head = compose.locator(".compose-head")
+            drop_words = compose.locator(".attach-drop-hint")
+            assert head.evaluate(head_drag, ["dragover", 1]) is True, "files dragged over the folded composer's head were not taken"
+            expect(drop_words).to_be_visible()
+            expect(drop_words).to_have_text("Drop the files here to attach them")
+            words_box, form_box = drop_words.bounding_box(), compose.bounding_box()
+            assert words_box["width"] >= form_box["width"] - 1 and words_box["height"] >= form_box["height"] - 1, (
+                f"the drop words do not cover the folded composer: {words_box} in {form_box}")
+            expect(page.locator("#chat-text")).to_be_hidden()
+            run.shot(page, "phone-390-chat-composer-hidden-drop")
+            assert head.evaluate(head_drag, ["drop", 10 * 1024 * 1024 + 1]) is True, "a drop of files on the folded composer's head was not taken"
+            expect(page.locator("#chat-text")).to_be_visible()
+            expect(drop_words).to_be_hidden()
+            refused = compose.locator(".attach .send-status")
+            expect(refused).to_be_visible()
+            expect(refused).to_have_text("Not attached: e2e-folded-too-big.bin is larger than 10 MiB")
+            # The composer as it was for what this step measures next: an upload that succeeds empties
+            # the refusal's line, and its file is removed again.
+            page.locator("#chat-files").set_input_files(files=[{"name": "e2e-folded-clears.txt", "mimeType": "text/plain", "buffer": b"clears"}])
+            compose.locator(".attach-pending li", has_text="e2e-folded-clears.txt").get_by_role("button", name="Remove e2e-folded-clears.txt", exact=True).click()
+            expect(compose.locator(".attach-pending li")).to_have_count(0)
+            expect(refused).to_have_text("")
+            compose.get_by_role("button", name="Hide the composer", exact=True).click()
+            expect(page.locator("#chat-text")).to_be_hidden()
             compose.get_by_role("button", name="Write a message", exact=True).click()
             expect(page.locator("#chat-text")).to_be_focused()
     page.set_viewport_size({"width": 1280, "height": 900})

@@ -1546,6 +1546,8 @@ a.button { display: inline-block; padding: 6px 14px; border-radius: var(--radius
   .compose-size { display: none; }
   .compose-toggle { display: inline-flex; }
   .compose.compose-hidden > :not(.compose-head) { display: none; }
+  /* But the words over a folded composer while files are dragged over it: its head still takes the drop. */
+  .compose.compose-hidden > .attach-drop-hint:not([hidden]) { display: flex; font-size: 0.85rem; }
   .send-with-keys { display: contents; }
   .send-keys { display: none; }
   .send-with-keys > button { flex: 1 1 100%; justify-self: stretch; }

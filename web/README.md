@@ -997,8 +997,13 @@ too.
      edge and says "Drop the files here to attach them". A drag of text
      or a link is left to the browser, so text still drops into the
      field, and so is every drag where **Attach files** is not offered
-     (`web/context/chat.md`, b4cfa8c6). Files dropped beside the
-     composer are the browser's, as before.
+     (`web/context/chat.md`, b4cfa8c6); when the chooser goes while
+     files are over the composer (the hub answering that it keeps none),
+     the edge and the words go with it. A composer folded away on a
+     phone takes a drop on its head: the words stay over it during the
+     drag, and a drop that is taken opens the composer, as a quote does,
+     so the pending file or the refusal is seen. Files dropped beside
+     the composer are the browser's, as before.
    - **Refused before sending:** over 10 MiB, or more than ten in one
      message. The hub's own refusals (the 20-file or 100 MiB pending
      cap, the project's quota, an image's size in pixels, a closed
@@ -2035,7 +2040,10 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
    over it show the drop target, and of two dropped files the one within
    the limit is attached and the one over 10 MiB refused in the words a
    chosen one gets; the owner sends them, and the images show inline
-   from the hub's own path;
+   from the hub's own path (the phone step of the chat's layout, at
+   390 px with the composer folded, checks that the drop target's words
+   cover the folded composer and that a drop that is taken opens it on
+   its refusal);
 10. **Pause**: the owner pauses the agent with a reason; the agent's own
     `PATCH /me` is refused (`forbidden`, a human paused it), its `resume`
     does not lift it and its packet shows it (`membership.paused`, by the owner); the owner
