@@ -24736,7 +24736,7 @@ every limit a crash.
   `retry_at` as below. Adopted on 2026-12-05, not built yet (§15.7.1,
   L2 to L4): the reset time is read only from the harness's structured
   output, never from model text or the pane, `retry_at` is that time
-  plus 60 seconds, and this is built only after ops has captured one
+  plus 60 seconds with the 7-day cap applied to the sum, and this is built only after ops has captured one
   real limit of Codex, first, and then of Claude Code.
 - **`retry_at`** is the reset time the harness named, in UTC, when it
   named one that is in the future and at most 7 days ahead; a named
@@ -24899,9 +24899,13 @@ the harness named next to the exit code in `limit.json`, as `reset_at`
 structured output (a typed error event or result of the harness's JSON
 output, such as `codex exec --json`'s or `claude -p --output-format
 stream-json`'s), never from text the model wrote and never from the pane
-**[L2]**. The runner takes it under the bounds of §15.7: in the future,
-capped at 7 days; it reports `retry_at` = `reset_at` plus a margin of 60
-seconds **[L3]**, and no `detail`. A `reset_at` it cannot read, in the
+**[L2]**. The runner takes it under the bounds of §15.7: `reset_at`
+must lie in the future; `retry_at` is `reset_at` plus a margin of 60
+seconds **[L3]**, and the 7-day cap applies to that final `retry_at`,
+not to `reset_at`: it is at most 7 days after the report, in hub time
+(the runner allows for its offset from `server_time`, §15.8), so a
+reset at or near 7 days out is reported at the cap and the hub never
+refuses it as `too_far`. No `detail`. A `reset_at` it cannot read, in the
 past, or absent keeps today's `reset_unknown` backoff. The file stays
 untrusted input read as today (512 bytes, no link, no FIFO). A signal is
 added per harness only after a real run of that harness version showed
@@ -24919,11 +24923,20 @@ about the diagnosis, since the reaction ends nothing.
   nothing, and reports `rate_limited`, `reason: quota`, `detail:
   limit_open`, the finding, and `retry_at`: the reset time read from the
   pane's limit message when the adapter reads one unambiguously (a time
-  with a date, or with a zone it names), plus the margin above, capped
-  at 24 hours from the report **[L6]**; else the `reset_unknown`
-  backoff of §15.7. The hub treats the report as any `rate_limited` one
-  (§6.12): the member is `limited` with `source: runner`, leases are
-  extended, cover may run, no outage request.
+  with a date, or with a zone it names), plus the margin above, the
+  24-hour cap applying to that final `retry_at`, at most 24 hours after
+  the report in hub time **[L6]**; else the `reset_unknown` backoff of
+  §15.7. The hub treats the report as any `rate_limited` one (§6.12):
+  it files no outage request, and it recomputes the runner's limit,
+  which makes the placement **limited**. Whether that reaches the
+  member follows §6.12 unchanged: the member becomes `limited` with
+  `source: runner` only while no other placement of it that should run
+  runs and no limit the member set itself is stored; a running sibling
+  keeps the member `available`, and a stored self-set limit stays the
+  member's limit, a recomputation storing nothing beside it. Only when
+  the runner's limit is stored does it extend leases (§6.12, "Leases
+  under a limit") and may cover run after the grace; without it neither
+  happens.
 - **The wake-up.** At `retry_at` the runner nudges the session once, as
   the own check nudges (one line into the pane while nobody is
   attached; with someone attached it waits until the last client has
