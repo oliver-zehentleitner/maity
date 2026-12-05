@@ -627,9 +627,10 @@ window.Maity = window.Maity || {};
   // the tools after its start, and check runs them headless, which needs the login.
   const afterStart = (proposal) => [
     loginStep(proposal),
-    h("li", null, M.t("runners.pair.service.forge"),
-      h("p", null, M.t("runners.pair.service.forge_install")), pasteLine(SERVICE.forgeInstall),
-      pasteLine(SERVICE.forge), pasteLine(SERVICE.forgeGit),
+    // Each sentence directly above the lines it introduces: gh's install first, where it is
+    // missing, then the login with its two lines.
+    h("li", null, M.t("runners.pair.service.forge_install"), pasteLine(SERVICE.forgeInstall),
+      h("p", null, M.t("runners.pair.service.forge")), pasteLine(SERVICE.forge), pasteLine(SERVICE.forgeGit),
       h("p", { class: "hint" }, M.t("runners.pair.service.forge_hint"))),
     h("li", null, M.t("runners.pair.service.check"), pasteLine(SERVICE.check)),
   ];

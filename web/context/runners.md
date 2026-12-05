@@ -337,7 +337,8 @@ last two steps, `maity-runner check` and `maity-runner serve`, were the last one
 `<code>` inside "Check it: … says …" and "Start it: … ." and are lines now. The forge step's
 `sudo apt install gh`, which stood in that step's sentence in parentheses, is a line of its own
 too: optional, under a sentence of its own that says when it is needed and on which systems,
-before the two login lines (review A3245). Its exact literal is named in `NOT_PROSE` of
+first in the step, and the login's sentence then stands directly above its two lines, so each
+sentence introduces the lines under it (review A3245). Its exact literal is named in `NOT_PROSE` of
 `tools/check.py`, because the shell pattern there takes `sudo apt install` as a command only
 with three or more package names.
 

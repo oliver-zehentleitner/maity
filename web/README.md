@@ -1273,7 +1273,8 @@ macOS. The service's restart is followed by `systemctl status maity-runner`,
 `journalctl -u maity-runner` and, for a person who may not read the system
 journal, `sudo journalctl -u maity-runner --no-pager`, at a first pairing
 and at a re-pair alike (review A3245). The forge step gives `sudo apt install gh`
-as an optional line under its own sentence, before the two login lines. Every command of the steps is a line of
+as an optional line under its own sentence, first in the step; the login's
+sentence follows, directly above its two lines. Every command of the steps is a line of
 its own with a copy button (`pasteLine`), never inside a sentence, so a
 copy takes no punctuation along (tsk-vg1yqpf586wq). Every pairing line is built by the
 page from the enrollment's URL and code, both single-quoted, the code piped
