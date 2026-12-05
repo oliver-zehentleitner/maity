@@ -232,15 +232,16 @@ def held(
 def supersede(payload: str) -> None:
     """A wait opened somewhere: every wait of the same key here that started before it ends.
     This process's own announcement comes back too and ends nothing (it is not older)."""
-    digest, _, started = payload.rpartition(":")
-    if not digest or not started.isdigit():
+    digest, _, digits = payload.rpartition(":")
+    # The start is microseconds on the database clock (`_announce`), which a `bigint` holds
+    # for every timestamp PostgreSQL has; anything longer is no start (`events.bigint`).
+    started = events.bigint(digits) if digest else None
+    if started is None:
         log.warning("a supersede notice that is not <hash>:<start> was ignored")
         return
     with _held_lock:
         older = [
-            (token, end)
-            for token, (begun, end) in _held.get(digest, {}).items()
-            if begun < int(started)
+            (token, end) for token, (begun, end) in _held.get(digest, {}).items() if begun < started
         ]
         for token, _ in older:
             _held[digest].pop(token, None)
@@ -317,9 +318,12 @@ def forgotten(payload: str) -> None:
     if kind == "repository" and rest:
         _forget_reads(rest)
         return
-    app_id, _, installation = rest.rpartition(":")
-    if kind == "token" and app_id and installation.isdigit():
-        github_app.forget_token(app_id, int(installation))
+    app_id, _, digits = rest.rpartition(":")
+    # An installation id as its column holds it (`forge_link.installation_id`, a
+    # `bigint`): a longer digit string names none (`events.bigint`).
+    installation = events.bigint(digits) if kind == "token" and app_id else None
+    if installation is not None:
+        github_app.forget_token(app_id, installation)
         return
     log.warning("a notice to forget that names nothing known was ignored")
 

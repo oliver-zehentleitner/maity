@@ -103,12 +103,30 @@ def notice(project_id: str, seq: int, *, bell: bool) -> str:
     return f"{project_id}:{seq}" if bell else f"{project_id}:0{seq}"
 
 
-def parse_notice(payload: str) -> tuple[str, int, bool] | None:
-    """`(project_id, seq, bell)` of a payload `notice` wrote; None for anything else."""
-    project_id, _, seq = payload.rpartition(":")
-    if not project_id or not (seq.isascii() and seq.isdigit()):
+_BIGINT_MAX = 2**63 - 1  # the most a `bigint` column holds (`types.BIG_ID`, `event.seq`)
+_BIGINT_DIGITS = len(str(_BIGINT_MAX))  # 19
+
+
+def bigint(text: str, *, mark: bool = False) -> int | None:
+    """The number `text` writes in ASCII digits when a `bigint` column can hold it, else None;
+    it never raises. A notice's payload is read with it: whoever may publish on a channel can
+    send up to 8000 bytes, and `int()` of a digit string past Python's limit (4300 digits)
+    raises, which would end the listener's connection and wake every wait of the process.
+    `mark`: one digit more may stand in front, the `0` of `notice`."""
+    if not (text.isascii() and text.isdigit()) or len(text) > _BIGINT_DIGITS + mark:
         return None
-    return project_id, int(seq), not seq.startswith("0")
+    value = int(text)
+    return value if value <= _BIGINT_MAX else None
+
+
+def parse_notice(payload: str) -> tuple[str, int, bool] | None:
+    """`(project_id, seq, bell)` of a payload `notice` wrote; None for anything else, a seq
+    no `event.seq` can be included (`bigint`)."""
+    project_id, _, digits = payload.rpartition(":")
+    seq = bigint(digits, mark=True) if project_id else None
+    if seq is None:
+        return None
+    return project_id, seq, not digits.startswith("0")
 
 
 Listener = Callable[[str, int], None]

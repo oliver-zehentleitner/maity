@@ -80,6 +80,84 @@ def test_a_payload_that_is_no_notice_is_none(payload: str) -> None:
     assert events.parse_notice(payload) is None
 
 
+# What a `bigint` column holds at most (`event.seq`): 19 digits. A payload may be 8000 bytes,
+# and `int()` of more than 4300 digits raises, which no handler may let out to the listener.
+_BIGINT_MAX = 2**63 - 1
+_OVERLONG = "9" * 5000
+
+
+def test_the_longest_seq_parses_with_and_without_the_mark() -> None:
+    assert len(str(_BIGINT_MAX)) == 19
+    assert events.parse_notice(f"prj:{_BIGINT_MAX}") == ("prj", _BIGINT_MAX, True)
+    assert events.parse_notice(f"prj:0{_BIGINT_MAX}") == ("prj", _BIGINT_MAX, False)
+
+
+@pytest.mark.parametrize(
+    "digits",
+    [
+        _OVERLONG,  # past Python's limit for `int()` of a string
+        "0" + _OVERLONG,
+        "0" * 5000,
+        str(_BIGINT_MAX + 1),  # 19 digits, and no `bigint`
+        "0" + str(_BIGINT_MAX + 1),
+        "1" + "0" * 19,  # 20 digits without the mark
+        "00" + str(_BIGINT_MAX),  # 21 characters: one mark, not two
+    ],
+    ids=["overlong", "overlong-marked", "zeros", "max+1", "max+1-marked", "20-digits", "2-marks"],
+)
+def test_a_seq_no_event_can_have_is_no_notice_and_never_raises(digits: str) -> None:
+    assert events.parse_notice(f"prj:{digits}") is None
+
+
+@pytest.mark.parametrize(
+    "digits",
+    [_OVERLONG, "0" * 5000, str(_BIGINT_MAX + 1), "٣", "", "7x"],
+    ids=["overlong", "zeros", "max+1", "not-ascii", "empty", "not-digits"],
+)
+@pytest.mark.parametrize("handler", ["handle", "supersede", "forgotten"])
+def test_no_handler_of_the_listener_raises_for_a_number_past_its_column(
+    handler: str, digits: str
+) -> None:
+    """Each handler the listener calls with a payload that holds a number
+    (`Listener._listen`): a number that is none, or longer than its column holds, is dropped
+    as any malformed notice is. An exception here would end the listener's connection and
+    wake every wait of the process."""
+    heard: list[tuple[Any, ...]] = []
+    stop = events.notifier.subscribe(lambda p, s: heard.append((p, s)))
+    digest = wakeups._digest("events", "cred-overlong")
+    ended: list[str] = []
+    with wakeups._held_lock:
+        wakeups._held[digest] = {"wait": (100, lambda: ended.append("ended"))}
+    try:
+        if handler == "handle":
+            wakeups.handle(f"prj-overlong:{digits}")
+        elif handler == "supersede":
+            wakeups.supersede(f"{digest}:{digits}")
+        else:
+            wakeups.forgotten(f"token:app-overlong:{digits}")
+    finally:
+        stop()
+        with wakeups._held_lock:
+            wakeups._held.pop(digest, None)
+    assert [n for n in heard if n[0] == "prj-overlong"] == []
+    assert ended == []  # no start: it supersedes nothing
+
+
+def test_the_handlers_still_take_the_longest_number_of_their_column() -> None:
+    digest = wakeups._digest("events", "cred-longest")
+    ended: list[str] = []
+    with wakeups._held_lock:
+        wakeups._held[digest] = {"wait": (100, lambda: ended.append("ended"))}
+    try:
+        wakeups.supersede(f"{digest}:{_BIGINT_MAX}")
+    finally:
+        with wakeups._held_lock:
+            wakeups._held.pop(digest, None)
+    assert ended == ["ended"]
+    assert events.bigint(str(_BIGINT_MAX)) == _BIGINT_MAX
+    assert events.bigint(str(_BIGINT_MAX), mark=True) == _BIGINT_MAX
+
+
 # --- the registry ----------------------------------------------------------------------------
 
 
@@ -286,24 +364,35 @@ def test_agents_at_work_cost_a_held_bell_no_look(
         looks.append(time.monotonic())  # the pause ended: the wait looks
 
     monkeypatch.setattr(wakeups.Held, "pause", counted)
+    if _shared(owner):
+        # The app's listener has `LISTEN` in effect: until then the bell sleeps the short
+        # fallback, and its pauses would end by the timer (as tests/test_bell_quiet_heads.py).
+        until = time.monotonic() + 10
+        while not wakeups._listening.is_set() and time.monotonic() < until:
+            time.sleep(0.02)
+        assert wakeups._listening.is_set(), "the app's listener never listened"
+    wait = 10  # far more than the nine writes below take, also on a loaded runner
     start = bell(owner, limit=0)["next_after"]
-    begun = time.monotonic()
-    waiter, answers = _held(owner, start, 4)
+    waiter, answers = _held(owner, start, wait)
     # The look right after the registration is behind (tsk-qwvz5t1ghkh1).
     until = time.monotonic() + 10
     while _shared(owner) and len(looks) < 1 and time.monotonic() < until:
         time.sleep(0.02)
     time.sleep(0.3)
+    holding = time.monotonic()  # the wait's deadline lies `wait` after its registration
     before = len(looks)
     for k in range(3):
         _between(one, two, 2)
         made = one.post(f"{PROJECT}/tasks", {"title": f"Card {k}"})
         assert made.status_code in (200, 201), made.text
-        time.sleep(0.5)
+    time.sleep(0.5)  # a wake would have ended the pause by now
     during = len(looks) - before
-    waiter.join(timeout=14)
+    written_in = time.monotonic() - holding
+    assert waiter.is_alive(), "the held read answered before the writes were looked at"
+    # The count below says nothing unless every write came well before the deadline's look.
+    assert written_in < wait - 3, f"the writes took {written_in:.1f} s of a {wait} s wait"
+    waiter.join(timeout=wait + 10)
     assert answers and answers[0]["items"] == []
-    assert time.monotonic() - begun >= 3.5  # it held to the deadline
     if not _shared(owner):
         return  # the poll looks every half second whatever was written
     # Nine events while it held, and not one pause ended for them.

@@ -261,6 +261,8 @@ wakes no bell when its kind is on `listing.QUIET_KINDS`, the kinds the look itse
 (an agent's work on cards, notes, sessions and probes), or when it is a message that names no
 human, neither as a chat's addressee nor in a mention (no `notification_recipient` row, the
 rows the derive reads its messages by). Every other kind wakes, a kind added later included.
+The verdict is one per event, the same for every bell of the project: a message that names
+one human wakes the bells of the project's other humans too, whose look then finds it quiet.
 
 The verdict reaches the bells two ways. In the writing process it is a field of the
 `WakeHint` (`bell`). To the other replicas it is a mark on the notice: the payload stays
@@ -268,7 +270,11 @@ The verdict reaches the bells two ways. In the writing process it is a field of 
 (`events.notice`). A replica that does not know the mark reads `0412` as 412 and wakes every
 waiter, as it did before; a payload written by such a replica has no mark and wakes the bells
 here. So replicas of both releases run side by side during a rolling update with no wake lost
-in either direction. The mark names nobody and nothing that happened. Every waiter that is no
+in either direction. The mark names nobody and nothing that happened. A payload's number is
+read only when a `bigint` column can hold it, with one digit more for the mark
+(`events.bigint`), here and in the supersede and forget notices: a digit string past Python's
+limit for `int()` raised in the listener, which then reconnected and woke every wait of the
+process (review of this change). Every waiter that is no
 bell (an events wait, a runner's stream, a device-code wait) wakes for a marked notice as for
 an unmarked one.
 
