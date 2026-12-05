@@ -159,6 +159,8 @@ class SiteDocsTest(unittest.TestCase):
             "journalctl -u maity-runner",
             "sudo journalctl -u maity-runner --no-pager",
             "pipx install maity-runner && pipx install maity",
+            "maity-runner check",
+            "maity-runner serve",
             "caffeinate -i maity-runner serve",
         ):
             self.assertIn(command, blocks)

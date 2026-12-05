@@ -227,17 +227,17 @@ pipx install maity-runner && pipx install maity
 
 4. Check it:
 
-   ```sh
-   maity-runner check
-   ```
+```sh
+maity-runner check
+```
 
    `check` exits with 1 on any error, and `--explain` shows the default of every key.
 
 5. Start it in the foreground, to try it out:
 
-   ```sh
-   maity-runner serve
-   ```
+```sh
+maity-runner serve
+```
 
    On macOS, start it this way instead, so the Mac does not sleep while it runs ([macOS](#macos)):
 

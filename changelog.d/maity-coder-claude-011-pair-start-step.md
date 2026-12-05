@@ -12,6 +12,7 @@
   too and is an optional line of its own. Each copy button names its line
   for a screen reader, the pairing line without its code. All ten languages.
 - docs: `docs/runners.md` has the same lines: the service's status and log
-  in step 5, the terminal way's install command, and the macOS start beside
-  `maity-runner serve`, each a block of its own that the docs site gives a
-  Copy button.
+  in step 5, the terminal way's install command, its `maity-runner check`
+  and `maity-runner serve`, and the macOS start, each a block of its own
+  that the docs site gives a Copy button. The guide's other blocks under
+  numbered steps are left to the renderer's card (tsk-ms1274h5yezf).
