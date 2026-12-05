@@ -479,8 +479,8 @@ project's own harness configuration is never loaded:
   as the rule's answer, never as the sandbox's; its script steps (6a.5,
   7.13, 4.11) ask the sandbox itself, each run with a control read and
   a control write of its own in the probe's clone, without which the
-  step is INCONCLUSIVE; the script steps have passed live without those
-  controls and have not been run live with them yet. `git` is granted by subcommand (`config` not among them), and
+  step is INCONCLUSIVE; on Linux with Claude Code 2.1.336 the script
+  steps passed live with those controls holding. `git` is granted by subcommand (`config` not among them), and
   `-c`, `--no-index` and paths under `.git/maity` are denied, as are
   `maity runner` and `maity-runner`.
 
