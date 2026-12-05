@@ -4691,6 +4691,7 @@ window.MAITY_I18N["ja"] = {
   "runners.pair.service.forge_hint": "ログインがないと、最初の push が \"could not read Username\" で失敗します。エージェントに任せてよいログインを使ってください。許可されたコマンドが実行するコードは、そのログインが許す先ならどこへでも push できます。",
   "runners.pair.service.install": "サービスをインストールしてペアリングします。この行は一度だけ表示され、{time} に期限切れになります:",
   "runners.pair.service.install_hint": "install はユーザー maity-runner を自分で作成し、そのホームは {home} です (/home/maity-runner ではありません)。このユーザーを手で作らないでください。install は自分で作っていないユーザーを拒否します。{path} にハブと、認証情報とワークスペースの場所を書き込み、ペアリングしてサービスを有効にします。サービスを起動するのは、そのファイルに [limits] と [harness.<id>] がそろってからです。それまでは足りないものを示します (limits: required、harness: required)。",
+  "runners.pair.service.log_sudo": "ログに何も表示されない場合、お使いのユーザーにはシステムのジャーナルを読む権限がない可能性があります。その場合は sudo で、ページャーなしで読みます:",
   "runners.pair.service.login": "ランナーがツールをインストールしたら、maity-runner としてログインします。選んだツールごとに、2 行ある場合は 1 行目がランナーのインストールしたバージョンを表示し、2 行目は <version> をそのバージョンに置き換えて起動します。",
   "runners.pair.service.login_agy": "2 行目は maity-runner のホーム ({home}) で agy を起動します。そこで一度サインインし、最初の質問に答えてください。ランナーは agy がインストールされ次第、サインインの有無にかかわらず提供します。代わりに maity-runner 用に自分でインストールした agy を使うなら、[harness.antigravity] から install と update を外してください (docs/runners.md、Antigravity (agy))。",
   "runners.pair.service.login_codex": "2 行目は maity-runner のホーム ({home}) で codex login を実行します。ログインから 1 分以内にランナーは Codex を提供します。それまでは、ここにあるランナーのカードがログイン待ちと表示します。",

@@ -4691,6 +4691,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "runners.pair.service.forge_hint": "没有登录时，第一次 push 会因 \"could not read Username\" 而失败。请使用你愿意交给智能体的登录：允许的命令所运行的代码可以 push 到该登录允许的任何地方。",
   "runners.pair.service.install": "安装服务并配对。此行只显示一次，并于 {time} 过期：",
   "runners.pair.service.install_hint": "install 会自己创建用户 maity-runner，其主目录在 {home}（不是 /home/maity-runner）。不要手动创建该用户：install 会拒绝不是它创建的用户。它会写入 {path}，其中包含中心以及凭据和工作区的位置，然后配对并启用服务。只有当该文件中有 [limits] 和一个 [harness.<id>] 时，它才会启动服务；在此之前，它会指出缺少的内容（limits: required、harness: required）。",
+  "runners.pair.service.log_sudo": "如果日志没有显示任何条目，你的用户可能无权读取系统的 journal。这时请用 sudo 读取，并关闭分页器：",
   "runners.pair.service.login": "运行器安装好某个工具后，以 maity-runner 身份登录它。对每个所选工具：有两行时，第一行显示运行器安装的版本，第二行启动它，并用该版本替换 <version>。",
   "runners.pair.service.login_agy": "第二行在 maity-runner 的主目录（{home}）中启动 agy：在那里登录一次并回答它最初的问题。agy 一安装好，无论是否已登录，运行器都会提供它。若要改用你自己为 maity-runner 安装的 agy，请从 [harness.antigravity] 中删去 install 和 update（docs/runners.md，Antigravity (agy)）。",
   "runners.pair.service.login_codex": "第二行在 maity-runner 的主目录（{home}）中运行 codex login。登录后一分钟内，运行器会提供 Codex；在此之前，这里的运行器卡片会显示它在等待登录。",

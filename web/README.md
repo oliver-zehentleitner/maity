@@ -1269,8 +1269,10 @@ accepts), save the **starter configuration** generated in the browser as `~/.con
 is used or expired, also while no runner is paired yet), then
 `maity-runner check` and `maity-runner serve`, the start said to be the
 foreground try-out, with `caffeinate -i maity-runner serve` beside it for
-macOS. The service's restart is followed by `systemctl status maity-runner`
-and `journalctl -u maity-runner`. Every command of the steps is a line of
+macOS. The service's restart is followed by `systemctl status maity-runner`,
+`journalctl -u maity-runner` and, for a person who may not read the system
+journal, `sudo journalctl -u maity-runner --no-pager`, at a first pairing
+and at a re-pair alike (review A3245). Every command of the steps is a line of
 its own with a copy button (`pasteLine`), never inside a sentence, so a
 copy takes no punctuation along (tsk-vg1yqpf586wq). Every pairing line is built by the
 page from the enrollment's URL and code, both single-quoted, the code piped

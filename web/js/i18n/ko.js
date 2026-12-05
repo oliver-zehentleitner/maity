@@ -4691,6 +4691,7 @@ window.MAITY_I18N["ko"] = {
   "runners.pair.service.forge_hint": "로그인이 없으면 첫 push가 \"could not read Username\"으로 실패해요. 에이전트에게 맡길 수 있는 로그인을 쓰세요. 허용된 명령이 실행하는 코드는 그 로그인이 허용하는 곳이면 어디든 push할 수 있어요.",
   "runners.pair.service.install": "서비스를 설치하고 페어링하세요. 이 줄은 한 번만 표시되며 {time}에 만료돼요:",
   "runners.pair.service.install_hint": "install은 사용자 maity-runner를 직접 만들고, 그 홈은 {home}이에요 (/home/maity-runner가 아니에요). 이 사용자를 직접 만들지 마세요. install은 자신이 만들지 않은 사용자를 거부해요. {path}에 허브와 자격 증명 및 작업 공간의 위치를 쓰고, 페어링한 뒤 서비스를 활성화해요. 서비스는 그 파일에 [limits]와 [harness.<id>]가 있어야 시작해요. 그때까지는 무엇이 빠졌는지 알려 줘요 (limits: required, harness: required).",
+  "runners.pair.service.log_sudo": "로그에 항목이 보이지 않으면 사용자에게 시스템 저널을 읽을 권한이 없을 수 있어요. 그럴 때는 sudo로, 페이저 없이 읽으세요:",
   "runners.pair.service.login": "러너가 도구를 설치하면 maity-runner로 로그인하세요. 고른 도구마다 두 줄이 있으면 첫 줄은 러너가 설치한 버전을 보여 주고, 둘째 줄은 <version>을 그 버전으로 바꿔 실행해요.",
   "runners.pair.service.login_agy": "두 번째 줄은 maity-runner의 홈({home})에서 agy를 시작해요. 거기서 한 번 로그인하고 처음 질문에 답하세요. 러너는 agy가 설치되는 즉시 로그인 여부와 상관없이 제공해요. 대신 maity-runner용으로 직접 설치한 agy를 쓰려면 [harness.antigravity]에서 install과 update를 빼세요(docs/runners.md, Antigravity (agy)).",
   "runners.pair.service.login_codex": "두 번째 줄은 maity-runner의 홈({home})에서 codex login을 실행해요. 러너는 로그인 후 1분 안에 Codex를 제공해요. 그때까지 여기 러너 카드에 로그인을 기다린다고 표시돼요.",

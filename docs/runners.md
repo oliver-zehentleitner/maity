@@ -156,10 +156,20 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
 
    To see the service's status and its log:
 
-   ```sh
-   systemctl status maity-runner
-   journalctl -u maity-runner
-   ```
+```sh
+systemctl status maity-runner
+```
+
+```sh
+journalctl -u maity-runner
+```
+
+If the log shows no entries, your user may not read the system journal: by default only root and the members of the groups `systemd-journal`, `adm` and `wheel` can. Read it with `sudo` then, without the pager:
+
+```sh
+sudo journalctl -u maity-runner --no-pager
+```
+
 6. **Log the tool in as `maity-runner`.** The runner installs Claude Code into its own tools directory. Once it is there, find the version, then start that binary as the service's user and type `/login` in it:
 
    ```sh
@@ -193,9 +203,9 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
 
 1. Install the runner and the CLI its agents use, one call each:
 
-   ```sh
-   pipx install maity-runner && pipx install maity
-   ```
+```sh
+pipx install maity-runner && pipx install maity
+```
 
 2. Run the pairing line on the machine. The dashboard's line reads like this:
 
@@ -231,9 +241,9 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
 
    On macOS, start it this way instead, so the Mac does not sleep while it runs ([macOS](#macos)):
 
-   ```sh
-   caffeinate -i maity-runner serve
-   ```
+```sh
+caffeinate -i maity-runner serve
+```
 
    This runs in the foreground. Until it runs, the runner stays offline and starts nothing. To run it as a service on Linux, take the [service way](#as-a-service-on-linux); `maity-runner unit` prints a unit for paths other than install's, set up by hand.
 
@@ -253,7 +263,7 @@ cd / && printf '%s\n' '<code>' | sudo -u maity-runner -H maity-runner pair 'http
 sudo systemctl restart maity-runner
 ```
 
-then check it as in step 8 above. In a terminal, move `~/.local/state/maity-runner/credential` aside (or the one in your `state_dir`), run the pairing line, and start `maity-runner serve` again.
+then see its status and its log as in step 5 and check it as in step 8 above. In a terminal, move `~/.local/state/maity-runner/credential` aside (or the one in your `state_dir`), run the pairing line, and start `maity-runner serve` again.
 
 ### Remove a runner
 

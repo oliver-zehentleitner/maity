@@ -46,6 +46,9 @@ window.Maity = window.Maity || {};
     // The unit's state and the runner's log (docs/runners.md, step 5).
     status: "systemctl status maity-runner",
     log: "journalctl -u maity-runner",
+    // The system journal is read by root and a few groups only (journalctl(1)): a person with
+    // sudo but outside them sees no entry of the service. sudo then, and no pager as root.
+    logSudo: "sudo journalctl -u maity-runner --no-pager",
     check: "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml",
     versions: "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
     login: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
@@ -563,6 +566,13 @@ window.Maity = window.Maity || {};
     return ol;
   }
 
+  // The service's start, at a first pairing and at a re-pair alike (review A3245): the restart,
+  // then where to look when it does not come up, the unit's status and the runner's log, and
+  // the log with sudo for a person who may not read the system journal.
+  const startStep = () => h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start),
+    h("p", null, M.t("runners.pair.service.status")), pasteLine(SERVICE.status), pasteLine(SERVICE.log),
+    h("p", null, M.t("runners.pair.service.log_sudo")), pasteLine(SERVICE.logSudo));
+
   // As a service (Linux, systemd): `maity-runner install` makes the user, the files and the
   // unit and pairs; the steps around it are what install cannot do (docs/runners.md).
   function serviceSteps(enrollment, config) {
@@ -580,8 +590,7 @@ window.Maity = window.Maity || {};
         h("p", { class: "hint" }, M.t("runners.pair.service.install_hint", { home: SERVICE.home, path: SERVICE.config }))),
       h("li", null, step.nodes,
         h("p", { class: "hint" }, M.t("runners.pair.service.save_hint"))),
-      h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start),
-        h("p", null, M.t("runners.pair.service.status")), pasteLine(SERVICE.status), pasteLine(SERVICE.log)),
+      startStep(),
       ...afterStart(config));
     ol.showProposal = step.show;
     return ol;
@@ -626,7 +635,7 @@ window.Maity = window.Maity || {};
     const ol = h("ol", { class: "pair-way-service" },
       h("li", null, M.t("runners.pair.service.repair_stop"), pasteLine(SERVICE.stop), pasteLine(SERVICE.aside)),
       h("li", { class: "pair-line-step" }, M.t("runners.pair.service.repair_line", { time: formatTime(enrollment.expires_at) }), pasteLine(servicePairLine(enrollment))),
-      h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start)),
+      startStep(),
       h("li", null, M.t("runners.pair.service.check"), pasteLine(SERVICE.check)));
     ol.showProposal = noProposal;
     return ol;

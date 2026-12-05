@@ -4047,8 +4047,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "sudo apt install make python3-venv python3-dev build-essential postgresql && sudo systemctl disable --now postgresql", "sudo pipx install --global maity-runner && sudo pipx install --global maity"])
     && /^printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo maity-runner install 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(serviceLines[3])
     && JSON.stringify(serviceLines.slice(4)) === JSON.stringify(["sudo systemctl restart maity-runner",
-      "systemctl status maity-runner", "journalctl -u maity-runner",
-      "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
+      "systemctl status maity-runner", "journalctl -u maity-runner", "sudo journalctl -u maity-runner --no-pager",
+      "sudo ls/var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
       "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
       "cd / && sudo -u maity-runner -H gh auth login", "cd / && sudo -u maity-runner -H gh auth setup-git",
       "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
@@ -4178,8 +4178,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && text(steps).includes("Until it runs, the runner stays offline and starts nothing:")
       && text(steps).includes("On macOS, start it this way instead, so the Mac does not sleep while it runs:"),
       "runners: the terminal's start is said to be the foreground try-out, with macOS's way labelled");
-    expect(text(service).includes("See its status and its log:") && serviceLines[3].includes("| sudo maity-runner install "),
-      "runners: the service way installs with maity-runner install and says how to see its status and log");
+    expect(text(service).includes("See its status and its log:") && serviceLines[3].includes("| sudo maity-runner install ")
+      && text(service).includes("If the log shows no entries, your user may not read the system journal. Then read it with sudo, without the pager:"),
+      "runners: the service way installs with maity-runner install and says how to see its status and log, with sudo where the journal is not the person's to read");
     const serveCopy = copies(steps)[3];
     ctx.copied = null;
     serveCopy.click(); await tick();
@@ -4405,9 +4406,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "sudo -u maity-runner mv /var/lib/maity-runner/state/credential /var/lib/maity-runner/state/credential.old"])
     && /^cd \/ && printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo -u maity-runner -H maity-runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file - --config \/etc\/maity-runner\/runner\.toml$/.test(rpLines[2])
     && JSON.stringify(rpLines.slice(3)) === JSON.stringify(["sudo systemctl restart maity-runner",
+      "systemctl status maity-runner", "journalctl -u maity-runner", "sudo journalctl -u maity-runner --no-pager",
       "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
     && !rpService.querySelector(".runner-config") && rpService.querySelectorAll(".pair-line-step").length === 1,
-    "runners: a service's re-pair stops it, moves the credential aside, pairs as maity-runner with install's file, starts and checks it " + JSON.stringify(rpLines));
+    "runners: a service's re-pair stops it, moves the credential aside, pairs as maity-runner with install's file, starts it, shows its status and log, and checks it " + JSON.stringify(rpLines));
+  // The re-pair's start has the first pairing's status and log lines (review A3245), each with
+  // its copy button and none inside a sentence.
+  expect(text(rpService).includes("See its status and its log:")
+    && text(rpService).includes("If the log shows no entries, your user may not read the system journal. Then read it with sudo, without the pager:")
+    && !rpService.querySelector("code")
+    && rpService.querySelectorAll("button").filter((b) => text(b) === "Copy").length === rpLines.length,
+    "runners: a service's re-pair says how to see its status and log after the restart, every line with its copy button");
   expect(rpTerminal.querySelectorAll("pre.paste-line").map((p) => text(p)).includes("mv ~/.local/state/maity-runner/credential ~/.local/state/maity-runner/credential.old"),
     "runners: the terminal's re-pair moves the default state directory's credential aside");
   await fireIntervals(); await tick();
