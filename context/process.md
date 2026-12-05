@@ -3628,3 +3628,84 @@ fix depends on.
   aim (see Revisit when), not a replacement for a cross-host record today.
 - CI per OS and harness: it needs signed-in harnesses and real hosts that
   CI does not have yet.
+
+## CI fails on invisible Unicode in the files a pull request changes, with a check of our own
+
+**Id:** 0f98f55a-7122-4348-a607-137fac80878f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-12-05 (req-me2yfy2v2x5m), written into card tsk-cjzsbyb57vsf; `tools/invisible_unicode.py`, `tools/test_invisible_unicode.py`, ci.yml's `invisible-unicode` job
+**Revisit when:** GitHub or the agents' harnesses show or strip these characters themselves, or a character class is found that hides text and the check does not name
+
+ci.yml has a job of its own, `invisible-unicode`, in ci-ok and on every pull
+request whatever it touches: `tools/invisible_unicode.py` reads every file the
+pull request changes (from its merge commit against the base) and its name, and
+fails with file, line, column and code point on tag characters U+E0000–U+E007F,
+bidi controls, zero-width characters and variation selectors. A byte order mark
+at the start of a file passes, and so do an emoji flag tag sequence (U+1F3F4, tag
+characters, U+E007F) and U+200D and U+FE0F inside an emoji sequence, by the rule
+`hub/src/maity_hub/plain_text.py` applies to names (`hub/context/plain-text.md`). Files that hold such
+characters on purpose (tests of the hub's and the CLI's escaping, the contract's
+example of the forge import's U+200B) are listed in the tool. A push to main runs
+it over every tracked file. Python standard library only; `CONTRIBUTING.md` says
+what it checks.
+
+**Reason:** many agents read pull request diffs and repository files directly
+through git and GitHub. An invisible character there can carry text a human
+reviewer does not see but a model reads: tag characters ("ASCII smuggling"),
+bidi controls (Trojan Source), zero-width characters, variation selectors used
+to hide bytes. The hub already refuses such characters in names and short texts
+(docs/api.md §1.7.1) and the CLI shows them escaped in messages; files and diffs
+were the gap.
+
+**Rejected alternatives:**
+- A third-party GitHub Action for the scan: the decision names a check of our own
+  on the standard library instead. Why, beyond that, is not written on the card;
+  inferred: no outside code in a job that reads every pull request, and nothing to
+  pin or update.
+
+## What the invisible-Unicode check counts as invisible beyond the decision's examples, and how it bounds the flag exception
+
+**Id:** 82ddaa4d-974d-4a6e-8bf1-1bcea27542cf
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the implementer's choices on card tsk-cjzsbyb57vsf, 2026-12-05, where the card names examples and no full list; `tools/invisible_unicode.py`; a `--all` run with an empty allowlist over the files tracked at c66ab3d5 (75 findings in 24 files, no tag character among them)
+**Revisit when:** the review or the lead rules on any of the points below, or the allowlist grows past about 30 files
+**See:** process.md#ci-fails-on-invisible-unicode-in-the-files-a-pull-request-changes-with-a-check-of-our-own — 0f98f55a-7122-4348-a607-137fac80878f — as of 2026-12-05
+
+The card lists examples. Where it is silent the check flags rather than passes:
+U+200E, U+200F and U+061C with the bidi controls; every variation selector
+(U+FE00–U+FE0F, U+E0100–U+E01EF, the Mongolian ones), U+FE0E included; control
+characters but tab, line feed and carriage return; U+2028 and U+2029; the
+characters that draw nothing but are letters or marks (the Hangul fillers,
+U+2800, U+034F, U+17B4, U+17B5); and every other format character (Cf, such as
+the soft hyphen). A flag tag sequence passes only when its tags spell a
+subdivision id (two tag letters or three tag digits, then one to four tag
+letters or digits): at most seven hidden lower-case characters, drawn as a flag.
+The allowlist names, per file, exactly the characters that file holds, and a
+test fails when an entry names a character its file no longer holds. Files with
+a NUL byte or that are not UTF-8 are skipped and named. The emoji rule is loaded
+from the hub's `plain_text.py` by its path, so the two never differ.
+
+**Reason:** a class left out is one an attacker uses next; the hub's own rule
+refuses every Cf, Zl and Zp in a name for the same reason. A tag run of any length
+after U+1F3F4 would pass smuggled text as a "flag"; the subdivision grammar is the
+shape Unicode gives a flag's tags. A per-file class list would let a planted
+character of the same class through an allowlisted file; a per-character list
+does not.
+
+**Rejected alternatives:**
+- Only the code points the card names: U+200E/U+200F, U+FE01–U+FE0E and
+  U+E0100–U+E01EF hide text the same way.
+- Any tag run between U+1F3F4 and U+E007F: unbounded smuggling dressed as a flag.
+- Only the three flags Unicode recommends (England, Scotland, Wales): stricter, and
+  open for the review; the card says "valid emoji tag sequences".
+- A copy of plain_text.py's emoji rule in the tool: two copies drift.
+- On main, only the files of the push: an existing file would surface only when a
+  later, unrelated pull request edits it; the whole tree on main keeps the
+  allowlist complete now.
+
+**Known gap:** a UTF-16 file (NUL bytes) and a file in another 8-bit encoding are
+skipped, not read; an allowlisted file may hold more of its listed characters.
