@@ -102,6 +102,11 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "chat_access_history",
         "restricted_texts",
         "cross_chats",
+        "preferences_versions",
+        "account_records",
+        "invitations",
+        "join_links",
+        "memory_entries",
     }
     account = body["account"]
     assert (account["handle"], account["id"]) == ("maintainer", owner.id)
@@ -421,6 +426,159 @@ def test_the_public_profile_fields_are_in_the_export_public_stats_among_them(
         {},
         "private",
     )
+
+
+def put(who: flow.Human, path: str, body: dict[str, Any]) -> None:
+    response = who.client.put(f"/api/v1{path}", json=body, headers={"X-CSRF-Token": who.csrf})
+    assert response.status_code == 200, response.text
+
+
+# --- what tsk-ne6hk5m95dr4 added (the owner's decision of 2026-12-05) -----------------------
+
+
+def test_every_soul_and_preferences_version_is_in_the_owners_export_only(
+    owner: flow.Human, colleague: flow.Human, make_client: ClientFactory
+) -> None:
+    """§2.9: every version of the souls of their profiles (§19.1) and of their preferences
+    (§19.4), not only the current text."""
+    agent = flow.agent(make_client, owner)
+    put(owner, f"/agents/{agent.id}/soul", {"markdown": "First soul."})
+    put(owner, f"/agents/{agent.id}/soul", {"markdown": "Second soul."})
+    put(owner, "/me/preferences", {"markdown": "Short answers."})
+    put(owner, "/me/preferences", {"markdown": "Direct and short.", "base_version": 1})
+    put(colleague, "/me/preferences", {"markdown": "The colleague's own way."})
+
+    response = export(owner)
+    body = response.json()
+    [profile] = body["agent_profiles"]
+    assert [(v["version"], v["markdown"]) for v in profile["soul_versions"]] == [
+        (1, "First soul."),
+        (2, "Second soul."),
+    ]
+    assert profile["soul_versions"][0]["by"] == {"kind": "human", "id": owner.id}
+    assert set(profile["soul_versions"][0]) == {"version", "markdown", "by", "at"}
+    assert [(v["version"], v["markdown"]) for v in body["preferences_versions"]] == [
+        (1, "Short answers."),
+        (2, "Direct and short."),
+    ]
+    assert body["preferences_versions"][0]["by_kind"] == "human"
+    assert "The colleague's own way." not in response.text
+
+    theirs = export(colleague)
+    assert [v["markdown"] for v in theirs.json()["preferences_versions"]] == [
+        "The colleague's own way."
+    ]
+    assert theirs.json()["agent_profiles"] == []
+    for text in ("First soul.", "Second soul.", "Short answers.", "Direct and short."):
+        assert text not in theirs.text
+
+
+def test_the_accounts_records_are_in_its_export_and_no_one_elses(
+    owner: flow.Human, colleague: flow.Human, migrated: Engine
+) -> None:
+    """§2.9, §18.1: every audit record the hub keeps about the account, with its data."""
+    from maity_hub.notifications import records
+
+    with migrated.begin() as conn:
+        records.write(conn, owner.id, "password_changed", {"ip": "198.51.100.8", "os": "Own-OS"})
+        records.write(conn, colleague.id, "password_changed", {"ip": "203.0.113.9", "os": "Other"})
+        kept = conn.execute(
+            select(t.account_record.c.n, t.account_record.c.type)
+            .where(t.account_record.c.human_id == owner.id)
+            .order_by(t.account_record.c.n)
+        ).all()
+    response = export(owner)
+    shown = response.json()["account_records"]
+    assert [(r["id"], r["type"]) for r in shown] == [(f"acr-{n}", kind) for n, kind in kept]
+    [changed] = [r for r in shown if r["type"] == "password_changed"]
+    assert changed["data"] == {"ip": "198.51.100.8", "os": "Own-OS"}
+    assert changed["at"] and changed["read_at"] is None
+    assert set(changed) == {"id", "type", "data", "at", "read_at"}
+    assert "203.0.113.9" not in response.text
+    assert "198.51.100.8" not in export(colleague).text
+
+
+def test_the_invitations_and_joins_they_issued_never_with_a_token(
+    owner: flow.Human, colleague: flow.Human, migrated: Engine
+) -> None:
+    """§2.9: the project invitations (§3.4) and agent joins (§3.1) the caller issued, their
+    metadata and the note or briefing they wrote; never a token, a code or a hash of one."""
+    invited = created(
+        owner.post(
+            f"{PROJECT}/invitations",
+            {"trust": "member", "role": "coder", "note": "Welcome aboard."},
+        )
+    )
+    joined = flow.join(
+        owner,
+        "maity",
+        agent={"handle": "issued-agent", "display_name": "Issued"},
+        briefing="Review the probe first.",
+    )
+    response = export(owner)
+    body = response.json()
+    [invitation] = body["invitations"]
+    assert (invitation["id"], invitation["project"]) == (invited["id"], "maintainer/maity")
+    assert (invitation["trust"], invitation["role"], invitation["note"]) == (
+        "member",
+        "coder",
+        "Welcome aboard.",
+    )
+    assert invitation["created_at"] and invitation["used_at"] is None
+    [join] = body["join_links"]
+    assert (join["id"], join["project"]) == (joined["id"], "maintainer/maity")
+    # The issue made the profile: the join names it by id (§3.1).
+    assert (join["agent_id"], join["briefing"]) == (joined["agent_id"], "Review the probe first.")
+    assert join["trust"] and join["role"]
+    assert join["created_at"] and join["used_at"] is None
+
+    # The negative check: no token, code or hash leaves in the export, and no key names one.
+    with migrated.connect() as conn:
+        hashes = list(conn.execute(select(t.invitation.c.token_hash)).scalars())
+        joins = conn.execute(select(t.join_link.c.token_hash, t.join_link.c.code_hash)).all()
+    hashes += [value for row in joins for value in row]
+    secrets = [*hashes, invited["url"].rsplit("/", 1)[1], joined["join_url"].rsplit("/", 1)[1]]
+    secrets.append(joined["code"])
+    for secret in secrets:
+        assert secret and secret not in response.text
+    for key in ("token", "code", "hash", "url"):
+        assert not any(key in field for field in invitation), key
+        assert not any(key in field for field in join), key
+
+    theirs = export(colleague)
+    assert (theirs.json()["invitations"], theirs.json()["join_links"]) == ([], [])
+    assert "Welcome aboard." not in theirs.text and "Review the probe first." not in theirs.text
+
+
+def test_the_memory_entries_they_wrote_with_their_project(
+    owner: flow.Human, colleague: flow.Human, make_client: ClientFactory
+) -> None:
+    """§2.9, §19.2: the entries the caller wrote, text and project; an agent's entry is the
+    agent's, another member's the other member's; a deleted one as its tombstone."""
+    memory = f"{PROJECT}/memory"
+    own = created(owner.post(memory, {"store": "community", "text": "Never on a Friday."}))
+    gone = created(owner.post(memory, {"store": "community", "text": "Soon gone.", "tags": ["x"]}))
+    removed = owner.client.request(
+        "DELETE", f"/api/v1{memory}/{gone['id']}", json={"reason": "The owner's reason"},
+        headers={"X-CSRF-Token": owner.csrf},
+    )  # fmt: skip
+    assert removed.status_code == 200, removed.text
+    agent = flow.agent(make_client, owner)
+    created(agent.post(memory, {"store": "team", "text": "The agent's own note."}))
+
+    response = export(owner)
+    shown = response.json()["memory_entries"]
+    assert [(e["id"], e["project"], e["store"], e["text"]) for e in shown] == [
+        (own["id"], "maintainer/maity", "community", "Never on a Friday."),
+        (gone["id"], "maintainer/maity", "community", None),
+    ]
+    assert shown[0]["deleted"] is None and shown[0]["created_at"]
+    assert shown[1]["tags"] == ["x"]
+    assert shown[1]["deleted"]["at"] and shown[1]["deleted"]["reason"] == "The owner's reason"
+    assert "The agent's own note." not in response.text
+    theirs = export(colleague)
+    assert theirs.json()["memory_entries"] == []
+    assert "Never on a Friday." not in theirs.text
 
 
 def test_where_a_pending_address_change_was_asked_from_stays_out(

@@ -85,7 +85,14 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         "organisation_invitations": _org_invitations(conn, human_id),
         "runners": _runners(conn, human_id),
         "agent_profiles": _agent_views(conn, agents, agent_memberships, names, member_ids),
+        "preferences_versions": _preferences_versions(conn, human_id),  # §19.4
         "memberships": [_membership_view(row, names, member_ids) for row in mine],
+        "account_records": _account_records(conn, human_id),  # §18.1
+        # What they issued: metadata and their own note or briefing, never a token, code or
+        # the hash of one (§2.9, §3.4, §3.1).
+        "invitations": _invitations(conn, human_id),
+        "join_links": _join_links(conn, human_id),
+        "memory_entries": _memory_entries(conn, my_ids),  # §19.2, what they wrote
         "messages": _messages(conn, member_project_ids, my_ids, names, titles, chat=False),
         # Also those written as the owner outside the project of an agent with trust `outside`
         # in its direct conversation (§9.1), which only their agents' projects can hold.
@@ -521,6 +528,191 @@ def _runners(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def _preferences_versions(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """Every version of the person's preferences, the current one included, oldest first
+    (§19.4): the text, who wrote it, the proposal it came from and who confirmed it."""
+    c = t.preferences_version.c
+    rows = conn.execute(
+        select(c.version, c.markdown, c.by_kind, c.proposed_by, c.confirmed_by, c.at)
+        .where(c.human_id == human_id)
+        .order_by(c.version)
+    ).all()
+    return [
+        {
+            "version": row.version,
+            "markdown": row.markdown,
+            "by_kind": row.by_kind,
+            "proposed_by": row.proposed_by,
+            "confirmed_by": row.confirmed_by,
+            "at": ts(row.at),
+        }
+        for row in rows
+    ]
+
+
+def _account_records(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The audit records about the account (§18.1), as long as the hub keeps them. Their
+    data holds ids, states, a login, a masked or disabled address and a sign-in's device and
+    address, never a token or code (`notifications.records` and its writers)."""
+    c = t.account_record.c
+    rows = conn.execute(
+        select(c.n, c.type, c.data, c.at, c.read_at).where(c.human_id == human_id).order_by(c.n)
+    ).all()
+    return [
+        {
+            "id": f"acr-{row.n}",
+            "type": row.type,
+            "data": row.data,
+            "at": ts(row.at),
+            "read_at": ts(row.read_at),
+        }
+        for row in rows
+    ]
+
+
+def _invitations(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The project invitations the caller issued (§3.4), by named columns: never
+    `token_hash`, and nothing of the person who used it but that it was used."""
+    c = t.invitation.c
+    rows = conn.execute(
+        select(
+            c.id,
+            c.project_id,
+            c.trust,
+            c.role,
+            c.address,
+            c.handle,
+            c.note,
+            c.via,
+            c.created_at,
+            c.expires_at,
+            c.used_at,
+            c.revoked_at,
+            c.voided_at,
+            c.void_reason,
+            c.declined_at,
+        )
+        .where(c.created_by == human_id)
+        .order_by(c.created_at, c.id)
+    ).all()
+    names = namespace.full_names(conn, {row.project_id for row in rows})
+    return [
+        {
+            "project": names.get(row.project_id),
+            "id": row.id,
+            "trust": row.trust,
+            "role": row.role,
+            "address": row.address,
+            "handle": row.handle,
+            "note": row.note,
+            "via": row.via,
+            "created_at": ts(row.created_at),
+            "expires_at": ts(row.expires_at),
+            "used_at": ts(row.used_at),
+            "revoked_at": ts(row.revoked_at),
+            "voided_at": ts(row.voided_at),
+            "void_reason": row.void_reason,
+            "declined_at": ts(row.declined_at),
+        }
+        for row in rows
+    ]
+
+
+def _join_links(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The agent joins the caller issued (§3.1), a runner's pickups for their placements
+    among them (§15.9), by named columns: never `token_hash` or `code_hash`."""
+    c = t.join_link.c
+    rows = conn.execute(
+        select(
+            c.id,
+            c.project_id,
+            c.agent_id,
+            c.new_agent_handle,
+            c.new_agent_display_name,
+            c.trust,
+            c.role,
+            c.areas,
+            c.briefing,
+            c.via,
+            c.placement_id,
+            c.created_at,
+            c.expires_at,
+            c.used_at,
+            c.burned_at,
+            c.revoked_at,
+        )
+        .where(c.created_by == human_id)
+        .order_by(c.created_at, c.id)
+    ).all()
+    names = namespace.full_names(conn, {row.project_id for row in rows})
+    return [
+        {
+            "project": names.get(row.project_id),
+            "id": row.id,
+            "agent_id": row.agent_id,
+            "new_agent_handle": row.new_agent_handle,
+            "new_agent_display_name": row.new_agent_display_name,
+            "trust": row.trust,
+            "role": row.role,
+            "areas": list(row.areas or []),
+            "briefing": row.briefing,
+            "via": row.via,
+            "placement_id": row.placement_id,
+            "created_at": ts(row.created_at),
+            "expires_at": ts(row.expires_at),
+            "used_at": ts(row.used_at),
+            "burned_at": ts(row.burned_at),
+            "revoked_at": ts(row.revoked_at),
+        }
+        for row in rows
+    ]
+
+
+def _memory_entries(conn: Connection, my_ids: set[int]) -> list[dict[str, Any]]:
+    """The memory entries the caller wrote as a human member (§19.2): an agent's entry, one
+    they only confirmed, is the agent's text. A deleted entry is its tombstone; whoever
+    deleted it wrote the reason, so it is shown only when that was the caller."""
+    c = t.memory_entry.c
+    rows: list[Any] = []
+    for chunk in chunks(my_ids):
+        rows += conn.execute(
+            select(
+                c.id,
+                c.project_id,
+                c.store,
+                c.role,
+                c.text,
+                c.tags,
+                c.created_at,
+                c.deleted_at,
+                c.deleted_by_membership,
+                c.deleted_reason,
+            ).where(c.by_kind == "human", c.by_membership.in_(chunk))
+        ).all()
+    rows.sort(key=lambda r: (r.created_at, r.id))
+    names = namespace.full_names(conn, {row.project_id for row in rows})
+    return [
+        {
+            "project": names.get(row.project_id),
+            "id": row.id,
+            "store": row.store,
+            "role": row.role,
+            "tags": list(row.tags or []),
+            "text": row.text,
+            "created_at": ts(row.created_at),
+            "deleted": (
+                {
+                    "at": ts(row.deleted_at),
+                    "reason": (row.deleted_reason if row.deleted_by_membership in my_ids else None),
+                }
+                if row.deleted_at is not None
+                else None
+            ),
+        }
+        for row in rows
+    ]
+
+
 # --- profiles and memberships ----------------------------------------------------------
 
 _MEMBERSHIP_COLUMNS = (
@@ -631,6 +823,28 @@ def _agent_views(
                 ).all()
             }
         )
+    versions: dict[str, list[dict[str, Any]]] = {}
+    for chunk in chunks(a.id for a in agents):
+        for row in conn.execute(
+            select(
+                t.soul_version.c.agent_id,
+                t.soul_version.c.version,
+                t.soul_version.c.markdown,
+                t.soul_version.c.by_kind,
+                t.soul_version.c.by_id,
+                t.soul_version.c.at,
+            )
+            .where(t.soul_version.c.agent_id.in_(chunk))
+            .order_by(t.soul_version.c.agent_id, t.soul_version.c.version)
+        ):
+            versions.setdefault(row.agent_id, []).append(
+                {
+                    "version": row.version,
+                    "markdown": row.markdown,
+                    "by": {"kind": row.by_kind, "id": row.by_id},
+                    "at": ts(row.at),
+                }
+            )
     by_agent: dict[str, list[Any]] = {}
     for row in memberships:
         by_agent.setdefault(row.agent_id, []).append(row)
@@ -654,6 +868,8 @@ def _agent_views(
                     if soul is not None
                     else None
                 ),
+                # Every version, the current one included, oldest first (§19.1).
+                "soul_versions": versions.get(agent.id, []),
                 "memberships": [
                     _membership_view(row, names, member_ids) for row in by_agent.get(agent.id, [])
                 ],

@@ -4372,8 +4372,11 @@ fields, `public_stats` and `public_agents` among them), the sessions (method, cr
 token), the second factor's state (enrolled or not, never a secret or
 code), the forge links (forge, login, kind, status, created — never a token), the
 runners they own (§15.3, never a credential), the agent profiles they
-own with their souls (§19.1), memberships and daily usage totals per
-project (§15.15), the organisations they
+own with their souls and every version of each soul (`soul_versions`:
+version, text, who wrote it as `{kind, id}`, time; §19.1), memberships
+and daily usage totals per project (§15.15), every version of their
+preferences (`preferences_versions`: version, text, `by_kind`,
+`proposed_by`, `confirmed_by`, time; §19.4), the organisations they
 belong to (handle, role, joined; §6.26), the abuse reports they
 filed (§16.8), the campaign origin while the hub still keeps it
 (§16.7.2: variant, campaign, day), the chats they pinned
@@ -4383,7 +4386,30 @@ handle, `since`; §6.29), their allow and deny entries and the history
 of them (`chat_access` and `chat_access_history`, §9.6), the start tabs
 (`start_tabs`: project id and full name, in order; §5.1), the starred projects
 (`starred`: project id and full name, in order; §5.1), and the memberships (project full name, trust, role,
-`reports_to`, areas, their own settings there (§6.2), joined, left). From every project they are or were
+`reports_to`, areas, their own settings there (§6.2), joined, left),
+the account's records (`account_records`: the audit records the hub
+keeps about the account, §18.1 — sign-ins and their ends, changes of
+the address, the password, the second factor and the forge access, the
+inbox and notice records — each with its number, type, data, time and
+read time, for as long as the hub keeps it), the project invitations
+they issued (`invitations`: project, trust, role, the address or handle
+and the note they gave, created, expires, used, revoked, voided,
+declined, `via`; §3.4) and the agent joins they issued (`join_links`:
+project, the agent or the new agent's handle and name, trust, role,
+areas, the briefing they gave, created, expires, used, burned, revoked,
+`via`, and a runner's pickup's placement; §3.1, §15.9) — of both, never
+a token, a code or the hash of one — and the memory entries they wrote
+(`memory_entries`: project, id, store, role, tags, the text, created; a
+deleted one as its tombstone, `text: null` with when it was deleted,
+and the reason only where they deleted it themselves; §19.2). Left out,
+each for its reason: a project's former names (`project_alias`, §6.25),
+which are the project's and not the person's; the registration record
+of an account whose registration is completed (`account_registration`,
+§2.7.5), whose address the account's addresses already hold; and an
+agent instance's attachments, a placement and a runner's attachment to
+a project (§6.17, §15.6, §15.4) beyond what the agent profiles and runners
+above already give, which are the agents' and runners' working state,
+not the person's data. From every project they are or were
 in, and from the requests they answered without being a member
 (personal requests, cross-owner consents §6.2, takeovers §6.19), and
 from the direct conversations of their agents with trust `outside`

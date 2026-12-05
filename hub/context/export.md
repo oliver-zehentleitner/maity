@@ -57,3 +57,49 @@ stated anywhere.
   sentences of earlier changes, which the person also wrote.
 - Deleting a deleted account's verdicts: a chat's history would then lose
   answers that its messages keep.
+
+## The export carries every record about the person and every text they wrote; a project's, an agent's or a runner's state stays out by name
+
+**Id:** 49432eed-dc2b-4c6e-9d1b-a6081e87bcb3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision, 2026-12-05, on the contract proposal for §2.9 (tsk-ne6hk5m95dr4); the schema test's list of tables the export skipped
+**Revisit when:** a new table names a human and the schema test asks for a decision, or the account records start to hold a secret or another person's text
+**See:** export.md#a-persons-chat-verdicts-every-one-they-gave-is-exported-and-they-stay-with-a-deleted-account — 79c2a1d3-ed63-4550-ade1-2c1e186399c9 — as of 2026-12-05
+
+The export also carries the account's records (`account_records`, the
+audit records of §18.1 with their data), the project invitations and the
+agent joins the person issued (`invitations`, `join_links`: metadata and
+the note or briefing they gave, picked column by column so that no token,
+code or hash of one is ever read), every version of the souls of their
+agent profiles (`soul_versions`) and of their preferences
+(`preferences_versions`), and the memory entries they wrote as a human
+member (`memory_entries`, text with project; a deleted one as its
+tombstone, its reason only when they deleted it). Named as left out, each
+with its reason in §2.9 and in `EXPORT_LEAVES_OUT`: a project's former
+names (`project_alias`, the project's), a completed registration's record
+(`account_registration`, its address already in the account), and an
+agent instance's attachments, placements and runner attachments (the
+agents' and runners' working state beyond what the profiles and runners
+already give).
+
+**Reason:** the schema test listed tables the export skipped only because
+§2.9 did not name them, while the rule is "what is about the caller or
+written by them". These records are about the account or are the
+person's own text, so they belong in it; the left-out tables are someone
+else's or working state, and naming them with a reason keeps the test
+from treating the gap as an oversight.
+
+**Rejected alternatives:**
+- Keeping the tables out until §2.9 named them one by one: this is the
+  reading the chat verdicts entry already rejected, the list being the
+  rule's instances and not its limit.
+- Exporting an invitation or a join row whole: it holds the hash of its
+  token (and a join the hash of its code), which never leaves the hub.
+- Exporting the memory entries a person only confirmed: the text is the
+  proposing agent's.
+
+Not decided by this: `account_deletion` and `handle_alias` stay out under
+the old reason ("not in §2.9's list"), though §2.9 names the aliases in
+the account; that is open.
