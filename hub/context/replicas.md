@@ -255,7 +255,7 @@ would read the database every 2 seconds.
 Every event of a human's member projects woke every held bell of that human (point 5 of
 387c2409), and each wake cost a look that then found the move quiet (e98b2d42); the analysis
 counted about 12 statements per such look on 0.1.2, before the look became one statement
-(card tsk-03bdryjrp9bt, on which this change is stacked). Now `events.emit` asks once per event whether it wakes bells
+(card tsk-03bdryjrp9bt, on which this change builds). Now `events.emit` asks once per event whether it wakes bells
 (`notifications.bell_wake.wakes`) and a held bell stays asleep for one that does not. An event
 wakes no bell when its kind is on `listing.QUIET_KINDS`, the kinds the look itself passes over
 (an agent's work on cards, notes, sessions and probes), or when it is a message that names no
