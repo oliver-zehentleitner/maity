@@ -7717,6 +7717,16 @@ so it may say anything. The causes that stop an agent for a person
 (`auth`) or pause it (`rate_limited`) therefore rest on a signal from
 outside the pane.
 
+Narrowed by the maintainer on 2026-12-05 (request req-s6jnd25wmzw5,
+`docs/api.md` §15.7.1, not built yet; the root's `context/trust.md`,
+entry b7b9fefe-5525-4783-818d-e5c937918c03): an interactive session open
+at its limit is `usage_limit_open` and reported `rate_limited` when the
+pane's `usage_limit` match, the hub's `not_listening` and an idle
+harness hold together; the session is kept and nudged once after the
+reset, and a reset time read from the pane holds for at most 24 hours.
+The pane match alone still decides nothing; every other cause keeps the
+rule above.
+
 2026-11-21, the hub's part (tsk-n50ez67he2pz): the hub computes `session`
 on each placement the runner reads, in a fixed number of statements per
 page, and takes `finding` with its closed lists and the log's bounds. The

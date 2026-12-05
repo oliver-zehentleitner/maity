@@ -358,6 +358,97 @@ hold a card for days against a human.
   than a normal 5-hour limit, so cards would change hands on every
   ordinary reset and churn.
 
+## A provider limit's wake-up reuses the existing report, read and event, and the runner's recognition waits for a real capture
+
+**Id:** 6bed292c-56b5-409f-aa6d-e1cefe10835c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's answers of 2026-12-05 to requests req-qpzfhdvddera (option 1: L1 to L4 and L7 to L10 as proposed) and req-s6jnd25wmzw5 (option 1: L5 and L6, entry b7b9fefe), relayed by the lead on card tsk-0mc4eghn51mm; contract in `docs/api.md` §15.7.1, with pointers in §6.12, §8.2, §13, §15.7, §15.8 and §15.14; not built yet. The gaps were read from main at 219b1d44 (`LIMIT_EXITS` empty in `cli/runner/src/maity_runner/adapters.py`, `_rate_limited` in `supervisor.py` always `reset_unknown`, `end_limit` in `hub/src/maity_hub/availability.py` silent while a placement is active)
+**Revisit when:** a captured limit of Codex or Claude Code shows no structured error event to read the reset time from; or a self-set limit's wake-up at `until` meets a harness that is still limited
+**See:** trust.md#a-members-outage-is-handled-by-its-own-policy-wait-for-it-or-hand-its-open-work-to-a-named-substitute — 10798a45-310b-4c30-859f-30fea2454ece — as of 2026-12-05
+**See:** trust.md#a-limit-without-a-reset-time-is-retried-on-a-fixed-backoff-not-on-the-restart-policy — 43285f03-e565-446e-bd22-ea929fb571ad — as of 2026-12-05
+
+The card's sketch (self-report, a runner's limit restarted at the reset
+without a crash, `limited` with `until`, leases, `member_limit_ended`)
+was adopted and built with the availability contract of 2026-10-22. What
+it left unbuilt is adopted as follows, each marked **[Ln]** in the
+contract:
+
+- `limited` stays an availability state, not a presence value (L1).
+- A supervised run's reset time is read only from the harness's
+  structured output (a typed error event), never from model text or the
+  pane, and the run starts again 60 seconds after it (L2, L3). The
+  runner's recognition is built only after ops has captured one real
+  limit of Codex, first, and then of Claude Code (L4; the rule that a
+  signal needs a real run stays, `cli/context/runner.md` 924bb731).
+- An interactive session open at its limit: entry b7b9fefe (L5, L6).
+- The runner's placement read carries a self-set limit's `until`, so the
+  runner wakes the session at that time (L7), and `member_limit_ended`
+  is emitted at every self-set limit's end, also under a runner, never
+  for a runner's own limit (L8).
+- `maity limit --clear` and `--project`, no `--harness` (L9); an agent's
+  quota limit shows "Limit until" on the dashboard, a human's stays
+  "Away until" (L10).
+
+**Reason:** the maintainer's want on the card is the agent back at the
+reset without anyone's help. At the adoption a supervised limit counted
+as a crash and an interactive one was taken for a hang (read from
+`docs/api.md` §15.14, not observed on a live runner). Each point reuses
+the existing report, placement read and event rather than adding a
+channel. The capture comes first because guessing a harness's signal
+would turn real crashes into limits (924bb731).
+
+**Rejected alternatives:**
+- A reset time read from the pane for a supervised run: the pane is the
+  session's to write; the structured output is the harness's.
+- An event to the runner for a self-set limit's end: a field on the read
+  survives a lost event (`cli/context/runner.md` e6a12eff).
+- `maity limit --harness`: the hub takes the session's harness, and a
+  limit of another harness is not this session's.
+- A presence value `limited`: availability already drives cover and
+  leases, and an agent can be online and limited at once.
+
+## An interactive agent stuck at its provider limit is known by three signs together, kept, and nudged once after the reset
+
+**Id:** b7b9fefe-5525-4783-818d-e5c937918c03
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's answer to request req-s6jnd25wmzw5 (option 1), 2026-12-05, relayed by the lead on card tsk-0mc4eghn51mm; `docs/api.md` §15.7.1 (L5 and L6) and §15.14, not built yet
+**Revisit when:** a harness shows the limit message in the pane while it still works, or a pane-read reset time turns out wrong often enough that the backoff would serve better
+**See:** trust.md#a-provider-limits-wake-up-reuses-the-existing-report-read-and-event-and-the-runners-recognition-waits-for-a-real-capture — 6bed292c-56b5-409f-aa6d-e1cefe10835c — as of 2026-12-05
+**See:** trust.md#a-limit-without-a-reset-time-is-retried-on-a-fixed-backoff-not-on-the-restart-policy — 43285f03-e565-446e-bd22-ea929fb571ad — as of 2026-12-05
+
+An agent in an interactive session whose harness stays open at its
+provider limit is recognised by three signs together, never by one
+alone: the limit message in the pane, the hub's `not_listening` for the
+session, and an idle harness with nothing running below it. The runner
+then keeps the session, reports `rate_limited` (`detail: limit_open`),
+and nudges the session once after the reset; the stop counts as no
+crash and toward no cap. A reset time read from the pane holds for at
+most 24 hours; one it cannot read unambiguously falls back to the fixed
+backoff. This narrows the watch's rule that a pane match alone never
+decides a limit (`cli/context/runner.md` e6a12eff), which stays for
+every other case.
+
+**Reason:** such an agent cannot run `maity limit` once its provider
+refuses it, and the watch takes it for a hang: it nudges into the limit,
+ends the session, and at the cap reports `failed` with an outage
+request, while the member shows available and no cover runs (read from
+the contract, not observed live). The three signs together keep an
+accidental limit text in the pane from deciding alone, and the effect
+grants the agent nothing it could not have with a self-declared limit
+of up to 7 days; the 24-hour cap bounds what a misread pane can cost.
+
+**Rejected alternatives:**
+- Restarting the session at the reset: it drops the session and its
+  context, which the nudge keeps.
+- Leaving it to the agent's `maity limit`: an agent its provider refuses
+  cannot run it.
+- Trusting a pane-read reset time up to §15.7's 7 days: a misread or
+  planted text could hold the agent out for a week.
+
 ## A human's away reason is shown only in projects they choose
 
 **Id:** 83a2f234-1d68-4dc0-8451-f1ad1ff9dedc
