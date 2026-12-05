@@ -2,8 +2,8 @@
 // drawn under the round's view (js/jour-fixe.js) for whoever may do it:
 // a participant answers while the window is open, by name or anonymously
 // with the limits of anonymity said first (§20.4), reads and withdraws its
-// own answer; the moderator and the humans of the admin team read the
-// answers and redact one; a human moderator writes the statement, adds a
+// own answer; the moderator and the humans of the admin team (in an owner's
+// series its circle owner instead) read the answers and redact one; a human moderator writes the statement, adds a
 // further step and writes the report with its triage; an eligible member
 // posts once per topic in the open step; a human invited to the round, or
 // one of the admin team, redacts the report's summary, a finding or a
@@ -49,6 +49,14 @@ window.Maity = window.Maity || {};
   const withdrawnHere = new Set();
   // The humans of the admin team (§2.3): the project's governance rule, ctx.canAdmin (js/trust.js governs).
   const adminTeam = (ctx) => ctx.me.kind === "human" && !!ctx.canAdmin;
+  // The answer readers besides the moderator (§20.3, the hub's answer_reader): in a round of a series
+  // with circle `owner` its circle_owner instead of the admin team, since the round is theirs. The
+  // circle owner is the one the round opened with, in its `config` (§20.7), as the hub reads it.
+  const answerReader = (ctx, r) => {
+    const c = r.config || {};
+    if ((r.circle || c.circle) !== "owner") return adminTeam(ctx);
+    return ctx.me.kind === "human" && !!c.circle_owner && ctx.me.id === c.circle_owner;
+  };
   const ids = (list) => (list || []).map((x) => x.member_id);
 
   // A redaction with its reason, asked for in place (§20.8).
@@ -280,36 +288,60 @@ window.Maity = window.Maity || {};
       return { topic, p, triage, why, nodes: h("div", { class: "jfa-triage" }, h("label", { for: id }, p.title), triage, why) };
     });
     const status = M.statusLine();
+    const send = h("button", { type: "submit" }, M.t("jfa.report.send"));
+    // One send at a time: a second submit while the preferences read or the POST is under way does
+    // nothing, since the hub refuses a second report (jour_fixe_state, §20.6) over one that went out.
+    let sending = false;
+    const busy = (on) => { sending = on; send.disabled = on; };
+    // Left while a send waits (another page, or the round drawn again here): nothing more is sent or
+    // drawn. Registered while the view draws, so the next render's dispose reaches it (js/app.js).
+    let left = false;
+    if (ctx.onDispose) ctx.onDispose(() => { left = true; });
+    let form = null;
+    const gone = () => left || (form && form.isConnected === false);
+    form = h("form", { class: "jfa-form", onsubmit: async (e) => {
+      e.preventDefault();
+      if (sending) return;
+      // The whole draft, read once before anything is awaited: what is sent is what the form held at
+      // the click, whatever changes while the preferences are read.
+      const draft = { summary: summary.value.trim(), findings: findings.value,
+        rows: rows.map((x) => ({ x, triage: x.triage.value, why: x.why.value.trim() })) };
+      const missing = draft.rows.find((d) => ["adopt", "reject"].includes(d.triage) && !d.why);
+      if (missing) { missing.x.why.focus(); return; }
+      busy(true);
+      status.busy(M.t("jfa.report.sending"));
+      const body = { findings: draft.findings.split("\n").map((l) => l.trim()).filter(Boolean).map((text) => ({ text })), proposals: [] };
+      if (draft.summary) body.summary = draft.summary;
+      // A human decides on the rules and their own preferences, by version (§20.6, §19.4); 0 is none written.
+      // A failed read sends nothing: 0 would record a decision on no preferences that the human may have.
+      let basis = null;
+      if (draft.rows.some((d) => ["adopt", "reject"].includes(d.triage))) {
+        let prefs;
+        try { prefs = await M.api.get("/me/preferences"); } catch (err) {
+          if (gone()) return;
+          busy(false); status.fail(M.t("jfa.report.prefs_unread"), err); return;
+        }
+        if (gone()) return;
+        basis = { rules_version: ctx.project.rules_version, human_id: ctx.me.id, preferences_version: (prefs && prefs.version) || 0 };
+      }
+      for (const d of draft.rows) {
+        if (d.triage === "drop") continue;
+        const one = { title: d.x.p.title, reason: d.x.p.reason || undefined, topic_id: d.x.topic.id, statement_proposal_id: d.x.p.id };
+        if (d.triage === "to_owner") one.triage = "to_owner";
+        else Object.assign(one, { triage: "decided", decision: { outcome: d.triage, reason: d.why, basis } });
+        body.proposals.push(one);
+      }
+      try { await M.api.post(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/report", body); } catch (err) {
+        if (gone()) return;
+        busy(false); status.fail(M.t("jfa.failed"), said(err)); return;
+      }
+      if (!gone()) reload();
+    } }, h("label", { for: "jfa-report-summary" }, M.t("jfa.report.summary")), summary,
+    h("label", { for: "jfa-report-findings" }, M.t("jfa.report.findings")), findings, h("p", { class: "hint", id: "jfa-report-findings-hint" }, M.t("jfa.report.findings_hint")),
+    rows.length ? [h("h4", null, M.t("jfa.report.triage")), rows.map((x) => x.nodes)] : null,
+    h("div", { class: "actions" }, send), status.el);
     return h("section", { class: "jfa-report-form", "aria-labelledby": "jfa-report-form-title" },
-      h("h3", { id: "jfa-report-form-title" }, M.t("jfa.report.title")), h("p", { class: "hint" }, M.t("jfa.report.hint")),
-      h("form", { class: "jfa-form", onsubmit: async (e) => {
-        e.preventDefault();
-        const body = { findings: findings.value.split("\n").map((l) => l.trim()).filter(Boolean).map((text) => ({ text })), proposals: [] };
-        if (summary.value.trim()) body.summary = summary.value.trim();
-        // A human decides on the rules and their own preferences, by version (§20.6, §19.4); 0 is none written.
-        // A failed read sends nothing: 0 would record a decision on no preferences that the human may have.
-        let basis = null;
-        if (rows.some((x) => ["adopt", "reject"].includes(x.triage.value))) {
-          let prefs;
-          try { prefs = await M.api.get("/me/preferences"); } catch (err) { status.fail(M.t("jfa.report.prefs_unread"), err); return; }
-          basis = { rules_version: ctx.project.rules_version, human_id: ctx.me.id, preferences_version: (prefs && prefs.version) || 0 };
-        }
-        for (const x of rows) {
-          if (x.triage.value === "drop") continue;
-          const one = { title: x.p.title, reason: x.p.reason || undefined, topic_id: x.topic.id, statement_proposal_id: x.p.id };
-          if (x.triage.value === "to_owner") one.triage = "to_owner";
-          else {
-            if (!x.why.value.trim()) { x.why.focus(); return; }
-            Object.assign(one, { triage: "decided", decision: { outcome: x.triage.value, reason: x.why.value.trim(), basis } });
-          }
-          body.proposals.push(one);
-        }
-        status.busy(M.t("jfa.report.sending"));
-        try { await M.api.post(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/report", body); reload(); } catch (err) { status.fail(M.t("jfa.failed"), said(err)); }
-      } }, h("label", { for: "jfa-report-summary" }, M.t("jfa.report.summary")), summary,
-      h("label", { for: "jfa-report-findings" }, M.t("jfa.report.findings")), findings, h("p", { class: "hint", id: "jfa-report-findings-hint" }, M.t("jfa.report.findings_hint")),
-      rows.length ? [h("h4", null, M.t("jfa.report.triage")), rows.map((x) => x.nodes)] : null,
-      h("div", { class: "actions" }, h("button", { type: "submit" }, M.t("jfa.report.send"))), status.el));
+      h("h3", { id: "jfa-report-form-title" }, M.t("jfa.report.title")), h("p", { class: "hint" }, M.t("jfa.report.hint")), form);
   }
 
   // ---- §20.8: the report's texts, redacted ------------------------------------
@@ -332,7 +364,7 @@ window.Maity = window.Maity || {};
     const participant = ids(r.participants).includes(me);
     const out = [];
     // One's own answer: given while the window is open, read (and, named, removed) afterwards.
-    const readers = moderator || adminTeam(ctx);
+    const readers = moderator || answerReader(ctx, r);
     if (participant && (r.status === "answering" || !readers)) out.push(await answerPart(ctx, r, reload));
     const read = readers ? await answersPart(ctx, r, reload) : { box: null, items: [] };
     if (read.box) out.push(read.box);

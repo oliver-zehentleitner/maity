@@ -27,7 +27,9 @@ Under the round, each reader gets what they may do (`js/jour-fixe-act.js`):
   before anything is sent (§20.4). Afterwards they read their answer back
   and may withdraw it.
 - **The moderator and the humans of the admin team** read the answers
-  (an anonymous one names nobody) and remove one with a reason.
+  (an anonymous one names nobody) and remove one with a reason. In a
+  round of a series with circle `owner`, its circle owner reads them
+  instead of the admin team (§20.3), as the hub's `answer_reader` does.
 - **A human moderator** writes the statement (topics, who said what,
   proposals), adds a further step, and writes the report. In the report,
   each statement proposal goes to the owner, is decided with a reason, or
@@ -122,3 +124,42 @@ whole tab would fold the section back while a keeper works in it.
 - Removing it from Project settings without a link: the card allowed it;
   the link was kept for keepers who look for the series there.
 - The section open by default: the card asks for it folded.
+
+## The report form sends one report at a time, from the draft at the click, and nothing once the round is left
+
+**Id:** b8611418-f314-4ef4-b64d-0e27f1d98e35
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-v19hvsnd9xx5 (the review of #2428); the design go by the lead, 2026-12-06; docs/api.md §20.6 (a second `POST …/report` is `jour_fixe_state`)
+**See:** jour-fixe.md#the-jour-fixe-is-a-tab-of-its-own-its-rounds-and-what-each-reader-may-do-under-one-its-series-are-the-next-entry — 8310dfc9-6e1c-48ed-a069-4579214194da — as of 2026-12-06
+**Revisit when:** the report form keeps a draft across leaving the page, or the hub accepts a report again (an edit of a sent report)
+
+A report with a decision first reads the moderator's preferences
+(`GET /me/preferences`), so the send waits for that read before its
+`POST`. While it waits (`js/jour-fixe-act.js`, `reportPart`):
+- What is sent is the draft as the form held it at the click: summary,
+  findings, and each row's triage and reason, read once before any wait.
+  A decision without its reason stops there, before the read.
+- A second Send does nothing, and the button is disabled, until the send
+  ends. A failed read or send enables it again and keeps the form.
+- If the round is left (another page, through the view's dispose) or
+  drawn again in the same view, nothing more happens: no `POST` after the
+  read, and no status or reload after a `POST` already sent.
+
+**Reason:** the hub accepts one report per round. A second click would
+send a second report, which the hub refuses with `jour_fixe_state`, and
+that refusal would be shown over a report that did go out. A send after
+the round was left would put its success or refusal on a page nobody
+sees, so the person could not tell whether the report went out; with
+nothing sent, coming back shows the form, and the round still has no
+report.
+
+**Rejected alternatives:**
+- Sending anyway after the round is left: its outcome would be unseen.
+- Queuing the second Send to go after the first: it can only be refused.
+- Reading triage and reasons after the preferences read, as before: a
+  change made while it waits would be sent without being seen as sent.
+
+The cost: a draft whose read is pending is lost when the round is left,
+as an unsent form is anywhere in the dashboard.

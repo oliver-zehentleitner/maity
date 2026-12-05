@@ -13508,6 +13508,81 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "jour fixe: the admin team is a human owner or admin, never a proxy, never an agent " + JSON.stringify(rfTeams));
     win.Maity.api.get = rfGet; win.Maity.api.post = rfPost;
   }
+  // The report's send while its preferences read is pending (tsk-v19hvsnd9xx5): the draft as it was at the click,
+  // one send at a time, nothing sent once the round is left, no read for a decision without its reason; and in an
+  // owner's series its circle owner reads the answers instead of the admin team (§20.3).
+  {
+    const psGet = win.Maity.api.get, psPost = win.Maity.api.post;
+    const psPosts = [];
+    let psReads = 0, psHold = null;
+    const psRound = (x) => (x.id === "jfx-s1" ? Object.assign({}, x, { status: "reporting", report: null }) : x);
+    win.Maity.api.get = (p) => {
+      if (p === "/me/preferences") { psReads += 1; return new Promise((res, rej) => { psHold = { res, rej }; }); }
+      return /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? psGet(p).then(psRound) : psGet(p);
+    };
+    win.Maity.api.post = (p, b) => {
+      if (!p.includes("/jour-fixe/rounds/")) return psPost(p, b);
+      psPosts.push([p.replace(/^.*\/rounds\//, ""), JSON.parse(JSON.stringify(b))]);
+      return Promise.resolve({});
+    };
+    const psOpen = async () => {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); for (let k = 0; k < 10; k++) await tick();
+      psPosts.length = 0; psReads = 0; psHold = null;
+      byId("jfa-report-summary").value = "At the click."; byId("jfa-report-findings").value = "One.";
+      byId("jfa-triage-t1-s1").value = "adopt"; byId("jfa-triage-t1-s1-reason").value = "Within the rules."; byId("jfa-triage-t1-s2").value = "to_owner";
+    };
+    const psForm = () => main.querySelector("section.jfa-report-form form");
+    const psSend = () => main.querySelector('section.jfa-report-form button[type="submit"]');
+    const psWait = async (n) => { for (let k = 0; k < n; k++) await tick(); };
+    // What is sent is the draft at the click: changes while the read waits do not reach it.
+    await psOpen();
+    psForm().dispatch("submit"); await psWait(6);
+    byId("jfa-report-summary").value = "Changed meanwhile."; byId("jfa-triage-t1-s1").value = "drop"; byId("jfa-triage-t1-s1-reason").value = "Other.";
+    psHold.res({ version: 7 }); await psWait(12);
+    const psBody = psPosts.length ? psPosts[0][1] : {};
+    expect(psPosts.length === 1 && psBody.summary === "At the click." && (psBody.proposals || []).length === 2
+      && psBody.proposals[0].decision && psBody.proposals[0].decision.outcome === "adopt" && psBody.proposals[0].decision.reason === "Within the rules."
+      && psBody.proposals[0].decision.basis.preferences_version === 7,
+      "jour fixe report: the draft as it was at the click is sent, not what changed while the preferences were read " + JSON.stringify(psPosts));
+    // A second submit while the first waits does nothing; a failed read frees the button, and the retry sends once.
+    await psOpen();
+    psForm().dispatch("submit"); await psWait(6);
+    const psHeld = psSend().disabled === true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psReadsTwice = psReads;
+    psHold.rej(new win.Maity.api.ApiError("down", 503, "/me/preferences", "unavailable", {})); await psWait(8);
+    const psFreed = !psSend().disabled && text(main.querySelector("section.jfa-report-form")).includes("Not sent");
+    psForm().dispatch("submit"); await psWait(6);
+    if (psHold) psHold.res({ version: 7 }); await psWait(12);
+    expect(psHeld && psReadsTwice === 1 && psFreed && psReads === 2 && psPosts.length === 1,
+      "jour fixe report: one send at a time, Send disabled while it waits and freed by a failed read " + JSON.stringify([psHeld, psReadsTwice, psFreed, psReads, psPosts.length]));
+    // The round left while the read waits: nothing is sent, nothing of it drawn.
+    await psOpen();
+    psForm().dispatch("submit"); await psWait(6);
+    await go("#/maintainer/maity/inbox"); await psWait(6);
+    psHold.res({ version: 7 }); await psWait(12);
+    expect(psReads === 1 && psPosts.length === 0 && !main.querySelector("section.jfa-report-form"),
+      "jour fixe report: left while the preferences are read, nothing is sent " + JSON.stringify([psReads, psPosts]));
+    // A decision without its reason stops before the preferences are read.
+    await psOpen();
+    byId("jfa-triage-t1-s1-reason").value = "";
+    psForm().dispatch("submit"); await psWait(6);
+    expect(psReads === 0 && psPosts.length === 0, "jour fixe report: a decision without its reason reads no preferences " + JSON.stringify([psReads, psPosts]));
+    // The answer readers of an owner's series: its circle owner, not the admin team; another circle keeps the admin team.
+    win.Maity.api.get = (p) => (p.endsWith("/answers") ? Promise.resolve({ items: [] }) : psGet(p));
+    const psReader = async (id, trust, circle) => {
+      const ctx = { me: { id, kind: "human" }, trust, role: "member", canAdmin: win.Maity.trust.governs({ trust, role: "member" }), base: "/projects/maintainer/sample", project: {}, members: [] };
+      const r = { id: "jfx-o1", status: "reported", circle, config: circle === "owner" ? { circle, circle_owner: "hum-anna" } : { circle, circle_owner: null },
+        moderator: { member_id: "mem-other" }, participants: [], invited: [], report: null };
+      const out = await win.Maity.jourFixeAct.parts(ctx, r, () => {});
+      return out.some((n) => (n.getAttribute("class") || "").split(" ").includes("jfa-answers"));
+    };
+    const psReaders = [await psReader("hum-anna", "member", "owner"), await psReader("hum-maintainer", "owner", "owner"),
+      await psReader("hum-anna", "member", "all"), await psReader("hum-maintainer", "owner", "all")];
+    expect(JSON.stringify(psReaders) === JSON.stringify([true, false, false, true]),
+      "jour fixe answers: in an owner's series its circle owner reads them, not the admin team " + JSON.stringify(psReaders));
+    win.Maity.api.get = psGet; win.Maity.api.post = psPost;
+  }
   // Organisations (docs/api.md §6.26) under the account: the list and a new one, then one organisation's
   // members, invitations, settings and deletion, each refusal of the hub in words.
   await go("#/account/orgs"); for (let k = 0; k < 4; k++) await tick();
