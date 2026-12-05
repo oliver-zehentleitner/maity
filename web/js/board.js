@@ -334,7 +334,9 @@ window.Maity = window.Maity || {};
     const path = cut < 0 ? w.ref : w.ref.slice(0, cut);
     const id = cut < 0 ? "" : w.ref.slice(cut + 1);
     const repo = M.ids.where(ctx).repository;
-    const safe = typeof repo === "string" && /^https:\/\//.test(repo) && /^[0-9a-f]{40}$/.test(r.head || "")
+    // Through safeUrl: a repository URL h() would refuse (a hidden character, a space) leaves the
+    // path as text, never a throw that takes the board with it.
+    const safe = safeUrl(repo) !== null && /^[0-9a-f]{40}$/.test(r.head || "")
       && /^[A-Za-z0-9._\/-]+\.md$/.test(path) && !path.startsWith("/") && !path.split("/").includes("..");
     const href = safe ? repo.replace(/\/+$/, "").replace(/\.git$/, "") + "/blob/" + r.head + "/" + path : null;
     return h("p", { class: "report-why" }, M.tn("board.why.ref", { file: href ? h("a", { href, target: "_blank", rel: "noopener noreferrer" }, path) : h("code", null, path) }),
