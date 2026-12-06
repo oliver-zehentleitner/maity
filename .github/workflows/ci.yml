@@ -1,6 +1,6 @@
 name: ci
 
-# The changelog fragments; the dashboard's checks and smoke test; the hub's
+# The changelog fragments; invisible Unicode in the changed files; the dashboard's checks and smoke test; the hub's
 # checks: lint, types and tests on SQLite (three shards); the test suite against PostgreSQL
 # (three shards; MariaDB is in hub-mariadb.yml, below); the built wheel on Python 3.13; the sdist
 # and wheel as PyPI gets them (hub-dist); the image; the Helm chart and its upgrade script.
@@ -167,6 +167,35 @@ jobs:
           shellcheck --version
           git ls-files -z -- '*.sh' | xargs -0 shellcheck --external-sources --severity=warning
       - run: python -m unittest discover -s tools -p 'test_*.py' -v
+
+  # Invisible Unicode (tag characters, bidi controls, zero-width characters, variation selectors)
+  # in the files a pull request changes, from its merge commit against the base it merges into, and
+  # in every tracked file on a push to main: text a reviewer does not see but an agent reading the
+  # diff does (context/process.md, the entry on invisible Unicode). Standard library only, on every
+  # pull request, whatever it touches; a job of its own, so its red names the cause. It is in ci-ok.
+  invisible-unicode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+      - shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            python tools/invisible_unicode.py --diff HEAD^1
+          else
+            python tools/invisible_unicode.py --all
+          fi
 
   # The dashboard (web/, owned by Agent D): structure checks on the Python
   # standard library, the behaviour smoke test on the runner's node binary.
@@ -608,7 +637,7 @@ jobs:
   # needed (skipped by `changes`), red when one failed or was cancelled.
   ci-ok:
     if: always()
-    needs: [changes, changelog, web, web-vendor, web-e2e, hub-sqlite, hub-contract, hub-wheel, hub-dist, hub-lock, hub-image, helm, join-smoke, hub-postgresql, cli, cli-windows, join-windows]
+    needs: [changes, changelog, invisible-unicode, web, web-vendor, web-e2e, hub-sqlite, hub-contract, hub-wheel, hub-dist, hub-lock, hub-image, helm, join-smoke, hub-postgresql, cli, cli-windows, join-windows]
     runs-on: ubuntu-latest
     defaults:
       run:
