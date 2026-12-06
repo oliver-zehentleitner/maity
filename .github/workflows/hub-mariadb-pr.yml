@@ -59,6 +59,7 @@ on:
       - "hub/src/maity_hub/reports.py"
       - "hub/src/maity_hub/routes/agents.py"
       - "hub/src/maity_hub/routes/auth.py"
+      - "hub/src/maity_hub/routes/briefings.py"
       - "hub/src/maity_hub/routes/email_sign_in.py"
       - "hub/src/maity_hub/routes/joins.py"
       - "hub/src/maity_hub/routes/password_reset.py"
