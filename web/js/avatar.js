@@ -288,14 +288,16 @@ window.Maity = window.Maity || {};
   //
   // It ends three ways. A removal the hub refused (`revive` with the removal it got from
   // `retire`). An answer of the hub that names the address as current and was asked after the
-  // removal (`current`, with `clock()` taken before the read): a fresh /me, or the editor's own
-  // upload, so the same bytes stored again elsewhere show again; an answer asked before the
-  // removal is older than it and changes nothing. A sign-out (`forget`). When it ends, every
-  // placeholder it held back that is still on the page loads its picture. At most REMOVED_MAX
-  // owners are held; a new removal drops the oldest.
+  // hub answered the removal (`current`, with `clock()` taken before the read): a fresh /me, or
+  // the editor's own upload, so the same bytes stored again elsewhere show again. The clock
+  // moves on when the DELETE is answered (`settle`), not when it is sent: until then the hub may
+  // not have removed anything yet, so an answer asked while the DELETE is out still names the
+  // old address and proves nothing; such an answer, and one asked before, changes nothing. A
+  // sign-out (`forget`). When it ends, every placeholder it held back that is still on the page
+  // loads its picture. At most REMOVED_MAX owners are held; a new removal drops the oldest.
   const REMOVED_MAX = 16;
   const NOTED_MAX = 64;
-  const removals = new Map(); // owner id -> { url, at, noted: [{ ref, url, px }] }
+  const removals = new Map(); // owner id -> { url, at (Infinity until settled), noted: [{ ref, url, px }] }
   let tick = 0;
   const clock = () => tick;
   const weak = (el) => (typeof window.WeakRef === "function" ? new window.WeakRef(el) : { deref: () => el });
@@ -309,8 +311,7 @@ window.Maity = window.Maity || {};
   }
   function retire(id, avatarUrl) {
     if (!id || !avatarUrl) return null;
-    tick += 1;
-    const r = { url: avatarUrl, at: tick, noted: [] };
+    const r = { url: avatarUrl, at: Infinity, noted: [] };
     removals.delete(id);
     removals.set(id, r);
     while (removals.size > REMOVED_MAX) removals.delete(removals.keys().next().value);
@@ -338,14 +339,22 @@ window.Maity = window.Maity || {};
   function revive(id, r) {
     if (r) end(id, r);
   }
-  // The hub named avatarUrl as this owner's current address in an answer asked at `since`.
+  // The hub answered the removal: the clock moves on, and only an answer asked from now on
+  // (its clock() at least this value) is newer than the removal.
+  function settle(id, r) {
+    if (!r || removals.get(id) !== r || r.at !== Infinity) return;
+    tick += 1;
+    r.at = tick;
+  }
+  // The hub named avatarUrl as this owner's current address in an answer asked at `since`:
+  // only one asked after the removal was answered ends it.
   function current(id, avatarUrl, since) {
     const r = id ? removals.get(id) : null;
-    if (!r || r.url !== avatarUrl || typeof since !== "number" || since < r.at) return;
+    if (!r || r.url !== avatarUrl || typeof since !== "number" || !(since >= r.at)) return;
     end(id, r);
   }
-  // Whether this owner's picture was removed after `since`, and the removal still stands: an
-  // answer asked before it is older than the removal.
+  // Whether a removal of this owner's picture stands that the hub had not answered yet when
+  // an answer was asked at `since`: such an answer is older than the removal.
   function outdated(id, since) {
     const r = id ? removals.get(id) : null;
     return !!r && typeof since === "number" && since < r.at;
@@ -379,6 +388,7 @@ window.Maity = window.Maity || {};
   };
   M.avatar.retire = retire;
   M.avatar.revive = revive;
+  M.avatar.settle = settle;
   M.avatar.current = current;
   M.avatar.outdated = outdated;
   M.avatar.clock = clock;

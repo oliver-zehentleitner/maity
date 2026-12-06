@@ -14538,20 +14538,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && memberAfter.avatar_source === "uploaded" && memberAfter.avatar_url === meAfter.member.avatar_url,
     "picture: uploaded with the sniffed type; the member is the same everywhere");
   expect(text(main).includes("Picture uploaded.") && text(main).includes("Uploaded.") && btn(main, "Remove the upload"), "picture: the page says so and offers Remove");
-  // A fresh /me that names a held-back address as current ends its removal (review of #2440,
-  // P2-3: the same bytes stored again from another tab or the CLI). Guarded: without the fix
-  // this fails, it does not throw.
+  // The mock stores an upload under an object URL (js/api.js avatarRoute), which M.avatar does not
+  // load (M.dom.isOwnImage: the hub's /api/v1/avatars/… only). The hub always answers such an
+  // address, so for the cases below /me names one, as the hub's would.
+  const ownUrl = "/api/v1/avatars/hum-maintainer?v=smoke-own";
+  const ownGet = win.Maity.api.get;
+  win.Maity.api.get = (p, ...rest) => (p === "/me"
+    ? ownGet(p, ...rest).then((m) => Object.assign({}, m, { member: Object.assign({}, m.member, { avatar_url: ownUrl }) }))
+    : ownGet(p, ...rest));
+  // A fresh /me that names a held-back address as current ends its removal once the hub answered
+  // that removal (review of #2440, P2-3: the same bytes stored again from another tab or the CLI).
+  // Guarded: without the fix this fails, it does not throw.
   {
-    const meUrl = meAfter.member.avatar_url;
     const meAv = win.Maity.avatar;
-    if (meAv.retire) meAv.retire("hum-maintainer", meUrl);
+    const meGone = meAv.retire ? meAv.retire("hum-maintainer", ownUrl) : null;
+    if (meAv.settle) meAv.settle("hum-maintainer", meGone);
     const meBox = document.createElement("div");
     body.appendChild(meBox);
-    const mePh = meAv({ id: "hum-maintainer", avatar_url: meUrl }, 128);
+    const mePh = meAv({ id: "hum-maintainer", avatar_url: ownUrl }, 128);
     meBox.appendChild(mePh);
-    const meHeldBack = !meAv.picture(mePh);
+    const meHeldBack = !meAv.picture(mePh) && !!(meAv.retired && meAv.retired("hum-maintainer", ownUrl));
     await win.Maity.redraw(); for (let k = 0; k < 6; k++) await tick();
-    expect(meHeldBack && !!meAv.picture(mePh) && !(meAv.retired && meAv.retired("hum-maintainer", meUrl)),
+    expect(meHeldBack && !!meAv.picture(mePh) && !(meAv.retired && meAv.retired("hum-maintainer", ownUrl)),
       "picture: a fresh /me that names the address as current gives it back, and the place it held back loads");
     body.removeChild(meBox);
   }
@@ -14561,12 +14569,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const rmDel = win.Maity.api.del;
   let rmAtSend = null;
   const rmOwn = main.querySelector(".picture-now svg");
-  win.Maity.api.del = () => { rmAtSend = rmIsRetired(meAfter.member.avatar_url); return Promise.reject(new win.Maity.api.ApiError("down", 503, "/me/avatar", "unavailable", {})); };
+  const rmOwnLoading = !!(rmOwn && win.Maity.avatar.picture(rmOwn));
+  win.Maity.api.del = () => { rmAtSend = rmIsRetired(ownUrl); return Promise.reject(new win.Maity.api.ApiError("down", 503, "/me/avatar", "unavailable", {})); };
   btn(main, "Remove the upload").click(); for (let k = 0; k < 4; k++) await tick();
-  expect(rmAtSend === true && !rmIsRetired(meAfter.member.avatar_url) && text(main).includes("Not removed") && btn(main, "Remove the upload")
-    && rmOwn && rmOwn.parentNode && !!win.Maity.avatar.picture(rmOwn),
-    "picture: Remove stops loading the picture before the DELETE is sent; a refused removal gives it back, and the same placeholder loads (" + rmAtSend + ")");
-  win.Maity.api.del = (p) => { rmAtSend = rmIsRetired(meAfter.member.avatar_url); return rmDel(p); };
+  expect(rmOwnLoading && rmAtSend === true && !rmIsRetired(ownUrl) && text(main).includes("Not removed") && btn(main, "Remove the upload")
+    && rmOwn.parentNode && !!win.Maity.avatar.picture(rmOwn),
+    "picture: Remove stops loading the picture before the DELETE is sent; a refused removal gives it back, and the same placeholder loads (" + [rmOwnLoading, rmAtSend] + ")");
+  // The real removal against the mock: /me as the mock has it again.
+  win.Maity.api.get = ownGet;
+  win.Maity.api.del = (p) => { rmAtSend = rmIsRetired(ownUrl); return rmDel(p); };
   btn(main, "Remove the upload").click(); for (let k = 0; k < 6; k++) await tick();
   win.Maity.api.del = rmDel;
   expect(rmAtSend === true && JSON.stringify(avCalls.slice(1)) === JSON.stringify([["DELETE", "/me/avatar"]]) && text(main).includes("Uploaded picture removed; the generated one shows again.")
@@ -14782,20 +14793,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && rmBox.querySelectorAll("img").length === 3 && rmBox.querySelectorAll("svg").length === 0,
         "picture: a refused removal loads the pictures it held back in the places still showing the generated one (" + JSON.stringify(rmAsked) + ")");
       // A fresh read that names the address as current again (P2-3): one asked before the
-      // removal changes nothing, one asked after it ends it and the held-back place loads.
+      // removal, or while its DELETE is out (the hub may not have removed anything yet), changes
+      // nothing; one asked after the hub answered the removal ends it, and the held-back place loads.
       const rmEarly = AVL.clock ? AVL.clock() : 0;
-      rmRetire(rmId, rmUrl);
-      const rmLate = AVL.clock ? AVL.clock() : 0;
+      const rmSecond = rmRetire(rmId, rmUrl);
+      const rmMid = AVL.clock ? AVL.clock() : 0;
       const rmHeldBack = AVL(rmMember, 128);
       rmBox.appendChild(rmHeldBack);
       AVL.sweep();
       ioSee(rmHeldBack);
-      const rmStale = rmHeld(rmId, rmUrl) && !AVL.picture(rmHeldBack) && !!(AVL.outdated && AVL.outdated(rmId, rmEarly));
-      if (AVL.current) AVL.current(rmId, rmUrl, rmEarly);
-      const rmStillHeld = rmHeld(rmId, rmUrl) && !AVL.picture(rmHeldBack);
+      const rmStale = rmHeld(rmId, rmUrl) && !AVL.picture(rmHeldBack)
+        && !!(AVL.outdated && AVL.outdated(rmId, rmEarly) && AVL.outdated(rmId, rmMid));
+      if (AVL.current) { AVL.current(rmId, rmUrl, rmEarly); AVL.current(rmId, rmUrl, rmMid); }
+      const rmOut = rmHeld(rmId, rmUrl) && !AVL.picture(rmHeldBack);
+      if (AVL.settle) AVL.settle(rmId, rmSecond);
+      const rmLate = AVL.clock ? AVL.clock() : 0;
+      if (AVL.current) { AVL.current(rmId, rmUrl, rmEarly); AVL.current(rmId, rmUrl, rmMid); }
+      const rmAnswered = rmHeld(rmId, rmUrl) && !AVL.picture(rmHeldBack) && rmLate > rmMid
+        && !!(AVL.outdated && AVL.outdated(rmId, rmMid) && !AVL.outdated(rmId, rmLate));
       if (AVL.current) AVL.current(rmId, rmUrl, rmLate);
-      expect(rmStale && rmStillHeld && !rmHeld(rmId, rmUrl) && !!AVL.picture(rmHeldBack),
-        "picture: a read asked before the removal leaves it; one asked after it that names the address as current ends it, and the held-back place loads");
+      expect(rmStale && rmOut && rmAnswered && !rmHeld(rmId, rmUrl) && !!AVL.picture(rmHeldBack),
+        "picture: a read asked before the removal or while its DELETE is out leaves it; one asked after the hub answered it that names the address as current ends it, and the held-back place loads ("
+          + JSON.stringify([rmStale, rmOut, rmAnswered]) + ")");
       // Bounded: at most REMOVED_MAX owners, and nothing once signed out.
       for (let k = 0; k < 40; k++) rmRetire("hum-many" + k, "/api/v1/avatars/hum-many" + k + "?v=1");
       const rmCount = AVL.removals ? AVL.removals() : -1;

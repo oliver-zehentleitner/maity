@@ -196,17 +196,23 @@ window.Maity = window.Maity || {};
         // human's then answers 404 (§6.10). Given back if the hub refuses the removal: the
         // pictures it held back that are still on the page load then.
         const gone = M.avatar.retire(who.id, who.avatar_url);
-        // The removal's own answer is newer than its removal.
-        const after = { seq: op.seq, at: M.avatar.clock() };
+        let answer;
         try {
-          const answer = await M.api.del(path);
+          answer = await M.api.del(path);
+        } catch (err) {
+          M.avatar.revive(who.id, gone);
+          if (lock.latest(op)) status.fail(M.t("picture.not_removed"), refusal(err, own));
+          lock.end(op);
+          return;
+        }
+        try {
+          // Answered: the removal has a moment now, and only what is asked from here on is newer.
+          M.avatar.settle(who.id, gone);
+          const after = { seq: op.seq, at: M.avatar.clock() };
           if (lock.latest(op)) {
             done(answer, answer.avatar_source === "forge" ? M.t("picture.removed_forge")
               : answer.avatar_source === "motif" ? M.t("picture.removed_motif") : M.t("picture.removed_generated"), after);
           }
-        } catch (err) {
-          M.avatar.revive(who.id, gone);
-          if (lock.latest(op)) status.fail(M.t("picture.not_removed"), refusal(err, own));
         } finally {
           lock.end(op);
         }

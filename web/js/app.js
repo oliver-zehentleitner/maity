@@ -3625,7 +3625,7 @@ window.Maity = window.Maity || {};
     // leaves them to their own routes. They end once the context is read (below), at the latest
     // when the drawing returns (render), and serve no read once a newer drawing has started.
     // The avatar clock before this drawing's reads: a /me asked now is newer than any removal
-    // of a picture made before it (js/avatar.js, `current`).
+    // of a picture the hub answered before it (js/avatar.js, `settle` and `current`).
     const avatarSince = M.avatar.clock();
     const primed = reuse || ownRead ? null : M.api.prime(first === "project" ? firstWhere.slug : null, () => seq === renderSeq);
     boot.primed = primed;
