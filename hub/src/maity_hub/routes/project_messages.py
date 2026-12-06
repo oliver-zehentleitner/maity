@@ -97,7 +97,10 @@ def _scan(
         hidden = events.hidden_redactions(conn, batch, mine.row)
         for row in batch:
             scanned += 1
-            if events.readable_by(row, mine.row, mine.principal_id, hidden) and _listed(row, types):
+            readable = events.readable_by(
+                row, mine.row, mine.principal_id, hidden, carried=mine.bridged
+            )
+            if readable and _listed(row, types):
                 found.append(row)
                 if len(found) > limit:
                     return found[:limit], found[limit - 1].seq
