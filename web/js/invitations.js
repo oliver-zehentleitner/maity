@@ -51,11 +51,15 @@ window.Maity = window.Maity || {};
     // its place: every panel of the project kept but the writing one is dropped and, where the
     // writing one is not what the page shows now (or is drawing), the page draws again, so the
     // list shows the write. A panel a draw waited for while the revision moved is not shown.
+    // Left (another page drawn): a write settling late reads nothing more, draws and focuses nothing.
+    let gone = false;
+    if (ctx.onDispose) ctx.onDispose(() => { gone = true; });
     const revs = new Map();
     const revOf = (full) => revs.get(full) || 0;
     // The project's form the page shows, though, is not drawn anew for a write of another panel: what
     // the person typed in it since, and the focus in it, would go. It stays and reads its list again.
     function changedIn(full, writer, revoked) {
+      if (gone) return;
       revs.set(full, revOf(full) + 1);
       const inPlace = full === chosen && shown && shownMade !== writer && formSlot.contains(shown) && forms.get(full) === shownMade;
       for (const map of [forms, lists]) if (map.has(full) && map.get(full) !== writer && !(inPlace && map.get(full) === shownMade)) map.delete(full);
@@ -76,7 +80,7 @@ window.Maity = window.Maity || {};
     // The form shown, and the kept promise it came from (what the maps hold and `changed` names).
     let shown = null, shownMade = null;
     function paint(full) {
-      if (full !== chosen || !shown || !formSlot.contains(shown)) return;
+      if (gone || full !== chosen || !shown || !formSlot.contains(shown)) return;
       const list = links.get(full) || [];
       M.invite.showIssued(shown, list.map((x) => x.made), list.some((x) => !x.seen));
       list.forEach((x) => { x.seen = true; });
@@ -91,13 +95,14 @@ window.Maity = window.Maity || {};
     // it is put back when the same form comes back, as the person left it.
     let drawSeq = 0, held = null;
     async function draw() {
+      if (gone) return;
       const seq = ++drawSeq;
       const at = document.activeElement;
       if (at && at !== document.body && formSlot.contains(at)) held = at;
       append(clear(formSlot), h("p", { class: "muted" }, M.t("invitations.reading")));
       clear(others);
       for (const p of mine) {
-        if (seq !== drawSeq) return;
+        if (seq !== drawSeq || gone) return;
         let pctx;
         try {
           pctx = await kept(contexts, p.full_name, () => M.projectContext(ctx, p.full_name, M.projectChatLink));
@@ -109,7 +114,7 @@ window.Maity = window.Maity || {};
         const rev = revOf(p.full_name);
         const made = panelOf(p, pctx, p.full_name === chosen);
         const panel = await made;
-        if (seq !== drawSeq) return;
+        if (seq !== drawSeq || gone) return;
         if (rev !== revOf(p.full_name)) { draw(); return; }
         if (p.full_name === chosen) {
           append(clear(formSlot), panel);

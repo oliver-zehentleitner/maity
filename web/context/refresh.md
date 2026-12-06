@@ -646,6 +646,11 @@ Four reads are kept for one drawing of a view and dropped by the write that chan
   the focus to the link only from the sending button or from nowhere (the body, or a control a
   redraw took away); focus put elsewhere, into the note being typed say, stays. Dropping and
   redrawing that form cleared the note typed in it and threw the focus to the link's heading.
+  Kept in place, the form can have two reads of its list out at once (its own after its create or
+  revoke, and the page's read again), so only its newest read draws or reports a failure (round
+  6): an older answer settling last put back a list without the newer invitation, or a failure
+  over a good list that then dropped the sound form. A write settling after the page was left
+  reads no list again for the page and focuses nothing out of the page.
 
 **Reason:** each of these was read again for every row opened, every section, every save or
 every choice, with nothing new to show. A cache that the writes on the same page drop, and

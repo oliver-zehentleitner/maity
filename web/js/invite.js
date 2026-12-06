@@ -316,7 +316,7 @@ window.Maity = window.Maity || {};
           h("p", null, x.address ? M.t("invite.shown_once.mailed", { address: x.address }) : M.t("invite.shown_once")),
           h("label", { for: id }, M.t("invite.link")), h("div", { class: "invite-url-row" }, url, copy));
       }));
-      if (focus && first) window.setTimeout(() => { if (links.contains(first) && focusFree(submit)) first.focus(); }, 0);
+      if (focus && first) window.setTimeout(() => { if (links.contains(first) && inPage(first) && focusFree(submit)) first.focus(); }, 0);
     }
 
     // An invitation by handle has no link (§3.4): the person answers it in their inbox.
@@ -324,14 +324,22 @@ window.Maity = window.Maity || {};
       const who = made.invitee || { handle: made.handle, display_name: made.handle };
       const title = h("h3", { tabindex: "-1" }, M.t("invite.sent"));
       append(clear(sentBox), title, h("p", null, M.t("invite.sent.hint", { name: who.display_name, handle: "@" + who.handle })));
-      window.setTimeout(() => { if (focusFree(submit)) title.focus(); }, 0);
+      window.setTimeout(() => { if (sentBox.contains(title) && inPage(title) && focusFree(submit)) title.focus(); }, 0);
     }
 
+    // The panel's reads of its list may overlap (its own create or revoke, and the page asking it to
+    // read again after a write elsewhere): only the newest one draws or reports a failure, so an
+    // older answer settling last never puts back a list without the newer invitation, nor a failure
+    // over a good list (which would drop a sound panel the page keeps).
+    let listSeq = 0;
     async function list() {
+      const seq = ++listSeq;
       let items;
       try {
         items = (await M.api.getAll(ctx.base + "/invitations")).items;
+        if (seq !== listSeq) return;
       } catch (err) {
+        if (seq !== listSeq) return;
         append(clear(listBox), h("p", { class: "send-status failed" }, M.t("invite.list_failed", { reason: err.message })));
         // The panel says it here; o.failed lets a page that keeps panels read this one again.
         if (o.failed) o.failed();
@@ -386,6 +394,9 @@ window.Maity = window.Maity || {};
     const at = document.activeElement;
     return !at || at === document.body || at === own;
   }
+  // Whether an element is in the page still: an answer settling after its panel or its view was left
+  // focuses nothing there.
+  const inPage = (el) => !!document.body && document.body.contains(el);
   // A form panel's way to show the links its project's forms were given on /invite, which keeps
   // them for the page; focus: one of them is new. relist: the form shown reads its list again in
   // place, so what is typed in it and the focus stay, after a write in another panel of its project.

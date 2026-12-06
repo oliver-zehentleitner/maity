@@ -113,11 +113,12 @@ class El extends Node_ {
   dispatch(t, extra) { const e = Object.assign({ target: this, preventDefault() {}, key: "" }, extra || {}); (this.listeners[t] || []).forEach((f) => f(e)); }
   click() { this.dispatch("click"); }
   requestSubmit() { this.dispatch("submit"); }
-  // As a browser's while a case turns focusFollows on: the focused element is document.activeElement,
+  // As a browser's while a case turns focusFollows on: the focused element (one in the page; an element
+  // out of it takes no focus) is document.activeElement,
   // and a removed subtree that holds it leaves it on the body (removeChild). Off, focus() does nothing:
   // the cases written before read a focus they set on a prototype of their own, and some (the mention
   // picker's) rely on a focus() that moves nothing. A case that turns it on turns it off when done.
-  focus() { if (focusFollows) document.activeElement = this; }
+  focus() { if (focusFollows && body.contains(this)) document.activeElement = this; }
   // As a browser's: attributes and class are copied, listeners are not.
   // avatar.js clones a loaded image so a second place does not fetch again.
   cloneNode() {
@@ -18897,13 +18898,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // another is: the form shows both links, each with its own copy control, and both rows. From
     // here on the shim's focus moves as a browser's does (focusFollows).
     focusFollows = true; document.activeElement = undefined;
+    try {
     const dbHold = [];
     win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => {
       const held = { made: null };
       held.release = () => ifPost(p, b).then((v) => { held.made = v; resolve(v); }, reject);
       dbHold.push(held);
     }) : ifPost(p, b));
-    const dbSet = (urls) => JSON.stringify(urls.slice().sort());
+    const dbPost = win.Maity.api.post;
+    const dbSet =(urls) => JSON.stringify(urls.slice().sort());
     // Each form is sent as a click sends it: the focus on its submit button first.
     const ivSend = (box) => { const b = box.querySelector('button[type="submit"]'); b.focus(); box.querySelector("form.invite-form").dispatch("submit"); };
     const ivHeading = (box) => (box ? box.querySelector(".invite-link h3") : null);
@@ -19015,8 +19018,94 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && !lkUrls(twThere).length && text(ifOther()).includes("Maity"),
       "invite: a create answering while another project is shown draws the page again; the form typed in there keeps the text and the focus "
         + JSON.stringify([ifForm() === twThere, twNote(twThere).value, document.activeElement === twNote(twThere)]));
+    // Two reads of one form's list out at once (review of PR #2433, round 6): its own after its
+    // create (B only), then the page's read again after the create of the form dropped before it (A
+    // and B). The newer answering first, the older last, made or failed: the list keeps both rows,
+    // says no failure, and the form stays kept (chosen away and back, the same form).
+    const rcPlain = win.Maity.api.getAll, rcHeld = [];
+    let rcOn = false;
+    win.Maity.api.getAll = (p) => {
+      if (!rcOn || p !== IFM) return rcPlain(p);
+      // The answer as it stands when asked, given only when released.
+      const asked = rcPlain(p);
+      asked.catch(() => {});
+      return new Promise((resolve, reject) => rcHeld.push((ok) => (ok ? asked.then(resolve, reject) : reject(new Error("invitations down")))));
+    };
+    win.Maity.api.post = dbPost;
+    for (const rcOk of [true, false]) {
+      ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const rcAt = dbHold.length;
+      ivSend(ifForm()); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      const rcB = ifForm();
+      ivSend(rcB); await ifSettle();
+      rcOn = true; rcHeld.length = 0;
+      if (dbHold[rcAt + 1]) await dbHold[rcAt + 1].release();
+      await ifSettle();
+      const rcOwn = rcHeld.length; // B's own read
+      if (dbHold[rcAt]) await dbHold[rcAt].release();
+      await ifSettle();
+      const rcAgain = rcHeld.length; // the page's read again of B, then A's own
+      rcOn = false;
+      if (rcHeld[1]) rcHeld[1](true);
+      await ifSettle();
+      if (rcHeld[0]) rcHeld[0](rcOk);
+      for (let k = 2; k < rcHeld.length; k++) rcHeld[k](true);
+      await ifSettle();
+      const rcIds = [dbHold[rcAt], dbHold[rcAt + 1]].map((x) => x && x.made && x.made.id);
+      const rcNow = [ifForm() === rcB, lkRow(rcB, rcIds[0]), lkRow(rcB, rcIds[1]), ifFailed(rcB)];
+      // Chosen away and back: the project's list below is read (its list panel was dropped by the
+      // creates), the form comes back as it was kept.
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      const rcBack = [ifForm() === rcB, !ifFailed(ifForm()), lkRow(ifForm(), rcIds[0]), lkRow(ifForm(), rcIds[1])];
+      expect(rcOwn === 1 && rcAgain >= 2 && rcIds[0] && rcIds[1] && rcNow[0] && rcNow[1] && rcNow[2] && !rcNow[3] && rcBack.every(Boolean),
+        "invite: two reads of a form's list out at once, the older answering last " + (rcOk ? "made" : "failed")
+          + ": the list keeps both new rows, says no failure, and the form stays kept " + JSON.stringify([rcOwn, rcAgain, rcNow, rcBack]));
+    }
+    win.Maity.api.getAll = rcPlain;
+    // Focus never goes to an element no longer in the page: "Invitation sent" taken out by a link
+    // answering in the same moment, or a link answering after the page was left. Left, a create
+    // settling reads only its own form's list: the page asks for no list again.
+    const fdWas = El.prototype.focus, fdDetached = [];
+    El.prototype.focus = function () { if (!body.contains(this)) fdDetached.push(this.tagName + ":" + text(this)); return fdWas.call(this); };
+    try {
+      const fdHold = [];
+      // Answered as soon as released, both in the same moment: before any timer of the page runs.
+      win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve) => { const n = fdHold.length; fdHold.push(() => resolve(b.handle
+        ? { id: "inv-fd-" + b.handle, handle: b.handle, invitee: { handle: b.handle, display_name: "Person " + b.handle } }
+        : { id: "inv-fd-" + n, url: "https://example.org/i/fd" + n })); }) : ifPost(p, b));
+      await ifFresh();
+      const fdBox = ifForm();
+      fdBox.querySelectorAll("input").find((x) => x.id === "invite-handle").value = "fd-person";
+      ivSend(fdBox); await ifSettle();
+      fdBox.querySelectorAll("input").find((x) => x.id === "invite-handle").value = "";
+      ivSend(fdBox); await ifSettle();
+      fdHold[0](); fdHold[1]();
+      await ifSettle();
+      const fdSent = [...fdDetached];
+      // Left with a create out, from the form shown in place of one dropped with its own create out.
+      fdDetached.length = 0;
+      ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      ivSend(ifForm()); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      ivSend(ifForm()); await ifSettle();
+      await go("#/maintainer/maity/inbox");
+      ifReads.length = 0;
+      fdHold[2](); fdHold[3]();
+      await ifSettle();
+      const fdReads = ifReads.filter((x) => x === IFM).length;
+      expect(!fdSent.length && fdHold.length === 4 && !fdDetached.length && fdReads === 2,
+        "invite: no focus on an element out of the page (Invitation sent taken out by a link; a link after the page was left); left, only each form's own list is read "
+          + JSON.stringify([fdSent, fdDetached, fdReads]));
+    } finally {
+      El.prototype.focus = fdWas;
+    }
     win.Maity.api.getAll = ifGetAll; win.Maity.api.post = ifPost;
-    focusFollows = false; document.activeElement = undefined;
+    } finally {
+      focusFollows = false; document.activeElement = undefined;
+    }
   }
   // A project's own roles can be invited to (tsk-0e7mrvccjttn): after the built-in ones, with their base,
   // on any base; the fixture takes one and refuses a role the project does not have, as the hub does.
