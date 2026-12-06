@@ -58,11 +58,12 @@ def register_secret(name: str) -> None:
 def stored(conn: Connection, section: str) -> dict[str, Any]:
     """The admin-set values of one section (`mail`, `sign_in`), by name.
 
-    The database sends only that section's rows: this runs on every dashboard call (the
-    second factor's gate reads `sign_in`), and the table also holds the sign-in pages' texts.
-    The prefix is escaped, since `_` in `sign_in.` is a LIKE wildcard. SQLite's LIKE ignores
-    ASCII case and MySQL's follows the collation, so the exact comparison in Python stays and
-    decides: the answer is the same on every database."""
+    The read fetches the section's candidates by prefix, not the whole table: this runs on
+    every dashboard call (the second factor's gate reads `sign_in`), and the table also holds
+    the sign-in pages' texts. The prefix is escaped, since `_` in `sign_in.` is a LIKE
+    wildcard. SQLite's LIKE ignores ASCII case and MySQL's follows the collation, so a name
+    that differs from the prefix only in case may come back too; the exact comparison in
+    Python stays and decides: the answer is exact, and the same on every database."""
     prefix = f"{section}."
     found: dict[str, Any] = {}
     names = t.instance_setting.c.name

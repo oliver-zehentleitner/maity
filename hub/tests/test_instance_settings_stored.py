@@ -1,6 +1,7 @@
-"""`instance_settings.stored` answers one section's rows and asks the database for no others
-(tsk-fr6hmpdabmgr): it runs on every dashboard call, and the table also holds the sign-in
-pages' texts."""
+"""`instance_settings.stored` answers exactly one section's rows and fetches its candidates by
+the section's prefix, not the whole table (tsk-fr6hmpdabmgr): it runs on every dashboard call,
+and the table also holds the sign-in pages' texts. Where LIKE ignores case (SQLite) a name
+differing from the prefix only in case is fetched too and dropped after the read."""
 
 from __future__ import annotations
 
