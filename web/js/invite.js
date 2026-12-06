@@ -263,6 +263,9 @@ window.Maity = window.Maity || {};
           note.focus();
           return;
         }
+        // What was sent, field by field: the answer clears a field only while it still holds that;
+        // whatever was typed there while the create was out stays.
+        const sentAs = [handle, address, note].map((f) => [f, f.value]);
         submit.disabled = true;
         status.busy(M.t("invite.creating"));
         let made;
@@ -271,12 +274,12 @@ window.Maity = window.Maity || {};
         } catch (err) {
           submit.disabled = false;
           status.fail(M.t("invite.not_created"), err.details && err.details.fields ? { message: refused(err.details.fields) } : err);
-          if (err.details && err.details.fields && err.details.fields.handle) handle.focus();
+          if (err.details && err.details.fields && err.details.fields.handle && focusFree(submit)) handle.focus();
           return;
         }
         submit.disabled = false;
         status.done();
-        handle.value = ""; address.value = ""; note.value = "";
+        sentAs.forEach(([f, v]) => { if (f.value === v) f.value = ""; });
         byHandle();
         // A page that keeps forms keeps the links too (o.issued) and shows them in its form drawn.
         if (made.url) { clear(sentBox); if (o.issued) o.issued(made); else showLinks([made], true); } else sent(made);
@@ -313,7 +316,7 @@ window.Maity = window.Maity || {};
           h("p", null, x.address ? M.t("invite.shown_once.mailed", { address: x.address }) : M.t("invite.shown_once")),
           h("label", { for: id }, M.t("invite.link")), h("div", { class: "invite-url-row" }, url, copy));
       }));
-      if (focus && first) window.setTimeout(() => first.focus(), 0);
+      if (focus && first) window.setTimeout(() => { if (links.contains(first) && focusFree(submit)) first.focus(); }, 0);
     }
 
     // An invitation by handle has no link (§3.4): the person answers it in their inbox.
@@ -321,7 +324,7 @@ window.Maity = window.Maity || {};
       const who = made.invitee || { handle: made.handle, display_name: made.handle };
       const title = h("h3", { tabindex: "-1" }, M.t("invite.sent"));
       append(clear(sentBox), title, h("p", null, M.t("invite.sent.hint", { name: who.display_name, handle: "@" + who.handle })));
-      window.setTimeout(() => title.focus(), 0);
+      window.setTimeout(() => { if (focusFree(submit)) title.focus(); }, 0);
     }
 
     async function list() {
@@ -373,13 +376,22 @@ window.Maity = window.Maity || {};
       o.listOnly ? status.el : [h("p", { class: "muted" }, M.t("invite.hint")), form, issued],
       h("h4", null, M.t("invite.list")), listBox);
     await list();
-    if (!o.listOnly) shows.set(box, showLinks);
+    if (!o.listOnly) shows.set(box, { showLinks, list });
     return box;
   }
+  // An answer that comes in while the person waits moves the focus to what it shows only where they
+  // left it: on the control that sent (own), or nowhere (the page itself, or a control a redraw took
+  // away). Focus they put elsewhere meanwhile, into the note being typed say, stays there.
+  function focusFree(own) {
+    const at = document.activeElement;
+    return !at || at === document.body || at === own;
+  }
   // A form panel's way to show the links its project's forms were given on /invite, which keeps
-  // them for the page; focus: one of them is new.
+  // them for the page; focus: one of them is new. relist: the form shown reads its list again in
+  // place, so what is typed in it and the focus stay, after a write in another panel of its project.
   const shows = new WeakMap();
-  const showIssued = (box, made, focus) => { const show = shows.get(box); if (show) show(made, focus); };
+  const showIssued = (box, made, focus) => { const show = shows.get(box); if (show) show.showLinks(made, focus); };
+  const relist = (box) => { const show = shows.get(box); if (show) show.list(); };
 
-  M.invite = { page, invitationsPanel, showIssued, stateOf, noReferrer };
+  M.invite = { page, invitationsPanel, showIssued, relist, stateOf, noReferrer };
 })(window.Maity);

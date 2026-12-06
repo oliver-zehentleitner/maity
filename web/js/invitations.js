@@ -53,15 +53,19 @@ window.Maity = window.Maity || {};
     // list shows the write. A panel a draw waited for while the revision moved is not shown.
     const revs = new Map();
     const revOf = (full) => revs.get(full) || 0;
+    // The project's form the page shows, though, is not drawn anew for a write of another panel: what
+    // the person typed in it since, and the focus in it, would go. It stays and reads its list again.
     function changedIn(full, writer, revoked) {
       revs.set(full, revOf(full) + 1);
-      for (const map of [forms, lists]) if (map.has(full) && map.get(full) !== writer) map.delete(full);
+      const inPlace = full === chosen && shown && shownMade !== writer && formSlot.contains(shown) && forms.get(full) === shownMade;
+      for (const map of [forms, lists]) if (map.has(full) && map.get(full) !== writer && !(inPlace && map.get(full) === shownMade)) map.delete(full);
       // The link of a revoked invitation no longer works: it is shown no more.
       if (revoked && links.has(full)) {
         links.set(full, links.get(full).filter((x) => x.made.id !== revoked));
         paint(full);
       }
-      if ((full === chosen ? forms : lists).get(full) !== writer) draw();
+      if (inPlace) M.invite.relist(shown);
+      else if ((full === chosen ? forms : lists).get(full) !== writer) draw();
     }
     // A link exists once, in the create's answer (§3.4), and stays until the page is left. Every
     // form of a project hands its links here, the page keeps them per project, and the project's
@@ -69,7 +73,8 @@ window.Maity = window.Maity || {};
     // write, or made while a create of an older form was out, still shows every link made. They
     // are kept only here, for this page; never in another project's form.
     const links = new Map();
-    let shown = null;
+    // The form shown, and the kept promise it came from (what the maps hold and `changed` names).
+    let shown = null, shownMade = null;
     function paint(full) {
       if (full !== chosen || !shown || !formSlot.contains(shown)) return;
       const list = links.get(full) || [];
@@ -82,9 +87,13 @@ window.Maity = window.Maity || {};
     }
     // The chosen project with its form; the others' lists below it. A choice
     // made while a draw still reads starts a new one; the older one stops.
-    let drawSeq = 0;
+    // A draw the page makes by itself (after a write) takes the form out while it reads: the focus in
+    // it is put back when the same form comes back, as the person left it.
+    let drawSeq = 0, held = null;
     async function draw() {
       const seq = ++drawSeq;
+      const at = document.activeElement;
+      if (at && at !== document.body && formSlot.contains(at)) held = at;
       append(clear(formSlot), h("p", { class: "muted" }, M.t("invitations.reading")));
       clear(others);
       for (const p of mine) {
@@ -98,12 +107,17 @@ window.Maity = window.Maity || {};
           continue;
         }
         const rev = revOf(p.full_name);
-        const panel = await panelOf(p, pctx, p.full_name === chosen);
+        const made = panelOf(p, pctx, p.full_name === chosen);
+        const panel = await made;
         if (seq !== drawSeq) return;
         if (rev !== revOf(p.full_name)) { draw(); return; }
         if (p.full_name === chosen) {
           append(clear(formSlot), panel);
           shown = panel;
+          shownMade = made;
+          const back = held;
+          held = null;
+          if (back && panel.contains(back) && document.activeElement !== back && (!document.activeElement || document.activeElement === document.body)) back.focus();
           paint(p.full_name);
         } else append(others, panel);
       }

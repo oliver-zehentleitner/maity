@@ -38,6 +38,7 @@ const path = require("path");
 const vm = require("vm");
 const WEB = process.argv[2];
 
+let focusFollows = false;
 function dropSelection(n) {
   if (typeof n.selectionStart === "number") n.selectionStart = n.selectionEnd = String(n.value || "").length;
   for (const c of n.childNodes || []) dropSelection(c);
@@ -55,7 +56,13 @@ class Node_ {
   // selection when it is put back, #1581 review): a removed subtree's fields get the caret at the
   // end, so a smoke case that keeps a caret across a redraw holds only with the code that restores
   // it. The e2e step at tools/e2e.py's note-edit redraw checks the caret in Chromium itself.
-  removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; dropSelection(c); return c; }
+  // With focusFollows (El.focus), as a browser's: a removed subtree that holds the focus leaves it on the body.
+  removeChild(c) {
+    const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; dropSelection(c);
+    const at = focusFollows ? document.activeElement : null;
+    if (at && c.contains && c.contains(at)) document.activeElement = document.body;
+    return c;
+  }
   // As a browser's: the children go (each as removeChild takes it, the shim's caret rule included),
   // then the given ones come in. js/dom.js clear() uses it where the browser has it.
   replaceChildren(...cs) { while (this.childNodes.length) this.removeChild(this.childNodes[0]); cs.forEach((c) => this.appendChild(typeof c === "string" ? new Text_(c) : c)); }
@@ -106,7 +113,11 @@ class El extends Node_ {
   dispatch(t, extra) { const e = Object.assign({ target: this, preventDefault() {}, key: "" }, extra || {}); (this.listeners[t] || []).forEach((f) => f(e)); }
   click() { this.dispatch("click"); }
   requestSubmit() { this.dispatch("submit"); }
-  focus() {}
+  // As a browser's while a case turns focusFollows on: the focused element is document.activeElement,
+  // and a removed subtree that holds it leaves it on the body (removeChild). Off, focus() does nothing:
+  // the cases written before read a focus they set on a prototype of their own, and some (the mention
+  // picker's) rely on a focus() that moves nothing. A case that turns it on turns it off when done.
+  focus() { if (focusFollows) document.activeElement = this; }
   // As a browser's: attributes and class are copied, listeners are not.
   // avatar.js clones a loaded image so a second place does not fetch again.
   cloneNode() {
@@ -18883,7 +18894,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "invite: a link whose invitation was revoked before its form was shown again is not shown " + JSON.stringify(lkUrls(main)));
     // Two creates out at once (review of PR #2433, round 4): A from a form whose list read failed,
     // B from the form made in its place. Either order, answering with the project shown or while
-    // another is: the form shows both links, each with its own copy control, and both rows.
+    // another is: the form shows both links, each with its own copy control, and both rows. From
+    // here on the shim's focus moves as a browser's does (focusFollows).
+    focusFollows = true; document.activeElement = undefined;
     const dbHold = [];
     win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => {
       const held = { made: null };
@@ -18891,20 +18904,31 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       dbHold.push(held);
     }) : ifPost(p, b));
     const dbSet = (urls) => JSON.stringify(urls.slice().sort());
-    for (const [dbOrder, dbAway] of [["AB", false], ["BA", false], ["AB", true], ["BA", true]]) {
+    // Each form is sent as a click sends it: the focus on its submit button first.
+    const ivSend = (box) => { const b = box.querySelector('button[type="submit"]'); b.focus(); box.querySelector("form.invite-form").dispatch("submit"); };
+    const ivHeading = (box) => (box ? box.querySelector(".invite-link h3") : null);
+    // The second create's address: none, or one (the link is then mailed too).
+    for (const [dbOrder, dbAway, dbSecond] of ["", "second@example.org"].flatMap((a) => [["AB", false, a], ["BA", false, a], ["AB", true, a], ["BA", true, a]])) {
       ifPlan[IFM] = ["fail"];
       await ifFresh();
       const dbAt = dbHold.length;
       byId("invite-address").value = "";
-      ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+      ivSend(ifForm()); await ifSettle();
       await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
-      byId("invite-address").value = "second@example.org";
-      ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
-      if (dbAway) await ifChoose("maintainer/sample");
+      byId("invite-address").value = dbSecond;
+      ivSend(ifForm()); await ifSettle();
+      // Away, the person chose the other project with the picker, which keeps the focus.
+      if (dbAway) { byId("invitations-project").focus(); await ifChoose("maintainer/sample"); }
       const dbA = dbHold[dbAt], dbB = dbHold[dbAt + 1];
       for (const x of dbOrder === "AB" ? [dbA, dbB] : [dbB, dbA]) { if (x) await x.release(); await ifSettle(); }
       const dbElsewhere = dbAway ? lkUrls(main) : [];
       if (dbAway) await ifChoose("maintainer/maity");
+      // With the project shown the focus was on the sending button, so it goes to the newest link's
+      // heading; away, it stays on the picker the person chose with.
+      const dbFocus = dbAway ? document.activeElement === byId("invitations-project") : !!ivHeading(ifForm()) && document.activeElement === ivHeading(ifForm());
+      const dbAt0 = document.activeElement;
+      const dbFocusAt = JSON.stringify(dbAt0 ? [dbAt0.tagName, dbAt0.id || "", dbAt0 === document.body ? "body" : text(dbAt0).slice(0, 40), main.contains(dbAt0), !!ifForm() && ifForm().contains(dbAt0),
+        ivHeading(ifForm()) ? text(ivHeading(ifForm())).slice(0, 40) : null] : [String(dbAt0)]);
       const dbIds = [dbA, dbB].map((x) => x && x.made && x.made.id);
       const dbWant = [dbA, dbB].map((x) => x && x.made && x.made.url);
       const dbNow = lkUrls(main);
@@ -18914,18 +18938,85 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await ifChoose("maintainer/sample");
       const dbOther = lkUrls(main);
       await ifChoose("maintainer/maity");
-      expect(dbOk && !dbOther.length && dbSet(lkUrls(main)) === dbSet(dbWant),
-        "invite: two creates out at once, answering " + dbOrder.split("").join(" then ") + (dbAway ? " while another project is shown" : " with the project shown")
-          + ": the form shows both links, each to copy, and both rows; no other project's form " + JSON.stringify([dbIds, dbNow, dbElsewhere, dbOther]));
+      const dbMailed = !dbSecond || text(ifForm().querySelector(".invite-links")).includes(dbSecond);
+      const dbCase = dbOrder.split("").join(" then ") + (dbAway ? " while another project is shown" : " with the project shown") + (dbSecond ? ", the second to an address" : ", neither to an address");
+      expect(dbOk && dbMailed && !dbOther.length && dbSet(lkUrls(main)) === dbSet(dbWant),
+        "invite: two creates out at once, answering " + dbCase + ": the form shows both links, each to copy, and both rows; no other project's form "
+          + JSON.stringify([dbIds, dbNow, dbElsewhere, dbOther, dbMailed]));
+      expect(dbFocus, "invite: two creates out at once, answering " + dbCase + ": the focus " + (dbAway ? "stays on the project picker" : "goes from the sending button to the newest link") + " " + dbFocusAt);
       // A link shown, then its invitation revoked: that link goes, the other stays.
       if (dbOrder === "BA" && dbAway) {
         const dbLi = ifForm().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === dbIds[0]);
         if (dbLi && btn(dbLi, "Revoke")) { btn(dbLi, "Revoke").click(); await ifSettle(); }
         expect(dbLi && JSON.stringify(lkUrls(main)) === JSON.stringify([dbWant[1]]),
-          "invite: a shown link whose invitation is revoked goes; the other link stays " + JSON.stringify(lkUrls(main)));
+          "invite: a shown link whose invitation is revoked goes; the other link stays (" + (dbSecond ? "to an address" : "no address") + ") " + JSON.stringify(lkUrls(main)));
       }
     }
+    // Typed while a create is out (review of PR #2433, round 5): the answer clears only what was sent
+    // and still stands in a field, and moves the focus only from the sending button or from nowhere.
+    // Answering in the same form, or in the form drawn in its place; the create made or refused.
+    const twHold = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => {
+      const held = { body: b, made: null };
+      held.release = (ok) => (ok ? ifPost(p, b).then((v) => { held.made = v; resolve(v); }, reject) : Promise.resolve(reject(new Error("hub down"))));
+      twHold.push(held);
+    }) : ifPost(p, b));
+    const twNote = (box) => box.querySelector("textarea");
+    const twAddress = (box) => box.querySelectorAll("input").find((x) => x.id === "invite-address");
+    for (const [twRedraw, twOk] of [[false, true], [false, false], [true, true], [true, false]]) {
+      const twCase = (twRedraw ? "in the form drawn in its place" : "in the same form") + (twOk ? ", made" : ", refused");
+      if (twRedraw) ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const twAt = twHold.length;
+      twAddress(ifForm()).value = "sent@example.org"; twNote(ifForm()).value = "Sent note.";
+      ivSend(ifForm()); await ifSettle();
+      if (twRedraw) { byId("invitations-project").focus(); await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity"); }
+      const twBox = ifForm();
+      // The note typed anew with the focus in it; the address left as sent, or (in the new form) typed too.
+      twNote(twBox).focus(); twNote(twBox).value = "Typed while waiting.";
+      if (twRedraw) twAddress(twBox).value = "typed@example.org";
+      const tw = twHold[twAt];
+      if (tw) await tw.release(twOk);
+      await ifSettle();
+      const twSeen = [ifForm() === twBox, twNote(twBox).value, twAddress(twBox).value, document.activeElement === twNote(twBox), lkUrls(twBox).length,
+        text(twBox).includes("hub down")];
+      expect(tw && tw.body.note === "Sent note." && tw.body.address === "sent@example.org" && twSeen[0] && twSeen[1] === "Typed while waiting." && twSeen[3]
+        && twSeen[2] === (twRedraw ? "typed@example.org" : twOk ? "" : "sent@example.org")
+        && (twOk ? twSeen[4] === 1 && lkUrls(twBox)[0] === tw.made.url : twSeen[4] === 0 && (twRedraw || twSeen[5])),
+        "invite: typed while a create is out, answering " + twCase + ": the typed note stays with the focus in it; only a field still as sent is cleared "
+          + JSON.stringify(twSeen));
+    }
+    // The focus still on the sending button, or on nothing, when the answer comes: it goes to the link.
+    for (const twWhere of ["the sending button", "nothing"]) {
+      await ifFresh();
+      const twAt = twHold.length;
+      twAddress(ifForm()).value = "sent@example.org"; twNote(ifForm()).value = "Sent note.";
+      ivSend(ifForm()); await ifSettle();
+      if (twWhere === "nothing") document.activeElement = document.body;
+      const tw = twHold[twAt];
+      if (tw) await tw.release(true);
+      await ifSettle();
+      const twBox = ifForm();
+      expect(tw && ivHeading(twBox) && document.activeElement === ivHeading(twBox) && twNote(twBox).value === "" && twAddress(twBox).value === ""
+        && JSON.stringify(lkUrls(twBox)) === JSON.stringify([tw.made.url]),
+        "invite: the focus on " + twWhere + " when the create answers goes to the link shown, the fields sent cleared");
+    }
+    // A create answering while another project is shown, which draws the page again: the form the
+    // person types in there comes back with what they typed and the focus where it was.
+    await ifFresh();
+    const twAway = twHold.length;
+    ivSend(ifForm()); await ifSettle();
+    byId("invitations-project").focus(); await ifChoose("maintainer/sample");
+    const twThere = ifForm();
+    twNote(twThere).focus(); twNote(twThere).value = "Typed in the other project.";
+    if (twHold[twAway]) await twHold[twAway].release(true);
+    await ifSettle();
+    expect(twHold[twAway] && twHold[twAway].made && ifForm() === twThere && twNote(twThere).value === "Typed in the other project." && document.activeElement === twNote(twThere)
+      && !lkUrls(twThere).length && text(ifOther()).includes("Maity"),
+      "invite: a create answering while another project is shown draws the page again; the form typed in there keeps the text and the focus "
+        + JSON.stringify([ifForm() === twThere, twNote(twThere).value, document.activeElement === twNote(twThere)]));
     win.Maity.api.getAll = ifGetAll; win.Maity.api.post = ifPost;
+    focusFollows = false; document.activeElement = undefined;
   }
   // A project's own roles can be invited to (tsk-0e7mrvccjttn): after the built-in ones, with their base,
   // on any base; the fixture takes one and refuses a role the project does not have, as the hub does.

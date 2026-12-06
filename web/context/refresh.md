@@ -639,6 +639,13 @@ Four reads are kept for one drawing of a view and dropped by the write that chan
   the form showed one link at a time, and a link shown in place vanished when the other
   create's write dropped and redrew that form (round 4). Making creates wait for each other
   across a project's forms was the alternative; keeping every link is what the creator needs.
+  The person may type in the form while a create is out (round 5). So the project's form the
+  page shows is not dropped by another panel's write: it stays and reads its list again in place
+  (`M.invite.relist`), and a draw the page makes by itself puts the focus back into the same form
+  it took out. The answer clears a field only while it still holds what was sent, and it moves
+  the focus to the link only from the sending button or from nowhere (the body, or a control a
+  redraw took away); focus put elsewhere, into the note being typed say, stays. Dropping and
+  redrawing that form cleared the note typed in it and threw the focus to the link's heading.
 
 **Reason:** each of these was read again for every row opened, every section, every save or
 every choice, with nothing new to show. A cache that the writes on the same page drop, and
