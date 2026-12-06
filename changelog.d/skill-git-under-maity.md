@@ -12,5 +12,7 @@
   grant rule; `cli/context/runner.md` records why.
 - docs: "Git under maity" in `docs/agents.md` names `maity say
   --review-file` among the commands that run git and are refused in a
-  clone that fails the check, and says that `--no-code` reports and
-  checkpoints are not stopped by a registered worktree.
+  clone that fails the check, says that `--no-code` reports and
+  checkpoints are not stopped by a registered worktree, and says that the
+  scratch-clone recipe needs a scratch, so an agy session on an ssh host
+  reads another head with `git show` and `git diff` in its clone too.

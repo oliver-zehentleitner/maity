@@ -527,7 +527,10 @@ Under Claude Code and opencode these two lines do not run: `git clone` is
 not among the git subcommands the runner allows, and a repository's grant
 cannot allow a line that starts with `env` (`config.plain_command` in
 `cli/runner/src/maity_runner/config.py` refuses such a rule). Review the
-head with `git show` and `git diff` in your clone there. A scratch clone
+head with `git show` and `git diff` in your clone there. The recipe also
+needs a scratch, which an OpenCode session and an agy session on an ssh
+host do not have (`Ssh.uid` in `cli/runner/src/maity_runner/asuser.py`),
+so an agy session on an ssh host reads the head the same way. A scratch clone
 is your own: the check reads only the runner's clone, and maity runs no
 git outside it (`placement_root`, `placement_git`).
 
