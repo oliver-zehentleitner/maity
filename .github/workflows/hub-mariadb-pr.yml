@@ -94,6 +94,7 @@ on:
       - "hub/tests/test_rekey.py"
       - "hub/tests/test_runner_revoke.py"
       - "hub/tests/test_second_factor_daily.py"
+      - "hub/tests/test_sessions.py"
       - "hub/tests/test_settings_race.py"
       - "hub/tests/test_subtasks.py"
       # MariaDB's left-to-right UPDATE SET: the claim release and its tests (review A3105)
