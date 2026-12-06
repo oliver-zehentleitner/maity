@@ -282,6 +282,9 @@ window.Maity = window.Maity || {};
   // Which role a card is for (§6.4), the built-in ones and then the project's
   // own, added when they arrive so that a choice made meanwhile stays. A role
   // the list does not offer stays chosen: a save never drops what it cannot show.
+  // A failed read of the project's roles is said in `note`, which the form puts under the
+  // select, with Try again: else a project role missing from the list looks like none kept
+  // (tsk-ampersnvpg34). Returns the select, its note on it.
   function needsSelect(ctx, id, current) {
     const option = (r) => h("option", { value: r }, M.trust.roleLabel(r));
     const offered = M.trust.NEEDS_ROLES.slice();
@@ -289,7 +292,12 @@ window.Maity = window.Maity || {};
     const add = (r) => { if (!offered.includes(r)) { offered.push(r); select.appendChild(option(r)); } };
     if (current) add(current);
     select.value = current || "";
-    M.api.get(ctx.base + "/roles").then((r) => { ((r && r.custom) || []).forEach((x) => add(x.name)); }).catch(() => {});
+    const roles = M.readNote(select, id + "-read", (reason) => M.t("roles.load_failed", { reason }), async () => {
+      const r = await M.api.get(ctx.base + "/roles");
+      ((r && r.custom) || []).forEach((x) => add(x.name));
+    });
+    select.note = roles.el;
+    roles.start();
     return select;
   }
 
@@ -447,7 +455,7 @@ window.Maity = window.Maity || {};
     h("label", { for: id("body") }, M.t("cards.new.field.body", { keys: M.dom.SEND_KEYS })), body, M.projectMentionPicker(ctx, body),
     h("label", { for: id("kind") }, M.t("cards.new.field.kind")), kind,
     h("label", { for: id("label") }, M.t("cards.new.field.label")), label,
-    h("label", { for: id("needs") }, M.t("cards.new.field.needs")), needs,
+    h("label", { for: id("needs") }, M.t("cards.new.field.needs")), needs, needs.note,
     h("label", { for: id("area") }, M.t("cards.new.field.area")), area, areaList,
     h("label", { for: id("status") }, M.t("cards.new.field.status")), status,
     locked ? h("p", { class: "hint" }, M.t("cards.new.proposed_hint")) : null,

@@ -1690,7 +1690,10 @@ Messages view, no longer in the inbox, and from a chat: an `@name` typed there
 is said to notify nobody, with a link to a project message that has it
 already written) posts a message (`POST /projects/{owner}/{slug}/events`, `docs/api.md`
 §8.4): to everyone, a trust (every owner, every admin), a role or one member (never oneself), of one of the
-hub's types (a notice by default), optionally about an open card. The
+hub's types (a notice by default), optionally about an open card. When the
+open cards cannot be read, the line under the picker says so, with **Try
+again**, which reads them alone; the message can be sent without a card
+meanwhile, and a project with no open card shows no such line. The
 hub scans the body: a mention adds that member to whom it reaches and
 tells them (§8.6), and the page says whom, from the event's mentions; it
 never sends a mentions list. The body has the @ picker (below).

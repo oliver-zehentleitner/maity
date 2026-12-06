@@ -246,6 +246,38 @@ window.Maity = window.Maity || {};
     };
   }
 
+  // A read that only fills one control of a form (the cards a message may be about, the roles a
+  // card may need): when it fails, the line under that control says so, with Try again, which
+  // makes that read alone again. Any rejection is a failure, a 404 too (context/shell.md); an
+  // answer with nothing in it leaves the line empty, so the two never look alike. The form
+  // around it stays usable throughout.
+  //   control    the control the read fills; the line describes it
+  //   id         the line's id
+  //   sentence   (reason) => the catalog's sentence
+  //   read       makes the read and fills the control; rejects when the read fails
+  // start() makes the first read and never rejects. Focus moves only for whoever pressed Try
+  // again: to the control once the read is in, since the button is gone then.
+  function readNote(control, id, sentence, read) {
+    const el = h("p", { class: "send-status read-note", id, role: "status" });
+    const said = h("span", { class: "send-status failed" });
+    const fail = (err) => {
+      said.textContent = sentence((err && err.message) || String(err));
+      again.disabled = false;
+      if (!said.parentNode) append(el, said, " ", again);
+    };
+    const again = h("button", { type: "button", class: "small", onclick: async () => {
+      if (again.disabled) return;
+      const held = document.activeElement === again;
+      again.disabled = true;
+      try { await read(); } catch (err) { fail(err); if (held) again.focus(); return; }
+      clear(el);
+      if (held) control.focus();
+    } }, M.t("read.retry"));
+    const described = control.getAttribute("aria-describedby");
+    control.setAttribute("aria-describedby", described ? described + " " + id : id);
+    return { el, start: () => read().catch(fail) };
+  }
+
   // A paged listing the project's feed keeps current, as Messages (§8.8) and the Ticker
   // (§17.9) read theirs: the newest page first, older ones by the listing's cursor, and on
   // a signal the listing forward from the newest item shown, oldest first. Every read follows
@@ -3955,6 +3987,7 @@ window.Maity = window.Maity || {};
   M.logout = logout;
   M.brandTitle = brandTitle;
   M.statusLine = statusLine;
+  M.readNote = readNote;
   M.pagedFeed = pagedFeed;
 
   // Back, forward, a link of the dashboard, M.route.go: the view follows. Another view starts
