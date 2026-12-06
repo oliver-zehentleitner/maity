@@ -635,7 +635,7 @@ def test_a_set_change_wakes_no_agent_in_the_set(
 def test_a_late_joiner_does_not_see_an_old_restricted_notice(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """spq4 79602 / _RestrictedNotices.reads: restricted_event_list row. A human who joins
+    """spq4 79602 / RestrictedNotices.reads: restricted_event_list row. A human who joins
     the set after a change must not see that change's notice, even with a planted record."""
     from maity_hub.notifications import records
 

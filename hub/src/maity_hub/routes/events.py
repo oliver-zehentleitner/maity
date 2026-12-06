@@ -1081,8 +1081,18 @@ def _deliver_review(
     def admits(r: review_delivery.Recipient) -> bool:
         return not chat_gate.hold(conn, mine.project.id, mine, "review_result", [r.token])[1]
 
+    # A sender that reads from outside finds a subject's pull request only among the cards it
+    # reads (§2.3, §8.4): a miss answers as a number no card names, and reaches no author.
     found = review_delivery.recipients(
-        conn, mine.project, sender, task_id, review, answered, mine.instance, admits
+        conn,
+        mine.project,
+        sender,
+        task_id,
+        review,
+        answered,
+        mine.instance,
+        admits,
+        outside=reads_from_outside(mine),
     )
     # The reviewer means the author and the orderer: the member id would wake other instances
     # by the agent's `wake` rule (§6.18). The payload's `to` stays as written.
