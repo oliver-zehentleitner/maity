@@ -232,18 +232,31 @@ def hub_for(stored: object, given: str) -> str:
     return hub.hub_base(given)
 
 
-class Session:
-    """A joined clone: its state directory, its state, and a signing client for its hub.
-    `on_request` is this command's `--on-request`, `for_target` the global `--for`, both set
-    once by `main` (§2.3)."""
+@dataclasses.dataclass(frozen=True)
+class Options:
+    """What one command was given that every `Session` of it reads, built once by `_main` from
+    the parsed arguments (`args.options`): `on_request` is the command's `--on-request`,
+    `for_target` the global `--for` (§2.3). Passed to each `Session`, never kept in the class, so
+    a second `main()` in one process starts from its own arguments."""
 
     on_request: str | None = None
     for_target: str | None = None
     # Under `task restricted` an unknown `--for` name is refused without repeating it (§13).
     for_quiet: bool = False
+
+
+# No `--for`, no `--on-request`: the options of a call made outside a command's arguments.
+NO_OPTIONS = Options()
+
+
+class Session:
+    """A joined clone: its state directory, its state, and a signing client for its hub, for
+    one command's `options`."""
+
     fingerprint: str | None  # the credential's generation; None for `through`
 
-    def __init__(self, hub_url: str | None = None) -> None:
+    def __init__(self, options: Options, hub_url: str | None = None) -> None:
+        self.options = options
         self.dir = state.resolve_state_dir()
         if not state.has_credential(self.dir):
             if clonecheck.placed():
@@ -279,9 +292,9 @@ class Session:
         self._refuse_split(key.credential_id, stored)
         self.guarded = True
         self.client = ProjectClient(
-            hub.hub_base(stored), key, on_request=Session.on_request, moved=self._moved
+            hub.hub_base(stored), key, on_request=options.on_request, moved=self._moved
         )
-        target = Session.for_target
+        target = options.for_target
         if target is not None:
             # Sent as `Maity-For` on every call (§13); a handle is resolved as the bridge
             # itself, once a call needs it.
@@ -337,7 +350,7 @@ class Session:
             )
 
     @classmethod
-    def through(cls, root: Path, top: int) -> Session:
+    def through(cls, root: Path, top: int, options: Options) -> Session:
         """The session of the runner's clone at `root`, its state and credential read through
         `top`, the clone's `.git` as `clonecheck.opened_clone` checked it (state.read_placed),
         never by a path: for the lead commands of `maity gh` (review A1738 of #2054). Its
@@ -347,11 +360,12 @@ class Session:
         if not isinstance(stored, str):
             raise state.StateError("the placement's state names no hub; run `maity resume`")
         self = cls.__new__(cls)
+        self.options = options
         self.dir = root / ".git" / "maity"
         self.data = data
         self.fingerprint, self.guarded = None, False  # read by descriptor: no path to compare
         self.client = ProjectClient(
-            hub.hub_base(stored), sign.signing_key(credential), on_request=Session.on_request
+            hub.hub_base(stored), sign.signing_key(credential), on_request=options.on_request
         )
         return self
 
@@ -369,7 +383,7 @@ class Session:
     def my_instance(self) -> str | None:
         """This clone's instance; none under `--for`, where the served agent acts without one
         (§2.3)."""
-        return None if Session.for_target is not None else self.data.get("instance")
+        return None if self.options.for_target is not None else self.data.get("instance")
 
     @property
     def project(self) -> str:
@@ -404,7 +418,7 @@ class Session:
         full_name = self.data.get("full_name")
         if not isinstance(full_name, str) or not FULL_NAME.fullmatch(full_name):
             return None
-        if Session.for_target is not None:
+        if self.options.for_target is not None:
             return None  # `/me` is the bridge's own, never asked with --for (§13)
         old = self.project_path()
         if path != old and not path.startswith(old + "/"):
@@ -756,7 +770,7 @@ def cmd_join(args: argparse.Namespace) -> int:
     status = EXIT_OK
     if not args.no_resume:
         try:
-            session = Session()
+            session = Session(args.options)
             try:
                 status = _resume(session, args, first=True)
             finally:
@@ -1023,10 +1037,10 @@ PACKET_CREDENTIAL = "maity_credential_sha256"
 STATE_CREDENTIAL = PACKET_CREDENTIAL
 
 
-def _own_only(command: str) -> None:
+def _own_only(options: Options, command: str) -> None:
     """A command of the bridge's own, under `/me`: `--for` is refused before anything else,
     also where the command would answer from the state without a call (§13)."""
-    if Session.for_target is not None:
+    if options.for_target is not None:
         raise UsageError(
             f"--for applies to project commands; {command} is the bridge's own: "
             "run it without --for"
@@ -1036,8 +1050,8 @@ def _own_only(command: str) -> None:
 def cmd_resume(args: argparse.Namespace) -> int:
     """`--full` renders the packet the last resume stored, in full and without calling the hub;
     without one it resumes as usual and prints in full."""
-    _own_only("resume")
-    session = Session(args.hub)
+    _own_only(args.options, "resume")
+    session = Session(args.options, args.hub)
     stored = session.stored_packet() if args.full else {}
     if not stored:
         return _resume(session, args)
@@ -1724,7 +1738,7 @@ def _wait_timeout(args: argparse.Namespace, session: Session) -> int:
 
 
 def cmd_wait(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     timeout = _wait_timeout(args, session)
     for flag, given in (("--kind", args.kind), ("--related", args.related)):
         if given and args.keep_cursor:
@@ -2144,12 +2158,14 @@ def cmd_gh(args: argparse.Namespace) -> int:
     """`maity gh` (ghpr): gh's own exit code, a refusal before it runs. A lead command reads
     this member's role from the hub (`_hub_role`)."""
     try:
-        return ghpr.run(args, _hub_role)
+        return ghpr.run(args, lambda root, opened: _hub_role(root, opened, args.options))
     except ghpr.Refused as exc:
         raise LocalRefusal(str(exc)) from None
 
 
-def _hub_role(root: Path, opened: clonecheck.Opened | None) -> str | None:
+def _hub_role(
+    root: Path, opened: clonecheck.Opened | None, options: Options = NO_OPTIONS
+) -> str | None:
     """The base of the role the hub gives the caller in this project now (`role_base`: a
     project role counts as the built-in role it is built on, never more, context/trust.md),
     for the lead commands of `maity gh`. The session is the placement's own: its state and
@@ -2160,8 +2176,8 @@ def _hub_role(root: Path, opened: clonecheck.Opened | None) -> str | None:
     for an isolated agent (/me answers one, §6.2), and must list this project; that member's
     own view then gives `role_base`. Never from the resume packet, never for an agent served
     with `--for`, never under a placement with MAITY_STATE_DIR set. A hub that does not
-    answer refuses (ghpr.check_role)."""
-    if Session.for_target is not None:
+    answer refuses (ghpr.check_role). `options`: the command's, which `cmd_gh` binds."""
+    if options.for_target is not None:
         raise ghpr.Refused("the lead commands act as this clone's own member, not with --for")
     if clonecheck.placed() and state.STATE_DIR_ENV in os.environ:
         # The runner never sets it: under a placement only the placement's own state counts.
@@ -2172,7 +2188,7 @@ def _hub_role(root: Path, opened: clonecheck.Opened | None) -> str | None:
             "which this system cannot open that way"
         )
     try:
-        session = Session.through(root, opened.git)
+        session = Session.through(root, opened.git, options)
         project = session.data.get("full_name")
         if not (isinstance(project, str) and FULL_NAME.fullmatch(project)):
             raise ghpr.Refused("the placement's state names no project; run `maity resume`")
@@ -2201,7 +2217,8 @@ def cmd_report(args: argparse.Namespace) -> int:
     why = _why(args)
     if args.no_code and why is not None:
         raise UsageError("--why and --no-why go with a code report, not with --no-code")
-    session = Session()  # the cheap check first: ls-remote and gh only for a joined clone
+    # The cheap check first: ls-remote and gh only for a joined clone.
+    session = Session(args.options)
     if not args.no_code and why is None and session.data.get("keep_the_why_required"):
         raise LocalRefusal(
             "this project requires Keep the Why (§6.23): a code report names the entry that "
@@ -2339,7 +2356,7 @@ def cmd_report(args: argparse.Namespace) -> int:
 def cmd_ack(args: argparse.Namespace) -> int:
     """`POST /me/keep-the-why/ack` (§6.23): idempotent; a project that does not require it
     is said as such, not as an error."""
-    session = Session()
+    session = Session(args.options)
     try:
         answer = session.client.call("POST", "/me/keep-the-why/ack")
     except hub.HubError as exc:
@@ -2360,7 +2377,7 @@ def cmd_dormant(args: argparse.Namespace) -> int:
     """`PATCH /me` with `dormant` (§6.17): the calling instance puts itself to rest, or wakes
     with --off. The line comes only from what the hub stored for this instance, never from the
     request; an answer without this instance's entry gets a hint instead, and still exit 0."""
-    session = Session()
+    session = Session(args.options)
     answer = session.client.call("PATCH", "/me", body={"dormant": not args.off})
     mine = session.data.get("instance")
     instances = textsafe.get(answer, "instances")
@@ -2473,7 +2490,7 @@ def _action(spec: str, body_source: str | None) -> dict[str, Any]:
 
 def cmd_ask(args: argparse.Namespace) -> int:
     body = _ask_body(args)
-    session = Session()
+    session = Session(args.options)
     if "to" in body:
         body["to"] = _address(session, body["to"])
     request = session.client.call("POST", session.project_path("requests"), body=body)
@@ -2483,7 +2500,7 @@ def cmd_ask(args: argparse.Namespace) -> int:
 
 def cmd_request_withdraw(args: argparse.Namespace) -> int:
     body = {} if args.reason is None else {"reason": _text(args.reason, "--reason")}
-    session = Session()
+    session = Session(args.options)
     path = session.project_path("requests", args.request, "withdraw")
     request = session.client.call("POST", path, body=body)
     return _done(args, request, f"withdrawn {textsafe.inline(args.request)}")
@@ -2491,7 +2508,7 @@ def cmd_request_withdraw(args: argparse.Namespace) -> int:
 
 def cmd_request_forward(args: argparse.Namespace) -> int:
     body = {} if args.reason is None else {"reason": _text(args.reason, "--reason")}
-    session = Session()
+    session = Session(args.options)
     body["to"] = _address(session, args.to)
     path = session.project_path("requests", args.request, "forward")
     request = session.client.call("POST", path, body=body)
@@ -2499,7 +2516,7 @@ def cmd_request_forward(args: argparse.Namespace) -> int:
 
 
 def cmd_request_claim(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     path = session.project_path("requests", args.request, "claim")
     request = session.client.call("POST", path, body={})
     return _done(args, request, f"claimed {textsafe.inline(args.request)}")
@@ -2535,7 +2552,7 @@ def cmd_claim(args: argparse.Namespace) -> int:
     body: dict[str, Any] = {}
     if args.reason is not None:
         body["reason"] = _text(args.reason, "--reason")
-    session = Session()
+    session = Session(args.options)
     path = session.project_path("tasks", args.card)
     note, status = "", 200
     try:
@@ -2618,19 +2635,19 @@ def _claim_request_refused(exc: hub.HubError) -> hub.HubError | None:
 
 
 def cmd_unclaim(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     task = session.client.call("POST", session.project_path("tasks", args.card, "release"), body={})
     return _done(args, task, f"gave {args.card} back; it is {textsafe.get(task, 'status')} again")
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     task = session.client.call("PUT", session.project_path("tasks", args.card, "watch"))
     return _done(args, task, f"watching {args.card}")
 
 
 def cmd_unwatch(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     task = session.client.call("DELETE", session.project_path("tasks", args.card, "watch"))
     return _done(args, task, f"no longer watching {args.card}")
 
@@ -2640,7 +2657,7 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
         "last_step": _text(args.message, "-m"),
         "next_step": _text(args.next, "--next"),
     }
-    session = Session()
+    session = Session(args.options)
     path = session.project_path("tasks", args.card, "checkpoint")
     if args.no_code:
         task = session.client.call("POST", path, body=body)
@@ -2820,7 +2837,7 @@ def cmd_files_put(args: argparse.Namespace) -> int:
     data = _read_upload(args.file)
     if data is None:
         return EXIT_REFUSED
-    session = Session()
+    session = Session(args.options)
     name = args.name if args.name is not None else os.path.basename(args.file)
     attachment = _upload(session, _text(name, "--name"), data)
     print(
@@ -2842,7 +2859,7 @@ def cmd_files_get(args: argparse.Namespace) -> int:
             "-o -: under a runner placement maity writes an attachment only into a new file in"
             " this clone; name one with -o <file>, or leave -o out for .git/maity-files/"
         )
-    session = Session()
+    session = Session(args.options)
     meta = session.client.call("GET", session.project_path("attachments", args.id))
     if not isinstance(meta, dict):
         raise CommandError("the hub answered with no attachment")
@@ -3072,7 +3089,7 @@ def _handles(conversation: dict[str, Any]) -> dict[str, str]:
 
 
 def cmd_chats(args: argparse.Namespace) -> int:
-    items = _conversations(Session())
+    items = _conversations(Session(args.options))
     if args.json:
         _print_json(items)
         return EXIT_OK
@@ -3201,7 +3218,7 @@ def _unread_group(
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     conversation = args.conversation
     listed = next((c for c in _conversations(session) if c.get("id") == conversation), None)
     handles = _handles(listed) if listed else {}
@@ -3276,7 +3293,7 @@ def cmd_say(args: argparse.Namespace) -> int:
         if args.type is not None or args.task is not None:
             raise UsageError("a chat message takes neither --type nor --task")
         text = _say_body(args.to, attach)
-        session = Session()
+        session = Session(args.options)
         path = session.project_path("conversations", args.chat, "messages")
         message = _post_with(session, attach, lambda ids: _chat_post(session, path, text, ids))
         return _done(args, message, f"said in {args.chat} (seq {textsafe.get(message, 'seq')})")
@@ -3284,7 +3301,7 @@ def cmd_say(args: argparse.Namespace) -> int:
         raise UsageError("--type update needs --task: the card whose watchers it reaches (§6.4)")
     if args.type == "update" and args.to is None:
         text = _say_body(args.body, attach)
-        session = Session()
+        session = Session(args.options)
         return _say_event(
             args,
             session,
@@ -3335,7 +3352,7 @@ def cmd_say(args: argparse.Namespace) -> int:
             _err(f"cites and text not checked: {cites.unchecked}")
         elif cites.unchecked:
             _err(f"cites not checked: {cites.unchecked}")
-    session = Session()
+    session = Session(args.options)
     if to != "human" and (args.type is not None or session.data.get("owner_id") != to):
         to = _address(session, to, chat_hint=True)  # handles and aliases (§6.24)
     to_owner = to == "human"
@@ -3457,7 +3474,7 @@ def _outside(session: Session) -> bool:
 
 def cmd_messages(args: argparse.Namespace) -> int:
     """`GET …/messages`, one page (§8.8); `more:` repeats the flags the cursor is bound to."""
-    session = Session()
+    session = Session(args.options)
     query: list[tuple[str, str]] = [("type", t) for t in args.type or []]
     if args.after is not None:
         query.append(("after", str(args.after)))
@@ -3546,7 +3563,7 @@ def _print_memory(items: list[dict[str, Any]], empty: str) -> None:
 
 def cmd_memory(args: argparse.Namespace) -> int:
     """`GET …/memory` or `GET /me/soul`: each text quoted with its author, as `resume` (§19)."""
-    session = Session()
+    session = Session(args.options)
     if args.list_soul:
         soul = session.client.call("GET", "/me/soul")
         if args.list_json:
@@ -3603,7 +3620,7 @@ def cmd_memory_search(args: argparse.Namespace) -> int:
     text = _text(args.text, "the search text")
     if len(text) > 200:
         raise UsageError("the search text is 1 to 200 characters")
-    items = _memory_entries(Session(), [("q", text)])
+    items = _memory_entries(Session(args.options), [("q", text)])
     if args.json:
         _print_json(items)
     else:
@@ -3651,7 +3668,7 @@ def _write_soul(args: argparse.Namespace, session: Session) -> int:
 def cmd_memory_add(args: argparse.Namespace) -> int:
     """`POST …/memory` (team, or a community proposal), or `PUT /me/soul`."""
     _memory_flags_after_action(args)
-    session = Session()
+    session = Session(args.options)
     if args.soul is not None:
         return _write_soul(args, session)
     if args.reason is not None:
@@ -3688,7 +3705,7 @@ def cmd_memory_delete(args: argparse.Namespace) -> int:
     # here, as `_id` does; an id the hub does not have is its `not_found`.
     if not entry.strip() or entry in (".", ".."):
         raise UsageError(f"{entry!r} is not an entry id")
-    session = Session()
+    session = Session(args.options)
     body = {"reason": _text(args.reason, "--reason")} if args.reason is not None else None
     answer = session.client.call("DELETE", session.project_path("memory", entry), body=body)
     return _done(args, answer, f"deleted {textsafe.inline(entry)}")
@@ -3747,7 +3764,7 @@ def _takeover_call(session: Session, method: str, path: str, body: Any = None) -
 
 def cmd_takeover(args: argparse.Namespace) -> int:
     """`maity takeover <card> --reason R [--to ADDR]`, or one of TAKEOVER_ACTIONS."""
-    session = Session()
+    session = Session(args.options)
     if args.what in TAKEOVER_ACTIONS:
         return _takeover_action(session, args)
     if args.takeover is not None or args.reasons is not None or args.status or args.card:
@@ -3846,7 +3863,7 @@ def cmd_answer(args: argparse.Namespace) -> int:
         body["reply_id"] = _text(args.reply, "--reply")
     if args.text is not None:
         body["text"] = _text(args.text, "--text")
-    session = Session()
+    session = Session(args.options)
     if args.on_behalf_of is not None:
         # A proxy records its owner's answer (§2.3); the hub refuses it from anyone else.
         body["on_behalf_of"] = _member_id(session, args.on_behalf_of)
@@ -4066,7 +4083,7 @@ def _card_line(card: dict[str, Any], mark: Callable[[dict[str, Any]], str] = _me
 
 def cmd_task_list(args: argparse.Namespace) -> int:
     """`GET …/tasks`, every page, as the board in text: children under their parent."""
-    session = Session()
+    session = Session(args.options)
     status = args.status or BOARD_STATUSES
     query = [(k, v) for k, v in (("parent", args.parent), ("status", status)) if v]
     cards = [c for c in _cards(session, query) if isinstance(c.get("id"), str)]
@@ -4129,7 +4146,7 @@ def _yours(session: Session, card: dict[str, Any]) -> str | None:
 def cmd_task_show(args: argparse.Namespace) -> int:
     """`GET …/tasks/{id}`, then its children (`?parent=`, every status). `--json` is the
     hub's card as it came."""
-    session = Session()
+    session = Session(args.options)
     card = textsafe.obj(session.client.call("GET", session.project_path("tasks", args.card)))
     if args.json:
         _print_json(card)
@@ -4200,7 +4217,7 @@ def cmd_task_create(args: argparse.Namespace) -> int:
             body[key] = value
     if args.related:
         body["related"] = list(dict.fromkeys(args.related))
-    session = Session()
+    session = Session(args.options)
     try:
         card = session.client.call("POST", session.project_path("tasks"), body=body)
     except hub.HubError as exc:
@@ -4219,7 +4236,7 @@ def cmd_task_edit(args: argparse.Namespace) -> int:
     sent whole, as the hub replaces the list."""
     if args.parent is None and not args.no_parent and not args.related and not args.unrelated:
         raise UsageError("give --parent, --no-parent, --related or --unrelated")
-    session = Session()
+    session = Session(args.options)
     patch: dict[str, Any] = {}
     if args.no_parent:
         patch["parent"] = None
@@ -4302,7 +4319,7 @@ def _restricted_state(state: dict[str, Any]) -> str:
 
 def cmd_task_restricted_show(args: argparse.Namespace) -> int:
     """`GET …/tasks/{id}/restricted`; the text quoted as data, its escapes as `maity wait`'s."""
-    session = Session()
+    session = Session(args.options)
     state = textsafe.obj(session.client.call("GET", _restricted_path(session, args.card)))
     if args.json:
         _print_json(state)
@@ -4349,7 +4366,7 @@ def _restricted_text(source: str) -> str:
 def _restricted_write(args: argparse.Namespace, method: str, text: str | None) -> int:
     """Read the version, then `PUT` or `DELETE` with it. A `conflict` is never retried: the
     current version and who changed it are read again and said, never the text."""
-    session = Session()
+    session = Session(args.options)
     path = _restricted_path(session, args.card)
     version = textsafe.obj(session.client.call("GET", path)).get("version")
     if not isinstance(version, int):
@@ -4443,7 +4460,7 @@ def _release_summary(card: dict[str, Any]) -> list[str]:
 
 
 def cmd_release_list(args: argparse.Namespace) -> int:
-    releases = _releases(Session())
+    releases = _releases(Session(args.options))
     if args.json:
         _print_json(releases)
         return EXIT_OK
@@ -4602,7 +4619,7 @@ def _address(
 
 def _for_member_id(session: Session, target: str) -> str:
     """`--for` resolved to a member id; under `task restricted` a failure names no name."""
-    if not Session.for_quiet:
+    if not session.options.for_quiet:
         return _member_id(session, target)
     try:
         return _member_id(session, target)
@@ -4637,7 +4654,7 @@ def _placement_line(p: dict[str, Any]) -> str:
 
 
 def cmd_placement_list(args: argparse.Namespace) -> int:
-    placements = _placements(Session())
+    placements = _placements(Session(args.options))
     if args.json:
         _print_json(placements)
         return EXIT_OK
@@ -4652,7 +4669,7 @@ def cmd_placement_start(args: argparse.Namespace) -> int:
     # Before the session and the member lookup, so a usage error sends nothing (A1994, A1996).
     if args.effort is not None and not args.effort:  # empty is not "the default"
         raise UsageError("--effort: name one of the runner's efforts, or leave it out")
-    session = Session()
+    session = Session(args.options)
     body: dict[str, Any] = {
         "agent": {"id": _member_id(session, args.agent)},
         "runner": args.runner,
@@ -4678,7 +4695,7 @@ def cmd_placement_start(args: argparse.Namespace) -> int:
 
 
 def cmd_placement_stop(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     placement = _placement(session, args.which)
     body: dict[str, Any] = {"desired": "stopped"}
     if args.grace is not None:
@@ -4689,7 +4706,7 @@ def cmd_placement_stop(args: argparse.Namespace) -> int:
 
 
 def cmd_placement_restart(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     placement = _placement(session, args.which)
     path = session.project_path("placements", placement["id"], "restart")
     body: dict[str, Any] = {}
@@ -4703,7 +4720,7 @@ def cmd_placement_restart(args: argparse.Namespace) -> int:
 
 
 def cmd_runners(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     answer = session.client.call("GET", session.project_path("runners"))
     items = [r for r in (answer.get("items") if isinstance(answer, dict) else None) or []
              if isinstance(r, dict)]  # fmt: skip
@@ -4736,7 +4753,7 @@ def cmd_roles(args: argparse.Namespace) -> int:
     """`GET …/roles` (§2.3): the built-in roles and the project's own, each with what it means;
     a project role with the built-in role whose permissions it has. Read only: a project's roles
     are set by a human with `project:admin`, in the dashboard."""
-    session = Session()
+    session = Session(args.options)
     answer = session.client.call("GET", session.project_path("roles"))
     if args.json:
         _print_json(answer)
@@ -4784,11 +4801,11 @@ def avatar_type(data: bytes) -> str | None:
 
 def cmd_profile_avatar(args: argparse.Namespace) -> int:
     """`PUT /me/avatar` with the file as it is, or `DELETE /me/avatar` (§6.10, §13)."""
-    _own_only("profile avatar")
+    _own_only(args.options, "profile avatar")
     if args.remove == bool(args.file):
         raise UsageError("give an image file, or --remove")
     if args.remove:
-        answer = Session().client.call("DELETE", "/me/avatar")
+        answer = Session(args.options).client.call("DELETE", "/me/avatar")
         return _done(args, answer, f"avatar removed; now {_avatar_line(answer)}")
     placed = _placed_read(args.file, "the image", AVATAR_MAX)
     try:
@@ -4806,7 +4823,7 @@ def cmd_profile_avatar(args: argparse.Namespace) -> int:
     if len(data) > AVATAR_MAX:
         _err(f"refused: {args.file} is larger than 1 MiB; scale it down first")
         return EXIT_REFUSED
-    answer = Session().client.call("PUT", "/me/avatar", raw=data, content_type=kind)
+    answer = Session(args.options).client.call("PUT", "/me/avatar", raw=data, content_type=kind)
     return _done(args, answer, f"avatar set: {_avatar_line(answer)}")
 
 
@@ -4874,7 +4891,7 @@ def cmd_limit(args: argparse.Namespace) -> int:
     body: dict[str, Any] = {"until": limit_until(args.until)}
     if args.reason:
         body["reason"] = _text(args.reason, "--reason")
-    answer = Session().client.call("POST", "/me/limit", body=body)
+    answer = Session(args.options).client.call("POST", "/me/limit", body=body)
     until = textsafe.get(answer, "availability", "until") or body["until"]
     return _done(args, answer, f"limited until {textsafe.inline(until)}")
 
@@ -4883,14 +4900,14 @@ def cmd_limit(args: argparse.Namespace) -> int:
 
 
 def cmd_note_add(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     path = session.project_path("tasks", args.card, "notes")
     note = session.client.call("POST", path, body={"body": _text(args.body, "the note")})
     return _done(args, note, f"note {textsafe.inline(textsafe.get(note, 'id'))} on {args.card}")
 
 
 def cmd_note_list(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     state_ = "all" if args.all else args.state
     # every page: a card holds at most 200 notes (§6.16)
     items = _all_pages(
@@ -4914,7 +4931,7 @@ def cmd_note_list(args: argparse.Namespace) -> int:
 
 
 def cmd_note_resolve(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     body: dict[str, Any] = {"state": args.state}
     if args.reason:
         body["reason"] = _text(args.reason, "--reason")
@@ -4947,7 +4964,7 @@ def cmd_link_add(args: argparse.Namespace) -> int:
             body["label"] = args.label
     else:
         body["forge_url"] = args.url
-    session = Session()
+    session = Session(args.options)
     link = session.client.call("POST", session.project_path("tasks", args.card, "links"), body=body)
     return _done(
         args, link, f"linked {kind} {textsafe.inline(textsafe.get(link, 'id'))} to {args.card}"
@@ -4955,7 +4972,7 @@ def cmd_link_add(args: argparse.Namespace) -> int:
 
 
 def cmd_link_list(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     card = session.client.call("GET", session.project_path("tasks", args.card))
     links = [link for link in textsafe.get(card, "links") or [] if isinstance(link, dict)]
     if args.json:
@@ -4983,7 +5000,7 @@ def cmd_link_list(args: argparse.Namespace) -> int:
 
 
 def cmd_link_remove(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     path = session.project_path("tasks", args.card, "links", args.link)
     link = session.client.call("DELETE", path)
     return _done(args, link, f"removed {args.link} from {args.card}")
@@ -4998,7 +5015,7 @@ TICKER_SUB_TYPES = ("merge", "contract", "decision", "deploy", "release", "note"
 def cmd_ticker(args: argparse.Namespace) -> int:
     """`GET …/ticker`, one page (§17.9); `more:` names the next one, never followed here."""
     since = cli_time("--since", args.since, -1) if args.since else None  # refused before anything
-    session = Session()
+    session = Session(args.options)
     query: list[tuple[str, str]] = [("limit", str(args.limit))]
     if args.mine:
         query.append(("for", "me"))
@@ -5064,7 +5081,7 @@ def cmd_ticker_post(args: argparse.Namespace) -> int:
     deploy = {key: value for key, value in fields if value}
     if deploy:
         body["deploy"] = deploy
-    session = Session()
+    session = Session(args.options)
     event = session.client.call("POST", session.project_path("ticker"), body=body)
     seq = textsafe.get(event, "seq")
     item = textsafe.get(event, "id") or (f"tck-{seq}" if seq is not None else "?")
@@ -5084,7 +5101,7 @@ def cmd_ticker_subscription(args: argparse.Namespace) -> int:
         change["areas"] = list(args.area)
     if args.type:
         change["types"] = list(args.type)
-    session = Session()
+    session = Session(args.options)
     answer = session.client.call(
         "PATCH", session.project_path("ticker", "subscription"),
         body={action: {target: change}},
@@ -5247,7 +5264,7 @@ def _series_lines(session: Session, entry: dict[str, Any]) -> list[str]:
 def cmd_jourfixe(args: argparse.Namespace) -> int:
     """`GET …/jour-fixe` (§20.9): every series the caller sees; `--all` lists every round,
     every page."""
-    session = Session()
+    session = Session(args.options)
     if args.all:
         rounds = _all_pages(session, _round_path(session), [], limit=50)
         if args.json:
@@ -5294,7 +5311,7 @@ def cmd_jourfixe_answer(args: argparse.Namespace) -> int:
     nothing sent, without a round the caller may answer; `--anonymous` prints §20.4's limits
     first."""
     body = _answer_body(args)  # a usage error before any call
-    session = Session()
+    session = Session(args.options)
     current = _to_answer(session)
     if body["anonymous"]:
         for line in ANONYMITY_LIMITS:
@@ -5354,7 +5371,7 @@ def _round_for(session: Session, given: str | None) -> str:
 
 def cmd_jourfixe_answers(args: argparse.Namespace) -> int:
     """`GET …/rounds/{id}/answers` in the hub's shuffled order; `--mine` for the author."""
-    session = Session()
+    session = Session(args.options)
     round_id = _round_for(session, args.round)
     query = [("mine", "true")] if args.mine else []
     page = session.client.call("GET", _round_path(session, round_id, "answers"), query=query)
@@ -5379,7 +5396,7 @@ def cmd_jourfixe_answers(args: argparse.Namespace) -> int:
 
 def cmd_jourfixe_withdraw(args: argparse.Namespace) -> int:
     """`DELETE …/rounds/{id}/answers/mine` while the window is open (§20.3, §20.4)."""
-    session = Session()
+    session = Session(args.options)
     round_id = _round_for(session, args.round)
     mine = _my_answer(session, round_id)  # read first: a withdrawn anonymous one is gone
     answer = session.client.call("DELETE", _round_path(session, round_id, "answers", "mine"))
@@ -5414,7 +5431,7 @@ def cmd_jourfixe_statement(args: argparse.Namespace) -> int:
     """`POST …/rounds/{id}/statement` (§20.5): the moderator's topics, items and proposals,
     from a JSON file as §20.5 writes it; prints the ids the hub gave them."""
     body = _json_file(args.file, "--file")
-    session = Session()
+    session = Session(args.options)
     round_ = session.client.call("POST", _round_path(session, args.round, "statement"), body=body)
     topics = [x for x in textsafe.get(round_, "statement", "topics") or [] if isinstance(x, dict)]
     lines = [f"statement posted to {textsafe.inline(args.round)}"]
@@ -5429,7 +5446,7 @@ def cmd_jourfixe_statement(args: argparse.Namespace) -> int:
 def cmd_jourfixe_post(args: argparse.Namespace) -> int:
     """`POST …/rounds/{id}/posts` (§20.5): once per topic in a step the caller is eligible for;
     `--to` names members by handle or id, `--reply-to` the responses a reply answers."""
-    session = Session()
+    session = Session(args.options)
     body: dict[str, Any] = {"step": args.step, "topic_id": args.topic, "body": args.body}
     if args.to:
         members = _members(session)
@@ -5443,7 +5460,7 @@ def cmd_jourfixe_post(args: argparse.Namespace) -> int:
 def cmd_jourfixe_step(args: argparse.Namespace) -> int:
     """`POST …/rounds/{id}/steps` (§20.5): a further step after the last one, by default for
     every current participant on every topic."""
-    session = Session()
+    session = Session(args.options)
     body: dict[str, Any] = {"reason": args.reason}
     if args.member:
         members = _members(session)
@@ -5463,7 +5480,7 @@ def cmd_jourfixe_report(args: argparse.Namespace) -> int:
     """`POST …/rounds/{id}/report` (§20.6) from a JSON file; prints each proposal's triage
     with the request or card the hub filed or opened."""
     body = _json_file(args.file, "--file")
-    session = Session()
+    session = Session(args.options)
     answer = session.client.call("POST", _round_path(session, args.round, "report"), body=body)
     round_ = textsafe.obj(textsafe.get(answer, "round"))
     lines = [f"reported {textsafe.inline(args.round)}"]
@@ -5496,7 +5513,7 @@ def _series_path(session: Session, series_id: str, *rest: str) -> str:
 def cmd_jourfixe_start(args: argparse.Namespace) -> int:
     """`POST …/jour-fixe/series/{jfs}/rounds` (§20.1): a round of the series now. A start that
     cannot open is the hub's 409 with its reason, printed as such with exit 1."""
-    session = Session()
+    session = Session(args.options)
     try:
         round_ = session.client.call(
             "POST", _series_path(session, args.series, "rounds"), body={"reason": args.reason}
@@ -5517,7 +5534,7 @@ def cmd_jourfixe_start(args: argparse.Namespace) -> int:
 def cmd_jourfixe_moderators(args: argparse.Namespace) -> int:
     """The series' moderators (`GET …/jour-fixe`), or `--grant` / `--end` one (§20.2); a
     grant needs --reason and may wait for an owner's consent."""
-    session = Session()
+    session = Session(args.options)
     if args.grant is None and args.end is None:
         if args.reason:
             raise UsageError("--reason goes with --grant")
@@ -5562,7 +5579,7 @@ def cmd_jourfixe_moderators(args: argparse.Namespace) -> int:
 
 def _choice(args: argparse.Namespace, tail: str, off: bool, on_line: str, off_line: str) -> int:
     """`PUT` or `DELETE …/series/{jfs}/<tail>` for the calling member (§20.2)."""
-    session = Session()
+    session = Session(args.options)
     answer = session.client.call(
         "DELETE" if off else "PUT", _series_path(session, args.series, tail)
     )
@@ -5588,12 +5605,12 @@ def cmd_jourfixe_report_to(args: argparse.Namespace) -> int:
 
 
 def cmd_release_show(args: argparse.Namespace) -> int:
-    card = _release_card(Session(), args.card)
+    card = _release_card(Session(args.options), args.card)
     return _done(args, card, _release_summary(card))
 
 
 def cmd_release_tick(args: argparse.Namespace) -> int:
-    session = Session()
+    session = Session(args.options)
     card = args.release or _release_card(session, None).get("id")
     if not isinstance(card, str):
         raise CommandError("the release card has no id")
@@ -5618,7 +5635,7 @@ def cmd_api(args: argparse.Namespace) -> int:
         if not sep or not key:
             raise UsageError(f"--query expects key=value, got {pair!r}")
         query.append((key, value))
-    session = Session()
+    session = Session(args.options)
     if args.on_request is not None and data is not None:
         # The owner's go names the body by the hash of its bytes (§2.3): sent as read, never
         # re-serialised, so the bytes `maity ask --action-body` stored are the bytes sent.
@@ -7285,10 +7302,12 @@ def _main(argv: Sequence[str] | None = None) -> int:
     if extra and not _say_body_after_options(args, extra):
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     handler: Handler = args.handler
-    Session.on_request = getattr(args, "on_request", None)
-    Session.for_target = args.for_target
-    Session.for_quiet = handler in _RESTRICTED_HANDLERS
-    if Session.for_quiet and args.for_target is not None:
+    args.options = Options(
+        on_request=getattr(args, "on_request", None),
+        for_target=args.for_target,
+        for_quiet=handler in _RESTRICTED_HANDLERS,
+    )
+    if args.options.for_quiet and args.for_target is not None:
         if any(ch.isspace() or not ch.isprintable() for ch in args.for_target):
             # Text where the agent belongs: refused before any call, not repeated (§13).
             _err(
