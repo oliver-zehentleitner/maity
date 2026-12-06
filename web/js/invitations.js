@@ -107,10 +107,12 @@ window.Maity = window.Maity || {};
         try {
           pctx = await kept(contexts, p.full_name, () => M.projectContext(ctx, p.full_name, M.projectChatLink));
         } catch (err) {
-          if (seq !== drawSeq) return;
+          if (seq !== drawSeq || gone) return;
           append(p.full_name === chosen ? clear(formSlot) : others, h("p", { class: "send-status failed" }, M.t("invitations.project_failed", { project: p.name || p.full_name, reason: err.message })));
           continue;
         }
+        // Left, or a newer draw started, while the context was read: no panel is made, so no list read.
+        if (seq !== drawSeq || gone) return;
         const rev = revOf(p.full_name);
         const made = panelOf(p, pctx, p.full_name === chosen);
         const panel = await made;

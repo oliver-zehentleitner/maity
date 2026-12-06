@@ -19288,6 +19288,41 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(!fdSent.length && fdHold.length === 4 && !fdDetached.length && fdReads === 2,
         "invite: no focus on an element out of the page (Invitation sent taken out by a link; a link after the page was left); left, only each form's own list is read "
           + JSON.stringify([fdSent, fdDetached, fdReads]));
+      // Left while a project's context was still read (tsk-b9gwpa0p3p2t): the context answering
+      // afterwards makes no panel, so no project's invitations are read.
+      const lpCtx = win.Maity.projectContext, lpHeld = [];
+      win.Maity.projectContext = (...a) => new Promise((resolve, reject) => lpHeld.push(() => lpCtx(...a).then(resolve, reject)));
+      try {
+        await ifFresh();
+        const lpAsked = lpHeld.length;
+        await go("#/maintainer/maity/inbox");
+        ifReads.length = 0;
+        lpHeld.forEach((r) => r());
+        await ifSettle();
+        const lpReads = ifReads.filter((x) => x === IFM || x === IFS);
+        expect(lpAsked > 0 && !lpReads.length,
+          "invite: left while a project's context was read, its answer reads no invitations " + JSON.stringify([lpAsked, lpReads]));
+      } finally {
+        win.Maity.projectContext = lpCtx;
+      }
+      // Left with a create by handle out, refused for the handle after: the focus is not moved, not
+      // even onto the handle field taken out with the page.
+      win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => fdHold.push(() => {
+        const err = new Error("refused");
+        err.details = { fields: { handle: "member" } };
+        reject(err);
+      })) : ifPost(p, b));
+      await ifFresh();
+      ifForm().querySelectorAll("input").find((x) => x.id === "invite-handle").value = "rf-person";
+      const rfAt = fdHold.length;
+      ivSend(ifForm()); await ifSettle();
+      await go("#/maintainer/maity/inbox");
+      const rfFocus = document.activeElement;
+      fdDetached.length = 0;
+      if (fdHold[rfAt]) fdHold[rfAt]();
+      await ifSettle();
+      expect(fdHold.length === rfAt + 1 && !fdDetached.length && document.activeElement === rfFocus,
+        "invite: a create refused for its handle after the page was left moves no focus " + JSON.stringify(fdDetached));
     } finally {
       El.prototype.focus = fdWas;
     }
