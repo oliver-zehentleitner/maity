@@ -21,6 +21,7 @@ from email.message import Message
 from typing import Any
 
 from maity import __version__, onboarding, sign
+from maity.names import FULL_NAME, NAME, NAME_TEXT
 from maity.stamp import parse_stamp
 from maity.state import Secret
 
@@ -495,23 +496,18 @@ def _error_from(exc: urllib.error.HTTPError, what: str, end: float | None = None
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
 
 
-_HANDLE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-# Team names only: `details.mentions` of an ambiguous_mention lists global names, never
-# an instance's `…#id` (§8.6), although a mention itself may carry one.
-_GLOBAL = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$")
-
-
 def _ambiguous(mentions: Any) -> str:
     """`details.mentions` of an `ambiguous_mention` refusal (§8.6), short handle → the global
     names it could mean, as one line each and the way out. Only handle- and name-shaped
-    strings are printed, like `_field_reasons`."""
+    strings are printed, like `_field_reasons`. Team names only (`FULL_NAME`): the list holds
+    global names, never an instance's `…#id` (§8.6), although a mention itself may carry one."""
     if not isinstance(mentions, dict):
         return ""
     lines = []
     for handle, names in mentions.items():
-        if not (isinstance(handle, str) and _HANDLE.match(handle) and isinstance(names, list)):
+        if not (isinstance(handle, str) and NAME.match(handle) and isinstance(names, list)):
             continue
-        shown = [f"@{n}" for n in names if isinstance(n, str) and _GLOBAL.match(n)]
+        shown = [f"@{n}" for n in names if isinstance(n, str) and FULL_NAME.match(n)]
         if shown:
             lines.append(f"\n  @{handle} could mean: {', '.join(shown)}")
     if lines:
@@ -697,7 +693,7 @@ def _exchange(
 # id's exact form: a value of any other shape is dropped (None), never an error, since the
 # single-use code is spent by then and the credential must be kept (tsk-ax5wn8f3mjfs).
 HEADER_ID = re.compile(r"[a-z]{2,8}-[0-9a-z][0-9a-z-]{0,63}", re.ASCII)
-HEADER_PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}(?:/[a-z0-9][a-z0-9-]{0,62})?", re.ASCII)
+HEADER_PROJECT = re.compile(rf"{NAME_TEXT}(?:/{NAME_TEXT})?", re.ASCII)
 
 
 def _header_id(facts: Message, name: str) -> str | None:

@@ -155,7 +155,7 @@ class _Repo:
         self._flat: dict[str, tuple[str, ...]] = {}
 
     def _git(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return proc.run([*proc.GIT, "--literal-pathspecs", *args], self.cwd)
+        return proc.git(self.cwd, *args, literal=True)
 
     def files(self, rev: str) -> list[str]:
         if rev not in self._files:

@@ -34,6 +34,16 @@ def test_matching_state_has_no_mismatches(clone: Path) -> None:
     assert gitfacts.mismatches(facts) == []
 
 
+def test_the_current_branch_is_the_branch_head_is_on_and_none_when_detached(clone: Path) -> None:
+    """`gitfacts.current_branch`, which `maity gh` reads too (ghpr.current_branch): the
+    branch by its own name also where a tag has the same name, and None on a detached HEAD."""
+    assert gitfacts.current_branch(clone) == "work"
+    git(clone, "tag", "work")
+    assert gitfacts.current_branch(clone) == "work"  # `--short` would say `heads/work`
+    git(clone, "switch", "--quiet", "--detach")
+    assert gitfacts.current_branch(clone) is None
+
+
 def test_unpushed_commit_is_refused(clone: Path) -> None:
     (clone / "a.txt").write_text("two\n")
     git(clone, "commit", "--quiet", "-am", "two")

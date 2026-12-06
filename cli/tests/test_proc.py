@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path, PurePath, PureWindowsPath
+from typing import Any
 
 import pytest
 
@@ -244,3 +245,72 @@ def test_a_name_with_a_directory_is_a_path_the_caller_chose(tmp_path: Path) -> N
     tool.write_text("#!/bin/sh\necho hi\n")
     tool.chmod(0o755)
     assert proc.run(["sub/tool"], tmp_path).stdout == "hi\n"
+
+
+def test_git_hands_run_maity_s_git_with_the_arguments_as_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`proc.git` is `proc.run` with `GIT` in front: the arguments in their order,
+    `--literal-pathspecs` before them only when asked, a timeout only when one is given (so
+    `run`'s own default stands otherwise), and the result as it is, a non-zero exit included."""
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    def run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((args, kwargs))
+        return subprocess.CompletedProcess(args[0], 3, "out", "err")
+
+    monkeypatch.setattr(proc, "run", run)
+    result = proc.git(tmp_path, "show", "HEAD:a b")
+    assert (result.returncode, result.stdout, result.stderr) == (3, "out", "err")
+    proc.git(tmp_path, "grep", "-e", "x", literal=True)
+    proc.git(tmp_path, "status", timeout=2)
+    assert calls == [
+        (([*proc.GIT, "show", "HEAD:a b"], tmp_path), {}),
+        (([*proc.GIT, "--literal-pathspecs", "grep", "-e", "x"], tmp_path), {}),
+        (([*proc.GIT, "status"], tmp_path), {"timeout": 2}),
+    ]
+
+
+def test_git_starts_with_run_s_environment_and_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What reaches the start of the program is what `run` makes of the call: no prompt, the
+    transports, and `run`'s timeout unless the caller gave one."""
+    started: list[tuple[list[str], float, dict[str, str]]] = []
+
+    def start(cmd: list[str], cwd: Path, timeout: float, env: dict[str, str], *more: Any) -> Any:
+        started.append((cmd, timeout, env))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.delenv("GIT_ALLOW_PROTOCOL", raising=False)
+    monkeypatch.setattr(proc, "_start", start)
+    proc.git(tmp_path, "status")
+    proc.git(tmp_path, "status", timeout=2)
+    assert [(cmd, timeout) for cmd, timeout, _ in started] == [
+        ([*proc.GIT, "status"], proc.TIMEOUT),
+        ([*proc.GIT, "status"], 2),
+    ]
+    for _, _, env in started:
+        assert env["GIT_TERMINAL_PROMPT"] == "0" and env["GIT_ALLOW_PROTOCOL"] == proc.TRANSPORTS
+
+
+def test_git_literal_takes_a_pathspec_as_the_path_it_names(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
+    for name in ("a.txt", "[ab].txt"):
+        (tmp_path / name).write_text("x\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    as_pattern = proc.git(tmp_path, "ls-files", "--", "[ab].txt").stdout.splitlines()
+    assert "a.txt" in as_pattern, "control: without literal the brackets are a pattern"
+    literal = proc.git(tmp_path, "ls-files", "--", "[ab].txt", literal=True)
+    assert literal.stdout.splitlines() == ["[ab].txt"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the planted command is a POSIX shell line")
+@pytest.mark.parametrize("literal", [False, True])
+def test_git_is_refused_where_run_refuses(tmp_path: Path, literal: bool) -> None:
+    """No way around `run`: where discovery would reach a bare layout, `proc.git` starts
+    nothing either."""
+    _, inner, marker = planted_bare(tmp_path)
+    with pytest.raises(proc.ToolRefused, match="laid out as a bare repository"):
+        proc.git(inner, *SSH_LINE, literal=literal, timeout=10)
+    assert not marker.exists()

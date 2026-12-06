@@ -71,3 +71,36 @@ the card names no place.
 - A `_field = onboarding.get` alias in `cli.py`: two spellings of one function stay, which was
   the finding.
 - A new leaf module now: that is the structure card's decision and would pre-empt it.
+
+## The name patterns are in `maity.names` with the bound each place had, not the hub's
+
+**Id:** d5907909-7131-40a6-a3fe-7d8beda6ac8c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-egaycsbdwmeq (the clean-up audit, area 13, finding 9) and the lead's frame for it: a pure clean-up, behaviour unchanged; `cli/src/maity/names.py`, `hub/src/maity_hub/models.py`
+**Revisit when:** the lead decides whether the CLI's shape checks take the hub's bounds (`HANDLE_PATTERN`, `SLUG_PATTERN`)
+
+The pattern `[a-z0-9][a-z0-9-]{…}` was written out in `cli.py`, `hub.py`, `onboarding.py`,
+`runner/scratchop.py` and the runner's `config.py` and `workspace.py`. It is now in
+`maity.names`, in two lengths, because the copies had two: `NAME` (1 to 63 characters) and
+`SLUG` (2 to 63, the hub's `SLUG_PATTERN`), with `FULL_NAME` (`NAME/NAME`) and `SLUG_FULL_NAME`
+(`SLUG/SLUG`). Every place takes exactly what it took before: the full name in `cli.py`, the
+ambiguous-mention text and the project header in `hub.py`, the global name in `onboarding.py`,
+the runner's `workspace.FULL_NAME` and `scratchop.TOKEN` are `NAME`-shaped; the join page's
+handle row in `cli.py` and the runner's configured project names and host names are
+`SLUG`-shaped. The compiled patterns are anchored with `^` and `$`, and each place keeps its
+own call: `match` in `hub._ambiguous` and for `onboarding._GLOBAL_NAME` (which also takes one
+trailing newline), `fullmatch` everywhere else.
+
+**Reason:** the card proposed one HANDLE, SLUG and FULL_NAME matching the hub's `models.py`,
+and named the risk itself: a tightened pattern could refuse a value. The hub's handle is 2 to
+31 characters; most CLI places take 1 to 63. These are shape checks on values the hub sends
+(what is printed, stored, or used as a path segment), and the card was ordered as a clean-up
+with behaviour unchanged, so the bounds stayed and only the copies went.
+
+**Rejected alternatives:**
+- The hub's `HANDLE_PATTERN` (`{1,30}`) and `SLUG_PATTERN` for every place, as the card
+  proposed: it changes what six places accept, in a card that was to change nothing.
+- One pattern text without anchors and `fullmatch` everywhere: the two `match` places would
+  stop taking a trailing newline, a change again, if a small one.

@@ -137,6 +137,18 @@ def test_a_key_a_plain_clone_has_not_is_refused(placed: Path) -> None:
         gitfacts.collect(placed)
 
 
+def test_the_git_helper_runs_under_the_clone_check(placed: Path) -> None:
+    """`proc.git` goes through `proc.run`: in a placed session it runs in the runner's clone
+    and is refused once that clone is no plain one."""
+    from maity import proc
+
+    assert proc.git(placed, "rev-parse", "--verify", "HEAD").returncode == 0
+    git(placed, "config", "core.pager", "cat")
+    for literal in (False, True):
+        with pytest.raises(proc.ToolRefused, match=r"not a plain clone: .*core\.pager"):
+            proc.git(placed, "rev-parse", "--verify", "HEAD", literal=literal)
+
+
 def _marking(marker: Path) -> str:
     """A command that creates `marker`, on any platform."""
     return f"\"{sys.executable}\" -c \"open(r'{marker}', 'w')\""

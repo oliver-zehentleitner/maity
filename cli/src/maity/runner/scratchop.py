@@ -17,7 +17,7 @@ there (`python -I -m maity.runner.scratchop`, `maity runner scratchop`), which p
 answer as one JSON line.
 
 Imports only the standard library and maity modules that do the same (today `maity.clonecheck`,
-for the placement id pattern): the module runs with `-I` on the agents' side.
+for the placement id pattern, and `maity.names`): the module runs with `-I` on the agents' side.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import PurePath
 
 from maity.clonecheck import PLACEMENT_ID as PLACEMENT_ID
+from maity.names import NAME
 
 OPS = ("make", "size", "remove", "holder")
 # agy's scratch under the host's shared temp directory (workspace.tmp_scratch_of): a per-user
@@ -55,7 +56,7 @@ TMP_PARENT_MODE = 0o700
 TMP_LEAF_MODE = 0o700
 TMP_OPS = ("make", "size", "remove")
 # A clone's or project's name as the runner takes it (workspace.locate).
-TOKEN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+TOKEN = NAME
 # A placement's scratch (§15.5): `<workspaces>/.scratch/<project_id>/<placement id>`, every
 # scratch under the one holder `<workspaces>/.scratch` (tsk-c7zzd440x8pn), which the runner makes
 # and a Claude Code sandbox denies whole before opening its own scratch again. The former shape,

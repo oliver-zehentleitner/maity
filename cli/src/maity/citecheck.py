@@ -35,7 +35,7 @@ class Result:
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return proc.run([*proc.GIT, "--literal-pathspecs", *args], cwd)
+    return proc.git(cwd, *args, literal=True)
 
 
 def _shallow(cwd: Path) -> bool:
