@@ -13,7 +13,7 @@
 window.Maity = window.Maity || {};
 
 (function (M) {
-  const SVG = "http://www.w3.org/2000/svg";
+  const svgEl = M.dom.svg;
   const ISSUES = "https://github.com/oliver-zehentleitner/maity/issues";
   // Where a vulnerability is reported privately, never as a public issue.
   const SECURITY = "https://github.com/oliver-zehentleitner/maity/blob/main/SECURITY.md";
@@ -26,12 +26,6 @@ window.Maity = window.Maity || {};
   // English sentence stands instead (§16.13, "Words").
   const PLACES = ["heart", "name", "github", "maity"];
   const PLACEHOLDER = /\{([a-z][a-z0-9_]*)\}/g;
-
-  function svgEl(tag, attrs) {
-    const el = document.createElementNS(SVG, tag);
-    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
-    return el;
-  }
 
   // The small mark of brand/maity-mark-small.svg, without its role, label and <title>:
   // it is decorative, or inside a link that has its name.
