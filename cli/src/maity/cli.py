@@ -1210,8 +1210,9 @@ def _chat_rules(session: Session, chat: str, budget: float | None = None) -> lis
     reads it), as lines; none when there are none or the view cannot be read now: the rules
     stay in the resume packet, and a failed read must not cost the wake. With `budget` (what is
     left of a wait's --timeout) that is the read's timeout, and none is made under half a
-    second, as for the unread-chats note. Like that note's, the timeout bounds each socket
-    operation, not the whole read: a hub that trickles its answer can still run past it."""
+    second, as for the unread-chats note. Like that note's, the timeout bounds the body's whole
+    read (`hub.read_body`); connecting and the status line and headers each get it per socket
+    operation."""
     if budget is not None and budget < 0.5:
         return []
     try:
@@ -4430,7 +4431,9 @@ def _release_card(session: Session, card: str | None) -> dict[str, Any]:
 def _release_summary(card: dict[str, Any]) -> list[str]:
     release = card.get("release") or {}
     readiness = release.get("readiness") or {}
-    one = onboarding.inline  # every field is the hub's; the checklist text is free text
+    # Every field is the hub's, one line each; a checklist item's text is free text, so it
+    # stands quoted under its item and no line of it reads as a line of this output.
+    one = onboarding.inline
     lines = [
         f"{one(card.get('id'))}  {one(release.get('version'))}  {one(card.get('status'))}  "
         f"ready: {'yes' if readiness.get('ready') else 'no'}"
@@ -4441,7 +4444,9 @@ def _release_summary(card: dict[str, Any]) -> list[str]:
         lines.append(f"  blocking: {one(block.get('reason'))} {extra}".rstrip())
     for item in release.get("checklist") or []:
         mark = "x" if item.get("done") else " "
-        lines.append(f"  [{mark}] {one(item.get('id'))}  {one(item.get('text'))}")
+        lines.append(f"  [{mark}] {one(item.get('id'))}")
+        if item.get("text"):
+            lines.extend(f"    {line}" for line in onboarding.quote(item.get("text")))
     return lines
 
 

@@ -618,8 +618,10 @@ $ maity release show
 tsk-0010  0.1.0  in_progress  ready: no
   blocking: pr_open pr=3
   blocking: checklist_open item=chk-2
-  [x] chk-1  CHANGELOG has a section for this version
-  [ ] chk-2  live version equals the tag
+  [x] chk-1
+    > CHANGELOG has a section for this version
+  [ ] chk-2
+    > live version equals the tag
 $ maity release tick chk-2
 ticked chk-2 on tsk-0010
 ```
