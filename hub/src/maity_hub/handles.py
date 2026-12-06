@@ -2,10 +2,11 @@
 
 A human, an organisation or an agent profile has a fixed id and a handle that can change; a
 handle given up stays with the id as an alias, which nobody else can take. A handle is unique
-among all humans and organisations, and among the live profiles of one owner (§6.3). Registration
-(`refusal`, its errors collected per field), an organisation's creation, and a new agent
-profile (`POST /agents`, a join, a pickup: `routes.agents.create_profile`) ask `ensure_free`,
-which takes the handle's lock; a rename is `rename`. Two paths keep their own reading under
+among all humans and organisations, and among the live profiles of one owner (§6.3). An
+organisation's creation and a new agent profile (`POST /agents`, a join, a pickup:
+`routes.agents.create_profile`) ask `ensure_free`, which takes the handle's lock; registration
+takes the lock itself and asks `refusal`, the same answer collected per field; a rename is
+`rename`. Two paths keep their own reading under
 the same lock (`lock`, then `holder`): the operator's `owner create`, which is not held to the
 length nor to the instance's names (§11.4) and answers on the console, and a placement, which
 tells a placement's reservation apart in its answer (§15.5). The words nobody may take are
@@ -218,9 +219,12 @@ def ensure_free(
     the handle's lock first, so the answer holds until the transaction ends. `exclude`: the id
     that may have it (itself). `own_alias`: the handle is already that id's alias, so a
     reservation kept from new claims alone does not refuse taking it back (§6.24)."""
-    refused = refusal(conn, owner_id, handle, exclude=exclude, own_alias=own_alias)
-    if refused is not None:
-        raise invalid({field: refused})
+    if _reserved(conn, owner_id, handle, own_alias=own_alias):
+        raise invalid({field: "reserved"})
+    scope = scope_of(owner_id)
+    lock(conn, scope, handle)
+    if _taken(conn, scope, handle, exclude):
+        raise invalid({field: "taken"})
 
 
 def refusal(
@@ -231,22 +235,31 @@ def refusal(
     exclude: str | None = None,
     own_alias: bool = False,
 ) -> str | None:
-    """`ensure_free`'s answer without raising: `reserved`, `taken`, or None when the handle
-    is free. A free or taken handle's lock is held from here until the transaction ends; a
-    reserved one is refused before the lock. For a path that collects its errors per field
-    (registration, §2.7.4)."""
+    """`ensure_free`'s answer without raising and without the lock: `reserved`, `taken`, or
+    None when the handle is free. For a path that collects its errors per field and has taken
+    the handle's lock itself when the answer must hold (registration, §2.7.4: before the
+    check, a reserved handle included)."""
+    if _reserved(conn, owner_id, handle, own_alias=own_alias):
+        return "reserved"
+    if _taken(conn, scope_of(owner_id), handle, exclude):
+        return "taken"
+    return None
+
+
+def _reserved(conn: Connection, owner_id: str | None, handle: str, *, own_alias: bool) -> bool:
+    """A word nobody may take (§16.11), or a human's or organisation's handle held for the
+    operator (§11.4)."""
     if paths.handle_reserved(handle, of_agent=owner_id is not None) and not (
         own_alias and _only_kept_from_new_claims(handle)
     ):
-        return "reserved"
-    if owner_id is None and held_for_instance(conn, handle):
-        return "reserved"
-    scope = scope_of(owner_id)
-    lock(conn, scope, handle)
+        return True
+    return owner_id is None and held_for_instance(conn, handle)
+
+
+def _taken(conn: Connection, scope: str, handle: str, exclude: str | None) -> bool:
+    """Another id than `exclude` has `handle` in `scope`."""
     taken = holder(conn, scope, handle)
-    if taken is not None and taken != exclude:
-        return "taken"
-    return None
+    return taken is not None and taken != exclude
 
 
 def retire(conn: Connection, agent_id: str) -> None:

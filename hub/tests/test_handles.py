@@ -438,8 +438,9 @@ def test_a_handle_that_speaks_for_the_hub_is_refused_on_every_path(
 def test_one_check_of_a_free_handle_for_registration_an_organisation_and_ensure_free(
     make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """`handles.refusal` is `ensure_free` without raising: registration collects it per
-    field, an organisation's creation and `ensure_free` raise it. One compiled syntax."""
+    """`handles.refusal` is `ensure_free` without raising and without the lock: registration
+    takes the lock itself and collects the answer per field, an organisation's creation and
+    `ensure_free` raise it. One compiled syntax."""
     owner = flow.human(make_client, migrated)
     assert owner.patch("/me", {"handle": "big-boss"}).status_code == 200  # `maintainer`: alias
     with migrated.begin() as conn:
