@@ -13,7 +13,6 @@ the hourly cap).
 from __future__ import annotations
 
 import logging
-import re
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -41,14 +40,12 @@ from maity_hub.admin import instance_admin_id
 from maity_hub.auth import passwords, sessions
 from maity_hub.ids import new_id
 from maity_hub.mail.text import quoted
-from maity_hub.models import HANDLE_PATTERN
 from maity_hub.notifications import records
-from maity_hub.plain_text import plain_name
+from maity_hub.plain_text import display_name_ok
 
 WRONG_PASSWORDS_BEFORE_VOID = 5  # §2.7.3
 PENDING_ACCOUNT_FOR = timedelta(days=30)  # undecided, then deleted (§2.7.5)
 BLOCK_FOR = timedelta(days=30)  # after a rejection or an expiry (§16.4)
-DISPLAY_NAME_MAX = 64
 REASON_MAX = 1024
 PENDING_PAGE = "/account/pending"
 # A `registration_lock` key no address can be (it has no `@`): the instance-wide budget.
@@ -56,7 +53,6 @@ BUDGET_LOCK = "*new-accounts-per-hour*"
 # The tables with a `human_id` that a removed pending account leaves alone: its decision
 # stays with the registration, and a pending account holds no membership.
 KEPT_FOR_THE_RECORD = ("account_registration", "membership")
-_HANDLE = re.compile(HANDLE_PATTERN)
 log = logging.getLogger(__name__)
 
 
@@ -115,16 +111,14 @@ def _blocked(conn: Connection, normalized: str, now: Any) -> bool:
 def check_names(conn: Connection, handle: str, display_name: str) -> dict[str, str]:
     """§2.7.4: the handle's syntax and uniqueness among humans, the display name."""
     errors: dict[str, str] = {}
-    if not _HANDLE.fullmatch(handle):
+    if not handles.FORMAT.fullmatch(handle):
         errors["handle"] = "invalid"
-    elif paths.handle_reserved(handle) or handles.held_for_instance(conn, handle):
-        # a first segment of the hub or the dashboard (§16.11), or held for the operator's
-        # token (§11.4)
-        errors["handle"] = "reserved"
-    elif handles.holder(conn, handles.HUMANS, handle) is not None:
-        # a human's or an organisation's handle, or a human's alias (§6.24, §6.26)
-        errors["handle"] = "taken"
-    if not 1 <= len(display_name) <= DISPLAY_NAME_MAX or not plain_name(display_name):
+    # `reserved`: a first segment of the hub or the dashboard (§16.11), or held for the
+    # operator's token (§11.4); `taken`: a human's or an organisation's handle, or a human's
+    # alias (§6.24, §6.26).
+    elif refused := handles.refusal(conn, None, handle):
+        errors["handle"] = refused
+    if not display_name_ok(display_name):
         errors["display_name"] = "invalid"
     return errors
 
@@ -196,7 +190,7 @@ def complete(
     terms = resolved.value("terms")
     if terms is not None and terms_seen != terms["version"]:
         return Completion("terms_changed")  # nothing created, no acceptance (§2.7.2)
-    if _HANDLE.fullmatch(handle):
+    if handles.FORMAT.fullmatch(handle):
         handles.lock(conn, handles.HUMANS, handle)  # a rename to it waits for this account (§6.24)
     errors = check_names(conn, handle, display_name)
     if terms is not None and not terms_accepted:

@@ -13,6 +13,7 @@ import math
 import threading
 import time
 from collections import OrderedDict, deque
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from types import TracebackType
 
@@ -45,6 +46,16 @@ def estimate_wait(
         return max(1, math.ceil(remaining))
     fits_at = max(0.0, 1 - (limit - count) / before)  # the fraction of the next window
     return max(1, math.ceil(remaining + fits_at * seconds))
+
+
+def refuse_if_full(times: Sequence[datetime], limit: int, window: timedelta, now: datetime) -> None:
+    """A limit counted from the database's own rows, so a restart forgets nothing:
+    `rate_limited` when `times`, the moments inside `window`, oldest first, hold `limit` or
+    more. `Retry-After` is when the `limit`-th newest of them leaves the window, in whole
+    seconds past it, at least 1. Each caller reads its own rows."""
+    if len(times) >= limit:
+        wait = times[-limit] + window - now
+        raise rate_limited(max(1, int(wait.total_seconds()) + 1))
 
 
 class Limiter:

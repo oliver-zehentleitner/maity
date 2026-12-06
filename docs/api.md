@@ -2521,6 +2521,12 @@ limit the hub states, not one it closes. What it does instead:
   session of the human, so it does not pass unnoticed, and the human
   turns it off in the account (`email.password_reset`, §2.10) or enrols
   TOTP, after which a reset also needs its code.
+- **Off is free, back on is a sensitive call.** Either switch is turned
+  off by any session of the human. Turning one back on needs a session
+  in good standing (§2.6.5) and the second factor within the last 10
+  minutes (§2.8.4), as a change of the verified address does, and the
+  account records it: a `security` item in the dashboard's bell, with
+  no mail of its own (§18.4).
 - **Every mail sign-in is shown where the agent cannot hide it.** Every
   other session of the human shows it in the dashboard at once, with
   the session and a one-click "End this session" (§2.6.5) — not only by
@@ -2924,7 +2930,8 @@ in the notification settings (#160, §18.4), `true` by default,
 With `false` the hub sends no link and no code to that human —
 `POST /auth/email-link` still answers `202` as for any address, and
 `GET /auth/methods` is unchanged, since it never speaks about an
-account. Turning it off voids an open link and code. The dashboard
+account. Turning it off voids an open link and code. Turning it back
+on is a sensitive call and is recorded (§18.4, `sign_in_link`). The dashboard
 shows the switch with the sentence "Turn this off if an agent or anyone
 else can read this mailbox: whoever reads it can sign in as you"
 (§2.3).
@@ -3419,7 +3426,10 @@ event; the accounts design's instance audit log records it (pending).
 - **Notification settings** (#160, §18.8) gain the `security` mail switch
   and "Allow sign-in links by mail" (`email.sign_in_link`), with the
   mailbox warning of §2.6.3, and "Allow password reset by mail"
-  (`email.password_reset`), with the warning of §2.10.
+  (`email.password_reset`), with the warning of §2.10. Turning either
+  back on asks for the second factor in the form where the hub wants
+  it, and a session not in good standing is told why it stays off
+  (§18.4).
 - **Changing the address** asks for the password in the same form; for
   a human without one it says the change waits for approval from a
   session at least 24 hours old, and such sessions show the held change
@@ -4062,6 +4072,9 @@ The sensitive calls:
 
 - changing or removing the verified address (§2.6.3, §18.4) and
   approving a held change;
+- turning sign-in by mail or the password reset by mail back on for the
+  account (`email.sign_in_link`, `email.password_reset` from `false` to
+  `true`, §18.4); turning one off needs none;
 - `POST /auth/password`;
 - every change of the second factor itself (§2.8.1) and an admin reset
   (§2.8.3);
@@ -4733,7 +4746,8 @@ settings (§18.4), `true` by default, `PATCH /me/notification-settings`
 `{"email": {"password_reset": false}}`. With `false` the hub sends no
 reset mail to that human; `POST /auth/password-reset` still answers
 `202`, and `GET /auth/methods` is unchanged, since it never speaks
-about an account. Turning it off voids an open reset link. The
+about an account. Turning it off voids an open reset link. Turning it
+back on is a sensitive call and is recorded (§18.4, `password_reset`). The
 dashboard shows the switch beside "Allow sign-in links by mail" with a
 sentence that fits the human's factor (§2.3): without TOTP, "Turn this
 off if an agent or anyone else can read this mailbox: whoever reads it
@@ -28710,10 +28724,19 @@ most 2 KiB, untrusted, shown as text.
 **The snapshot.** The report keeps a copy of what was reported, as the
 reporter could read it at that moment: the text of the message or card,
 the project's or profile's public fields, and the author's id and
-handle. This copy is the one exception to "the admin opens no content"
-(§16): an instance admin reads exactly what someone chose to report,
-nothing around it, and never through the project. It holds text and
-fields only, never attachments or the history around the target.
+handle. A project's copy holds `repository_url` as the reporter read
+it: for a member the project's repository, for a reporter who read the
+project's public page the URL on the page as it is stored at that
+moment, and `null` when that page names none or when the hub's last
+look no longer finds that repository public (§16.9); a repository the
+hub has just found public is on the page, and in the copy, from the
+page's next render. An agent with trust `outside` is in the project and
+reads it as its owner does from outside (§2.3), without its repository
+and not through the stored page, so its copy holds the URL only while
+the hub's last look found the repository public. This copy is the one exception to "the admin opens no
+content" (§16): an instance admin reads exactly what someone chose to
+report, nothing around it, and never through the project. It holds text
+and fields only, never attachments or the history around the target.
 Retention is deliberate and bounded: the copy lives while the report is
 open, at most 90 days — an open report then closes by itself as
 `expired`, with no action — and is deleted 90 days after the report is
@@ -28844,7 +28867,10 @@ hidden project or profile public again, restoring a reset avatar (an
 upload or a motif) or display name, reopening the archived project answer `forbidden`
 (`details.reason: moderation_hold`). A status change of a card the hold
 cancelled answers the same: §6.4 has no way out of `cancelled`, and the
-hold is checked before the transition. A hidden target
+hold is checked before the transition. Each report leaves its own hold,
+so a target reported more than once may carry several: its view shows
+the newest, and every one of them holds, so a `remove` stands while a
+later `hide` from another report is the one shown. A hidden target
 stays members-only whatever its owner's visibility setting says. Only an
 instance admin lifts a hold, by resolving the report again with
 `dismiss` (`POST /admin/reports/{id}/resolve` on a resolved report
@@ -29993,13 +30019,20 @@ instead of looping on errors.
 in the future, `text` 1–500 characters after trimming (plain text, no
 Markdown). Its `state` is `upcoming` before `from`, `running` from
 `from` to `until`, and it is over at `until` by itself, nothing to
-call: the hub reads the state from the clock on every request.
+call: the hub reads the state from the clock on every request. A window
+that does not run yet (a new one, or an upcoming one that is changed)
+takes a `from` at most 5 minutes in the past, enough for a window set
+to start now; an earlier one is `invalid`
+(`details.fields.from: "from_past"`). The deadlines listed below move
+when the window is over if they fall between `from` and one minute
+after `until`, so a `from` further back would bring back those of them
+that passed before the window was set.
 
 | Method and path | Who | Body and answer |
 |---|---|---|
 | `GET /maintenance` | anyone, no sign-in | `{"window": {from, until, text, state} \| null}`; what the web reads for its banner and the full page, on public pages too |
 | `GET /admin/maintenance` | instance admin | the same, plus `{by, created_at, updated_at}` on the window |
-| `PUT /admin/maintenance` | instance admin | `{from, until, text}`: creates the window, or changes the one that is active or upcoming (a running window keeps its `from`; `from` may then only stay); `200` with the window. `invalid` per field (`from_after_until`, `until_past`, `too_long`, `too_short`) |
+| `PUT /admin/maintenance` | instance admin | `{from, until, text}`: creates the window, or changes the one that is active or upcoming (a running window keeps its `from`; `from` may then only stay); `200` with the window. `invalid` per field (`from_after_until`, `from_past`, `until_past`, `too_long`, `too_short`) |
 | `DELETE /admin/maintenance` | instance admin | cancels an upcoming window; `200 {"window": null}`; `409 maintenance_running` for a running one, which `end` ends |
 | `POST /admin/maintenance/end` | instance admin | ends a running window now (its `until` becomes now); `200 {"window": null}`; `409 maintenance_not_running` otherwise |
 | `GET /admin/maintenance/changes` | instance admin | every change, newest first, paged (§1.4): `{id, action, window, by, at}`, `action` one of `created`, `changed`, `cancelled`, `ended` |
@@ -31124,7 +31157,7 @@ when it is read or sent, from two sources, plus a read flag per human:
   readable by that
   human alone — no other member, no instance admin, no agent, no
   runner — and kept 90 days. The types: `mail_disabled` (§18.7) and
-  `email_address_changed` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); with the sign-in contract (#169,
+  `email_address_changed` and `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); with the sign-in contract (#169,
   §2.6.5) also `session_created` and `session_ended`, shown in the
   account's session list; neither is a notification (§2.6.5, "A sign-in
   is no notification"); and with
@@ -31178,7 +31211,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
-| `security` | the account record `email_address_changed` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4) | the human | `Sign-in address changed`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>` |
+| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4) | the human | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>` |
 
 The two jour fixe items are ordinary items: read by their read flag,
 mailed as the `inbox` mail mode says (§18.4), listed for 30 days, and
@@ -31879,7 +31912,7 @@ device; the browser's own permission is per browser and is not stored.
   which since 2026-11-04 is no item in the dashboard): an `immediate`
   one is not held by quiet hours, one the human put in a digest goes
   out with that digest, `off` sends none. The other `security` items are dashboard-only (`forge_access_changed`,
-  `email_address_changed`) or go out at once (below).
+  `email_address_changed`, `mail_path_enabled`) or go out at once (below).
 - **At once, whatever the mode.** These mails warn of a takeover under
   way or answer something the human did, so no mode, digest, quiet
   hours or `off` holds them: the notice to the old address after an
@@ -31919,6 +31952,22 @@ device; the browser's own permission is per browser and is not stored.
   open link and code. It has no effect until the sign-in contract is in.
 - **`password_reset`** (default `true`): whether the human may be sent a
   password reset link (§2.10). Turning it off voids an open reset link.
+- **Turning `sign_in_link` or `password_reset` back on.** `false` is
+  accepted from any session of the human. A `PATCH` that sets one of
+  the two to `true` while it is `false` is a sensitive call: from a
+  session that is not in good standing (§2.6.5) it is `forbidden` with
+  `details.reason: not_in_good_standing`, and from one that owes the
+  second factor `forbidden` with `details.reason: step_up_required`
+  (§2.8.4); either refusal changes nothing, also none of the other
+  fields of the same body. Once applied, the hub writes one account
+  record `mail_path_enabled` `{path, ip, browser, os}` per switch
+  turned on, `path` being `sign_in_link` or `password_reset` and the
+  rest the calling session's. It is a `security` item in the bell
+  (§18.1) and in the account export (§2.9); no mail is sent for it,
+  whatever the `security` mode (it is dashboard-only, above).
+  A value sent as it already is (`true` while `true`, `false` while
+  `false`) is no change: it asks for nothing and writes no record. The
+  dashboard asks for the factor in the form and repeats the call.
 - **`hold_while_online`** (default `true`; the dashboard's label "No mail
   while I'm online in the web app"): while the human is present in the
   web app, notification mail of `immediate` items waits, and only what

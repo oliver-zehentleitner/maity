@@ -718,10 +718,12 @@ def test_a_parked_enrolment_session_signs_out_during_a_maintenance_window(
     with migrated.begin() as conn:
         maintenance.put(
             conn,
+            None,
             moment.at - timedelta(minutes=1),
             moment.at + timedelta(minutes=30),
             "DB",
             admin.id,
+            moment.at,
         )
     maintenance.forget()
     try:

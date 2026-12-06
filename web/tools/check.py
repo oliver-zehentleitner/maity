@@ -29,7 +29,9 @@ What is checked:
   no fragment route (#/), location.hash or History API outside
   js/route.js (context/routing.md); no written-out `code === "invalid"`
   and details.fields guard in one statement outside js/dom.js
-  (Maity.dom.invalidFields);
+  (Maity.dom.invalidFields), read in time linear in the length of names and
+  dotted paths; a statement that chains the tail itself many times
+  (`a.details.fields.details.fields…`) takes quadratic time;
   no var, console or debugger; plus
   `node --check` per file when a node binary happens to be on the PATH
   (it is not required, and its absence is reported, not hidden).
@@ -330,10 +332,80 @@ NATIVE_INSERT = r"\.(append|prepend|replaceChildren|before|after)\("
 # N is the whole dotted path before `.code` or `.details` (`err`, `this.err`, `a.err`), compared
 # as a whole, so `a.err` and `b.err` are two errors; a path behind a call or an index (`f().err`,
 # `x[0].err`) is not read at all. `code === "invalid"` is read with comments taken out and
-# strings kept, so a comparison written only in a comment counts for nothing.
-_PATH = r"(?<![\w$.)\]])((?:[\w$]+\.)*[\w$]+)"
-_CODE_INVALID = _PATH + r"""\.code\s*===\s*["']invalid["']"""
-_ALIAS = r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*" + _PATH + r"\.details\??\.fields\s*$"
+# strings kept, so a comparison written only in a comment counts for nothing. A path may have
+# spaces around its dots (`a . err`); it is compared with them taken out. The fixed tail
+# (`.code === "invalid"`, `.details.fields`) is found first and the path is read backwards from
+# it, name by name over the dots, so the scan stays linear in the length of names and paths;
+# a statement that chains the tail itself (`a.details.fields.details.fields…`) walks back over
+# the same prefix once per tail and takes quadratic time (a known case). A name is Unicode
+# letters and digits, `_` and `$`, as `[\w$]` reads it. A path ends where no
+# dot stands before its first name (spaces skipped): `return err…`, `if (x) err…`, `typeof err…`
+# and `) err…` start a path; a dot with no name before it (`f().err`, `x[0].err`) means the path
+# belongs to something not read, and it does not count. `fields` and an alias name count only as
+# whole names (`fieldsX`, `f$` are other names), an alias after a dot (`obj . f`) is no use of it,
+# and the quotes around "invalid" must match each other.
+_CODE_TAIL = r"""\.\s*code\s*===\s*(["'])invalid\1"""
+_FIELDS_TAIL = r"\.\s*details\s*\??\.\s*fields(?![\w$])"
+def _name_char(c):
+    """A character of a name, as `[\\w$]` reads it: Unicode letters and digits, `_` and `$`."""
+    return c == "$" or c == "_" or c.isalnum()
+
+
+def _path_before(text, end):
+    """(start, path) of the dotted path that ends at `end` in `text`, spaces taken out; None when
+    there is no name there or the path hangs off something that is no name (`f().err`)."""
+    names = []
+    i = end
+    while True:
+        while i > 0 and text[i - 1].isspace():
+            i -= 1
+        j = i
+        while j > 0 and _name_char(text[j - 1]):
+            j -= 1
+        if j == i:
+            return None
+        names.append(text[j:i])
+        start, i = j, j
+        while i > 0 and text[i - 1].isspace():
+            i -= 1
+        if i == 0 or text[i - 1] != ".":
+            return start, ".".join(reversed(names))
+        i -= 1
+
+
+def _paths(tail, text, skip=None):
+    """The whole paths before each match of `tail` in `text` (see `_path_before`); `skip(start)`
+    drops a path by where it starts."""
+    found = set()
+    for m in re.finditer(tail, text):
+        hit = _path_before(text, m.start())
+        if hit and not (skip and skip(hit[0])):
+            found.add(hit[1])
+    return found
+
+
+def _alias_of(statement):
+    """(name, path) for `const|let|var X = N.details.fields` that is the whole statement, else None."""
+    m = re.match(r"(?:const|let|var)\s+([\w$]+)\s*=", statement)
+    if not m:
+        return None
+    rhs = statement[m.end():]
+    tail = re.search(_FIELDS_TAIL + r"\s*$", rhs)
+    hit = tail and _path_before(rhs, tail.start())
+    if not hit or rhs[:hit[0]].strip():
+        return None
+    return m.group(1), hit[1]
+
+
+def _uses(name, text):
+    """Whether `name` stands in `text` as a whole name that is no member (no dot before it)."""
+    for m in re.finditer(r"(?<![\w$])%s(?![\w$])" % re.escape(name), text):
+        i = m.start()
+        while i > 0 and text[i - 1].isspace():
+            i -= 1
+        if i == 0 or text[i - 1] != ".":
+            return True
+    return False
 
 
 def _without_comments(src, code):
@@ -374,19 +446,18 @@ def invalid_field_guards(src):
     def code_invalid(span):
         # The paths N with `N.code === "invalid"` in the span's code: comments are out of `semi`,
         # and a match whose path starts inside a string (blank in `code`) does not count.
-        return {m.group(1) for m in re.finditer(_CODE_INVALID, semi[span[0]:span[1]])
-                if not code[span[0] + m.start()].isspace()}
+        return _paths(_CODE_TAIL, semi[span[0]:span[1]], lambda start: code[span[0] + start].isspace())
 
     for k, span in enumerate(spans):
         bare = code[span[0]:span[1]]
         names = code_invalid(span)
-        if any(re.search(r"(?<![\w$.)\]])%s\.details\??\.fields" % re.escape(n), bare) for n in names):
+        if names and names & _paths(_FIELDS_TAIL, bare):
             found.append(line_of(span))
             continue
-        alias = re.search(_ALIAS, bare.strip())
+        alias = _alias_of(bare.strip()) if "fields" in bare else None
         if alias and k + 1 < len(spans):
             nbare = code[spans[k + 1][0]:spans[k + 1][1]]
-            if alias.group(2) in code_invalid(spans[k + 1]) and re.search(r"(?<![\w$.])%s\b" % re.escape(alias.group(1)), nbare):
+            if alias[1] in code_invalid(spans[k + 1]) and _uses(alias[0], nbare):
                 found.append(line_of(span))
     return found
 
@@ -1586,13 +1657,24 @@ def body_text(src, code, body, at, depth=0):
     """A call's body as written, with the value of every name in it put beside it, names in those
     too, three deep: a key behind a variable (`{ email: patch }`) is read (xyfr at #1547). A name is
     resolved by the blocks around the call (declaration_of), not by the last `const` of that name in
-    the file (4hch at #1566); a parameter or a reassignment is not followed."""
+    the file (4hch at #1566); a parameter or a reassignment is not followed. A key given to such a
+    name afterwards, `patch.sign_in_link = …` between its declaration and the call, is put beside it
+    too, the key alone, where that statement sees the same binding (js/notify-settings.js builds
+    its body so)."""
     if depth >= 3:
         return body
     names = set(re.findall(r"(?<![\w$.])[A-Za-z_$][\w$]*", body))
     blocks = brace_blocks(code)
-    more = [bound_value(src, code, declaration_of(code, blocks, name, at)) for name in sorted(names)]
-    return body + " " + " ".join(body_text(src, code, x, at, depth + 1) for x in more if x)
+    more, keys = [], []
+    for name in sorted(names):
+        declared = declaration_of(code, blocks, name, at)
+        more.append(bound_value(src, code, declared))
+        if declared is None:
+            continue
+        given = re.compile(r"(?<![\w$.])" + re.escape(name) + r"\s*\.\s*([A-Za-z_$][\w$]*)\s*=(?![=>])")
+        keys += [g.group(1) for g in given.finditer(code, declared, at)
+                 if declaration_of(code, blocks, name, g.start()) == declared]
+    return " ".join([body] + keys + [body_text(src, code, x, at, depth + 1) for x in more if x])
 
 
 def bound_value(src, code, name_at):
@@ -1850,8 +1932,10 @@ def check_step_up():
             if not hits:
                 continue
             if len(hits) == 1 and hits[0][1]:
+                # `body` is one key or a list of them: the call counts when it names any.
+                keys = hits[0][1] if isinstance(hits[0][1], list) else [hits[0][1]]
                 body = body_text(src, code, src[end + 1:call_end(code, m.end())], m.start())
-                if not re.search(r"\b" + re.escape(hits[0][1]) + r"\b", body):
+                if not any(re.search(r"\b" + re.escape(key) + r"\b", body) for key in keys):
                     continue
             if not asks_first(code, m.start(), src):
                 finding(path, code.count("\n", 0, m.start()) + 1,

@@ -914,6 +914,25 @@ def member_row(conn: Connection, project_id: str, principal_id: str) -> Any:
     return row
 
 
+def admin_humans(conn: Connection, project_id: str) -> list[str]:
+    """`member:<id>` of every active human of the admin team (§2.3, `scopes.in_admin_team`):
+    trust `owner` or `admin`, never a proxy, who holds no `members:admin`, no seat and names
+    none. In the order they joined. The audience of an invitation's events (§3.4), of a
+    seat's reset (`seats`) and of a jour fixe answer's readers (§20.3)."""
+    humans = conn.execute(
+        select(t.membership.c.human_id)
+        .where(
+            t.membership.c.project_id == project_id,
+            t.membership.c.human_id.is_not(None),
+            t.membership.c.trust.in_(("owner", "admin")),
+            t.membership.c.role != "proxy",
+            t.membership.c.active.is_(True),
+        )
+        .order_by(t.membership.c.joined_at)
+    ).scalars()
+    return [f"member:{human_id}" for human_id in humans]
+
+
 def owns_agent(conn: Connection, caller: Caller, agent_id: str) -> bool:
     """The caller is the human who owns the agent profile, a deleted one included (§6.3)."""
     if caller.kind != "human":

@@ -2691,6 +2691,8 @@
   "mail.password_reset": "Consenti la reimpostazione della password per email",
   "mail.password_reset.hint.mailbox": "Disattivalo se un agente o chiunque altro può leggere questa casella: chi la legge può impostare la tua password. Disattivarlo annulla un link già inviato.",
   "mail.password_reset.hint.totp": "Una reimpostazione per email chiede anche un codice della tua app di autenticazione. Disattivarlo annulla un link già inviato.",
+  "mail.paths.step_up": "Riattivazione di un link di accesso o della reimpostazione della password per email",
+  "mail.paths.forbidden.not_in_good_standing": "questa sessione non è confermata, quindi non può riattivare un link di accesso né la reimpostazione della password per email. Accedi con la tua password oppure conferma questa sessione da un'altra: {link}.",
   "mail.hold_while_online": "Nessuna email mentre sono online nell'app web",
   "mail.hold_while_online.hint": "Le email di ciò che parte «Subito» aspettano mentre usi la dashboard. Pochi minuti dopo che l'hai lasciata, viene inviato solo ciò che non hai letto.",
   "mail.time.invalid": "Un orario nel formato HH:MM, da 00:00 a 23:59.",

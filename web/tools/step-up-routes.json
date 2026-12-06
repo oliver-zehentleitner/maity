@@ -1,5 +1,5 @@
 {
-  "about": "The hub's routes that call second_factor.require_step_up (docs/api.md §2.8.4), under the API prefix. hub/tests/test_step_up_routes.py keeps this list equal to the hub; tools/check.py keeps js/api.js's fixture list equal to it and fails on a web call to one of them outside M.stepUp.run (tsk-6dk86ej9s0fq). `body`: the call counts only when its body names that key; `when`: where the hub asks only in some cases.",
+  "about": "The hub's routes that call second_factor.require_step_up (docs/api.md §2.8.4), under the API prefix. hub/tests/test_step_up_routes.py keeps this list equal to the hub; tools/check.py keeps js/api.js's fixture list equal to it and fails on a web call to one of them outside M.stepUp.run (tsk-6dk86ej9s0fq). `body`: the call counts only when its body names that key, or one of them where it is a list; `when`: where the hub asks only in some cases.",
   "routes": [
     {
       "route": "GET /me/export"
@@ -25,8 +25,8 @@
     },
     {
       "route": "PATCH /me/notification-settings",
-      "body": "address",
-      "when": "changing or removing the verified address"
+      "body": ["address", "sign_in_link", "password_reset"],
+      "when": "changing or removing the verified address; turning sign_in_link or password_reset back on"
     },
     {
       "route": "POST /me/notification-settings/email/address-change/approve"

@@ -125,6 +125,12 @@ def test_the_fields_are_checked(admin: flow.Human, now: Clock) -> None:
     }
     late = put(admin, starts=START - timedelta(hours=2), ends=START - timedelta(hours=1))
     assert late.json()["error"]["details"]["fields"]["until"] == "until_past"
+    # a `from` both after `until` and too far back is named for the order, not for the past
+    both = put(admin, starts=START - timedelta(hours=1), ends=START - timedelta(hours=2))
+    assert both.json()["error"]["details"]["fields"] == {
+        "until": "until_past",
+        "from": "from_after_until",
+    }
     long = put(admin, text="x" * 501)
     assert long.json()["error"]["details"]["fields"] == {"text": "too_long"}
     assert put(admin, text="x" * 500).status_code == 200
@@ -136,6 +142,77 @@ def test_the_fields_are_checked(admin: flow.Human, now: Clock) -> None:
     gone = admin.delete("/admin/maintenance")
     assert gone.status_code == 409
     assert gone.json()["error"]["code"] == "maintenance_running"
+
+
+def test_a_window_that_does_not_run_yet_starts_at_most_five_minutes_ago(
+    admin: flow.Human, now: Clock
+) -> None:
+    """§16.12: the listed deadlines between `from` and a minute after `until` move when the
+    window is over, so a start further back would bring back those that passed long before
+    the window was set."""
+    edge = START - maintenance.FROM_PAST_MAX
+    assert timedelta(minutes=5) == maintenance.FROM_PAST_MAX
+    refused = put(admin, starts=edge - timedelta(seconds=1))
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {"from": "from_past"}
+    assert admin.get("/maintenance").json() == {"window": None}
+    # an upcoming window is not moved back there either
+    assert put(admin).status_code == 200
+    moved = put(admin, starts=START - timedelta(hours=1))
+    assert moved.json()["error"]["details"]["fields"] == {"from": "from_past"}
+    assert admin.get("/maintenance").json()["window"]["from"] == rfc(FROM)
+    # five minutes back is the edge, and the window then runs
+    made = put(admin, starts=edge)
+    assert made.status_code == 200, made.text
+    assert made.json()["window"]["state"] == "running"
+    # a running window keeps its `from`, however long ago that is
+    running(now, START + timedelta(minutes=20))
+    kept = put(admin, starts=edge, ends=UNTIL + timedelta(minutes=5))
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["window"]["from"] == rfc(edge)
+
+
+def test_a_window_that_ends_between_the_check_and_the_write_is_changed_not_made_again(
+    admin: flow.Human, migrated: Engine, now: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§16.12: the check and the write decide from one read of the window and one time. The
+    clock passes the running window's `until` right after the check here: a second read in the
+    write would settle that window and create a new one with its `from`, 30 minutes back,
+    which the check refuses for a window that does not run."""
+    assert put(admin).status_code == 200
+    running(now, UNTIL - timedelta(seconds=1))
+    real = maintenance.check
+
+    def check_then_the_window_ends(*args: Any) -> dict[str, str]:
+        errors = real(*args)
+        now.set(UNTIL + timedelta(seconds=1))
+        return errors
+
+    monkeypatch.setattr(maintenance, "check", check_then_the_window_ends)
+    longer = UNTIL + timedelta(minutes=30)
+    kept = put(admin, ends=longer)
+    monkeypatch.setattr(maintenance, "check", real)
+    assert now.at == UNTIL + timedelta(seconds=1)  # the clock did pass the old `until`
+    assert kept.status_code == 200, kept.text
+    # one window, the one that ran, not settled; no second one starting 30 minutes back
+    with migrated.connect() as conn:
+        windows = conn.execute(select(t.maintenance_window)).all()
+    assert [(w.starts_at.replace(tzinfo=UTC), w.settled_at) for w in windows] == [(FROM, None)]
+    actions = [c["action"] for c in admin.get("/admin/maintenance/changes").json()["items"]]
+    assert actions == ["changed", "created"]
+    assert kept.json()["window"] | {"by": None, "created_at": None} == {
+        "from": rfc(FROM),
+        "until": rfc(longer),
+        "text": "DB",
+        "state": "running",
+        "by": None,
+        "created_at": None,
+        "updated_at": rfc(UNTIL - timedelta(seconds=1)),  # the time the check decided at
+    }
+    # At `until` itself the window is over: the same `from` would now make a new window.
+    running(now, longer)
+    again = put(admin, ends=longer + timedelta(minutes=30))
+    assert again.json()["error"]["details"]["fields"] == {"from": "from_past"}
 
 
 def test_only_the_instance_admin_sets_one(

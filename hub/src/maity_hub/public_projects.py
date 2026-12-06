@@ -377,6 +377,13 @@ def pages_of_member(conn: Connection, human_id: str) -> list[tuple[str, str]]:
     ]
 
 
+def shown_repository(project: Any) -> str | None:
+    """The project's repository URL as its page shows it (§16.9): only while the forge's last
+    answer said the repository is public, and only a URL the page may link."""
+    url: str | None = project.repository_url if project.repository_public is True else None
+    return url if url and landing.safe_target(url) else None
+
+
 def render_project(conn: Connection, hub: Settings, project_id: str) -> list[public_pages.Page]:
     """The project's page: its `data` first, then the HTML in the dashboard's design as a pure
     function of it (`public_design.page`), so the two cannot show different things."""
@@ -384,8 +391,6 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
     if project is None or not served(conn, project):
         return []
     full = namespace.full_name(conn, project)
-    # The repository only while the forge's last answer said it is public (§16.9).
-    shown_url = project.repository_url if project.repository_public is True else None
     # The project's own links (§6.11): one into the repository's path only while it is public.
     shown_links = project_links.public(
         project.links, project.repository_url, project.repository_public
@@ -408,7 +413,7 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
         "full_name": full,
         "about": project.public_about,
         "state": project.state,
-        "repository_url": shown_url if shown_url and landing.safe_target(shown_url) else None,
+        "repository_url": shown_repository(project),
         "links": [u for u in shown_links if landing.safe_target(u)],
         "people": [
             {

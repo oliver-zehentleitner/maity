@@ -1844,7 +1844,12 @@ def _refuse_against_a_hold(
         new_policy[k] != off and new_policy[k] != current[k] for k, off in PUBLIC_OFF.items()
     ):
         raise moderation.held()
-    if state_changes and any(h.action in ("remove", "suspend") for h in holds):
+    # Any `remove` on the project, not its newest hold alone: a later `hide` from another
+    # report must not let an archived project be reopened.
+    if state_changes and (
+        moderation.stands(conn, "project", project.id, "remove")
+        or any(h.action in ("remove", "suspend") for h in holds)
+    ):
         raise moderation.held()
 
 
