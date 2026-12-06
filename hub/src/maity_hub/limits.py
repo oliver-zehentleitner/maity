@@ -212,7 +212,7 @@ def view(conn: Connection, hub: Settings) -> dict[str, Any]:
         PROJECT_STORAGE: _answer(values[PROJECT_STORAGE]),
         READS: _answer(values[READS]),
         STORAGE: _answer(values[STORAGE]),
-        "attachment_storage_used": attachments.used_total(conn),
+        "attachment_storage_used": attachments.used(conn),
     }
 
 

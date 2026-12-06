@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import events, forge, images, outbound
+from maity_hub import events, forge, image_tools, images, outbound
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -99,7 +99,7 @@ def events_of(engine: Engine, kind: str) -> list[Any]:
      (b"GIF89a....", None), (b"<html>", None), (b"RIFF\0\0\0\0WAVE", None), (b"", None)],
 )  # fmt: skip
 def test_the_type_comes_from_the_magic_bytes(data: bytes, kind: str | None) -> None:
-    assert images.sniff(data) == kind
+    assert image_tools.sniff(data) == kind
 
 
 # --- uploads ----------------------------------------------------------------------------------
@@ -166,7 +166,7 @@ def test_anything_but_a_sniffed_and_declared_image_is_refused(
 
 def test_one_mebibyte_is_accepted_one_byte_more_is_too_large(owner: flow.Human) -> None:
     flow.project(owner, "maity")
-    exact = PNG + b"\0" * (images.CAP - len(PNG))
+    exact = PNG + b"\0" * (image_tools.CAP - len(PNG))
     assert put(owner, "/projects/maintainer/maity/logo", exact, "image/png").status_code == 200
     over = put(owner, "/projects/maintainer/maity/logo", exact + b"\0", "image/png")
     assert over.status_code == 400
@@ -330,7 +330,7 @@ def test_with_a_token_the_custom_social_preview_is_the_banner(
 
 @pytest.mark.parametrize(
     "body",
-    [SVG, b"x" * (images.CAP + 1), None, outbound.Refused("too_large")],
+    [SVG, b"x" * (image_tools.CAP + 1), None, outbound.Refused("too_large")],
     ids=["svg", "too-large", "404", "refused-too-large"],
 )
 def test_a_forge_image_the_rules_refuse_is_no_image(

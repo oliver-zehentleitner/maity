@@ -16,7 +16,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection
 
-from maity_hub import avatars, http_cache, idempotency, images, moderation, motifs, orgs
+from maity_hub import avatars, http_cache, idempotency, image_tools, moderation, motifs, orgs
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
@@ -136,10 +136,10 @@ def _change(
     png = None
     if request.method == "PUT":
         data: bytes = request.scope["state"].get("body", b"")
-        declared = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        if len(data) > images.CAP:
+        declared = image_tools.declared_type(request.headers.get("content-type"))
+        if len(data) > image_tools.CAP:
             raise invalid({"body": "too_large"}, "the image is over 1 MiB")
-        sniffed = images.sniff(data)
+        sniffed = image_tools.sniff(data)
         if sniffed is None or declared != sniffed:
             raise invalid({"body": "unsupported_type"}, "PNG, JPEG or WebP only")
         avatars.check_rate(owner_id)
