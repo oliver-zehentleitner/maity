@@ -10391,6 +10391,14 @@
     "en": "f1e8430115521581",
     "text": "305c55e77ed4b418"
   },
+  "mail.paths.forbidden.not_in_good_standing": {
+    "en": "372f4052151ac420",
+    "text": "755ec33ad43636c3"
+  },
+  "mail.paths.step_up": {
+    "en": "f42f66fa5c8870dc",
+    "text": "31f0923d879b444a"
+  },
   "mail.quiet.from": {
     "en": "702140636ff3977a",
     "text": "967e1810769eae6a"

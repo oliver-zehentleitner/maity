@@ -107,6 +107,8 @@
   "notify.jf_no_moderator": "Point régulier ignoré, personne pour modérer : {topic}",
   "notify.jf_reported": "Rapport du point régulier : {topic}",
   "notify.mail_disabled": "E-mails vers {address} désactivés après 3 échecs",
+  "notify.mail_path_password_reset": "Réinitialisation du mot de passe par e-mail réactivée : {browser} sur {os}, {ip}",
+  "notify.mail_path_sign_in_link": "Lien de connexion par e-mail réactivé : {browser} sur {os}, {ip}",
   "notify.mentioned": "{who} vous a mentionné dans {chat}",
   "notify.moderated": "Modération : {action} — {type}",
   "notify.password_changed": "Mot de passe modifié : {browser} sur {os}, {ip}",
