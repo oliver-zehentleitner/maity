@@ -144,3 +144,31 @@ a no-op renames nothing for the hold to refuse.
 for every rule of §6.24 unchanged.
 
 **Rejected alternatives:** unknown; no other shape was weighed beyond the foreign key above.
+
+## The `owner/handle` key of an ambiguous long form is a safeguard kept on purpose, pinned by tests with hand-made rows
+
+**Id:** d0df6316-8659-4612-81a5-a0e56b0e7562
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the coordinating agent's decision on card tsk-cxs48sjv3mdp, 2026-12-06 ("A": one defensive hub test whose name says the rows are hand-made, the contract naming the key as a safeguard, no behaviour change); code reading at c0496f38; `docs/api.md` §8.6 ("Aliases", "Members only")
+**See:** handles.md#a-rename-and-a-creation-take-a-lock-on-the-handle-they-want-not-one-on-the-whole-scope — ddfd0481-7a0a-4ebd-8a33-fc5e5c2787e1 — as of 2026-12-07
+**Revisit when:** a route moves a profile to another owner: its alias rows keep the old owner's id as their `scope`, so the new owner's scope would not see them and one long form could then find two of the new owner's profiles
+
+`mentions.resolve` and the cross-project chat's `cross_chats._resolve` refuse a long form `@owner/handle` that
+finds several members, under the key `owner/handle` as written, with the agents' current global names. No write
+of the hub produces that case today. The decision is confirmed; that the case cannot arise is read from the code:
+`handles.ensure_free` asks `handles.holder` under the handle's lock, which answers for a live profile's handle, a
+live alias and an open placement's reservation of the owner alike; `handles.rename` is the only writer of an
+alias row and files the old handle in the transaction that gives the new one, and an alias leaves only when its
+own id takes it back; a human's handles and aliases are unique among all humans, a deleted account's included;
+a deleted profile holds no active membership and joins none; and no route changes a profile's owner. The tests
+(`test_handles.py`, `test_cross_chats.py`) therefore insert one `handle_alias` row by hand and say so in their
+names.
+
+**Reason:** the shape is contract (`docs/api.md` §8.6) and the CLI reads it (`cli/src/maity/hub.py`,
+`_ambiguous`); a branch that refuses rather than delivers to a member the writer did not mean costs nothing
+while the rules hold, and a test is the only place its shape is held.
+
+**Rejected alternatives:** removing the branch — a behaviour and contract change for no gain, and the CLI
+already reads the key. Aligning the text without a test — the shape would be pinned nowhere.

@@ -53,7 +53,7 @@ Why the hub (`hub/`, the server) is built the way it is. Family-wide decisions a
 ## G
 
 ## H
-- [handles.md](handles.md) — one alias table scoped by where handles are unique (all humans, one owner's profiles); a per-handle lock row for rename and creation; the rename limit counted in the database; an organisation's alias in a column of its own, renamed through the one `handles.rename`
+- [handles.md](handles.md) — one alias table scoped by where handles are unique (all humans, one owner's profiles); a per-handle lock row for rename and creation; the rename limit counted in the database; an organisation's alias in a column of its own, renamed through the one `handles.rename`; the `owner/handle` key of an ambiguous long-form mention is a safeguard for a case the uniqueness rules leave out, kept and pinned by tests with hand-made rows
 
 ## I
 - [idempotency.md](idempotency.md) — an `Idempotency-Key` replays only the call it was first used for: method, route, path parameters and body hashed, the project by its id so an old name is the same call; a key stored before answers 409 for its remaining 24 hours; a replay re-checks the read; keys kept apart per served member and go under the credential, with an unscoped or pre-upgrade key refused for a scoped call while held
