@@ -28,12 +28,12 @@ class Hub(Reports):
         if path.endswith("/join"):
             if self.refusal is not None:
                 raise self.refusal
-            return {"join_url": "https://hub.example/j/tok", "code": "abcd-efgh"}
+            return {"join_url": "https://hub.example/join/tok", "code": "abcd-efgh"}
         return super().call(method, path, body, **kwargs)
 
 
 def refusal(code: str, status: int, **details: Any) -> hub.HubError:
-    exc = hub.HubError(f"see https://hub.example/j/tok ({code})", code=code, status=status)
+    exc = hub.HubError(f"see https://hub.example/join/tok ({code})", code=code, status=status)
     exc.details = dict(details)
     return exc
 

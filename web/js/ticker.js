@@ -221,8 +221,7 @@ window.Maity = window.Maity || {};
         return false;
       }
       draw();
-      status.done();
-      append(status.el, h("span", { class: "ok" }, words));
+      status.ok(words);
       return true;
     }
     const typeWord = (v) => (Object.hasOwn(TYPE_LABELS, v) ? TYPE_LABELS[v] : v);
@@ -320,8 +319,7 @@ window.Maity = window.Maity || {};
         send.disabled = false;
       }
       text.value = "";
-      status.done();
-      append(status.el, h("span", { class: "ok" }, M.t("ticker.post.posted")));
+      status.ok(M.t("ticker.post.posted"));
       onPosted();
     } },
     field("ticker-post-type", M.t("ticker.post.type"), type), field("ticker-post-text", M.t("ticker.post.text", { max: 280, keys: M.dom.SEND_KEYS }), text),

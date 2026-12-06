@@ -167,6 +167,10 @@ human = Table(
     # only the operator's `maity-hub account unsuspend` clears them.
     Column("suspended_at", UtcDateTime),
     Column("suspended_report", String(ID)),
+    # The "discuss first" switch of the human's preferences (§19.4): on, the human's agents
+    # get the hub's sentence in their `agent` layer. Here, not on `preferences`, whose row
+    # exists only once the human wrote a text.
+    Column("discuss_first", Boolean, nullable=False, server_default=false()),
     **MYSQL_TABLE,
 )
 
@@ -393,6 +397,10 @@ agent_profile = Table(
     Column("allowed_projects", JSON_VALUE),
     # The motif it chose (§6.10), kept while an upload shows and while the set lacks it.
     Column("avatar_motif", String(32)),
+    # How a change of another owner's project's briefing texts reaches it (§6.3, §6.28):
+    # `consent_at_join` (each change at once, with a notice to the owner) or
+    # `consent_per_change` (each change waits for the owner's go).
+    Column("project_texts", String(24), nullable=False, server_default="consent_at_join"),
     Column("created_at", UtcDateTime, nullable=False),
     # A deleted profile stays as a tombstone (§6.3); `live` is true until then and NULL
     # after, so that its handle is free for a new profile of the same owner at once.
@@ -928,6 +936,9 @@ membership = Table(
     # whether this agent membership is given its owner's text.
     Column("preferences_include", Boolean, nullable=False, server_default=true()),
     Column("owner_preferences", Boolean, nullable=False, server_default=false()),
+    # The owner's override of their "discuss first" preference for this agent (§19.4):
+    # null follows the preference.
+    Column("discuss_first", Boolean),
     # Availability (§6.12): the policy (null reads as the default), an agent's stored
     # limit, the state the hub last announced and since when, and when the current
     # outage began (null while available).
@@ -1024,6 +1035,62 @@ preferences_version = Table(
     *_preference_columns(),
     Column("at", UtcDateTime, nullable=False),
     PrimaryKeyConstraint("human_id", "version"),
+    **MYSQL_TABLE,
+)
+
+# The briefing texts of an account and of a project (§6.28), the current version of each:
+# `scope` `account` with the human's id in `scope_id`, or `project` with the project's;
+# `path` `global` or `project`, `roles.<role>`, `guides.trust.<trust>`, `guides.role.<role>`.
+# A removed text keeps its row with `markdown` null, so its version goes on counting. The
+# membership's own briefing stays on the membership (§6.2).
+briefing_text = Table(
+    "briefing_text",
+    metadata,
+    Column("scope", String(8), nullable=False),
+    Column("scope_id", String(ID), nullable=False),
+    Column("path", String(64), nullable=False),
+    Column("markdown", MARKDOWN_TEXT),
+    Column("version", Integer, nullable=False),
+    Column("by_kind", String(8), nullable=False),  # human, agent, hub (the backfill's unknown)
+    Column("by_id", String(ID)),
+    Column("updated_at", UtcDateTime, nullable=False),
+    PrimaryKeyConstraint("scope", "scope_id", "path", name="pk_briefing_text"),
+    **MYSQL_TABLE,
+)
+
+# Every version of each of those texts, the current one included, a removal as `markdown`
+# null: `GET …/briefings/versions`, and the version a held layer still shows (§6.28).
+briefing_text_version = Table(
+    "briefing_text_version",
+    metadata,
+    Column("scope", String(8), nullable=False),
+    Column("scope_id", String(ID), nullable=False),
+    Column("path", String(64), nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("markdown", MARKDOWN_TEXT),
+    Column("by_kind", String(8), nullable=False),
+    Column("by_id", String(ID)),
+    Column("at", UtcDateTime, nullable=False),
+    PrimaryKeyConstraint("scope", "scope_id", "path", "version", name="pk_briefing_text_version"),
+    **MYSQL_TABLE,
+)
+
+# A layer of another owner's agent under `consent_per_change` (§6.3, §6.28) that keeps the
+# text it had while a newer one waits for its owner's go: which text and version it keeps
+# (`scope`, `scope_id`, `path`, `version` all null when it had none, so the layer stays out),
+# and the open consent request. No row: the layer is what applies now.
+briefing_hold = Table(
+    "briefing_hold",
+    metadata,
+    _membership_ref("membership_id", nullable=False),
+    Column("layer", String(24), nullable=False),
+    Column("scope", String(8)),
+    Column("scope_id", String(ID)),
+    Column("path", String(64)),
+    Column("version", Integer),
+    _ref("request_id", "request.id"),
+    Column("created_at", UtcDateTime, nullable=False),
+    PrimaryKeyConstraint("membership_id", "layer", name="pk_briefing_hold"),
     **MYSQL_TABLE,
 )
 

@@ -642,7 +642,7 @@ means. In short:
 
 | Supported | Not supported under the runner |
 |---|---|
-| a plain clone, a shallow one too; branches, commit, fetch, pull, push, merge, rebase, stash, tags; a merge, rebase or cherry-pick in progress | worktrees, submodules, Git LFS, sparse checkout, partial clones, object alternates, any other `extensions.*`, and every `.git/config` key or `.git` entry a plain clone does not have |
+| a plain clone, a shallow one too; branches, commit, fetch, pull, push, merge, rebase, stash, tags; a merge, rebase, cherry-pick or revert in progress, as far as it leaves only the state entries the check knows | worktrees, submodules, Git LFS, sparse checkout, partial clones, object alternates, any other `extensions.*`, a `git bisect` in progress, and every `.git/config` key or `.git` entry a plain clone does not have |
 
 A clone with something from the right column does not start
 (`workspace_in_use`, `not_a_plain_clone`, the reason in the runner's
@@ -664,9 +664,16 @@ own `.claude/worktrees/`. What you configure for git in a placement:
   (above).
 - **`network`** in a repository's grant: the hosts a sandboxed session
   reaches besides the hub and the forge.
-- **`pull_requests = true`**, and for a placed lead **`lead = true`**: no
-  session runs `gh`; agents open and read pull requests with `maity gh`,
-  on the clone's own repository only.
+- **`pull_requests = true`**, and for a placed lead **`lead = true`**: a
+  Claude Code, opencode or agy placement then opens and reads pull
+  requests with `maity gh`, on the clone's own repository only. `lead`
+  gives nothing without `pull_requests = true`. A Codex
+  placement is never given either part: the runner sets `maity gh` up
+  only for a `maity` that runs outside the sandbox, and Codex's runs
+  inside it (above). Direct `gh` is denied by the command rules the
+  runner writes for Claude Code, opencode and agy; under opencode, which
+  has no sandbox, that rule is no boundary, and for Codex the runner
+  writes no command rule, so only Codex's sandbox applies there.
 - **The sandbox** is the harness's own, switched on by the runner where
   it can be; `require_sandbox` under `[harness.<id>]` decides whether a
   start without it is refused (above). Under Claude Code's sandbox no
@@ -681,7 +688,8 @@ guard the paths it protects. In `.git` these are the files
 `objects/info/http-alternates`, the directories `glab-cli/`, `modules/`,
 `remotes/`, `worktrees/` and `NOTES_MERGE_WORKTREE/`, and a
 `.claude-sandbox-noreplace/` directory anywhere in `.git`; the clone
-check accepts each only while it is empty. In the work tree they are
+check accepts each only while it is empty, and an alternates file only
+under these lowercase names. In the work tree they are
 dotfiles and `.claude/` entries the repository does not have, which the
 runner lists in the clone's `.git/info/exclude` before a sandboxed start,
 so `git status` does not show them. The table's section has both lists in

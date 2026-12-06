@@ -23,7 +23,7 @@ def test_ids_from_the_join_exchange_s_headers_are_validated(
         "Maity-Member-Id": "agt b",
         "Maity-Project": "Maity Project",
     }
-    line = ["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
     code = cli.main(line)
     captured = capsys.readouterr()
     out = captured.out + captured.err

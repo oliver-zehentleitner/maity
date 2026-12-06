@@ -345,14 +345,15 @@ programs a repository's configuration names (filter drivers,
 | Git feature | In a runner's clone | Why, and what to do instead | Rests on |
 |---|---|---|---|
 | A plain clone: branches, commit, fetch, pull, push, merge, rebase, stash, tags | Supported. Under Claude Code and opencode these are the git subcommands the runner's settings allow: `status`, `diff`, `log`, `show`, `add`, `commit`, `push`, `pull`, `fetch`, `checkout`, `switch`, `branch`, `merge`, `rebase`, `restore`, `rm`, `mv`, `stash`, `tag`, `rev-parse`, `ls-files`, `blame`, `grep` and `remote -v` | Any other git subcommand (`clone`, `config`, `init`, `submodule`, `worktree` among them) runs under these two harnesses only when the repository's grant on the runner allows it, and `git worktree` not even then | `adapters.GIT_SUBCOMMANDS`, `GIT_WORKTREE_DENIED`, `claude_settings`, `opencode_config` |
-| An unfinished merge, rebase, cherry-pick, revert or bisect | Passes the check: its state (`MERGE_HEAD`, `REBASE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`, `rebase-merge/`, `rebase-apply/`, `sequencer/`) is among a plain clone's entries | `maity report` still refuses uncommitted changes ([The loop](#the-loop), step 5) | `GIT_FILES`, `GIT_DIRS` |
+| An unfinished merge, rebase, cherry-pick or revert | Passes the check as far as its state is among a plain clone's entries. Those are the files `MERGE_HEAD`, `MERGE_MODE`, `MERGE_MSG`, `AUTO_MERGE`, `ORIG_HEAD`, `REBASE_HEAD`, `CHERRY_PICK_HEAD` and `REVERT_HEAD` and the directories `rebase-merge/`, `rebase-apply/` and `sequencer/`, whose contents the check does not read. Any other state file at the top of `.git` is refused: `MERGE_RR` and `rr-cache/` (rerere), `MERGE_AUTOSTASH` and `SQUASH_MSG` are not among the entries | `maity report` still refuses uncommitted changes ([The loop](#the-loop), step 5). Finish or abort the operation when a file it left is refused | `GIT_FILES`, `GIT_DIRS`, `_not_a_plain_git_dir` |
+| `git bisect` | Not supported: refused while a bisect is in progress. Of the files git keeps for one, only `BISECT_LOG` is a plain clone's entry; `BISECT_START`, `BISECT_NAMES`, `BISECT_TERMS`, `BISECT_EXPECTED_REV` and `BISECT_ANCESTORS_OK` are not | Not a plain clone's entries. `git bisect` is also not among the subcommands the runner allows by itself. End it with `git bisect reset`, or bisect in a scratch clone where your harness runs one ([Another head or another repository](#another-head-or-another-repository)) | `GIT_FILES`, `_not_a_plain_git_dir`, `adapters.GIT_SUBCOMMANDS` |
 | A shallow clone | Passes the check: `.git/shallow` is a plain clone's entry, and maity's git gets a copy of it | — | `GIT_FILES`, `_copy_refs` |
 | Worktrees | Not supported. Refused when `.git/worktrees/` holds anything, when `.git/config.worktree` has content, or when the configuration sets `extensions.worktreeConfig` | The check refuses what may change where git reads its configuration from (`commondir`, `config.worktree`) rather than understand it. To work on another head, clone your clone into the scratch ([Another head or another repository](#another-head-or-another-repository)); run subagents in the clone itself | `UNSUPPORTED`, `GIT_FILES` (its comment) |
 | Submodules | Not supported. Refused when `.git/modules/` holds anything or the configuration has a `submodule.*` key. The check reads only `.git`, so a `.gitmodules` file in the work tree alone is not refused | A submodule is a nested repository with a configuration of its own, which git reads for a plain `status`. Nothing replaces it in a runner's clone yet: do not initialise submodules there | `UNSUPPORTED`, `_inspect`, `proc.GIT` (its comment, `cli/src/maity/proc.py`) |
 | Git LFS | Not supported. Refused when `.git/lfs/` exists or the configuration has an `lfs.*` or `filter.lfs.*` key | Its `filter.lfs.*` keys name a filter driver, a program git runs from the configuration. Nothing replaces it in a runner's clone yet | `UNSUPPORTED`, the module's docstring |
 | Sparse checkout | Not supported. Refused when `.git/info/sparse-checkout` exists or the configuration sets `core.sparseCheckout`, `core.sparseCheckoutCone` or `index.sparse` | No reason of its own in the code: these are not a plain clone's entry and keys. Nothing replaces it yet | `UNSUPPORTED`, `INFO_FILES`, `GIT_ALLOWED` |
 | Partial clones | Not supported. Refused when the configuration sets `extensions.partialClone`, or `promisor` or `partialclonefilter` for a remote (what `git clone --filter` writes) | No reason of its own in the code: these are not a plain clone's keys. Nothing replaces it yet | `UNSUPPORTED`, `UNSUPPORTED_KEYS` |
-| Object alternates | Not supported. Refused when `.git/objects/info/alternates` or `.git/objects/info/http-alternates` has content, in any spelling of upper and lower case | Another object store git would read from, and over http fetch from. Remove the file | `ALTERNATES`, `_not_a_plain_git_dir` |
+| Object alternates | Not supported. Refused when `.git/objects/info/alternates` or `.git/objects/info/http-alternates` has content. In any other spelling of upper and lower case (`objects/info/Alternates`) the file is refused even when it is empty: only the exact lowercase names are accepted empty, as the sandbox's placeholders | Another object store git would read from, and over http fetch from. Remove the file | `ALTERNATES`, `_not_a_plain_git_dir`, `_sandbox_placeholder` |
 | Other repository format extensions | Not supported: any `extensions.*` key is refused | Not a plain clone's key | `UNSUPPORTED` |
 | Any other configuration key | Refused. A plain clone's keys are `core.repositoryformatversion`, `core.filemode`, `core.bare`, `core.logallrefupdates`, `core.ignorecase`, `core.precomposeunicode`, `core.symlinks`, `user.name`, `user.email`, `remote.<name>.url`, `remote.<name>.fetch`, `branch.<name>.remote` and `branch.<name>.merge`; `.git/config` is read with includes off and may be 64 KiB at most | A key such as `core.hooksPath`, `core.fsmonitor`, `core.worktree`, an alias or a filter can make git run a program. Take the key out again, as the refusal says | `GIT_ALLOWED`, `CONFIG_MAX`, `config_entries` |
 | Any other entry in `.git` | Refused: an entry at the top of `.git` that `git clone` and ordinary work do not make (`commondir`, for one), one of the wrong type (a directory where a file belongs), anything in `.git/info/` but `exclude` and `refs`, a symlink, FIFO, socket or device anywhere in `.git`, or more than 20,000 entries | It may change where git reads its configuration from, and git follows links. Undo the change. `maity files get` keeps its downloads in `.git/maity-files/`, which is accepted | `GIT_FILES`, `GIT_DIRS`, `INFO_FILES`, `TREE_MAX`, `_not_a_plain_git_dir` |
@@ -395,12 +396,19 @@ into submodules; and with the runner's commit identity in
 `GIT_COMMITTER_EMAIL` (`adapters.launch`, `SESSION_GIT_CONFIG`,
 `git_identity`).
 
-**Which parts of `.git` are protected, and why.** What redirects git's
-configuration, its hooks or its object sources is never yours to write:
+**Which parts of `.git` are protected, and why.** The runner names five
+paths that redirect git's configuration, its hooks or its object sources:
 `.git/config`, `.git/config.worktree`, `.git/hooks/`, `.git/info/` and
 `.git/objects/info/alternates`. The rest of `.git` (refs, the index,
-objects, logs, `FETCH_HEAD`) stays writable, because commit, fetch and
-push need it (`adapters.GIT_PROTECTED` and its comment). Per harness:
+objects, logs, `FETCH_HEAD`) is left writable, because commit, fetch and
+push need it (`adapters.GIT_PROTECTED` and its comment). How far the five
+are kept from a session depends on the harness and on the tool: only
+Claude Code's sandbox keeps every sandboxed command from writing all
+five; without that sandbox only Claude Code's file tools are held;
+Codex's sandbox keeps two of them read-only; under opencode the rule
+binds the edit tool, not commands; for agy the rules are for its file
+tools, and whether its sandbox holds commands to them was not seen in a
+run (`adapters.git_config`, its docstring). Per harness:
 
 | Harness | What the runner's settings keep from the session in `.git` | Rests on |
 |---|---|---|
@@ -427,7 +435,9 @@ protects. In `.git` the check accepts them only while they are empty: the
 files `config.worktree`, `config.lock`, `objects/info/alternates` and
 `objects/info/http-alternates`, the directories `glab-cli/`, `modules/`,
 `remotes/`, `worktrees/` and `NOTES_MERGE_WORKTREE/`, and an empty
-`.claude-sandbox-noreplace/` directory anywhere in `.git`. With anything
+`.claude-sandbox-noreplace/` directory anywhere in `.git`. The names
+count as written here: an empty alternates file in another spelling of
+upper and lower case is refused. With anything
 in it, each is refused as the row above has it (`SANDBOX_EMPTY_FILES`,
 `SANDBOX_EMPTY_DIRS`, `SANDBOX_DIR`, `_sandbox_placeholder`). The empty
 `config.lock` is what keeps `.git/config` unwritable: while it is there,
@@ -460,14 +470,22 @@ without worktree isolation, in the clone itself
 (`adapters.CLAUDE_WORKTREE_DENIED`, `GIT_WORKTREE_DENIED`,
 `CLAUDE_WORKTREE_HOOK`; `capabilities.CLAUDE_WORKTREE_HOOK_MIN`).
 
-**No `gh`.** The runner's settings deny `gh` to a Claude Code, an opencode
-and an agy session: its login is the operator's and reaches every
-repository that login may. Your pull requests go through `maity gh`, which
-works on your clone's own repository only, where the runner's operator
-set `pull_requests = true` for it (`adapters.GH_DENIED`,
-`AGY_DENIED_COMMANDS`; `ghpr.granted` in `cli/src/maity/ghpr.py`). A Codex
-placement gets no `maity gh`
-([`docs/runners.md`](runners.md#git-in-an-agents-session)). The
+**No `gh`.** The runner's command rules deny `gh` to a Claude Code, an
+opencode and an agy session: its login is the operator's and reaches
+every repository that login may (`adapters.GH_DENIED` in
+`claude_settings` and `opencode_config`, `AGY_DENIED_COMMANDS`). Under
+opencode, which has no sandbox the runner switches on, that rule is a
+guard, not a boundary. For Codex the runner writes no command rules, so
+no `gh` deny either: there only Codex's own sandbox applies
+(`adapters.codex_config`). Pull requests go through `maity gh`, which
+works on your clone's own repository only, in a Claude Code, opencode or
+agy placement whose repository the runner's operator gave
+`pull_requests = true` (`adapters.pull_requests_record`; `ghpr.granted`
+in `cli/src/maity/ghpr.py`). A Codex placement is never given that grant,
+because the runner sets `maity gh` up only for a `maity` that runs
+outside the sandbox, so `maity gh` refuses there
+(`adapters.codex_left_out`;
+[`docs/runners.md`](runners.md#git-in-an-agents-session)). The
 [CLI README](../cli/README.md#maity-gh) lists the commands.
 
 **`maity report` checks the pull request itself.** You never type a commit
@@ -476,10 +494,15 @@ remote and the pull request, and refuses when they do not agree
 ([The loop](#the-loop), step 5; `gitfacts.collect` and
 `gitfacts.mismatches` in `cli/src/maity/gitfacts.py`). Under a placement
 it does so with a git of its own: the git the runner recorded, on a
-repository maity writes for that one run outside your clone, with the
-clone's checked configuration entries passed on and no system or global
-configuration, so what your session changed after the check is not read
-as configuration (`placement_git`).
+repository maity writes for that one run, with the clone's checked
+configuration entries passed on and no system or global configuration,
+so what your session changed after the check is not read as
+configuration (`placement_git`). That repository is made outside your
+clone, in the runner's directory for the agent, for every harness but
+Codex: Codex's `maity` runs inside its sandbox with the agent's own
+rights, so there it is made in the clone's `.git/maity`, and removed
+after the run as elsewhere (`_private_dir`, `runner_dir`, `IN_CLONE`;
+`adapters.launch` sets `MAITY_GIT_PRIVATE`).
 
 What the runner's operator sets (which commands and hosts a repository's
 grant allows, pull requests, the sandbox) is in
@@ -517,7 +540,7 @@ runner's log when a start fails with `not_a_plain_clone`.
 | "Worktrees are", "Submodules are", "Git LFS is", "Sparse checkout is", "Partial clones are" or "Repository format extensions are not supported under the runner yet, so maity runs no git in this clone while that is set up" | the clone is set up for that feature ([What is supported](#what-is-supported)) | take the feature out of the clone again; where your sandbox keeps you from it, tell your lead or the runner's operator. Do not work around it |
 | the same for worktrees, followed by "The runner clears a worktree under .claude/worktrees/ (a Claude Code subagent's) at the placement's next start, uncommitted work in it included: stop and start the placement to clear it" | a Claude Code subagent left a worktree in your clone, and a restart would clear it | commit or merge what you need from that worktree, then ask for a restart of your placement (`maity placement restart` is for a member with `agents:propose`) |
 | "its .git/config sets `<key>`" and "`git config --unset-all <key>`, then run the command again" | the clone's configuration holds a key a plain clone does not have | unset it as the line says; where git cannot write `.git/config` in your session ([On a runner](#on-a-runner)), ask the runner's operator |
-| ".git/`<entry>` is not a plain clone's", "is a symlink", "is not a regular file or directory" or ".git/`<entry>` exists", and "undo that change and run the command again" | `.git` holds an entry `git clone` does not leave, one of the wrong type, a link, or an alternates file with content | remove what was added; where your sandbox protects the path, ask the runner's operator |
+| ".git/`<entry>` is not a plain clone's", "is a symlink", "is not a regular file or directory" or ".git/`<entry>` exists", and "undo that change and run the command again" | `.git` holds an entry `git clone` does not leave, one of the wrong type, a link, or an alternates file ("exists": one with content, or one in another spelling of upper and lower case than `alternates` and `http-alternates`, empty or not) | remove what was added; where your sandbox protects the path, ask the runner's operator |
 | "its .git is not a plain directory", "its .git cannot be listed in full", "its .git/config cannot be read", "cannot be parsed" or "is larger than 64 KiB", "its .git holds more than 20000 entries" | the check could not read the clone's `.git` as a plain clone's | ask the runner's operator to look at the clone |
 | "`<directory>` is outside the clone `<clone>`" | you ran a `maity` command that needs git from a directory outside your clone | run it in your clone |
 | "is a clone the runner set up (…), but MAITY_PLACEMENT is not set", "MAITY_PLACEMENT is set but not a placement id", "MAITY_PLACEMENT is set without GIT_COMMON_DIR" or "GIT_COMMON_DIR is not a clone's .git" | the session's variables were unset or changed for this command | run `maity` with the session's environment as the runner set it; `env -u GIT_COMMON_DIR` is for git in another directory only |

@@ -37,7 +37,9 @@ from maity_hub.routes import agents, members, runners
 ACCOUNT = "human"
 
 # A column name that looks like a person's.
-LOOKS_LIKE_A_PERSON = re.compile(r"human|_by$|^owner_id$|^caller$|^address")
+# `by_id` (a writer) and `scope_id` (an account's or a project's id) since the briefing texts
+# (§6.28): a column of either name went past the guard once (#2448's review).
+LOOKS_LIKE_A_PERSON = re.compile(r"human|_by$|^by_id$|^scope_id$|^owner_id$|^caller$|^address")
 # Whether each such column without a foreign key names a human (True), or is something
 # else that only looks like one (False): a reason, a time, a mode, a session's id.
 NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
@@ -52,6 +54,11 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("avatar_image", "owner_id"): True,
     ("avatar_size", "owner_id"): True,  # the sizes of the same picture
     ("bridge", "created_by"): True,  # the human who asked for the connection
+    ("briefing_hold", "scope_id"): True,  # a kept text's owner: an account's id or a project's
+    ("briefing_text", "by_id"): True,  # the writer, a human's or an agent's id
+    ("briefing_text", "scope_id"): True,  # the account's human, or a project's id
+    ("briefing_text_version", "by_id"): True,
+    ("briefing_text_version", "scope_id"): True,
     ("bridge", "ended_by"): True,  # who ended it, a human's or an agent's principal id
     ("chat_access", "their_human"): False,  # whether an allow covers the side's human
     ("conversation_participant", "added_by"): True,
@@ -97,8 +104,10 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("pending_registration", "address"): True,
     ("pending_registration", "address_normalized"): True,
     ("placement", "updated_by"): True,
+    ("preferences", "by_id"): True,  # who wrote the version: the human or a proposing agent
     ("preferences", "confirmed_by"): True,
     ("preferences", "proposed_by"): True,
+    ("preferences_version", "by_id"): True,
     ("preferences_version", "confirmed_by"): True,
     ("preferences_version", "proposed_by"): True,
     ("project", "owner_id"): True,  # a human's or an organisation's id; the FK is the pair
@@ -109,6 +118,8 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("request", "humans_only"): False,
     ("runner_attachment", "detached_by"): True,
     ("runner_credential", "revoked_by"): True,
+    ("soul", "by_id"): True,  # who wrote the version: the agent or its owner (§19.1)
+    ("soul_version", "by_id"): True,
 }
 
 # Tables the deletion hands to the module that removes such a row anywhere (§2.9: "as a
@@ -201,6 +212,9 @@ EXPORT_LEAVES_OUT = {
     "attachment": f"names a person only as who deleted it; {_UNLISTED}",
     "avatar_size": "smaller copies of the picture, which the export names by its URL only",
     "bridge": f"names a person only as who asked for or ended a connection; {_UNLISTED}",
+    "briefing_hold": f"which version another owner's agent keeps: {_BOOKKEEPING}",
+    "briefing_text": "the current version of each of the account's texts, which "
+    "`briefing_versions` holds with every earlier one (§2.9, §6.28)",
     "chat_verdict": "the current verdict, read from the events: the export holds every "
     "`chat_verdict` event the person gave, the whole history (§2.9, §9.7)",
     "claim_request": "names a person only as the owner of the agent that asked for a card; "

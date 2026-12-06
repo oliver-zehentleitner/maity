@@ -152,8 +152,7 @@ window.Maity = window.Maity || {};
         const at = all.findIndex((m) => m.seq === msg.seq);
         if (at >= 0) all[at] = Object.assign({}, all[at], { body: null, redacted: true, redaction: { by: ctx.me.id, reason }, verdicts: [] });
         redraw();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("group.redact.done")));
+        status.ok(M.t("group.redact.done"));
       } catch (err) {
         status.fail(M.t("group.redact.failed"), err.code === "forbidden" ? { message: M.t("group.redact.forbidden") } : err);
       }
@@ -375,8 +374,7 @@ window.Maity = window.Maity || {};
         }
         if (after) { after(); return; }
         await refreshView();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, done));
+        status.ok(done);
         status.el.focus();
       };
       if (manager()) {
