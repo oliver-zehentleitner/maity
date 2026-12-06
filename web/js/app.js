@@ -239,6 +239,9 @@ window.Maity = window.Maity || {};
       el,
       busy: (text) => { el.textContent = text; el.className = "send-status"; },
       done: () => { el.textContent = ""; el.className = "send-status"; },
+      // A success, "saved" or "nothing changed" alike: the words in a span.ok, the one way every
+      // view says it (tsk-d2mm4pwvwzza).
+      ok: (words) => { el.textContent = ""; el.className = "send-status"; append(el, h("span", { class: "ok" }, words)); },
       // sentence: the catalog's whole sentence with {reason} where its language puts the reason
       // (tsk-0zbms0wwqhmm), or "" for the reason alone. An ambiguous mention is said with the long
       // forms to write (§8.6).
@@ -779,22 +782,20 @@ window.Maity = window.Maity || {};
   function repositoryForm(ctx) {
     const current = ctx.project.repository && ctx.project.repository.url;
     const status = statusLine();
-    const input = h("input", { id: "repo-url", type: "url", placeholder: "https://github.com/owner/name",
-      autocomplete: "off", spellcheck: "false", "aria-describedby": "repo-url-hint repo-url-error" });
+    const input = h("input", { type: "url", placeholder: "https://github.com/owner/name", autocomplete: "off", spellcheck: "false" });
     input.value = current || "";
-    const error = h("p", { class: "field-error", id: "repo-url-error", role: "alert" });
-    const fail = (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); input.focus(); };
+    const repo = M.dom.field("repo-url", M.t("settings.repo.url"), input, M.t("settings.repo.hint"));
+    const fail = repo.fail;
     return h("form", {
       class: "inline-form repository-form",
       novalidate: true,
       onsubmit: async (e) => {
         e.preventDefault();
-        error.textContent = "";
-        input.removeAttribute("aria-invalid");
+        repo.clear();
         // One trailing slash comes off, as the hub takes it off (§6.1 step 2); a second stays,
         // so the shape check below refuses it, as the hub would for its empty segment.
         const url = input.value.trim().replace(/([^/])\/$/, "$1");
-        if (url === (current || "")) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("settings.repo.unchanged"))); return; }
+        if (url === (current || "")) { status.ok(M.t("settings.repo.unchanged")); return; }
         // The shape alone, a GitLab group path included; the hub checks the rest (§6.1).
         if (url && !/^https:\/\/[^\s/]+(?:\/[^\s/]+){2,22}$/i.test(url)) { fail(forgeRule()); return; }
         if (current && !window.confirm(url
@@ -805,7 +806,7 @@ window.Maity = window.Maity || {};
           await M.api.patch(ctx.base, { repository: url ? { url } : null });
           render();
         } catch (err) {
-          const fields = err.code === "invalid" && err.details && err.details.fields;
+          const fields = M.dom.invalidFields(err);
           const why = fields && (fields["repository.url"] || fields.repository);
           if (why) { status.done(); fail(why === "not_a_repository_url" ? forgeRule() : String(why)); }
           else status.fail(M.t("settings.repo.not_saved"), err);
@@ -813,9 +814,7 @@ window.Maity = window.Maity || {};
       },
     },
     h("h2", { class: "panel-title", id: "repo-heading" }, M.t("settings.repo.title")),
-    h("label", { for: "repo-url" }, M.t("settings.repo.url")), input,
-    h("p", { class: "hint", id: "repo-url-hint" }, M.t("settings.repo.hint")),
-    error,
+    repo.nodes,
     h("button", { type: "submit" }, M.t("settings.repo.save")),
     status.el);
   }
@@ -846,7 +845,7 @@ window.Maity = window.Maity || {};
           const value = f.input.value.trim();
           if (value !== (current[f.key] || "")) links[f.key] = value || null;
         });
-        if (!Object.keys(links).length) { status.done(); append(status.el, h("span", null, M.t("settings.links.unchanged"))); return; }
+        if (!Object.keys(links).length) { status.ok(M.t("settings.links.unchanged")); return; }
         status.busy(M.t("settings.links.saving"));
         try {
           await M.api.patch(ctx.base, { links });
@@ -896,8 +895,7 @@ window.Maity = window.Maity || {};
           await M.api.post(ctx.base + "/events/" + encodeURIComponent(n) + "/redact", { reason: reason.value.trim(), expect: "closed_chat_message" });
           seq.value = "";
           reason.value = "";
-          status.done();
-          append(status.el, h("span", { class: "ok" }, M.t("settings.remove.done", { n })));
+          status.ok(M.t("settings.remove.done", { n }));
         } catch (err) {
           const mismatch = err.code === "invalid" && err.details && err.details.fields && err.details.fields.expect === "mismatch";
           status.fail(M.t("settings.remove.not_removed"), mismatch || err.code === "not_found"
@@ -965,7 +963,7 @@ window.Maity = window.Maity || {};
         const value = saved.settings && saved.settings.onboarding;
         clear(metadata);
         append(metadata, facts(value));
-        status.done(); append(status.el, h("span", { class: "ok" }, M.t("settings.onboarding.saved")));
+        status.ok(M.t("settings.onboarding.saved"));
       } catch (err) { status.fail(M.t("settings.onboarding.not_saved"), err); }
       finally { button.disabled = false; }
     } },
@@ -1169,7 +1167,7 @@ window.Maity = window.Maity || {};
   function imagesForm(ctx) {
     const status = statusLine();
     if (imagesNote) {
-      append(status.el, h("span", { class: "ok" }, imagesNote));
+      status.ok(imagesNote);
       imagesNote = null;
     }
     const box = h("div", { class: "images" }, h("h2", { class: "panel-title" }, M.t("settings.images.title")));

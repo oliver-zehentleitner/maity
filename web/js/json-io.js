@@ -14,8 +14,8 @@ window.Maity = window.Maity || {};
   const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
   // The hub's refusal of a setting in a few words: the fields it names, or its message.
   const refusalWords = (err) => {
-    const fields = err && err.code === "invalid" && err.details && err.details.fields;
-    return fields ? Object.entries(fields).map(([f, r]) => f + ": " + r).join("; ") : (err && err.message) || String(err);
+    const said = M.fieldRefusal(err);
+    return said ? said.message : (err && err.message) || String(err);
   };
 
   // opts: id (the element ids' prefix), hint (what the body is), loadLabel (the load button's
@@ -38,12 +38,11 @@ window.Maity = window.Maity || {};
       let body;
       try { body = await opts.body(); } catch (err) { io.fail(M.t("jsonio.export_failed"), err); return; }
       area.value = settled = JSON.stringify(body, null, 2);
-      io.done();
-      append(io.el, h("span", { class: "ok" }, M.t("jsonio.exported")));
+      io.ok(M.t("jsonio.exported"));
       area.focus();
     };
     const copy = async () => {
-      try { await navigator.clipboard.writeText(area.value); io.done(); append(io.el, h("span", { class: "ok" }, M.t("jsonio.copied"))); }
+      try { await navigator.clipboard.writeText(area.value); io.ok(M.t("jsonio.copied")); }
       catch (err) { io.fail(M.t("jsonio.copy_failed"), err); }
     };
     async function loadIt() {

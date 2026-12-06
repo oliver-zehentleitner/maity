@@ -79,7 +79,7 @@ window.Maity = window.Maity || {};
           input.focus();
         } catch (err) {
           if (err.code === "cancelled") { askStatus.done(); return; }
-          const why = err.code === "invalid" && err.details && err.details.fields && err.details.fields.second_factor;
+          const why = (M.dom.invalidFields(err) || {}).second_factor;
           if (why) { askStatus.done(); error.textContent = reason(why); return; }
           askStatus.fail(M.t("admin_sign_in.not_saved"), err);
         }
@@ -113,7 +113,7 @@ window.Maity = window.Maity || {};
               error.textContent = M.t("sf.rate_limited", { minutes: M.secondFactor.minutes(err.details && err.details.retry_after) });
               return;
             }
-            const why = err.code === "invalid" && err.details && err.details.fields && err.details.fields.second_factor;
+            const why = (M.dom.invalidFields(err) || {}).second_factor;
             if (why) { askStatus.done(); error.textContent = reason(why); return; }
             askStatus.fail(M.t("admin_sign_in.not_saved"), err);
           }
@@ -171,7 +171,7 @@ window.Maity = window.Maity || {};
           });
           policyError.textContent = "";
           if (!locked && select.value !== policy.value) patch.second_factor = select.value;
-          if (!Object.keys(patch).length) { formStatus.done(); append(formStatus.el, h("span", null, M.t("limits.unchanged"))); return; }
+          if (!Object.keys(patch).length) { formStatus.ok(M.t("limits.unchanged")); return; }
           save.disabled = true;
           formStatus.busy(M.t("limits.saving"));
           try {
@@ -187,13 +187,8 @@ window.Maity = window.Maity || {};
           } catch (err) {
             save.disabled = false;
             if (err.code === "cancelled") { formStatus.done(); return; }
-            const fields = err.code === "invalid" && err.details && err.details.fields;
-            const atField = fields ? [...switches.map((s) => [s.key, s.error]), ["second_factor", policyError]].filter(([k]) => fields[k]) : [];
-            if (atField.length) {
-              formStatus.done();
-              atField.forEach(([k, node]) => { node.textContent = reason(fields[k]); });
-              return;
-            }
+            const said = M.fieldRefusal(err, { reasons: REASONS, at: Object.fromEntries([...switches.map((s) => [s.key, s.error]), ["second_factor", policyError]]) });
+            if (said && said.at.length) { formStatus.done(); return; }
             formStatus.fail(M.t("admin_sign_in.not_saved"), err);
           }
         },

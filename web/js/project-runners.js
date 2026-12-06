@@ -47,11 +47,9 @@ window.Maity = window.Maity || {};
       // The write went through or not either way; a page left meanwhile reads nothing again.
       if (gone) return;
       if (!failure) {
-        status.done();
-        append(status.el, h("span", { class: "ok" }, done));
+        status.ok(done);
       } else if (failure.code === "already_attached") {
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("prunners.already")));
+        status.ok(M.t("prunners.already"));
       } else {
         status.fail(failed, failure);
       }

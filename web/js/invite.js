@@ -367,8 +367,7 @@ window.Maity = window.Maity || {};
                 status.fail(M.t("invite.not_revoked"), err);
                 return;
               }
-              status.done();
-              append(status.el, h("span", { class: "ok" }, M.t("invite.revoked")));
+              status.ok(M.t("invite.revoked"));
               if (o.changed) o.changed(x.id);
               await list();
               status.el.focus();

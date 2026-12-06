@@ -148,8 +148,7 @@ window.Maity = window.Maity || {};
         return;
       }
       const data = await draw();
-      status.done();
-      append(status.el, h("span", { class: "ok" }, typeof done === "function" ? done(data) : done));
+      status.ok(typeof done === "function" ? done(data) : done);
       status.el.focus();
     }
 

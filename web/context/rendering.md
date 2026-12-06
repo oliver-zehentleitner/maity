@@ -1740,3 +1740,41 @@ different presentation attributes, so the list would grow with each
 drawing and fail on harmless ones. The attribute denylist covers the
 script-bearing names, and the tag allowlist keeps out the elements that
 could act on any other attribute.
+
+## A success is said by statusLine.ok, "nothing changed" too; the hub's field refusals by M.fieldRefusal, a form field by M.dom.field
+
+**Id:** 9c84102d-db0a-4a23-afca-01bb8d3aa378
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the web clean-up audit's findings #51, #52 and #65 (card tsk-d2mm4pwvwzza), 2026-12-06; the lead's order to make "unchanged" one way
+**Revisit when:** a form needs a success that is not a span.ok in its status line, or the raw "field: reason" refusals move to the catalog
+
+`statusLine().ok(words)` clears the line and puts the words in one
+`span.ok`, what 65 places built by hand after `done()`. An
+unchanged save says its "Nothing changed." the same way: before, ten forms
+did, eight put it in a plain span and three in `busy()`, so its colour
+depended on the form. `M.fieldRefusal(err, { reasons, labels, line, at,
+anyCode })` in `js/errors.js` says the hub's `invalid` refusal of fields:
+a field with a node in `at` is written there, the rest come back as one
+message, `<label>: <words>` joined by "; " unless `line` says otherwise.
+`anyCode` keeps the admin's maintenance and mail sections and the
+registration page as they were, which took `details.fields` from any code. `M.dom.field(id, label, input,
+hint)` builds the label, control, hint and `p.field-error` with the ids
+the forms had (`<id>-hint`, `<id>-error`, both in `aria-describedby`);
+`M.dom.invalidFields(err)` is the guard about 50 places wrote out.
+
+**Reason:** the same few lines written nine ways had begun to drift: two
+different elements for one sentence, a field's words looked up in a
+different order per form. One helper each keeps the text and the DOM as
+they were, so moving a form over changes nothing a reader or a test sees.
+
+**Rejected alternatives:**
+- A second method for "unchanged": two ways to say a success again, which
+  is what the audit found.
+- `M.fieldRefusal` translating the raw "field: reason" lines of the
+  registration, the JSON import and the auth pages' check on the way: a
+  visible change, left for its own pull request.
+- Dropping the views' own words for codes `M.errorWords` knows: in English
+  `ApiError` keeps the hub's message, so the view's catalog sentence would
+  give way to it, a change of the text.

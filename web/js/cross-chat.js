@@ -195,8 +195,7 @@ window.Maity = window.Maity || {};
         const at = all.findIndex((m) => m.seq === msg.seq);
         if (at >= 0) all[at] = fresh;
         redraw();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("group.redact.done")));
+        status.ok(M.t("group.redact.done"));
       } catch (err) {
         status.fail(M.t("group.redact.failed"), said(err));
       }
@@ -338,8 +337,7 @@ window.Maity = window.Maity || {};
         }
         if (after) { after(); return; }
         await refreshView();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, done));
+        status.ok(done);
         status.el.focus();
       };
       const name = h("input", { id: "cross-rename", maxlength: "200", autocomplete: "off" });

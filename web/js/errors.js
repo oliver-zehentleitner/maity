@@ -139,4 +139,32 @@ window.Maity = window.Maity || {};
       || (Object.hasOwn(CODES, code || "") && CODES[code]());
     return said || message;
   };
+
+  // The hub's refusal of fields (`invalid` with details.fields, §6.2) said one way
+  // (tsk-d2mm4pwvwzza): each refusal of a field in `at` written into its node, the rest
+  // returned for the status line.
+  //   reasons  { reason: () => words }, or (reason, field) => words; a reason without words
+  //            reads as the hub sent it
+  //   labels   { field: () => words }; a field without one reads as its key
+  //   line     (field, words) => one refusal in the status line; "<label>: <words>" by default
+  //   at       { field: node }
+  //   anyCode  details.fields whatever the code, as the admin's maintenance and mail sections read it
+  // null when the refusal names no fields; else { message, at }: the refusals not said at a field
+  // joined by "; " ("" when there are none), and the nodes written, in the hub's order.
+  M.fieldRefusal = (err, opts) => {
+    const o = opts || {};
+    const fields = o.anyCode ? (err && err.details && err.details.fields) || null : M.dom.invalidFields(err);
+    if (!fields) return null;
+    const words = (reason, field) => (typeof o.reasons === "function" ? o.reasons(reason, field)
+      : o.reasons && Object.hasOwn(o.reasons, reason) ? o.reasons[reason]() : reason);
+    const label = (field) => (o.labels && Object.hasOwn(o.labels, field) ? o.labels[field]() : field);
+    const rest = [];
+    const at = [];
+    Object.entries(fields).forEach(([field, reason]) => {
+      const said = words(reason, field);
+      const node = o.at && Object.hasOwn(o.at, field) ? o.at[field] : null;
+      if (node) { node.textContent = said; at.push(node); } else rest.push(o.line ? o.line(field, said) : label(field) + ": " + said);
+    });
+    return { message: rest.join("; "), at };
+  };
 })(window.Maity);

@@ -54,9 +54,9 @@ window.Maity = window.Maity || {};
     return entry ? M.t("reg.refused.entry", { n: String(Number(entry[2]) + 1) }) : reason(r);
   };
   const said = (err) => {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
-    if (!fields) return err;
-    return { message: Object.entries(fields).map(([f, r]) => M.t("reg.refused.field", { field: f.replace(ENTRY, "$1").replace(/_/g, " "), why: fieldWords(f, r) })).join("; ") };
+    const refused = M.fieldRefusal(err, { reasons: (r, f) => fieldWords(f, r),
+      line: (f, why) => M.t("reg.refused.field", { field: f.replace(ENTRY, "$1").replace(/_/g, " "), why }) });
+    return refused ? { message: refused.message } : err;
   };
   // A list typed one per line or comma separated, trimmed, without blanks.
   const listOf = (text) => [...new Set(text.split(/[\n,]/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
@@ -170,7 +170,7 @@ window.Maity = window.Maity || {};
             if (!Number.isInteger(n) || n < 1) { errors.max.textContent = M.t("reg.max.invalid"); max.focus(); return; }
             if (n !== v("max_new_accounts_per_hour")) patch.max_new_accounts_per_hour = n;
           }
-          if (!Object.keys(patch).length) { formStatus.done(); append(formStatus.el, h("span", { class: "ok" }, M.t("reg.unchanged"))); return; }
+          if (!Object.keys(patch).length) { formStatus.ok(M.t("reg.unchanged")); return; }
           save.disabled = true;
           formStatus.busy(M.t("reg.saving"));
           try {
@@ -182,7 +182,7 @@ window.Maity = window.Maity || {};
           } catch (err) {
             save.disabled = false;
             if (err.code === "cancelled") { formStatus.done(); return; }
-            const fields = err.code === "invalid" && err.details && err.details.fields;
+            const fields = M.dom.invalidFields(err);
             if (fields) {
               if (fields.mode) errors.mode.textContent = reason(fields.mode);
               // A list's own refusal or one of its entries' (`domains.<index>`), at the list.
@@ -210,7 +210,7 @@ window.Maity = window.Maity || {};
         errors.terms),
       h("label", { for: id("max") }, M.t("reg.field.max"), source("max_new_accounts_per_hour")), max, errors.max,
       save, formStatus.el, stepSlot);
-      if (words) append(formStatus.el, h("span", { class: "ok" }, words));
+      if (words) formStatus.ok(words);
 
       drawSummary();
       append(clear(body), summary, form);
@@ -233,8 +233,7 @@ window.Maity = window.Maity || {};
         loaded = formBody();
         keys.filter((k) => !fixed.includes(k)).forEach((k) => { loaded[k] = data[k]; });
         draw();
-        io.done();
-        append(io.el, h("span", { class: "ok" }, M.t("jsonio.reg.loaded")));
+        io.ok(M.t("jsonio.reg.loaded"));
         return true;
       },
     }).el);
@@ -318,8 +317,7 @@ window.Maity = window.Maity || {};
         status.busy(M.t("reg.block.lifting"));
         try {
           await M.api.del("/admin/registrations/blocks/" + encodeURIComponent(a));
-          status.done();
-          append(status.el, h("span", { class: "ok" }, M.t("reg.block.lifted", { address: a })));
+          status.ok(M.t("reg.block.lifted", { address: a }));
           address.value = "";
         } catch (err) { status.fail(M.t("reg.block.failed"), err); }
         go.disabled = false;

@@ -122,7 +122,7 @@ window.Maity = window.Maity || {};
             if (want !== now) patch[p.f.key] = want;
           });
           if (bad) { bad.focus(); return; }
-          if (!Object.keys(patch).length) { formStatus.done(); append(formStatus.el, h("span", null, M.t("limits.unchanged"))); return; }
+          if (!Object.keys(patch).length) { formStatus.ok(M.t("limits.unchanged")); return; }
           save.disabled = true;
           formStatus.busy(M.t("limits.saving"));
           try {
@@ -131,19 +131,17 @@ window.Maity = window.Maity || {};
           } catch (err) {
             save.disabled = false;
             if (err.code === "cancelled") { formStatus.done(); return; }
-            const fields = err.code === "invalid" && err.details && err.details.fields;
             // Said at its field; a refusal naming no field shown here is said in the status line.
-            const atField = fields ? parts.filter((p) => fields[p.f.key]) : [];
-            if (atField.length) {
-              formStatus.done();
-              atField.forEach((p) => {
-                const why = fields[p.f.key];
+            const said = M.fieldRefusal(err, {
+              at: Object.fromEntries(parts.map((p) => [p.f.key, p.error])),
+              reasons: (why, key) => {
+                const p = parts.find((x) => x.f.key === key);
                 // `out_of_range` since the limits of one project or account (§16.5.1); `invalid` is
                 // what a hub before that answers, read too for one release.
-                p.error.textContent = why === "out_of_range" || why === "invalid" ? p.f.invalid() : Object.hasOwn(REASONS, why) ? REASONS[why]() : why;
-              });
-              return;
-            }
+                return p && (why === "out_of_range" || why === "invalid") ? p.f.invalid() : Object.hasOwn(REASONS, why) ? REASONS[why]() : why;
+              },
+            });
+            if (said && said.at.length) { formStatus.done(); return; }
             formStatus.fail(M.t("limits.not_saved"), err);
           }
         },
