@@ -197,6 +197,19 @@ for key in ("sign_in_link", "password_reset"):
 got = scan("path-asked.js", 'M.stepUp.run(() => M.api.patch("/me/notification-settings", { email: { password_reset: true } }), slot, what);')
 expect(got == [], "make check: a notification-settings write that names password_reset inside M.stepUp.run is none " + repr(got))
 
+# A key given to the body's name after its declaration, as js/notify-settings.js builds its body.
+GIVEN = 'function save(on){ const patch = {};\nif (on) patch.sign_in_link = true;\n'
+got = scan("given.js", GIVEN + 'return M.api.patch("/me/notification-settings", { email: patch }); }')
+expect(len(got) == 1 and "/me/notification-settings" in got[0], "make check: a key given to the body's name before the call is a finding " + repr(got))
+got = scan("given-asked.js", GIVEN + 'return M.stepUp.run(() => M.api.patch("/me/notification-settings", { email: patch }), slot, what); }')
+expect(got == [], "make check: the same write inside M.stepUp.run is none " + repr(got))
+got = scan("given-other.js", 'function other(){ const patch = {}; patch.sign_in_link = true; return patch; }\n'
+           'function save(){ const patch = {}; patch.muted = true; return M.api.patch("/me/notification-settings", { email: patch }); }')
+expect(got == [], "make check: a key given to another function's name of the same spelling is none " + repr(got))
+got = scan("given-read.js", 'function save(){ const patch = {}; if (patch.sign_in_link === true) return null;\n'
+           'return M.api.patch("/me/notification-settings", { email: patch }); }')
+expect(got == [], "make check: a key only compared, not given, is none " + repr(got))
+
 # 4hch at #1566: reads of a call: property the dotted scan does not see, and a body name shadowed elsewhere.
 pattern, asks = first_call('const a = { call: () => M.api.post("/runners/enrollments", b) };\nawait M.stepUp.run(a.call, slot);\na["call"]();')
 expect(not asks, "a call: property also read by a string in brackets does not ask")

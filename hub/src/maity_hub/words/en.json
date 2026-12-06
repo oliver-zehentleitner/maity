@@ -109,7 +109,7 @@
   "notify.mail_disabled": "Mail to {address} disabled after 3 failures",
   "notify.mail_path_password_reset": "Password reset by mail turned back on: {browser} on {os}, {ip}",
   "notify.mail_path_sign_in_link": "Sign-in link by mail turned back on: {browser} on {os}, {ip}",
-  "notify.mentioned":"{who} mentioned you in {chat}",
+  "notify.mentioned": "{who} mentioned you in {chat}",
   "notify.moderated": "Moderation: {action} — {type}",
   "notify.password_changed": "Password changed: {browser} on {os}, {ip}",
   "notify.password_reset": "Password reset by mail: {browser} on {os}, {ip}",

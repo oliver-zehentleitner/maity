@@ -172,6 +172,32 @@ def test_turning_a_mail_path_back_on_queues_no_mail_of_its_own(
     ]
 
 
+def test_the_account_export_carries_the_record_of_a_mail_path_turned_back_on(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    human = plain(make_client, migrated)
+    assert switch(human, "sign_in_link", False).status_code == 200
+    assert switch(human, "sign_in_link", True).status_code == 200
+    export = human.get("/me/export")
+    assert export.status_code == 200, export.text
+    [shown] = [r for r in export.json()["account_records"] if r["type"] == RECORD]
+    assert shown["data"]["path"] == "sign_in_link"
+    assert set(shown["data"]) == {"path", "ip", "browser", "os"}
+
+
+def test_a_mail_path_refused_for_an_owed_factor_changes_nothing_else_in_the_same_call(
+    make_client: ClientFactory, migrated: Engine, moment: Clock  # noqa: F811
+) -> None:
+    human, _ = person(make_client, migrated, moment)  # enrolled, the factor long ago
+    assert switch(human, "sign_in_link", False).status_code == 200
+    refused = human.patch(S, {"email": {"sign_in_link": True, "daily_at": "06:30"}})
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["reason"] == "step_up_required"
+    email = human.get(S).json()["email"]
+    assert email["sign_in_link"] is False and email["daily_at"] == "08:00"
+    assert recorded(migrated) == []
+
+
 def test_a_refused_mail_path_changes_nothing_else_in_the_same_call(
     make_client: ClientFactory, migrated: Engine
 ) -> None:

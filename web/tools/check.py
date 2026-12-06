@@ -1508,13 +1508,24 @@ def body_text(src, code, body, at, depth=0):
     """A call's body as written, with the value of every name in it put beside it, names in those
     too, three deep: a key behind a variable (`{ email: patch }`) is read (xyfr at #1547). A name is
     resolved by the blocks around the call (declaration_of), not by the last `const` of that name in
-    the file (4hch at #1566); a parameter or a reassignment is not followed."""
+    the file (4hch at #1566); a parameter or a reassignment is not followed. A key given to such a
+    name afterwards, `patch.sign_in_link = …` between its declaration and the call, is put beside it
+    too, the key alone, where that statement sees the same binding (js/notify-settings.js builds
+    its body so)."""
     if depth >= 3:
         return body
     names = set(re.findall(r"(?<![\w$.])[A-Za-z_$][\w$]*", body))
     blocks = brace_blocks(code)
-    more = [bound_value(src, code, declaration_of(code, blocks, name, at)) for name in sorted(names)]
-    return body + " " + " ".join(body_text(src, code, x, at, depth + 1) for x in more if x)
+    more, keys = [], []
+    for name in sorted(names):
+        declared = declaration_of(code, blocks, name, at)
+        more.append(bound_value(src, code, declared))
+        if declared is None:
+            continue
+        given = re.compile(r"(?<![\w$.])" + re.escape(name) + r"\s*\.\s*([A-Za-z_$][\w$]*)\s*=(?![=>])")
+        keys += [g.group(1) for g in given.finditer(code, declared, at)
+                 if declaration_of(code, blocks, name, g.start()) == declared]
+    return " ".join([body] + keys + [body_text(src, code, x, at, depth + 1) for x in more if x])
 
 
 def bound_value(src, code, name_at):
