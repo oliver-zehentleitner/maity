@@ -713,6 +713,215 @@ def test_redacting_an_owners_report_stays_with_the_circle(circle: Circle) -> Non
     assert notices(circle.owner) == []
 
 
+def test_a_redacted_request_of_an_owners_round_stays_with_the_circle(
+    circle: Circle, make_client: ClientFactory
+) -> None:
+    """§8.5, §20.7, §20.8: a redacted event of a request an owner's round filed is never read
+    through the see-all of owners and admins. Here the project's owner outside the circle
+    reads none of the request's events, nor a notice of their redaction; the circle owner,
+    the colleague it was given to and the asking moderator read what they read before."""
+    request_id, colleague = _given_to_a_colleague(circle, make_client)
+    path = f"{BASE}/requests/{request_id}"
+    withdrawn = circle.lead.post(f"{path}/withdraw", {"reason": "not now"})
+    assert withdrawn.status_code == 200, withdrawn.text
+    readers = {
+        "project owner": circle.owner,
+        "circle owner": circle.friend,
+        "colleague": colleague,
+        "moderator": circle.lead,
+    }
+
+    def seen(who: Any) -> tuple[dict[int, Any], list[Any]]:
+        listed = who.get(f"{BASE}/events?after=0&limit=200")
+        assert listed.status_code == 200, listed.text
+        items = listed.json()["items"]
+        about = {e["seq"]: e for e in items if (e.get("subject") or {}).get("id") == request_id}
+        notices = [e for e in items if e["kind"] == "event_redacted"]
+        return about, notices
+
+    before = {name: set(seen(who)[0]) for name, who in readers.items()}
+    assert before["project owner"] == set()
+    assert before["circle owner"], "the circle owner reads the request's events"
+    redacted = circle.friend.post(
+        _rounds(circle.id, "/redact"), {"target": "proposal:r2", "reason": "a secret"}
+    )
+    assert redacted.status_code == 200, redacted.text
+    stored = _events_of_request(circle.engine, request_id)
+    tombstoned = {r.seq for r in stored if r.redacted}
+    assert {r.kind for r in stored if r.redacted} == {
+        "request_created",
+        "request_forwarded",
+        "request_withdrawn",
+    }
+    for seq in tombstoned:  # one event by its seq is the list's read (§8.9)
+        assert circle.owner.get(f"{BASE}/events/{seq}").status_code == 404
+        read = 200 if seq in before["circle owner"] else 404
+        assert circle.friend.get(f"{BASE}/events/{seq}").status_code == read
+    named: dict[str, set[Any]] = {}
+    for name, who in readers.items():
+        about, notices = seen(who)
+        assert set(about) == before[name], name
+        assert all(about[seq]["redacted"] for seq in tombstoned & set(about)), name
+        named[name] = {(n.get("payload") or {}).get("seq") for n in notices} & tombstoned
+    # A notice goes to the event's own audience (§8.5), and the redactor reads its own: the
+    # circle owner hears of each one it reads, the project's owner outside the circle of none.
+    assert "request_created" in {r.kind for r in stored if r.seq in before["circle owner"]}
+    assert named["circle owner"] >= tombstoned & before["circle owner"]
+    assert named["project owner"] == set()
+    friend_view, _ = seen(circle.friend)
+    assert friend_view[min(tombstoned)]["payload"]["reason"] == "a secret"
+
+
+def test_an_earlier_redaction_of_an_owners_round_is_completed_within_the_circle(
+    circle: Circle, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revision 20261205184453_request_tombstone on a request an owner's round filed: a
+    proposal redacted with only its request's created and answered events replaced gets the
+    tombstone on the forward and the withdrawal too, with the proposal's stored redaction;
+    the project's owner outside the circle reads neither the events nor their notices, the
+    circle owner who redacted reads its notices with the reason; a second run writes
+    nothing."""
+    import importlib.util
+    from pathlib import Path
+
+    import maity_hub
+    from maity_hub.jourfixe import redaction
+    from tests.test_jour_fixe_redaction import created_and_answered
+
+    name = "20261205184453_request_tombstone"
+    path = Path(maity_hub.__file__).parent / "migrations" / "versions" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    revision = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(revision)
+
+    request_id, _colleague = _given_to_a_colleague(circle, make_client)
+    withdrawn = circle.lead.post(f"{BASE}/requests/{request_id}/withdraw", {"reason": "not now"})
+    assert withdrawn.status_code == 200, withdrawn.text
+    monkeypatch.setattr(redaction, "_redact_request", created_and_answered)
+    redacted = circle.friend.post(
+        _rounds(circle.id, "/redact"), {"target": "proposal:r2", "reason": "a secret"}
+    )
+    assert redacted.status_code == 200, redacted.text
+    monkeypatch.undo()
+    earlier = _events_of_request(circle.engine, request_id)
+    assert {r.kind: r.redacted for r in earlier} == {
+        "request_created": True,
+        "request_forwarded": False,
+        "request_withdrawn": False,
+    }
+    with circle.engine.connect() as conn:
+        report = conn.execute(
+            select(t.jour_fixe_round.c.report).where(t.jour_fixe_round.c.id == circle.id)
+        ).scalar_one()
+    [mark] = [p["redaction"] for p in report["proposals"] if p["request_id"] == request_id]
+    with circle.engine.begin() as conn:
+        assert revision.repair(conn) == 2
+    stored = _events_of_request(circle.engine, request_id)
+    assert all(r.redacted and r.payload == {"redacted": True, **mark} for r in stored)
+    assert mark["by"] == circle.friend.id and mark["reason"] == "a secret"
+    assert tuple(stored[0]) == tuple(earlier[0])  # the created event as it was
+    completed = {r.seq for r in stored} - {earlier[0].seq}
+
+    def seen(who: Any) -> tuple[set[int], dict[int, Any]]:
+        listed = who.get(f"{BASE}/events?after=0&limit=200")
+        assert listed.status_code == 200, listed.text
+        items = listed.json()["items"]
+        about = {e["seq"] for e in items if (e.get("subject") or {}).get("id") == request_id}
+        notices = {e["payload"].get("seq"): e for e in items if e["kind"] == "event_redacted"}
+        return about, {seq: e for seq, e in notices.items() if seq in completed}
+
+    assert seen(circle.owner) == (set(), {})  # outside the circle: no event, no notice
+    _about, notices = seen(circle.friend)
+    assert set(notices) == completed  # its own notices, with the reason
+    assert all(n["payload"]["reason"] == "a secret" for n in notices.values())
+    count = len(_kinds(circle.engine, "event_redacted"))
+    with circle.engine.begin() as conn:
+        assert revision.repair(conn) == 0
+    assert len(_kinds(circle.engine, "event_redacted")) == count
+
+
+def test_a_personal_request_of_an_owners_round_is_completed_up_to_its_redaction(
+    circle: Circle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§20.8, §7: an event of a personal request shows only its id and status, so the pass
+    judges it by its place in the log: one written before the notice of the request's
+    created tombstone gets the tombstone, one written after it stays as it is, over
+    repeated passes. The project's owner outside the circle reads neither the tombstones
+    nor their notices."""
+    from maity_hub.jourfixe import redaction
+    from tests.test_jour_fixe_redaction import created_and_answered
+
+    circle.worker.post(_rounds(circle.id, "/answers"), {"went_badly": "slow CI"})
+    circle.tick()
+    with circle.engine.begin() as conn:  # the circle owner leaves: the request is personal
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.human_id == circle.friend.id)
+            .values(active=None)
+        )
+    assert _report(circle).status_code == 403  # the statement is in; the right has ended
+    circle.now[0] += timedelta(hours=13)  # past report_due_at: the hub builds the report
+    worker.sweep(circle.engine)
+    with circle.engine.connect() as conn:
+        [asked] = conn.execute(
+            select(t.request).where(t.request.c.to_human == circle.friend.id)
+        ).all()
+    assert asked.personal
+
+    def shown(status: str) -> int:
+        """An event of the personal request as the hub writes one: its id and status."""
+        with events.transaction(circle.engine) as conn:
+            return events.emit(
+                conn,
+                asked.project_id,
+                "request_withdrawn",
+                [],
+                {"id": asked.id, "personal": True, "status": status},
+                subject=("request", asked.id),
+            )
+
+    before = shown("withdrawn")
+    monkeypatch.setattr(redaction, "_redact_request", created_and_answered)
+    with events.transaction(circle.engine) as conn:
+        round_row = conn.execute(
+            select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == circle.id)
+        ).one()
+        proposal = asked.jour_fixe["proposal_id"]
+        mark = redaction.mark("a secret", circle.friend.id)
+        assert redaction.redact_proposal(conn, round_row, proposal, mark, None)
+    monkeypatch.undo()
+    after = shown("withdrawn")
+    stored = {r.seq: r for r in _events_of_request(circle.engine, asked.id)}
+    assert [r.redacted for r in stored.values()] == [True, False, False]  # created alone
+    assert redaction.complete_all(circle.engine) == 1
+    stored = {r.seq: r for r in _events_of_request(circle.engine, asked.id)}
+    assert stored[before].redacted and stored[before].payload == {"redacted": True, **mark}
+    assert not stored[after].redacted and stored[after].payload["status"] == "withdrawn"
+    count = len(_kinds(circle.engine, "event_redacted"))
+    for _ in range(2):
+        assert redaction.complete_all(circle.engine) == 0
+    assert len(_kinds(circle.engine, "event_redacted")) == count
+    assert not _events_of_request(circle.engine, asked.id)[-1].redacted
+    replaced = {seq for seq, r in stored.items() if r.redacted}
+    listed = circle.owner.get(f"{BASE}/events?after=0&limit=200").json()["items"]
+    assert not [e for e in listed if e["seq"] in replaced]
+    assert not [
+        e for e in listed if e["kind"] == "event_redacted" and e["payload"].get("seq") in replaced
+    ]
+
+
+def _events_of_request(engine: Engine, request_id: str) -> list[Any]:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(t.event)
+                .where(t.event.c.subject_type == "request", t.event.c.subject_id == request_id)
+                .order_by(t.event.c.seq)
+            )
+        )
+
+
 def test_a_series_moderator_gets_only_the_reports_of_rounds_it_moderated(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
 ) -> None:
