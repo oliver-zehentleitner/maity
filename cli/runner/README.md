@@ -620,9 +620,9 @@ clone's, with no system or global configuration; git is the one the
 runner recorded, with a fixed environment, not maity's own. A clone the
 runner set up holds a marker in `.git/maity`; there maity runs no git
 without the session's variables, also from outside the clone when git
-would be led to it. Submodules, Git LFS, worktrees, sparse checkout,
-partial clones and other repository format extensions
-are not supported under the runner yet. The git of the
+would be led to it. What git may be in such a clone, and what is not
+supported under the runner yet, is under "Git in a runner's clone"
+below. The git of the
 harness, and of other programs run in the clone, is not protected by
 maity's checks. The cost:
 in a session, `git status` and `git diff` do not look into submodules,
@@ -632,6 +632,60 @@ it is staged, yet `git add -A` stages it and a commit records it. Once
 staged it shows in `git status` (not in `git diff --cached`), and
 `maity report` counts it as an uncommitted change. A newly added
 submodule does show.
+
+**Git in a runner's clone.** An agent's clone is a plain clone and has to
+stay one.
+[Git under maity](https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md#git-under-maity)
+in `docs/agents.md` is the one table of what git may be in it, with the
+reason for each row, what an agent does instead, and what each refusal
+means. In short:
+
+| Supported | Not supported under the runner |
+|---|---|
+| a plain clone, a shallow one too; branches, commit, fetch, pull, push, merge, rebase, stash, tags; a merge, rebase or cherry-pick in progress | worktrees, submodules, Git LFS, sparse checkout, partial clones, object alternates, any other `extensions.*`, and every `.git/config` key or `.git` entry a plain clone does not have |
+
+A clone with something from the right column does not start
+(`workspace_in_use`, `not_a_plain_clone`, the reason in the runner's
+log), `gc` lists it as `not inspected`, and in a session that set it up
+`maity report` and `maity checkpoint` refuse (`clonecheck.py`,
+`inspection_finding` and `placement_git`). One leftover is cleared at the
+next start instead: a Claude Code subagent's worktree under the clone's
+own `.claude/worktrees/`. What you configure for git in a placement:
+
+- **`allow`** in a repository's grant: the commands a Claude Code or
+  opencode agent runs besides `maity` and the git subcommands the runner
+  allows by itself (`status`, `diff`, `log`, `show`, `add`, `commit`,
+  `push`, `pull`, `fetch`, `checkout`, `switch`, `branch`, `merge`,
+  `rebase`, `restore`, `rm`, `mv`, `stash`, `tag`, `rev-parse`,
+  `ls-files`, `blame`, `grep`, `remote -v`). A rule is a plain command:
+  one with `env` or `maity` as its program is refused when the
+  configuration is read, and a `gh` rule is left out. `git worktree`
+  stays denied over an `allow` rule. Codex and agy do not get the list
+  (above).
+- **`network`** in a repository's grant: the hosts a sandboxed session
+  reaches besides the hub and the forge.
+- **`pull_requests = true`**, and for a placed lead **`lead = true`**: no
+  session runs `gh`; agents open and read pull requests with `maity gh`,
+  on the clone's own repository only.
+- **The sandbox** is the harness's own, switched on by the runner where
+  it can be; `require_sandbox` under `[harness.<id>]` decides whether a
+  start without it is refused (above). Under Claude Code's sandbox no
+  sandboxed command writes `.git/config`, `.git/config.worktree`, `.git/hooks/`,
+  `.git/info/`, `.git/objects/info/alternates` or `.git/maity`; under
+  Codex's, `.git/hooks` and `.git/config` are read-only.
+- **`[git]`**: who the sessions commit as (above).
+
+Claude Code's sandbox leaves empty placeholders in a clone it ran in, to
+guard the paths it protects. In `.git` these are the files
+`config.worktree`, `config.lock`, `objects/info/alternates` and
+`objects/info/http-alternates`, the directories `glab-cli/`, `modules/`,
+`remotes/`, `worktrees/` and `NOTES_MERGE_WORKTREE/`, and a
+`.claude-sandbox-noreplace/` directory anywhere in `.git`; the clone
+check accepts each only while it is empty. In the work tree they are
+dotfiles and `.claude/` entries the repository does not have, which the
+runner lists in the clone's `.git/info/exclude` before a sandboxed start,
+so `git status` does not show them. The table's section has both lists in
+full ("On a runner").
 
 Only the listed paths in the agents' home are hidden: `~/.ssh`,
 `~/.gnupg`, `~/.codex`, `~/.claude`, `~/.claude.json`,
@@ -817,7 +871,9 @@ so a clone a new placement continues is kept. git runs in a clone only
 when its `.git` holds nothing but a plain clone's entries, each of the
 expected type (no `commondir`, `config.worktree`, `info/attributes`,
 submodules, object alternates or symlinks anywhere), and its
-configuration, at most 64 KiB, nothing but a plain clone's keys. git can run programs
+configuration, at most 64 KiB, nothing but a plain clone's keys
+("Git in a runner's clone" above; the whole list is in
+[Git under maity](https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md#git-under-maity)). git can run programs
 from all of those, and the agent wrote them. git runs pinned to the
 clone (`GIT_DIR`, `GIT_WORK_TREE`, no inherited `GIT_*`), so a broken
 clone fails instead of git reading a parent repository. Any other clone
