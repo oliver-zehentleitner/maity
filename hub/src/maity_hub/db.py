@@ -390,6 +390,13 @@ def insert_ignoring_duplicates(conn: Connection, table: Table) -> Insert:
     of it first, on every database the hub runs on: `ON CONFLICT DO NOTHING` on PostgreSQL and
     SQLite, `INSERT IGNORE` on MariaDB and MySQL. The caller adds `.values(...)`.
 
+    `INSERT IGNORE` is broader than a duplicate key: on MariaDB and MySQL it also turns other
+    errors of the row into warnings, such as a foreign key with no parent, a NULL in a NOT NULL
+    column or a value out of its column's range, and the row is then skipped or stored
+    adjusted. On PostgreSQL and SQLite those errors still fail the statement; only a key
+    conflict is skipped there. A caller that needs those errors on MariaDB checks its values
+    first.
+
     `.returning(...)` (which rows were written) is for PostgreSQL and SQLite only: MySQL has
     no RETURNING, and on MariaDB it is not relied on. The callers that add it (`auth.nonces`,
     `worker_runs`) run on PostgreSQL alone, the one engine replicas run on."""

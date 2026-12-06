@@ -54,6 +54,16 @@ def test_b64url_is_the_old_text_byte_for_byte_and_reads_it_back(size: int) -> No
     assert b64url.decode(text + "=" * (-len(text) % 4)) == raw  # with its padding too
 
 
+@pytest.mark.parametrize("text", ["!!!!", "AA!AA", "A.A?AA", "YWJj\n", " YWJj"])
+def test_b64url_discards_what_is_outside_its_alphabet_as_every_old_copy_did(text: str) -> None:
+    """Permissive on purpose (review of #2442): an ASCII character outside the alphabet is
+    discarded, as `base64.urlsafe_b64decode` without `validate` did in each copy it replaced;
+    the result is pinned to that old decoder's."""
+    old = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    assert b64url.decode(text) == old
+    assert b64url.decode("!!!!") == b""
+
+
 def test_b64url_refuses_what_is_not_base64url_as_the_callers_expect() -> None:
     with pytest.raises(binascii.Error):
         b64url.decode("abcde")  # one character too many for any length

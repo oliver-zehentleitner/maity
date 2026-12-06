@@ -107,6 +107,20 @@ def test_the_admin_publishes_it_and_the_etag_follows(
     assert (disabled.status_code, disabled.json()) == (200, {"enabled": False})
 
 
+def test_a_quoted_comma_or_star_inside_one_tag_is_no_list_and_no_wildcard(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """A comma and a `*` are legal inside an opaque entity-tag (RFC 9110 §8.8.3): the single
+    tag `"alpha,*,omega"` names nothing this answer has, so it is a `200`. A list whose real
+    member names the current tag is still a `304` (review of #2442)."""
+    visitor = make_client()
+    tag = public(visitor).headers["etag"]
+    for given in ('"alpha,*,omega"', f'"a,{tag[1:-1]},b"', '"x,*"'):
+        assert public(visitor, **{"If-None-Match": given}).status_code == 200, given
+    for given in (f'"x", {tag}', f'"alpha,*,omega", W/{tag}'):
+        assert public(visitor, **{"If-None-Match": given}).status_code == 304, given
+
+
 def test_the_public_answer_takes_a_star_and_a_weak_tag_as_every_route_does(
     owner: flow.Human, make_client: ClientFactory
 ) -> None:
