@@ -3772,14 +3772,16 @@ def read_limit_round(run: Run, browser, work: Path, artifacts: Path) -> None:
 # so where a line breaks does not depend on which monospace font the machine has. #mixed puts a 12 px
 # word and 16 px words on its first line: their text rects start at different tops, one line all the same
 # (the small word's line-height 0 keeps the line box at 20 px). #tight and #tight-nodes wrap 16 px text
-# into three lines 12 px apart: the rects of successive lines overlap, in one text node and across nodes.
+# into three lines 6 px apart, in one text node and across nodes: a 16 px font's text rect is about
+# 18 px high, so each line's rect has its middle inside the rect of the line before it, where the
+# helper's first grouping (rects joined when a middle lies in the other's extent) made them one line.
 MEASURE_FIXTURE = """<!doctype html><style>body { margin: 0 } p { margin: 0; padding: 0; font: 16px/20px monospace }</style>
 <p id="one" style="width: 20ch">aaaa bbbb</p>
 <p id="two" style="width: 6ch">aaaa bbbb</p>
 <p id="padded" style="width: 20ch; padding: 10px 0">aaaa</p>
 <p id="mixed" style="width: 10ch">xx <span id="wrapped"><small style="font-size: 12px; line-height: 0">aaaa</small> bbbb cccc</span></p>
-<p id="tight" style="width: 6ch; line-height: 12px">aaaa bbbb cccc</p>
-<p id="tight-nodes" style="width: 6ch; line-height: 12px">aaaa <span>bbbb</span> cccc</p>"""
+<p id="tight" style="width: 6ch; line-height: 6px">aaaa bbbb cccc</p>
+<p id="tight-nodes" style="width: 6ch; line-height: 6px">aaaa <span>bbbb</span> cccc</p>"""
 
 
 @ROUNDS.step(50)
@@ -3788,8 +3790,9 @@ def measure_lines_round(run: Run, browser) -> None:
     height of the suite is taken with it: one line, two lines, and a wrapped inline element whose first
     line holds two font sizes. Its line count is 2, its height more than one line's; a padded paragraph
     of one line is one line at twice the line height (height over line-height would say 2). Text of
-    16 px at a line-height of 12 px wrapped into three lines is three lines, in one text node and across
-    nodes, although the rects of successive lines overlap (review of #2447). Every
+    16 px at a line-height of 6 px wrapped into three lines is three lines, in one text node and across
+    nodes, although each line's rect has its middle inside the one before it, which the helper's first
+    grouping joined into one line; the round checks that on the fixture's own rects (review of #2447). Every
     measurement names its method and the window's 400 x 300 CSS px at devicePixelRatio 1. A page of its
     own in a context of its own, closed after it: nothing of it reaches another step."""
     run.step("measure: lines by Range.getClientRects and the height in px, one line, two, a wrapped inline element")
@@ -3816,13 +3819,43 @@ def measure_lines_round(run: Run, browser) -> None:
         tops = page.locator("#mixed").evaluate("""(el) => { const range = document.createRange(); range.selectNodeContents(el);
           return new Set(Array.from(range.getClientRects()).map((r) => Math.round(r.top))).size; }""")
         assert tops > 2, f"the 12 px and 16 px words of #mixed start at the same top ({tops} tops): the grouping is not tested"
-        assert tight["lines"] == 3 and abs(tight["height"] - 36) <= 0.5, f"three tight lines in one text node: {tight}"
-        assert tight_nodes["lines"] == 3 and abs(tight_nodes["height"] - 36) <= 0.5, f"three tight lines across nodes: {tight_nodes}"
-        # And the tight lines overlap: each line's text rect starts above the bottom of the one before it.
-        overlap = page.locator("#tight").evaluate("""(el) => { const range = document.createRange(); range.selectNodeContents(el.firstChild);
-          const rs = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
-          return rs.length === 3 && rs.every((r, i) => i === 0 || r.top < rs[i - 1].bottom - 0.5); }""")
-        assert overlap, "the rects of #tight's lines do not overlap: the tight line-height is not tested"
+        assert tight["lines"] == 3 and abs(tight["height"] - 18) <= 0.5, f"three tight lines in one text node: {tight}"
+        assert tight_nodes["lines"] == 3 and abs(tight_nodes["height"] - 18) <= 0.5, f"three tight lines across nodes: {tight_nodes}"
+        # The control, on the tight fixtures' own rects: the helper's first grouping (46c901f0: sorted by
+        # top, a rect joined to the line when its middle lies in the line's extent or the line's middle in
+        # it) and, per pair of successive rects on different lines, whether their middles join them. That
+        # grouping must count fewer than three lines and join both pairs, or the fixture does not test the
+        # bug. Kept in this round: the guard in test_e2e_harness.py allows a Range's rects here alone.
+        old_grouping = """(el) => {
+          const rects = [], range = document.createRange();
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            range.selectNodeContents(node);
+            for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) rects.push(r);
+          }
+          const mid = (r) => (r.top + r.bottom) / 2, within = (y, r) => y >= r.top && y <= r.bottom;
+          let joined = 0, pairs = 0;
+          for (let i = 1; i < rects.length; i++) {
+            const a = rects[i - 1], b = rects[i];
+            if (b.top <= a.top + 0.5) continue;
+            pairs++;
+            if (within(mid(b), a) || within(mid(a), b)) joined++;
+          }
+          const lines = [];
+          for (const r of rects.slice().sort((a, b) => a.top - b.top)) {
+            const last = lines[lines.length - 1];
+            if (last && (within(mid(r), last) || within(mid(last), r))) {
+              last.top = Math.min(last.top, r.top); last.bottom = Math.max(last.bottom, r.bottom);
+            } else lines.push({ top: r.top, bottom: r.bottom });
+          }
+          return { old: lines.length, joined, pairs };
+        }"""
+        for sel in ("#tight", "#tight-nodes"):
+            control = page.locator(sel).evaluate(old_grouping)
+            assert control["old"] < 3 and control["pairs"] == 2 and control["joined"] == 2, (
+                f"{sel}: the first grouping counts {control['old']} line(s) and joins {control['joined']} of "
+                f"{control['pairs']} pairs of successive lines; the fixture must make it fail")
+            print(f"   control {sel}: the first grouping counts {control['old']} line(s), the helper 3", flush=True)
         for n, m in seen.items():
             print(f"   {n}: {measured_text(m)}", flush=True)
     finally:

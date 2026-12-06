@@ -678,6 +678,43 @@ def inline_measures(source: str) -> list[str]:
     return sorted(set(found))
 
 
+def old_grouping(rects: list[tuple]) -> int:
+    """The helper's first grouping (46c901f0), mirrored: rects (left, right, top, bottom) sorted by top,
+    one joined to the line when its middle lies in the line's extent or the line's middle in it."""
+    lines: list[list[float]] = []
+    for _, _, top, bottom in sorted(rects, key=lambda r: r[2]):
+        mid = (top + bottom) / 2
+        if lines and (lines[-1][0] <= mid <= lines[-1][1] or top <= sum(lines[-1]) / 2 <= bottom):
+            lines[-1] = [min(lines[-1][0], top), max(lines[-1][1], bottom)]
+        else:
+            lines.append([top, bottom])
+    return len(lines)
+
+
+def new_grouping(rects: list[tuple]) -> int:
+    """e2e_measure's grouping, mirrored: in flow order, a rect begins a line when it starts left of where
+    the one before it ended and lower, or lies wholly below it."""
+    lines = 1 if rects else 0
+    for (_, p_right, p_top, p_bottom), (left, _, top, _) in zip(rects, rects[1:]):
+        if (left < p_right - 0.5 and top > p_top + 0.5) or top >= p_bottom - 0.5:
+            lines += 1
+    return lines
+
+
+def tight_rects() -> dict:
+    """Synthetic rects of the round's tight fixtures (16 px monospace, a ch of 9.6 px, a text rect about
+    18.6 px high, line-height 6 px: lines 6 px apart, each rect centred on its 6 px line box), in flow
+    order. #tight: one text node, a rect per line. #tight-nodes: "aaaa " on line 1, the span's "bbbb" on
+    line 2, " cccc" with its space hanging at the end of line 2 and "cccc" on line 3."""
+    ch, high = 9.6, 18.6
+    top = [3 + 6 * i - high / 2 for i in range(3)]
+    line = lambda i, left, right: (left, right, top[i], top[i] + high)  # noqa: E731
+    return {
+        "#tight": [line(0, 0, 4 * ch), line(1, 0, 4 * ch), line(2, 0, 4 * ch)],
+        "#tight-nodes": [line(0, 0, 5 * ch), line(1, 0, 4 * ch), line(1, 4 * ch, 5 * ch), line(2, 0, 4 * ch)],
+    }
+
+
 def measure_cases() -> int:
     """One way to count lines (web/context/stack.md): e2e.py imports e2e_measure and measures no line
     count of its own; the guard finds the two old ways and leaves the helper's round alone; the helper's
@@ -707,6 +744,20 @@ def measure_lines_round(run, browser):
         ("measure: a reported measurement states count, height, method and the whole viewport",
          stated == "2 line(s), 40.0 px high, by Range.getClientRects at 390x844 CSS px, devicePixelRatio 3", stated),
     ]
+    # Synthetic control of the grouping (no JavaScript engine here; the browser round runs the real one
+    # on real rects): on the tight fixtures' expected geometry the first grouping counts fewer than three
+    # lines and the current one three, in both arrangements; on lines 12 px apart both counted three,
+    # which is why the round's line-height is 6 px (review of #2447).
+    for name, rects in tight_rects().items():
+        old, new = old_grouping(rects), new_grouping(rects)
+        cases.append((f"measure (synthetic): {name} at a 6 px line-height, the first grouping < 3, the current 3",
+                      old < 3 and new == 3, (old, new)))
+    spaced = [(0, 38.4, 12 * i - 3.3, 12 * i + 15.3) for i in range(3)]
+    cases.append(("measure (synthetic): lines 12 px apart do not tell the groupings apart",
+                  old_grouping(spaced) == new_grouping(spaced) == 3, (old_grouping(spaced), new_grouping(spaced))))
+    mixed = [(0, 28.8, 0, 18.6), (28.8, 57.6, 2.3, 16.3), (0, 86.4, 20, 38.6)]  # 16 px, then 12 px on line 1; line 2
+    cases.append(("measure (synthetic): two font sizes on one line, then a wrapped line, are two lines in both",
+                  old_grouping(mixed) == new_grouping(mixed) == 2, (old_grouping(mixed), new_grouping(mixed))))
     failed = 0
     for name, ok, detail in cases:
         failed += not ok

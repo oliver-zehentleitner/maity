@@ -432,8 +432,12 @@ CSS px, the robust number since it needs no grouping. Each measurement carries i
 viewport (`innerWidth`, `innerHeight` in CSS px, `devicePixelRatio`). The page function is one string;
 `with_measure` binds it into a check's own page function, so no caller writes its own count.
 `measure_lines_round` runs first of the rounds and holds it to one line, two lines, a padded line, a
-wrapped inline element whose first line mixes two font sizes, and 16 px text at a 12 px line-height
-wrapped into three lines, in one text node and across nodes; a failure states the whole measurement
+wrapped inline element whose first line mixes two font sizes, and 16 px text at a 6 px line-height
+wrapped into three lines, in one text node and across nodes. On those rects the round also runs the
+first grouping and requires it to count fewer than three lines, so every CI run shows the fixture
+catches that bug; at 12 px apart both groupings counted three, which the closing review of #2447 found
+(a synthetic control in `test_e2e_harness.py` repeats both groupings on the expected geometry). A
+failure states the whole measurement
 (count, height, method, viewport width, height and devicePixelRatio); `make check` fails when `e2e.py` counts
 lines with `lineHeight` or a Range's rects outside that round. A measurement stated in a pull request
 text or a review request names its method and viewport (CSS px width and height, devicePixelRatio);
