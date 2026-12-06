@@ -29,6 +29,7 @@ from maity_hub.auth.caller import (
     SESSION_ABSOLUTE,
     SESSION_COOKIE,
     Caller,
+    live_session_clause,
     session_expires_at,
     session_id_hash,
 )
@@ -440,21 +441,36 @@ def end_others(request: Request, caller: AnyCaller) -> JSONResponse:
     still owes the second step or the enrolment (§2.8.2, §2.8.5) is in no list and is one of
     them all the same: whoever holds it holds a first factor of the account."""
     current = _session_caller(caller)
-    now = clock.now()
     with engine_of(request).begin() as conn:
-        mine = _session(conn, current)
-        live = sessions.listing(conn, caller.principal_id, current, with_ended=False)
-        owing = conn.execute(
-            select(t.human_session).where(
-                t.human_session.c.human_id == caller.principal_id,
-                t.human_session.c.sign_in_complete.is_(False),
-                t.human_session.c.ended_at.is_(None),
-            )
-        ).all()
-        others = [row for row in [*live, *owing] if row.id_hash != current]
-        allowed = [row for row in others if sessions.refusal(mine, row, now) is None]
-        sessions.end(conn, allowed, "end_others")
+        end_other_sessions(conn, caller.principal_id, current)
         return JSONResponse(_listing(conn, caller.principal_id, current, with_ended=False))
+
+
+def end_other_sessions(conn: Connection, human_id: str, current: str) -> None:
+    """End the human's live sessions but `current`, as far as `current` may end them, in
+    `conn`'s transaction.
+
+    The others are read once, finished sign-ins and unfinished ones in the same statement,
+    and each row is held from that read on (`FOR UPDATE`). A second step that completes
+    meanwhile (`sessions.complete_sign_in`, which gives the session a new cookie hash)
+    either committed first, and the read waits for it and takes the session as it then
+    stands, or comes later, waits for this transaction and finds the session ended. Who may
+    end which is decided on the rows as held. They are ended by their public id, which a
+    completion never changes, not by the cookie hash that was read.
+
+    Only sessions live by `live_session_clause` are read: one that expired, by its age or by
+    its idle time, ended at its expiry and keeps that end."""
+    now = clock.now()
+    mine = _session(conn, current)
+    c = t.human_session.c
+    others = conn.execute(
+        select(t.human_session)
+        .where(c.human_id == human_id, c.public_id != mine.public_id, live_session_clause(now))
+        .order_by(c.public_id)  # one order for two such calls of one human
+        .with_for_update()
+    ).all()
+    allowed = [row.public_id for row in others if sessions.refusal(mine, row, now) is None]
+    sessions.end_where(conn, c.public_id.in_(allowed), "end_others")
 
 
 def _session_caller(caller: Caller) -> str:

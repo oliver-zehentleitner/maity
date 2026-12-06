@@ -575,6 +575,46 @@ own first. A committed claim would also make a deadlock's retry find its own non
 PostgreSQL, which needs the request identity 05c462cb gives only the process's window.
 
 
+## "End my other sessions" reads its candidates once, holds their rows, and ends them by their public id
+
+**Id:** 78dddeda-1d28-4349-b73a-333c5a29ab89
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-3bbsg1esb6nv and the review of its pull request, 2026-12-06; `docs/api.md` §2.6.5, §2.8.2, §2.8.5
+**Revisit when:** something other than `sessions.complete_sign_in` rewrites a session's `id_hash`, completion takes a lock of the human's, or a second step's own life becomes part of `live_session_clause`
+
+`POST /auth/sessions/end-others` (`end_other_sessions` in `routes/auth.py`) ends the caller's other
+sessions, the ones that still owe the second factor or the enrolment included: they are in no session
+list, and whoever holds one holds a first factor of the account. It reads the others in one statement,
+finished or not, live by `live_session_clause`, with a row lock (`FOR UPDATE`, ordered by `public_id`),
+decides `sessions.refusal` on the held rows, and ends them by `public_id`.
+
+**Reason:** a second step that completes (`sessions.complete_sign_in`) gives the session a new
+`id_hash`, the table's key, and holds nothing but its own row's lock while it does. Two reads under
+READ COMMITTED (the session list, then the unfinished sign-ins) leave a session that completes between
+them in neither, and an end by the hash that was read matches nothing once the hash has changed, so an
+eligible session stayed live. The row lock is the one thing this call and a completion share: a
+completion that committed first is ended as the session it became, a later one waits and finds the
+session ended. `public_id` never changes. Only live rows are read, so a sign-in that already expired
+keeps `expired` as its end.
+
+The lock itself is shown only by a two-writer test that runs on PostgreSQL and MariaDB (SQLite ignores
+`FOR UPDATE`); the end by `public_id` and the expired rows are tested on every database. Chosen while
+building, not confirmed by a maintainer.
+
+**Rejected alternatives:**
+- One `UPDATE` that restates who may end which session in SQL: a second copy of `sessions.refusal`,
+  and the end's other effects (waits, device codes, records) need the rows anyway.
+- The human's row or the account lock as the serialiser: a completion takes neither before it writes
+  its session, so it would have to change, and it would add an order of human before session.
+- Ending by the hash under the row lock: right on a server database, but it keeps the stale-key
+  pattern and cannot be shown on SQLite.
+
+**Known and left:** a session that signs in after the read is no candidate and stays; a second-step
+session past its step life (5 or 15 minutes) but inside its session life is still live by the shared
+condition and is ended as `end_others`.
+
 ## A sign-in's confirmation is stored on its session, carried over from the read marks once
 
 **Id:** f5611a2e-9219-4e5e-a816-5700da32a47c
