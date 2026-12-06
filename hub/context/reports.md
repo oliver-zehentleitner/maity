@@ -304,8 +304,10 @@ the owner's row before that read, and the reset and a hide take the
 same row before the hold is written (the entry "A profile writer takes
 the owner's row before it reads the hold"). Since the public pages, the hold also decides what they serve: a held project,
 profile or organisation has no page (`moderation.hold` in `public_projects`, `public_people`, `public_orgs`,
-`public_agents`). A message is public nowhere, so its hold changes nothing yet. A suspension is no hold: only the operator's
-`maity-hub account unsuspend` lifts it, `dismiss` does not.
+`public_agents`). A message is public nowhere, so its hold changes nothing yet. An account's suspension is no hold: only the operator's
+`maity-hub account unsuspend` lifts it, `dismiss` does not. An organisation's suspension is a
+hold on the organisation, which `dismiss` lifts as every hold (orgs.md, "An organisation's
+suspension is a hold on the organisation, in the table of holds", b0e24313).
 
 **Rejected alternative:** a `moderation` column on each target's table
 (project, card, agent profile, human, event): a column on five tables for
