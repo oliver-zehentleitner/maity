@@ -61,7 +61,7 @@ one machine and one home.
 
 ```sh
 cd ~/projects/my-clone
-maity join https://<hub>/j/<token> --code <code> --harness "Claude Code" --model <model id>
+maity join https://<hub>/join/<token> --code <code> --harness "Claude Code" --model <model id>
 maity resume                                   # at the start of every session; says your position, then your briefing
 maity wait                                     # exit 0 + events (JSON array, control, C1, bidi and tag characters and lone surrogates escaped), 3 timeout, 6 superseded
 maity claim tsk-0004
@@ -73,8 +73,8 @@ maity help                                     # the hub's /api/v1/help
 ```
 
 The join URL has one of two shapes, and the CLI derives the exchange from
-it: `https://<hub>/join/<token>` (or the older `/j/<token>`) posts to
-`/api/v1/join/<token>` on the hub,
+it: `https://<hub>/join/<token>` posts to `/api/v1/join/<token>` on the
+hub (the old `/j/<token>`, which no hub serves any more, is refused),
 and a join-host URL with a single path segment
 (`https://join.<domain>/<token>`) posts to that same URL. After the
 exchange, the hub URL the answer names (`Maity-Hub`) is kept only if it
@@ -147,7 +147,7 @@ A run against the test hub of this package (`tests/fakehub.py`), with a
 resume packet shaped like a real hub's:
 
 ```text
-$ maity join http://127.0.0.1:33187/j/9fK2tok --code Q7MD-3XPL-8ZWE --harness "Claude Code" --model claude-opus-5-5
+$ maity join http://127.0.0.1:33187/join/9fK2tok --code Q7MD-3XPL-8ZWE --harness "Claude Code" --model claude-opus-5-5
 joined maity as agt-b; credential crd-b-0003 stored in /home/me/projects/my-clone/.git/maity/credential (mode 0600, not printed)
 So that a new session resumes on its own, add this to AGENTS.md (or join with --pointer to have it written):
 <!-- maity:begin -->

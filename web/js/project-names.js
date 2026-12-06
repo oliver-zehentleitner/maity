@@ -64,7 +64,7 @@ window.Maity = window.Maity || {};
         error.textContent = "";
         input.removeAttribute("aria-invalid");
         const slug = input.value.trim();
-        if (slug === p.slug) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("names.unchanged"))); return; }
+        if (slug === p.slug) { status.ok(M.t("names.unchanged")); return; }
         if (!rule.test.test(slug)) { fail(rule.text); return; }
         if (!window.confirm(M.t("names.rename.confirm", { from: p.full_name, to: owner + "/" + slug }))) return;
         button.disabled = true;

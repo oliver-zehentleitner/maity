@@ -147,6 +147,15 @@ def replace_setting(
     )
     if content == old_content:
         return False, old, None
+    briefing = (content or {}).get("briefing")
+    if briefing is not None and briefing != (old_content or {}).get("briefing"):
+        from maity_hub import briefing_texts
+
+        if not briefing_texts.is_plain(briefing):
+            # The project's briefing text (§6.28), checked as every briefing text is, before
+            # the setting or the text is written. A briefing stored before the rule and left as
+            # it is stays, so a later change of the check-in alone is not refused.
+            raise invalid({"settings.onboarding.briefing": "control_character"})
     if body is not None:
         validate(conn, project, body)
     if by is None:
@@ -164,20 +173,6 @@ def replace_setting(
         return True, None, None
     stored = {**content, **metadata}
     return True, stored, {**metadata, "check_in_with": content.get("check_in_with")}
-
-
-def briefing(project: Any, membership: Any) -> dict[str, Any]:
-    if membership.briefing is not None:
-        return {"briefing": membership.briefing, "briefing_source": "membership"}
-    value = settings(project)
-    if value.get("briefing") is not None:
-        return {
-            "briefing": value["briefing"],
-            "briefing_source": "project",
-            "briefing_by": value.get("by"),
-            "briefing_version": value.get("version"),
-        }
-    return {"briefing": None, "briefing_source": None}
 
 
 def hint(

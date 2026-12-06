@@ -112,7 +112,7 @@ def test_join_prints_the_exchange_headers_cleaned(
         return dataclasses.replace(result, project=EVIL, member_id=EVIL, credential_id=EVIL)
 
     monkeypatch.setattr(hub, "exchange", exchange)
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert cli.main(["join", url, "--code", fakehub.CODE, "--no-resume"]) == cli.EXIT_OK
     out = output(capsys)
     assert_clean(out)
@@ -223,7 +223,7 @@ def test_join_pointer_with_a_linked_agents_md_writes_nothing_and_prints_the_bloc
     outside = tmp_path / "outside.txt"
     outside.write_text("keep me\n")
     (clone / "AGENTS.md").symlink_to(outside)
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
     err = capsys.readouterr().err
     assert code == cli.EXIT_OK, err
@@ -340,7 +340,7 @@ def test_join_pointer_prints_the_block_when_opening_the_file_fails(
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(pointer._Root, "open", fails)
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
     err = capsys.readouterr().err
     assert code == cli.EXIT_OK, err
@@ -486,7 +486,7 @@ def test_join_pointer_refuses_claude_md_when_looking_it_up_fails(
         return real(self, name)
 
     monkeypatch.setattr(pointer._Root, "lstat", lstat)
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
     err = capsys.readouterr().err
     assert code == cli.EXIT_OK, err

@@ -343,7 +343,7 @@ def test_join_ends_with_the_onboarding(
     clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("POST", "/api/v1/me/resume")] = lambda seen: (200, packet())
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert cli.main(["join", url, "--code", fakehub.CODE, "--no-pointer"]) == cli.EXIT_OK
     captured = capsys.readouterr()
     assert captured.out.startswith("Your briefing")

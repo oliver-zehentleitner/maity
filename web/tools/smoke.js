@@ -2057,6 +2057,53 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(refNames.length > 0 && refNames.every((k) => typeof win.Maity.memberRefs[k] === "function" && win.Maity.dom[k] === win.Maity.memberRefs[k])
     && win.Maity.dom.word === win.Maity.words.word && typeof win.Maity.trust.bringing === "function" && win.Maity.bringing === undefined,
     "dom.js split: every moved helper is the same function under both names; M.trust.bringing replaces M.bringing");
+  // One way to say a success, the hub's field refusals and a form field (tsk-d2mm4pwvwzza). A case
+  // reads false, never throws, where its helper is gone, so each fails on its own.
+  const formTry = (fn) => { try { return fn(); } catch (e) { return false; } };
+  const okLine = win.Maity.statusLine();
+  okLine.fail("", { message: "refused" });
+  const okSpan = formTry(() => { okLine.ok("Saved."); return okLine.el.childNodes[0]; });
+  expect(!!okSpan && okLine.el.className === "send-status" && okLine.el.childNodes.length === 1 && okSpan.tagName === "SPAN"
+    && okSpan.className === "ok" && okLine.el.textContent === "Saved.",
+    "statusLine.ok: the failure goes, the words stand in one span.ok, as the views built it by hand");
+  const frNodes = { title: win.Maity.dom.h("p", null, "old") };
+  const frSaid = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "too_long", "pages.x": "invalid", slug: "taken" } } },
+    { at: frNodes, reasons: { too_long: () => "Too long.", taken: () => "Taken." }, labels: { slug: () => "Name" } }));
+  expect(!!frSaid && frNodes.title.textContent === "Too long." && frSaid.at.length === 1 && frSaid.at[0] === frNodes.title
+    && frSaid.message === "pages.x: invalid; Name: Taken.",
+    "fieldRefusal: a field with a node is said there, the rest in the hub's order as label: words, joined by '; ' " + JSON.stringify(frSaid && frSaid.message));
+  const frLine = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { a_b: "x" } } }, { reasons: (r, f) => f + "=" + r, line: (f, w) => "[" + w + "]" }));
+  expect(!!frLine && frLine.message === "[a_b=x]" && frLine.at.length === 0, "fieldRefusal: reasons and line as functions of the field");
+  const frBlankNode = win.Maity.dom.h("p", null, "");
+  const frBlank = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "" } } }, { at: { title: frBlankNode } }));
+  const frBlankAt = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "" } } }, { at: { title: frBlankNode }, atBlank: true }));
+  const frNull = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: null } } }, { at: { title: frBlankNode } }));
+  expect(!!frBlank && frBlank.at.length === 0 && frBlank.message === "title: " && !!frBlankAt && frBlankAt.at.length === 1
+    && !!frNull && frNull.at.length === 0,
+    "fieldRefusal: a field with a blank or null reason is not said at its node, unless atBlank");
+  expect(formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: {} } })) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: ["title"] } })) === null,
+    "fieldRefusal: an empty fields object or a list names no fields: null");
+  expect(formTry(() => win.Maity.fieldRefusal({ code: "conflict", details: { fields: { a: "x" } } })) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: {} })) === null
+    && formTry(() => win.Maity.fieldRefusal(undefined)) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "conflict", details: { fields: { a: "x" } } }, { anyCode: true }).message) === "a: x"
+    && formTry(() => win.Maity.dom.invalidFields({ code: "invalid", details: { fields: { a: "x" } } }).a) === "x"
+    && formTry(() => win.Maity.dom.invalidFields({ code: "forbidden", details: { fields: { a: "x" } } })) === null,
+    "fieldRefusal and invalidFields: only an invalid refusal's fields, any code's with anyCode");
+  const fdInput = win.Maity.dom.h("input", { type: "url" });
+  const fd = formTry(() => win.Maity.dom.field("repo-url", "Repository", fdInput, "The hint."));
+  const fdKinds = fd ? fd.nodes.map((n) => n.tagName + "#" + (n.getAttribute("for") || n.getAttribute("id") || "") + "." + n.className) : [];
+  expect(!!fd && JSON.stringify(fdKinds) === JSON.stringify(["LABEL#repo-url.", "INPUT#repo-url.", "P#repo-url-hint.hint", "P#repo-url-error.field-error"])
+    && fdInput.getAttribute("aria-describedby") === "repo-url-hint repo-url-error" && fd.error.getAttribute("role") === "alert"
+    && fd.nodes[0].textContent === "Repository" && fd.nodes[2].textContent === "The hint.",
+    "dom.field: label, control, hint and error with the ids and aria-describedby the forms had " + JSON.stringify(fdKinds));
+  const fdBare = formTry(() => win.Maity.dom.field("public-bio", "Bio", win.Maity.dom.h("input", { type: "text" })));
+  expect(!!fdBare && fdBare.nodes.length === 3 && fdBare.input.getAttribute("aria-describedby") === "public-bio-error" && fdBare.input.getAttribute("id") === "public-bio",
+    "dom.field: without a hint, the control is described by its error alone");
+  const fdFailed = formTry(() => { fd.fail("Not a repository."); return fd.error.textContent === "Not a repository." && fdInput.getAttribute("aria-invalid") === "true"; });
+  const fdCleared = formTry(() => { fd.clear(); return fd.error.textContent === "" && fdInput.getAttribute("aria-invalid") === undefined; });
+  expect(fdFailed && fdCleared, "dom.field: fail says the error and marks the control invalid, clear takes both back");
 
   await go("#/maintainer/maity/board");
   expect(!main.querySelector(".error"), "board renders");
@@ -26615,6 +26662,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("admin-sign-in-device_code").checked = false;
     await siSubmit();
     expect(JSON.stringify(siPatches[0]) === JSON.stringify({ device_code: false }) && text(siSection()).includes("Saved"), "sign-in: only the changed switch is sent");
+    // A refusal that names a field of the form without a reason is no answer at that field: the save's
+    // failure is said, the status line not cleared (tsk-d2mm4pwvwzza, review of #2449). With a reason it
+    // stands at the field, the status line empty.
+    {
+      const siRefuse = (fields) => { win.Maity.api.patch = () => Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, "/admin/settings/sign-in", "invalid", { fields })); };
+      byId("admin-sign-in-device_code").checked = true;
+      siRefuse({ device_code: "" });
+      await siSubmit();
+      expect(text(siSection()).includes("Not saved: ") && !text(byId("admin-sign-in-device_code-error")),
+        "sign-in: a field refused without a reason falls back to the save's failure " + text(siSection()).slice(-160));
+      siRefuse({ device_code: null });
+      await siSubmit();
+      expect(text(siSection()).includes("Not saved: ") && !text(byId("admin-sign-in-device_code-error")),
+        "sign-in: a field refused with a null reason falls back to the save's failure " + text(siSection()).slice(-160));
+      siRefuse({ device_code: "invalid" });
+      await siSubmit();
+      expect(!text(siSection()).includes("Not saved: ") && text(byId("admin-sign-in-device_code-error")) === win.Maity.t("admin_sign_in.error.invalid"),
+        "sign-in: a field refused with a reason is said at the field " + text(siSection()).slice(-160));
+      win.Maity.api.patch = (p, b) => { if (p === "/admin/settings/sign-in") siPatches.push(b); return siPatch(p, b); };
+      await redraw();
+    }
     // Without mail ready the choice is not offered, and the section says why.
     const siGet = win.Maity.api.get;
     win.Maity.api.get = async (p, o) => { const v = await siGet(p, o); return p === "/admin/settings/sign-in" ? Object.assign(v, { missing: ["mail"], email_link_available: false }) : v; };
@@ -26783,6 +26851,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await lmSubmit();
   expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
     "limits: a refusal of a field not shown here is said in the status line");
+  // A field of the form refused without a reason is no answer at that field either: the save's failure
+  // is said (tsk-d2mm4pwvwzza, review of #2449); with a reason it stands at the field, the status line empty.
+  const lmRefuse = (fields) => { win.Maity.api.patch = () => Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, "/admin/settings/limits", "invalid", { fields })); };
+  lmRefuse({ max_agents_per_human: "" });
+  await lmSubmit();
+  expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
+    "limits: a field refused without a reason falls back to the save's failure " + text(lmSection()).slice(-160));
+  lmRefuse({ max_agents_per_human: null });
+  await lmSubmit();
+  expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
+    "limits: a field refused with a null reason falls back to the save's failure " + text(lmSection()).slice(-160));
+  lmRefuse({ max_agents_per_human: "out_of_range" });
+  await lmSubmit();
+  expect(!text(lmSection()).includes("Not saved: ") && text(byId("limits-max_agents_per_human-error")) === "A whole number from 1 to 10000.",
+    "limits: a field refused with a reason is said at the field " + text(lmSection()).slice(-160));
   win.Maity.api.patch = lmPatch;
   // The admin cases below count the mail settings' writes only.
   for (let i = adminWrites.length - 1; i >= 0; i--) if (adminWrites[i][0] === "/admin/settings/limits") adminWrites.splice(i, 1);

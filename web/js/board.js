@@ -977,8 +977,7 @@ window.Maity = window.Maity || {};
         status.fail((reason) => M.t("board.could_not_refresh", { done, reason }), err);
         return true;
       }
-      status.done();
-      append(status.el, h("span", { class: "ok" }, done));
+      status.ok(done);
       return true;
     }
 
@@ -1702,8 +1701,7 @@ window.Maity = window.Maity || {};
         clear(formBox);
         newButton.setAttribute("aria-expanded", "false");
         const done = M.t("board.created", { id: created.id, status: statusWord(created.status) });
-        status.done();
-        append(status.el, h("span", { class: "ok" }, done));
+        status.ok(done);
         try {
           await reload("move:" + created.id);
         } catch (err) {

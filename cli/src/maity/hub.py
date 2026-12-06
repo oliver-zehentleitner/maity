@@ -235,9 +235,10 @@ class _Bounded:
 
 
 # The path segments whose next segment is a secret, compared case-folded and %-decoded:
-# a join link's token (`/join/`, `/j/`), a runner's pairing link (`/r/`, `…/runners/pair/`),
-# an invitation's (`/i/`, `/invite/`, `/api/v1/invitations/`). Under `/mail/` every segment
-# after the page's name is one (`/mail/verify/<token>`, `/mail/sign-in/<token>`, …).
+# a join link's token (`/join/`; `/j/` too, which no hub serves any more but an old link pasted
+# into a message still carries), a runner's pairing link (`/r/`, `…/runners/pair/`), an
+# invitation's (`/i/`, `/invite/`, `/api/v1/invitations/`). Under `/mail/` every segment after
+# the page's name is one (`/mail/verify/<token>`, `/mail/sign-in/<token>`, …).
 TOKEN_PREFIXES = frozenset({"join", "j", "r", "i", "invite", "invitations", "pair"})
 # A lone segment of lower-case letters and hyphens, as written, is a route (`/skill`, `/help`,
 # `/join`), not a token: a token (22 characters of `[A-Za-z0-9_-]`, §3.1) is all of them
@@ -355,12 +356,12 @@ def shown_origin(url: str) -> str:
 
 def join_target(url: str) -> str:
     """Where `maity join` sends the exchange, from the URL's shape (docs/api.md §13): a
-    `/join/<token>`, `/j/<token>` or `/api/v1/join/<token>` URL → `POST /api/v1/join/<token>` on
-    that host; a
-    URL whose path is one segment (a join host, §1.1) → `POST` to that same URL."""
+    `/join/<token>` or `/api/v1/join/<token>` URL → `POST /api/v1/join/<token>` on that host; a
+    URL whose path is one segment (a join host, §1.1) → `POST` to that same URL. The old
+    `/j/<token>` shape is refused here: no hub has served it since the legacy routes went."""
     base = hub_base(url)
     path = urllib.parse.urlsplit(url.strip()).path.rstrip("/")
-    for prefix in ("/join/", "/j/", f"{API}/join/"):
+    for prefix in ("/join/", f"{API}/join/"):
         token = path[len(prefix) :]
         if path.startswith(prefix) and token and "/" not in token:
             return f"{base}{API}/join/{segment(urllib.parse.unquote(token))}"

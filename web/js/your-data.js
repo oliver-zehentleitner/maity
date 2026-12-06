@@ -52,8 +52,7 @@ window.Maity = window.Maity || {};
         const doc = await M.stepUp.run(() => M.api.get("/me/export"), ask, M.t("data.export.step_up"));
         const day = String(doc.exported_at || new Date().toISOString()).slice(0, 10);
         M.yourData.save("maity-export-" + ctx.me.handle + "-" + day + ".json", JSON.stringify(doc, null, 2));
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("data.export.saved")));
+        status.ok(M.t("data.export.saved"));
       } catch (err) {
         if (err.code === "cancelled") status.done();
         else status.fail(M.t("data.export.failed"), said(err));

@@ -235,7 +235,7 @@ window.Maity = window.Maity || {};
       relabel();
       await load();
       draw();
-      if (words) { status.done(); append(status.el, h("span", { class: "ok" }, words)); }
+      if (words) status.ok(words);
     }
     async function markAll() {
       // Security alerts are among what it covers: asked first, declined, nothing.
