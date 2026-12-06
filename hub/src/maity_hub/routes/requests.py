@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import heapq
 import json
@@ -1263,8 +1262,7 @@ def _shown(views: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _next_cursor(sort: str, key: list[Any]) -> str:
-    token = json.dumps({"s": sort, "k": key})
-    return base64.urlsafe_b64encode(token.encode()).decode().rstrip("=")
+    return paging.encode_cursor({"s": sort, "k": key})
 
 
 def _cursor_key(cursor: str, sort: str) -> list[Any]:
@@ -1274,7 +1272,7 @@ def _cursor_key(cursor: str, sort: str) -> list[Any]:
     not parse or has no zone, a handle or an id that cannot be bound. Before, a wrongly typed
     `k` reached a comparison in `_page` and failed as a 500 (tsk-ybc2ma72dzvq item 4)."""
     try:
-        raw = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        raw = paging.decode_cursor(cursor)
         after_sort, after_key = raw["s"], raw["k"]
     except (ValueError, KeyError, TypeError):
         raise invalid({"cursor": "invalid"}) from None

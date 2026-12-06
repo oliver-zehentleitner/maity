@@ -6,7 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from maity_hub import clock, contract_text, errors, forge, forge_access
+from maity_hub import clock, contract_text, errors, forge, forge_access, http_cache
 from maity_hub.access import Membership, membership
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, reader_of
@@ -74,14 +74,6 @@ def read_contract(slug: str, card_id: str, request: Request, caller: AnyCaller) 
     return JSONResponse(shown)
 
 
-def _matches(header: str | None, etag: str) -> bool:
-    """Whether `If-None-Match` names `etag`, weak or strong, or is `*`."""
-    if not header:
-        return False
-    tags = [tag.strip() for tag in header.split(",")]
-    return "*" in tags or any(tag.removeprefix("W/") == etag for tag in tags)
-
-
 @router.get("/projects/{owner}/{slug}/contract")
 def read_whole_contract(slug: str, request: Request, caller: AnyCaller) -> Response:
     """The file `settings.contract_path` names, whole, with its table of contents (§6.8
@@ -111,6 +103,6 @@ def read_whole_contract(slug: str, request: Request, caller: AnyCaller) -> Respo
         raise invalid({error.field: error.reason}) from None
     etag = shown.pop("etag")
     headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
-    if _matches(request.headers.get("If-None-Match"), etag):
+    if http_cache.not_modified(request, etag):
         return Response(status_code=304, headers=headers)
     return JSONResponse(shown, headers=headers)

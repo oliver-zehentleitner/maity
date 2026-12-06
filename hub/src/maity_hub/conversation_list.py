@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from itertools import islice
 from types import SimpleNamespace
 from typing import Any
 
@@ -24,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from maity_hub import chat_gate, chat_meat_proxy, events, group_chats, mentions, outside_chat
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.chunks import slices
 from maity_hub.views import principal_ids, ts
 
 PREVIEW = 200  # code points (§9)
@@ -74,12 +74,6 @@ def _sender(senders: dict[int, str], row: Any) -> str | None:
     return found
 
 
-def _chunks(items: Sequence[Any]) -> Iterable[Sequence[Any]]:
-    it = iter(items)
-    while batch := tuple(islice(it, CHUNK)):
-        yield batch
-
-
 def _after(key: Key, seq: int, mines: dict[str, Any] | None = None) -> Any:
     """Messages of the chat `key` past `seq`, but those in the hidden isolation windows of the
     caller's membership in that project (§6.2), when `mines` names it."""
@@ -95,7 +89,7 @@ def _latest(
 ) -> dict[Key, Any]:
     """Per chat the newest message after its window: the whole row."""
     found: dict[Key, Any] = {}
-    for batch in _chunks(list(windows)):
+    for batch in slices(list(windows), CHUNK):
         newest = (
             select(
                 t.event.c.project_id,
@@ -114,7 +108,7 @@ def _latest(
 def _counts(conn: Connection, mines: dict[str, Any], seen: dict[Key, int]) -> dict[Key, int]:
     """Per chat the messages past `seen` that the caller did not write."""
     counted: dict[Key, int] = {}
-    for batch in _chunks(list(seen)):
+    for batch in slices(list(seen), CHUNK):
         for project_id, chat, n in conn.execute(
             select(t.event.c.project_id, t.event.c.conversation_id, func.count())
             .where(
@@ -574,7 +568,7 @@ def _unread(
     seen = _seen(conn, mines, windows)
     unread = _counts(conn, mines, seen)
     mentioned: dict[Key, int] = {}
-    for batch in _chunks(list(seen)):
+    for batch in slices(list(seen), CHUNK):
         for project_id, chat, redacted, payload, audience in conn.execute(
             select(
                 t.event.c.project_id,

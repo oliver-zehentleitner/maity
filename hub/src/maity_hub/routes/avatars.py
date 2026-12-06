@@ -16,12 +16,11 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection
 
-from maity_hub import avatars, idempotency, images, moderation, motifs, orgs
+from maity_hub import avatars, http_cache, idempotency, images, moderation, motifs, orgs
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.routes.agents import owned
-from maity_hub.routes.project_images import _matches
 
 router = APIRouter()
 
@@ -43,7 +42,7 @@ def _side(request: Request) -> int:
 
 def _image(request: Request, data: bytes, tag: str, headers: dict[str, str]) -> Response:
     headers = {**headers, "ETag": tag}
-    if _matches(request.headers.get("if-none-match"), tag):
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     return Response(content=data, media_type="image/png", headers=headers)
 

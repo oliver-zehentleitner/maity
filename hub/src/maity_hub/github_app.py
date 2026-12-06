@@ -11,7 +11,6 @@ which follows no redirect (§11.4).
 
 from __future__ import annotations
 
-import base64
 import http.client
 import json
 import re
@@ -27,7 +26,7 @@ from typing import Any
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from maity_hub import forge
+from maity_hub import b64url, forge
 
 SETTINGS = (
     "MAITY_FORGE_GITHUB_APP_ID",
@@ -79,9 +78,7 @@ class GitHubApp:
         signing_input = f"{_b64(header)}.{_b64(payload)}".encode()
         key = _load_key(self.private_key)
         signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
-        return (
-            signing_input.decode() + "." + base64.urlsafe_b64encode(signature).rstrip(b"=").decode()
-        )
+        return signing_input.decode() + "." + b64url.encode(signature)
 
     # --- the App's reads (with its JWT) --------------------------------------------------
 
@@ -322,7 +319,7 @@ def _load_key(pem: str) -> rsa.RSAPrivateKey:
 
 def _b64(value: dict[str, Any]) -> str:
     raw = json.dumps(value, separators=(",", ":")).encode()
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    return b64url.encode(raw)
 
 
 def _expiry(value: Any) -> float | None:

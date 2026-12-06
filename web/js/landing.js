@@ -436,11 +436,7 @@ window.Maity = window.Maity || {};
         lang = tag;
         draw();
       });
-      const tabs = h("div", { class: "lp-tabs", role: "group", "aria-label": M.t("landing.languages") }, langs.map((l) => {
-        const b = h("button", { type: "button", translate: "no", "aria-pressed": String(l === lang) }, l);
-        b.addEventListener("click", () => { lang = l; draw(); });
-        return b;
-      }));
+      const tabs = M.langTabs(M.t("landing.languages"), langs, lang, (l) => { lang = l; draw(); });
       const footer = draft.footer;
       footer.social = footer.social || [];
       const social = h("ol", { class: "lp-items" }, footer.social.map((x, k) => h("li", { class: "lp-item" },
@@ -678,11 +674,7 @@ window.Maity = window.Maity || {};
         lang = tag;
         draw();
       });
-      const tabs = h("div", { class: "lp-tabs", role: "group", "aria-label": M.t("legal.languages", { page: label }) }, langs.map((l) => {
-        const b = h("button", { type: "button", translate: "no", "aria-pressed": String(l === lang) }, l);
-        b.addEventListener("click", () => { lang = l; draw(); });
-        return b;
-      }));
+      const tabs = M.langTabs(M.t("legal.languages", { page: label }), langs, lang, (l) => { lang = l; draw(); });
       const save = h("button", { type: "submit", class: "primary" }, LEGAL_WORDS[key].save());
       const unset = current ? h("button", { type: "button", class: "danger" }, M.t("legal.take_down")) : null;
       if (unset) {
