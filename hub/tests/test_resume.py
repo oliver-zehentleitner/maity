@@ -91,6 +91,7 @@ def test_the_packet_has_every_part_of_the_contract(
         "isolated": None,  # §6.2
         "briefing": None,
         "briefing_source": None,
+        "discuss_first": {"on": False, "source": "preference"},  # §19.4: the owner's switch
         "chat_url": f"https://hub.example/maintainer/maity/chat/{agent.id}",  # §5.2
         "bridges": [],  # §2.3: nobody lends it their hands
         "bridging_for": [],  # and it lends its hands to nobody

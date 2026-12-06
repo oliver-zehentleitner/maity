@@ -336,7 +336,28 @@ window.Maity = window.Maity || {};
     return field;
   }
 
+  // The hub's refusal of fields (docs/api.md §6.2: `invalid` with details.fields, field → reason),
+  // or null for any other refusal.
+  const invalidFields = (err) => (err && err.code === "invalid" && err.details && err.details.fields) || null;
+  // One form field: its label, the control, a hint if given and a p.field-error, which takes no
+  // space while empty (web/context/rendering.md). The ids smoke and e2e find stay as forms had
+  // them: the control `id`, the hint `<id>-hint`, the error `<id>-error`, the control described
+  // by both. fail(text) says the error at the field, marks the control aria-invalid and focuses
+  // it; clear() takes both back.
+  function field(id, label, input, hint) {
+    input.setAttribute("id", id);
+    input.setAttribute("aria-describedby", (hint ? id + "-hint " : "") + id + "-error");
+    const hintEl = hint ? h("p", { class: "hint", id: id + "-hint" }, hint) : null;
+    const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
+    return {
+      input, error,
+      nodes: [h("label", { for: id }, label), input, hintEl, error].filter(Boolean),
+      fail: (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); input.focus(); },
+      clear: () => { error.textContent = ""; input.removeAttribute("aria-invalid"); },
+    };
+  }
+
   // The member helpers (memberRef, handleOf, mentionSpans, …) are js/member-ref.js's and the
   // contract's words js/words.js's; each adds its names to M.dom as it loads (web/context/rendering.md).
-  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter };
+  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter, invalidFields, field };
 })(window.Maity);

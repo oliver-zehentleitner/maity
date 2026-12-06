@@ -943,7 +943,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-a",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -960,7 +961,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-b",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -977,7 +979,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-c",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -994,7 +997,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-d",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -1011,7 +1015,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/reviewer",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -1028,7 +1033,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/shop-dev",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -1045,7 +1051,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/spare",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       }
     ],
     "next_cursor": null
@@ -3619,6 +3626,7 @@ window.MAITY_FIXTURES = {
         "capabilities": [
           "tag"
         ],
+        "discuss_first": null,
         "display_name": "Agent A",
         "expert_for": null,
         "expert_sources": [],

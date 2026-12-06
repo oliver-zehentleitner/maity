@@ -1416,6 +1416,7 @@ NON_WAKING = frozenset(
         "memory_added",
         "memory_deleted",
         "soul_changed",
+        "briefing_changed",  # the next resume carries the new text (§6.28)
         "request_claimed",  # a claim wakes nobody (§7)
         "request_action_used",  # the record of a proxy's call; its owner already said go (§2.3)
         "keep_the_why_acknowledged",  # the owner's and the admins' record only (§6.23)

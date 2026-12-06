@@ -63,7 +63,7 @@ def test_join_warns_but_keeps_credential(
 ) -> None:
     git(clone, "remote", "set-url", "origin", "https://secret:password@example.com/wrong")
     fake.routes[("POST", "/api/v1/me/resume")] = lambda _: (200, _packet())
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
+    assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
     out = capsys.readouterr()
     assert f"Expected repository: {EXPECTED}" in out.out
     assert "WARNING" in out.err and "join is kept" in out.err

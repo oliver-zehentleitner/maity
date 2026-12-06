@@ -104,6 +104,7 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "restricted_texts",
         "cross_chats",
         "preferences_versions",
+        "briefing_versions",  # §6.28: the account's own briefing texts, every version
         "account_records",
         "invitations",
         "join_links",

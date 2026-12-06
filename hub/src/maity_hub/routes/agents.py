@@ -41,6 +41,8 @@ router = APIRouter()
 
 # The profiles one human deletes in a day (§6.3): deleting one is rare.
 PROFILE_DELETIONS_DAY = Limiter(10, 86400, name="routes.agents.PROFILE_DELETIONS_DAY")
+# What `project_texts` takes (§6.3): a change applies at once with a notice, or waits for a go.
+PROJECT_TEXTS = ("consent_at_join", "consent_per_change")
 
 
 class AgentCreate(Strict):
@@ -56,6 +58,8 @@ class AgentPatch(Strict):
     # null: any project; a list of full names limits where the agent may go (§6.3)
     allowed_projects: Any = None
     avatar_motif: Any = None  # a motif's name or null (§6.10), checked against the set
+    # How another owner's project's briefing changes reach it (§6.3, §6.28).
+    project_texts: Any = None
 
 
 def load_agent(conn: Connection, agent_id: str) -> dict[str, Any]:
@@ -224,6 +228,10 @@ def patch_agent(
             values.update(git_name=git.name if git else None, git_email=git.email if git else None)
         if "allowed_projects" in given:  # the owner's, as a human (§6.3)
             values["allowed_projects"] = allowed_projects.parse(body.allowed_projects)
+        if "project_texts" in given:  # the owner's, as a human (§6.3)
+            if body.project_texts not in PROJECT_TEXTS:
+                raise invalid({"project_texts": "unknown"})
+            values["project_texts"] = body.project_texts
         if values:
             conn.execute(
                 update(t.agent_profile).where(t.agent_profile.c.id == agent_id).values(**values)

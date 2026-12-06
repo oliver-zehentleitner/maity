@@ -27,6 +27,7 @@ on:
       - "hub/src/maity_hub/auth/sign_in_settings.py"
       - "hub/src/maity_hub/auth/single_use.py"
       - "hub/src/maity_hub/avatars.py"
+      - "hub/src/maity_hub/briefing_firewall.py"
       - "hub/src/maity_hub/briefings.py"
       - "hub/src/maity_hub/chat_access.py"
       - "hub/src/maity_hub/chat_gate.py"
