@@ -55,13 +55,13 @@ from maity_hub.mail import outbox
 from maity_hub.mail import settings as mail_settings
 from maity_hub.notifications import tokens
 from maity_hub.ratelimit import Limiter
+from maity_hub.views import DELETED_NAME  # stored in the row, as views shows a deleted person
 
 PURPOSE = "account_deletion"
 VALID_FOR = timedelta(hours=24)
 # Requests that mail the confirmation, per human (§2.8.6): each one is security mail, so a
 # human cannot fill the security budget by asking again and again.
 PER_HUMAN = Limiter(3, 3600, name="account_deletion.PER_HUMAN")
-DELETED_NAME = "Deleted account"
 # Not a scrypt hash: `passwords.verify_password` answers False for it, whatever is given. Distinct
 # from the load test's seed marker (`loadtest.NO_PASSWORD`), which `purge` deletes by.
 NO_PASSWORD = "deleted"

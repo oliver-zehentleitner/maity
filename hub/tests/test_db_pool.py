@@ -92,6 +92,39 @@ def test_a_server_engine_pools_and_reuses_the_latest_connection() -> None:
     assert len(engine.dialect.dispatch.do_connect) == 1
 
 
+@pytest.mark.parametrize("which", ["serving", "async", "listener", "health"])
+def test_every_server_engine_tries_a_name_that_did_not_resolve_once_more(
+    which: str, no_pause: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one `do_connect` hook (`db._retry_dns`) on each engine that opens connections of its
+    own: the serving engine, the async engine (its pause on the loop), the wake-up listener
+    and the readiness probe."""
+    url = "postgresql+psycopg://u:p@localhost/h"
+    on_the_loop: list[float] = []
+    monkeypatch.setattr(db, "_pause_on_the_loop", on_the_loop.append)
+    engine: Any
+    if which == "serving":
+        engine = db.make_engine(url, 2, 0)
+    elif which == "async":
+        engine = db.make_async_engine(url).sync_engine
+    elif which == "listener":
+        engine = db.make_listener_engine(url)
+    else:
+        engine = db.make_health_engine(db.make_engine(url, 2, 0))
+    [hook] = list(engine.dialect.dispatch.do_connect)
+    connect, calls = flaky(DNS)
+
+    class Dialect:
+        class loaded_dbapi:  # noqa: N801  (the attribute SQLAlchemy's dialect carries)
+            pass
+
+    Dialect.loaded_dbapi.connect = staticmethod(connect)  # type: ignore[attr-defined]
+    assert hook(Dialect, None, (), {}) == "connection"
+    assert len(calls) == 2
+    # The async engine waits on the loop, never with `time.sleep`; the others the other way.
+    assert (len(on_the_loop), len(no_pause)) == ((1, 0) if which == "async" else (0, 1))
+
+
 def test_recycle_zero_means_never() -> None:
     engine = db.make_engine("postgresql+psycopg://u:p@localhost/h", pool_recycle=0)
     pool: Any = engine.pool

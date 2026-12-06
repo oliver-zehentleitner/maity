@@ -625,7 +625,11 @@ branch with two new migrations, or one that lacks a migration of `main`, is
 refused with what to do.
 Run `make format` on it before `make check` (the template imports `op` and
 `sa` whether the revision uses them or not), and review the result:
-autogenerate does not detect renames and writes nothing for data changes. Revisions must run on all three engines: use
+autogenerate does not detect renames and writes nothing for data changes.
+A data migration imports `json_value` (a JSON column as read, on every
+engine) and `each_batch_commits` (a batch that commits on its own on
+MariaDB) from `maity_hub.migrations.helpers` instead of copying them; the
+revisions written before it keep their own copies. Revisions must run on all three engines: use
 `op.*` operations and SQLAlchemy types, no raw engine-specific SQL, and
 name every constraint (the metadata's naming convention does that for
 tables defined in code). A table or column name that MySQL or MariaDB
