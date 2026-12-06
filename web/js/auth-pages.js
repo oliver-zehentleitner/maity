@@ -88,7 +88,7 @@ window.Maity = window.Maity || {};
           redrawAll();
           status.ok(M.t("auth_pages.saved"));
         } catch (err) {
-          errors = (err.code === "invalid" && err.details && err.details.fields) || {};
+          errors = M.dom.invalidFields(err) || {};
           redrawAll();
           status.fail(M.t("auth_pages.not_saved"), { message: refusal(err) });
         }

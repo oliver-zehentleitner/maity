@@ -41,7 +41,7 @@ window.Maity = window.Maity || {};
   const statusOf = (s) => (Object.hasOwn(STATUS, s) ? STATUS[s]() : String(s || ""));
 
   function said(err) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields && fields.token === "classic_token") return { message: M.t("forge.token.classic") };
     if (fields && fields.token === "rejected") return { message: M.t("forge.token.rejected") };
     if (err.code === "secret_key_missing") return { message: M.t("forge.token.no_key") };
@@ -154,7 +154,7 @@ window.Maity = window.Maity || {};
             await M.stepUp.run(() => M.api.put("/me/forge/github/token", { token: value }), ask, M.t("forge.token.what"));
           } catch (err) {
             if (err.code === "cancelled") { status.done(); return; }
-            const fields = err.code === "invalid" && err.details && err.details.fields;
+            const fields = M.dom.invalidFields(err);
             if (fields && fields.token) {
               status.done();
               tokenError.textContent = said(err).message;

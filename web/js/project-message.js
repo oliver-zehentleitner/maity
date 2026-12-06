@@ -26,7 +26,7 @@ window.Maity = window.Maity || {};
 
   // The hub's refusals, in words.
   function said(err) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields && fields.body === "too_many_mentions") return { message: M.t("projectmessage.refused.too_many_mentions", { members: 10, mentions: 50 }) };
     if (err.code === "rate_limited") return { message: M.t("projectmessage.refused.rate_limited") };
     // An isolated agent is listed in To and is a member, but takes no message (§6.2).
