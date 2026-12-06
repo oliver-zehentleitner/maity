@@ -549,6 +549,50 @@ def test_a_parked_enrolment_session_completes_when_the_policy_no_longer_asks(
     assert parked.get("/api/v1/me").status_code == 200  # no factor exists: it completes
 
 
+def test_end_others_ends_a_parked_enrolment_session(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """ "Every session of the caller but the current one" (§2.6.5): the enrolment session
+    parked in another browser is in no list and ends with the others, at the call and not
+    at its own next one. It never counted as a sign-in, so its end is no record."""
+    admin, parked = parked_enrolment(make_client, migrated, moment)
+    enrol(admin, moment)  # the caller's own session is full again; the parked one made no call
+    answer = admin.post("/auth/sessions/end-others", {})
+    assert answer.status_code == 200, answer.text
+    assert [item["current"] for item in answer.json()["items"]] == [True]
+    with migrated.connect() as conn:
+        ended = conn.execute(
+            select(
+                t.human_session.c.ended_by, t.human_session.c.ip, t.human_session.c.source
+            ).where(t.human_session.c.sign_in_complete.is_(False))
+        ).all()
+    assert [tuple(row) for row in ended] == [("end_others", None, None)]
+    assert parked.get("/api/v1/auth/session").status_code == 401
+    assert records_of(migrated, "session_ended") == []
+
+
+def test_end_others_ends_a_session_that_owes_the_second_step(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """Whoever waits at the second step holds a first factor of the account: "End my other
+    sessions" ends that session too, and the right code completes nothing afterwards."""
+    human = signed_in(make_client, migrated)
+    secret, _ = enrol(human, moment)
+    waiting = make_client(secret_key=KEY)
+    csrf = second_step(waiting)
+    answer = human.post("/auth/sessions/end-others", {})
+    assert answer.status_code == 200, answer.text
+    assert [item["current"] for item in answer.json()["items"]] == [True]
+    moment.move(seconds=30)  # the next step: the enrolment's code is used already
+    late = waiting.post(
+        "/api/v1/auth/second-factor/verify",
+        json={"code": code_now(secret, moment.at)},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert late.status_code == 401, late.text
+    assert human.get("/auth/session").status_code == 200  # the caller's own stays
+
+
 def test_an_ended_second_step_stays_ended_when_the_policy_returns(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:

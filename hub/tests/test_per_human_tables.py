@@ -278,6 +278,46 @@ PERSONAL_COLUMNS: dict[tuple[str, str], str] = {
 }
 
 
+# The account row stays (§2.9), so the deletion decides each of its columns: reset in
+# `account_deletion._remove_person`, or kept and named here with what it still holds. A new
+# column of `human` fails until it is one or the other (the person's links were missed
+# once, tsk-xqev8wh4rd76).
+_OPEN = "kept as it is; §2.9 names it neither as deleted nor as kept (open, tsk-3bbsg1esb6nv)"
+ACCOUNT_ROW_KEEPS = {
+    "id": "every stored id keeps resolving (§2.9)",
+    "handle": "stays reserved for good (§2.9, §6.24)",
+    "password_generation": "a counter of the password's changes, nothing the person wrote",
+    "account_status": "`active` or `pending`: a state of the account, nothing the person wrote",
+    "suspended_at": "the instance's moderation record (§16.8), cleared only by the operator",
+    "suspended_report": "the instance's moderation record (§16.8), cleared only by the operator",
+    "created_at": f"when the account was made: {_OPEN}",
+    "registered_at": f"when the person registered: {_OPEN}",
+    "last_login_at": f"when the person last signed in: {_OPEN}",
+    "last_seen_at": f"when the person last called: {_OPEN}",
+    "terms_version": f"the terms the person accepted: {_OPEN}",
+    "terms_accepted_at": f"when the person accepted the terms: {_OPEN}",
+}
+
+
+def _reset_on_the_account_row() -> set[str]:
+    """The columns `_remove_person` names in its `update(t.human)…values(…)`."""
+    tree = ast.parse(inspect.getsource(account_deletion))
+    removal = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_remove_person"
+    )
+    return {
+        str(keyword.arg)
+        for call in ast.walk(removal)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "values"
+        and "update(t.human)" in ast.unparse(call.func.value)
+        for keyword in call.keywords
+    }
+
+
 def _foreign_to_human(column: Any) -> bool:
     return any(fk.column.table.name == ACCOUNT for fk in column.foreign_keys)
 
@@ -368,6 +408,21 @@ def test_the_lists_name_only_what_they_must() -> None:
         assert table in HUMAN_TABLES and not _named_in(export, table), table
     for table, module in EXPORT_THROUGH.items():
         assert table in HUMAN_TABLES and _named_in(module, table), table
+
+
+def test_the_deletion_decides_every_column_of_the_account_row() -> None:
+    columns = {column.name for column in metadata.tables[ACCOUNT].columns}
+    reset = _reset_on_the_account_row()
+    assert {"display_name", "deleted_at"} <= reset <= columns, reset  # the update was found
+    undecided = sorted(columns - reset - set(ACCOUNT_ROW_KEEPS))
+    assert (
+        undecided == []
+    ), "reset in account_deletion._remove_person or decide in ACCOUNT_ROW_KEEPS: " + ", ".join(
+        undecided
+    )
+    # An entry for a column that is gone, or that the deletion resets after all, is stale.
+    stale = sorted(name for name in ACCOUNT_ROW_KEEPS if name not in columns or name in reset)
+    assert stale == [], stale
 
 
 def test_personal_columns_go_with_the_account_and_stay_out_of_the_export() -> None:

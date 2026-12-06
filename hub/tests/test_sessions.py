@@ -605,6 +605,31 @@ def test_end_others_from_a_weak_session_spares_the_strong_ones(
     assert other_weak not in live
 
 
+def test_end_others_holds_an_unfinished_sign_in_to_the_same_rule(
+    make_client: ClientFactory, migrated: Engine, human: str
+) -> None:
+    """A session that still owes its second step is one of the others (§2.6.5), and "Who may
+    end which session" holds for it as for a listed one: a caller not in good standing ends
+    the one begun by mail, never the one begun with the password."""
+    _, by_password = plant(make_client, migrated, human, "password", 5)
+    _, by_mail = plant(make_client, migrated, human, "email_link", 5)
+    weak, _ = plant(make_client, migrated, human, "device_code", 300)
+    c = t.human_session.c
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.human_session)
+            .where(c.public_id.in_([by_password, by_mail]))
+            .values(state="second_factor", sign_in_complete=False)
+        )
+    assert weak.post("/auth/sessions/end-others", {}).status_code == 200
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(c.public_id, c.ended_by).where(c.sign_in_complete.is_(False))
+        ).all()
+    ended = {row.public_id: row.ended_by for row in rows}
+    assert ended == {by_password: None, by_mail: "end_others"}
+
+
 def test_the_approval_chain_skips_what_the_caller_may_not_end(
     make_client: ClientFactory, migrated: Engine, human: str
 ) -> None:

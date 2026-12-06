@@ -436,13 +436,22 @@ def confirm(conn: Connection, human_id: str, current: str, public_id: str) -> An
 @router.post("/sessions/end-others")
 def end_others(request: Request, caller: AnyCaller) -> JSONResponse:
     """Every live session of the caller but the current one; from a session not in good
-    standing only the others that are not in good standing either (§2.6.5)."""
+    standing only the others that are not in good standing either (§2.6.5). A session that
+    still owes the second step or the enrolment (§2.8.2, §2.8.5) is in no list and is one of
+    them all the same: whoever holds it holds a first factor of the account."""
     current = _session_caller(caller)
     now = clock.now()
     with engine_of(request).begin() as conn:
         mine = _session(conn, current)
         live = sessions.listing(conn, caller.principal_id, current, with_ended=False)
-        others = [row for row in live if row.id_hash != current]
+        owing = conn.execute(
+            select(t.human_session).where(
+                t.human_session.c.human_id == caller.principal_id,
+                t.human_session.c.sign_in_complete.is_(False),
+                t.human_session.c.ended_at.is_(None),
+            )
+        ).all()
+        others = [row for row in [*live, *owing] if row.id_hash != current]
         allowed = [row for row in others if sessions.refusal(mine, row, now) is None]
         sessions.end(conn, allowed, "end_others")
         return JSONResponse(_listing(conn, caller.principal_id, current, with_ended=False))
