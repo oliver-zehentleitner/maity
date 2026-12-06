@@ -114,7 +114,9 @@ def _while_held(
     while len(derives) == opening and waiter.is_alive() and time.monotonic() < until:
         time.sleep(0.02)
     assert len(derives) == opening + 1, (opening, len(derives))
-    before = len(derives)
+    # Held passes count from the opening derivation, not from a second read: a held pass that
+    # derived between the assertion and that read would go uncounted (review b3wm on PR 2472).
+    before = opening + 1
     during()
     waiter.join(timeout=wait + 10)
     return answers, len(derives) - before, time.monotonic() - begun
