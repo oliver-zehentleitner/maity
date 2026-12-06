@@ -83,6 +83,8 @@ def parse(value: Any) -> dict[str, str] | None:
     outbox reads as changed (fails closed)."""
     if not isinstance(value, str):
         return None  # the mailer writes a string, empty when the mail quotes nothing
+    if value and not value.strip():
+        return None  # blanks are no empty mark: the mailer writes "" for one
     found: dict[str, str] = {}
     for part in value.split():
         key, sep, value_of = part.partition("=")

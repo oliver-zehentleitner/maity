@@ -236,14 +236,18 @@ def _unsendable(conn: Connection, row: Any, stage: str, error: Exception) -> Non
 def _failed(
     engine: Engine, row: Any, stage: str, error: Exception, claim: datetime | None = None
 ) -> None:
-    """`_unsendable` after the claim's transaction: only while the row is still this
-    delivery's claim (`claim`), so a claim that lapsed and was taken and settled by another
-    process is not overwritten."""
+    """`_unsendable` outside the claim's transaction, and only on the row as this delivery
+    left it: after the send, while it is still this delivery's claim (`claim`); with no claim
+    (the claim's transaction rolled back, or never claimed), while it is still as this pass
+    read it (`status`, `not_before`), which a claim by another process changes. Either way a
+    row another process took since is left as that process left it."""
     with engine.begin() as conn:
-        if claim is None:
-            _unsendable(conn, row, stage, error)
-            return
-        if _finish(conn, row.id, "failed", claim=claim):
+        done = (
+            _finish(conn, row.id, "failed", as_read=row)
+            if claim is None
+            else _finish(conn, row.id, "failed", claim=claim)
+        )
+        if done:
             _count(conn, row.kind, "failed")
             log.error(
                 "mail: outbox row %s (%s) could not be %s (%s); marked failed",
@@ -254,8 +258,8 @@ def _failed(
             )
         else:
             log.error(
-                "mail: outbox row %s (%s) could not be %s (%s); its claim lapsed and was "
-                "taken by another pass, the row left as that pass left it",
+                "mail: outbox row %s (%s) could not be %s (%s); another pass has taken it "
+                "since, the row left as that pass left it",
                 row.id,
                 row.kind,
                 stage,
@@ -406,17 +410,25 @@ def _finish(
     status: str,
     *,
     claim: datetime | None = None,
+    as_read: Any = None,
     forget_subject: bool = False,
 ) -> bool:
     """The row leaves the queue: it keeps its recipient and subject for the week, but not
     the text or the headers, which carry the mail's links (a signed unsubscribe link is
     a header): a dump of the table holds no link of a mail that is out. `forget_subject`
     empties the subject too, for a mail dropped for what it quotes. False when the row is no
-    longer `claim`'s."""
+    longer `claim`'s, or with `as_read` (a row as a pass read it) no longer in its state."""
     values: dict[str, Any] = {"status": status, "body": "", "headers": {}}
     if forget_subject:
         values["subject"] = ""
-    done = conn.execute(update(t.mail_outbox).where(_fenced(row_id, claim)).values(**values))
+    where = _fenced(row_id, claim)
+    if as_read is not None:
+        where = (
+            where
+            & (t.mail_outbox.c.status == as_read.status)
+            & (t.mail_outbox.c.not_before == as_read.not_before)
+        )
+    done = conn.execute(update(t.mail_outbox).where(where).values(**values))
     return bool(done.rowcount == 1)
 
 

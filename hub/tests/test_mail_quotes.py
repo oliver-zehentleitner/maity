@@ -638,7 +638,7 @@ def test_a_digest_of_chats_and_a_personal_request_is_rebuilt_when_only_the_reque
     assert "message number 00" in rebuilt.body and "message number 01" in rebuilt.body
 
 
-@pytest.mark.parametrize("value", ["garbage", None, [], {}, 0, False])
+@pytest.mark.parametrize("value", ["garbage", "   ", None, [], {}, 0, False])
 def test_a_mark_not_in_its_form_counts_as_changed(
     make_client: ClientFactory, migrated: Engine, at: Any, value: Any
 ) -> None:
@@ -693,6 +693,43 @@ def test_a_row_whose_check_fails_inside_the_claim_is_marked_failed_and_stops_not
     finally:
         server.close()
     assert mail.id not in taken  # not due again
+
+
+def test_a_failed_check_leaves_a_row_another_pass_claimed_meanwhile_alone(
+    make_client: ClientFactory, migrated: Engine, at: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The claim's transaction rolled back, so the row is due again; another pass claims it
+    before this one marks it failed. The failure is written only on the row as this pass read
+    it, so the other pass's claim stands."""
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    _chat(agent, "the words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    _only_in_queue(migrated, mail.id)
+
+    def broken(*args: Any, **kwargs: Any) -> bool:
+        raise RuntimeError("bad row data")
+
+    monkeypatch.setattr(quotes, "changed", broken)
+    other: list[Any] = []
+    real_failed = outbox._failed
+
+    def claimed_first(engine: Engine, row: Any, *rest: Any) -> None:
+        with engine.begin() as conn:  # another pass, between the rollback and the failure
+            other.append(outbox._claim(conn, row.id))
+        real_failed(engine, row, *rest)
+
+    monkeypatch.setattr(outbox, "_failed", claimed_first)
+    server = FakeSmtp(Script())
+    try:
+        outbox.send_due(migrated, mail_env(server.port).mail, None)
+    finally:
+        server.close()
+    assert other and other[0] is not None
+    [row] = [r for r in outbox_rows(migrated) if r.id == mail.id]
+    assert row.status == "sending" and row.body  # the other pass's claim, untouched
 
 
 # --- a claim that lapsed during the send ---------------------------------------------------
