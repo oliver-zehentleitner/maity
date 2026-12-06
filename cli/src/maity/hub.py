@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import http.client
 import ipaddress
 import json
 import re
+import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -143,13 +146,51 @@ def _socket(response: Any) -> Any:
     return None
 
 
+def _expire(sock: Any, fired: threading.Event) -> None:
+    """The watchdog's end of a read: the socket shut down, so a read blocked in it returns."""
+    fired.set()
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
 def read_body(response: Any, end: float, cap: int, size: int = -1) -> bytes:
     """The body of `response`, at most `size` bytes (all of it for -1), within a total deadline
     and a byte cap, as the hub's own reads (`outbound._body`). A socket's timeout bounds one
     read only, so a hub or proxy that sends a byte now and then could hold a read for ever;
     here each read gets only what is left until `end` (time.monotonic), and a body past `cap`
     bytes raises TooLarge at the first byte beyond it. Past `end`: TimeoutError, an OSError
-    like a socket's own timeout, so it counts as no answer (`unreached`)."""
+    like a socket's own timeout, so it counts as no answer (`unreached`).
+
+    A chunked answer's framing is read inside `http.client`, in loops of its own between two
+    of these reads: a chunk-size line with its extensions, and the trailer lines after the
+    last chunk, which it reads without a count and discards. A per-read timeout never gets a
+    turn there, so a watchdog shuts the socket down at `end` (as `outbound.read` does), and a
+    read it ends, or a body it cut short, is the TimeoutError. The trailers are discarded, so
+    they hold no memory; the deadline is what bounds them."""
+    sock = _socket(response)
+    if sock is None:
+        return _read_steps(response, end, cap, size)
+    fired = threading.Event()
+    watchdog = threading.Timer(max(end - time.monotonic(), 0.0), _expire, (sock, fired))
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        data = _read_steps(response, end, cap, size)
+    except (OSError, http.client.HTTPException) as exc:
+        if fired.is_set() or time.monotonic() >= end:
+            raise TimeoutError("the answer did not arrive in time") from exc
+        raise
+    finally:
+        watchdog.cancel()
+    if fired.is_set():
+        # A trailer or framing loop that ended at the shut-down socket returns as if the
+        # answer had ended: it did not.
+        raise TimeoutError("the answer did not arrive in time")
+    return data
+
+
+def _read_steps(response: Any, end: float, cap: int, size: int) -> bytes:
+    """`read_body`'s loop: one read at a time, each with what is left until `end`."""
     out = bytearray()
     step = getattr(response, "read1", None) or response.read
     while size < 0 or len(out) < size:
@@ -905,7 +946,7 @@ class Client:
                 request.add_header(name, value)
             try:
                 with self._opener.open(request, timeout=limit) as response:
-                    return handle(_Bounded(response, end, cap or MAX_BODY))
+                    return handle(_Bounded(response, end, MAX_BODY if cap is None else cap))
             except TooLarge as exc:
                 raise too_large(f"{method} {full_path}") from exc
             except urllib.error.HTTPError as exc:

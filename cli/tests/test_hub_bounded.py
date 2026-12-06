@@ -152,6 +152,77 @@ def test_an_error_envelope_past_its_cap_leaves_the_status() -> None:
     assert "409 Conflict" in str(caught.value)
 
 
+CHUNKED_HEAD = (
+    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+    "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+)
+
+
+def trickled_trailers(lines: int, every: float) -> Serve:
+    """A chunked `{}` whose last chunk is followed by `lines` trailer lines, one every `every`
+    seconds: `http.client` reads them in a loop of its own and discards them."""
+
+    def serve(conn: socket.socket) -> None:
+        conn.sendall(CHUNKED_HEAD.encode() + b"2\r\n{}\r\n0\r\n")
+        for i in range(lines):
+            conn.sendall(f"X-T{i}: v\r\n".encode())
+            time.sleep(every)
+        conn.sendall(b"\r\n")
+
+    return serve
+
+
+def trickled_extension(count: int, every: float) -> Serve:
+    """A chunk-size line whose extension arrives one byte every `every` seconds."""
+
+    def serve(conn: socket.socket) -> None:
+        conn.sendall(CHUNKED_HEAD.encode() + b"2;")
+        for _ in range(count):
+            conn.sendall(b"x")
+            time.sleep(every)
+        conn.sendall(b"\r\n{}\r\n0\r\n\r\n")
+
+    return serve
+
+
+def endless_trailers(conn: socket.socket) -> None:
+    """Trailer lines without end, as fast as the client takes them."""
+    conn.sendall(CHUNKED_HEAD.encode() + b"2\r\n{}\r\n0\r\n")
+    line = b"X-Flood: " + b"v" * 1000 + b"\r\n"
+    while True:
+        conn.sendall(line * 64)
+
+
+@pytest.mark.parametrize(
+    "serve", [trickled_trailers(25, 0.08), trickled_extension(25, 0.08)], ids=["trailers", "ext"]
+)
+def test_a_chunked_answer_s_framing_keeps_to_the_timeout(serve: Serve) -> None:
+    """Chunk framing and trailers are read inside `http.client`, where a per-read timeout never
+    gets a turn: the watchdog ends them at the call's timeout, as no answer."""
+    with server(serve) as base:
+        body, took = plain_read(f"{base}/api/v1/me", timeout=0.5)
+        assert body == b"{}" and took > 1.5, "control: the plain read outlasted its timeout"
+        client = hub.Client(base, KEY, timeout=0.5)
+        started = time.monotonic()
+        with pytest.raises(hub.HubError) as caught:
+            client.call("GET", "/me")
+        took = time.monotonic() - started
+    assert caught.value.unreached and hub.error_code(caught.value) == "network"
+    assert took < 1.2, took
+
+
+def test_endless_chunked_trailers_end_at_the_timeout() -> None:
+    """Trailers sent without end at full speed: without the watchdog the read never ends (no
+    control run here, it would hang); with it the call ends at its timeout."""
+    with server(endless_trailers) as base:
+        started = time.monotonic()
+        with pytest.raises(hub.HubError) as caught:
+            hub.Client(base, KEY, timeout=0.5).call("GET", "/me")
+        took = time.monotonic() - started
+    assert caught.value.unreached
+    assert took < 1.5, took
+
+
 def test_an_answer_within_the_cap_and_time_reads_as_before() -> None:
     def serve(conn: socket.socket) -> None:
         body = b'{"ok": true}'
