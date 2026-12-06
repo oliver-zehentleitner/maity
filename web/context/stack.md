@@ -352,6 +352,62 @@ caused the original flakes on CI is inferred, not observed.
 - `expect(...).to_have_css(...)` in place of the assertion: it waits too, but turns the check's own message into Playwright's, and for a size it checks the computed `width`, not the bounding box the assertion measures.
 
 
+## The e2e steps register themselves beside their definitions, placed by an order key, not listed in scenario()
+
+**Id:** 49a527a4-1e9b-42bb-a39d-9edc89eb54f4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pv5dbgabmr4m (five collisions in `scenario()` in one week, each a manual resolution and another review round); the lead's order of 2026-12-06 (a position written beside each step, no central list, a duplicate an error); implementation session, 2026-12-06; `web/tools/e2e_steps.py`, `web/tools/test_e2e_steps.py`
+**See:** stack.md#a-real-browser-end-to-end-test-runs-in-ci-with-playwright-for-python-next-to-the-smoke-test — fb1daf22-fe54-4073-b89e-9e099a5a389e — as of 2026-12-06
+**Revisit when:** two pull requests keep picking the same key, or a step needs to run under a condition or more than once
+
+Each step of `web/tools/e2e.py` carries `@SCENARIO.step(<key>, <needs>)` or `@ROUNDS.step(<key>, <needs>)`
+on the line above its `def`, and `scenario()` and `main()` run the registry: every step once, by key.
+The keys started in steps of 100 in the order the old lists had (58 scenario steps, 28 rounds), so a new
+step takes a free number between its neighbours and edits no other line. The needs are named in the
+decorator and passed by position after `(run, page)` or `(run, browser)`; the scenario's first steps,
+which were written inline in `scenario()`, became functions that set them on a context (`ctx`). A key two
+steps share stops `e2e.py`'s import with both names. `make check` (which cannot import `e2e.py` without
+Playwright) replays the decorators from the syntax tree into the same registry. It also fails on:
+- needs that do not fit the parameters;
+- a scenario step not on `page` or a round not on `browser`;
+- keyword arguments to `step()`;
+- a required keyword-only parameter;
+- a registered step also called directly;
+- a function shaped like a step that is neither registered nor called;
+- a dispatch that is not exactly once where a normal run passes it.
+
+The last rule: `SCENARIO.run`, `scenario()` and `ROUNDS.run` are each called once in the file. The first is
+a statement of `scenario()`, and the other two are statements of `main()`, rounds after scenario. "Where a
+normal run passes" means the function's statements in order, into `with` and `try` bodies, up to the first
+`return` or `raise`; not into an `if`, a loop, an `except`, a `finally` or a nested def. Without that rule,
+a duplicated dispatch would have doubled a suite and a dispatch in dead code would have skipped one, while
+the check still said every step runs once (found in review). `Steps.run` refuses a `ctx` given to it, which
+it would otherwise have dropped for its own. Which rejection reasons below were weighed when the card
+was written is not recorded; they come from this implementation.
+
+**Rejected alternatives:**
+- A sorted `STEPS` table with one line per step: still one shared place; two additions next to each other
+  meet in the same lines, and the table stands away from the step it orders.
+- A decorator without a key, in definition order: the definitions are spread over a file of 10,000 lines
+  in an order that is not the run order, and moving a function would change the run silently.
+- An `after="<step>"` anchor: two pull requests anchored after the same step need a tie rule, and the
+  merge would decide the order without an error; a renamed step breaks the anchors that name it.
+- Passing the needs by parameter name: two steps call the first clone `clone`, so their code would change.
+- Leaving the opening steps inline in `scenario()`: `warm_load_step` stands between them, so a step there
+  would edit `scenario()` again.
+- Ordering only `scenario()`: the card names it, but `main()`'s list of rounds collides the same way, and
+  the same registry costs a second instance.
+
+**Known limits:** two pull requests that pick the same key merge without a text conflict; the second to
+merge fails `make check` on its own branch only once it has `main`'s side, otherwise on `main`. A
+registration in another form than `@<REGISTRY>.step(<literal key>, ...)` is not seen by the check. The
+dispatch rule takes a `with` body as run and does not check that `main()` itself is called (the
+`__main__` guard), and a dispatch under a condition that is always true is refused like any `if`. The
+target check knows only the two registries by name (`scenario` on `page`, `rounds` on `browser`). The
+step functions' annotations are not read.
+
 ## The Keep the Why views are vendored from the pinned PyPI wheel, by their manifest and hashes, not taken as a package dependency
 
 **Id:** f3b6fe34-f86e-490c-afe6-f03ee3263ab3
