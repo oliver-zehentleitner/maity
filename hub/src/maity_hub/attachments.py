@@ -30,7 +30,6 @@ from maity_hub.policy import CLOSED_STATES
 from maity_hub.ratelimit import Limiter, Mark
 from maity_hub.views import principal_ids, ts
 
-FILE_CAP = 10 * 1024 * 1024  # per file, before re-encoding
 PENDING_COUNT = 20  # pending uploads per membership ...
 PENDING_BYTES = 100 * 1024 * 1024  # ... and their bytes
 PENDING_FOR = timedelta(hours=24)  # a pending upload expires after this

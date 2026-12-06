@@ -3604,6 +3604,22 @@ def test_a_configured_old_name_still_matches_through_the_aliases(world: Any) -> 
     assert ("failed", "project_refused", None) in states(reports)
 
 
+def test_placements_of_an_owner_with_a_long_handle_stay_in_the_list(world: Any) -> None:
+    """The hub's operator command once made accounts with a handle of up to 63 characters
+    (until hub commit cfeb2b8f), and the hub names their projects, and a project's earlier
+    names, by it: neither loses a placement (review round 1 of tsk-78pg4qz00d6t)."""
+    sup, *_ = world
+    owner = "o" * 40
+    sup.update(
+        [
+            placement(n=3, project=f"{owner}/maity"),
+            placement(n=4, project_aliases=[f"{owner}/maity"]),
+            placement(n=5, project=f"{'o' * 64}/maity"),
+        ]
+    )
+    assert [p["id"] for p in sup.desired] == ["plc-0003", "plc-0004"]
+
+
 @pytest.mark.parametrize(
     "change",
     [

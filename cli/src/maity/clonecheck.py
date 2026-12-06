@@ -518,18 +518,18 @@ def _within(path: Path, directory: Path) -> bool:
 CLAUDE_WORKTREES = (".claude", "worktrees")
 
 
-_GITDIR_MAX = 4096
+GITDIR_MAX = 4096
 
 
-def _parse_gitdir(raw: bytes) -> Path | None:
+def parse_gitdir(raw: bytes) -> Path | None:
     """The working tree named by a `.git/worktrees/<name>/gitdir` file's bytes (the parent of
     what it names), or None when it is not a plain, bounded, single-line absolute path whose
     basename is `.git` with no `.` or `..` segment. The caller opens the file without following a
     link and without blocking (O_NOFOLLOW|O_NONBLOCK) and reads it only when it is a regular file
-    at most `_GITDIR_MAX` bytes (worktree._admin_working_tree), so a planted link, FIFO or
+    at most `GITDIR_MAX` bytes (worktree._admin_working_tree), so a planted link, FIFO or
     oversized file is refused — never followed, waited on, or read whole. The raw segments are
     checked, not a normalised path, so a `.` or `..` component cannot be folded away first."""
-    if len(raw) > _GITDIR_MAX or b"\0" in raw:
+    if len(raw) > GITDIR_MAX or b"\0" in raw:
         return None
     # A gitdir file is one line: the path and the trailing newline git writes. Any second line
     # (an embedded newline) is refused.
@@ -545,7 +545,7 @@ def _parse_gitdir(raw: bytes) -> Path | None:
     return path.parent
 
 
-def _under_claude_worktrees(root: Path, working_tree: Path) -> bool:
+def under_claude_worktrees(root: Path, working_tree: Path) -> bool:
     """Whether `working_tree` is, by name, `<root>/.claude/worktrees/<id>`: the lexical test
     that names which registered worktrees the placement-start prune may clear (worktree.py). The
     prune itself opens each level without following a link before it touches anything; this names

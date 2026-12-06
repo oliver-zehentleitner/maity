@@ -395,6 +395,31 @@ def shared(settings: Settings) -> bool:
     return settings.attachment_s3 is not None
 
 
+class _TooLarge(Exception):
+    """A file on the volume is larger than an upload may be."""
+
+
+def _read_capped(source: LocalStore, key: str, cap: int) -> bytes | None:
+    """The file's bytes, or None when it is gone. Its size is checked on the open file before a
+    byte is read, and the read stops once it passes `cap` (a file that grew since): `_TooLarge`."""
+    blob = source.open(key)
+    if blob is None:
+        return None
+    try:
+        if blob.size > cap:
+            raise _TooLarge
+        chunks: list[bytes] = []
+        total = 0
+        for chunk in blob:
+            total += len(chunk)
+            if total > cap:
+                raise _TooLarge
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        blob.close()
+
+
 def copy_local_to_s3(
     source: LocalStore,
     target: S3Store,
@@ -409,8 +434,11 @@ def copy_local_to_s3(
     local files are never changed. An object the hub wrote with another SHA-256 is never
     overwritten: keys are immutable, so the file changed, and it is counted as `differs`. After
     each put one HEAD checks the size and the SHA-256 the put wrote as metadata. A file is read
-    whole (at most `FILE_CAP`, like an upload). A folder or file the hub cannot read counts as
-    failed, the rest goes on. Without `apply` it only counts.
+    whole only up to the cap an upload has (`middleware.ATTACHMENT_CAP`): its size is checked on
+    the open file before any byte is read, and a larger one is not copied but counted as failed
+    and named in the log by its key; one that grows past the cap while it is read is too. A
+    folder or file the hub cannot read counts as failed, the rest goes on. Without `apply` it
+    only counts.
 
     `live(project)` names the attachments of a project that have a row and are not deleted, and
     is None for a folder no project has: that folder is left alone before its keys are read,
@@ -426,6 +454,9 @@ def copy_local_to_s3(
     still serves from the volume removes only the file there: the command's clean-up after the
     copy (`cli._clean_bucket`) removes its object from the bucket. A pending upload past its 24
     hours that the sweep has not removed yet still has its row and is copied."""
+    # The upload's cap, imported here so that the blob store does not load the HTTP stack.
+    from maity_hub.middleware import ATTACHMENT_CAP
+
     log = logging.getLogger(__name__)
     done = {"copied": 0, "present": 0, "differs": 0, "skipped_deleted": 0, "failed": 0}
     try:
@@ -450,9 +481,15 @@ def copy_local_to_s3(
                 done["skipped_deleted"] += 1
                 continue
             try:
-                data = source.get(key)
+                data = _read_capped(source, key, ATTACHMENT_CAP)
             except OSError as error:
                 log.error("%s: %s", key, error.strerror or type(error).__name__)
+                done["failed"] += 1
+                continue
+            except _TooLarge:
+                log.error(
+                    "%s: larger than the upload cap (%d bytes); not copied", key, ATTACHMENT_CAP
+                )
                 done["failed"] += 1
                 continue
             if data is None:  # removed since it was listed

@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterable
 from typing import Any, TypeGuard
 
 from maity import pointer
+from maity.names import GLOBAL_NAME
 
 HANDBOOK = "https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md"
 MAX_BODY_LINES = 40
@@ -142,7 +143,8 @@ _ID_SHAPED = re.compile(r"^(agt|hum|role|area)[-:]", re.IGNORECASE)
 
 # A team's global name `owner/handle` (§6.3). The check-in target is a member, never an
 # instance, so an `…#id` (an instance mention, §8.6) falls back like any other value here.
-_GLOBAL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$")
+# The whole string (`fullmatch`): a name that ends in a newline falls back too.
+_GLOBAL_NAME = GLOBAL_NAME
 
 
 def shown_names(members: Iterable[tuple[Any, Any, Any, Any]]) -> dict[str, str]:
@@ -157,7 +159,7 @@ def shown_names(members: Iterable[tuple[Any, Any, Any, Any]]) -> dict[str, str]:
             member_id,
             kind,
             handle,
-            name if isinstance(name, str) and _GLOBAL_NAME.match(name) else None,
+            name if isinstance(name, str) and _GLOBAL_NAME.fullmatch(name) else None,
         )
         for member_id, kind, handle, name in members
         if isinstance(member_id, str) and isinstance(handle, str) and handle
@@ -182,7 +184,7 @@ def label(member: Any) -> str:
     the hub sent one, else its handle, else its id (§6.3)."""
     member = obj(member)
     name = member.get("name")
-    if isinstance(name, str) and _GLOBAL_NAME.match(name):
+    if isinstance(name, str) and _GLOBAL_NAME.fullmatch(name):
         return name
     return inline(member.get("handle") or member.get("member_id") or member.get("id") or "?")
 

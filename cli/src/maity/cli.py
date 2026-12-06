@@ -42,6 +42,7 @@ from maity import (
     textcheck,
     versioninfo,
 )
+from maity.names import FULL_NAME, HANDLE_TEXT
 from maity.runner import internal as runner_commands
 from maity.stamp import parse_stamp
 from maity.stamp import stamp as format_stamp
@@ -135,10 +136,6 @@ def _print_json(data: Any) -> None:
     escape escaped here too, so it is safe for a terminal as well as for a parser."""
     text = json.dumps(data, indent=2, ensure_ascii=False)
     print("".join(json.dumps(c)[1:-1] if onboarding.dangerous(c) else c for c in text))
-
-
-# A project's full name (§6.25): the namespace owner's handle and the slug, each a path segment.
-_FULL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}", re.ASCII)
 
 
 @dataclasses.dataclass
@@ -378,10 +375,10 @@ class Session:
         """The project's `full_name`, `<owner>/<slug>` (§6.25), as the join answer or the
         last resume named it."""
         full_name = self.data.get("full_name")
-        if isinstance(full_name, str) and _FULL_NAME.fullmatch(full_name):
+        if isinstance(full_name, str) and FULL_NAME.fullmatch(full_name):
             return full_name
         joined = self.data.get("project")
-        if not (isinstance(joined, str) and _FULL_NAME.fullmatch(joined)):
+        if not (isinstance(joined, str) and FULL_NAME.fullmatch(joined)):
             raise state.StateError("the project is not known yet; run `maity resume`")
         self.data["full_name"] = joined  # the join answer names it in full
         self.data["project"] = joined.split("/", 1)[1]
@@ -404,7 +401,7 @@ class Session:
         which names an agent's one project, kept in state and said once. None for a path
         outside the project, an unchanged name, or a `/me` that does not say."""
         full_name = self.data.get("full_name")
-        if not isinstance(full_name, str) or not _FULL_NAME.fullmatch(full_name):
+        if not isinstance(full_name, str) or not FULL_NAME.fullmatch(full_name):
             return None
         if Session.for_target is not None:
             return None  # `/me` is the bridge's own, never asked with --for (§13)
@@ -417,7 +414,7 @@ class Session:
             return None
         projects = [p for p in (onboarding.get(me, "projects") or []) if isinstance(p, dict)]
         now = projects[0].get("full_name") if len(projects) == 1 else None
-        if not isinstance(now, str) or not _FULL_NAME.fullmatch(now) or now == full_name:
+        if not isinstance(now, str) or not FULL_NAME.fullmatch(now) or now == full_name:
             return None
         self.data["full_name"] = now
         self.data["project"] = now.split("/", 1)[1]
@@ -519,7 +516,7 @@ def _resume(session: Session, args: argparse.Namespace, first: bool = False) -> 
     if (
         not args.json
         and isinstance(name_for_board, str)
-        and _FULL_NAME.fullmatch(name_for_board) is not None
+        and FULL_NAME.fullmatch(name_for_board) is not None
         and onboarding.is_admin(packet)
         and not onboarding.get(packet, "membership", "briefing")
         and not onboarding.get(packet, "membership", "paused")
@@ -552,7 +549,7 @@ def _resume(session: Session, args: argparse.Namespace, first: bool = False) -> 
     full_name = onboarding.get(
         packet, "project", "full_name"
     )  # refreshed every resume: renames (§6.25)
-    if isinstance(full_name, str) and _FULL_NAME.fullmatch(full_name):
+    if isinstance(full_name, str) and FULL_NAME.fullmatch(full_name):
         session.data["full_name"] = full_name
     # Where `report` asks gh for the pull request (a fork's clone, tsk-k0x4jn4y4ykg); each
     # resume replaces it, and a project without a repository drops it.
@@ -832,7 +829,7 @@ def _path_note() -> None:
 
 
 # The join page's table row naming the agent (docs/join-page.md, §3.2).
-_PAGE_HANDLE = re.compile(r"^\| Your handle \| `([a-z0-9][a-z0-9-]{1,62})` \|$", re.MULTILINE)
+_PAGE_HANDLE = re.compile(rf"^\| Your handle \| `({HANDLE_TEXT})` \|$", re.MULTILINE)
 
 
 # An agent instance id (§6.17).
@@ -2178,7 +2175,7 @@ def _hub_role(root: Path, opened: clonecheck.Opened | None) -> str | None:
     try:
         session = Session.through(root, opened.git)
         project = session.data.get("full_name")
-        if not (isinstance(project, str) and _FULL_NAME.fullmatch(project)):
+        if not (isinstance(project, str) and FULL_NAME.fullmatch(project)):
             raise ghpr.Refused("the placement's state names no project; run `maity resume`")
         me = session.client.call("GET", "/me")
         if onboarding.get(me, "membership", "isolated") is not None:

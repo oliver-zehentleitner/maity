@@ -141,7 +141,7 @@ def _removable(root: Path, state: str, scope: int | None, working: Path | None) 
     that is a link or a non-directory, and a scope reached through a link, are left."""
     return (
         working is not None
-        and clonecheck._under_claude_worktrees(root, working)
+        and clonecheck.under_claude_worktrees(root, working)
         and (
             state == "absent"
             or (state == "open" and scope is not None
@@ -153,8 +153,8 @@ def _removable(root: Path, state: str, scope: int | None, working: Path | None) 
 def _admin_working_tree(admin_fd: int, name: str) -> Path | None:
     """The working tree `.git/worktrees/<name>` registers, read with every component opened
     without following a link: `<name>` from the already no-follow admin fd, then its `gitdir`
-    file (O_NOFOLLOW|O_NONBLOCK, a regular file at most `_GITDIR_MAX` bytes). The bytes are
-    parsed by the same rule as the clone check (clonecheck._parse_gitdir); a link, FIFO,
+    file (O_NOFOLLOW|O_NONBLOCK, a regular file at most `GITDIR_MAX` bytes). The bytes are
+    parsed by the same rule as the clone check (clonecheck.parse_gitdir); a link, FIFO,
     oversized or malformed file is refused."""
     try:
         name_fd = os.open(name, _OPEN_DIR_NOFOLLOW, dir_fd=admin_fd)
@@ -169,12 +169,12 @@ def _admin_working_tree(admin_fd: int, name: str) -> Path | None:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
-        raw = os.read(fd, clonecheck._GITDIR_MAX + 1)
+        raw = os.read(fd, clonecheck.GITDIR_MAX + 1)
     except OSError:
         return None
     finally:
         os.close(fd)
-    return clonecheck._parse_gitdir(raw)
+    return clonecheck.parse_gitdir(raw)
 
 
 def _child_prunable(parent_fd: int, name: str) -> bool:

@@ -544,5 +544,50 @@ expect(G('if (a.err.code === "invalid" && b.err.details.fields) x();') == []
 expect(G('if (this.err.code === "invalid" && this.err.details.fields) x();') == [1]
        and G('const f = a.err.details.fields;\nif (a.err.code === "invalid" && f) x();') == [1],
        "invalid guard: the same whole path is one error, in a statement and through an alias")
+# tsk-m9gsk0tzk4kq: spaces around a dot, a longer name after `fields`, a `$` after an alias name.
+expect(G('if (a . err.code === "invalid" && b . err.details.fields) x();') == [],
+       "invalid guard: two paths with spaces around their dots are still two errors")
+expect(G('if (a . err.code === "invalid" && a.err . details.fields) x();') == [1],
+       "invalid guard: one path written with and without spaces around its dots is one error")
+expect(G('if (err.code === "invalid" && err.details.fieldsSeen) x();') == [],
+       "invalid guard: a longer name that begins with fields is not the fields")
+expect(G('const f = err.details.fields;\nif (err.code === "invalid" && f$) x();') == [],
+       "invalid guard: an alias name with a $ after it is another name, no use of the alias")
+expect(G('if (err.code === "invalid\'" && err.details.fields) x();') == [],
+       "invalid guard: a string that is not invalid (a quote of one kind inside the other) is no comparison")
+# A path starts where no dot stands before its first name (review of #2461): after a keyword,
+# a `)` or an operator it is found; after a dot with no name before it, it is not.
+for src, what in [
+    ('function f(err) { return err.code === "invalid" && err.details && err.details.fields; }', "after return, in a function body"),
+    ('return err.code === "invalid" && err.details.fields;', "after return"),
+    ('const f = err.details.fields;\nreturn err.code === "invalid" && f;', "an alias tested after return"),
+    ('if (err.code === "invalid" && typeof err.details.fields === "object") x();', "the fields after typeof"),
+    ('if (err.code === "invalid" && err.details && "a" in err.details.fields) x();', "the fields after in"),
+    ('if (ok) err.code === "invalid" && err.details.fields && x();', "after a brace-less if"),
+    ('if (x) err.code === "invalid" && err.details.fields && y();', "after if (x)"),
+    ('while (go()) err.code === "invalid" && err.details.fields && x();', "after a closing parenthesis"),
+]:
+    expect(G(src) == [1], "invalid guard: found " + what)
+expect(G('if (erreuré.code === "invalid" && erreuré.details.fields) x();') == [1],
+       "invalid guard: found on a name with a non-ASCII letter")
+expect(G('if (caféErr.code === "invalid" && privéErr.details.fields) x();') == [],
+       "invalid guard: two names that differ before a non-ASCII letter are two errors")
+expect(G('const f = err.details.fields;\nif (err.code === "invalid" && obj . f) x();') == [],
+       "invalid guard: a member named like the alias (obj . f) is no use of it")
+expect(G('if (g().err.code === "invalid" && g().err.details.fields) x();') == [],
+       "invalid guard: a path behind a call is not read")
+# Linear time (security review of #2461): the tail is found first and the path read backwards.
+import time as _time  # noqa: E402
+_chain = ".".join(["a"] * 5000)
+for src, want, what in [
+    ("x = " + "a" * 20000 + ";", [], "a 20,000-character name"),
+    ("x = " + _chain + ";", [], "a 5,000-segment path"),
+    ("x = " + " . ".join(["a"] * 5000) + ";", [], "a 5,000-segment path with spaces"),
+    ("if (" + _chain + '.code === "invalid" && ' + _chain + ".details.fields) y();", [1], "a guard on 5,000-segment paths"),
+]:
+    _t = _time.perf_counter()
+    _got = G(src)
+    _ms = (_time.perf_counter() - _t) * 1000
+    expect(_got == want and _ms < 1000, "invalid guard: %s in %.1f ms (under 1000)" % (what, _ms))
 
 raise SystemExit(1 if failures else 0)

@@ -71,3 +71,106 @@ the card names no place.
 - A `_field = onboarding.get` alias in `cli.py`: two spellings of one function stay, which was
   the finding.
 - A new leaf module now: that is the structure card's decision and would pre-empt it.
+
+## The name patterns are in `maity.names` with the bound each place had, not the hub's
+
+**Id:** d5907909-7131-40a6-a3fe-7d8beda6ac8c
+**Type:** decision
+**Status:** superseded
+**Superseded by:** ddf9b8d6-9252-4f7d-9933-b57d2880a0d4
+**Evidence:** inferred
+**Source:** card tsk-egaycsbdwmeq (the clean-up audit, area 13, finding 9) and the lead's frame for it: a pure clean-up, behaviour unchanged; `cli/src/maity/names.py`, `hub/src/maity_hub/models.py`
+**Revisit when:** the lead decides whether the CLI's shape checks take the hub's bounds (`HANDLE_PATTERN`, `SLUG_PATTERN`)
+
+The pattern `[a-z0-9][a-z0-9-]{…}` was written out in `cli.py`, `hub.py`, `onboarding.py`,
+`runner/scratchop.py` and the runner's `config.py` and `workspace.py`. It is now in
+`maity.names`, in two lengths, because the copies had two: `NAME` (1 to 63 characters) and
+`SLUG` (2 to 63, the hub's `SLUG_PATTERN`), with `FULL_NAME` (`NAME/NAME`) and `SLUG_FULL_NAME`
+(`SLUG/SLUG`). Every place takes exactly what it took before: the full name in `cli.py`, the
+ambiguous-mention text and the project header in `hub.py`, the global name in `onboarding.py`,
+the runner's `workspace.FULL_NAME` and `scratchop.TOKEN` are `NAME`-shaped; the join page's
+handle row in `cli.py` and the runner's configured project names and host names are
+`SLUG`-shaped. The compiled patterns are anchored with `^` and `$`, and each place keeps its
+own call: `match` in `hub._ambiguous` and for `onboarding._GLOBAL_NAME` (which also takes one
+trailing newline), `fullmatch` everywhere else.
+
+**Reason:** the card proposed one HANDLE, SLUG and FULL_NAME matching the hub's `models.py`,
+and named the risk itself: a tightened pattern could refuse a value. The hub's handle is 2 to
+31 characters; most CLI places take 1 to 63. These are shape checks on values the hub sends
+(what is printed, stored, or used as a path segment), and the card was ordered as a clean-up
+with behaviour unchanged, so the bounds stayed and only the copies went.
+
+**Rejected alternatives:**
+- The hub's `HANDLE_PATTERN` (`{1,30}`) and `SLUG_PATTERN` for every place, as the card
+  proposed: it changes what six places accept, in a card that was to change nothing.
+- One pattern text without anchors and `fullmatch` everywhere: the two `match` places would
+  stop taking a trailing newline, a change again, if a small one.
+
+## The CLI's name checks take what the hub may still hold, one bound per kind, and the whole string
+
+**Id:** ddf9b8d6-9252-4f7d-9933-b57d2880a0d4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-78pg4qz00d6t: the coordinating agent's decision on it, 2026-12-06 (follow-up of finding 9 of the clean-up audit, tsk-egaycsbdwmeq), and its second decision the same day after a review finding on this change; the hub's history in git (commits 92aea795, b0a2d9af, d5d61367, a0791256, d0f978e0, d0ddf116, 4bcfcb3c, e709a772, cfeb2b8f); `cli/src/maity/names.py`
+**Revisit when:** the hub changes `HANDLE_PATTERN`, `SLUG_PATTERN`, `CLONE_PATTERN` or `namespace.FULL_NAME` (`cli/tests/test_names.py` reads them and fails), a new kind of owner or name appears in a full name, or the hub renames every account whose handle is longer than 31 characters (then an owner's bound can be the handle's)
+**See:** client-helpers.md#the-name-patterns-are-in-maitynames-with-the-bound-each-place-had-not-the-hubs — d5907909-7131-40a6-a3fe-7d8beda6ac8c — as of 2026-12-06
+
+The CLI reads names the hub sends, so `maity.names` holds, per kind of name, what the hub may
+still hold of that kind, and every place checks the kind that arrives there:
+
+- An owner's or a person's handle as read, `OWNER`, 2 to 63 characters: the owner part of a
+  project's full name and of an agent's global name, and the short handle in an
+  ambiguous-mention refusal (`hub._ambiguous`), which may be a person's.
+- An agent's handle, `HANDLE_TEXT`, 2 to 31 (the hub's `HANDLE_PATTERN`, which is also what
+  every new handle gets): the second part of a global name, and the join page's
+  `Your handle` row (`cli._PAGE_HANDLE`), which names the agent's profile or the one the
+  exchange is about to create.
+- `SLUG`, 2 to 63 (the hub's `SLUG_PATTERN`): a slug alone in a project header, and the bare
+  slug the runner's configuration asks to write with its owner. An ssh host's `name` in that
+  configuration is the operator's own word and keeps this bound, as before.
+- `FULL_NAME`, `OWNER/SLUG`: a project's full name, in `cli.py` (state, the join answer, the
+  resume packet, `/me`), in `hub.HEADER_PROJECT` (`Maity-Project`, `Maity-Attached`), in the
+  runner's configured projects and in a placement's `project` and `project_aliases`.
+- `GLOBAL_NAME`, `OWNER/HANDLE_TEXT`: an agent's global name, in `hub._ambiguous` and in
+  `onboarding` (`shown_names`, `label`).
+- `TOKEN`, 1 to 63: a clone's name and a project's id as the runner's path segments
+  (`scratchop.TOKEN`, `workspace.TOKEN`). No handle and no slug, so its bound did not move.
+
+No name of any kind is one character. `hub._ambiguous` and the two `onboarding` places call
+`fullmatch` now, like every other place: with `match`, the `$` of the pattern also took a name
+with one trailing newline, which then went into the printed line as it was.
+
+**Reason:** the card's first decision was that the CLI takes the hub's bounds, one per kind,
+and refuses what the hub never issues. A review of this change found that the hub's rule of
+today is not what the hub holds: until hub commit cfeb2b8f (tsk-jwk25nq0e20v) its operator
+command `owner create`, and `quickstart` with it, checked a person's handle with a pattern of
+their own, 2 to 63 characters, and stored it; that commit tightened new accounts to 2 to 31
+and migrated nothing. So an account with a handle of 32 to 63 characters can exist, the hub
+names its projects, their earlier names and its agents by that handle, and a runner that
+held the owner part to 31 dropped every placement of such a project. The second decision is
+therefore: what the CLI only reads or passes on keeps the bound of what was ever issued, 2
+to 63 for an owner or a person; the hub's 2 to 31 stays for an agent's handle and for a
+handle about to be claimed. The history, traced in git for every writer: an agent's handle
+has been checked against `HANDLE_PATTERN` by every writer since the first one (`POST
+/agents`, a join's and a placement's new profile, a rename, the load-test seed's `agent-<n>`),
+an organisation's since organisations exist, a person's at registration and at a rename; a
+slug against `SLUG_PATTERN` at creation and at a rename. The operator command is the one
+writer that had another bound. No writer ever took a name of one character. The CLI itself
+never checks a handle somebody is about to choose; the join page's row is the hub's own
+value.
+
+**Rejected alternatives:**
+- The hub's 2 to 31 for every owner part, as this entry first recorded and the change first
+  did: it rests on the hub's rule for new handles, and an owner stored before cfeb2b8f can be
+  longer; the runner would drop a placement whose project, or only an earlier name of it,
+  has such an owner.
+- Keeping the bound each place had (`NAME`, 1 to 63, beside `SLUG` and `SLUG_FULL_NAME`, 2 to
+  63), as the superseded entry did: a reader could not tell which bound was meant for which
+  kind, and no writer of the hub ever issued the one-character names it took.
+- The legacy 2 to 63 for an agent's handle too, one read bound for every handle: no writer
+  ever stored an agent's handle longer than 31, so the wider bound would only take names the
+  hub cannot hold.
+- The handle's bound for `TOKEN` as well: the hub issues clone names of one character and of
+  up to 63 (`CLONE_PATTERN`), and a project's id is not a handle, so the runner would refuse
+  real placements.

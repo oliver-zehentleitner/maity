@@ -71,9 +71,16 @@ def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         raise FactsError(str(exc)) from exc
 
 
+def _run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return proc.git(cwd, *args)
+    except proc.ToolError as exc:
+        raise FactsError(str(exc)) from exc
+
+
 def _git(cwd: Path, *args: str) -> str | None:
     """For lookups where a non-zero exit is an answer (no such ref, no such key): None."""
-    result = _run([*proc.GIT, *args], cwd)
+    result = _run_git(cwd, *args)
     return result.stdout.strip() if result.returncode == 0 else None
 
 
@@ -124,7 +131,7 @@ def _failure(what: str, stderr: str, returncode: int) -> str:
 
 def _git_required(cwd: Path, *args: str) -> str:
     """For questions that must be answered; a failure is an error, never an empty answer."""
-    result = _run([*proc.GIT, *args], cwd)
+    result = _run_git(cwd, *args)
     if result.returncode != 0:
         raise FactsError(_failure(f"git {args[0]} failed", result.stderr, result.returncode))
     return result.stdout.strip()
@@ -355,7 +362,7 @@ def _default_branch(cwd: Path, remote: str) -> str | None:
     if local and local.startswith(prefix):
         return local.removeprefix(prefix)
     try:
-        result = proc.run([*proc.GIT, "ls-remote", "--symref", "--", remote, "HEAD"], cwd)
+        result = proc.git(cwd, "ls-remote", "--symref", "--", remote, "HEAD")
     except proc.ToolRefused as exc:  # a ToolError too, so caught first
         raise FactsError(str(exc)) from exc
     except proc.ToolError:
@@ -369,7 +376,7 @@ def _default_branch(cwd: Path, remote: str) -> str | None:
     return None
 
 
-def _branch(cwd: Path) -> str | None:
+def current_branch(cwd: Path) -> str | None:
     """The branch HEAD is on, None when detached. Read as the full ref and cut, not with
     `--short`: that gives `heads/<b>` when a tag `<b>` exists too, and `branch.<b>.*` would then
     name another branch's configuration."""
@@ -386,7 +393,7 @@ def _remote_head(cwd: Path, remote: str, ref: str) -> str | None:
     else; a lookup that ran and failed or timed out is RemoteUnread, with git's failure as
     `_failure` says it."""
     try:
-        result = proc.run([*proc.GIT, "ls-remote", "--heads", "--", remote, ref], cwd)
+        result = proc.git(cwd, "ls-remote", "--heads", "--", remote, ref)
     except proc.ToolRefused as exc:  # a ToolError too, so caught first
         raise FactsError(str(exc)) from exc
     except proc.ToolError as exc:
@@ -448,7 +455,7 @@ def track_own_branch(cwd: Path, outside: bool = False) -> Retrack:
     branch; else nothing changes and the problem names `git push -u`, or for an agent from
     `outside` the fork route. Any other upstream, the default branch itself and a detached HEAD
     are left as they are (cli/context/report.md)."""
-    branch = _branch(cwd)
+    branch = current_branch(cwd)
     if not branch:
         return Retrack()
     remote = _git(cwd, "config", "--get", f"branch.{branch}.remote")
@@ -520,7 +527,7 @@ def collect(cwd: Path, repository: str | None = None, outside: bool = False) -> 
     head = _git(cwd, "rev-parse", "--verify", "HEAD")
     if head is None:
         raise FactsError(f"{cwd} is not a Git clone with at least one commit")
-    branch = _branch(cwd)
+    branch = current_branch(cwd)
     # proc.GIT's diff.ignoreSubmodules keeps git out of submodules; a staged gitlink still shows.
     dirty = bool(_git_required(cwd, "status", "--porcelain", "--untracked-files=no"))
 

@@ -159,6 +159,13 @@ def refusal(conn: Connection, request: Any, mine: Any) -> str | None:
     return rule.predicate(conn, request, mine)
 
 
+def the_invitee(conn: Connection, request: Any, mine: Any) -> str | None:
+    """An invitation's predicate, a project's (§3.4) and an organisation's (§6.26): only the
+    human the proposal's `to` names answers; else `not_the_invitee`."""
+    proposal = of(request) or {}
+    return None if getattr(mine.row, "human_id", None) == proposal.get("to") else "not_the_invitee"
+
+
 def check_kind(proposal: dict[str, Any]) -> None:
     """At filing time: only a registered kind is stored."""
     if proposal.get("kind") not in KINDS:

@@ -21,6 +21,7 @@ from email.message import Message
 from typing import Any
 
 from maity import __version__, onboarding, sign
+from maity.names import GLOBAL_NAME, OWNER, OWNER_TEXT, SLUG_TEXT
 from maity.stamp import parse_stamp
 from maity.state import Secret
 
@@ -495,23 +496,20 @@ def _error_from(exc: urllib.error.HTTPError, what: str, end: float | None = None
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
 
 
-_HANDLE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-# Team names only: `details.mentions` of an ambiguous_mention lists global names, never
-# an instance's `…#id` (§8.6), although a mention itself may carry one.
-_GLOBAL = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$")
-
-
 def _ambiguous(mentions: Any) -> str:
     """`details.mentions` of an `ambiguous_mention` refusal (§8.6), short handle → the global
     names it could mean, as one line each and the way out. Only handle- and name-shaped
-    strings are printed, like `_field_reasons`."""
+    strings are printed, like `_field_reasons`. Team names only (`GLOBAL_NAME`): the list holds
+    global names, never an instance's `…#id` (§8.6), although a mention itself may carry one.
+    The whole string each time (`fullmatch`): one that ends in a newline is not printed. The
+    short handle may be a person's, so it takes a person's bound as read (`OWNER`)."""
     if not isinstance(mentions, dict):
         return ""
     lines = []
     for handle, names in mentions.items():
-        if not (isinstance(handle, str) and _HANDLE.match(handle) and isinstance(names, list)):
+        if not (isinstance(handle, str) and OWNER.fullmatch(handle) and isinstance(names, list)):
             continue
-        shown = [f"@{n}" for n in names if isinstance(n, str) and _GLOBAL.match(n)]
+        shown = [f"@{n}" for n in names if isinstance(n, str) and GLOBAL_NAME.fullmatch(n)]
         if shown:
             lines.append(f"\n  @{handle} could mean: {', '.join(shown)}")
     if lines:
@@ -697,7 +695,8 @@ def _exchange(
 # id's exact form: a value of any other shape is dropped (None), never an error, since the
 # single-use code is spent by then and the credential must be kept (tsk-ax5wn8f3mjfs).
 HEADER_ID = re.compile(r"[a-z]{2,8}-[0-9a-z][0-9a-z-]{0,63}", re.ASCII)
-HEADER_PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}(?:/[a-z0-9][a-z0-9-]{0,62})?", re.ASCII)
+# A project's full name `<owner>/<slug>` (§6.25), which the hub sends, or a slug alone.
+HEADER_PROJECT = re.compile(rf"(?:{OWNER_TEXT}/)?{SLUG_TEXT}", re.ASCII)
 
 
 def _header_id(facts: Message, name: str) -> str | None:
