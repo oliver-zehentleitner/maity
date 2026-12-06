@@ -34,17 +34,6 @@ window.Maity = window.Maity || {};
       h("div", { class: "page-head-actions" }, (spec.actions || []).filter(Boolean))),
     spec.tabs || null);
 
-  // Who may bring an agent here (§3.1, tsk-zd2ch05rk7s1): members:admin, or a human member
-  // without it, who adds agents of their own while the project allows it, up to
-  // member_agents_max. Both pages' Join an agent follow it. An outsider brings theirs through
-  // the same button in its outsider mode, which GET …/contribution decides (js/members.js
-  // `M.outsiderJoin`), never through this rule.
-  M.bringing = (ctx) => {
-    const policy = ctx.project.policy || {};
-    const memberAdds = !ctx.canAdmin && !M.trust.guest(ctx) && !M.trust.outsider(ctx) && policy.member_agents !== "off";
-    return { memberAdds, mayAdd: (ctx.canAdmin || memberAdds) && !!M.join, policy };
-  };
-
   // Join an agent: one button that opens the one join form (js/join.js) in `slot`, under the head,
   // so on every tab of the page; its last part starts the agent on a runner instead
   // (js/placements.js, tsk-hdczmsq2r431; once a menu of two ways, tsk-vkyp71qp95n9). opts (all

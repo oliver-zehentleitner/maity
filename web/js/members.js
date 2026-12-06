@@ -729,7 +729,7 @@ window.Maity = window.Maity || {};
     if (M.trust.outsider(ctx)) return M.outsiderHead(ctx, { title: M.t("members.title"), tabs: M.teamTabs(ctx, chosen) });
     const inviteUser = ctx.canAdmin && ctx.me.kind === "human"
       ? h("a", { class: "button primary members-invite-user", href: "/invite?project=" + encodeURIComponent(ctx.slug) }, M.t("members.invite_user")) : null;
-    const { memberAdds, mayAdd } = M.bringing(ctx);
+    const { memberAdds, mayAdd } = M.trust.bringing(ctx);
     const joining = ctx.me.kind === "human" && mayAdd ? M.joinButton(ctx, { member: memberAdds }) : null;
     return [M.pageHead({ title: M.t("members.title"), actions: [inviteUser, joining ? joining.el : null], tabs: M.teamTabs(ctx, chosen) }), joining ? joining.slot : null];
   };

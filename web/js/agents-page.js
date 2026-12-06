@@ -624,7 +624,7 @@ window.Maity = window.Maity || {};
   // join panel with it chosen, where its seat is drawn.
   function tabHead(ctx, chosen, title, started) {
     if (M.trust.outsider(ctx)) return outsiderHead(ctx, chosen, title, null, started);
-    const { memberAdds, mayAdd } = M.bringing(ctx);
+    const { memberAdds, mayAdd } = M.trust.bringing(ctx);
     const add = addPart({
       made: (made) => M.route.go(ctx.link("agents", "join") + "?agent=" + encodeURIComponent(made.id)),
       opening: () => { if (joining) joining.closeAll(false); },
@@ -829,7 +829,7 @@ window.Maity = window.Maity || {};
     // Bringing one's own agent (§3.1, tsk-zd2ch05rk7s1): a human member
     // without members:admin adds agents of their own while the project
     // allows it, up to member_agents_max.
-    const { memberAdds, mayAdd, policy } = M.bringing(ctx);
+    const { memberAdds, mayAdd, policy } = M.trust.bringing(ctx);
     const maxOwn = policy.member_agents_max === undefined ? 3 : policy.member_agents_max;
     // What §3.1 counts: one's distinct agents with an active membership or
     // an open join; an instance of one already counted adds nothing.
