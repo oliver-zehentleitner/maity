@@ -13514,12 +13514,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   {
     const psGet = win.Maity.api.get, psPost = win.Maity.api.post;
     const psPosts = [];
-    let psReads = 0, psHold = null, psDefer = false, psPostHold = null, psReported = false;
+    let psReads = 0, psHold = null, psDefer = false, psPostHold = null, psReported = false, psHoldAnswers = false, psAnswersHold = null;
     const psRound = (x) => (x.id !== "jfx-s1" ? x : psReported
       ? Object.assign({}, x, { status: "reported", report: { by: "hum-maintainer", source: "moderator", summary: "Sent once.", findings: [], proposals: [] } })
       : Object.assign({}, x, { status: "reporting", report: null }));
     win.Maity.api.get = (p) => {
       if (p === "/me/preferences") { psReads += 1; return new Promise((res, rej) => { psHold = { res, rej }; }); }
+      if (psHoldAnswers && p.endsWith("/jfx-s1/answers")) return new Promise((res) => { psAnswersHold = res; });
       return /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? psGet(p).then(psRound) : psGet(p);
     };
     win.Maity.api.post = (p, b) => {
@@ -13583,6 +13584,32 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "jour fixe report: a form drawn again while the report is out sends no second one, and shows the round reported once it went through "
       + JSON.stringify([psOut, psSecondHeld, psAfterSecond, psPosts.length]));
     psDefer = false; psReported = false; psPostHold = null;
+    // The same, interleaved the other way (review of #2435): the round opened again is read as reporting, and its drawing
+    // still waits on the answers when the first POST goes through. The form then drawn from that stale read offers no Send,
+    // a submit on it sends nothing, and the round is read again, now reported.
+    await psOpen();
+    byId("jfa-triage-t1-s1").value = "to_owner";
+    psDefer = true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psOut2 = psPosts.length;
+    psHoldAnswers = true;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+    const psWaiting = !!psAnswersHold && !main.querySelector("section.jfa-report-form");
+    psReported = true;
+    psPostHold.res({}); await psWait(4);
+    psHoldAnswers = false;
+    psAnswersHold({ items: [] }); await psWait(1);
+    const psStale = main.querySelector("section.jfa-report-form");
+    const psStaleHeld = !psStale || psSend().disabled === true;
+    if (psStale) {
+      byId("jfa-report-summary").value = "Stale."; byId("jfa-triage-t1-s1").value = "to_owner"; byId("jfa-triage-t1-s2").value = "to_owner";
+      psForm().dispatch("submit");
+    }
+    await psWait(12);
+    expect(psOut2 === 1 && psWaiting && psStaleHeld && psPosts.length === 1 && !main.querySelector("section.jfa-report-form") && text(main).includes("Sent once."),
+      "jour fixe report: a form drawn from a read made before the report went through sends nothing and the round is read again "
+      + JSON.stringify([psOut2, psWaiting, psStaleHeld, psPosts.length]));
+    psDefer = false; psReported = false; psPostHold = null; psAnswersHold = null;
     // A decision without its reason stops before the preferences are read.
     await psOpen();
     byId("jfa-triage-t1-s1-reason").value = "";

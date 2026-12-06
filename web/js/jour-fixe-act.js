@@ -53,6 +53,11 @@ window.Maity = window.Maity || {};
   // second send, which the hub would refuse (§20.6); on success it draws the round again.
   const reportsOut = new Map();
   const reportKey = (ctx, r) => ctx.base + "\n" + r.id;
+  // How many report POSTs went through from this tab, by the same key, kept after the POST's entry above
+  // is gone. parts() notes the count when it starts, right after the round was read; a report form
+  // built when the count has grown since (the drawing still waited on the answers when the POST went
+  // through) comes from a stale read, so it offers no Send and the round is read again (review of #2435).
+  const reportsDone = new Map();
   // The humans of the admin team (§2.3): the project's governance rule, ctx.canAdmin (js/trust.js governs).
   const adminTeam = (ctx) => ctx.me.kind === "human" && !!ctx.canAdmin;
   // The answer readers besides the moderator (§20.3, the hub's answer_reader): in a round of a series
@@ -278,7 +283,8 @@ window.Maity = window.Maity || {};
 
   // ---- §20.6: the report and its triage, by a human moderator -----------------
 
-  function reportPart(ctx, r, reload) {
+  // seen: this tab's count of reports of the round that went through (reportsDone) when the round was read.
+  function reportPart(ctx, r, reload, seen) {
     const topics = (r.statement && r.statement.topics) || [];
     const fromStatement = topics.flatMap((t) => (t.proposals || []).filter((p) => !p.redaction).map((p) => ({ topic: t, p })));
     // A decision rests on a rules version the project names (§20.6); without one, nothing is decided here.
@@ -339,7 +345,7 @@ window.Maity = window.Maity || {};
         body.proposals.push(one);
       }
       const out = M.api.post(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/report", body);
-      const settled = out.then(() => true, () => false);
+      const settled = out.then(() => { reportsDone.set(key, (reportsDone.get(key) || 0) + 1); return true; }, () => false);
       reportsOut.set(key, settled);
       settled.then(() => { if (reportsOut.get(key) === settled) reportsOut.delete(key); });
       try { await out; } catch (err) {
@@ -363,6 +369,13 @@ window.Maity = window.Maity || {};
         if (ok) { reload(); return; }
         busy(false); status.done();
       });
+    } else if ((reportsDone.get(key) || 0) > seen) {
+      // Drawn from a read older than this tab's report of the round: Send stays disabled, and the round
+      // is read again after this drawing is in the page (a timer, not a promise, so the drawing that
+      // holds this form is appended first). The drawing again notes the new count, so it is not stale.
+      busy(true);
+      status.busy(M.t("jfa.report.sending"));
+      window.setTimeout(() => { if (!gone()) reload(); }, 0);
     }
     return h("section", { class: "jfa-report-form", "aria-labelledby": "jfa-report-form-title" },
       h("h3", { id: "jfa-report-form-title" }, M.t("jfa.report.title")), h("p", { class: "hint" }, M.t("jfa.report.hint")), form);
@@ -383,6 +396,8 @@ window.Maity = window.Maity || {};
 
   // Everything this reader may do in this round, in the order of the round.
   async function parts(ctx, r, reload) {
+    // Noted before the first await: the reports of this round sent from this tab that this read has seen.
+    const seen = reportsDone.get(reportKey(ctx, r)) || 0;
     const me = ctx.me.id;
     const moderator = r.moderator && r.moderator.member_id === me;
     const participant = ids(r.participants).includes(me);
@@ -396,7 +411,7 @@ window.Maity = window.Maity || {};
     const open = (r.steps || []).find((s) => s.opened_at && !s.closed_at && s.kind !== "statement");
     if (r.status === "exchange" && open && (open.eligible || []).includes(me)) out.push(postsPart(ctx, r, open, reload));
     if (moderator && ctx.me.kind === "human" && r.status === "exchange") out.push(stepPart(ctx, r, reload));
-    if (moderator && ctx.me.kind === "human" && r.status === "reporting") out.push(reportPart(ctx, r, reload));
+    if (moderator && ctx.me.kind === "human" && r.status === "reporting") out.push(reportPart(ctx, r, reload, seen));
     out.push(reportRedactions(ctx, r, reload));
     return out.filter(Boolean);
   }
