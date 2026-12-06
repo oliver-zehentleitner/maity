@@ -226,6 +226,11 @@ verified.
   main ("already on main", "main did not touch these files"), about GitHub,
   or that the old head is red names the command, the head it ran on and the
   command's full output.
+- A measurement of the dashboard's layout in a pull request text or a review
+  request ("fits on one line", "48 px high") names its method and viewport:
+  CSS px width and height and devicePixelRatio. The browser test's method is
+  `web/tools/e2e_measure.py` (lines by `Range.getClientRects`, the height in
+  px). Why: `web/context/stack.md`, the entry on one helper for line counts.
 
 ## Before the first review
 

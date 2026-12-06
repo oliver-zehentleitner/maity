@@ -408,6 +408,50 @@ dispatch rule takes a `with` body as run and does not check that `main()` itself
 target check knows only the two registries by name (`scenario` on `page`, `rounds` on `browser`). The
 step functions' annotations are not read.
 
+## The e2e suite counts lines and reads text heights through one helper, and a measurement in a PR text names its method and viewport
+
+**Id:** c0cfe2fc-22df-4e3d-b720-9996bf84483e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-5p9ymqq3137g (a pull request once reported a wrong line count because its author measured with a different method than its reviewers); implementation session, 2026-12-06; `web/tools/e2e_measure.py`, `measure_lines_round` in `web/tools/e2e.py`, `measure_cases` in `web/tools/test_e2e_harness.py`
+**See:** stack.md#a-real-browser-end-to-end-test-runs-in-ci-with-playwright-for-python-next-to-the-smoke-test — fb1daf22-fe54-4073-b89e-9e099a5a389e — as of 2026-12-06
+**Revisit when:** a check needs the lines of something that is not DOM text (a textarea, a line of images), or the suite's checks of rows of boxes (`one_line`, `TABS_MEASURE`) are to count lines too
+
+A line count ("stays on one line", "at most two lines") or a text's height in `web/tools/e2e.py` is
+taken by `web/tools/e2e_measure.py`: `lines` from the client rects of a Range over each text node in
+the element (`Range.getClientRects`), empty rects dropped and rects whose vertical middles lie in each
+other's extent taken as one line, so a nested inline element, a smaller font on the line or a wrapped
+inline element's fragments count once; `height` is the element's `getBoundingClientRect().height` in
+CSS px, the robust number since it needs no grouping. Each measurement carries its method and the
+viewport (`innerWidth`, `innerHeight` in CSS px, `devicePixelRatio`). The page function is one string;
+`with_measure` binds it into a check's own page function, so no caller writes its own count.
+`measure_lines_round` runs first of the rounds and holds it to one line, two lines, a padded line and a
+wrapped inline element whose first line mixes two font sizes; `make check` fails when `e2e.py` counts
+lines with `lineHeight` or a Range's rects outside that round. A measurement stated in a pull request
+text or a review request names its method and viewport (CSS px width and height, devicePixelRatio);
+the rule stands in `CONTRIBUTING.md`, "Evidence for tests and reports".
+
+**Reason:** a wrapping claim compared between author, reviewers and CI is only a claim if all three
+count the same way; the suite had three ways (distinct rounded tops of a Range's rects, an inline
+element's fragment count, height over line-height), and the last counted the handle hints. The
+viewport decides where a line breaks, so a number without it cannot be checked again.
+
+**Rejected alternatives:**
+- Height divided by line-height: padding and borders, a `normal` line-height and mixed font sizes
+  make the quotient wrong (a padded one-line paragraph reads as two).
+- `getBoundingClientRect` alone: one box, no lines; it gives the height, which the helper returns.
+- `scrollHeight`: the content's height, the same division with the same faults.
+- Distinct rounded tops of a Range's rects (the old `ONE_LINE_JS`): two font sizes on one line start
+  at different tops and count as two lines.
+
+**Known limits:** only text counts (a line of images or an empty inline-block is no line, a textarea's
+text is not DOM text); text wrapping inside an inline-block or a flex item counts its own lines; text
+laid out but not seen (visibility hidden, clipped) counts. Checks that sibling boxes share one row
+(`one_line` in `header_rows`, `TABS_MEASURE`, the header's buttons beside the logo) and size or fit
+checks (the composer at 1× and 3×, overflow and target sizes) are left as they were: they claim
+something about boxes, not about lines of text. The guard sees only those two spellings of an own count.
+
 ## The Keep the Why views are vendored from the pinned PyPI wheel, by their manifest and hashes, not taken as a package dependency
 
 **Id:** f3b6fe34-f86e-490c-afe6-f03ee3263ab3

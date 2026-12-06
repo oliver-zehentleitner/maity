@@ -650,6 +650,66 @@ def one_line_cases(ns: dict) -> int:
     return failed
 
 
+# The ways e2e.py once counted lines on its own, before e2e_measure: the height over the line height,
+# and the distinct tops of a Range's rects. Only the helper's own round may show the second (its
+# counter-check that the fixture tests the grouping).
+INLINE_MEASURES = ("lineHeight", "range.getClientRects")
+MEASURE_ROUND = "measure_lines_round"
+
+
+def inline_measures(source: str) -> list[str]:
+    """Every function or constant of `source` (outside the helper's round) whose strings measure lines
+    without e2e_measure, as "<name>: <pattern>". Strings only: a page function is a string in e2e.py.
+    Not seen: another spelling of the same measure (an element's getClientRects().length, a division
+    by a font size), which review still has to catch."""
+    found = []
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            name = node.name
+        elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+        else:
+            continue
+        if name == MEASURE_ROUND:
+            continue
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                found += [f"{name}: {p}" for p in INLINE_MEASURES if p in sub.value]
+    return sorted(set(found))
+
+
+def measure_cases() -> int:
+    """One way to count lines (web/context/stack.md): e2e.py imports e2e_measure and measures no line
+    count of its own; the guard finds the two old ways and leaves the helper's round alone; the helper's
+    page function names its method and is the one bound into every composed page function."""
+    sys.path.insert(0, str(SOURCE.parent))
+    import e2e_measure
+
+    source = SOURCE.read_text(encoding="utf-8")
+    imports = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ImportFrom) and n.module == "e2e_measure"]
+    old = '''
+HANDLE_HINTS = """(p) => Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight))"""
+ONE_LINE_JS = """sel => { const range = document.createRange(); return range.getClientRects().length; }"""
+def measure_lines_round(run, browser):
+    page.evaluate("(el) => { const range = document.createRange(); return range.getClientRects(); }")
+'''
+    composed = e2e_measure.with_measure("(el) => measure(el)")
+    cases = [
+        ("measure: e2e.py imports e2e_measure", bool(imports), imports),
+        ("measure: e2e.py counts no lines of its own", inline_measures(source) == [], inline_measures(source)),
+        ("measure: the guard finds height over line-height and a Range's rects, not in the helper's round",
+         inline_measures(old) == ["HANDLE_HINTS: lineHeight", "ONE_LINE_JS: range.getClientRects"], inline_measures(old)),
+        ("measure: the page function names its method", f'method: "{e2e_measure.METHOD}"' in e2e_measure.LINES_JS, e2e_measure.METHOD),
+        ("measure: a composed page function binds the one page function as measure",
+         composed.startswith("(arg) => { const measure = " + e2e_measure.LINES_JS + ";"), composed[:80]),
+    ]
+    failed = 0
+    for name, ok, detail in cases:
+        failed += not ok
+        print(("ok   " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
+    return failed
+
+
 def main() -> int:
     ns = load()
     cases = [
@@ -671,6 +731,7 @@ def main() -> int:
     failed += a11y_cases()
     failed += port_cases(ns)
     failed += one_line_cases(ns)
+    failed += measure_cases()
     print("all ok" if not failed else f"{failed} failure(s)")
     return 1 if failed else 0
 

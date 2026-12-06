@@ -67,6 +67,7 @@ from pathlib import Path
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect, sync_playwright
 
+from e2e_measure import METHOD, measure, measure_all, with_measure
 from e2e_steps import Steps
 
 WEB = Path(__file__).resolve().parent.parent
@@ -932,14 +933,6 @@ def join_line(
     return words[-3], words[-1]
 
 
-# The number of line boxes of each matching element's text.
-ONE_LINE_JS = """sel => Array.from(document.querySelectorAll(sel)).map(el => {
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  return new Set(Array.from(range.getClientRects()).map(r => Math.round(r.top))).size;
-})"""
-
-
 # Each tab row's current tab, whether it lies fully inside the row's box.
 CURRENT_SHOWN_JS = """() => Array.from(document.querySelectorAll("header nav")).map(nav => {
   const cur = nav.querySelector('[aria-current="page"]');
@@ -1387,9 +1380,11 @@ def phone_width_step(run: Run, page: Page, alpha: Path) -> None:
             # The current tab and project chip are scrolled into their rows.
             hidden = [cls for cls, shown in page.evaluate(CURRENT_SHOWN_JS) if not shown]
             assert not hidden, f"{view}: the current entry of nav.{hidden} is scrolled out of view"
-            # Revoke keeps its label on one line: one line box for its text.
-            lines = page.evaluate(ONE_LINE_JS, ".credentials button, .seat-actions button")
-            assert all(n == 1 for n in lines), f"{view}: a Revoke label wraps ({lines} lines)"
+            # Revoke keeps its label on one line: one line box for its text (e2e_measure).
+            labels = measure_all(page, ".credentials button, .seat-actions button")
+            lines = [m["lines"] for m in labels]
+            assert all(n == 1 for n in lines), (
+                f"{view}: a Revoke label wraps ({lines} lines by {METHOD} at {labels[0]['viewport'] if labels else None})")
             run.shot(page, f"phone-{view}{suffix}")
             run.problems = [p for p in run.problems if not ("/keep-the-why" in p and "answered 409" in p)]
         # The create form: its preset select has long option labels.
@@ -1698,11 +1693,12 @@ def wide_lines_step(run: Run, page: Page, alpha: Path, card_id: str) -> None:
             row = carded.locator("dd").filter(has=page.locator(f"a[href$='/tasks/{card_id}']"))
             ref = row.locator(".id-ref.full")
             expect(ref).to_have_text(f"owner/e2e-alpha/{card_id}")
-            placed = ref.evaluate(
+            placed = ref.evaluate(with_measure(
                 "(r) => { const dd = r.closest('dd').getBoundingClientRect(), id = r.querySelector('.ref-id');"
-                " return [id.textContent, id.getClientRects().length, id.getBoundingClientRect().right, dd.right]; }"
-            )
-            assert placed[0] == card_id and placed[1] == 1, f"the Card row at {where}: the card's id is drawn as {placed}"
+                " return [id.textContent, measure(id).lines, id.getBoundingClientRect().right, dd.right]; }"
+            ))
+            assert placed[0] == card_id and placed[1] == 1, (
+                f"the Card row at {where}: the card's id is drawn as {placed} ([text, lines by {METHOD}, right, row's right])")
             assert placed[2] <= placed[3] + 0.5, f"the Card row at {where}: the id ends at {placed[2]} px, its row at {placed[3]} px"
             inside(f"the inbox's Card row at {where}")
 
@@ -2267,15 +2263,15 @@ def chat_pause_state(run: Run, page: Page, alpha: Path, agent_id: str) -> None:
 
     def bubble_fits(where: str) -> None:
         wide.scroll_into_view_if_needed()
-        box = wide.evaluate(
+        box = wide.evaluate(with_measure(
             "(m) => { const pane = m.closest('ol.messages').getBoundingClientRect(), r = m.getBoundingClientRect(),"
             " id = m.querySelector('a.id-ref .ref-id'); return [r.left, r.right, pane.left, pane.right,"
-            " m.scrollWidth - m.clientWidth, id ? id.getClientRects().length : 0]; }"
-        )
+            " m.scrollWidth - m.clientWidth, id ? measure(id).lines : 0]; }"
+        ))
         left, right, start, end, over, lines = box
         assert left >= start - 0.5 and right <= end + 0.5, f"{where}: the bubble spans {left}–{right} px in a pane of {start}–{end} px"
         assert over <= 0, f"{where}: the bubble's text is {over} px wider than the bubble"
-        assert lines == 1, f"{where}: the request id is broken over {lines} lines"
+        assert lines == 1, f"{where}: the request id is broken over {lines} lines by {METHOD}"
 
     for phone in (390, 360):
         page.set_viewport_size({"width": phone, "height": 780})
@@ -3772,6 +3768,53 @@ def read_limit_round(run: Run, browser, work: Path, artifacts: Path) -> None:
         run.base = first_base
 
 
+# Fixtures for e2e_measure's own test: a monospace font, a fixed 20 px line height and widths in `ch`,
+# so where a line breaks does not depend on which monospace font the machine has. #mixed puts a 12 px
+# word and 16 px words on its first line: their text rects start at different tops, one line all the same
+# (the small word's line-height 0 keeps the line box at 20 px).
+MEASURE_FIXTURE = """<!doctype html><style>body { margin: 0 } p { margin: 0; padding: 0; font: 16px/20px monospace }</style>
+<p id="one" style="width: 20ch">aaaa bbbb</p>
+<p id="two" style="width: 6ch">aaaa bbbb</p>
+<p id="padded" style="width: 20ch; padding: 10px 0">aaaa</p>
+<p id="mixed" style="width: 10ch">xx <span id="wrapped"><small style="font-size: 12px; line-height: 0">aaaa</small> bbbb cccc</span></p>"""
+
+
+@ROUNDS.step(50)
+def measure_lines_round(run: Run, browser) -> None:
+    """e2e_measure's own test (web/context/stack.md), first of the rounds, as every line count and text
+    height of the suite is taken with it: one line, two lines, and a wrapped inline element whose first
+    line holds two font sizes. Its line count is 2, its height more than one line's; a padded paragraph
+    of one line is one line at twice the line height (height over line-height would say 2). Every
+    measurement names its method and the window's 400 x 300 CSS px at devicePixelRatio 1. A page of its
+    own in a context of its own, closed after it: nothing of it reaches another step."""
+    run.step("measure: lines by Range.getClientRects and the height in px, one line, two, a wrapped inline element")
+    context = browser.new_context(viewport={"width": 400, "height": 300}, device_scale_factor=1)
+    page = context.new_page()
+    try:
+        page.set_content(MEASURE_FIXTURE)
+        one, two = measure_all(page, "#one, #two")
+        padded = measure(page.locator("#padded"))
+        mixed = measure(page.locator("#mixed"))
+        wrapped = page.locator("#wrapped").evaluate(with_measure("(el) => measure(el)"))
+        seen = {"one": one, "two": two, "padded": padded, "mixed": mixed, "wrapped": wrapped}
+        for name, m in seen.items():
+            assert m["method"] == METHOD == "Range.getClientRects", f"{name}: method {m['method']}"
+            assert m["viewport"] == {"width": 400, "height": 300, "dpr": 1}, f"{name}: viewport {m['viewport']}"
+        assert one["lines"] == 1 and abs(one["height"] - 20) <= 0.5, f"one line: {one}"
+        assert two["lines"] == 2 and abs(two["height"] - 40) <= 0.5, f"two lines: {two}"
+        assert padded["lines"] == 1 and abs(padded["height"] - 40) <= 0.5, f"one padded line: {padded}"
+        assert mixed["lines"] == 2 and abs(mixed["height"] - 40) <= 0.5, f"the paragraph with the wrapped element: {mixed}"
+        assert wrapped["lines"] == 2 and 20 < wrapped["height"] <= 41, f"the wrapped inline element: {wrapped}"
+        # The fixture tests the grouping: the first line's text rects start at different tops, so counting
+        # distinct tops (the suite's method before e2e_measure) finds more lines than there are.
+        tops = page.locator("#mixed").evaluate("""(el) => { const range = document.createRange(); range.selectNodeContents(el);
+          return new Set(Array.from(range.getClientRects()).map((r) => Math.round(r.top))).size; }""")
+        assert tops > 2, f"the 12 px and 16 px words of #mixed start at the same top ({tops} tops): the grouping is not tested"
+        print(f"   measured by {METHOD} at {one['viewport']}: " + ", ".join(f"{n} {m['lines']} lines {m['height']:.1f} px" for n, m in seen.items()), flush=True)
+    finally:
+        context.close()
+
+
 @ROUNDS.step(100)
 def fixture_views(run: Run, browser) -> None:
     """Views whose richer states the hub here cannot reach, in fixture mode (file://):
@@ -4636,9 +4679,10 @@ def chat_phone_views(run: Run, browser) -> None:
                     "() => Array.from(document.querySelectorAll('#product-line > *')).filter((el) => el.getClientRects().length)"
                     ".map((el) => el.textContent.trim())"
                 )
-                line = page.locator("#product-line").bounding_box()
+                line = measure(page.locator("#product-line"))
                 if phone:
-                    assert len(parts) == 1 and parts[0].startswith("Maity ") and line and line["height"] < 48, f"{where}: {parts} {line}"
+                    # Shown (text on a line at least) and under 48 px high (e2e_measure's height).
+                    assert len(parts) == 1 and parts[0].startswith("Maity ") and line["lines"] >= 1 and line["height"] < 48, f"{where}: {parts} {line}"
                 else:
                     # Five parts and the four separators between them, the last "Chat with us on Discord".
                     assert len(parts) == 9 and parts[-1] == "Chat with us on Discord", f"{where}: the product line shows {parts}"
@@ -9789,13 +9833,12 @@ def agents_page_step(run: Run, page: Page) -> None:
     no_problems(run, "agents page")
 
 
-# The handle hints that stand in the page (tsk-srzrkf2parzt): each one's lines (its height over its
-# line height) and whether it runs wider than itself; hidden ones are not counted.
-HANDLE_HINTS = """() => Array.from(document.querySelectorAll("p.handle-explain")).filter((p) => p.offsetParent !== null).map((p) => {
-  const s = getComputedStyle(p), lh = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.5;
+# The handle hints that stand in the page (tsk-srzrkf2parzt): each one's lines and height (e2e_measure)
+# and whether it runs wider than itself; hidden ones are not counted.
+HANDLE_HINTS = with_measure("""() => Array.from(document.querySelectorAll("p.handle-explain")).filter((p) => p.offsetParent !== null).map((p) => {
   const owner = document.querySelector('[aria-describedby~="' + p.id + '"]');
-  return { field: owner ? owner.id : null, lines: Math.round(p.getBoundingClientRect().height / lh), wide: p.scrollWidth > p.clientWidth + 1 };
-})"""
+  return { field: owner ? owner.id : null, ...measure(p), wide: p.scrollWidth > p.clientWidth + 1 };
+})""")
 
 
 # The owner's 31-character handle while handle_hints_step runs; an alias of the owner after it,
