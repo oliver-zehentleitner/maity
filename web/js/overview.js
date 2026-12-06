@@ -285,9 +285,8 @@ window.Maity = window.Maity || {};
     const offered = TABS.filter((t) => !t.when || t.when(ctx));
     // One tab alone (an outsider's Summary) is no row of tabs.
     if (offered.length < 2) return null;
-    return h("nav", { class: "view-tabs overview-tabs", "aria-label": M.t("overview.tabs.label") },
-      offered.map((t) =>
-        h("a", { href: t.key ? ctx.link("overview", t.key) : ctx.link("overview"), class: "view-tab", "aria-current": t.key === chosen ? "page" : null }, t.label)));
+    return M.tabBar("overview-tabs", M.t("overview.tabs.label"),
+      offered.map((t) => [t.key, t.key ? ctx.link("overview", t.key) : ctx.link("overview"), t.label]), chosen);
   }
 
   // A signed-in outsider is told when they can bring an agent into the project, and where: Join
