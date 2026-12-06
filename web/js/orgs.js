@@ -234,7 +234,7 @@ window.Maity = window.Maity || {};
         if (wanted !== org.handle) body.handle = wanted;
         if (create.checked !== !!org.members_create_projects) body.members_create_projects = create.checked;
         if ((page.checked ? "on" : "off") !== org.public_page) body.public_page = page.checked ? "on" : "off";
-        if (!Object.keys(body).length) { status.busy(M.t("orgs.settings.unchanged")); return; }
+        if (!Object.keys(body).length) { status.ok(M.t("orgs.settings.unchanged")); return; }
         go.disabled = true;
         status.busy(M.t("orgs.settings.saving"));
         try {

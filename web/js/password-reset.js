@@ -52,9 +52,8 @@ window.Maity = window.Maity || {};
           return;
         }
         send.disabled = false;
-        status.done();
         const minutes = Math.max(1, Math.round(((answer && answer.expires_in) || 1800) / 60));
-        append(status.el, h("span", { class: "ok" }, M.t("reset.sent", { minutes })));
+        status.ok(M.t("reset.sent", { minutes }));
       },
     },
     h("h3", { id: "reset-ask-title" }, M.t("reset.ask.title")),

@@ -1241,8 +1241,7 @@ window.Maity = window.Maity || {};
       try {
         await M.api.post(ctx.base + "/events/" + encodeURIComponent(msg.seq) + "/redact", { reason });
         markRemoved(msg.seq, ctx.me.id, reason);
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("chat.remove.done")));
+        status.ok(M.t("chat.remove.done"));
         // The button that had the focus is gone with the text.
         status.el.setAttribute("tabindex", "-1");
         status.el.focus();
