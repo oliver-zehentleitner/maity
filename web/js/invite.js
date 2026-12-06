@@ -274,7 +274,7 @@ window.Maity = window.Maity || {};
         } catch (err) {
           submit.disabled = false;
           status.fail(M.t("invite.not_created"), err.details && err.details.fields ? { message: refused(err.details.fields) } : err);
-          if (err.details && err.details.fields && err.details.fields.handle && focusFree(submit)) handle.focus();
+          if (err.details && err.details.fields && err.details.fields.handle && inPage(handle) && focusFree(submit)) handle.focus();
           return;
         }
         submit.disabled = false;
