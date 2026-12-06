@@ -111,7 +111,7 @@ def resolve_state_dir(cwd: Path | None = None) -> Path:
         return placed / ".git" / "maity"  # runner reads a repository of maity's own
     base = cwd or Path.cwd()
     try:
-        result = proc.run([*proc.GIT, "rev-parse", "--git-common-dir"], base)
+        result = proc.git(base, "rev-parse", "--git-common-dir")
     except proc.ToolRefused as exc:  # a clone the runner's checks refuse: not a missing git
         raise StateError(f"{exc}; set {STATE_DIR_ENV} to a directory") from exc
     except proc.ToolError as exc:
@@ -414,17 +414,30 @@ def _atomic_write(path: Path, data: str, private_dir: bool = True) -> None:
     a directory the operator made); a missing one is still created 0700."""
     if private_dir or not path.parent.is_dir():
         _ensure_dir(path.parent)
+    tmp = _write_temp(path, data)
+    try:
+        _replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _write_temp(path: Path, data: str) -> Path:
+    """A new file beside `path` (`.<name>.<random>.tmp`, 0600 as `mkstemp` creates it) holding
+    `data`, written out and synced to disk; the directory must exist. Returns its path: the
+    caller puts it in `path`'s place (a replace, a link) and removes it when that fails. A
+    write that fails removes the file here and raises."""
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)  # mkstemp creates it 0600
+    tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        _replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+    return tmp
 
 
 def _replace(tmp: Path, path: Path) -> None:
@@ -584,17 +597,11 @@ def secret_once(path: Path) -> str:
     credential when others can reach it."""
     if not path.exists():
         _ensure_dir(path.parent)
-        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-        tmp = Path(tmp_name)
+        tmp = _write_temp(path, secrets.token_hex(32) + "\n")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(secrets.token_hex(32) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-            try:
-                os.link(tmp, path)  # fails when another process was first: theirs stands
-            except FileExistsError:
-                pass
+            os.link(tmp, path)  # fails when another process was first: theirs stands
+        except FileExistsError:
+            pass
         finally:
             tmp.unlink(missing_ok=True)
     check_private(path, "delete it, and a new one is made")

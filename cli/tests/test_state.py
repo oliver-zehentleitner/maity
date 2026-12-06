@@ -178,6 +178,86 @@ def test_a_replace_still_held_after_the_last_try_fails_and_leaves_nothing(
     assert list(directory.iterdir()) == []
 
 
+def test_the_temporary_file_is_beside_its_target_and_holds_the_text(tmp_path: Path) -> None:
+    """`_write_temp`, the one writer behind a replaced file and a secret made once: a new
+    file in the target's directory, private, complete, and not yet in the target's place."""
+    (tmp_path / "d").mkdir()
+    target = tmp_path / "d" / "state.json"
+    tmp = state._write_temp(target, "text\n")
+    assert tmp.parent == target.parent and tmp != target
+    assert tmp.name.startswith(".state.json.") and tmp.name.endswith(".tmp")
+    assert tmp.read_text(encoding="utf-8") == "text\n"
+    assert not target.exists()
+    assert [p.name for p in target.parent.iterdir()] == [tmp.name]
+    if os.name != "nt":
+        assert mode(tmp) == 0o600
+    assert state._write_temp(target, "text\n") != tmp  # a name of its own each time
+
+
+def test_a_temporary_file_that_cannot_be_written_out_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that fails leaves nothing: not from the helper, not from a state file or a
+    credential replaced through it, and not from a secret made once."""
+
+    def full(fd: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    (tmp_path / "d").mkdir()
+    with pytest.raises(OSError, match="No space left"):
+        state._write_temp(tmp_path / "d" / "state.json", "text\n")
+    assert list((tmp_path / "d").iterdir()) == []
+    with pytest.raises(OSError, match="No space left"):
+        state.write_credential(tmp_path / "c", state.Secret("tok-123"))
+    with pytest.raises(OSError, match="No space left"):
+        state.secret_once(tmp_path / "s" / "env-secret")
+    assert list((tmp_path / "c").iterdir()) == [] and list((tmp_path / "s").iterdir()) == []
+
+
+def test_a_secret_made_once_is_linked_into_place_and_never_replaces_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two processes race for the secret: the one that comes second finds the other's file
+    at the link, keeps it and reads it back. A replace would have put its own over it."""
+    path = tmp_path / "s" / "env-secret"
+    theirs = "f" * 64
+    real = os.link
+
+    def link_after_the_other(src: Path, dst: Path) -> None:
+        state._write_temp(dst, theirs + "\n").rename(dst)  # the other process, just before
+        real(src, dst)
+
+    def no_replace(src: Path, dst: Path) -> None:
+        raise AssertionError("a secret made once is never put over another")
+
+    monkeypatch.setattr(os, "link", link_after_the_other)
+    monkeypatch.setattr(os, "replace", no_replace)
+    assert state.secret_once(path) == theirs
+    assert [p.name for p in path.parent.iterdir()] == ["env-secret"]
+
+
+def test_a_secret_made_once_is_private_and_leaves_no_temporary_file(tmp_path: Path) -> None:
+    path = tmp_path / "s" / "env-secret"
+    value = state.secret_once(path)
+    assert len(value) == 64 and path.read_text(encoding="utf-8") == value + "\n"
+    assert [p.name for p in path.parent.iterdir()] == ["env-secret"]
+    if os.name != "nt":
+        assert mode(path) == 0o600 and mode(path.parent) == 0o700
+
+
+def test_a_secret_whose_link_fails_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(src: Path, dst: Path) -> None:
+        raise PermissionError("no links here")
+
+    monkeypatch.setattr(os, "link", refused)
+    with pytest.raises(PermissionError):
+        state.secret_once(tmp_path / "s" / "env-secret")
+    assert list((tmp_path / "s").iterdir()) == []
+
+
 @posix
 def test_a_new_state_dir_is_exactly_0700_whatever_the_umask(tmp_path: Path) -> None:
     """A umask can only take from `mkdir`'s mode; a directory the owner could not enter or

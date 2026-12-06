@@ -185,6 +185,18 @@ def run(
         raise ToolRefused(f"maity runs no git here: {exc}") from None
 
 
+def git(
+    cwd: Path, *args: str, literal: bool = False, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
+    """maity's own git (`GIT`) with `args`, started in `cwd` through `run`, so the clone check
+    and the bare-repository refusal stand on this path as on every other. `literal`: git takes
+    every pathspec as the path it names (`--literal-pathspecs`). `timeout`: seconds, else
+    `run`'s own. The result comes back as it is, a non-zero exit included: what that means is
+    each caller's to say (an answer, an error of its own)."""
+    cmd = [*GIT, "--literal-pathspecs", *args] if literal else [*GIT, *args]
+    return run(cmd, cwd) if timeout is None else run(cmd, cwd, timeout=timeout)
+
+
 def _start(
     cmd: list[str], cwd: Path, timeout: float, env: dict[str, str], path: str | None = None
 ) -> subprocess.CompletedProcess[str]:

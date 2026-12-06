@@ -69,7 +69,7 @@ def write_stamp(path: Path, stamp: Stamp | None) -> None:
 
 
 def _git(root: Path, *args: str) -> str:
-    result = proc.run([*proc.GIT, *args], root, timeout=2)
+    result = proc.git(root, *args, timeout=2)
     if result.returncode:
         raise proc.ToolError("Git build identity is unavailable")
     return result.stdout.strip()

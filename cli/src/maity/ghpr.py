@@ -450,7 +450,7 @@ def current_branch(root: Path) -> str:
     """The branch the clone is on, read with maity's own pinned git (never gh's): gh runs
     outside the clone, so it is given the branch instead of reading it there."""
     try:
-        branch = gitfacts._branch(root)
+        branch = gitfacts.current_branch(root)
     except gitfacts.FactsError as exc:
         raise Refused(str(exc)) from None
     if branch is None:
