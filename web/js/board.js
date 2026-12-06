@@ -416,7 +416,7 @@ window.Maity = window.Maity || {};
   // The hub's refusals of a release edit (docs/api.md §6.7), in words.
   function editError(err) {
     if (err.code === "invalid_transition") return { message: M.t("board.release.closed_record") };
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields) {
       return { message: Object.keys(fields).map((k) => {
         const why = String(fields[k]);
@@ -1268,7 +1268,7 @@ window.Maity = window.Maity || {};
         // closed column from its first page with as many cards as it held, and the page asked for is
         // read with the fresh cursor; the button stays disabled meanwhile. A reload started meanwhile
         // already reads them so.
-        const refused = err && err.code === "invalid" && err.details && err.details.fields && err.details.fields.cursor;
+        const refused = (M.dom.invalidFields(err) || {}).cursor;
         if (refused && !again && read === reads && closedNext[s] === cursor) {
           const restore = keepFocus(focusOnMore(s, button));
           try {

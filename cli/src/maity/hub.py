@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import http.client
 import ipaddress
 import json
 import re
+import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -112,6 +115,123 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_NoRedirect)
+
+
+# The most the CLI reads of one answer's body. The hub's largest JSON answers (a contract of
+# up to 4 MiB, escaped, inside a card or a page of events) stay well below it; a body past it
+# is refused, not held. A download keeps its own limit (`Client.download`), an error envelope
+# its own smaller one.
+MAX_BODY = 32 * 1024 * 1024
+MAX_ERROR_BODY = 64 * 1024
+CHUNK = 64 * 1024
+
+
+class TooLarge(Exception):
+    """An answer's body is longer than the CLI reads (`MAX_BODY`)."""
+
+
+def _socket(response: Any) -> Any:
+    """The socket under an `http.client` answer as urllib hands it over (an `HTTPResponse`,
+    or an `HTTPError` around one): its buffered reader's `SocketIO`. None for any other object
+    and once the body was read to its end (`fp` is then None): the deadline is then checked
+    between reads only."""
+    layer = response
+    for _ in range(4):  # HTTPError → HTTPResponse → BufferedReader → SocketIO
+        if layer is None:
+            return None
+        sock = getattr(layer, "_sock", None)
+        if sock is not None:
+            return sock
+        layer = getattr(layer, "raw", None) or getattr(layer, "fp", None)
+    return None
+
+
+def _expire(sock: Any, fired: threading.Event) -> None:
+    """The watchdog's end of a read: the socket shut down, so a read blocked in it returns."""
+    fired.set()
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+def read_body(response: Any, end: float, cap: int, size: int = -1) -> bytes:
+    """The body of `response`, at most `size` bytes (all of it for -1), within a total deadline
+    and a byte cap, as the hub's own reads (`outbound._body`). A socket's timeout bounds one
+    read only, so a hub or proxy that sends a byte now and then could hold a read for ever;
+    here each read gets only what is left until `end` (time.monotonic), and a body past `cap`
+    bytes raises TooLarge at the first byte beyond it. Past `end`: TimeoutError, an OSError
+    like a socket's own timeout, so it counts as no answer (`unreached`).
+
+    A chunked answer's framing is read inside `http.client`, in loops of its own between two
+    of these reads: a chunk-size line with its extensions, and the trailer lines after the
+    last chunk, which it reads without a count and discards. A per-read timeout never gets a
+    turn there, so a watchdog shuts the socket down at `end` (as `outbound.read` does), and a
+    read it ends, or a body it cut short, is the TimeoutError. The trailers are discarded, so
+    they hold no memory; the deadline is what bounds them."""
+    sock = _socket(response)
+    if sock is None:
+        return _read_steps(response, end, cap, size)
+    fired = threading.Event()
+    watchdog = threading.Timer(max(end - time.monotonic(), 0.0), _expire, (sock, fired))
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        data = _read_steps(response, end, cap, size)
+    except (OSError, http.client.HTTPException) as exc:
+        if fired.is_set() or time.monotonic() >= end:
+            raise TimeoutError("the answer did not arrive in time") from exc
+        raise
+    finally:
+        watchdog.cancel()
+    if fired.is_set():
+        # A trailer or framing loop that ended at the shut-down socket returns as if the
+        # answer had ended: it did not.
+        raise TimeoutError("the answer did not arrive in time")
+    return data
+
+
+def _read_steps(response: Any, end: float, cap: int, size: int) -> bytes:
+    """`read_body`'s loop: one read at a time, each with what is left until `end`."""
+    out = bytearray()
+    step = getattr(response, "read1", None) or response.read
+    while size < 0 or len(out) < size:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the answer did not arrive in time")
+        sock = _socket(response)
+        if sock is not None:
+            sock.settimeout(left)
+        want = CHUNK if size < 0 else min(CHUNK, size - len(out))
+        chunk = step(min(want, cap + 1 - len(out)))
+        if not chunk:
+            # `read1` ends a body cut short before its Content-Length with no bytes, not with
+            # the IncompleteRead `read()` raises: the answer broke off all the same.
+            expected = getattr(response, "length", None)
+            if isinstance(expected, int) and expected > 0:
+                raise http.client.IncompleteRead(bytes(out), expected)
+            break
+        out += chunk
+        if len(out) > cap:
+            raise TooLarge(f"larger than {cap} bytes")
+    return bytes(out)
+
+
+class _Bounded:
+    """An answer whose `read` keeps to a deadline and a cap (`read_body`); its status and
+    headers are the answer's own."""
+
+    def __init__(self, response: Any, end: float, cap: int) -> None:
+        self._response = response
+        self._end = end
+        self._cap = cap
+        self._taken = 0
+        self.status = response.status
+        self.headers = response.headers
+
+    def read(self, size: int = -1) -> bytes:
+        room = self._cap - self._taken
+        data = read_body(self._response, self._end, room, size)
+        self._taken += len(data)
+        return data
 
 
 # The path segments whose next segment is a secret, compared case-folded and %-decoded:
@@ -331,18 +451,23 @@ def _parent(host: str) -> str | None:
 segment = sign.encode
 
 
-def _error_from(exc: urllib.error.HTTPError, what: str) -> HubError:
+def _error_from(exc: urllib.error.HTTPError, what: str, end: float | None = None) -> HubError:
+    """`end`: the call's deadline (time.monotonic); the error envelope is read within it, at
+    most MAX_ERROR_BODY bytes (`read_body`). A longer or slower body leaves the status to
+    speak for itself."""
     code = exc.headers.get("Maity-Error") if exc.headers else None
     message = f"{exc.code} {exc.reason}"
     details: dict[str, Any] = {}
+    if end is None:
+        end = time.monotonic() + 30.0
     try:
-        envelope = json.loads(exc.read() or b"{}")
+        envelope = json.loads(read_body(exc, end, MAX_ERROR_BODY) or b"{}")
         error = envelope.get("error") if isinstance(envelope, dict) else None
         error = error if isinstance(error, dict) else {}  # a proxy's `"error": "text"` too
         code = error.get("code", code)
         message = error.get("message", message)
         details = error.get("details") or {}
-    except (ValueError, OSError, http.client.HTTPException):
+    except (ValueError, OSError, http.client.HTTPException, TooLarge):
         pass  # a body cut short (IncompleteRead) leaves the status to speak for itself
     details = details if isinstance(details, dict) else {}
     # The hub's words reach a terminal: one line each, every escape shown, never acted on.
@@ -460,14 +585,22 @@ def get_text(url: str, timeout: float = 30.0) -> str:
     """GET `url`, which callers build from `hub_base()`, so its scheme is http(s) only."""
     headers = {"Accept": "text/markdown, text/plain", "User-Agent": CLIENT}
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
+    end = time.monotonic() + timeout
     try:
         with opener().open(request, timeout=timeout) as response:
-            body: bytes = response.read()
+            body = read_body(response, end, MAX_BODY)
             return _decode(body, response.headers, safe_url(url))
     except urllib.error.HTTPError as exc:
-        raise _error_from(exc, safe_url(url)) from exc
+        raise _error_from(exc, safe_url(url), end) from exc
+    except TooLarge as exc:
+        raise too_large(safe_url(url)) from exc
     except (OSError, http.client.HTTPException) as exc:
         raise unreached(safe_url(url), exc) from exc
+
+
+def too_large(where: str) -> HubError:
+    """An answer whose body is past MAX_BODY: refused, not read to its end."""
+    return HubError(f"the answer from {where} is larger than {MAX_BODY} bytes; not read")
 
 
 def _charset(headers: Message, where: str) -> str:
@@ -539,12 +672,18 @@ def _exchange(
     body = json.dumps({"code": code, "client": client}).encode("utf-8")
     headers = {"Content-Type": "application/json", "User-Agent": CLIENT}
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)  # noqa: S310
+    end = time.monotonic() + timeout
     try:
         with opener().open(request, timeout=timeout) as response:
-            raw: bytes = response.read()
+            # A credential is a short line: the error envelope's cap is ample for it.
+            raw = read_body(response, end, MAX_ERROR_BODY)
             facts: Message = response.headers
     except urllib.error.HTTPError as exc:
-        raise _error_from(exc, what) from exc
+        raise _error_from(exc, what, end) from exc
+    except TooLarge as exc:
+        raise HubError(
+            f"the {what} exchange answered with something that is not a credential"
+        ) from exc
     except (OSError, http.client.HTTPException) as exc:
         raise unreached(safe_url(url), exc) from exc
     value = raw.decode("utf-8", errors="replace").strip()
@@ -754,7 +893,10 @@ class Client:
 
         url = f"{self.base}{full_path}"
         try:
-            return int(self._send("GET", url, full_path, "", b"", None, headers, None, stream))
+            # `stream` itself stops one byte past `limit`: the cap is never what ends it.
+            return int(
+                self._send("GET", url, full_path, "", b"", None, headers, None, stream, limit + 1)
+            )
         except _SinkFailed as failed:
             raise failed.error from None
 
@@ -769,10 +911,15 @@ class Client:
         headers: dict[str, str],
         timeout: float | None,
         handle: Callable[[Any], Any],
+        cap: int | None = None,
     ) -> Any:
         """Sign and send one request, once more after a clock correction (§2.2), and a `GET`
         once more after `nonce_reused`; `handle` reads the successful response. A repeat gets
         only what is left of the timeout, so a caller's deadline holds across the attempts.
+        The timeout is the whole call's: `handle` reads the body within it and at most `cap`
+        bytes of it (`read_body`), so a hub that trickles its answer cannot hold the call past
+        it, and one that sends more than `cap` is refused, not read to its end. An error
+        envelope is read within it too, at most MAX_ERROR_BODY bytes.
 
         A 401 `nonce_reused` for a nonce made for this one attempt usually means the request
         reached the hub twice: something between (a proxy re-sending after its upstream broke)
@@ -800,9 +947,11 @@ class Client:
                 request.add_header(name, value)
             try:
                 with self._opener.open(request, timeout=limit) as response:
-                    return handle(response)
+                    return handle(_Bounded(response, end, MAX_BODY if cap is None else cap))
+            except TooLarge as exc:
+                raise too_large(f"{method} {full_path}") from exc
             except urllib.error.HTTPError as exc:
-                err = _error_from(exc, f"{method} {full_path}")
+                err = _error_from(exc, f"{method} {full_path}", end)
                 server = _parse_server_time(err.details.get("server_time"))
                 if err.code == "timestamp_skew" and not skew_retried and server is not None:
                     skew_retried = True
@@ -823,9 +972,6 @@ class Client:
                 raise err from exc
             except (OSError, http.client.HTTPException) as exc:
                 raise unreached(self.base, exc) from exc
-
-
-CHUNK = 64 * 1024
 
 
 class _SinkFailed(Exception):

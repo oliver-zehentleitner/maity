@@ -24,7 +24,7 @@ window.Maity = window.Maity || {};
     get invalid() { return M.t("agents.field.git"); },
   };
   function said(err) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields) {
       return { message: Object.entries(fields).map(([k, v]) => M.t("agents.refused.field", { field: k.replace("_", " "),
         why: Object.hasOwn(FIELD_WORDS, v) ? FIELD_WORDS[v] : v })).join("; ") };

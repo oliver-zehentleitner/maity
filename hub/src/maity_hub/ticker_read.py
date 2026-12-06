@@ -56,7 +56,9 @@ def _decision_request(row: Any) -> str | None:
 
 def withheld(conn: Connection, rows: Sequence[Any], membership: Any) -> frozenset[int]:
     """The `seq`s of the decision items among `rows`, redacted ones included, that
-    `membership` may not read now: no item and no placeholder for it (§17.5)."""
+    `membership` may not read now: no item and no placeholder for it (§17.5). A bridge's read
+    for an agent passes the agent's row as the bridge reads it (`events.CarriedRow`), whose
+    trust holds nothing `owner` and `admin` add (§2.3)."""
     if membership is None:
         return frozenset()
     wanted = {r.seq: _decision_request(r) for r in rows}

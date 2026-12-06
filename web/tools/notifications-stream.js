@@ -7,7 +7,13 @@ const api={get:async(path)=>{
  return new Promise(resolve=>pending.push(resolve));
 }};
 function N(){} N.permission='granted';
-const window={Maity:{dom:{},api},Notification:N,setTimeout:(fn)=>{timers.set(++id,fn);return id},clearTimeout:(i)=>timers.delete(i)};
+// notify.js reads the hub's field refusal through M.dom.invalidFields; dom.js needs a page, so its one
+// definition is taken from its source, not copied (a renamed or reshaped helper fails here at once).
+const domSrc=fs.readFileSync(require('path').join(process.argv[2], 'js/dom.js'),'utf8');
+const invalidFieldsSrc=/^\s*const invalidFields = (\(err\) => .*);$/m.exec(domSrc);
+assert(invalidFieldsSrc,'js/dom.js: no one-line `const invalidFields = (err) => …;`');
+const invalidFields=vm.runInNewContext(invalidFieldsSrc[1],{});
+const window={Maity:{dom:{invalidFields},api},Notification:N,setTimeout:(fn)=>{timers.set(++id,fn);return id},clearTimeout:(i)=>timers.delete(i)};
 vm.runInNewContext(fs.readFileSync(require('path').join(process.argv[2], 'js/notify.js'),'utf8'),{window,console,Date,Set,Promise,encodeURIComponent,AbortController});
 const flush=()=>new Promise(r=>setImmediate(r));
 (async()=>{

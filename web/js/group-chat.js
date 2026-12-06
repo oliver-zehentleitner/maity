@@ -24,7 +24,7 @@ window.Maity = window.Maity || {};
     get use_direct() { return M.t("group.refused.use_direct"); },
   };
   function said(err) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     const why = fields && (fields.participants || fields.member_id);
     if (why) return { message: Object.hasOwn(REFUSED, why) ? REFUSED[why] : why };
     if (err.code === "project_closed") return { message: M.t("group.refused.project_closed") };
