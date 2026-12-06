@@ -1751,7 +1751,10 @@ one after the other. `test_a_give_back_takes_the_account_lock_before_the_claim_a
 holds the order of the statements; the locks themselves only show on PostgreSQL and MariaDB.
 
 What a send-time check cannot do: a mail handed to the SMTP server is beyond reach, and so is
-one whose check passed just before a redaction committed during its SMTP conversation.
+one whose check passed just before a redaction committed during its SMTP conversation. What it
+does not compare: the names a mail renders beside the quoted text (display names, project
+names, group chat names, jour fixe topics), which change apart from the event and the request
+and card titles; docs/api.md §18.5 says the same scope.
 
 **Reason:** comparing the digest catches every way a redaction reaches a mail's text, today's
 writers and later ones, with no list of redaction writers to keep in step. The outbox holds

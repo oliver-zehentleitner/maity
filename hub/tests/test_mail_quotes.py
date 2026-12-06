@@ -586,6 +586,58 @@ def test_a_personal_request_whose_title_changed_while_its_mail_waits_is_rebuilt(
     assert redaction.REDACTED_TITLE in rebuilt.subject
 
 
+def test_a_digest_of_chats_and_a_personal_request_is_rebuilt_when_only_the_request_changed(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """One mail with event items and a record item: the record's title changes alone, the mail
+    is rebuilt with the chats unchanged and the request's new title."""
+    from maity_hub.jourfixe import redaction
+    from maity_hub.routes.requests import file_hub_notice
+
+    owner, agent = setup(make_client, migrated)
+    assert (
+        owner.patch(
+            S,
+            {
+                "email": {
+                    "kinds": {
+                        "chat": {"mode": "hourly", "content": True},
+                        "inbox": {"mode": "hourly"},
+                    }
+                }
+            },
+        ).status_code
+        == 200
+    )
+    run(migrated)  # starts the hourly clock
+    seqs = [_chat(agent, f"message number {i:02d}") for i in range(2)]
+    with events.transaction(migrated) as conn:
+        member = conn.execute(select(t.membership).where(t.membership.c.agent_id == agent.id)).one()
+        request_id = file_hub_notice(
+            conn, member.project_id, member.id, agent.id, "The private plan", None
+        )
+    at(minutes=55)
+    run(migrated)
+    [mail] = notifications(migrated)
+    marked = mail.headers[quotes.QUOTES_MARK]
+    assert all(f"e:{s}=" in marked for s in seqs) and " r:" in " " + marked
+    assert "The private plan" in mail.body and "message number 01" in mail.body
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == request_id)
+            .values(title=redaction.REDACTED_TITLE)
+        )
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "dropped" and record.commands == []
+    at(minutes=56)
+    run(migrated)
+    [rebuilt] = notifications(migrated)
+    assert "The private plan" not in rebuilt.subject + rebuilt.body
+    assert redaction.REDACTED_TITLE in rebuilt.body
+    assert "message number 00" in rebuilt.body and "message number 01" in rebuilt.body
+
+
 def test_a_mark_not_in_its_form_counts_as_changed(
     make_client: ClientFactory, migrated: Engine, at: Any
 ) -> None:
