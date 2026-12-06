@@ -374,10 +374,12 @@ Where the check runs:
   `--no-code`), and `maity gh`
   reads the current branch where the command line names none (`pr create`
   without `--head`; `pr view`, `pr edit` and `pr ready` without a number or
-  branch). In a clone that fails the check they refuse with
+  branch), and `maity say --review-file` checks the review's cites at its
+  head with git. In a clone that fails the check they refuse with
   `maity runs no git here: …` ([When maity refuses](#when-maity-refuses))
   and send nothing (`proc.run` in `cli/src/maity/proc.py`,
-  `placement_git`, `gitfacts.position`, `ghpr.current_branch`).
+  `placement_git`, `gitfacts.position`, `ghpr.current_branch`,
+  `citecheck.check` in `cli/src/maity/citecheck.py`).
 - **In the runner's `gc`.** A clone that fails is listed as
   `not inspected` and never removed (`_collect` in
   `cli/runner/src/maity_runner/operate.py`).
@@ -463,8 +465,9 @@ for an OpenCode session too), and from Claude Code 2.1.50 a hook refuses
 every worktree Claude Code would make, so a subagent with
 `isolation: worktree` (or `claude --worktree`) fails to start. The hook
 rests on Claude Code's documented behaviour, not on a run on the hosted
-version. A worktree registered in your clone would stop `maity report`,
-`maity checkpoint` and the `maity gh` calls that read the branch, and your
+version. A worktree registered in your clone would stop `maity report`
+and `maity checkpoint` (not with `--no-code`), the `maity gh` calls that
+read the branch and a review result with `--review-file`, and your
 sandbox cannot remove it. These are guards, not a boundary: run subagents
 without worktree isolation, in the clone itself
 (`adapters.CLAUDE_WORKTREE_DENIED`, `GIT_WORKTREE_DENIED`,
@@ -524,7 +527,10 @@ Under Claude Code and opencode these two lines do not run: `git clone` is
 not among the git subcommands the runner allows, and a repository's grant
 cannot allow a line that starts with `env` (`config.plain_command` in
 `cli/runner/src/maity_runner/config.py` refuses such a rule). Review the
-head with `git show` and `git diff` in your clone there. A scratch clone
+head with `git show` and `git diff` in your clone there. The recipe also
+needs a scratch, which an OpenCode session and an agy session on an ssh
+host do not have (`Ssh.uid` in `cli/runner/src/maity_runner/asuser.py`),
+so an agy session on an ssh host reads the head the same way. A scratch clone
 is your own: the check reads only the runner's clone, and maity runs no
 git outside it (`placement_root`, `placement_git`).
 
