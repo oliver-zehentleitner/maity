@@ -5,7 +5,8 @@
   runner made (a plain clone, branches, commit, fetch, push, merge, a
   shallow clone) and what is not supported there yet (worktrees,
   submodules, Git LFS, sparse checkout, partial clones, object alternates,
-  other repository format extensions, any configuration key or `.git` entry
+  other repository format extensions, a `git bisect` in progress, any
+  configuration key or `.git` entry
   a plain clone does not have), each with what the check refuses, the
   reason and what to do instead; what is different on a runner (what the
   session's git is given, which parts of `.git` are protected per harness

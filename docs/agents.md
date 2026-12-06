@@ -345,7 +345,8 @@ programs a repository's configuration names (filter drivers,
 | Git feature | In a runner's clone | Why, and what to do instead | Rests on |
 |---|---|---|---|
 | A plain clone: branches, commit, fetch, pull, push, merge, rebase, stash, tags | Supported. Under Claude Code and opencode these are the git subcommands the runner's settings allow: `status`, `diff`, `log`, `show`, `add`, `commit`, `push`, `pull`, `fetch`, `checkout`, `switch`, `branch`, `merge`, `rebase`, `restore`, `rm`, `mv`, `stash`, `tag`, `rev-parse`, `ls-files`, `blame`, `grep` and `remote -v` | Any other git subcommand (`clone`, `config`, `init`, `submodule`, `worktree` among them) runs under these two harnesses only when the repository's grant on the runner allows it, and `git worktree` not even then | `adapters.GIT_SUBCOMMANDS`, `GIT_WORKTREE_DENIED`, `claude_settings`, `opencode_config` |
-| An unfinished merge, rebase, cherry-pick, revert or bisect | Passes the check: its state (`MERGE_HEAD`, `REBASE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`, `rebase-merge/`, `rebase-apply/`, `sequencer/`) is among a plain clone's entries | `maity report` still refuses uncommitted changes ([The loop](#the-loop), step 5) | `GIT_FILES`, `GIT_DIRS` |
+| An unfinished merge, rebase, cherry-pick or revert | Passes the check as far as its state is among a plain clone's entries. Those are the files `MERGE_HEAD`, `MERGE_MODE`, `MERGE_MSG`, `AUTO_MERGE`, `ORIG_HEAD`, `REBASE_HEAD`, `CHERRY_PICK_HEAD` and `REVERT_HEAD` and the directories `rebase-merge/`, `rebase-apply/` and `sequencer/`, whose contents the check does not read. Any other state file at the top of `.git` is refused: `MERGE_RR` and `rr-cache/` (rerere), `MERGE_AUTOSTASH` and `SQUASH_MSG` are not among the entries | `maity report` still refuses uncommitted changes ([The loop](#the-loop), step 5). Finish or abort the operation when a file it left is refused | `GIT_FILES`, `GIT_DIRS`, `_not_a_plain_git_dir` |
+| `git bisect` | Not supported: refused while a bisect is in progress. Of the files git keeps for one, only `BISECT_LOG` is a plain clone's entry; `BISECT_START`, `BISECT_NAMES`, `BISECT_TERMS`, `BISECT_EXPECTED_REV` and `BISECT_ANCESTORS_OK` are not | Not a plain clone's entries. `git bisect` is also not among the subcommands the runner allows by itself. End it with `git bisect reset`, or bisect in a scratch clone where your harness runs one ([Another head or another repository](#another-head-or-another-repository)) | `GIT_FILES`, `_not_a_plain_git_dir`, `adapters.GIT_SUBCOMMANDS` |
 | A shallow clone | Passes the check: `.git/shallow` is a plain clone's entry, and maity's git gets a copy of it | — | `GIT_FILES`, `_copy_refs` |
 | Worktrees | Not supported. Refused when `.git/worktrees/` holds anything, when `.git/config.worktree` has content, or when the configuration sets `extensions.worktreeConfig` | The check refuses what may change where git reads its configuration from (`commondir`, `config.worktree`) rather than understand it. To work on another head, clone your clone into the scratch ([Another head or another repository](#another-head-or-another-repository)); run subagents in the clone itself | `UNSUPPORTED`, `GIT_FILES` (its comment) |
 | Submodules | Not supported. Refused when `.git/modules/` holds anything or the configuration has a `submodule.*` key. The check reads only `.git`, so a `.gitmodules` file in the work tree alone is not refused | A submodule is a nested repository with a configuration of its own, which git reads for a plain `status`. Nothing replaces it in a runner's clone yet: do not initialise submodules there | `UNSUPPORTED`, `_inspect`, `proc.GIT` (its comment, `cli/src/maity/proc.py`) |
@@ -395,12 +396,19 @@ into submodules; and with the runner's commit identity in
 `GIT_COMMITTER_EMAIL` (`adapters.launch`, `SESSION_GIT_CONFIG`,
 `git_identity`).
 
-**Which parts of `.git` are protected, and why.** What redirects git's
-configuration, its hooks or its object sources is never yours to write:
+**Which parts of `.git` are protected, and why.** The runner names five
+paths that redirect git's configuration, its hooks or its object sources:
 `.git/config`, `.git/config.worktree`, `.git/hooks/`, `.git/info/` and
 `.git/objects/info/alternates`. The rest of `.git` (refs, the index,
-objects, logs, `FETCH_HEAD`) stays writable, because commit, fetch and
-push need it (`adapters.GIT_PROTECTED` and its comment). Per harness:
+objects, logs, `FETCH_HEAD`) is left writable, because commit, fetch and
+push need it (`adapters.GIT_PROTECTED` and its comment). How far the five
+are kept from a session depends on the harness and on the tool: only
+Claude Code's sandbox keeps every sandboxed command from writing all
+five; without that sandbox only Claude Code's file tools are held;
+Codex's sandbox keeps two of them read-only; under opencode the rule
+binds the edit tool, not commands; for agy the rules are for its file
+tools, and whether its sandbox holds commands to them was not seen in a
+run (`adapters.git_config`, its docstring). Per harness:
 
 | Harness | What the runner's settings keep from the session in `.git` | Rests on |
 |---|---|---|
@@ -460,14 +468,22 @@ without worktree isolation, in the clone itself
 (`adapters.CLAUDE_WORKTREE_DENIED`, `GIT_WORKTREE_DENIED`,
 `CLAUDE_WORKTREE_HOOK`; `capabilities.CLAUDE_WORKTREE_HOOK_MIN`).
 
-**No `gh`.** The runner's settings deny `gh` to a Claude Code, an opencode
-and an agy session: its login is the operator's and reaches every
-repository that login may. Your pull requests go through `maity gh`, which
-works on your clone's own repository only, where the runner's operator
-set `pull_requests = true` for it (`adapters.GH_DENIED`,
-`AGY_DENIED_COMMANDS`; `ghpr.granted` in `cli/src/maity/ghpr.py`). A Codex
-placement gets no `maity gh`
-([`docs/runners.md`](runners.md#git-in-an-agents-session)). The
+**No `gh`.** The runner's command rules deny `gh` to a Claude Code, an
+opencode and an agy session: its login is the operator's and reaches
+every repository that login may (`adapters.GH_DENIED` in
+`claude_settings` and `opencode_config`, `AGY_DENIED_COMMANDS`). Under
+opencode, which has no sandbox the runner switches on, that rule is a
+guard, not a boundary. For Codex the runner writes no command rules, so
+no `gh` deny either: there only Codex's own sandbox applies
+(`adapters.codex_config`). Pull requests go through `maity gh`, which
+works on your clone's own repository only, in a Claude Code, opencode or
+agy placement whose repository the runner's operator gave
+`pull_requests = true` (`adapters.pull_requests_record`; `ghpr.granted`
+in `cli/src/maity/ghpr.py`). A Codex placement is never given that grant,
+because the runner sets `maity gh` up only for a `maity` that runs
+outside the sandbox, so `maity gh` refuses there
+(`adapters.codex_left_out`;
+[`docs/runners.md`](runners.md#git-in-an-agents-session)). The
 [CLI README](../cli/README.md#maity-gh) lists the commands.
 
 **`maity report` checks the pull request itself.** You never type a commit
@@ -476,10 +492,15 @@ remote and the pull request, and refuses when they do not agree
 ([The loop](#the-loop), step 5; `gitfacts.collect` and
 `gitfacts.mismatches` in `cli/src/maity/gitfacts.py`). Under a placement
 it does so with a git of its own: the git the runner recorded, on a
-repository maity writes for that one run outside your clone, with the
-clone's checked configuration entries passed on and no system or global
-configuration, so what your session changed after the check is not read
-as configuration (`placement_git`).
+repository maity writes for that one run, with the clone's checked
+configuration entries passed on and no system or global configuration,
+so what your session changed after the check is not read as
+configuration (`placement_git`). That repository is made outside your
+clone, in the runner's directory for the agent, for every harness but
+Codex: Codex's `maity` runs inside its sandbox with the agent's own
+rights, so there it is made in the clone's `.git/maity`, and removed
+after the run as elsewhere (`_private_dir`, `runner_dir`, `IN_CLONE`;
+`adapters.launch` sets `MAITY_GIT_PRIVATE`).
 
 What the runner's operator sets (which commands and hosts a repository's
 grant allows, pull requests, the sandbox) is in
