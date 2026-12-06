@@ -53,11 +53,11 @@ the same.
 
 **Id:** 515f27a7-79fa-4946-90a5-8747fa14aee1
 **Type:** decision
-**Status:** needs-review
+**Status:** superseded
+**Superseded by:** 05f433c8-ca1d-4ffd-bea3-b4fb38186d7d
 **Evidence:** inferred
 **Source:** card tsk-sgaz43qazfzx; the clean-up audit, card tsk-hgnbapyw7hnh, finding 3
 **Revisit when:** the structure card moves them into a leaf module
-**Verification:** contradicted — card tsk-kg27jk3305bn (item 4) moved `get` and `obj`, with `dangerous`, `clean`, `inline` and `quote`, into the leaf module `maity.textsafe`; `cli.py`, the runner and the other modules call them there, and `onboarding` imports the ones it uses
 
 `cli._field` was `onboarding.get` and `cli._obj` was `onboarding._dict`. The pair in `cli.py`
 is gone: it calls `onboarding.get` and `onboarding.obj` (the second renamed from `_dict`
@@ -72,6 +72,36 @@ the card names no place.
 - A `_field = onboarding.get` alias in `cli.py`: two spellings of one function stay, which was
   the finding.
 - A new leaf module now: that is the structure card's decision and would pre-empt it.
+
+## The cleaning and dict helpers live in the leaf module `maity.textsafe`
+
+**Id:** 05f433c8-ca1d-4ffd-bea3-b4fb38186d7d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's order on card tsk-kg27jk3305bn (item 4), 2026-12-06; the clean-up audit, card tsk-hgnbapyw7hnh, area 13, finding 4
+**Revisit when:** a cleaning or dict helper needs something from another maity module, or `cli.py` is split into modules (the card's item 14)
+**See:** client-helpers.md#the-dict-helpers-get-and-obj-live-in-onboarding-and-clipy-calls-them-there — 515f27a7-79fa-4946-90a5-8747fa14aee1 — as of 2026-12-07
+
+`dangerous`, `clean`, `inline`, `quote`, `get` and `obj` moved unchanged from `onboarding`
+into `cli/src/maity/textsafe.py`, a module that imports nothing from maity. `cli.py`, `ghpr`,
+`hub`, `clonecheck`, `proc`, `gitfacts` and the runner's modules call them there, and
+`onboarding` imports the ones it renders with.
+
+**Reason:** `onboarding` had become the CLI's general terminal-safety and dict module, and
+`clonecheck` imported it only for `inline`. That made the cycle proc -> clonecheck ->
+onboarding -> pointer -> proc, which `proc` and `state` worked around with function-level
+imports. With one leaf module the cycle through onboarding is gone, every module can import
+the helpers at the top, and the terminal-escape guard is in one place, with tests that pin
+exactly which characters it escapes. `proc` and `clonecheck` still import each other
+directly, because clonecheck uses `proc.GIT`, `program` and `TIMEOUT`. Neither uses the other
+while it loads, so they load in either order.
+
+**Rejected alternatives:**
+- Keeping the helpers in `onboarding` (the superseded entry): the cycle and its local imports
+  stay, and the resume renderer stays the home of a guard that every command uses.
+- The name `show`, the card's example: `cli.py` has local names `show` (aliases of `inline`
+  and nested functions) that would hide a module of that name inside those functions.
 
 ## The name patterns are in `maity.names` with the bound each place had, not the hub's
 
