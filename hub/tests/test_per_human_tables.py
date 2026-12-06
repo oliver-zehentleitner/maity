@@ -127,6 +127,8 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
 # removal does", "as §6.3 deletes a profile", "as DELETE /runners/{id} removes it").
 DELETION_THROUGH: dict[str, ModuleType] = {
     "agent_profile": agents,  # delete_profile
+    "avatar_image": avatars,  # remove_all
+    "avatar_size": avatars,  # remove_all, through drop_sizes
     "chat_access": chat_access,  # forget_human: the lists, and every entry naming the account
     "contact": contacts,  # forget, both ways
     "cross_chat": cross_chats,  # remove_owned, which account_deletion calls

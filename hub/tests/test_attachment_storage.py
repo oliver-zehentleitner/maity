@@ -61,8 +61,12 @@ def put_in(who: flow.Human, slug: str, name: str, size: int) -> Any:
 def room_of(monkeypatch: pytest.MonkeyPatch, room: int) -> None:
     """The smallest limit is 1 GiB: the instance's total is raised so that `room` bytes are
     left under it, whatever the uploads add."""
-    real = attachments.used_total
-    monkeypatch.setattr(attachments, "used_total", lambda conn: real(conn) + GIB - room)
+    real = attachments.used
+
+    def used(conn: Connection, project_id: str | None = None) -> int:
+        return real(conn, project_id) + (GIB - room if project_id is None else 0)
+
+    monkeypatch.setattr(attachments, "used", used)
 
 
 def test_the_default_is_unlimited_and_the_total_counts_every_project_and_pending_uploads(
@@ -175,10 +179,14 @@ def test_lowering_the_limit_deletes_nothing(
 
 
 def test_unlimited_reads_no_total(admin: flow.Human, monkeypatch: pytest.MonkeyPatch) -> None:
-    def no_read(conn: Connection) -> int:
-        raise AssertionError("the total is read only under a limit")
+    real = attachments.used
 
-    monkeypatch.setattr(attachments, "used_total", no_read)
+    def no_read(conn: Connection, project_id: str | None = None) -> int:
+        if project_id is None:
+            raise AssertionError("the total is read only under a limit")
+        return real(conn, project_id)
+
+    monkeypatch.setattr(attachments, "used", no_read)
     assert put_in(admin, "maity", "a.bin", 1500).status_code == 201
 
 
@@ -190,9 +198,11 @@ def project_used_of(monkeypatch: pytest.MonkeyPatch, extra: int) -> None:
     """The project's own total is raised by `extra` bytes, so that a limit of 1 MiB or more
     is reached without uploading a MiB."""
     real = attachments.used
-    monkeypatch.setattr(
-        attachments, "used", lambda conn, project_id: real(conn, project_id) + extra
-    )
+
+    def used(conn: Connection, project_id: str | None = None) -> int:
+        return real(conn, project_id) + (extra if project_id is not None else 0)
+
+    monkeypatch.setattr(attachments, "used", used)
 
 
 def test_the_project_limit_defaults_to_one_gib_and_the_admin_sets_it(admin: flow.Human) -> None:
