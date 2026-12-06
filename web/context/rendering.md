@@ -161,6 +161,41 @@ the page 10 s after it was drawn: a view mounted later than that (the
 board waits for a card's own read before it is mounted) kept the generated
 pictures for good (both from the review of #1541).
 
+## A removed picture's late read is the e2e step's to wait out; the page keeps its fallback
+
+**Id:** 3fb9cdf7-be11-4726-8e45-a869244d4680
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-rgbnqxkc1xem (web-e2e of #2433, run 47606871739: after `DELETE /me/avatar` the page read `GET /api/v1/avatars/hum-…?v=<digest>&s=64` and got 404); three review rounds of #2440; the lead's scope decision of 2026-12-06 (option C)
+**Revisit when:** a person's removal regularly shows a broken or flickering picture, or the hub serves a removed picture's old address with something other than `404`
+**See:** rendering.md#an-avatar-shows-the-generated-picture-at-once-and-loads-the-hubs-picture-only-near-the-screen-at-the-size-shown — 4db0d863-545e-46bb-b031-b5c9bbbfacb8 — as of 2026-12-06
+
+The page may still ask for a picture that is being removed. The Profile
+tab's 64 px picture loads only near the screen (4db0d863), so its read can
+reach the hub after the DELETE and get the `404` that a human's removed
+picture answers (§6.10). The page then keeps the generated picture, as the
+contract asks. The e2e picture step brings that picture into view and waits
+until it has loaded before it presses Remove, and its `no_problems()` still
+counts every answer of 400 or more.
+
+**Reason:** the read is harmless: one request, already answered by the
+generated picture. A page that prevents it has to know, in every view, which
+address a removal has made stale.
+
+**Rejected alternative:** a page-side retire of the address from the moment
+Remove is pressed, given back on a refusal or a newer read (option A,
+#2440's first three rounds), and a narrower version of it (option B). Each
+round found a new case where the page would hide a picture it should show,
+or show one it should not:
+- two editors of one picture whose removals overlap and settle in reverse;
+- an outdated answer applied through the Members callback;
+- the same bytes stored again elsewhere for an agent's or an organisation's
+  picture, which no read but `/me` gave back;
+- the bounds on the held removals and noted placeholders dropping live ones.
+Widening `no_problems()` to excuse avatar `404`s would hide every other
+missing picture.
+
 
 ## Chat messages are Markdown drawn as DOM nodes by a small renderer of our own, never an HTML-producing library
 
