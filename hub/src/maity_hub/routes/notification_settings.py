@@ -46,6 +46,7 @@ def _context(conn: Connection, caller: Caller, session_hash: str) -> tuple[Any, 
 
 def _mail_ready(conn: Connection, request: Request) -> bool:
     hub = settings_of(request)
+    # Not `mail_settings.ready`: `complete` alone, `enabled` not asked. Open (tsk-fr6hmpdabmgr).
     return mail_settings.resolve(conn, hub.mail, hub.secret_key).complete
 
 

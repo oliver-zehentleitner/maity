@@ -271,7 +271,7 @@ def _resolved(engine: Engine, env: MailEnvironment, secret_key: bytes | None) ->
     """The settings in effect now, or None while mail cannot or must not be sent."""
     with engine.begin() as conn:
         resolved = settings.resolve(conn, env, secret_key)
-    return resolved if resolved.complete and resolved.enabled else None
+    return resolved if settings.ready(resolved, signing_key=False) else None
 
 
 def _admit(conn: Connection, kind: str, budget: int) -> bool:

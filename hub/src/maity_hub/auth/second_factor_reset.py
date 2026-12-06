@@ -50,7 +50,7 @@ def _nonce_id(nonce: str) -> str:
 
 def _mail_ready(conn: Connection, hub: Settings) -> bool:
     resolved = mail_settings.resolve(conn, hub.mail, hub.secret_key)
-    return bool(resolved.complete and resolved.enabled and hub.mail.signing_key is not None)
+    return mail_settings.ready(resolved, signing_key=True)
 
 
 def request(conn: Connection, hub: Settings, caller: Any, human_id: str, reason: str) -> datetime:

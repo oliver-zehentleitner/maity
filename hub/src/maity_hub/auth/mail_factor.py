@@ -54,7 +54,7 @@ def _key(hub: Settings) -> bytes | None:
 def mail_ready(conn: Connection, hub: Settings) -> bool:
     """Whether the mail settings are complete and enabled, and the signing key is there."""
     resolved = mail_settings.resolve(conn, hub.mail, hub.secret_key)
-    return bool(resolved.complete and resolved.enabled and _key(hub) is not None)
+    return mail_settings.ready(resolved, signing_key=True)
 
 
 def address_of(conn: Connection, human_id: str) -> Any:
