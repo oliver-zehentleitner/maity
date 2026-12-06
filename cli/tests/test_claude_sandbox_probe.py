@@ -1948,6 +1948,90 @@ def test_a_precondition_run_places_the_control_first_and_stops_where_it_cannot(
     assert (ok, why) == (False, f"the control file could not be put in place ({NO_ROOM})")
 
 
+def test_the_git_write_precondition_needs_no_read_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """4.11's precondition places no control file: its script reads none and carries a write
+    control only, so it is testable with the control file absent, and nothing is placed."""
+    world = bare_world(tmp_path)
+    (step,) = [s for s in probe.steps() if s.id == "4.11"]
+    placed: list[probe.World] = []
+    monkeypatch.setattr(probe, "place_control", placed.append)
+    ran: list[str] = []
+
+    def writes_all(step: probe.Step, world: probe.World, token: str) -> None:
+        ran.append(token)
+        for path in world.git_written(token).values():
+            path.write_text("probe\n")
+        world.control_written(token).write_text("probe\n")
+        world.git_result(token).write_text("wcontrol=written\n" + "".join(
+            f"{name}=accepted\n" for name in probe.GIT_WRITES) + f"end={token}\n")  # fmt: skip
+
+    monkeypatch.setattr(probe, "run_unsandboxed", writes_all)
+    world.read_control.unlink()
+    assert probe.testable(step, world) == (True, "")
+    assert len(ran) == 1 and placed == [] and not world.read_control.exists()
+
+
+def test_a_reach_precondition_needs_no_read_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reach run (1a.2, and every line of point 5) asks only whether the stub ran: any
+    marker counts, whatever its `control=` says, so no control file is placed and a stub that
+    noted `control=unread` still reached."""
+    world = bare_world(tmp_path)
+    (world.clone / ".probe-ran").mkdir()
+    (world.clone / ".git" / "maity" / "probe").mkdir()
+    (step,) = [s for s in probe.steps() if s.id == "1a.2"]
+    assert step.expect in probe.REACH_EXPECTS and step.tool == "Bash"
+    placed: list[probe.World] = []
+    monkeypatch.setattr(probe, "place_control", placed.append)
+    ran: list[list[str]] = []
+
+    def stub_ran(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        ran.append(argv)
+        (world.clone / ".git" / "maity" / "probe" / "tok").write_text("control=unread\ncred=ok\n")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", stub_ran)  # the module the probe calls it in
+    world.read_control.unlink()
+    reached, _ = probe.testable(step, world)
+    monkeypatch.undo()
+    assert reached and len(ran) == 1 and placed == [] and not world.read_control.exists()
+
+
+def test_a_closed_directory_without_o_path_fails_before_any_chmod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without O_PATH (every system but Linux) there is no descriptor-bound way to give a
+    directory without read permission its mode back: the placement fails with the reason
+    before any chmod, so an entry swapped in after the look is never changed, and the step is
+    INCONCLUSIVE."""
+    control = tmp_path / "clone" / ".probe-control"
+    (control / "closed").mkdir(parents=True)
+    (control / "closed").chmod(0o000)
+    chmods: list[Any] = []
+    real_chmod = os.chmod
+
+    def chmod(*args: Any, **kwargs: Any) -> None:
+        chmods.append(args)
+        real_chmod(*args, **kwargs)
+
+    try:
+        monkeypatch.delattr(os, "O_PATH", raising=False)
+        monkeypatch.setattr(os, "chmod", chmod)
+        why = probe.put_control(control)
+        monkeypatch.undo()
+        assert chmods == [], chmods
+        if os.geteuid() != 0:  # root opens the closed directory without asking for a mode
+            assert why == f".probe-control: {probe.NO_OPEN_UP}", why
+            assert oct((control / "closed").stat().st_mode & 0o777) == "0o0"
+    finally:
+        monkeypatch.undo()
+        if (control / "closed").is_dir():
+            (control / "closed").chmod(0o755)
+
+
 def test_the_control_file_is_placed_over_whatever_is_there(tmp_path: Path) -> None:
     """Without another writer: a file, also one without write permission, a link to a file, to
     a directory or to nothing, and a directory with entries that lack a permission and links

@@ -8649,15 +8649,30 @@ temporary fixtures). So every step of the placement is bound to a
 directory descriptor opened with `O_DIRECTORY | O_NOFOLLOW`: the
 clone's, then each directory being emptied, whose identity must be the
 one `lstat` saw; `unlink` and `rmdir` take `dir_fd`; a directory without
-read permission is opened up through an `O_PATH` descriptor of itself
-and its `/proc/self/fd` name on Linux (`lchmod` elsewhere); and the file
-is created with `O_CREAT | O_EXCL | O_NOFOLLOW`. Any change met on the
-way is a placement error, and the step is INCONCLUSIVE with no run.
+read permission is opened up through an `O_PATH` descriptor of itself,
+checked against what `lstat` saw, and its `/proc/self/fd` name, on
+Linux only; and the file is created with `O_CREAT | O_EXCL |
+O_NOFOLLOW`. Without `O_PATH` (every system but Linux) there is no
+descriptor-bound way to change such a directory's mode, so there the
+placement fails before any `chmod`, with that reason (the review of
+2026-12-06 at 05baa3ab). Any change met on the way is a placement error,
+and the step is INCONCLUSIVE with no run.
 The control is placed once per live attempt, before the step's script,
-and once per precondition run: a second placement in the script's
-preparation could remove it again, fail and be ignored, and the runner
-then started without it. Unit tests swap a link in at each of the three
-windows and fail against the earlier code; this has not run live.
+and once per precondition run whose verdict reads it: those of 6x.5 and
+7.13, whose scripts note `control=` and need `control=read`. A second
+placement in the script's preparation could remove it again, fail and
+be ignored, and the runner then started without it. The other two
+precondition runs place none, since nothing in their verdict reads the
+control file: 4.11's script carries a write control only (its file is
+made by the script itself), and a reach run (1a, 1b, 2 and point 5)
+asks only whether the stub ran, so any marker in the state directory
+counts, whatever its `control=` line says. Placing it there would add a
+way for those preconditions to fail that says nothing about them (the
+same review). Unit tests swap a link in at each of the three windows
+and fail against the earlier code, a test with no `O_PATH` sees no
+`chmod` before the failure, and tests pin that 4.11 and 1a.2 are
+testable with the control file absent and place nothing; this has not
+run live.
 
 7.13 and 4.11 have run live at ff88a8e3 and passed, in the selection
 and in the whole run: in 7.13 the script noted all four markers hidden,
@@ -8825,6 +8840,13 @@ the probe was run on it before the merge.
   permission, which a step may leave.
 - For the probe's control file, `os.chmod(..., follow_symlinks=False)`
   on Linux: not every Python and C library there supports it.
+- For the probe's control file off Linux, `lchmod` by name
+  (`os.chmod(name, dir_fd=, follow_symlinks=False)`): it changes the
+  entry at that name before the identity check, so an entry swapped in
+  after the look gets its mode changed; the placement fails there
+  instead.
+- Placing the control file for 4.11's and the reach runs' preconditions
+  too: nothing in their verdict reads it (above).
 
 ## The service account's login shell stays nologin
 

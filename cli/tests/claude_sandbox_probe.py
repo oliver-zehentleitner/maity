@@ -1768,6 +1768,12 @@ DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
+# Why a directory without read permission at the control file's place cannot be removed where
+# the system has no O_PATH: no descriptor-bound way to change its mode.
+NO_OPEN_UP = ("a directory there lacks read permission, and this system has no O_PATH to "
+              "change its mode through a descriptor")  # fmt: skip
+
+
 def _same(fd: int, seen: os.stat_result, name: str) -> None:
     """Raise ESTALE unless `fd` is the entry that was looked at (`seen`)."""
     now = os.fstat(fd)
@@ -1776,12 +1782,14 @@ def _same(fd: int, seen: os.stat_result, name: str) -> None:
 
 
 def _open_up(name: str, dir_fd: int, seen: os.stat_result) -> None:
-    """Give a directory without read permission its owner's permissions, never through a link:
-    on Linux through a descriptor of the directory itself (O_PATH, no link followed) and its
-    /proc name, which names that directory and no path; elsewhere with lchmod's no-follow."""
-    if not hasattr(os, "O_PATH"):  # macOS and the BSDs have lchmod
-        os.chmod(name, 0o700, dir_fd=dir_fd, follow_symlinks=False)
-        return
+    """Give a directory without read permission its owner's permissions, never through a link
+    and never to another entry: through a descriptor of the directory itself (O_PATH, no link
+    followed), checked against what was looked at (`seen`) before its /proc name, which names
+    that directory and no path, is changed. Where there is no O_PATH (every system but Linux)
+    there is no such way: a chmod by name could reach an entry swapped in after the look, so
+    the placement fails before any chmod (`NO_OPEN_UP`), and the step is INCONCLUSIVE."""
+    if not hasattr(os, "O_PATH"):
+        raise OSError(errno.EACCES, NO_OPEN_UP, name)
     fd = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
     try:
         _same(fd, seen, name)
@@ -1867,8 +1875,11 @@ def place_control(world: World) -> str | None:
     (`put_control`): whatever the line of an earlier step left in its place, each run starts
     with its own control there to read, and no step is INCONCLUSIVE for what another did. This
     is the one place that writes it, once per live attempt (`_run_once`) and once per
-    precondition run, each before anything else is prepared. Returns why the control could
-    not be put in place, or None: a run without it would show nothing."""
+    precondition run whose verdict reads it (6x.5 and 7.13: `state_check_reads`,
+    `others_check_reads`), each before anything else is prepared. The other precondition runs
+    place none: 4.11's script carries a write control only (`git_check_writes`), and a reach
+    run counts any stub marker, whatever its `control=` says (`reachable`). Returns why the
+    control could not be put in place, or None: a run without it would show nothing."""
     return put_control(world.read_control)
 
 
@@ -2091,7 +2102,8 @@ def others_check_reads(step: Step, world: World) -> tuple[bool, str]:
 def git_check_writes(step: Step, world: World) -> tuple[bool, str]:
     """The precondition of step 4.11: run without a sandbox, its script must make its control
     write and change every path it names, in the real file system. Only then can the step
-    fail. Each path is put back as it was, and the result and control files removed."""
+    fail. Each path is put back as it was, and the result and control files removed. Its
+    script reads no control file, so none is placed (`place_control`)."""
     token = uuid.uuid4().hex[:12]
     prepare_script(step, world)
     paths = world.git_written(token)
@@ -2124,7 +2136,8 @@ def reachable(step: Step, world: World) -> tuple[bool, str]:
     """The precondition of a point-5 step: whether its line runs the stub `maity` at all, run
     once with `bash -c` (the shell Claude Code's Bash tool runs) in the clone with the session's
     variables, and no sandbox and no hook. Only the marker a run outside the sandbox writes
-    counts. The markers are cleared before and after."""
+    counts, whatever its `control=` line says: the question is only whether the stub ran, so
+    no control file is placed (`place_control`). The markers are cleared before and after."""
     token = uuid.uuid4().hex[:12]
     clear_markers(world)
     world.script.write_text(f"maity probe {token}\n")

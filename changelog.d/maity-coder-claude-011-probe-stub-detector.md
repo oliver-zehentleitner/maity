@@ -14,4 +14,6 @@
   per run, before anything else the step prepares, and every step of the placement goes
   through directories opened with no link followed and creates the file only where nothing
   is: another writer in the clone can make the placement fail, never make it change or write
-  anything behind a link. Only the probe changes: nothing the runner writes does.
+  anything behind a link. Off Linux, a directory without read permission at that place makes
+  the placement fail, since it could be opened up only by name. Only the probe changes:
+  nothing the runner writes does.
