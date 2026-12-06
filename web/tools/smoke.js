@@ -38,6 +38,7 @@ const path = require("path");
 const vm = require("vm");
 const WEB = process.argv[2];
 
+let focusFollows = false;
 function dropSelection(n) {
   if (typeof n.selectionStart === "number") n.selectionStart = n.selectionEnd = String(n.value || "").length;
   for (const c of n.childNodes || []) dropSelection(c);
@@ -55,7 +56,13 @@ class Node_ {
   // selection when it is put back, #1581 review): a removed subtree's fields get the caret at the
   // end, so a smoke case that keeps a caret across a redraw holds only with the code that restores
   // it. The e2e step at tools/e2e.py's note-edit redraw checks the caret in Chromium itself.
-  removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; dropSelection(c); return c; }
+  // With focusFollows (El.focus), as a browser's: a removed subtree that holds the focus leaves it on the body.
+  removeChild(c) {
+    const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; dropSelection(c);
+    const at = focusFollows ? document.activeElement : null;
+    if (at && c.contains && c.contains(at)) document.activeElement = document.body;
+    return c;
+  }
   // As a browser's: the children go (each as removeChild takes it, the shim's caret rule included),
   // then the given ones come in. js/dom.js clear() uses it where the browser has it.
   replaceChildren(...cs) { while (this.childNodes.length) this.removeChild(this.childNodes[0]); cs.forEach((c) => this.appendChild(typeof c === "string" ? new Text_(c) : c)); }
@@ -106,7 +113,12 @@ class El extends Node_ {
   dispatch(t, extra) { const e = Object.assign({ target: this, preventDefault() {}, key: "" }, extra || {}); (this.listeners[t] || []).forEach((f) => f(e)); }
   click() { this.dispatch("click"); }
   requestSubmit() { this.dispatch("submit"); }
-  focus() {}
+  // As a browser's while a case turns focusFollows on: the focused element (one in the page; an element
+  // out of it takes no focus) is document.activeElement,
+  // and a removed subtree that holds it leaves it on the body (removeChild). Off, focus() does nothing:
+  // the cases written before read a focus they set on a prototype of their own, and some (the mention
+  // picker's) rely on a focus() that moves nothing. A case that turns it on turns it off when done.
+  focus() { if (focusFollows && body.contains(this)) document.activeElement = this; }
   // As a browser's: attributes and class are copied, listeners are not.
   // avatar.js clones a loaded image so a second place does not fetch again.
   cloneNode() {
@@ -8439,7 +8451,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const reads = new Set((await plGet("/me")).projects.map((x) => x.full_name));
     const where = new Set((await plGetAll("/agents")).items.filter((a) => a.owner_id === me && !a.deleted_at)
       .flatMap((a) => (a.memberships || []).map((m) => m.project)).filter((full) => reads.has(full)));
+    // GET /runners is read once for every section of the tab (tsk-2f0xe9mgft0c), not once per project.
+    const rnGetAll = win.Maity.api.getAll;
+    let rnReads = 0;
+    win.Maity.api.getAll = (p) => { if (p === "/runners") rnReads += 1; return rnGetAll(p); };
     await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+    const rnFirst = rnReads;
     const boxes = main.querySelectorAll("section.placements");
     const here = boxes.find((b) => text(b.childNodes[0]).includes("maintainer/maity"));
     const ids = boxes.map((b) => b.getAttribute("aria-labelledby"));
@@ -8450,6 +8467,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && new Set(ids).size === ids.length && ids.every((id) => byId(id) && byId(id).tagName === "H3"),
       "placements: /agents/placements has a section per project with an agent of one's own, only their rows, no start form, unique headings "
         + JSON.stringify({ sections: boxes.length, projects: [...where], own: ownRows, ids }));
+    expect(boxes.length >= 2 && rnFirst === 1, "placements: /agents/placements reads GET /runners once for its " + boxes.length + " sections (" + rnFirst + " reads)");
+    // A Stop there: the section reads its placements again and shows the new state; the runners
+    // read for the tab stay (no write here changes them), and the tab drawn again reads them anew.
+    // Answered without touching the fixtures: the placement reads as stopped after the PATCH.
+    const rnPatch = win.Maity.api.patch;
+    let rnStopped = null;
+    win.Maity.api.patch = (p, b) => { if (p.includes("/placements/")) { rnStopped = p.split("/").pop(); return Promise.resolve({}); } return rnPatch(p, b); };
+    win.Maity.api.getAll = (p) => {
+      if (p === "/runners") rnReads += 1;
+      return rnGetAll(p).then((r) => (rnStopped && /\/placements$/.test(p)
+        ? Object.assign({}, r, { items: r.items.map((x) => (x.id === rnStopped ? Object.assign({}, x, { desired: "stopped" }) : x)) }) : r));
+    };
+    const rnStop = here && here.querySelectorAll("li.placement").map((li) => [li, btn(li, "Stop")]).find(([, b]) => b);
+    if (rnStop) { rnStop[1].click(); for (let k = 0; k < 8; k++) await tick(); }
+    const rnId = rnStop && rnStop[0].attrs["data-placement"];
+    const rnRow = rnId && main.querySelectorAll("li.placement").find((li) => li.attrs["data-placement"] === rnId);
+    const rnAfterStop = rnReads;
+    win.Maity.api.patch = rnPatch;
+    rnStopped = null;
+    await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+    win.Maity.api.getAll = rnGetAll;
+    expect(rnRow && text(rnRow.querySelector("dl.facts")).includes("Wantedstopped") && rnAfterStop === 1 && rnReads === 2,
+      "placements: a Stop on /agents/placements draws the stopped row without reading the runners again; the tab drawn again reads them "
+        + JSON.stringify({ id: rnId, afterStop: rnAfterStop, reads: rnReads }));
   }
   // Only the projects where an agent of one's own is a member get a section (spq4's gap at #1667): with the
   // profiles' memberships of maintainer/sample taken away, one section; with none left, one sentence.
@@ -14155,7 +14196,132 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const rcBtn = rcRevoke();
     if (rcBtn) { rcBtn.click(); await rcSettle(); }
     expect(rcBtn && rcGets.includes(RCM) && !rcFailed(), "agents page: a revocation in an open row reads the members again for the instance count");
+    // Opening a row takes the members the list was drawn from (M.membersOnce, tsk-2f0xe9mgft0c):
+    // no member list is read again for its instances.
+    const rcLists = () => rcGets.filter((p) => /\/members$/.test(p));
+    await go("#/agents"); await rcSettle();
+    rcGets.length = 0;
+    for (let guard = 0; guard < 10; guard++) {
+      const closed = main.querySelectorAll("button.agent-manage").find((b) => b.getAttribute("aria-expanded") === "false");
+      if (!closed) break;
+      closed.click(); await rcSettle();
+    }
+    const rcOpenedReads = rcLists();
+    // (The revocation above went to the fixtures: agt-b's credential is revoked, so no Revoke is left.)
+    const rcParts = main.querySelectorAll(".agent-instances").filter((d) => d.querySelector(".member-credentials"));
+    expect(main.querySelectorAll("tr.agent-manage").length >= 2 && rcParts.length >= 2 && !rcOpenedReads.length,
+      "agents page: opening the rows reads no member list again, each row's instances drawn " + JSON.stringify([rcOpenedReads, rcParts.length]));
+    // A save draws the list again from members read after it: the row's count and the card's line
+    // show what the hub says now, not what the list was first drawn from.
+    let rcN = null;
+    win.Maity.api.getAll = (p) => {
+      rcGets.push(p);
+      if (p !== RCM || rcN === null) return rcAll(p);
+      return rcAll(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-b"
+        ? Object.assign({}, x, { instances: Array.from({ length: rcN }, (_, i) => ({ instance: "i" + i, revoked_at: null })) }) : x)) }));
+    };
+    const rcSave = async (name) => {
+      win.Maity.api.patch = (p, b) => Promise.resolve(Object.assign({ id: "agt-b" }, b));
+      const field = byId("agent-name-agt-b");
+      const form = field && main.querySelectorAll("form.agent-edit").find((f) => f.querySelectorAll("input").includes(field));
+      if (form) { field.value = name; form.dispatch("submit"); }
+      await rcSettle();
+      win.Maity.api.patch = rcPatch;
+      return !!form;
+    };
+    const rcLine = () => {
+      const card = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === "agt-b");
+      const line = card && card.querySelectorAll("li.agent-membership").find((li) => text(li).startsWith("maintainer/maity"));
+      return line ? text(line) : "";
+    };
+    rcN = 9;
+    const rcSaved9 = await rcSave("Agent B, nine");
+    const rcActive = (n) => new RegExp("· " + n + " (of \\d+ )?instances? active").test(rcLine());
+    expect(rcSaved9 && rcCount() === "9 active" && rcActive(9) && !rcFailed(),
+      "agents page: a save draws the count and the card from members read after it " + JSON.stringify([rcCount(), rcLine()]));
+    // A project's Agents page: a save reads this project's members once, no other project's
+    // (they cannot change by a save here); the row and the card show the new state.
+    rcN = null;
+    await go("#/maintainer/maity/agents/agt-b"); await rcSettle();
+    const paCount = () => {
+      const row = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-b");
+      return row ? text(row.querySelectorAll("td")[2]) : "";
+    };
+    rcGets.length = 0;
+    rcN = 4;
+    const paSaved = await rcSave("Agent B, four");
+    const paReads = rcLists();
+    expect(paSaved && JSON.stringify(paReads) === JSON.stringify([RCM]) && paCount() === "4 active" && rcActive(4),
+      "agents page (project): a save reads only this project's members, once, and draws the new count " + JSON.stringify([paReads, paCount(), rcLine()]));
+    rcN = null;
+    // A write drops the project contexts the open rows' instances were drawn in (review of PR #2433):
+    // after it a renamed agent's credentials name it as it is now, an agent that joined since links
+    // to its page, and a context that could not be read is read again when the row opens again.
+    {
+      let pxRenamed = false, pxJoined = false;
+      const PXC = "/projects/maintainer/maity/members/agt-px/credentials";
+      win.Maity.api.getAll = (p) => {
+        rcGets.push(p);
+        if (p === PXC) return rcAll("/projects/maintainer/maity/members/agt-b/credentials");
+        if (p !== RCM && p !== "/agents") return rcAll(p);
+        return rcAll(p).then((r) => {
+          const b = r.items.find((x) => x.id === "agt-b");
+          const items = r.items.map((x) => (pxRenamed && x.id === "agt-b" ? Object.assign({}, x, { handle: "agent-b-renamed", name: "maintainer/agent-b-renamed" }) : x));
+          if (pxJoined && b) items.push(Object.assign(JSON.parse(JSON.stringify(b)), { id: "agt-px", handle: "agent-px", name: "maintainer/agent-px", display_name: "Agent PX" }));
+          return Object.assign({}, r, { items });
+        });
+      };
+      const pxOpen = async (id) => {
+        const row = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === id);
+        const b = row && row.querySelector("button.agent-manage");
+        if (b && b.getAttribute("aria-expanded") !== "true") { b.click(); await rcSettle(); }
+        return !!b;
+      };
+      const pxClose = async (id) => {
+        const row = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === id);
+        const b = row && row.querySelector("button.agent-manage");
+        if (b && b.getAttribute("aria-expanded") === "true") { b.click(); await rcSettle(); }
+      };
+      const pxPart = (id) => {
+        const tr = main.querySelectorAll("tr.agent-manage").find((t) => t.getAttribute("id") === "agent-manage-" + id);
+        return tr && tr.querySelectorAll(".agent-instances").find((d) => d.getAttribute("data-project") === "maintainer/maity");
+      };
+      const pxRef = (id) => { const part = pxPart(id); return part && part.querySelector(".member-credentials .credential-instance"); };
+      await go("#/maintainer/maity/inbox"); await go("#/agents"); await rcSettle();
+      await pxOpen("agt-b");
+      const pxBefore = pxRef("agt-b") ? text(pxRef("agt-b")) : "";
+      pxRenamed = true; pxJoined = true;
+      const pxSaved = await rcSave("Agent B, renamed");
+      const pxAfter = pxRef("agt-b") ? text(pxRef("agt-b")) : "";
+      expect(pxSaved && pxBefore.includes("agent-b") && !pxBefore.includes("renamed") && pxAfter.includes("agent-b-renamed"),
+        "agents page: after a write an open row's credentials name a renamed agent by its new handle " + JSON.stringify([pxBefore, pxAfter]));
+      const pxOpened = await pxOpen("agt-px");
+      const pxLink = pxRef("agt-px") && pxRef("agt-px").querySelector("a.member-ref");
+      expect(pxOpened && pxLink && pxLink.getAttribute("data-member") === "agt-px",
+        "agents page: after a write an agent joined since links to its page in its credentials " + JSON.stringify(pxRef("agt-px") ? text(pxRef("agt-px")) : null));
+      pxRenamed = false; pxJoined = false;
+      // The project's context refused once: the row says so; opened again, it is read anew.
+      await go("#/maintainer/maity/inbox"); await go("#/agents"); await rcSettle();
+      await pxClose("agt-b");
+      const pxGet = win.Maity.api.get;
+      win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity" ? Promise.reject(new Error("project down")) : pxGet(p, o));
+      const pxRow = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-b");
+      if (pxRow) pxRow.querySelector("button.agent-manage").click();
+      win.Maity.api.get = pxGet;
+      await rcSettle();
+      const pxRefused = !!pxPart("agt-b") && text(pxPart("agt-b")).includes("could not be read: project down");
+      await pxClose("agt-b"); await pxOpen("agt-b");
+      expect(pxRefused && pxRef("agt-b") && !text(pxPart("agt-b")).includes("could not be read"),
+        "agents page: a project context that could not be read is read again when the row opens again " + JSON.stringify([pxRefused, pxPart("agt-b") ? text(pxPart("agt-b")).slice(0, 120) : null]));
+    }
     win.Maity.api.getAll = rcAll; win.confirm = rcConfirm;
+    // Back to /agents with every row open, as the checks below read it.
+    await go("#/agents"); await rcSettle();
+    for (let guard = 0; guard < 10; guard++) {
+      const closed = main.querySelectorAll("button.agent-manage").find((b) => b.getAttribute("aria-expanded") === "false");
+      if (!closed) break;
+      closed.click(); await rcSettle();
+    }
   }
   const agCards = () => main.querySelectorAll("li.agent-card");
   const agCard = (id) => agCards().find((li) => li.getAttribute("data-agent") === id);
@@ -18733,6 +18899,403 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(ivBox().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === "inv-0003"), "Revoke").click(); for (let k = 0; k < 6; k++) await tick();
   expect(ivDels[0] === "/projects/maintainer/maity/invitations/inv-0003" && ivItems().includes("inv-0003:revoked") && text(ivBox()).includes("Revoked; the link no longer works."),
     "invite: an open invitation revoked, said so");
+  // /invite keeps each project's context and panels (tsk-2f0xe9mgft0c): choosing a project again
+  // reads nothing; a create in a project's form drops its list kept from before, so the list shows it.
+  {
+    const kpGet = win.Maity.api.get, kpGetAll = win.Maity.api.getAll;
+    const kpReads = [];
+    win.Maity.api.get = (p) => { if (p.startsWith("/projects/")) kpReads.push(p); return kpGet(p); };
+    win.Maity.api.getAll = (p) => { if (p.startsWith("/projects/")) kpReads.push(p); return kpGetAll(p); };
+    const kpChoose = async (full) => { const pick = byId("invitations-project"); pick.value = full; pick.dispatch("change"); for (let k = 0; k < 10; k++) await tick(); };
+    const kpOther = () => main.querySelectorAll(".invitations-others section.invitations")[0];
+    await go("#/maintainer/maity/inbox"); await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 8; k++) await tick();
+    await kpChoose("maintainer/sample");
+    const kpListed = kpOther() ? kpOther().querySelectorAll("li.invite-item").length : -1;
+    kpReads.length = 0;
+    await kpChoose("maintainer/maity");
+    const kpBack = kpReads.slice();
+    await kpChoose("maintainer/sample");
+    const kpBackAgain = kpReads.slice();
+    expect(byId("invitations-project").value === "maintainer/sample" && kpOther() && text(kpOther()).includes("Maity") && kpListed > 0
+      && !kpBack.length && !kpBackAgain.length,
+      "invite: choosing a project again on /invite reads neither its context nor its invitations again " + JSON.stringify([kpBack, kpBackAgain]));
+    await kpChoose("maintainer/maity");
+    byId("invite-address").value = "kept@example.org";
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    await kpChoose("maintainer/sample");
+    const kpAfter = kpOther() ? kpOther().querySelectorAll("li.invite-item").length : -1;
+    expect(kpAfter === kpListed + 1 && text(kpOther()).includes("kept@example.org"),
+      "invite: a create in a project's form, then another project chosen: that project's list shows the new invitation " + JSON.stringify([kpListed, kpAfter]));
+    win.Maity.api.get = kpGet; win.Maity.api.getAll = kpGetAll;
+  }
+  // A panel whose invitations read failed is not kept (review of PR #2433): choosing its project
+  // again reads anew, whether the read failed at first or after a create; an older panel's failure
+  // answering late never drops the newer panel kept since.
+  {
+    const ifGetAll = win.Maity.api.getAll, ifPost = win.Maity.api.post;
+    const IFM = "/projects/maintainer/maity/invitations", IFS = "/projects/maintainer/sample/invitations";
+    // The next reads per path: "fail", or "hold" (answered when its release is called with true or false).
+    const ifPlan = {}, ifHeld = [], ifReads = [];
+    win.Maity.api.getAll = (p) => {
+      ifReads.push(p);
+      const how = ifPlan[p] && ifPlan[p].shift();
+      if (how === "fail") return Promise.reject(new Error("invitations down"));
+      if (how === "hold") return new Promise((resolve, reject) => ifHeld.push((ok) => (ok ? ifGetAll(p).then(resolve, reject) : reject(new Error("invitations down")))));
+      return ifGetAll(p);
+    };
+    const ifSettle = async () => { for (let k = 0; k < 10; k++) await tick(); };
+    const ifChoose = async (full) => { const pick = byId("invitations-project"); pick.value = full; pick.dispatch("change"); await ifSettle(); };
+    const ifOther = () => main.querySelectorAll(".invitations-others section.invitations")[0];
+    const ifForm = () => main.querySelectorAll("section.invitations").find((s) => s.querySelector("form.invite-form"));
+    const ifFailed = (box) => !!box && text(box).includes("Could not read the invitations: invitations down");
+    const ifListed = (box) => (box ? box.querySelectorAll("li.invite-item").length : -1);
+    const ifFresh = async (full) => { await go("#/maintainer/maity/inbox"); await go("#/invite?project=" + encodeURIComponent(full || "maintainer/maity")); await ifSettle(); };
+    // The other project's list fails at first; chosen away and back, it is read again and shows.
+    ifPlan[IFM] = ["fail"];
+    await ifFresh("maintainer/sample");
+    const ifFirst = ifFailed(ifOther());
+    await ifChoose("maintainer/maity"); await ifChoose("maintainer/sample");
+    expect(ifFirst && !ifFailed(ifOther()) && ifListed(ifOther()) > 0,
+      "invite: a list whose first read failed is read again when its project comes back " + JSON.stringify([ifFirst, ifListed(ifOther())]));
+    // The read after a create fails: the form's panel says so, and is read again when chosen again.
+    win.Maity.api.post = (p, b) => (p === IFM ? Promise.resolve({ id: "inv-if", url: "https://example.org/i/if" }) : ifPost(p, b));
+    await ifFresh();
+    ifPlan[IFM] = ["fail"];
+    byId("invite-address").value = "fails@example.org";
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    const ifAfterCreate = ifFailed(ifForm());
+    await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+    expect(ifAfterCreate && !ifFailed(ifForm()) && ifListed(ifForm()) > 0,
+      "invite: a form panel whose list read failed after a create is read again when chosen again " + JSON.stringify([ifAfterCreate, ifListed(ifForm())]));
+    // An older list's first read held; a create in that project's form drops it and a newer list is
+    // kept in its place. The older read failing late leaves the newer one kept: nothing read again.
+    await ifFresh();
+    ifPlan[IFM] = ["hold"];
+    await ifChoose("maintainer/sample");
+    await ifChoose("maintainer/maity");
+    byId("invite-address").value = "late@example.org";
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    const ifNewer = ifListed(ifOther());
+    if (ifHeld[0]) ifHeld[0](false);
+    await ifSettle();
+    ifReads.length = 0;
+    await ifChoose("maintainer/maity"); await ifChoose("maintainer/sample");
+    expect(ifHeld.length === 1 && ifNewer > 0 && !ifReads.includes(IFM) && ifListed(ifOther()) === ifNewer && !ifFailed(ifOther()),
+      "invite: an older list's read failing late does not drop the newer list kept since " + JSON.stringify([ifHeld.length, ifNewer, ifReads]));
+    // A create answering after another project was chosen: the project's list shown now has it.
+    const wrHold = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => wrHold.push(() => ifPost(p, b).then(resolve, reject))) : ifPost(p, b));
+    await ifFresh();
+    const wrBefore = ifListed(ifForm());
+    byId("invite-address").value = "switched@example.org";
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    const wrStale = ifListed(ifOther());
+    if (wrHold[0]) wrHold[0]();
+    await ifSettle();
+    expect(wrHold.length === 1 && wrBefore > 0 && wrStale === wrBefore && ifListed(ifOther()) === wrBefore + 1 && text(ifOther()).includes("switched@example.org"),
+      "invite: a create answering after another project was chosen shows in that project's list drawn now " + JSON.stringify([wrBefore, wrStale, ifListed(ifOther())]));
+    win.Maity.api.post = ifPost;
+    // A revoke in a project's list answering after that project was chosen: its form's list says revoked.
+    const ifDel = win.Maity.api.del, rvHold = [];
+    win.Maity.api.del = (p) => (p.startsWith(IFM + "/") ? new Promise((resolve, reject) => rvHold.push(() => ifDel(p).then(resolve, reject))) : ifDel(p));
+    await ifFresh("maintainer/sample");
+    const rvLi = ifOther() && ifOther().querySelectorAll("li.invite-item").find((li) => btn(li, "Revoke"));
+    const rvId = rvLi && rvLi.getAttribute("data-invitation");
+    if (rvLi) { btn(rvLi, "Revoke").click(); await ifSettle(); }
+    await ifChoose("maintainer/maity");
+    const rvState = () => {
+      const li = ifForm() && ifForm().querySelectorAll("li.invite-item").find((x) => x.getAttribute("data-invitation") === rvId);
+      return li ? text(li.querySelector(".invite-state")) : null;
+    };
+    const rvStale = rvState();
+    if (rvHold[0]) rvHold[0]();
+    await ifSettle();
+    expect(rvId && rvHold.length === 1 && rvStale === "open" && rvState() === "revoked",
+      "invite: a revoke answering after its project was chosen shows as revoked in the form's list " + JSON.stringify([rvId, rvStale, rvState()]));
+    win.Maity.api.del = ifDel;
+    // A create in a form whose list read failed, answering after the project was chosen away and
+    // back (a new form in its place): the one-time link shows in the form shown now, once; the list
+    // there has the invitation, also chosen away and back (review of PR #2433, round 3).
+    const lkHold = [], lkMade = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => lkHold.push(() => ifPost(p, b).then((v) => { lkMade.push(v); resolve(v); }, reject))) : ifPost(p, b));
+    const lkUrls = (box) => (box ? box.querySelectorAll("input").filter((x) => String(x.getAttribute("id")).startsWith("invite-url")).map((x) => x.value) : []);
+    const lkRow = (box, id) => !!box && box.querySelectorAll("li.invite-item").some((li) => li.getAttribute("data-invitation") === id);
+    // The same with the form dropped because its project roles' read failed, not its list.
+    const lkGet = win.Maity.api.get;
+    for (const [lkAddress, lkRoles] of [["detached@example.org", false], ["", false], ["roles@example.org", true]]) {
+      let lkRolesFail = lkRoles ? 1 : 0;
+      win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/roles" && lkRolesFail-- > 0 ? Promise.reject(new Error("roles down")) : lkGet(p, o));
+      if (!lkRoles) ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const lkFailed = lkRoles ? lkRolesFail <= 0 && !ifFailed(ifForm()) : ifFailed(ifForm());
+      byId("invite-address").value = lkAddress;
+      const lkAt = lkHold.length, lkMadeAt = lkMade.length;
+      ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      if (lkHold[lkAt]) lkHold[lkAt]();
+      await ifSettle();
+      const lk = lkMade[lkMadeAt];
+      const lkShown = lkUrls(main);
+      expect(lkFailed && lk && lk.url && JSON.stringify(lkUrls(ifForm())) === JSON.stringify([lk.url]) && JSON.stringify(lkShown) === JSON.stringify([lk.url])
+        && !!btn(ifForm(), "Copy") && lkRow(ifForm(), lk.id),
+        "invite: a create from a form no longer shown gives its link to the project's form shown now, once, and its list has it ("
+          + (lkRoles ? "roles read failed" : lkAddress ? "an address" : "no address") + ") " + JSON.stringify([lkFailed, lk && lk.url, lkShown]));
+      await ifChoose("maintainer/sample");
+      const lkElsewhere = lkUrls(main);
+      await ifChoose("maintainer/maity");
+      expect(lk && !lkElsewhere.length && lkRow(ifForm(), lk.id) && !ifFailed(ifForm()),
+        "invite: chosen away and back, the project's form still lists the new invitation; the link shows in no other project's form ("
+          + (lkRoles ? "roles read failed" : lkAddress ? "an address" : "no address") + ") " + JSON.stringify(lkElsewhere));
+    }
+    win.Maity.api.get = lkGet;
+    // The create answering while another project is shown: not in that project's form; the
+    // project chosen again shows it, once.
+    ifPlan[IFM] = ["fail"];
+    await ifFresh();
+    byId("invite-address").value = "";
+    let lkAt = lkHold.length, lkMadeAt = lkMade.length;
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    if (lkHold[lkAt]) lkHold[lkAt]();
+    await ifSettle();
+    const lkOther = lkUrls(main);
+    const lkListedThere = lkMade[lkMadeAt] && lkRow(ifOther(), lkMade[lkMadeAt].id);
+    await ifChoose("maintainer/maity");
+    const lkLater = lkMade[lkMadeAt];
+    expect(lkLater && !lkOther.length && lkListedThere && JSON.stringify(lkUrls(main)) === JSON.stringify([lkLater.url]) && JSON.stringify(lkUrls(ifForm())) === JSON.stringify([lkLater.url]),
+      "invite: a link answering while another project is shown is not in that project's form; its own project's form shows it when chosen "
+        + JSON.stringify([lkOther, lkListedThere, lkUrls(main)]));
+    // Revoked in the list before its project's form was shown again: the link is not shown.
+    ifPlan[IFM] = ["fail"];
+    await ifFresh();
+    byId("invite-address").value = "";
+    lkAt = lkHold.length; lkMadeAt = lkMade.length;
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    if (lkHold[lkAt]) lkHold[lkAt]();
+    await ifSettle();
+    const lkGone = lkMade[lkMadeAt];
+    const lkGoneLi = lkGone && ifOther() && ifOther().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === lkGone.id);
+    if (lkGoneLi && btn(lkGoneLi, "Revoke")) { btn(lkGoneLi, "Revoke").click(); await ifSettle(); }
+    await ifChoose("maintainer/maity");
+    expect(lkGone && lkGoneLi && !lkUrls(main).length,
+      "invite: a link whose invitation was revoked before its form was shown again is not shown " + JSON.stringify(lkUrls(main)));
+    // Two creates out at once (review of PR #2433, round 4): A from a form whose list read failed,
+    // B from the form made in its place. Either order, answering with the project shown or while
+    // another is: the form shows both links, each with its own copy control, and both rows. From
+    // here on the shim's focus moves as a browser's does (focusFollows).
+    focusFollows = true; document.activeElement = undefined;
+    try {
+    const dbHold = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => {
+      const held = { made: null };
+      held.release = () => ifPost(p, b).then((v) => { held.made = v; resolve(v); }, reject);
+      dbHold.push(held);
+    }) : ifPost(p, b));
+    const dbPost = win.Maity.api.post;
+    const dbSet =(urls) => JSON.stringify(urls.slice().sort());
+    // Each form is sent as a click sends it: the focus on its submit button first.
+    const ivSend = (box) => { const b = box.querySelector('button[type="submit"]'); b.focus(); box.querySelector("form.invite-form").dispatch("submit"); };
+    const ivHeading = (box) => (box ? box.querySelector(".invite-link h3") : null);
+    // The second create's address: none, or one (the link is then mailed too).
+    for (const [dbOrder, dbAway, dbSecond] of ["", "second@example.org"].flatMap((a) => [["AB", false, a], ["BA", false, a], ["AB", true, a], ["BA", true, a]])) {
+      ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const dbAt = dbHold.length;
+      byId("invite-address").value = "";
+      ivSend(ifForm()); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      byId("invite-address").value = dbSecond;
+      ivSend(ifForm()); await ifSettle();
+      // Away, the person chose the other project with the picker, which keeps the focus.
+      if (dbAway) { byId("invitations-project").focus(); await ifChoose("maintainer/sample"); }
+      const dbA = dbHold[dbAt], dbB = dbHold[dbAt + 1];
+      for (const x of dbOrder === "AB" ? [dbA, dbB] : [dbB, dbA]) { if (x) await x.release(); await ifSettle(); }
+      const dbElsewhere = dbAway ? lkUrls(main) : [];
+      if (dbAway) await ifChoose("maintainer/maity");
+      // With the project shown the focus was on the sending button, so it goes to the newest link's
+      // heading; away, it stays on the picker the person chose with.
+      const dbFocus = dbAway ? document.activeElement === byId("invitations-project") : !!ivHeading(ifForm()) && document.activeElement === ivHeading(ifForm());
+      const dbAt0 = document.activeElement;
+      const dbFocusAt = JSON.stringify(dbAt0 ? [dbAt0.tagName, dbAt0.id || "", dbAt0 === document.body ? "body" : text(dbAt0).slice(0, 40), main.contains(dbAt0), !!ifForm() && ifForm().contains(dbAt0),
+        ivHeading(ifForm()) ? text(ivHeading(ifForm())).slice(0, 40) : null] : [String(dbAt0)]);
+      const dbIds = [dbA, dbB].map((x) => x && x.made && x.made.id);
+      const dbWant = [dbA, dbB].map((x) => x && x.made && x.made.url);
+      const dbNow = lkUrls(main);
+      const dbOk = dbIds[0] && dbIds[1] && dbIds[0] !== dbIds[1] && dbSet(lkUrls(ifForm())) === dbSet(dbWant) && dbNow.length === 2
+        && ifForm().querySelectorAll("button").filter((x) => text(x) === "Copy").length === 2
+        && lkRow(ifForm(), dbIds[0]) && lkRow(ifForm(), dbIds[1]) && !dbElsewhere.length;
+      await ifChoose("maintainer/sample");
+      const dbOther = lkUrls(main);
+      await ifChoose("maintainer/maity");
+      const dbMailed = !dbSecond || text(ifForm().querySelector(".invite-links")).includes(dbSecond);
+      const dbCase = dbOrder.split("").join(" then ") + (dbAway ? " while another project is shown" : " with the project shown") + (dbSecond ? ", the second to an address" : ", neither to an address");
+      expect(dbOk && dbMailed && !dbOther.length && dbSet(lkUrls(main)) === dbSet(dbWant),
+        "invite: two creates out at once, answering " + dbCase + ": the form shows both links, each to copy, and both rows; no other project's form "
+          + JSON.stringify([dbIds, dbNow, dbElsewhere, dbOther, dbMailed]));
+      expect(dbFocus, "invite: two creates out at once, answering " + dbCase + ": the focus " + (dbAway ? "stays on the project picker" : "goes from the sending button to the newest link") + " " + dbFocusAt);
+      // A link shown, then its invitation revoked: that link goes, the other stays.
+      if (dbOrder === "BA" && dbAway) {
+        const dbLi = ifForm().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === dbIds[0]);
+        if (dbLi && btn(dbLi, "Revoke")) { btn(dbLi, "Revoke").click(); await ifSettle(); }
+        expect(dbLi && JSON.stringify(lkUrls(main)) === JSON.stringify([dbWant[1]]),
+          "invite: a shown link whose invitation is revoked goes; the other link stays (" + (dbSecond ? "to an address" : "no address") + ") " + JSON.stringify(lkUrls(main)));
+      }
+    }
+    // Typed while a create is out (review of PR #2433, round 5): the answer clears only what was sent
+    // and still stands in a field, and moves the focus only from the sending button or from nowhere.
+    // Answering in the same form, or in the form drawn in its place; the create made or refused.
+    const twHold = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => {
+      const held = { body: b, made: null };
+      held.release = (ok) => (ok ? ifPost(p, b).then((v) => { held.made = v; resolve(v); }, reject) : Promise.resolve(reject(new Error("hub down"))));
+      twHold.push(held);
+    }) : ifPost(p, b));
+    const twNote = (box) => box.querySelector("textarea");
+    const twAddress = (box) => box.querySelectorAll("input").find((x) => x.id === "invite-address");
+    for (const [twRedraw, twOk] of [[false, true], [false, false], [true, true], [true, false]]) {
+      const twCase = (twRedraw ? "in the form drawn in its place" : "in the same form") + (twOk ? ", made" : ", refused");
+      if (twRedraw) ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const twAt = twHold.length;
+      twAddress(ifForm()).value = "sent@example.org"; twNote(ifForm()).value = "Sent note.";
+      ivSend(ifForm()); await ifSettle();
+      if (twRedraw) { byId("invitations-project").focus(); await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity"); }
+      const twBox = ifForm();
+      // The note typed anew with the focus in it; the address left as sent, or (in the new form) typed too.
+      twNote(twBox).focus(); twNote(twBox).value = "Typed while waiting.";
+      if (twRedraw) twAddress(twBox).value = "typed@example.org";
+      const tw = twHold[twAt];
+      if (tw) await tw.release(twOk);
+      await ifSettle();
+      const twSeen = [ifForm() === twBox, twNote(twBox).value, twAddress(twBox).value, document.activeElement === twNote(twBox), lkUrls(twBox).length,
+        text(twBox).includes("hub down")];
+      expect(tw && tw.body.note === "Sent note." && tw.body.address === "sent@example.org" && twSeen[0] && twSeen[1] === "Typed while waiting." && twSeen[3]
+        && twSeen[2] === (twRedraw ? "typed@example.org" : twOk ? "" : "sent@example.org")
+        && (twOk ? twSeen[4] === 1 && lkUrls(twBox)[0] === tw.made.url : twSeen[4] === 0 && (twRedraw || twSeen[5])),
+        "invite: typed while a create is out, answering " + twCase + ": the typed note stays with the focus in it; only a field still as sent is cleared "
+          + JSON.stringify(twSeen));
+    }
+    // The focus still on the sending button, or on nothing, when the answer comes: it goes to the link.
+    for (const twWhere of ["the sending button", "nothing"]) {
+      await ifFresh();
+      const twAt = twHold.length;
+      twAddress(ifForm()).value = "sent@example.org"; twNote(ifForm()).value = "Sent note.";
+      ivSend(ifForm()); await ifSettle();
+      if (twWhere === "nothing") document.activeElement = document.body;
+      const tw = twHold[twAt];
+      if (tw) await tw.release(true);
+      await ifSettle();
+      const twBox = ifForm();
+      expect(tw && ivHeading(twBox) && document.activeElement === ivHeading(twBox) && twNote(twBox).value === "" && twAddress(twBox).value === ""
+        && JSON.stringify(lkUrls(twBox)) === JSON.stringify([tw.made.url]),
+        "invite: the focus on " + twWhere + " when the create answers goes to the link shown, the fields sent cleared");
+    }
+    // A create answering while another project is shown, which draws the page again: the form the
+    // person types in there comes back with what they typed and the focus where it was.
+    await ifFresh();
+    const twAway = twHold.length;
+    ivSend(ifForm()); await ifSettle();
+    byId("invitations-project").focus(); await ifChoose("maintainer/sample");
+    const twThere = ifForm();
+    twNote(twThere).focus(); twNote(twThere).value = "Typed in the other project.";
+    if (twHold[twAway]) await twHold[twAway].release(true);
+    await ifSettle();
+    expect(twHold[twAway] && twHold[twAway].made && ifForm() === twThere && twNote(twThere).value === "Typed in the other project." && document.activeElement === twNote(twThere)
+      && !lkUrls(twThere).length && text(ifOther()).includes("Maity"),
+      "invite: a create answering while another project is shown draws the page again; the form typed in there keeps the text and the focus "
+        + JSON.stringify([ifForm() === twThere, twNote(twThere).value, document.activeElement === twNote(twThere)]));
+    // Two reads of one form's list out at once (review of PR #2433, round 6): its own after its
+    // create (B only), then the page's read again after the create of the form dropped before it (A
+    // and B). The newer answering first, the older last, made or failed: the list keeps both rows,
+    // says no failure, and the form stays kept (chosen away and back, the same form).
+    const rcPlain = win.Maity.api.getAll, rcHeld = [];
+    let rcOn = false;
+    win.Maity.api.getAll = (p) => {
+      if (!rcOn || p !== IFM) return rcPlain(p);
+      // The answer as it stands when asked, given only when released.
+      const asked = rcPlain(p);
+      asked.catch(() => {});
+      return new Promise((resolve, reject) => rcHeld.push((ok) => (ok ? asked.then(resolve, reject) : reject(new Error("invitations down")))));
+    };
+    win.Maity.api.post = dbPost;
+    for (const rcOk of [true, false]) {
+      ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const rcAt = dbHold.length;
+      ivSend(ifForm()); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      const rcB = ifForm();
+      ivSend(rcB); await ifSettle();
+      rcOn = true; rcHeld.length = 0;
+      if (dbHold[rcAt + 1]) await dbHold[rcAt + 1].release();
+      await ifSettle();
+      const rcOwn = rcHeld.length; // B's own read
+      if (dbHold[rcAt]) await dbHold[rcAt].release();
+      await ifSettle();
+      const rcAgain = rcHeld.length; // the page's read again of B, then A's own
+      rcOn = false;
+      if (rcHeld[1]) rcHeld[1](true);
+      await ifSettle();
+      if (rcHeld[0]) rcHeld[0](rcOk);
+      for (let k = 2; k < rcHeld.length; k++) rcHeld[k](true);
+      await ifSettle();
+      const rcIds = [dbHold[rcAt], dbHold[rcAt + 1]].map((x) => x && x.made && x.made.id);
+      const rcNow = [ifForm() === rcB, lkRow(rcB, rcIds[0]), lkRow(rcB, rcIds[1]), ifFailed(rcB)];
+      // Chosen away and back: the project's list below is read (its list panel was dropped by the
+      // creates), the form comes back as it was kept.
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      const rcBack = [ifForm() === rcB, !ifFailed(ifForm()), lkRow(ifForm(), rcIds[0]), lkRow(ifForm(), rcIds[1])];
+      expect(rcOwn === 1 && rcAgain >= 2 && rcIds[0] && rcIds[1] && rcNow[0] && rcNow[1] && rcNow[2] && !rcNow[3] && rcBack.every(Boolean),
+        "invite: two reads of a form's list out at once, the older answering last " + (rcOk ? "made" : "failed")
+          + ": the list keeps both new rows, says no failure, and the form stays kept " + JSON.stringify([rcOwn, rcAgain, rcNow, rcBack]));
+    }
+    win.Maity.api.getAll = rcPlain;
+    // Focus never goes to an element no longer in the page: "Invitation sent" taken out by a link
+    // answering in the same moment, or a link answering after the page was left. Left, a create
+    // settling reads only its own form's list: the page asks for no list again.
+    const fdWas = El.prototype.focus, fdDetached = [];
+    El.prototype.focus = function () { if (!body.contains(this)) fdDetached.push(this.tagName + ":" + text(this)); return fdWas.call(this); };
+    try {
+      const fdHold = [];
+      // Answered as soon as released, both in the same moment: before any timer of the page runs.
+      win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve) => { const n = fdHold.length; fdHold.push(() => resolve(b.handle
+        ? { id: "inv-fd-" + b.handle, handle: b.handle, invitee: { handle: b.handle, display_name: "Person " + b.handle } }
+        : { id: "inv-fd-" + n, url: "https://example.org/i/fd" + n })); }) : ifPost(p, b));
+      await ifFresh();
+      const fdBox = ifForm();
+      fdBox.querySelectorAll("input").find((x) => x.id === "invite-handle").value = "fd-person";
+      ivSend(fdBox); await ifSettle();
+      fdBox.querySelectorAll("input").find((x) => x.id === "invite-handle").value = "";
+      ivSend(fdBox); await ifSettle();
+      fdHold[0](); fdHold[1]();
+      await ifSettle();
+      const fdSent = [...fdDetached];
+      // Left with a create out, from the form shown in place of one dropped with its own create out.
+      fdDetached.length = 0;
+      ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      ivSend(ifForm()); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      ivSend(ifForm()); await ifSettle();
+      await go("#/maintainer/maity/inbox");
+      ifReads.length = 0;
+      fdHold[2](); fdHold[3]();
+      await ifSettle();
+      const fdReads = ifReads.filter((x) => x === IFM).length;
+      expect(!fdSent.length && fdHold.length === 4 && !fdDetached.length && fdReads === 2,
+        "invite: no focus on an element out of the page (Invitation sent taken out by a link; a link after the page was left); left, only each form's own list is read "
+          + JSON.stringify([fdSent, fdDetached, fdReads]));
+    } finally {
+      El.prototype.focus = fdWas;
+    }
+    win.Maity.api.getAll = ifGetAll; win.Maity.api.post = ifPost;
+    } finally {
+      focusFollows = false; document.activeElement = undefined;
+    }
+  }
   // A project's own roles can be invited to (tsk-0e7mrvccjttn): after the built-in ones, with their base,
   // on any base; the fixture takes one and refuses a role the project does not have, as the hub does.
   const ivOwnPut = async (custom) => win.Maity.api.put("/projects/maintainer/maity/roles",
@@ -18753,6 +19316,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ivOwnHas && ivPosts[ivOwnSent] && ivPosts[ivOwnSent][1].role === "popelwerfer" && ivItems().length === ivOwnBefore + 1 && ivItems()[0].endsWith(":open")
     && ivNope === JSON.stringify({ role: "unknown" }),
     "invite: an invitation to an own role is sent with its name and made; one the project does not have is refused " + JSON.stringify([ivPosts[ivOwnSent], ivNope]));
+  // The project roles' read failing keeps the built-in choices; it is not kept for the visit: the
+  // project chosen again offers its own roles (review of PR #2433).
+  {
+    const orGet = win.Maity.api.get;
+    let orFail = 1;
+    win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/roles" && orFail-- > 0 ? Promise.reject(new Error("roles down")) : orGet(p, o));
+    const orHas = () => !!byId("invite-role") && byId("invite-role").querySelectorAll("option").some((x) => x.getAttribute("value") === "popelwerfer");
+    const orChoose = async (full) => { const pick = byId("invitations-project"); pick.value = full; pick.dispatch("change"); for (let k = 0; k < 10; k++) await tick(); };
+    await go("#/maintainer/maity/inbox"); await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 10; k++) await tick();
+    const orFirst = byId("invite-role") ? byId("invite-role").querySelectorAll("option").map((x) => x.getAttribute("value")) : null;
+    await orChoose("maintainer/sample"); await orChoose("maintainer/maity");
+    expect(orFail < 0 && orFirst && orFirst.includes("coder") && !orFirst.includes("popelwerfer") && orHas(),
+      "invite: a failed read of the project roles keeps the built-in roles, and the project chosen again offers its own " + JSON.stringify(orFirst));
+    win.Maity.api.get = orGet;
+  }
   await ivOwnPut([]);
   // A member without members:admin sees no inviting.
   const ivGet = win.Maity.api.get;

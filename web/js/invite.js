@@ -181,13 +181,18 @@ window.Maity = window.Maity || {};
   // For a human with members:admin; null otherwise. opts.heading: the
   // section's title instead of the usual one (the /invite page names the
   // project); opts.listOnly: the invitations without the form (another
-  // project's on /invite).
+  // project's on /invite); opts.changed(revokedId): an invitation was created or revoked here, so
+  // another panel of the project that /invite keeps shows an old list; opts.issued(made): a
+  // created link, which the page keeps and shows in the project's form it draws (showIssued).
   async function invitationsPanel(ctx, opts) {
     const o = opts || {};
     if (!ctx.canAdmin || ctx.me.kind !== "human") return null;
     const box = h("section", { class: "invitations", "aria-labelledby": "invitations-heading" });
     const listBox = h("div");
-    const issued = h("div", { class: "invite-issued" });
+    // What a create made: an invitation sent by handle (sentBox), and the links made (links).
+    const sentBox = h("div");
+    const links = h("div", { class: "invite-links" });
+    const issued = h("div", { class: "invite-issued" }, sentBox, links);
     const status = M.statusLine();
     status.el.setAttribute("tabindex", "-1");
     // Trust owner or admin, and the role proxy, only from an owner (owner_only, §2.3);
@@ -197,7 +202,9 @@ window.Maity = window.Maity || {};
     trust.value = "member";
     const role = h("select", { id: "invite-role" });
     // The project's own roles follow the built-in ones, on any base (§2.3, §3.4).
-    let own = M.trust.projectRoles(ctx, (list) => { own = list; roles(); });
+    // Their read failing leaves the built-in ones; a page that keeps the form is told (o.failed),
+    // so that the form drawn again asks for them anew.
+    let own = M.trust.projectRoles(ctx, (list) => { own = list; roles(); }, o.listOnly ? null : () => { if (o.failed) o.failed(); });
     const roles = () => {
       const wanted = role.value || "coder";
       // No steward where the project has no memory provider (§2.3 "The steward").
@@ -256,6 +263,9 @@ window.Maity = window.Maity || {};
           note.focus();
           return;
         }
+        // What was sent, field by field: the answer clears a field only while it still holds that;
+        // whatever was typed there while the create was out stays.
+        const sentAs = [handle, address, note].map((f) => [f, f.value]);
         submit.disabled = true;
         status.busy(M.t("invite.creating"));
         let made;
@@ -264,14 +274,16 @@ window.Maity = window.Maity || {};
         } catch (err) {
           submit.disabled = false;
           status.fail(M.t("invite.not_created"), err.details && err.details.fields ? { message: refused(err.details.fields) } : err);
-          if (err.details && err.details.fields && err.details.fields.handle) handle.focus();
+          if (err.details && err.details.fields && err.details.fields.handle && focusFree(submit)) handle.focus();
           return;
         }
         submit.disabled = false;
         status.done();
-        handle.value = ""; address.value = ""; note.value = "";
+        sentAs.forEach(([f, v]) => { if (f.value === v) f.value = ""; });
         byHandle();
-        if (made.url) showOnce(made); else sent(made);
+        // A page that keeps forms keeps the links too (o.issued) and shows them in its form drawn.
+        if (made.url) { clear(sentBox); if (o.issued) o.issued(made); else showLinks([made], true); } else sent(made);
+        if (o.changed) o.changed();
         await list();
       },
     },
@@ -287,34 +299,50 @@ window.Maity = window.Maity || {};
     submit, status.el);
 
     // The link exists once, in this answer (§3.4): shown with a copy button
-    // until the page is left; the list never shows it again.
-    function showOnce(made) {
-      const url = h("input", { id: "invite-url", readonly: true, value: made.url });
-      url.value = made.url;
-      const copy = h("button", { type: "button", onclick: async () => {
-        try { await navigator.clipboard.writeText(made.url); copy.textContent = M.t("invite.copied"); } catch (err) { url.select(); copy.textContent = M.t("invite.copy_failed"); }
-      } }, M.t("invite.copy"));
-      const title = h("h3", { tabindex: "-1" }, M.t("invite.created"));
-      append(clear(issued), title,
-        h("p", null, made.address ? M.t("invite.shown_once.mailed", { address: made.address }) : M.t("invite.shown_once")),
-        h("label", { for: "invite-url" }, M.t("invite.link")), h("div", { class: "invite-url-row" }, url, copy));
-      window.setTimeout(() => title.focus(), 0);
+    // until the page is left; the list never shows it again. Each link made on the
+    // page has its own block, the newest first: a second create does not hide the first.
+    function showLinks(made, focus) {
+      let first = null;
+      append(clear(links), made.slice().reverse().map((x, i) => {
+        const id = i ? "invite-url-" + String(x.id).replace(/[^a-z0-9]+/gi, "-") : "invite-url";
+        const url = h("input", { id, readonly: true, value: x.url });
+        url.value = x.url;
+        const copy = h("button", { type: "button", onclick: async () => {
+          try { await navigator.clipboard.writeText(x.url); copy.textContent = M.t("invite.copied"); } catch (err) { url.select(); copy.textContent = M.t("invite.copy_failed"); }
+        } }, M.t("invite.copy"));
+        const title = h("h3", { tabindex: "-1" }, M.t("invite.created"));
+        if (!first) first = title;
+        return h("div", { class: "invite-link", "data-invitation": x.id }, title,
+          h("p", null, x.address ? M.t("invite.shown_once.mailed", { address: x.address }) : M.t("invite.shown_once")),
+          h("label", { for: id }, M.t("invite.link")), h("div", { class: "invite-url-row" }, url, copy));
+      }));
+      if (focus && first) window.setTimeout(() => { if (links.contains(first) && inPage(first) && focusFree(submit)) first.focus(); }, 0);
     }
 
     // An invitation by handle has no link (§3.4): the person answers it in their inbox.
     function sent(made) {
       const who = made.invitee || { handle: made.handle, display_name: made.handle };
       const title = h("h3", { tabindex: "-1" }, M.t("invite.sent"));
-      append(clear(issued), title, h("p", null, M.t("invite.sent.hint", { name: who.display_name, handle: "@" + who.handle })));
-      window.setTimeout(() => title.focus(), 0);
+      append(clear(sentBox), title, h("p", null, M.t("invite.sent.hint", { name: who.display_name, handle: "@" + who.handle })));
+      window.setTimeout(() => { if (sentBox.contains(title) && inPage(title) && focusFree(submit)) title.focus(); }, 0);
     }
 
+    // The panel's reads of its list may overlap (its own create or revoke, and the page asking it to
+    // read again after a write elsewhere): only the newest one draws or reports a failure, so an
+    // older answer settling last never puts back a list without the newer invitation, nor a failure
+    // over a good list (which would drop a sound panel the page keeps).
+    let listSeq = 0;
     async function list() {
+      const seq = ++listSeq;
       let items;
       try {
         items = (await M.api.getAll(ctx.base + "/invitations")).items;
+        if (seq !== listSeq) return;
       } catch (err) {
+        if (seq !== listSeq) return;
         append(clear(listBox), h("p", { class: "send-status failed" }, M.t("invite.list_failed", { reason: err.message })));
+        // The panel says it here; o.failed lets a page that keeps panels read this one again.
+        if (o.failed) o.failed();
         return;
       }
       append(clear(listBox), items.length
@@ -341,6 +369,7 @@ window.Maity = window.Maity || {};
               }
               status.done();
               append(status.el, h("span", { class: "ok" }, M.t("invite.revoked")));
+              if (o.changed) o.changed(x.id);
               await list();
               status.el.focus();
             } }, M.t("invite.revoke")) : null);
@@ -355,8 +384,25 @@ window.Maity = window.Maity || {};
       o.listOnly ? status.el : [h("p", { class: "muted" }, M.t("invite.hint")), form, issued],
       h("h4", null, M.t("invite.list")), listBox);
     await list();
+    if (!o.listOnly) shows.set(box, { showLinks, list });
     return box;
   }
+  // An answer that comes in while the person waits moves the focus to what it shows only where they
+  // left it: on the control that sent (own), or nowhere (the page itself, or a control a redraw took
+  // away). Focus they put elsewhere meanwhile, into the note being typed say, stays there.
+  function focusFree(own) {
+    const at = document.activeElement;
+    return !at || at === document.body || at === own;
+  }
+  // Whether an element is in the page still: an answer settling after its panel or its view was left
+  // focuses nothing there.
+  const inPage = (el) => !!document.body && document.body.contains(el);
+  // A form panel's way to show the links its project's forms were given on /invite, which keeps
+  // them for the page; focus: one of them is new. relist: the form shown reads its list again in
+  // place, so what is typed in it and the focus stay, after a write in another panel of its project.
+  const shows = new WeakMap();
+  const showIssued = (box, made, focus) => { const show = shows.get(box); if (show) show.showLinks(made, focus); };
+  const relist = (box) => { const show = shows.get(box); if (show) show.list(); };
 
-  M.invite = { page, invitationsPanel, stateOf, noReferrer };
+  M.invite = { page, invitationsPanel, showIssued, relist, stateOf, noReferrer };
 })(window.Maity);

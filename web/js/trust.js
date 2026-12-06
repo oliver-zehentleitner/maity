@@ -99,20 +99,28 @@ window.Maity = window.Maity || {};
   // role picker drawn in it. Answers those known now: none before the read answers, and none
   // where it fails (the pickers keep the built-in roles). `arrived(list)` is called once they
   // arrive, for a picker drawn before; a choice made meanwhile stays (fillRoles' `wanted`).
+  // A read that fails is not kept: the pickers drawn meanwhile keep the built-in roles, the next
+  // ask reads again (a ctx kept for a page, as /invite keeps each project's, would otherwise
+  // offer no project role for the whole visit). `failed()` is called then, for a view that keeps
+  // its pickers and so draws them again.
   const ownRead = new WeakMap();
-  function projectRoles(ctx, arrived) {
+  function projectRoles(ctx, arrived, failed) {
     if (!ctx || !ctx.base) return [];
     let read = ownRead.get(ctx);
     if (!read) {
-      read = { list: null };
+      const mine = read = { list: null };
       // A project role that kept a built-in role's name (keptCustom) is no choice of its own:
       // the name means the built-in role (§2.3 "Marketing"), so the pickers offer that one.
-      read.answer = M.api.get(ctx.base + "/roles").then((r) => ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name)), () => [])
-        .then((list) => { read.list = list; return list; });
+      read.answer = M.api.get(ctx.base + "/roles").then((r) => {
+        mine.list = ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name));
+        return mine.list;
+      }, () => { if (ownRead.get(ctx) === mine) ownRead.delete(ctx); return null; });
       ownRead.set(ctx, read);
     }
     if (read.list) return read.list;
-    if (arrived) read.answer.then((list) => { if (list.length) arrived(list); });
+    read.answer.then((list) => {
+      if (list === null) { if (failed) failed(); } else if (arrived && list.length) arrived(list);
+    });
     return [];
   }
 
