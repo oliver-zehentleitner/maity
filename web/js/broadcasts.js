@@ -51,9 +51,8 @@ window.Maity = window.Maity || {};
         status.busy(M.t("broadcasts.saving"));
         try {
           const answer = await M.api.patch(PATH, wanted);
-          status.done();
           draw(answer);
-          append(status.el, h("span", { class: "ok" }, M.t("broadcasts.saved")));
+          status.ok(M.t("broadcasts.saved"));
         } catch (err) {
           status.fail(M.t("broadcasts.save_failed"), err);
         } finally {

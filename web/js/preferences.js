@@ -160,8 +160,7 @@ window.Maity = window.Maity || {};
       try {
         shown = await M.api.put("/me/preferences", { markdown: text.value, base_version: baseVersion });
         drawLine();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("prefs.saved", { version: String(shown.version) })));
+        status.ok(M.t("prefs.saved", { version: String(shown.version) }));
       } catch (err) {
         if (err.code === "conflict") await conflicted();
         else status.fail(M.t("prefs.not_saved"), said(err));

@@ -47,8 +47,7 @@ window.Maity = window.Maity || {};
           () => M.api.post("/admin/users/" + encodeURIComponent(user.id) + "/second-factor/reset", { reason: said }),
           slot, M.t("users.reset.what"));
         reason.value = "";
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("users.reset.sent", { name: user.display_name, when: formatTime(answer.expires_at) })));
+        status.ok(M.t("users.reset.sent", { name: user.display_name, when: formatTime(answer.expires_at) }));
       } catch (err) {
         if (err.code === "cancelled") status.done();
         else status.fail(M.t("users.reset.not_sent"), resetSaid(err));

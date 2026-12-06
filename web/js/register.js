@@ -178,8 +178,8 @@ window.Maity = window.Maity || {};
     if (d.reason === "registration_closed") return { message: M.t("register.refused.closed") };
     // Per source an hour, the instance's breaker a minute (§2.7.3): no promise of either.
     if (err.code === "rate_limited") return { message: M.t("register.refused.rate_limited") };
-    if (d.fields) return { message: Object.entries(d.fields).map(([f, r]) => f + ": " + r).join("; ") };
-    return err;
+    const refused = M.fieldRefusal(err, { anyCode: true });
+    return refused ? { message: refused.message } : err;
   }
 
   M.register = { page: register };
