@@ -286,7 +286,8 @@ window.Maity = window.Maity || {};
   // ---- §20.6: the report and its triage, by a human moderator -----------------
 
   // seen: this tab's count of reports of the round that went through (reportsDone) when the round was read.
-  function reportPart(ctx, r, reload, seen) {
+  // current: the round view's drawing token (above); without one, the form's place in the page stands in.
+  function reportPart(ctx, r, reload, seen, current) {
     const topics = (r.statement && r.statement.topics) || [];
     const fromStatement = topics.flatMap((t) => (t.proposals || []).filter((p) => !p.redaction).map((p) => ({ topic: t, p })));
     // A decision rests on a rules version the project names (§20.6); without one, nothing is decided here.
@@ -312,11 +313,13 @@ window.Maity = window.Maity || {};
     let left = false;
     if (ctx.onDispose) ctx.onDispose(() => { left = true; });
     let form = null;
-    // A form out of the page is gone: left, or drawn over in the same view (a redaction's reload calls
-    // no dispose). The app attaches a view's root after the view has drawn it (js/app.js), on the
-    // microtask turn, so everything that asks this before the form could be attached waits for a timer
-    // first (below): by then a form of the drawing that stands is in the page (review of #2435, 3C).
-    const gone = () => left || (!!form && form.isConnected === false);
+    // Gone: the round left (the view's dispose), or this form's drawing superseded by another in the same
+    // root (a redaction's reload calls no dispose), attached yet or not. That is the round view's drawing
+    // token, not the form's place in the page, which a form never asked while attached could not tell
+    // (review of #2435, round 3). A form not yet attached whose drawing stands is not gone (3C); what
+    // acts on an answer waits for a timer first (below), so the drawing that holds it is appended.
+    // Called without a token (parts() by itself), the form's place in the page stands in.
+    const gone = () => left || (current ? !current() : !!form && form.isConnected === false);
     const key = reportKey(ctx, r);
     form = h("form", { class: "jfa-form", onsubmit: async (e) => {
       e.preventDefault();
@@ -404,7 +407,8 @@ window.Maity = window.Maity || {};
 
   // Everything this reader may do in this round, in the order of the round.
   // seenBefore: seen(ctx, id) as the round view noted it before it read the round; without it, the count now.
-  async function parts(ctx, r, reload, seenBefore) {
+  // current: whether the round view's drawing these parts belong to still stands (js/jour-fixe.js).
+  async function parts(ctx, r, reload, seenBefore, current) {
     const seen = Number.isInteger(seenBefore) ? seenBefore : seenNow(ctx, r.id);
     const me = ctx.me.id;
     const moderator = r.moderator && r.moderator.member_id === me;
@@ -419,7 +423,7 @@ window.Maity = window.Maity || {};
     const open = (r.steps || []).find((s) => s.opened_at && !s.closed_at && s.kind !== "statement");
     if (r.status === "exchange" && open && (open.eligible || []).includes(me)) out.push(postsPart(ctx, r, open, reload));
     if (moderator && ctx.me.kind === "human" && r.status === "exchange") out.push(stepPart(ctx, r, reload));
-    if (moderator && ctx.me.kind === "human" && r.status === "reporting") out.push(reportPart(ctx, r, reload, seen));
+    if (moderator && ctx.me.kind === "human" && r.status === "reporting") out.push(reportPart(ctx, r, reload, seen, current));
     out.push(reportRedactions(ctx, r, reload));
     return out.filter(Boolean);
   }

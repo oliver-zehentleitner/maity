@@ -166,16 +166,23 @@ A report with a decision first reads the moderator's preferences
   showed as `reporting` would get an ordinary form, not a loop.
   A count rather than a "reported" mark kept per round: a mark would also
   hold back a form drawn from a read made after the success.
-- A form out of the page counts as gone. That covers a round that was
-  left, and a form drawn over in the same view, such as a redaction's
-  reload, which calls no dispose. The app attaches a view's root only after
-  the view has drawn it (`js/app.js`), on the microtask turn. So a waiting
-  form acts on the earlier `POST`'s answer, and a stale form reads the
-  round again, only on a timer, when the form of the drawing that stands is
-  in the page (3C in the review). A latch that counted a form as gone only
-  after it had been seen attached was rejected (review round 3): a waiting
-  form never runs the code that would see it, so one drawn over in the same
-  view drew the round a second time.
+- Whether a form may still act is bound to its drawing. Each drawing of a
+  round in a root takes the next number (`js/jour-fixe.js`, `drawings`), so
+  a drawing started again in the same root supersedes the one before. That
+  includes a redaction's reload, which calls no dispose, and holds whether
+  or not the earlier drawing was ever attached.
+  - A superseded drawing appends nothing more.
+  - Its reload does nothing, and its forms count as gone.
+  - So one success draws the round once.
+  A form whose drawing stands but is not attached yet is not gone (3C in
+  the review). The app attaches a view's root only after the view has
+  drawn it (`js/app.js`), so a waiting form acts on the earlier `POST`'s
+  answer, and a stale form reads the round again, only on a timer.
+  Rejected (review round 3): telling gone from the form's place in the
+  page. That was first a latch set when the form was seen attached, then a
+  check at the timer. A waiting form never runs the code that would see it
+  attached, and a page check cannot tell a drawing superseded before
+  attachment, so two drawings could both draw the round into one root.
 
 **Reason:** the hub accepts one report per round. A second click would
 send a second report, which the hub refuses with `jour_fixe_state`, and

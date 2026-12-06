@@ -13514,7 +13514,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   {
     const psGet = win.Maity.api.get, psPost = win.Maity.api.post;
     const psPosts = [];
-    let psReads = 0, psHold = null, psDefer = false, psPostHold = null, psReported = false, psHoldAnswers = false, psAnswersHold = null, psHoldRound = false, psRoundHold = null;
+    let psReads = 0, psHold = null, psDefer = false, psPostHold = null, psReported = false, psHoldAnswers = false, psAnswersHold = null, psHoldRound = false, psRoundHold = null, psRoundReads = 0;
     const psRound = (x) => (x.id !== "jfx-s1" ? x : psReported
       ? Object.assign({}, x, { status: "reported", report: { by: "hum-maintainer", source: "moderator", summary: "Sent once.", findings: [], proposals: [] } })
       : Object.assign({}, x, { status: "reporting", report: null }));
@@ -13526,6 +13526,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         const served = psGet(p).then(psRound);
         return new Promise((res) => { psRoundHold = () => served.then(res); });
       }
+      if (/\/jour-fixe\/rounds\/jfx-s1$/.test(p)) psRoundReads += 1;
       return /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? psGet(p).then(psRound) : psGet(p);
     };
     win.Maity.api.post = (p, b) => {
@@ -13708,6 +13709,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(pdSaid) === JSON.stringify([1, 0, 0, 1]),
       "jour fixe report: a waiting form drawn over in the same view does not draw the round again; the one that stands does, once " + JSON.stringify(pdSaid));
     win.Maity.api.get = psWrapped;
+    // The same through the round view itself (review of #2435, round 3): the round opened again while POST #1 is out, then
+    // drawn again in place as a redaction does (its reload, no dispose). On success the round is read once more and drawn
+    // once; on failure it is not read again, and the form that stands is freed with its draft.
+    const prParts = win.Maity.jourFixeAct.parts;
+    let prReload = null;
+    win.Maity.jourFixeAct.parts = (c, r, reload, seen, current) => { prReload = reload; return prParts(c, r, reload, seen, current); };
+    const prRun = async (ok) => {
+      await psOpen();
+      byId("jfa-triage-t1-s1").value = "to_owner";
+      psDefer = true; psPostHold = null;
+      psForm().dispatch("submit"); await psWait(6);
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+      prReload(); await psWait(10);
+      byId("jfa-report-summary").value = "Kept in place.";
+      const reads = psRoundReads;
+      psReported = ok;
+      if (ok) psPostHold.res({}); else psPostHold.rej(new win.Maity.api.ApiError("down", 503, "/x", "unavailable", {}));
+      await psWait(12);
+      const said = [psPosts.length, psRoundReads - reads, main.querySelectorAll("p.jf-phase").length, main.querySelectorAll("section.jfa-report-form").length];
+      if (!ok) said.push(psSend().disabled === true, byId("jfa-report-summary").value);
+      psDefer = false; psReported = false; psPostHold = null;
+      return said;
+    };
+    const prOk = await prRun(true);
+    const prNo = await prRun(false);
+    win.Maity.jourFixeAct.parts = prParts;
+    expect(JSON.stringify(prOk) === JSON.stringify([1, 1, 1, 0]) && JSON.stringify(prNo) === JSON.stringify([1, 0, 1, 1, false, "Kept in place."]),
+      "jour fixe report: drawn again in place while POST #1 is out, the round is read and drawn once on success, not at all on failure "
+      + JSON.stringify([prOk, prNo]));
     // A decision without its reason stops before the preferences are read.
     await psOpen();
     byId("jfa-triage-t1-s1-reason").value = "";

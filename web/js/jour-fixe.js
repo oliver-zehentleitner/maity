@@ -187,7 +187,15 @@ window.Maity = window.Maity || {};
           p.task_id ? [" · ", h("a", { href: ctx.link("tasks", p.task_id) }, M.t("jf.task"))] : null))))] : null);
   }
 
+  // The drawing of a round that stands, per root: each drawing takes the next number, so one started
+  // again in the same root (a change's reload, a redaction's) supersedes the one before, attached or not.
+  // A superseded drawing appends nothing more, and its actions draw nothing again (review of #2435).
+  const drawings = new WeakMap();
+
   async function roundView(ctx, root, id) {
+    const mine = (drawings.get(root) || 0) + 1;
+    drawings.set(root, mine);
+    const current = () => drawings.get(root) === mine;
     const crumb = h("nav", { class: "breadcrumb", "aria-label": M.t("jf.breadcrumb") }, h("a", { href: ctx.link("jour-fixe") }, M.t("jf.title")), " / ",
       h("span", { "aria-current": "page" }, id));
     const status = M.statusLine();
@@ -199,9 +207,10 @@ window.Maity = window.Maity || {};
     try {
       r = await M.api.get(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(id));
     } catch (err) {
-      status.fail(M.t("jf.round.unread"), err);
+      if (current()) status.fail(M.t("jf.round.unread"), err);
       return;
     }
+    if (!current()) return;
     status.done();
     const open = (r.steps || []).find((s) => s.opened_at && !s.closed_at);
     const due = r.status === "answering" ? r.answers_close_at : r.status === "reporting" ? r.report_due_at : open ? open.closes_at : null;
@@ -221,8 +230,11 @@ window.Maity = window.Maity || {};
         h("h3", { id: "jf-statement-title" }, M.t("jf.statement")),
         h("ol", { class: "jf-topics" }, (r.statement.topics || []).map((t) => topicBox(ctx, t, r.posts || [])))) : null,
       r.report ? reportBox(ctx, r.report) : null);
-    // What this reader may do here (js/jour-fixe-act.js); a change draws the round again.
-    if (M.jourFixeAct) append(root, await M.jourFixeAct.parts(ctx, r, () => { clear(root); roundView(ctx, root, id); }, seen));
+    // What this reader may do here (js/jour-fixe-act.js); a change draws the round again, from the
+    // drawing that stands only. current tells the actions whether theirs still does.
+    if (!M.jourFixeAct) return;
+    const acts = await M.jourFixeAct.parts(ctx, r, () => { if (!current()) return; clear(root); roundView(ctx, root, id); }, seen, current);
+    if (current()) append(root, acts);
   }
 
   M.views.jourFixe = view;
