@@ -12,7 +12,9 @@ its verifier, a join or enrollment token, a code hash, a nonce, a second factor'
 or recovery code. What the document shows is picked field by field; where a row is read
 whole for the hub's own read rules (`inbox.may_read`), only named fields leave it.
 
-Not in this hub yet, so not in the export: handle aliases (§6.24).
+The account carries its handle aliases (§6.24), oldest first, retired ones included; an
+agent profile's are not in §2.9's list and stay out. Daily usage totals (§15.15) come once
+§15.15 exists: this hub keeps no usage yet.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from maity_hub import (
     contacts,
     cross_chats,
     group_chats,
+    handles,
     inbox,
     maintenance,
     namespace,
@@ -54,7 +57,7 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
     mine = _memberships(conn, human_id)
     my_ids = {row.id for row in mine}
     readers = _readers(conn, mine)
-    answered = _answers(conn, human_id, my_ids)
+    answered = _answers(conn, human_id, mine)
     project_ids = {row.project_id for row in mine} | {row.project_id for row in answered}
     names = namespace.full_names(conn, project_ids)
     agents = _agent_profiles(conn, human_id)
@@ -257,6 +260,8 @@ def _account(conn: Connection, human: Any) -> dict[str, Any]:
     return {
         "id": human.id,
         "handle": human.handle,
+        # Every earlier handle the account gave up, oldest first; a retired one too (§6.24).
+        "aliases": handles.aliases(conn, [human.id], include_retired=True)[human.id],
         "display_name": human.display_name,
         **avatars.state(conn, human.id),
         "account_status": human.account_status,
@@ -1181,7 +1186,7 @@ def _requests_asked(
             )
         ).all()
     rows.sort(key=lambda r: (r.created_at, r.id))
-    withdrawn_by_me = _withdrawn_by(conn, [r.id for r in rows if r.withdrawn_at], my_ids)
+    withdrawn_by_me = _withdrawn_by(conn, [r for r in rows if r.withdrawn_at], my_ids)
     titles.load_cards(row.task_id for row in rows)
     return [
         {
@@ -1206,29 +1211,51 @@ def _requests_asked(
     ]
 
 
-def _withdrawn_by(conn: Connection, request_ids: list[str], my_ids: set[int]) -> set[str]:
-    """The requests among `request_ids` whose withdrawal was the caller's own."""
+def _by_project(pairs: Iterable[tuple[str, Any]]) -> dict[str, list[Any]]:
+    grouped: dict[str, list[Any]] = {}
+    for project_id, value in pairs:
+        grouped.setdefault(project_id, []).append(value)
+    return grouped
+
+
+def _withdrawn_by(conn: Connection, requests: list[Any], my_ids: set[int]) -> set[str]:
+    """The requests among `requests` (rows with `id` and `project_id`) whose withdrawal was
+    the caller's own. A request's `request_withdrawn` is written in the request's project with
+    the request as its subject, so each query names both and runs on `ix_event_subject`
+    (`project_id, subject_type, subject_id`), never over every project's log."""
     found: set[str] = set()
-    for chunk in chunks(request_ids):
-        found |= set(
-            conn.execute(
-                select(t.event.c.subject_id).where(
-                    t.event.c.kind == "request_withdrawn",
-                    t.event.c.subject_id.in_(chunk),
-                    t.event.c.actor_membership.in_(my_ids),
-                )
-            ).scalars()
-        )
+    for project_id, ids in sorted(_by_project((r.project_id, r.id) for r in requests).items()):
+        for chunk in chunks(ids):
+            found |= set(
+                conn.execute(
+                    select(t.event.c.subject_id).where(
+                        t.event.c.project_id == project_id,
+                        t.event.c.subject_type == "request",
+                        t.event.c.subject_id.in_(chunk),
+                        t.event.c.kind == "request_withdrawn",
+                        t.event.c.actor_membership.in_(my_ids),
+                    )
+                ).scalars()
+            )
     return found
 
 
-def _answers(conn: Connection, human_id: str, my_ids: set[int]) -> list[Any]:
+def _answers(conn: Connection, human_id: str, mine: Sequence[Any]) -> list[Any]:
     """Every request the human answered: through a membership, and the personal ones
-    (cross-owner consents, takeovers, an agent's outage) they answered without one."""
+    (cross-owner consents, takeovers, an agent's outage) they answered without one.
+
+    A membership answers only in its own project (`answered_by` is the answerer's membership
+    in the request's project), so the first query runs project by project on
+    `ix_request_project_status` with that project's memberships, not over every request."""
     found: dict[str, Any] = {}
-    for chunk in chunks(my_ids):
-        for row in conn.execute(select(t.request).where(t.request.c.answered_by.in_(chunk))).all():
-            found[row.id] = row
+    for project_id, ids in sorted(_by_project((row.project_id, row.id) for row in mine).items()):
+        for chunk in chunks(ids):
+            for row in conn.execute(
+                select(t.request).where(
+                    t.request.c.project_id == project_id, t.request.c.answered_by.in_(chunk)
+                )
+            ).all():
+                found[row.id] = row
     personal = conn.execute(
         select(t.request).where(
             t.request.c.to_human == human_id,
