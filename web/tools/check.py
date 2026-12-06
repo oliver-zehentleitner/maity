@@ -28,7 +28,7 @@ What is checked:
   (context/rendering.md); no native append/prepend outside js/dom.js;
   no fragment route (#/), location.hash or History API outside
   js/route.js (context/routing.md); no written-out `code === "invalid"`
-  and details.fields guard in one statement outside js/dom.js
+  and details.fields guard in one statement outside js/dom.js, read in linear time
   (Maity.dom.invalidFields);
   no var, console or debugger; plus
   `node --check` per file when a node binary happens to be on the PATH
@@ -331,26 +331,74 @@ NATIVE_INSERT = r"\.(append|prepend|replaceChildren|before|after)\("
 # as a whole, so `a.err` and `b.err` are two errors; a path behind a call or an index (`f().err`,
 # `x[0].err`) is not read at all. `code === "invalid"` is read with comments taken out and
 # strings kept, so a comparison written only in a comment counts for nothing. A path may have
-# spaces around its dots (`a . err`); it is compared with them taken out, and a path is read only
-# where what stands before it (spaces skipped) is no dot, name, `)` or `]`. `fields` and an alias
-# name count only as whole names (`fieldsX`, `f$` are other names), and the quotes around
-# "invalid" must match each other.
-_PATH = r"((?:[\w$]+\s*\.\s*)*[\w$]+)"
-_CODE_INVALID = _PATH + r"""\s*\.\s*code\s*===\s*(["'])invalid\2"""
-_DETAILS_FIELDS = _PATH + r"\s*\.\s*details\s*\??\.\s*fields(?![\w$])"
-_ALIAS = r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*" + _DETAILS_FIELDS + r"\s*$"
+# spaces around its dots (`a . err`); it is compared with them taken out. The fixed tail
+# (`.code === "invalid"`, `.details.fields`) is found first and the path is read backwards from
+# it, name by name over the dots, so the scan stays linear in the text. A path ends where no
+# dot stands before its first name (spaces skipped): `return err…`, `if (x) err…`, `typeof err…`
+# and `) err…` start a path; a dot with no name before it (`f().err`, `x[0].err`) means the path
+# belongs to something not read, and it does not count. `fields` and an alias name count only as
+# whole names (`fieldsX`, `f$` are other names), an alias after a dot (`obj . f`) is no use of it,
+# and the quotes around "invalid" must match each other.
+_CODE_TAIL = r"""\.\s*code\s*===\s*(["'])invalid\1"""
+_FIELDS_TAIL = r"\.\s*details\s*\??\.\s*fields(?![\w$])"
+_NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
 
 
-def _paths(pattern, text, skip=None):
-    """The whole paths (group 1 of `pattern`, spaces taken out) that `pattern` finds in `text`
-    where no dot, name, `)` or `]` stands before them; `skip(m)` drops a match besides."""
+def _path_before(text, end):
+    """(start, path) of the dotted path that ends at `end` in `text`, spaces taken out; None when
+    there is no name there or the path hangs off something that is no name (`f().err`)."""
+    names = []
+    i = end
+    while True:
+        while i > 0 and text[i - 1].isspace():
+            i -= 1
+        j = i
+        while j > 0 and text[j - 1] in _NAME_CHARS:
+            j -= 1
+        if j == i:
+            return None
+        names.append(text[j:i])
+        start, i = j, j
+        while i > 0 and text[i - 1].isspace():
+            i -= 1
+        if i == 0 or text[i - 1] != ".":
+            return start, ".".join(reversed(names))
+        i -= 1
+
+
+def _paths(tail, text, skip=None):
+    """The whole paths before each match of `tail` in `text` (see `_path_before`); `skip(start)`
+    drops a path by where it starts."""
     found = set()
-    for m in re.finditer(pattern, text):
-        before = text[:m.start(1)].rstrip()[-1:]
-        if (before and (before in ".)]$" or before.isalnum() or before == "_")) or (skip and skip(m)):
-            continue
-        found.add(re.sub(r"\s+", "", m.group(1)))
+    for m in re.finditer(tail, text):
+        hit = _path_before(text, m.start())
+        if hit and not (skip and skip(hit[0])):
+            found.add(hit[1])
     return found
+
+
+def _alias_of(statement):
+    """(name, path) for `const|let|var X = N.details.fields` that is the whole statement, else None."""
+    m = re.match(r"(?:const|let|var)\s+([\w$]+)\s*=", statement)
+    if not m:
+        return None
+    rhs = statement[m.end():]
+    tail = re.search(_FIELDS_TAIL + r"\s*$", rhs)
+    hit = tail and _path_before(rhs, tail.start())
+    if not hit or rhs[:hit[0]].strip():
+        return None
+    return m.group(1), hit[1]
+
+
+def _uses(name, text):
+    """Whether `name` stands in `text` as a whole name that is no member (no dot before it)."""
+    for m in re.finditer(r"(?<![\w$])%s(?![\w$])" % re.escape(name), text):
+        i = m.start()
+        while i > 0 and text[i - 1].isspace():
+            i -= 1
+        if i == 0 or text[i - 1] != ".":
+            return True
+    return False
 
 
 def _without_comments(src, code):
@@ -391,18 +439,18 @@ def invalid_field_guards(src):
     def code_invalid(span):
         # The paths N with `N.code === "invalid"` in the span's code: comments are out of `semi`,
         # and a match whose path starts inside a string (blank in `code`) does not count.
-        return _paths(_CODE_INVALID, semi[span[0]:span[1]], lambda m: code[span[0] + m.start(1)].isspace())
+        return _paths(_CODE_TAIL, semi[span[0]:span[1]], lambda start: code[span[0] + start].isspace())
 
     for k, span in enumerate(spans):
         bare = code[span[0]:span[1]]
-        if code_invalid(span) & _paths(_DETAILS_FIELDS, bare):
+        names = code_invalid(span)
+        if names and names & _paths(_FIELDS_TAIL, bare):
             found.append(line_of(span))
             continue
-        alias = re.search(_ALIAS, bare.strip())
+        alias = _alias_of(bare.strip()) if "fields" in bare else None
         if alias and k + 1 < len(spans):
             nbare = code[spans[k + 1][0]:spans[k + 1][1]]
-            if (re.sub(r"\s+", "", alias.group(2)) in code_invalid(spans[k + 1])
-                    and re.search(r"(?<![\w$.])%s(?![\w$])" % re.escape(alias.group(1)), nbare)):
+            if alias[1] in code_invalid(spans[k + 1]) and _uses(alias[0], nbare):
                 found.append(line_of(span))
     return found
 
