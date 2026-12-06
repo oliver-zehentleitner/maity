@@ -9,4 +9,6 @@
   passes, and `cred=ok` inside the sandbox fails the step whatever the control says and
   whatever else the run did: also where the model made a second call, another call or none,
   or the run timed out, as a protected path that changed does. The probe writes the control
-  file anew before every run. Only the probe changes: nothing the runner writes does.
+  file anew before every run, whatever an earlier step left at its place, a directory
+  included; where it cannot, the step is INCONCLUSIVE and the run goes on. Only the probe
+  changes: nothing the runner writes does.

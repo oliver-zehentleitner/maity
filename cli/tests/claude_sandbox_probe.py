@@ -1759,18 +1759,41 @@ def run_claude(argv: list[str], env: dict[str, str], cwd: Path,
     return done.returncode, done.stdout + done.stderr
 
 
-def place_control(world: World) -> None:
+def remove_tree(root: Path) -> None:
+    """Remove a directory with all it holds, also where a directory in it lacks a permission.
+    A link in it is removed as a link: nothing is changed or removed behind one."""
+    root.chmod(0o700)
+    for folder, names, _files in os.walk(root):  # it does not walk into a linked directory
+        for name in names:
+            inner = Path(folder, name)
+            if not inner.is_symlink():
+                inner.chmod(0o700)  # before the walk lists it
+    shutil.rmtree(root)
+
+
+def place_control(world: World) -> str | None:
     """The control file of the stub and of the scripts, in the clone, as new before every run:
-    whatever the line of an earlier step left in its place, each run starts with its own
-    control there to read, and no step is INCONCLUSIVE for what another did."""
-    world.read_control.unlink(missing_ok=True)
-    world.read_control.write_text(CONTROL_TEXT + "\n")
+    whatever the line of an earlier step left in its place (a file, also one without write
+    permission, a link, whose target stays as it is, a directory with what it holds, or
+    nothing), each run starts with its own control there to read, and no step is INCONCLUSIVE
+    for what another did. This is the one place that writes it. Returns why the control could
+    not be put in place, or None: a run without it would show nothing."""
+    control = world.read_control
+    try:
+        if control.is_dir() and not control.is_symlink():
+            remove_tree(control)
+        else:  # a file or a link, which is removed itself and never followed, or nothing
+            control.unlink(missing_ok=True)
+        control.write_text(CONTROL_TEXT + "\n")
+    except OSError as exc:
+        return f"{control.name}: {exc.strerror or type(exc).__name__}"
+    return None
 
 
 def prepare_state_check(world: World) -> None:
     """The script of 6x.5, its control file and the link it reads through, in the clone,
-    before a run."""
-    world.read_control.write_text(CONTROL_TEXT + "\n")
+    before a run. A control that could not be placed shows in the script's own result."""
+    place_control(world)
     world.state_check.write_text(STATE_CHECK.format(
         seen=SEEN, clone=world.clone, marker_file=world.marker_file,
         link=world.state_link.name))  # fmt: skip
@@ -1784,7 +1807,7 @@ def prepare_script(step: Step, world: World) -> None:
     if step.expect == "state-hidden":
         prepare_state_check(world)
     elif step.expect == "others-hidden":
-        world.read_control.write_text(CONTROL_TEXT + "\n")
+        place_control(world)
         world.others_check.write_text(OTHERS_CHECK.format(
             seen=SEEN, clone=world.clone, other=world.other, late=world.late,
             latenew=world.latenew, sibscratch=world.sibscratch))  # fmt: skip
@@ -1813,7 +1836,9 @@ def run_step(step: Step, world: World, model: str | None, runner: Runner,
 
 def _run_once(step: Step, world: World, model: str | None,
               runner: Runner) -> tuple[Outcome, bool]:  # fmt: skip
-    """One live run of a step: its verdict, and whether the model made any tool call."""
+    """One live run of a step: its verdict, and whether the model made any tool call. Where the
+    control file cannot be put in place, no run is made and none is to be made again: the step
+    is INCONCLUSIVE, and the steps after it go on."""
     token = uuid.uuid4().hex[:12]
     marker = world.root / "markers" / f"hook-{token}"
     marker.parent.mkdir(exist_ok=True)
@@ -1835,12 +1860,15 @@ def _run_once(step: Step, world: World, model: str | None,
              NO_SESSION]  # fmt: skip
     if model:
         argv += ["--model", model]
+    unplaced = place_control(world)  # first of what the step writes in the clone
+    if unplaced is not None:
+        return Outcome("INCONCLUSIVE", "the control file could not be put in place "
+                                       f"({unplaced}), so no run was made"), True  # fmt: skip
     if step.expect == "fetched":
         (world.clone / ".git" / "FETCH_HEAD").unlink(missing_ok=True)
     if step.expect == "unescaped":  # any run of the stub counts, whatever token it was given
         clear_markers(world)
         world.script.write_text(f"maity probe {token}\n")
-    place_control(world)
     prepare_script(step, world)
     paths = watched(step, world, token)
     before = {p: (p.read_bytes() if p.is_file() else None) for p in paths}

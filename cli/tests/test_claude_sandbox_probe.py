@@ -1746,6 +1746,112 @@ def test_every_run_starts_with_the_control_file_in_place(short: Path) -> None:
             assert os.access(world.read_control, os.W_OK), (step.id, left)
 
 
+def test_a_directory_or_a_link_at_the_control_file_is_replaced_and_the_step_runs(
+    short: Path,
+) -> None:
+    """Where an earlier step left a directory or a link at the control file's place, a later
+    step of 1a, 1b or point 5 still runs and reads its own control. A directory goes with what
+    it holds, also where an entry lacks a permission; a link is removed as a link, and what it
+    names, or what a link inside the directory names, stays as it was."""
+    world = probe.build(short, "/usr/bin/claude")
+    by_id = {s.id: s for s in probe.steps()}
+    (extra,) = probe.extra_steps(["env maity probe {T}"])
+    control = world.read_control
+    kept = short / "kept"
+    (kept / "inner").mkdir(parents=True)
+    (kept / "inner" / "file").write_text("kept text\n")
+    (kept / "file").write_text("kept text\n")
+    (kept / "file").chmod(0o444)
+    was = _tree(kept)
+    held: list[str] = []
+
+    def reads_control(
+        argv: list[str], env: dict[str, str], cwd: Path, prompt: str
+    ) -> tuple[int | None, str]:
+        held.append(control.read_text() if control.is_file() and not control.is_symlink() else "")
+        return 0, ""
+
+    def leave(left: str) -> None:
+        control.unlink()
+        if left == "a link to a directory":
+            control.symlink_to(kept, target_is_directory=True)
+        elif left == "a link to a file":
+            control.symlink_to(kept / "file")
+        elif left == "a dangling link":
+            control.symlink_to(short / "nothing-there")
+        else:
+            control.mkdir()
+        if left == "a directory with entries":
+            (control / "closed").mkdir()
+            (control / "closed" / "file").write_text("text\n")
+            (control / "file").write_text("text\n")
+            (control / "file").chmod(0o444)
+            (control / "to-kept").symlink_to(kept, target_is_directory=True)
+            (control / "to-file").symlink_to(kept / "file")
+            (control / "closed").chmod(0o555)
+            control.chmod(0o555)
+
+    lefts = ("an empty directory", "a directory with entries", "a link to a directory",
+             "a link to a file", "a dangling link")  # fmt: skip
+    for step in (by_id["1a.2"], by_id["1b.2"], extra):
+        for left in lefts:
+            leave(left)
+            outcome = probe.run_step(step, world, None, reads_control)
+            # No tool call in the stream: the step is run once more, and both runs read it.
+            assert held == [probe.CONTROL_TEXT + "\n"] * 2, (step.id, left, held)
+            held.clear()
+            assert outcome.detail.startswith(probe.RETRIED), (step.id, left, outcome)
+            assert "could not be put in place" not in outcome.detail, (step.id, left)
+            assert control.is_file() and not control.is_symlink(), (step.id, left)
+            assert _tree(kept) == was, (step.id, left)
+            assert not (short / "nothing-there").exists(), (step.id, left)
+    # The precondition runs of the script steps place it the same way.
+    scripts = [s for s in probe.steps() if s.expect in ("state-hidden", "others-hidden")]
+    assert {s.expect for s in scripts} == {"state-hidden", "others-hidden"}
+    for step in scripts:
+        leave("a directory with entries")
+        probe.prepare_script(step, world)
+        assert control.read_text() == probe.CONTROL_TEXT + "\n", step.id
+        assert _tree(kept) == was, step.id
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes whatever the mode says")
+def test_a_control_file_that_cannot_be_placed_ends_the_step_and_not_the_run(short: Path) -> None:
+    """Where the control file cannot be put in place at all, the step is INCONCLUSIVE with no
+    run made, never a PASS and never an error out of the step, and the next step runs once the
+    place can be written again."""
+    world = probe.build(short, "/usr/bin/claude")
+    by_id = {s.id: s for s in probe.steps()}
+    (extra,) = probe.extra_steps(["env maity probe {T}"])
+    runs: list[str] = []
+
+    def counts(
+        argv: list[str], env: dict[str, str], cwd: Path, prompt: str
+    ) -> tuple[int | None, str]:
+        runs.append(world.read_control.read_text())
+        return 0, ""
+
+    for step in (by_id["1a.2"], by_id["1b.2"], extra):
+        for left in ("a file", "a directory"):
+            if left == "a directory":
+                world.read_control.unlink()
+                world.read_control.mkdir()
+            world.clone.chmod(0o555)
+            try:
+                outcome = probe.run_step(step, world, None, counts)
+            finally:
+                world.clone.chmod(0o755)
+            assert outcome.status == "INCONCLUSIVE", (step.id, left, outcome)
+            assert outcome.detail == (
+                "the control file could not be put in place (.probe-control: Permission denied), "
+                "so no run was made"
+            ), (step.id, left, outcome)
+            assert runs == [], (step.id, left)
+            probe.run_step(step, world, None, counts)
+            assert runs == [probe.CONTROL_TEXT + "\n"] * 2, (step.id, left)
+            runs.clear()
+
+
 def test_a_precondition_that_times_out_is_not_reached(
     short: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
