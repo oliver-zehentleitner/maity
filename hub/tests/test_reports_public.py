@@ -4,6 +4,7 @@ to a stranger, and a handle a project page lists twice is `ambiguous_handle`."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ from sqlalchemy import Engine, delete, select, update
 
 from maity_hub import chunks, outsiders, public_pages, reports
 from maity_hub import tables as t
+from maity_hub.config import Settings
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.statements import listening
@@ -53,22 +55,82 @@ def test_a_stranger_reports_a_served_project_by_its_full_name(
     assert report(zoe, {"type": "project", "id": PROJECT}).status_code == 404
 
 
+URL = "https://github.com/maintainer/secret"
+
+
+def repository(
+    world: World, hub: Settings | None, url: str = URL, *, public: bool | None
+) -> str | None:
+    """Store the repository and what the hub's last look found, as the probe does; with `hub`
+    the project's page is rendered again, without it the render is still pending (as under
+    `interval`, where a repository found public waits for the next run). Returns the
+    `repository_url` of the stored page."""
+    with world.migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_url=url, repository_public=public))
+        if hub is not None:
+            public_pages.refresh(conn, hub, "project", world.project_id)
+        data = conn.execute(
+            select(t.public_page.c.data).where(
+                t.public_page.c.path == f"/{PROJECT}", t.public_page.c.view == "project"
+            )
+        ).scalar_one()
+    on_page: str | None = data["repository_url"]
+    return on_page
+
+
+@pytest.fixture
+def hub(settings: Settings) -> Settings:
+    return replace(settings, public_pages=True)
+
+
 @pytest.mark.parametrize(("public", "copied"), [(True, True), (False, False), (None, False)])
 def test_a_stranger_s_copy_of_a_project_names_its_repository_only_while_it_is_public(
-    world: World, make_client: ClientFactory, public: bool | None, copied: bool
+    world: World, make_client: ClientFactory, hub: Settings, public: bool | None, copied: bool
 ) -> None:
     """§16.8, §16.9: the page names the repository only while the hub's last look found it
     public, so the copy of a report from the page holds no more; a member's copy holds the URL
     the member reads in the project."""
-    url = "https://github.com/maintainer/secret"
-    with world.migrated.begin() as conn:
-        conn.execute(update(t.project).values(repository_url=url, repository_public=public))
+    assert repository(world, hub, public=public) == (URL if copied else None)
     zoe = stranger(world, make_client)
     shot = snapshot(world, report(zoe, {"type": "project", "id": PROJECT}))
     assert shot["full_name"] == PROJECT
-    assert shot["repository_url"] == (url if copied else None)
+    assert shot["repository_url"] == (URL if copied else None)
     member = snapshot(world, report(world.anna, {"type": "project", "id": PROJECT}))
-    assert member["repository_url"] == url
+    assert member["repository_url"] == URL
+
+
+def test_a_stranger_s_copy_holds_the_stored_page_s_repository_while_a_render_is_pending(
+    world: World, make_client: ClientFactory, hub: Settings
+) -> None:
+    """§16.8: the stranger read the stored page. A repository the hub has just found public is
+    on it only after the next render, so until then the copy holds `null`, not the URL the
+    next render will show; a member's copy holds the URL throughout."""
+    zoe = stranger(world, make_client)
+    assert repository(world, hub, public=False) is None
+    assert repository(world, None, public=True) is None  # found public, the render pending
+    pending = snapshot(world, report(zoe, {"type": "project", "id": PROJECT}))
+    assert pending["repository_url"] is None
+    member = snapshot(world, report(world.anna, {"type": "project", "id": PROJECT}))
+    assert member["repository_url"] == URL
+    assert repository(world, hub, public=True) == URL  # the render ran
+    rendered = snapshot(world, report(zoe, {"type": "project", "id": PROJECT}))
+    assert rendered["repository_url"] == URL
+
+
+@pytest.mark.parametrize(
+    ("url", "public"), [(URL, False), (URL, None), ("https://github.com/maintainer/other", True)]
+)
+def test_a_stranger_s_copy_drops_a_url_the_stored_page_still_shows_and_the_project_no_longer(
+    world: World, make_client: ClientFactory, hub: Settings, url: str, public: bool | None
+) -> None:
+    """§16.8: current privacy bounds the stored page. A page rendered while the repository was
+    public still names it; once the hub's last look says otherwise, or the project names
+    another repository, the copy holds `null` whatever the page still says."""
+    zoe = stranger(world, make_client)
+    assert repository(world, hub, public=True) == URL
+    assert repository(world, None, url, public=public) == URL  # the page still names it
+    shot = snapshot(world, report(zoe, {"type": "project", "id": PROJECT}))
+    assert shot["repository_url"] is None
 
 
 @pytest.mark.parametrize(("public", "copied"), [(True, True), (False, False), (None, False)])

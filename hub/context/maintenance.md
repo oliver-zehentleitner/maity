@@ -87,10 +87,15 @@ would otherwise let a lease run out that was due to move), or at once on an earl
 **See:** maintenance.md#no-deadline-passes-inside-a-window-those-that-fall-into-one-move-by-its-length — fda1dcc7-65ae-45be-9500-12968c12973a — as of 2026-12-06
 
 `PUT /admin/maintenance` refuses a `from` more than 5 minutes in the past (`from_past`) for a new window
-and for an upcoming one that is changed. When a window is over, every deadline after its `from` moves
-by its length (the entry above), so a window set with a `from` hours back would bring back invitations,
-registrations, takeover windows, leases and Keep the Why deadlines that had passed before anyone set it.
-A running window keeps its `from`, as before.
+and for an upcoming one that is changed. When a window is over, the deadlines the entry above names
+(those the hub acts on by itself, to someone's disadvantage; never a session's, token's, code's or
+link's expiry) move by its length when they fall into the window or the minute after it,
+`(from, until + 1 min]` (`maintenance.shift`). A window set with a `from` hours back and an `until`
+ahead would stretch that interval over those hours and bring back the invitations, registrations,
+takeover windows, leases and Keep the Why deadlines in it that had passed before anyone set it.
+A running window keeps its `from`, as before. The check and the write of one `PUT` decide from one
+read of the window and one time (`check` and `put` take both), so a running window that ends
+between them is not written as a new one with its old `from`.
 
 The card orders the refusal and says "a few minutes"; the 5 and the name `from_past` (beside
 `until_past`) were chosen while building and are not confirmed by a maintainer. The reason for a

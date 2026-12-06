@@ -101,6 +101,18 @@ def _page(conn: Connection, pages: bool, path: str, view: str) -> Any:
     ).first()
 
 
+def _repository_on_page(page: Any, project: Any) -> str | None:
+    """The repository URL a stranger read on the project's stored page (§16.8, §16.9): the
+    page's own `repository_url`, and only while the project would still show that same URL.
+    The stored page is what was served: under `interval` a repository the hub has just found
+    public is not on it until the next render, and the copy holds what the reporter could
+    read, not what the next render will show. A repository that turned private or changed
+    since the render gives None, whatever the page still says."""
+    on_page = (page.data or {}).get("repository_url")
+    shown = public_projects.shown_repository(project)
+    return shown if shown is not None and shown == on_page else None
+
+
 def _pages_at(conn: Connection, pages: bool, paths: Iterable[str]) -> dict[str, Any]:
     """path → stored page (`view`, `target_id`, `data`) for each of `paths` that has one, while
     the instance serves pages (`_page` for a list: a path is the key). One query for every
@@ -349,7 +361,9 @@ def _project(
         mine = _member(conn, caller, full_name)
         project = mine.project
         # An agent with trust `outside` is in the project and reads it as its owner does from
-        # outside (§2.3 "Outside"), never `repository`: its copy holds what the page shows.
+        # outside (§2.3 "Outside"), never `repository`. That read (`_outside_view`) is drawn
+        # from the project's row, not from the stored page, so its copy follows the row too:
+        # the URL only while the hub's last look found the repository public.
         repository_url = (
             public_projects.shown_repository(project)
             if reads_from_outside(mine)
@@ -360,9 +374,7 @@ def _project(
         if refused.code != "not_found" or page is None:
             raise
         project = conn.execute(select(t.project).where(t.project.c.id == page.target_id)).one()
-        # A stranger read the page, which names the repository only while it is public
-        # (§16.9): the copy holds what the reporter could read, not the stored URL.
-        repository_url = public_projects.shown_repository(project)
+        repository_url = _repository_on_page(page, project)
     owner = namespace.owner_of(conn, project)
     return project.id, {
         "type": "project",

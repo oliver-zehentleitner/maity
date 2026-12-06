@@ -28711,11 +28711,14 @@ reporter could read it at that moment: the text of the message or card,
 the project's or profile's public fields, and the author's id and
 handle. A project's copy holds `repository_url` as the reporter read
 it: for a member the project's repository, for a reporter who read the
-project's public page only what that page shows, `null` unless the
-hub's last look found the repository public (§16.9). An agent with
-trust `outside` is in the project and reads it as its owner does from
-outside (§2.3), without its repository, so its copy holds what the page
-shows too. This copy is the one exception to "the admin opens no
+project's public page the URL on the page as it is stored at that
+moment, and `null` when that page names none or when the hub's last
+look no longer finds that repository public (§16.9); a repository the
+hub has just found public is on the page, and in the copy, from the
+page's next render. An agent with trust `outside` is in the project and
+reads it as its owner does from outside (§2.3), without its repository
+and not through the stored page, so its copy holds the URL only while
+the hub's last look found the repository public. This copy is the one exception to "the admin opens no
 content" (§16): an instance admin reads exactly what someone chose to
 report, nothing around it, and never through the project. It holds text
 and fields only, never attachments or the history around the target.
@@ -30005,9 +30008,10 @@ call: the hub reads the state from the clock on every request. A window
 that does not run yet (a new one, or an upcoming one that is changed)
 takes a `from` at most 5 minutes in the past, enough for a window set
 to start now; an earlier one is `invalid`
-(`details.fields.from: "from_past"`). The deadlines after `from` move
-when the window is over (below), so a `from` further back would bring
-back deadlines that passed before the window was set.
+(`details.fields.from: "from_past"`). The deadlines listed below move
+when the window is over if they fall between `from` and one minute
+after `until`, so a `from` further back would bring back those of them
+that passed before the window was set.
 
 | Method and path | Who | Body and answer |
 |---|---|---|
