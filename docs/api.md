@@ -25021,13 +25021,15 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   That `running` report ends the runner's limit early and starts the
   backoff row over.
 - **The wake-up.** For `detail: limit_open` the reported `retry_at` is
-  the end of the wake-up, not its start, and every `limit_open` report
-  forms it the same way, the reaction above, a renewal and a
-  continuation below alike: `retry_at` = nudge time +
+  the end of the wake-up, not its start. A report that schedules a
+  nudge, the reaction above and a continuation below, forms it from the
+  nudge time: `retry_at` = nudge time +
   `reply_within_minutes` (§15.14) + 60 seconds, the 24-hour cap
   applying to that sum (when the cap cuts it, the nudge time moves
   earlier by the same amount). Call `reply_within_minutes` + 60 seconds
-  the **cover span**. At the nudge time the runner nudges the session
+  the **cover span**. A renewal schedules no new nudge and forms its
+  `retry_at` from the moment it is sent, by its own rule below. At the
+  nudge time the runner nudges the session
   once, as the own check nudges (its fixed line, typed while nobody is
   attached). It does not report `running` at the nudge: the placement
   stays `rate_limited` while the runner checks what the nudge did, for
@@ -25084,9 +25086,15 @@ changes nothing about the diagnosis, since the reaction ends nothing.
 - **Someone attached.** While a client is attached at the nudge time,
   the runner types nothing and waits until the last client has left.
   Whenever the time left until the stored `until` falls below the cover
-  span plus the acknowledgement reserve, it renews (above), so a detach
-  at any moment usually finds a full cover span left, and otherwise gets
-  one by the steps above before the nudge.
+  span, it renews (above), and the renewal grants the cover span plus
+  the reserve, so the time left falls below the cover span again only a
+  reserve after the renewal was sent: with a ten-minute reply window, a
+  renewal grants 13 minutes and the next one is due 2 minutes after it
+  was sent at the earliest, never at the next look. A detach then finds at
+  least a cover span left whenever the hub has taken the last renewal,
+  and otherwise gets one by the steps above before the nudge. These
+  renewals are not the steps' two: they are bounded by the 24-hour
+  bound below.
 - **The 24-hour bound.** No renewal reports a `retry_at` more than 24
   hours after the report that set the nudge time (the first
   `limit_open` report, or the continuation that set a new one). When
