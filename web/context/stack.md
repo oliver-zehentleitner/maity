@@ -369,9 +369,22 @@ step takes a free number between its neighbours and edits no other line. The nee
 decorator and passed by position after `(run, page)` or `(run, browser)`; the scenario's first steps,
 which were written inline in `scenario()`, became functions that set them on a context (`ctx`). A key two
 steps share stops `e2e.py`'s import with both names. `make check` (which cannot import `e2e.py` without
-Playwright) replays the decorators from the syntax tree into the same registry, and also fails on needs
-that do not fit the parameters, a registered step also called directly, and a function shaped like a
-step that is neither registered nor called. Which rejection reasons below were weighed when the card
+Playwright) replays the decorators from the syntax tree into the same registry. It also fails on:
+- needs that do not fit the parameters;
+- a scenario step not on `page` or a round not on `browser`;
+- keyword arguments to `step()`;
+- a required keyword-only parameter;
+- a registered step also called directly;
+- a function shaped like a step that is neither registered nor called;
+- a dispatch that is not exactly once where a normal run passes it.
+
+The last rule: `SCENARIO.run`, `scenario()` and `ROUNDS.run` are each called once in the file. The first is
+a statement of `scenario()`, and the other two are statements of `main()`, rounds after scenario. "Where a
+normal run passes" means the function's statements in order, into `with` and `try` bodies, up to the first
+`return` or `raise`; not into an `if`, a loop, an `except`, a `finally` or a nested def. Without that rule,
+a duplicated dispatch would have doubled a suite and a dispatch in dead code would have skipped one, while
+the check still said every step runs once (found in review). `Steps.run` refuses a `ctx` given to it, which
+it would otherwise have dropped for its own. Which rejection reasons below were weighed when the card
 was written is not recorded; they come from this implementation.
 
 **Rejected alternatives:**
@@ -389,7 +402,11 @@ was written is not recorded; they come from this implementation.
 
 **Known limits:** two pull requests that pick the same key merge without a text conflict; the second to
 merge fails `make check` on its own branch only once it has `main`'s side, otherwise on `main`. A
-registration in another form than `@<REGISTRY>.step(<literal key>, ...)` is not seen by the check.
+registration in another form than `@<REGISTRY>.step(<literal key>, ...)` is not seen by the check. The
+dispatch rule takes a `with` body as run and does not check that `main()` itself is called (the
+`__main__` guard), and a dispatch under a condition that is always true is refused like any `if`. The
+target check knows only the two registries by name (`scenario` on `page`, `rounds` on `browser`). The
+step functions' annotations are not read.
 
 ## The Keep the Why views are vendored from the pinned PyPI wheel, by their manifest and hashes, not taken as a package dependency
 

@@ -2181,9 +2181,10 @@ of its own, which run after the scenario (`tools/e2e_steps.py`). Steps run once 
 their keys; a new step takes a free key between the steps it goes between (`make e2e-steps` lists
 them), so it edits no other line. The needs are what the step takes after `(run, page)` or
 `(run, browser)`: `alpha`, `beta`, `agent_id`, `card_id` from the scenario's first steps, `work` and
-`artifacts` for a round. `make check` fails on a key two steps share, needs that do not fit the
-parameters, a registered step that is also called directly, and a function shaped like a step that
-is neither registered nor called.
+`artifacts` for a round. `make check` fails on a key two steps share, needs or a target (`page`,
+`browser`) that do not fit the parameters, a registered step that is also called directly, a function
+shaped like a step that is neither registered nor called, and `SCENARIO.run`, `scenario()` or
+`ROUNDS.run` not called exactly once where a normal run of `scenario()` or `main()` passes it.
 
 On one machine one run goes at a time: `start_hub` takes a lock (`/tmp/maity-e2e.lock`) and waits for it, saying so each minute, and a script of its own that calls `start_hub` waits too. CI runs it in the `web-e2e` job of `.github/workflows/ci.yml`. It installs
 the headless shell only (`playwright install --only-shell chromium`) and

@@ -63,8 +63,8 @@ class Steps:
 
     def run(self, run, target, **given) -> types.SimpleNamespace:
         """Call every step once, by key, as step(run, target, *needs); return the context."""
-        unknown = sorted(set(given) - set(self.fields))
-        if unknown:
+        unknown = sorted(set(given) - set(self.fields) | {"ctx"} & set(given))
+        if unknown:  # "ctx" is the context run makes, never a value given to it
             raise ValueError(f"{self.name}: unknown context field(s) {unknown}")
         ctx = types.SimpleNamespace(**{f: given.get(f) for f in self.fields if f != "ctx"})
         for order, fn, needs in self.plan():
