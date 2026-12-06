@@ -571,6 +571,77 @@ def test_end_others_ends_a_parked_enrolment_session(
     assert records_of(migrated, "session_ended") == []
 
 
+def parked_and_free_to_complete(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> tuple[flow.Human, TestClient, Any]:
+    """A parked enrolment session whose policy no longer asks, and its row as the
+    authentication of its next call reads it: live, the sign-in not complete."""
+    from maity_hub import instance_settings as store
+
+    admin, parked = parked_enrolment(make_client, migrated, moment)
+    with migrated.begin() as conn:
+        store.put(conn, "sign_in.second_factor", "optional", admin.id)
+        read = conn.execute(
+            select(t.human_session).where(t.human_session.c.sign_in_complete.is_(False))
+        ).one()
+    assert (read.state, read.ended_at) == ("enrolment", None)
+    return admin, parked, read
+
+
+def test_a_parked_enrolment_session_ended_meanwhile_does_not_complete_in_place(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """The parked session's own call authenticates while the session is live; "End my other
+    sessions" commits its end; the gate then runs on the row authentication read (§2.8.5).
+    The ended session completes nothing: it stays unfinished and ended, no sign-in is
+    recorded, `last_login_at` does not move, and the call is refused as an ended session's."""
+    from maity_hub.auth.caller import Caller
+    from maity_hub.errors import ApiError
+
+    admin, parked, read = parked_and_free_to_complete(make_client, migrated, moment)
+    c = t.human_session.c
+    signed_in_at = select(t.human.c.last_login_at).where(t.human.c.id == admin.id)
+    with migrated.connect() as conn:
+        before = conn.execute(signed_in_at).scalar_one()
+    sign_ins = len(records_of(migrated, "session_created"))
+    moment.move(seconds=30)  # within the minute in which a call writes no presence (§2.4)
+    ended = admin.post("/auth/sessions/end-others", {})  # committed before the gate runs
+    assert ended.status_code == 200, ended.text
+    caller = Caller(
+        kind="human", via="cookie", human_id=admin.id, human_session=read.id_hash, session_row=read
+    )
+    hub = parked.app.state.settings  # type: ignore[attr-defined]
+    with migrated.begin() as conn, pytest.raises(ApiError) as refused:
+        second_factor.gate(conn, hub, caller, "GET", "/api/v1/me")
+    assert (refused.value.status, refused.value.code) == (401, "unauthenticated")
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.human_session).where(c.public_id == read.public_id)).one()
+        assert conn.execute(signed_in_at).scalar_one() == before
+    assert (row.sign_in_complete, row.state, row.ended_by) == (False, "enrolment", "end_others")
+    assert len(records_of(migrated, "session_created")) == sign_ins
+    assert parked.get("/api/v1/me").status_code == 401
+
+
+def test_a_second_in_place_completion_of_a_live_session_stays_full_and_records_nothing(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """Two calls of one parked session read it before either completed it: the second finds
+    the sign-in complete and the session live, so it is a full session's call, and the
+    sign-in is recorded once."""
+    from maity_hub.auth import sessions
+
+    _, parked, read = parked_and_free_to_complete(make_client, migrated, moment)
+    hub = parked.app.state.settings  # type: ignore[attr-defined]
+    with migrated.begin() as conn:
+        assert sessions.complete_in_place(conn, read) is True
+        assert second_factor.state(conn, hub, read) == "full"  # `read` is the row as it was
+    created = [
+        r for r in records_of(migrated, "session_created") if r.data["session_id"] == read.public_id
+    ]
+    assert len(created) == 1
+    assert parked.get("/api/v1/me").status_code == 200
+
+
 def test_end_others_ends_a_session_that_owes_the_second_step(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:

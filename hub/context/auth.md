@@ -599,6 +599,12 @@ completion that committed first is ended as the session it became, a later one w
 session ended. `public_id` never changes. Only live rows are read, so a sign-in that already expired
 keeps `expired` as its end.
 
+The other completion, a parked enrolment that completes in place once the policy no longer asks
+(`sessions.complete_in_place`, run by the gate on the row authentication read), is conditional on
+`ended_at IS NULL` as `complete_sign_in` is: without it a session ended in between became a recorded
+sign-in and its call was served. A call that finds its session ended there is refused
+`unauthenticated`, as authentication refuses an ended session.
+
 The lock itself is shown only by a two-writer test that runs on PostgreSQL and MariaDB (SQLite ignores
 `FOR UPDATE`); the end by `public_id` and the expired rows are tested on every database. Chosen while
 building, not confirmed by a maintainer.
