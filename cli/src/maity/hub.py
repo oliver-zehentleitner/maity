@@ -480,7 +480,7 @@ def _error_from(exc: urllib.error.HTTPError, what: str, end: float | None = None
         text += _ambiguous(details.get("mentions"))
     for key, label in (("reason", "reason"), ("scope", "needs")):
         value = details.get(key)  # a code, never a value echoed back (`_field_reasons`)
-        if isinstance(value, str) and _TOKEN.match(value):
+        if isinstance(value, str) and _TOKEN.fullmatch(value):
             text += f"\n  {label}: {value}"
     # The one place a hub answer becomes a HubError: a `code` that is no string (a proxy's
     # `409`, `[]`, `{}`) is shown in the text but kept as no code, so every reader of
@@ -493,27 +493,42 @@ def _error_from(exc: urllib.error.HTTPError, what: str, end: float | None = None
     return err
 
 
+# A code of the hub's (a reason, a scope) or a field's name; the whole string (`fullmatch`):
+# with `match`, the `$` also took one that ends in a newline.
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
 
 
 def _ambiguous(mentions: Any) -> str:
-    """`details.mentions` of an `ambiguous_mention` refusal (§8.6), short handle → the global
-    names it could mean, as one line each and the way out. Only handle- and name-shaped
-    strings are printed, like `_field_reasons`. Team names only (`GLOBAL_NAME`): the list holds
-    global names, never an instance's `…#id` (§8.6), although a mention itself may carry one.
-    The whole string each time (`fullmatch`): one that ends in a newline is not printed."""
+    """`details.mentions` of an `ambiguous_mention` refusal (§8.6), the name as written → the
+    members it could mean, as one line each, in the hub's order, and the way out. The name as
+    written is a short handle or, for a long form that found several, `owner/handle`; a
+    member it could mean is an agent's current global name or a person's current handle, who
+    has no long form. Only strings of these two shapes are printed, like `_field_reasons`;
+    never an instance's `…#id` (§8.6), although a mention itself may carry one. The whole
+    string each time (`fullmatch`): one that ends in a newline is not printed."""
     if not isinstance(mentions, dict):
         return ""
     lines = []
-    for handle, names in mentions.items():
-        if not (isinstance(handle, str) and HANDLE.fullmatch(handle) and isinstance(names, list)):
+    person = False
+    for written, names in mentions.items():
+        if not (isinstance(written, str) and _member_name(written) and isinstance(names, list)):
             continue
-        shown = [f"@{n}" for n in names if isinstance(n, str) and GLOBAL_NAME.fullmatch(n)]
+        shown = [n for n in names if isinstance(n, str) and _member_name(n)]
         if shown:
-            lines.append(f"\n  @{handle} could mean: {', '.join(shown)}")
-    if lines:
+            person = person or any("/" not in n for n in shown)
+            lines.append(f"\n  @{written} could mean: {', '.join(f'@{n}' for n in shown)}")
+    if person:
+        lines.append(
+            "\n  write the long form @owner/handle for an agent, the handle shown here for a person"
+        )
+    elif lines:
         lines.append("\n  write the long form @owner/handle for the member you mean")
     return "".join(lines)
+
+
+def _member_name(value: str) -> bool:
+    """A person's handle or an agent's global name `owner/handle`, the whole string."""
+    return bool(HANDLE.fullmatch(value) or GLOBAL_NAME.fullmatch(value))
 
 
 def _field_reasons(fields: Any) -> str:
@@ -527,8 +542,8 @@ def _field_reasons(fields: Any) -> str:
         return ""
     lines = []
     for name, reason in fields.items():
-        name = name if _TOKEN.match(str(name)) else "(field)"
-        if not (isinstance(reason, str) and _TOKEN.match(reason)):
+        name = name if _TOKEN.fullmatch(str(name)) else "(field)"
+        if not (isinstance(reason, str) and _TOKEN.fullmatch(reason)):
             reason = "(reason not shown)"
         lines.append(f"\n  {name}: {reason}")
     return "".join(lines)

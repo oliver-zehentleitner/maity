@@ -120,7 +120,8 @@ with behaviour unchanged, so the bounds stayed and only the copies went.
 checks the kind that arrives there:
 
 - `HANDLE`, 2 to 31 characters (the hub's `HANDLE_PATTERN`): the short handle in an
-  ambiguous-mention refusal (`hub._ambiguous`) and the join page's `Your handle` row
+  ambiguous-mention refusal (`hub._ambiguous`; a person's handle among its names too,
+  commands.md, f93ac2fe-3191-4403-b537-f0f793eed1df) and the join page's `Your handle` row
   (`cli._PAGE_HANDLE`).
 - `SLUG`, 2 to 63 (the hub's `SLUG_PATTERN`): a slug alone in a project header, and the bare
   slug the runner's configuration asks to write with its owner. An ssh host's `name` in that

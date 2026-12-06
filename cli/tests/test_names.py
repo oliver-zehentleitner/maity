@@ -184,7 +184,13 @@ def test_every_place_checks_with_the_shared_pattern_of_its_kind() -> None:
     assert scratchop.TOKEN is names.TOKEN and workspace.TOKEN is names.TOKEN
 
 
-# `hub._ambiguous`: the keys are short handles, the values agents' global names.
+# `hub._ambiguous`: a key is the name as written, a short handle or `owner/handle`; a value is
+# an agent's global name or a person's handle (docs/api.md §8.6, the hub's `mentions.resolve`).
+
+LONG_FORM = "  write the long form @owner/handle for the member you mean"
+LONG_FORM_OR_PERSON = (
+    "  write the long form @owner/handle for an agent, the handle shown here for a person"
+)
 
 
 def test_an_ambiguous_mention_shows_handles_and_global_names_of_the_hub_s_bounds() -> None:
@@ -200,8 +206,70 @@ def test_an_ambiguous_mention_shows_handles_and_global_names_of_the_hub_s_bounds
     assert shown.splitlines()[1:] == [
         f"  @ab could mean: @oz/coder, @{H31}/{H31}",
         f"  @{H31} could mean: @xy/zz",
-        "  write the long form @owner/handle for the member you mean",
+        LONG_FORM,
     ]
+
+
+def test_an_ambiguous_long_form_is_shown_with_the_names_it_could_mean() -> None:
+    """The hub's key for a long form that found several members is `owner/handle`."""
+    shown = hub._ambiguous({"old-oz/coder": ["oz/coder", "oz/coder-2"], f"{H31}/{H31}": ["xy/zz"]})
+    assert shown.splitlines()[1:] == [
+        "  @old-oz/coder could mean: @oz/coder, @oz/coder-2",
+        f"  @{H31}/{H31} could mean: @xy/zz",
+        LONG_FORM,
+    ]
+
+
+def test_an_ambiguous_mention_shows_a_person_by_the_bare_handle() -> None:
+    """A person has no long form: the hub names one by the current handle alone. The answer
+    is the one in the hub's `test_a_human_whose_current_handle_it_is_comes_first_but_not_
+    through_an_alias`."""
+    shown = hub._ambiguous({"maintainer": ["anna/maintainer", "big-boss"]})
+    assert shown.splitlines()[1:] == [
+        "  @maintainer could mean: @anna/maintainer, @big-boss",
+        LONG_FORM_OR_PERSON,
+    ]
+    alone = hub._ambiguous({"ab": ["zz", H31]})
+    assert alone.splitlines()[1:] == [f"  @ab could mean: @zz, @{H31}", LONG_FORM_OR_PERSON]
+
+
+def test_an_ambiguous_mention_shows_every_form_in_the_hub_s_order() -> None:
+    shown = hub._ambiguous(
+        {
+            "builder": ["anna/builder", "maintainer/builder-2"],
+            "maintainer": ["anna/maintainer", "big-boss"],
+            "old-oz/coder": ["oz/coder", "oz/coder-2"],
+            "zed": ["zed-2", "anna/zed"],
+        }
+    )
+    assert shown.splitlines()[1:] == [
+        "  @builder could mean: @anna/builder, @maintainer/builder-2",
+        "  @maintainer could mean: @anna/maintainer, @big-boss",
+        "  @old-oz/coder could mean: @oz/coder, @oz/coder-2",
+        "  @zed could mean: @zed-2, @anna/zed",
+        LONG_FORM_OR_PERSON,
+    ]
+
+
+def test_an_ambiguous_mention_s_name_of_another_shape_is_left_out() -> None:
+    """Neither a person's handle nor a global name: not printed, whatever it is."""
+    other = [
+        "Big Boss", "b", H32, "big_boss", "role:lead", "oz/coder#wqe2", "big-boss#wqe2",
+        "oz/coder/x", "/coder", "oz/", "x/\x1b[2J", "\x1b[2Jab", "", 7, None, ["zz"],
+    ]  # fmt: skip
+    shown = hub._ambiguous({"ab": ["oz/coder", *other, "big-boss"]})
+    assert shown.splitlines()[1:] == ["  @ab could mean: @oz/coder, @big-boss", LONG_FORM_OR_PERSON]
+    assert hub._ambiguous({"ab": other}) == ""
+    keys = ["oz/coder/x", "Oz/coder", "o/coder", "oz/c", f"{H32}/coder", "oz/coder#wqe2", "/ab"]
+    for key in keys:
+        assert hub._ambiguous({key: ["oz/coder", "big-boss"]}) == "", key
+
+
+def test_a_person_s_handle_or_a_long_form_with_a_trailing_newline_is_not_shown() -> None:
+    assert hub._ambiguous({"ab": ["big-boss\n"]}) == ""
+    assert hub._ambiguous({"old-oz/coder\n": ["oz/coder", "big-boss"]}) == ""
+    shown = hub._ambiguous({"ab": ["big-boss\n", "boss-2", "oz/coder\n"]})
+    assert shown.splitlines()[1:] == ["  @ab could mean: @boss-2", LONG_FORM_OR_PERSON]
 
 
 def test_an_ambiguous_handle_with_a_trailing_newline_is_not_shown() -> None:
