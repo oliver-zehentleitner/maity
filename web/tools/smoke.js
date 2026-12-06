@@ -13640,6 +13640,53 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "jour fixe report: a form drawn from a round read served before the report went through sends nothing and the round is read again "
       + JSON.stringify([psOut3, psRoundWaits, psStale3Held, psPosts.length]));
     psDefer = false; psReported = false; psPostHold = null; psRoundHold = null;
+    // 3C: the earlier POST is answered before the waiting form is in the page, as the app attaches a view's root only
+    // after the view drew it. With the fake DOM's isConnected on, the form not yet attached is not gone: on success it
+    // draws the round again, on failure it is freed with its draft once attached.
+    Object.defineProperty(Node_.prototype, "isConnected", { configurable: true,
+      get() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; } });
+    const psWrapped = win.Maity.api.get;
+    win.Maity.api.get = (p) => (p.endsWith("/jfx-c1/answers") ? Promise.resolve({ items: [] }) : psWrapped(p));
+    const pcCtx = { me: { id: "hum-pc", kind: "human" }, trust: "owner", role: "member", canAdmin: true, base: "/projects/maintainer/sample",
+      project: { rules_version: 1 }, members: [] };
+    const pcRound = { id: "jfx-c1", status: "reporting", moderator: { member_id: "hum-pc" }, participants: [], invited: [], report: null,
+      statement: { topics: [{ id: "t1", title: "T", proposals: [{ id: "t1.s1", title: "P", redaction: null }], redaction: null }] } };
+    const pcSection = (out) => out.find((n) => (n.getAttribute("class") || "").split(" ").includes("jfa-report-form"));
+    const pcBox = document.createElement("div");
+    body.appendChild(pcBox);
+    const pcPair = async () => {
+      const reloads = { first: 0, second: 0 };
+      const first = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { reloads.first += 1; }));
+      pcBox.appendChild(first);
+      first.querySelector("select").value = "to_owner";
+      psDefer = true; psPostHold = null;
+      first.querySelector("form").dispatch("submit"); await psWait(4);
+      // The second drawing, built while the POST is out and not attached yet.
+      const second = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { reloads.second += 1; }));
+      return { first, second, reloads };
+    };
+    psPosts.length = 0;
+    const pcOk = await pcPair();
+    pcOk.first.parentNode.removeChild(pcOk.first);
+    psPostHold.res({}); await psWait(6);
+    pcBox.appendChild(pcOk.second); await psWait(4);
+    const pcOkSaid = [psPosts.length, pcOk.reloads.second];
+    pcBox.removeChild(pcOk.second);
+    psPosts.length = 0;
+    const pcNo = await pcPair();
+    pcNo.first.parentNode.removeChild(pcNo.first);
+    pcNo.second.querySelector("textarea").value = "Kept while waiting.";
+    psPostHold.rej(new win.Maity.api.ApiError("down", 503, "/x", "unavailable", {})); await psWait(6);
+    pcBox.appendChild(pcNo.second); await psWait(4);
+    const pcNoSaid = [psPosts.length, pcNo.reloads.second, pcNo.second.querySelector('button[type="submit"]').disabled === true,
+      pcNo.second.querySelector("textarea").value, text(pcNo.second).includes("Filing")];
+    delete Node_.prototype.isConnected;
+    body.removeChild(pcBox);
+    psDefer = false; psPostHold = null;
+    expect(JSON.stringify(pcOkSaid) === JSON.stringify([1, 1]) && JSON.stringify(pcNoSaid) === JSON.stringify([1, 0, false, "Kept while waiting.", false]),
+      "jour fixe report: a waiting form answered before it is attached draws the round again on success, is freed with its draft on failure "
+      + JSON.stringify([pcOkSaid, pcNoSaid]));
+    win.Maity.api.get = psWrapped;
     // A decision without its reason stops before the preferences are read.
     await psOpen();
     byId("jfa-triage-t1-s1-reason").value = "";
