@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import mysql
 
-from maity_hub import avatar_generated, images
+from maity_hub import avatar_generated, image_tools
 from maity_hub.types import UtcDateTime
 
 revision: str = "20261107160000_avatar_size"
@@ -81,7 +81,7 @@ def upgrade() -> None:
                     "owner_id": agent_id,
                     "source": "generated",
                     "data": png,
-                    "etag": images.etag(png),
+                    "etag": image_tools.etag(png),
                     "updated_at": now,
                 }
             )
