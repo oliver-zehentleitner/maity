@@ -534,14 +534,8 @@ window.Maity = window.Maity || {};
   const ACTIONS_MARK = "M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.442a.25.25 0 0 1 .379-.215Z";
   const actionsUrl = (repo, forge) => forgePage(repo, forge, ACTIONS_PATHS);
   function mark(d) {
-    const svg = document.createElementNS(SVG, "svg");
-    [["viewBox", "0 0 16 16"], ["width", "16"], ["height", "16"], ["aria-hidden", "true"], ["focusable", "false"], ["class", "header-link-mark"]]
-      .forEach(([k, v]) => svg.setAttribute(k, v));
-    const p = document.createElementNS(SVG, "path");
-    p.setAttribute("d", d);
-    p.setAttribute("fill", "currentColor");
-    svg.appendChild(p);
-    return svg;
+    return M.dom.svg("svg", { viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false", class: "header-link-mark" },
+      M.dom.svg("path", { d, fill: "currentColor" }));
   }
   function projectLinks(project) {
     const repo = project.repository && M.dom.safeUrl(project.repository.url);
@@ -3953,26 +3947,11 @@ window.Maity = window.Maity || {};
   }
 
   // The loader as web/index.html has it, for a page that loads again.
-  const SVG = "http://www.w3.org/2000/svg";
   function loading() {
-    const svg = document.createElementNS(SVG, "svg");
-    svg.setAttribute("class", "maity-loader");
-    svg.setAttribute("viewBox", "0 0 64 64");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", M.t("page.loading"));
     const seats = [[32, 10], [51, 21], [51, 43], [32, 54], [13, 43], [13, 21]];
-    seats.forEach(([cx, cy]) => {
-      const c = document.createElementNS(SVG, "circle");
-      c.setAttribute("cx", String(cx)); c.setAttribute("cy", String(cy)); c.setAttribute("r", "6");
-      svg.appendChild(c);
-    });
-    seats.forEach(([cx, cy]) => {
-      const r = document.createElementNS(SVG, "rect");
-      r.setAttribute("class", "maity-loader-t");
-      r.setAttribute("x", String(cx - 6)); r.setAttribute("y", String(cy - 6));
-      r.setAttribute("width", "12"); r.setAttribute("height", "12"); r.setAttribute("rx", "3");
-      svg.appendChild(r);
-    });
+    const svg = M.dom.svg("svg", { class: "maity-loader", viewBox: "0 0 64 64", role: "img", "aria-label": M.t("page.loading") },
+      seats.map(([cx, cy]) => M.dom.svg("circle", { cx, cy, r: "6" })),
+      seats.map(([cx, cy]) => M.dom.svg("rect", { class: "maity-loader-t", x: cx - 6, y: cy - 6, width: "12", height: "12", rx: "3" })));
     return h("p", { class: "page-loading", role: "status" }, svg, " ", M.t("page.loading_maity"));
   }
 

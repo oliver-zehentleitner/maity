@@ -11,8 +11,7 @@
 window.Maity = window.Maity || {};
 
 (function (M) {
-  const { h, append, clear, formatTime, formatAgo } = M.dom;
-  const SVG = "http://www.w3.org/2000/svg";
+  const { h, svg, append, clear, formatTime, formatAgo } = M.dom;
   const WINDOWS = [7, 30, 90];
   // Each column's field and its heading, read from the catalog when drawn.
   const COUNTS = [
@@ -45,16 +44,12 @@ window.Maity = window.Maity || {};
     const W = 160, H = 28, P = 2;
     // Oldest left, whichever order the hub sends (§6.22 sends oldest first).
     const values = days.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).map((d) => d.count || 0);
-    const box = document.createElementNS(SVG, "svg");
-    [["viewBox", "0 0 " + W + " " + H], ["width", W], ["height", H], ["aria-hidden", "true"], ["focusable", "false"], ["class", "sparkline"]]
-      .forEach(([k, v]) => box.setAttribute(k, String(v)));
+    const box = svg("svg", { viewBox: "0 0 " + W + " " + H, width: W, height: H, "aria-hidden": "true", focusable: "false", class: "sparkline" });
     if (!values.length) return box;
     const max = Math.max(1, ...values);
     const points = values.map((v, i) => (values.length < 2 ? W / 2 : P + (i * (W - 2 * P)) / (values.length - 1)).toFixed(1)
       + "," + (H - P - (v / max) * (H - 2 * P)).toFixed(1)).join(" ");
-    const line = document.createElementNS(SVG, "polyline");
-    [["points", points], ["fill", "none"], ["class", "spark-line"]].forEach(([k, v]) => line.setAttribute(k, v));
-    box.appendChild(line);
+    box.appendChild(svg("polyline", { points, fill: "none", class: "spark-line" }));
     return box;
   }
 

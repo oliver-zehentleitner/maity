@@ -13,8 +13,7 @@
 window.Maity = window.Maity || {};
 
 (function (M) {
-  const { h, append, clear } = M.dom;
-  const SVG = "http://www.w3.org/2000/svg";
+  const { h, svg, append, clear } = M.dom;
   // More members of one role under one lead than this stand as one box until it is opened.
   const GROUP_AT = 6;
   const NODE_W = 104;
@@ -213,12 +212,6 @@ window.Maity = window.Maity || {};
       out.push(Object.assign({}, e, { from, to }));
     });
     return out;
-  }
-
-  function svg(tag, attrs) {
-    const el = document.createElementNS(SVG, tag);
-    Object.entries(attrs || {}).forEach(([k, v]) => { if (v !== null && v !== undefined) el.setAttribute(k, String(v)); });
-    return el;
   }
 
   // A curve between two boxes: from the bottom of the upper to the top of the lower, or, in one

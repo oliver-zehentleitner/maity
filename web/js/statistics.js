@@ -10,8 +10,7 @@
 window.Maity = window.Maity || {};
 
 (function (M) {
-  const { h, append, clear, formatTime } = M.dom;
-  const SVG = "http://www.w3.org/2000/svg";
+  const { h, svg, append, clear, formatTime } = M.dom;
   const WINDOWS = [7, 30, 90];
 
   // Labels and notes read from the catalog when drawn.
@@ -35,12 +34,6 @@ window.Maity = window.Maity || {};
     ["cards_done", () => M.t("stats.series.cards_done"), "sum"],
     ["reviews", () => M.t("stats.series.reviews"), "sum"],
   ];
-
-  function svg(tag, attrs) {
-    const el = document.createElementNS(SVG, tag);
-    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
-    return el;
-  }
 
   // A line of the window, oldest day left, every row across the same width.
   // Days the hub cannot know (null: reviews before it kept history) are a

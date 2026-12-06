@@ -9,13 +9,7 @@
 window.Maity = window.Maity || {};
 
 (function (M) {
-  const SVG = "http://www.w3.org/2000/svg";
-
-  function svg(tag, attrs) {
-    const el = document.createElementNS(SVG, tag);
-    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
-    return el;
-  }
+  const { svg } = M.dom;
 
   // FNV-1a, 32 bits: small, and the same in every browser.
   function fnv(text) {
