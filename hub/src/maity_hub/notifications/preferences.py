@@ -350,7 +350,7 @@ def patch(
     if turned_on:
         # Before anything is changed: a session in good standing, then the second factor,
         # as for the address (§2.6.5, §2.8.4).
-        if not sessions.good_standing(session):
+        if not sessions.good_standing(session, account_status=human.account_status):
             raise session_forbidden("not_in_good_standing")
         step_up()
     status = 200

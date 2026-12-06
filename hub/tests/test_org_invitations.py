@@ -454,7 +454,7 @@ def test_a_go_while_the_invitee_is_suspended_is_refused_and_the_request_stays_op
         )
     # The answerer as the route passes it: her password session, in good standing (§2.6.5).
     cookie = str(guest.client.cookies.get(SESSION))
-    answerer = SimpleNamespace(human_session=session_id_hash(cookie))
+    answerer = SimpleNamespace(human_session=session_id_hash(cookie), account_status="active")
     with pytest.raises(ApiError) as refused, migrated.begin() as conn:
         row = conn.execute(select(t.request).where(t.request.c.id == pending["id"])).one()
         proposals.settle(conn, row, "go", guest.id, None, answerer=answerer)

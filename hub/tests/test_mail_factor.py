@@ -475,7 +475,7 @@ def test_only_totp_and_a_recovery_code_give_standing_the_mail_does_not() -> None
         row = SimpleNamespace(
             method=method, public_id="ses-x", second_factor=factor, confirmed_at=None
         )
-        return sessions.good_standing(row)
+        return sessions.good_standing(row, account_status="active")
 
     assert standing("device_code", "email") is False
     assert standing("device_code", "totp") is True
@@ -756,7 +756,7 @@ def test_approving_a_held_removal_keeps_the_factor(
     change = {"id": "adc-1", "address": None, "requested_at": "2026-10-31T12:00:00Z"}
     with migrated.begin() as conn:
         conn.execute(update(t.notification_settings).values(address_change=change))
-        row = SimpleNamespace(id=human)
+        row = SimpleNamespace(id=human, account_status="active")
         session = SimpleNamespace(state="full", method="password", second_factor_via="totp")
         with (
             mock_good_standing(),
@@ -780,4 +780,4 @@ def test_approving_a_held_removal_keeps_the_factor(
 def mock_good_standing() -> Any:
     from unittest import mock
 
-    return mock.patch.object(sessions, "good_standing", lambda *_: True)
+    return mock.patch.object(sessions, "good_standing", lambda *_, **__: True)

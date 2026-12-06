@@ -565,7 +565,10 @@ def test_a_confirm_waits_for_a_running_end_and_is_not_found(
     with race(migrated) as r:
         ender, confirmer = r.first, r.second
         _end_in(ender, target_id)
-        step = r.run(confirmer, lambda: auth.confirm(confirmer, human, current, target_id))
+        step = r.run(
+            confirmer,
+            lambda: auth.confirm(confirmer, human, current, target_id, account_status="active"),
+        )
         assert waiting(step)
         ender.commit()
         with pytest.raises(ApiError) as refused:
@@ -586,7 +589,7 @@ def test_an_end_waits_for_a_running_confirm_and_ends_it(
     current = session_id_hash(strong.client.cookies[SESSION_COOKIE])
     with race(migrated) as r:
         confirmer, ender = r.first, r.second
-        auth.confirm(confirmer, human, current, target_id)
+        auth.confirm(confirmer, human, current, target_id, account_status="active")
         step = r.run(ender, lambda: _end_in(ender, target_id))
         assert waiting(step)
         confirmer.commit()
