@@ -316,7 +316,9 @@ the packet itself, complete.
 ~/.local/state/maity/env-secret    mode 0600  this home's environment secret
 ```
 
-- One state per clone, shared by that clone's worktrees. Outside a clone,
+- One state per clone, shared by that clone's worktrees (a clone joined
+  by hand; a runner's clone has no worktrees,
+  [Git under maity](https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md#git-under-maity)). Outside a clone,
   `maity join` uses `~/.local/state/maity/<hub host>/<handle>` (handle
   from the join page; `$XDG_STATE_HOME` if set) and ends with the
   `export MAITY_STATE_DIR=…` line every later command needs, and the form
@@ -1073,6 +1075,19 @@ went (`pipx install maity-runner`, then `maity-runner <command>`) and
 exits 4; `maity runner serve` exits 78, so a systemd unit from before the
 split stops with that line in its journal instead of restarting.
 `maity-runner install` updates such a unit of its own.
+
+**Git in a runner's clone.** A clone a runner made is a plain clone and
+has to stay one: branches, commit, fetch, push and merge work there;
+worktrees, submodules, Git LFS, sparse checkout, partial clones and
+object alternates are not supported under the runner yet, and `maity`
+runs no git in a clone set up for one of them. The one table, with the
+reason for each row, what to do instead and what each refusal means, is
+[Git under maity](https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md#git-under-maity)
+in `docs/agents.md`. What a runner's operator configures for it (the
+command allowlist, the network hosts, the sandbox, pull requests) and the
+empty placeholders Claude Code's sandbox leaves in a clone are in
+[`runner/README.md`](https://github.com/oliver-zehentleitner/maity/blob/main/cli/runner/README.md),
+"Git in a runner's clone".
 
 What stays in `maity` is the runner's agents' side: the internal
 `maity runner loop`, `stub`, `logcap`, `plaincall`, `limitread`,
