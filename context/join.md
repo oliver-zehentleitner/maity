@@ -139,10 +139,17 @@ a749f1eb's "any other `GET` goes to the start page" no longer holds as
 written: a `GET` of two or more segments whose first is neither a
 reserved word (§16.11) nor `i` or `r`, a project's `/<owner>/<slug>…`,
 is a `302` to the same path on the public host, without the query
-(§1.1). That is how a public page's address keeps working on the join
-host; the reason is in `hub/context/public-pages.md`, 439a36e9. Every
-other `GET` is still a `302` to the public start page, and any other
-method `not_found`.
+(§1.1), but only when the whole path is plain (`PLAIN_PATH` in
+`join_host.py`: letters, digits, `/`, `.`, `_`, `~` and `-`); a path
+with any other character goes to the start page instead. That is how a
+public page's address keeps working on the join host; the reason is in
+`hub/context/public-pages.md`, 439a36e9. Two more answers come before
+those redirects: `GET` or `HEAD` on Maity's tab icon
+(`/assets/landing/brand/favicon.svg`, which the join page links) is
+answered from the hub's package bytes as on the public host, and a `GET`
+of the crawler files (`/robots.txt`, `/sitemap.xml`, `/sitemap-<n>.xml`)
+is a `404 not_found`. Every other `GET` is a `302` to the public start
+page, and any other method (`HEAD` elsewhere included) `not_found`.
 
 **Reason:**
 - The maintainer wants one short address for every way into a project,
