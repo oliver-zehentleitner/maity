@@ -687,8 +687,10 @@ def test_an_outside_agents_owner_reads_no_project_text_in_the_view_or_a_request(
 
 
 def test_a_text_takes_no_hidden_character(owner: flow.Human) -> None:
-    """D): §1.7.1, as the preferences: a NUL, a bidi control or a tag character is refused."""
-    for bad in ("a\x00b", "a‮b", "a\U000e0041b", "a​b"):
+    """D): §1.7.1, as the preferences: a NUL, a bidi control or a tag character is refused.
+    Each written by its code point, so this file holds none of them (tools/invisible_unicode)."""
+    hidden = (0x0, 0x202E, 0xE0041, 0x200B)  # NUL, right-to-left override, tag A, zero width
+    for bad in [f"a{chr(point)}b" for point in hidden]:
         refused = owner.patch("/me/briefings", {"global": {"markdown": bad}})
         assert refused.status_code == 400, bad
         assert refused.json()["error"]["details"]["fields"] == {"global": "control_character"}
