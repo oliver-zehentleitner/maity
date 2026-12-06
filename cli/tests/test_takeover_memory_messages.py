@@ -300,6 +300,19 @@ def test_memory_add_soul_on_a_conflict_prints_the_current_soul_and_writes_nothin
     assert "write on version 5" in err
 
 
+@pytest.mark.parametrize("version", [True, False, "4", 4.0, None])
+def test_memory_add_soul_writes_on_no_version_but_a_json_integer(
+    joined: Path, fake: fakehub.FakeHub, tmp_path: Path, version: Any
+) -> None:
+    """A version the hub did not send as an integer (JSON `true` is an int in Python) is no
+    version to write on: nothing is sent."""
+    (tmp_path / "soul.md").write_text("I write small PRs.\n")
+    sent = _soul_put(fake)
+    fake.routes[("GET", "/api/v1/me/soul")] = lambda s: (200, {**SOUL, "version": version})
+    assert cli.main(["memory", "add", "--soul", str(tmp_path / "soul.md")]) != cli.EXIT_OK
+    assert sent == []
+
+
 def test_memory_add_soul_drops_a_leading_byte_order_mark(
     joined: Path, fake: fakehub.FakeHub, tmp_path: Path
 ) -> None:

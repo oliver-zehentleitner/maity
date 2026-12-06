@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import Field, StringConstraints
+from pydantic import Field, StrictInt, StringConstraints
 from sqlalchemy import Connection, and_, or_, select
 
 from maity_hub import access, attached, idempotency, memory, namespace, paging, project_roles
@@ -35,17 +35,21 @@ class SoulIn(Strict):
     markdown: str = Field(max_length=memory.SOUL_MAX)
 
 
+# A JSON integer only, as `routes/roles.py` takes its `base_version`: lax pydantic would read
+# `false`, `"0"` or `0.0` as version 0, and a rollback to 0 empties the soul.
+
+
 class OwnerSoulIn(SoulIn):
     # Optional for the owner during the transition (§19.1, §1.6): absent, no check, as before.
-    base_version: int | None = Field(default=None, ge=0)
+    base_version: StrictInt | None = Field(default=None, ge=0)
 
 
 class MySoulIn(SoulIn):
-    base_version: int = Field(ge=0)
+    base_version: StrictInt = Field(ge=0)
 
 
 class RollbackIn(Strict):
-    version: int = Field(ge=0)
+    version: StrictInt = Field(ge=0)
 
 
 class SoulProposalIn(SoulIn):
@@ -112,7 +116,8 @@ def soul_versions(
     agent_id: str,
     request: Request,
     caller: HumanCaller,
-    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    # Without `limit` every version, as before paging (§1.6); paging is opt-in.
+    limit: int | None = Query(default=None, ge=1, le=PAGE_MAX),
     cursor: str | None = None,
 ) -> JSONResponse:
     with engine_of(request).begin() as conn:
@@ -130,7 +135,7 @@ def my_soul(request: Request, caller: AgentCaller) -> JSONResponse:
 def my_soul_versions(
     request: Request,
     caller: AgentCaller,
-    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    limit: int | None = Query(default=None, ge=1, le=PAGE_MAX),
     cursor: str | None = None,
 ) -> JSONResponse:
     with engine_of(request).begin() as conn:
@@ -174,7 +179,9 @@ def put_my_soul(body: MySoulIn, request: Request, caller: AgentCaller) -> JSONRe
 
 @router.post("/me/soul/proposals")
 def propose_soul(body: SoulProposalIn, request: Request, caller: AgentCaller) -> JSONResponse:
-    """Superseded by `PUT /me/soul`; served unchanged until v2 (§19.1, §1.6)."""
+    """Superseded by `PUT /me/soul`; served unchanged until v2 (§19.1, §1.6). A NUL or a lone
+    surrogate, which answered 500, is refused as the soul's writes refuse it."""
+    memory.check_soul_text(body.markdown)
     if memory.size(body.markdown) > memory.SOUL_MAX:
         raise invalid({"markdown": "too_long"}, "a soul is at most 8 KiB")
 

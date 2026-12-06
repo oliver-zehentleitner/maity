@@ -3631,7 +3631,7 @@ def _write_soul(args: argparse.Namespace, session: Session) -> int:
     if args.reason is not None:  # the superseded proposal's; accepted for a transition
         print(SOUL_REASON_UNSENT, file=sys.stderr)
     version = onboarding.obj(session.client.call("GET", "/me/soul")).get("version")
-    if not isinstance(version, int):
+    if not isinstance(version, int) or isinstance(version, bool):  # JSON true is no version
         raise CommandError("the hub sent no version for your soul")
     try:
         soul = session.client.call(

@@ -11,8 +11,12 @@
   new one. The owner's own versions and rollbacks file nothing.
 - hub: API addition — `POST /agents/{id}/soul/rollback` (`{version}`, `0`
   empties the soul) writes a new version with `rollback_of`, and
-  `GET /me/soul/versions` lists the agent's versions; both version lists page
-  by `cursor` and `limit`.
+  `GET /me/soul/versions` lists the agent's versions; both version lists answer
+  every version as before, and a page by `cursor` when `limit` is given.
+- hub: a soul's `base_version` and a rollback's `version` take JSON integers
+  only; a soul text with a NUL is `invalid` (`control_character`) instead of
+  a server error. Deleting an account also
+  clears the soul texts kept in its soul notices and soul proposals.
 - hub: API addition — a soul's `by` names, for an agent, its `member_id`,
   `instance`, `project` and `session_id`; soul views, version items and
   `soul_changed` carry `rollback_of`. `PUT /agents/{id}/soul` takes an

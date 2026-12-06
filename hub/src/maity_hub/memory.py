@@ -43,6 +43,16 @@ def size(text: str | None) -> int:
     return len((text or "").encode("utf-8"))
 
 
+def check_soul_text(text: str) -> None:
+    """`invalid` (`control_character`) for a soul text no database stores: a NUL, which
+    PostgreSQL's text and JSON refuse and which answered 500 before. A lone surrogate, no
+    UTF-8, is refused by a body's validation already (`string_unicode`); the check holds for
+    a caller that passes text another way. Nothing else is refused, so no soul written so
+    far is refused now."""
+    if "\x00" in text or any("\ud800" <= char <= "\udfff" for char in text):
+        raise invalid({"markdown": "control_character"}, "a soul holds no NUL or lone surrogate")
+
+
 def who(conn: Connection, kind: str, principal: str | None) -> dict[str, Any] | None:
     """`{kind, id, handle}` of a human or an agent profile, by its id."""
     if principal is None:
@@ -172,6 +182,7 @@ def write_soul(
     and writes nothing; without it (the owner's `PUT` that names none, a proposal's go, a
     rollback) the write replaces whatever is current. With `notice`, the owner's notice of
     this version is filed or the open one updated (`_notify_owner`)."""
+    check_soul_text(text)
     if size(text) > SOUL_MAX:
         raise invalid({"markdown": "too_long"}, "a soul is at most 8 KiB")
     # The profile row, not the soul's: a first write has no soul row to lock, and two of
@@ -206,12 +217,15 @@ def write_soul(
     ).all()
     for member in sorted(memberships, key=lambda m: m.project_id):
         # The owner, member of the project or not (§8.2, §19.3); the actor only where the
-        # owner has a membership to act through.
+        # owner has a membership to act through. The agent writing its own soul acts through
+        # its membership in each project, as for its avatar (`avatars`).
         owner = owner_membership(conn, member.project_id, agent.owner_id)
         audience = [f"member:{agent.id}", f"member:{agent.owner_id}"]
         actor = None
         if caller is not None and caller.kind == "human" and owner is not None:
             actor = caller.actor(owner)
+        elif caller is not None and caller.kind == "agent" and str(caller.agent_id) == agent.id:
+            actor = caller.actor(member.id)
         events.emit(
             conn,
             member.project_id,
@@ -283,16 +297,43 @@ def _notify_owner(
 def _soul_change(
     agent_id: str, seen_version: int, version: int, old: str, new: str
 ) -> dict[str, Any]:
-    diff = "".join(
-        difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
-            fromfile=f"version {seen_version}",
-            tofile=f"version {version}",
-        )
-    )
     return {"kind": SOUL_NOTICE, "agent_id": agent_id, "seen_version": seen_version,
-            "version": version, "old": old, "new": new, "diff": diff}  # fmt: skip
+            "version": version, "old": old, "new": new,
+            "diff": unified_diff(old, new, seen_version, version)}  # fmt: skip
+
+
+NO_NEWLINE = "\\ No newline at end of file\n"
+
+
+def unified_diff(old: str, new: str, old_version: int, new_version: int) -> str:
+    """A unified diff of two texts, one diff line per line: a text's last line without a
+    newline ends its diff line with one and is followed by `\\ No newline at end of file`,
+    as `diff -u` writes it, so it never runs into the next diff line."""
+    lines = difflib.unified_diff(
+        old.splitlines(keepends=True),
+        new.splitlines(keepends=True),
+        fromfile=f"version {old_version}",
+        tofile=f"version {new_version}",
+    )
+    out: list[str] = []
+    for line in lines:
+        if line.endswith("\n"):
+            out.append(line)
+        else:
+            out.append(line + "\n" + NO_NEWLINE)
+    return "".join(out)
+
+
+SOUL_TEXT_KEYS = {SOUL_NOTICE: ("old", "new", "diff"), "soul": ("markdown",)}
+
+
+def without_soul_text(proposal: dict[str, Any]) -> dict[str, Any] | None:
+    """A soul notice's or soul proposal's payload with its copies of the text set to null
+    (account deletion, §2.9); None for any other payload, or one already without them."""
+    keys = SOUL_TEXT_KEYS.get(str(proposal.get("kind")))
+    if keys is None or all(proposal.get(key) is None for key in keys):
+        return None
+    return {**proposal, **dict.fromkeys(keys)}
 
 
 def _notice_summary(change: dict[str, Any]) -> str:
@@ -377,18 +418,20 @@ proposals.register(
 
 
 def soul_versions(
-    conn: Connection, agent_id: str, limit: int, cursor: str | None
+    conn: Connection, agent_id: str, limit: int | None, cursor: str | None
 ) -> dict[str, Any]:
-    """`{items, next_cursor}`: the versions newest first, `limit` of them after `cursor`, the
-    last version of the page before (§19.1); a cursor that is no version is `invalid`."""
+    """`{items, next_cursor}`: the versions newest first after `cursor`, the last version of
+    the page before (§19.1); a cursor that is no version is `invalid`. Without `limit` every
+    one of them, as the list answered before it was paged: paging is the caller's choice."""
     query = select(t.soul_version).where(t.soul_version.c.agent_id == agent_id)
     if cursor is not None:
         if not (cursor.isascii() and cursor.isdigit() and len(cursor) <= 9):
             raise invalid({"cursor": "unknown"})
         query = query.where(t.soul_version.c.version < int(cursor))
-    rows = conn.execute(query.order_by(t.soul_version.c.version.desc()).limit(limit + 1)).all()
-    page = rows[:limit]
-    next_cursor = str(page[-1].version) if len(rows) > limit else None
+    query = query.order_by(t.soul_version.c.version.desc())
+    rows = conn.execute(query if limit is None else query.limit(limit + 1)).all()
+    page = rows if limit is None else rows[:limit]
+    next_cursor = str(page[-1].version) if limit is not None and len(rows) > limit else None
     items = [{**_soul_fields(conn, r), "at": ts(r.at)} for r in page]
     return {"items": items, "next_cursor": next_cursor}
 
