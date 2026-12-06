@@ -7800,6 +7800,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && JSON.stringify(frValues("message-card")) === JSON.stringify([""]),
       "message: a second failed read keeps the line with the new reason and Try again usable (" + frSays("message-card-read") + ") "
         + (frAgain ? "disabled " + frAgain.disabled + ", focus back " + frRefocused : "no button") + " " + JSON.stringify(frAsked));
+    // The focus moves at settlement only for a reader who stayed (tsk-ampersnvpg34, review of PR
+    // #2437): a read this test answers when it wants, the reader moving into the message meanwhile.
+    const frHeld = () => { const d = {}; d.promise = new Promise((resolve, reject) => { d.resolve = resolve; d.reject = reject; }); return d; };
+    const frLate = (what) => new win.Maity.api.ApiError(what + " down", 503, frCardsPath, "unavailable");
+    let frPending = frHeld();
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frPending.promise : frAll(p, ...rest));
+    frRefocused = false;
+    if (frAgain) { document.activeElement = frAgain; frAgain.click(); }
+    await tick();
+    document.activeElement = frBody;
+    frPending.reject(frLate("cards late"));
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && !!frBody && document.activeElement === frBody && !frRefocused && frAgain.disabled === false
+      && frSays("message-card-read").includes("The cards could not be read: cards late down") && frRetry(frCardNote()) === frAgain,
+      "message: a failed Try again leaves the focus in the message the reader moved to, the button usable again ("
+        + frSays("message-card-read") + ") focus back " + frRefocused + ", on the body " + (document.activeElement === frBody));
+    // The control: who stayed gets the button back, also where the browser dropped the focus
+    // from the disabled button onto the page.
+    frPending = frHeld();
+    frRefocused = false;
+    if (frAgain) { document.activeElement = frAgain; frAgain.click(); }
+    await tick();
+    document.activeElement = document.body;
+    frPending.reject(frLate("cards later"));
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && frRefocused && document.activeElement === frAgain && frAgain.disabled === false
+      && frSays("message-card-read").includes("The cards could not be read: cards later down"),
+      "message: a failed Try again gives the focus back to the button to a reader who stayed (" + frSays("message-card-read") + ") focus back " + frRefocused);
     // Try again: that read alone, into the form as it stands, the focus to the picker since the button goes.
     const frOpen = (await frAll(frCardsPath)).items.map((t) => t.id);
     if (frBody) frBody.value = "Typed before the retry.";
@@ -7816,6 +7844,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "message: Try again reads the cards alone and offers them, the typed text kept (" + frSays("message-card-read") + ") "
         + (frAgain ? "" : "no button ") + JSON.stringify(frAsked) + " " + JSON.stringify(frValues("message-card")));
     if (frBody) frBody.value = "";
+    // A Try again that succeeds after the reader moved into the message: the picker is filled,
+    // the focus stays in the message.
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frDown("cards", p) : frAll(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/message"); for (let k = 0; k < 2; k++) await tick();
+    const frMovedAgain = frRetry(frCardNote()), frMovedSelect = byId("message-card") || null, frMovedBody = byId("message-body") || null;
+    let frMovedPicked = false;
+    if (frMovedSelect) frMovedSelect.focus = function () { frMovedPicked = true; document.activeElement = this; };
+    frPending = frHeld();
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frPending.promise : frAll(p, ...rest));
+    if (frMovedAgain) { document.activeElement = frMovedAgain; frMovedAgain.click(); }
+    await tick();
+    document.activeElement = frMovedBody;
+    frPending.resolve(await frAll(frCardsPath));
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frMovedAgain && !!frMovedBody && document.activeElement === frMovedBody && !frMovedPicked
+      && JSON.stringify(frValues("message-card")) === JSON.stringify([""].concat(frOpen)) && frEmpty("message-card-read"),
+      "message: a Try again that succeeds leaves the focus in the message the reader moved to, the cards offered ("
+        + frSays("message-card-read") + ") picker focused " + frMovedPicked + " " + JSON.stringify(frValues("message-card")));
     document.activeElement = frFocused;
     // A guard, true before this change too: an empty answer is no failure, so nothing says one.
     win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? Promise.resolve({ items: [], next_cursor: null }) : frAll(p, ...rest));
@@ -7841,13 +7887,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const frNewForm = () => main.querySelector("form.new-card");
     const frNewSaid = frRoleNote("new-card-needs"), frNewLine = frSays("new-card-needs-read");
     frSet("new-card-needs", "tester");
-    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? Promise.resolve(frRoles) : frGet(p, ...rest));
-    frClickRetry("new-card-needs");
+    // Answered when the test wants, the reader moved into the card's text meanwhile: the
+    // roles arrive, the focus stays in the text (tsk-ampersnvpg34, review of PR #2437).
+    const frRolesHeld = frHeld();
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? frRolesHeld.promise : frGet(p, ...rest));
+    const frNewSelect = byId("new-card-needs") || null, frNewBody = byId("new-card-body") || null;
+    const frNewAgain = frRetry(byId("new-card-needs-read") || null);
+    let frNewPicked = false;
+    if (frNewSelect) frNewSelect.focus = function () { frNewPicked = true; document.activeElement = this; };
+    if (frNewAgain) { document.activeElement = frNewAgain; frNewAgain.click(); }
+    await tick();
+    document.activeElement = frNewBody;
+    frRolesHeld.resolve(frRoles);
     for (let k = 0; k < 3; k++) await tick();
     expect(frNewSaid && !!byId("new-card-needs") && frValues("new-card-needs").includes("auditor") && byId("new-card-needs").value === "tester"
-      && frEmpty("new-card-needs-read") && !frRetry(frNewForm()),
-      "new card: a failed read of the roles is said under Needs, Try again adds the project's roles, the choice kept (" + frNewLine + ") after: ("
-        + frSays("new-card-needs-read") + ") " + JSON.stringify(frValues("new-card-needs")));
+      && frEmpty("new-card-needs-read") && !frRetry(frNewForm()) && !!frNewBody && document.activeElement === frNewBody && !frNewPicked,
+      "new card: a failed read of the roles is said under Needs, Try again adds the project's roles, the choice kept, the focus left in the text the reader moved to ("
+        + frNewLine + ") after: (" + frSays("new-card-needs-read") + ") " + JSON.stringify(frValues("new-card-needs")) + " Needs focused " + frNewPicked);
+    document.activeElement = frFocused;
     const frCancel = frNewForm() ? btn(frNewForm(), "Cancel") : null;
     if (frCancel) { frCancel.click(); await tick(); }
 

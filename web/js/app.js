@@ -256,7 +256,11 @@ window.Maity = window.Maity || {};
   //   sentence   (reason) => the catalog's sentence
   //   read       makes the read and fills the control; rejects when the read fails
   // start() makes the first read and never rejects. Focus moves only for whoever pressed Try
-  // again: to the control once the read is in, since the button is gone then.
+  // again and stayed: to the control once the read is in, since the button is gone then, or
+  // back to the button when it failed again. Who moved on while the read ran (into the
+  // message, say) keeps the focus where they put it: it moves only while it is still on the
+  // button, or on nothing (a browser may drop it from the disabled button), and only into a
+  // control still on the page in the form it was pressed in.
   function readNote(control, id, sentence, read) {
     // Neither carries send-status: the form's own status line is the one a query for it finds
     // (as the board's open-read line, js/board.js), and a refusal of the form is said there.
@@ -267,13 +271,22 @@ window.Maity = window.Maity || {};
       again.disabled = false;
       if (!said.parentNode) append(el, said, " ", again);
     };
+    const formOf = (n) => { for (let x = n; x; x = x.parentNode) if (x.tagName === "FORM") return x; return null; };
     const again = h("button", { type: "button", class: "small", onclick: async () => {
       if (again.disabled) return;
       const held = document.activeElement === again;
+      const form = formOf(control);
+      // At settlement: the reader stayed (the focus on the button, or on nothing), and `to`
+      // is still on the page, in the form the button was pressed in.
+      const stayed = (to) => {
+        const a = document.activeElement;
+        return held && (a === again || !a || a === document.body)
+          && to.isConnected !== false && document.body.contains(to) && formOf(to) === form;
+      };
       again.disabled = true;
-      try { await read(); } catch (err) { fail(err); if (held) again.focus(); return; }
+      try { await read(); } catch (err) { fail(err); if (stayed(again)) again.focus(); return; }
       clear(el);
-      if (held) control.focus();
+      if (stayed(control)) control.focus();
     } }, M.t("read.retry"));
     const described = control.getAttribute("aria-describedby");
     control.setAttribute("aria-describedby", described ? described + " " + id : id);
