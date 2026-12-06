@@ -1,6 +1,6 @@
-"""The shapes in `maity.names` are the hub's, one bound per kind, and each place that checks a
-name takes the kind that arrives there and the whole string (tsk-78pg4qz00d6t; the patterns
-moved to one module in tsk-egaycsbdwmeq)."""
+"""The shapes in `maity.names` are what the hub may still hold of each kind, and each place that
+checks a name takes the kind that arrives there and the whole string (tsk-78pg4qz00d6t; the
+patterns moved to one module in tsk-egaycsbdwmeq)."""
 
 from __future__ import annotations
 
@@ -17,21 +17,41 @@ from maity.runner import scratchop
 
 REPO = Path(names.__file__).resolve().parents[3]
 HUB = REPO / "hub" / "src" / "maity_hub"
-# The longest handle (31) and slug or token (63), and one character more than each.
-H31, H32 = "a" * 31, "a" * 32
+# The longest handle the hub issues now (31), one more, an owner's handle of the kind the hub's
+# operator command once took (40), and the longest owner, slug or token (63) and one more.
+H31, H32, H40 = "a" * 31, "a" * 32, "a" * 40
 S63, S64 = "a" * 63, "a" * 64
 
 NOT_A_NAME = ["", "-a", "-ab", "A", "Ab", "a_b", "a.b", "a b", "a/b", "ab/cd", "ä", "äb", S64]
 
 
 @pytest.mark.parametrize("value", ["ab", "a-", "0-9", "a-b", H31])
-def test_a_handle_is_two_to_31_characters(value: str) -> None:
-    assert names.HANDLE.fullmatch(value)
+def test_an_agent_s_handle_is_two_to_31_characters(value: str) -> None:
+    assert re.fullmatch(names.HANDLE_TEXT, value)
 
 
-@pytest.mark.parametrize("value", ["a", "0", H32, S63])
-def test_a_handle_of_one_character_or_more_than_31_is_none(value: str) -> None:
-    assert not names.HANDLE.fullmatch(value)
+@pytest.mark.parametrize("value", ["a", "0", H32, H40, S63])
+def test_an_agent_s_handle_of_one_character_or_more_than_31_is_none(value: str) -> None:
+    assert not re.fullmatch(names.HANDLE_TEXT, value)
+
+
+@pytest.mark.parametrize("value", ["ab", "a-", "0-9", H31, H32, H40, S63])
+def test_an_owner_s_handle_as_read_is_two_to_63_characters(value: str) -> None:
+    assert names.OWNER.fullmatch(value)
+
+
+@pytest.mark.parametrize("value", ["a", "0", S64])
+def test_an_owner_s_handle_of_one_character_or_more_than_63_is_none(value: str) -> None:
+    assert not names.OWNER.fullmatch(value)
+
+
+def test_an_owner_s_bound_is_the_one_the_hub_s_operator_command_had() -> None:
+    """No file of the hub holds it any more, so it is pinned here as written: until hub commit
+    cfeb2b8f (tsk-jwk25nq0e20v) `owner create` and `quickstart` checked a person's handle with
+    `[a-z0-9][a-z0-9-]{1,62}` and stored it; no migration renamed those accounts. Narrowing
+    this bound makes the CLI drop names the hub still sends."""
+    assert names.OWNER_TEXT == r"[a-z0-9][a-z0-9-]{1,62}"
+    assert names.OWNER.pattern == f"^{names.OWNER_TEXT}$"
 
 
 @pytest.mark.parametrize("value", ["ab", "a-", "0-9", H31, H32, S63])
@@ -51,8 +71,9 @@ def test_a_token_is_one_to_63_characters(value: str) -> None:
 
 @pytest.mark.parametrize("value", NOT_A_NAME)
 def test_what_is_no_name_of_any_kind(value: str) -> None:
-    for pattern in (names.HANDLE, names.SLUG, names.TOKEN):
+    for pattern in (names.OWNER, names.SLUG, names.TOKEN):
         assert not pattern.fullmatch(value)
+    assert not re.fullmatch(names.HANDLE_TEXT, value)
 
 
 HUB_FILES = ("models.py", "handles.py", "namespace.py", "routes/placements.py")
@@ -85,7 +106,8 @@ def _hub_rules(hub: Path) -> dict[str, list[str]]:
 
 def _the_cli_s_rules() -> dict[str, list[str]]:
     return {
-        "handle": [names.HANDLE.pattern],
+        # What a new handle gets, and what every agent's handle has always been.
+        "handle": [f"^{names.HANDLE_TEXT}$"],
         "slug": [names.SLUG.pattern],
         # Every check of a handle outside a request model (a rename, a person's registration,
         # an organisation, the operator's `owner create`) is `handles.FORMAT`: the models'
@@ -93,7 +115,9 @@ def _the_cli_s_rules() -> dict[str, list[str]]:
         "format": ["re.compile(HANDLE_PATTERN)"],
         "format_from_models": ["HANDLE_PATTERN"],
         "format_own_pattern": [],
-        # Written with `\A`, `\Z` and a group per part.
+        # What the hub resolves, written with `\A`, `\Z` and a group per part: an owner of the
+        # handle's bound. The CLI reads a wider owner (`names.OWNER_TEXT`), since the hub
+        # still names a project by an owner it stored before that bound held for everyone.
         "full_name": [rf"\A({names.HANDLE_TEXT})/({names.SLUG_TEXT})\Z"],
         "clone": [names.TOKEN.pattern],
     }
@@ -102,8 +126,8 @@ def _the_cli_s_rules() -> dict[str, list[str]]:
 def test_the_bounds_are_the_hubs() -> None:
     """Read from the hub's source, so the two cannot drift."""
     assert _hub_rules(HUB) == _the_cli_s_rules()
-    assert names.FULL_NAME.pattern == f"^{names.HANDLE_TEXT}/{names.SLUG_TEXT}$"
-    assert names.GLOBAL_NAME.pattern == f"^{names.HANDLE_TEXT}/{names.HANDLE_TEXT}$"
+    assert names.FULL_NAME.pattern == f"^{names.OWNER_TEXT}/{names.SLUG_TEXT}$"
+    assert names.GLOBAL_NAME.pattern == f"^{names.OWNER_TEXT}/{names.HANDLE_TEXT}$"
 
 
 @pytest.mark.parametrize(
@@ -140,30 +164,36 @@ def test_a_hub_rule_written_otherwise_is_seen(
 
 
 @pytest.mark.parametrize(
-    "value", ["ab/cd", f"{H31}/cd", f"ab/{S63}", f"{H31}/{S63}", "00/00", "a-/b-", "oliver/maity"]
-)
-def test_a_project_s_full_name_is_a_handle_a_slash_and_a_slug(value: str) -> None:
+    "value",
+    ["ab/cd", f"{H31}/cd", f"{H32}/cd", f"{H40}/cd", f"{S63}/cd", f"ab/{S63}", f"{S63}/{S63}",
+     "00/00", "a-/b-", "oliver/maity"],
+)  # fmt: skip
+def test_a_project_s_full_name_is_an_owner_a_slash_and_a_slug(value: str) -> None:
     assert names.FULL_NAME.fullmatch(value)
 
 
 @pytest.mark.parametrize(
     "value",
     ["", "ab", "ab/", "/cd", "ab/cd/ef", "ab//cd", "Ab/cd", "ab/Cd", "-ab/cd", "ab/-cd", "ab /cd",
-     "ab/cd#1", "a/cd", "ab/c", "a/b", f"{H32}/cd", f"ab/{S64}", "ab/cd\n"],
+     "ab/cd#1", "a/cd", "ab/c", "a/b", f"{S64}/cd", f"ab/{S64}", "ab/cd\n"],
 )  # fmt: skip
 def test_what_is_no_project_s_full_name(value: str) -> None:
     assert not names.FULL_NAME.fullmatch(value)
 
 
-@pytest.mark.parametrize("value", ["ab/cd", f"{H31}/cd", f"ab/{H31}", f"{H31}/{H31}", "oz/coder-1"])
-def test_a_global_name_is_two_handles_and_a_slash(value: str) -> None:
+@pytest.mark.parametrize(
+    "value",
+    ["ab/cd", f"{H31}/cd", f"{H32}/cd", f"{H40}/cd", f"{S63}/cd", f"ab/{H31}", f"{S63}/{H31}",
+     "oz/coder-1"],
+)  # fmt: skip
+def test_a_global_name_is_an_owner_a_slash_and_an_agent_s_handle(value: str) -> None:
     assert names.GLOBAL_NAME.fullmatch(value)
 
 
 @pytest.mark.parametrize(
     "value",
     ["", "ab", "ab/", "/cd", "ab/cd/ef", "Ab/cd", "ab/cd#1", "a/cd", "ab/c", "a/b",
-     f"{H32}/cd", f"ab/{H32}", f"ab/{S63}", "ab/cd\n"],
+     f"{S64}/cd", f"ab/{H32}", f"ab/{H40}", f"ab/{S63}", "ab/cd\n"],
 )  # fmt: skip
 def test_what_is_no_global_name(value: str) -> None:
     assert not names.GLOBAL_NAME.fullmatch(value)
@@ -184,8 +214,9 @@ def test_every_place_checks_with_the_shared_pattern_of_its_kind() -> None:
     assert scratchop.TOKEN is names.TOKEN and workspace.TOKEN is names.TOKEN
 
 
-# `hub._ambiguous`: a key is the name as written, a short handle or `owner/handle`; a value is
-# an agent's global name or a person's handle (docs/api.md §8.6, the hub's `mentions.resolve`).
+# `hub._ambiguous`: a key is the name as written, a short handle (a person's or an agent's) or
+# `owner/handle`; a value is an agent's global name or a person's handle (docs/api.md §8.6,
+# the hub's `mentions.resolve`). A bare handle takes a person's bound as read, 2 to 63.
 
 LONG_FORM = "  write the long form @owner/handle for the member you mean"
 LONG_FORM_OR_PERSON = (
@@ -193,19 +224,23 @@ LONG_FORM_OR_PERSON = (
 )
 
 
-def test_an_ambiguous_mention_shows_handles_and_global_names_of_the_hub_s_bounds() -> None:
+def test_an_ambiguous_mention_shows_handles_and_global_names_the_hub_may_hold() -> None:
     shown = hub._ambiguous(
         {
-            "ab": ["oz/coder", f"{H31}/{H31}", f"{H32}/coder", f"oz/{H32}", "o/coder", "oz/c",
-                   "oz/coder#1"],
+            "ab": ["oz/coder", f"{H31}/{H31}", f"{H40}/coder", f"{S63}/coder", f"{S64}/coder",
+                   f"oz/{H32}", "o/coder", "oz/c", "oz/coder#1"],
             H31: ["xy/zz"],
+            H40: ["xy/forty"],
+            S63: ["xy/long"],
             "a": ["xy/one"],
-            H32: ["xy/long"],
+            S64: ["xy/longer"],
         }
     )  # fmt: skip
     assert shown.splitlines()[1:] == [
-        f"  @ab could mean: @oz/coder, @{H31}/{H31}",
+        f"  @ab could mean: @oz/coder, @{H31}/{H31}, @{H40}/coder, @{S63}/coder",
         f"  @{H31} could mean: @xy/zz",
+        f"  @{H40} could mean: @xy/forty",
+        f"  @{S63} could mean: @xy/long",
         LONG_FORM,
     ]
 
@@ -216,6 +251,27 @@ def test_an_ambiguous_long_form_is_shown_with_the_names_it_could_mean() -> None:
     assert shown.splitlines()[1:] == [
         "  @old-oz/coder could mean: @oz/coder, @oz/coder-2",
         f"  @{H31}/{H31} could mean: @xy/zz",
+        LONG_FORM,
+    ]
+
+
+def test_an_ambiguous_long_form_has_an_owner_as_read_and_an_agent_s_handle() -> None:
+    """The owner part of the long form as written is 2 to 63 characters, as the hub may still
+    hold a person's handle; the agent's handle after it is the hub's 2 to 31."""
+    shown = hub._ambiguous(
+        {
+            f"{H32}/coder": ["xy/one"],
+            f"{H40}/coder": ["xy/two"],
+            f"{S63}/{H31}": ["xy/three"],
+            f"{S64}/coder": ["xy/four"],
+            f"oz/{H32}": ["xy/five"],
+            f"oz/{H40}": ["xy/six"],
+        }
+    )
+    assert shown.splitlines()[1:] == [
+        f"  @{H32}/coder could mean: @xy/one",
+        f"  @{H40}/coder could mean: @xy/two",
+        f"  @{S63}/{H31} could mean: @xy/three",
         LONG_FORM,
     ]
 
@@ -231,6 +287,28 @@ def test_an_ambiguous_mention_shows_a_person_by_the_bare_handle() -> None:
     ]
     alone = hub._ambiguous({"ab": ["zz", H31]})
     assert alone.splitlines()[1:] == [f"  @ab could mean: @zz, @{H31}", LONG_FORM_OR_PERSON]
+
+
+def test_a_person_s_bare_handle_is_shown_as_the_hub_may_still_hold_it() -> None:
+    """Two to 63 characters (`names.OWNER`): a person's handle of 32 to 63 can exist, and the
+    hub names that person by it. One character and 64 are no handle."""
+    shown = hub._ambiguous({"ab": ["oz/coder", "b", "bb", H31, H32, H40, S63, S64]})
+    assert shown.splitlines()[1:] == [
+        f"  @ab could mean: @oz/coder, @bb, @{H31}, @{H32}, @{H40}, @{S63}",
+        LONG_FORM_OR_PERSON,
+    ]
+    assert hub._ambiguous({"ab": ["b", S64]}) == ""
+
+
+def test_an_agent_s_global_name_among_the_names_keeps_its_two_bounds() -> None:
+    """Beside a person: the owner part as read (40 and 63 shown, 64 not), the agent's handle
+    2 to 31 (32 not shown)."""
+    names_sent = [f"{H40}/coder", f"{S63}/{H31}", f"{S64}/coder", f"oz/{H32}", "big-boss"]
+    shown = hub._ambiguous({"ab": names_sent})
+    assert shown.splitlines()[1:] == [
+        f"  @ab could mean: @{H40}/coder, @{S63}/{H31}, @big-boss",
+        LONG_FORM_OR_PERSON,
+    ]
 
 
 def test_an_ambiguous_mention_shows_every_form_in_the_hub_s_order() -> None:
@@ -254,20 +332,23 @@ def test_an_ambiguous_mention_shows_every_form_in_the_hub_s_order() -> None:
 def test_an_ambiguous_mention_s_name_of_another_shape_is_left_out() -> None:
     """Neither a person's handle nor a global name: not printed, whatever it is."""
     other = [
-        "Big Boss", "b", H32, "big_boss", "role:lead", "oz/coder#wqe2", "big-boss#wqe2",
+        "Big Boss", "b", S64, "big_boss", "role:lead", "oz/coder#wqe2", "big-boss#wqe2",
         "oz/coder/x", "/coder", "oz/", "x/\x1b[2J", "\x1b[2Jab", "", 7, None, ["zz"],
+        f"oz/{H32}", f"{S64}/coder",
     ]  # fmt: skip
     shown = hub._ambiguous({"ab": ["oz/coder", *other, "big-boss"]})
     assert shown.splitlines()[1:] == ["  @ab could mean: @oz/coder, @big-boss", LONG_FORM_OR_PERSON]
     assert hub._ambiguous({"ab": other}) == ""
-    keys = ["oz/coder/x", "Oz/coder", "o/coder", "oz/c", f"{H32}/coder", "oz/coder#wqe2", "/ab"]
+    keys = ["oz/coder/x", "Oz/coder", "o/coder", "oz/c", f"{S64}/coder", f"oz/{H32}",
+            "oz/coder#wqe2", "/ab"]  # fmt: skip
     for key in keys:
         assert hub._ambiguous({key: ["oz/coder", "big-boss"]}) == "", key
 
 
 def test_a_person_s_handle_or_a_long_form_with_a_trailing_newline_is_not_shown() -> None:
-    assert hub._ambiguous({"ab": ["big-boss\n"]}) == ""
+    assert hub._ambiguous({"ab": ["big-boss\n", f"{H40}\n", f"{H40}/coder\n"]}) == ""
     assert hub._ambiguous({"old-oz/coder\n": ["oz/coder", "big-boss"]}) == ""
+    assert hub._ambiguous({f"{H40}\n": ["oz/coder", "big-boss"]}) == ""
     shown = hub._ambiguous({"ab": ["big-boss\n", "boss-2", "oz/coder\n"]})
     assert shown.splitlines()[1:] == ["  @ab could mean: @boss-2", LONG_FORM_OR_PERSON]
 
@@ -288,10 +369,11 @@ def test_an_ambiguous_mention_s_name_with_a_trailing_newline_is_not_shown() -> N
 
 @pytest.mark.parametrize(
     "name, taken",
-    [("oz/coder", True), (f"{H31}/{H31}", True), ("o/coder", False), ("oz/c", False),
-     (f"{H32}/coder", False), (f"oz/{H32}", False), ("oz/coder#1", False)],
+    [("oz/coder", True), (f"{H31}/{H31}", True), (f"{H32}/coder", True), (f"{H40}/coder", True),
+     (f"{S63}/coder", True), (f"{S64}/coder", False), ("o/coder", False), ("oz/c", False),
+     (f"oz/{H32}", False), (f"oz/{H40}", False), ("oz/coder#1", False)],
 )  # fmt: skip
-def test_a_member_s_global_name_is_two_handles_of_the_hub_s_bounds(name: str, taken: bool) -> None:
+def test_a_member_s_global_name_is_an_owner_and_an_agent_s_handle(name: str, taken: bool) -> None:
     member = {"name": name, "handle": "coder", "member_id": "agt-1"}
     assert onboarding.label(member) == (name if taken else "coder")
     shared = [("agt-1", "agent", "coder", name), ("agt-2", "agent", "coder", "xy/coder")]
@@ -313,7 +395,11 @@ def test_a_shown_name_is_no_global_name_with_a_trailing_newline() -> None:
 # `hub.HEADER_PROJECT`: `Maity-Project` of a join and `Maity-Attached` of a pairing.
 
 
-@pytest.mark.parametrize("value", ["oliver/maity", f"{H31}/{S63}", "ab/cd", "maity", "ab", S63])
+@pytest.mark.parametrize(
+    "value",
+    ["oliver/maity", f"{H31}/{S63}", f"{H32}/cd", f"{H40}/cd", f"{S63}/cd", "ab/cd", "maity",
+     "ab", S63],
+)  # fmt: skip
 def test_a_project_header_is_a_full_name_or_a_slug(value: str) -> None:
     assert hub.HEADER_PROJECT.fullmatch(value)
     message = email.message.Message()
@@ -323,14 +409,15 @@ def test_a_project_header_is_a_full_name_or_a_slug(value: str) -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["", "ab/", "ab/cd/ef", "ab\n", "ab/cd\n", "A", "a", "a/cd", "ab/c", S64, f"{H32}/cd",
-     f"{S63}/cd", f"ab/{S64}"],
+    ["", "ab/", "ab/cd/ef", "ab\n", "ab/cd\n", "A", "a", "a/cd", "ab/c", S64, f"{S64}/cd",
+     f"ab/{S64}"],
 )  # fmt: skip
 def test_what_is_no_project_header(value: str) -> None:
     assert not hub.HEADER_PROJECT.fullmatch(value)
 
 
-# `cli._PAGE_HANDLE`: the join page's row names the agent's handle.
+# `cli._PAGE_HANDLE`: the join page's row names the agent's handle, 2 to 31 characters: the
+# profile's own, or the one the exchange is about to create.
 
 
 @pytest.mark.parametrize(
@@ -379,16 +466,19 @@ class _Session(cli.Session):
         return True
 
 
-@pytest.mark.parametrize("full_name", ["oliver/maity", "ab/cd", f"{H31}/{S63}"])
-def test_the_session_s_project_is_a_full_name_of_the_hub_s_bounds(full_name: str) -> None:
+@pytest.mark.parametrize(
+    "full_name",
+    ["oliver/maity", "ab/cd", f"{H31}/{S63}", f"{H32}/maity", f"{H40}/maity", f"{S63}/maity"],
+)
+def test_the_session_s_project_is_a_full_name_the_hub_may_hold(full_name: str) -> None:
     assert _Session({"full_name": full_name}).project == full_name
     joined = _Session({"project": full_name})  # the join answer names it in full
     assert joined.project == full_name
     assert joined.data == {"full_name": full_name, "project": full_name.split("/", 1)[1]}
 
 
-@pytest.mark.parametrize("full_name", ["o/maity", "oliver/m", f"{H32}/maity", f"oliver/{S64}"])
-def test_a_stored_name_the_hub_never_issues_is_no_project(full_name: str) -> None:
+@pytest.mark.parametrize("full_name", ["o/maity", "oliver/m", f"{S64}/maity", f"oliver/{S64}"])
+def test_a_stored_name_no_hub_ever_issued_is_no_project(full_name: str) -> None:
     """Refused as an unknown project is, with the way out, never passed into a path."""
     for data in ({"full_name": full_name}, {"project": full_name}):
         with pytest.raises(state.StateError, match="the project is not known yet"):
@@ -398,13 +488,15 @@ def test_a_stored_name_the_hub_never_issues_is_no_project(full_name: str) -> Non
 # The runner: the projects its configuration names, and a placement's project.
 
 
-@pytest.mark.parametrize("value", ["oliver/maity", "ab/cd", f"{H31}/{S63}"])
+@pytest.mark.parametrize(
+    "value", ["oliver/maity", "ab/cd", f"{H31}/{S63}", f"{H32}/cd", f"{H40}/cd", f"{S63}/cd"]
+)
 def test_the_runner_s_configured_project_is_a_full_name(value: str) -> None:
     assert config._projects([value]) is None
 
 
-@pytest.mark.parametrize("value", ["a/cd", "ab/c", f"{H32}/cd", f"{S63}/cd", f"ab/{S64}"])
-def test_the_runner_s_configuration_refuses_a_name_the_hub_never_issues(value: str) -> None:
+@pytest.mark.parametrize("value", ["a/cd", "ab/c", f"{S64}/cd", f"ab/{S64}"])
+def test_the_runner_s_configuration_refuses_a_name_no_hub_ever_issued(value: str) -> None:
     assert config._projects([value]) == f"not a project full name: {value!r}"
 
 
@@ -430,7 +522,10 @@ def _placement(**overrides: Any) -> dict[str, Any]:
         {},
         {"project": f"{H31}/{S63}"},
         {"project": "ab/cd"},
+        {"project": f"{H32}/maity"},
+        {"project": f"{S63}/maity"},
         {"project_aliases": ["ab/cd", f"{H31}/{S63}"]},
+        {"project_aliases": [f"{H32}/maity", f"{S63}/maity"]},
         # A project's id and a clone's name are tokens of 1 to 63 characters, as before.
         {"project_id": "p"},
         {"project_id": S63},
@@ -438,8 +533,19 @@ def _placement(**overrides: Any) -> dict[str, Any]:
         {"workspace": {"clone": S63, "branch": None}},
     ],
 )
-def test_a_placement_names_its_project_in_the_hub_s_bounds(change: dict[str, Any]) -> None:
+def test_a_placement_names_its_project_as_the_hub_may_hold_it(change: dict[str, Any]) -> None:
     assert supervisor.valid(_placement(**change))
+
+
+def test_a_placement_whose_project_s_owner_has_40_characters_is_kept() -> None:
+    """An account the operator command made before hub commit cfeb2b8f may have such a handle,
+    and the hub names its projects by it (review round 1 of this card)."""
+    assert supervisor.valid(_placement(project=f"{H40}/maity"))
+
+
+def test_a_placement_is_kept_when_only_an_earlier_name_has_an_owner_of_40_characters() -> None:
+    assert supervisor.valid(_placement(project_aliases=[f"{H40}/maity"]))
+    assert supervisor.valid(_placement(project="oz/maity", project_aliases=[f"{H40}/shop"]))
 
 
 @pytest.mark.parametrize(
@@ -447,13 +553,13 @@ def test_a_placement_names_its_project_in_the_hub_s_bounds(change: dict[str, Any
     [
         {"project": "o/maity"},
         {"project": "oliver/m"},
-        {"project": f"{H32}/maity"},
+        {"project": f"{S64}/maity"},
         {"project": f"oliver/{S64}"},
         {"project_aliases": ["o/maity"]},
-        {"project_aliases": [f"{H32}/maity"]},
+        {"project_aliases": [f"{S64}/maity"]},
         {"project_id": S64},
         {"workspace": {"clone": S64, "branch": None}},
     ],
 )
-def test_a_placement_with_a_project_the_hub_never_issues_is_dropped(change: dict[str, Any]) -> None:
+def test_a_placement_with_a_project_no_hub_ever_issued_is_dropped(change: dict[str, Any]) -> None:
     assert not supervisor.valid(_placement(**change))

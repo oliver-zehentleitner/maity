@@ -21,7 +21,7 @@ from email.message import Message
 from typing import Any
 
 from maity import __version__, onboarding, sign
-from maity.names import GLOBAL_NAME, HANDLE, HANDLE_TEXT, SLUG_TEXT
+from maity.names import GLOBAL_NAME, OWNER, OWNER_TEXT, SLUG_TEXT
 from maity.stamp import parse_stamp
 from maity.state import Secret
 
@@ -527,8 +527,12 @@ def _ambiguous(mentions: Any) -> str:
 
 
 def _member_name(value: str) -> bool:
-    """A person's handle or an agent's global name `owner/handle`, the whole string."""
-    return bool(HANDLE.fullmatch(value) or GLOBAL_NAME.fullmatch(value))
+    """A bare handle or an agent's global name `owner/handle`, the whole string. A bare handle
+    may be a person's, so it takes a person's bound as read (`OWNER`, 2 to 63 characters); in
+    a global name the owner part has that bound and the agent's handle the hub's 2 to 31.
+    The same check for a key and for a value: this is display only, and the hub cannot send
+    the other combinations (a person under a long form)."""
+    return bool(OWNER.fullmatch(value) or GLOBAL_NAME.fullmatch(value))
 
 
 def _field_reasons(fields: Any) -> str:
@@ -710,7 +714,7 @@ def _exchange(
 # single-use code is spent by then and the credential must be kept (tsk-ax5wn8f3mjfs).
 HEADER_ID = re.compile(r"[a-z]{2,8}-[0-9a-z][0-9a-z-]{0,63}", re.ASCII)
 # A project's full name `<owner>/<slug>` (§6.25), which the hub sends, or a slug alone.
-HEADER_PROJECT = re.compile(rf"(?:{HANDLE_TEXT}/)?{SLUG_TEXT}", re.ASCII)
+HEADER_PROJECT = re.compile(rf"(?:{OWNER_TEXT}/)?{SLUG_TEXT}", re.ASCII)
 
 
 def _header_id(facts: Message, name: str) -> str | None:
