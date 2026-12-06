@@ -513,4 +513,19 @@ expect(keys_of("({ a: 1, /* b, c */ d })") is None, "a comma inside a comment do
 expect(keys_of("({ name: /* reason */ 1 })") == {"name"} and keys_of("({ name: 1 /* reason */ })") == {"name"},
        "a comment in a named property's value leaves the name read")
 
+# The written-out guard of the hub's field refusal (tsk-fxdv2skj4gf6): js/ reads it through
+# Maity.dom.invalidFields; check_js reports every other spelling outside js/dom.js, on one line or two.
+G = check.invalid_field_guards
+expect(G('const f = err.code === "invalid" && err.details && err.details.fields;') == [1],
+       "invalid guard: on one line")
+expect(G("const f = err.details?.fields;\nif (err.code === 'invalid' && f) x();") == [1],
+       "invalid guard: split over two lines, the fields first, reported once at its first line")
+expect(G('if (err.code === "invalid"\n    && err.details && err.details.fields) x();') == [1],
+       "invalid guard: split over two lines, the code first")
+expect(G('a();\nconst f = err.code === "invalid" && err.details && err.details.fields;\nb();') == [2],
+       "invalid guard: one line, reported once though the line before joins it")
+expect(G("const f = M.dom.invalidFields(err);\nconst g = (err.details || {}).fields || {};") == []
+       and G('if (err.code !== "invalid" && d.fields) x();') == [],
+       "invalid guard: the helper, and a read of any code's fields, are no finding")
+
 raise SystemExit(1 if failures else 0)

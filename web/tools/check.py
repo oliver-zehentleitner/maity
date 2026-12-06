@@ -318,8 +318,25 @@ NATIVE_INSERT = r"\.(append|prepend|replaceChildren|before|after)\("
 
 # The hub's refusal of fields is read through Maity.dom.invalidFields (js/dom.js), not
 # written out as `err.code === "invalid" && err.details && err.details.fields` (tsk-fxdv2skj4gf6).
-# A guard that reads details.fields of any code is another meaning and is not matched.
-INVALID_FIELDS = r"""code\s*===\s*["']invalid["'].*details\??\.fields"""
+# A guard that reads details.fields of any code is another meaning and is not matched. Both
+# orders, on one line or over two (fields read on one line, the code tested on the next).
+_INVALID = r"""code\s*===\s*["']invalid["']"""
+_FIELDS = r"details\??\.fields"
+INVALID_FIELDS = r"%s.*%s|%s.*%s" % (_INVALID, _FIELDS, _FIELDS, _INVALID)
+
+
+def invalid_field_guards(src):
+    """Line numbers of written-out invalid/details.fields guards in `src`: a line that holds one,
+    or a line that starts one the next line finishes (reported once, at its first line)."""
+    lines = src.split("\n")
+    found = []
+    for i, text in enumerate(lines):
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if re.search(INVALID_FIELDS, text):
+            found.append(i + 1)
+        elif not re.search(INVALID_FIELDS, nxt) and re.search(INVALID_FIELDS, text + " " + nxt):
+            found.append(i + 1)
+    return found
 
 # After these characters (or at the start) a "/" begins a regular expression.
 REGEX_PREV = set("(,=:[!&|?{};+-*%<>~^")
@@ -443,9 +460,8 @@ def check_js(node):
                 if re.search(r"location\.hash|history\.(pushState|replaceState)", text):
                     finding(path, lineno, "the address outside js/route.js: use Maity.route")
         if not path.endswith(os.sep + "dom.js"):
-            for lineno, text in enumerate(src.split("\n"), 1):
-                if re.search(INVALID_FIELDS, text):
-                    finding(path, lineno, "a written-out invalid/details.fields guard: use Maity.dom.invalidFields(err)")
+            for lineno in invalid_field_guards(src):
+                finding(path, lineno, "a written-out invalid/details.fields guard: use Maity.dom.invalidFields(err)")
         check_brackets(path, code)
     if node:
         for path in files + [BUNDLE]:
