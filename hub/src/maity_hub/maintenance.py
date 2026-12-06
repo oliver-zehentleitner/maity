@@ -34,6 +34,9 @@ log = logging.getLogger(__name__)
 
 TEXT_MAX = 500
 MARGIN = timedelta(minutes=1)  # deadlines this soon after `until` move too (§16.12)
+# How far back a window that does not run yet may start (§16.12): the form's minute and the time
+# it takes to fill it in, not the hours of deadlines a start further back would bring back.
+FROM_PAST_MAX = timedelta(minutes=5)
 AGENTS_MAX = 200
 MODES = ("accept_all", "refuse_all", "accept_only", "refuse_for")
 CACHE_SECONDS = 5.0  # how long one replica trusts its last read of the window
@@ -392,18 +395,24 @@ def end(conn: Connection, row: Any, by: str) -> None:
 
 def check(fields: dict[str, Any], running: Any | None) -> dict[str, str]:
     """The field errors of a `PUT` (§16.12): `from` before `until`, `until` in the future,
-    the text 1–500 characters; a running window keeps its `from`."""
+    the text 1–500 characters; a running window keeps its `from`, and one that does not run
+    yet starts at most `FROM_PAST_MAX` ago. `settle` moves every deadline after `from`, so a
+    start further back would bring back deadlines that passed long before the window was set."""
     errors: dict[str, str] = {}
     starts_at, ends_at, text = fields["from"], fields["until"], fields["text"]
+    now = clock.now()
+    runs = running is not None and state(running, now) == "running"
     if not text:
         errors["text"] = "too_short"
     elif len(text) > TEXT_MAX:
         errors["text"] = "too_long"
-    if ends_at <= clock.now():
+    if ends_at <= now:
         errors["until"] = "until_past"
     if starts_at >= ends_at:
         errors["from"] = "from_after_until"
-    if running is not None and state(running) == "running" and starts_at != running.starts_at:
+    elif not runs and starts_at < now - FROM_PAST_MAX:
+        errors["from"] = "from_past"
+    if running is not None and runs and starts_at != running.starts_at:
         errors["from"] = "running"
     return errors
 

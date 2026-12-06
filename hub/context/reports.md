@@ -312,6 +312,32 @@ profile or organisation has no page (`moderation.hold` in `public_projects`, `pu
 one rule, and a target reported twice would keep only one
 report's hold.
 
+## Every hold of a target holds; its view shows the newest
+
+**Id:** c20ec02b-3168-43b1-834b-49d5f45b867d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-98xq1kme4gd3 (from the security rounds), 2026-12-06; `docs/api.md` §16.8 ("a moderation hold")
+**See:** reports.md#holds-live-in-their-own-table-keyed-by-report-hide-is-the-hold-alone-until-public-pages — aab2c1b8-0a27-4bcf-832d-4f34a389e3d8 — as of 2026-12-06
+
+A target reported twice carries one hold per report (the entry above).
+The writes a hold refuses ask whether any hold with the guarded action
+stands (`moderation.stands`), not what the newest one's action is: with
+the newest alone, a later `hide` from a second report let the owner undo
+an earlier `remove` from the first. The view (`moderation` on the
+target) still shows one hold, the newest.
+
+The card orders this for `moderation.refuse_held`. The reopening of an
+archived project decides in `routes/projects.py` without that function
+and had the same reading of the newest hold; applying the rule there
+too is the builder's reading of the card, not confirmed by a maintainer.
+
+**Rejected alternatives:**
+- The newest hold decides: that is the behaviour the card removes.
+- One hold per target, replaced by each resolve: the entry above already
+  rejects keeping only one report's hold.
+
 ## A suspension takes the account lock first; every issue waits for it
 
 **Id:** 525c4922-109b-418f-82e2-0b02b285b946

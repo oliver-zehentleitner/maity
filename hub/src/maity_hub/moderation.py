@@ -95,10 +95,20 @@ def held() -> ApiError:
     )
 
 
+def stands(conn: Connection, target_type: str, target_id: str, *actions: str) -> bool:
+    """Whether a hold of one of `actions` (any, when none is given) stands on the target:
+    any of its holds, not the newest alone. Each report leaves its own, so a later `hide`
+    from one report does not stand in for an earlier `remove` from another."""
+    h = t.moderation_hold.c
+    found = select(h.report_id).where(h.target_type == target_type, h.target_id == target_id)
+    if actions:
+        found = found.where(h.action.in_(actions))
+    return conn.execute(found.limit(1)).first() is not None
+
+
 def refuse_held(conn: Connection, target_type: str, target_id: str, *actions: str) -> None:
     """`moderation_hold` when a hold of one of `actions` (any, when none is given) stands."""
-    found = hold(conn, target_type, target_id)
-    if found is not None and (not actions or found.action in actions):
+    if stands(conn, target_type, target_id, *actions):
         raise held()
 
 

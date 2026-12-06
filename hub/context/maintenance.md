@@ -77,6 +77,31 @@ would otherwise let a lease run out that was due to move), or at once on an earl
 - Moving every deadline by the window's length: a deadline days after the window was never in its way.
 - Moving the security deadlines too: a sign-in link or session would outlive what it was issued for.
 
+## A window that does not run yet starts at most 5 minutes back
+
+**Id:** 69e5b461-3a47-42c5-860c-76f71f364fc5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-98xq1kme4gd3 (from the security rounds), 2026-12-06; docs/api.md §16.12
+**See:** maintenance.md#no-deadline-passes-inside-a-window-those-that-fall-into-one-move-by-its-length — fda1dcc7-65ae-45be-9500-12968c12973a — as of 2026-12-06
+
+`PUT /admin/maintenance` refuses a `from` more than 5 minutes in the past (`from_past`) for a new window
+and for an upcoming one that is changed. When a window is over, every deadline after its `from` moves
+by its length (the entry above), so a window set with a `from` hours back would bring back invitations,
+registrations, takeover windows, leases and Keep the Why deadlines that had passed before anyone set it.
+A running window keeps its `from`, as before.
+
+The card orders the refusal and says "a few minutes"; the 5 and the name `from_past` (beside
+`until_past`) were chosen while building and are not confirmed by a maintainer. The reason for a
+tolerance at all: the dashboard's form sends whole minutes, so a window meant to start now is already
+up to 59 seconds back, plus the time to fill the form in.
+
+**Rejected alternatives:**
+- No tolerance: "start now" from the form would be refused.
+- Moving a past `from` to now without saying so: the stored window would differ from what the admin sent.
+- Leaving `from` free and narrowing which deadlines move: that changes the rule of the entry above.
+
 ## Each change of a window is a row of its own until the instance audit log exists
 
 **Id:** 05185d08-41b9-4085-88ed-c0f2ea49640b

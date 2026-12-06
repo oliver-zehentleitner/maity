@@ -138,6 +138,33 @@ def test_the_fields_are_checked(admin: flow.Human, now: Clock) -> None:
     assert gone.json()["error"]["code"] == "maintenance_running"
 
 
+def test_a_window_that_does_not_run_yet_starts_at_most_five_minutes_ago(
+    admin: flow.Human, now: Clock
+) -> None:
+    """§16.12: the deadlines after `from` move when the window is over, so a start further
+    back would bring back what passed long before the window was set."""
+    edge = START - maintenance.FROM_PAST_MAX
+    assert timedelta(minutes=5) == maintenance.FROM_PAST_MAX
+    refused = put(admin, starts=edge - timedelta(seconds=1))
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {"from": "from_past"}
+    assert admin.get("/maintenance").json() == {"window": None}
+    # an upcoming window is not moved back there either
+    assert put(admin).status_code == 200
+    moved = put(admin, starts=START - timedelta(hours=1))
+    assert moved.json()["error"]["details"]["fields"] == {"from": "from_past"}
+    assert admin.get("/maintenance").json()["window"]["from"] == rfc(FROM)
+    # five minutes back is the edge, and the window then runs
+    made = put(admin, starts=edge)
+    assert made.status_code == 200, made.text
+    assert made.json()["window"]["state"] == "running"
+    # a running window keeps its `from`, however long ago that is
+    running(now, START + timedelta(minutes=20))
+    kept = put(admin, starts=edge, ends=UNTIL + timedelta(minutes=5))
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["window"]["from"] == rfc(edge)
+
+
 def test_only_the_instance_admin_sets_one(
     make_client: ClientFactory, migrated: Engine, admin: flow.Human, now: Clock
 ) -> None:

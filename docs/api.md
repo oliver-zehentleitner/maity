@@ -28709,7 +28709,10 @@ most 2 KiB, untrusted, shown as text.
 **The snapshot.** The report keeps a copy of what was reported, as the
 reporter could read it at that moment: the text of the message or card,
 the project's or profile's public fields, and the author's id and
-handle. This copy is the one exception to "the admin opens no content"
+handle. A project's copy holds `repository_url` as the reporter read
+it: for a member the project's repository, for a reporter who read the
+project's public page only what that page shows, `null` unless the
+hub's last look found the repository public (§16.9). This copy is the one exception to "the admin opens no content"
 (§16): an instance admin reads exactly what someone chose to report,
 nothing around it, and never through the project. It holds text and
 fields only, never attachments or the history around the target.
@@ -28843,7 +28846,10 @@ hidden project or profile public again, restoring a reset avatar (an
 upload or a motif) or display name, reopening the archived project answer `forbidden`
 (`details.reason: moderation_hold`). A status change of a card the hold
 cancelled answers the same: §6.4 has no way out of `cancelled`, and the
-hold is checked before the transition. A hidden target
+hold is checked before the transition. Each report leaves its own hold,
+so a target reported more than once may carry several: its view shows
+the newest, and every one of them holds, so a `remove` stands while a
+later `hide` from another report is the one shown. A hidden target
 stays members-only whatever its owner's visibility setting says. Only an
 instance admin lifts a hold, by resolving the report again with
 `dismiss` (`POST /admin/reports/{id}/resolve` on a resolved report
@@ -29992,13 +29998,19 @@ instead of looping on errors.
 in the future, `text` 1–500 characters after trimming (plain text, no
 Markdown). Its `state` is `upcoming` before `from`, `running` from
 `from` to `until`, and it is over at `until` by itself, nothing to
-call: the hub reads the state from the clock on every request.
+call: the hub reads the state from the clock on every request. A window
+that does not run yet (a new one, or an upcoming one that is changed)
+takes a `from` at most 5 minutes in the past, enough for a window set
+to start now; an earlier one is `invalid`
+(`details.fields.from: "from_past"`). The deadlines after `from` move
+when the window is over (below), so a `from` further back would bring
+back deadlines that passed before the window was set.
 
 | Method and path | Who | Body and answer |
 |---|---|---|
 | `GET /maintenance` | anyone, no sign-in | `{"window": {from, until, text, state} \| null}`; what the web reads for its banner and the full page, on public pages too |
 | `GET /admin/maintenance` | instance admin | the same, plus `{by, created_at, updated_at}` on the window |
-| `PUT /admin/maintenance` | instance admin | `{from, until, text}`: creates the window, or changes the one that is active or upcoming (a running window keeps its `from`; `from` may then only stay); `200` with the window. `invalid` per field (`from_after_until`, `until_past`, `too_long`, `too_short`) |
+| `PUT /admin/maintenance` | instance admin | `{from, until, text}`: creates the window, or changes the one that is active or upcoming (a running window keeps its `from`; `from` may then only stay); `200` with the window. `invalid` per field (`from_after_until`, `from_past`, `until_past`, `too_long`, `too_short`) |
 | `DELETE /admin/maintenance` | instance admin | cancels an upcoming window; `200 {"window": null}`; `409 maintenance_running` for a running one, which `end` ends |
 | `POST /admin/maintenance/end` | instance admin | ends a running window now (its `until` becomes now); `200 {"window": null}`; `409 maintenance_not_running` otherwise |
 | `GET /admin/maintenance/changes` | instance admin | every change, newest first, paged (§1.4): `{id, action, window, by, at}`, `action` one of `created`, `changed`, `cancelled`, `ended` |

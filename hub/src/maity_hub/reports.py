@@ -26,6 +26,7 @@ from maity_hub import (
     moderation,
     namespace,
     public_people,
+    public_projects,
     worker_runs,
 )
 from maity_hub import tables as t
@@ -346,17 +347,21 @@ def _project(
 ) -> tuple[str, dict[str, Any]]:
     try:
         project = _member(conn, caller, full_name).project
+        repository_url = project.repository_url
     except ApiError as refused:
         page = _page(conn, pages, f"/{full_name}", "project")
         if refused.code != "not_found" or page is None:
             raise
         project = conn.execute(select(t.project).where(t.project.c.id == page.target_id)).one()
+        # A stranger read the page, which names the repository only while it is public
+        # (§16.9): the copy holds what the reporter could read, not the stored URL.
+        repository_url = public_projects.shown_repository(project)
     owner = namespace.owner_of(conn, project)
     return project.id, {
         "type": "project",
         "full_name": namespace.full_name(conn, project),
         "name": project.name,
-        "repository_url": project.repository_url,
+        "repository_url": repository_url,
         "author": {"id": owner["id"], "handle": owner["handle"]},
     }
 

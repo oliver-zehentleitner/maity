@@ -21,6 +21,7 @@ from tests import test_runners as runners
 from tests.conftest import ClientFactory
 from tests.test_reports import PROJECT, a_card, message, report
 from tests.test_reports import team as team  # noqa: F401  (the fixture)
+from tests.test_two_factor import Clock
 from tests.test_two_factor import moment as moment  # noqa: F401  (the clock fixture)
 
 
@@ -77,6 +78,53 @@ def test_remove_archives_a_project_that_stays_archived(
     # A surface left as it was blocks no other policy change (the badge was on).
     other = owner.patch(f"/projects/{PROJECT}", {"policy": {"subtasks": "direct"}, "reason": "x"})
     assert other.status_code == 200, other.text
+
+
+def test_a_later_hide_leaves_an_earlier_remove_of_a_project_standing(
+    team: dict[str, Any], migrated: Engine, moment: Clock
+) -> None:
+    """Two reports of one project, each with its own hold: the newer `hide` is what the view
+    shows, and the older `remove` still keeps the project archived."""
+    owner = team["owner"]
+    first = report(team["pat"], {"type": "project", "id": PROJECT}).json()
+    assert resolve(team, first["id"], "remove", "scam").status_code == 200
+    moment.move(seconds=1)
+    second = report(team["pat"], {"type": "project", "id": PROJECT}).json()
+    assert resolve(team, second["id"], "hide").status_code == 200
+    shown = owner.get(f"/projects/{PROJECT}").json()
+    assert shown["moderation"]["report_id"] == second["id"]  # the newest hold is the `hide`
+    assert shown["state"] == "archived"
+    held(owner.patch(f"/projects/{PROJECT}", {"state": "build", "reason": "back"}))
+    # Lifting the `remove` leaves the `hide`, which holds no state: the owner reopens it.
+    assert resolve(team, first["id"], "dismiss").status_code == 200
+    back = owner.patch(f"/projects/{PROJECT}", {"state": "build", "reason": "back"})
+    assert back.status_code == 200, back.text
+
+
+def test_a_later_hide_leaves_an_earlier_remove_of_a_card_standing(
+    team: dict[str, Any], migrated: Engine, moment: Clock
+) -> None:
+    owner, pat = team["owner"], team["pat"]
+    card = a_card(team, migrated, title="Free tokens")
+    target = {"type": "card", "id": card, "project": PROJECT}
+    first = report(pat, target).json()
+    assert resolve(team, first["id"], "remove").status_code == 200
+    moment.move(seconds=1)
+    second = report(pat, target).json()
+    assert resolve(team, second["id"], "hide").status_code == 200
+    shown = owner.get(f"/projects/{PROJECT}/tasks/{card}").json()
+    assert shown["status"] == "cancelled"
+    assert shown["moderation"]["report_id"] == second["id"]  # the newest hold is the `hide`
+    held(owner.patch(f"/projects/{PROJECT}/tasks/{card}", {"status": "open"}))
+    with migrated.connect() as conn:
+        # A `hide` alone is no `remove`; any hold at all counts where no action is named.
+        assert moderation.stands(conn, "card", card, "remove")
+        assert moderation.stands(conn, "card", card)
+        assert not moderation.stands(conn, "card", card, "suspend")
+    assert resolve(team, first["id"], "dismiss").status_code == 200
+    with migrated.connect() as conn:
+        assert not moderation.stands(conn, "card", card, "remove")
+        assert moderation.stands(conn, "card", card, "hide")
 
 
 def test_remove_cancels_a_card_and_redacts_a_message(

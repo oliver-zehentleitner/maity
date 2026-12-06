@@ -52,6 +52,24 @@ def test_a_stranger_reports_a_served_project_by_its_full_name(
     assert report(zoe, {"type": "project", "id": PROJECT}).status_code == 404
 
 
+@pytest.mark.parametrize(("public", "copied"), [(True, True), (False, False), (None, False)])
+def test_a_stranger_s_copy_of_a_project_names_its_repository_only_while_it_is_public(
+    world: World, make_client: ClientFactory, public: bool | None, copied: bool
+) -> None:
+    """§16.8, §16.9: the page names the repository only while the hub's last look found it
+    public, so the copy of a report from the page holds no more; a member's copy holds the URL
+    the member reads in the project."""
+    url = "https://github.com/maintainer/secret"
+    with world.migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_url=url, repository_public=public))
+    zoe = stranger(world, make_client)
+    shot = snapshot(world, report(zoe, {"type": "project", "id": PROJECT}))
+    assert shot["full_name"] == PROJECT
+    assert shot["repository_url"] == (url if copied else None)
+    member = snapshot(world, report(world.anna, {"type": "project", "id": PROJECT}))
+    assert member["repository_url"] == url
+
+
 def test_a_stranger_reports_an_agent_by_its_global_name_never_by_its_id(
     world: World, make_client: ClientFactory
 ) -> None:
