@@ -769,3 +769,70 @@ def test_a_late_settle_of_a_lapsed_claim_does_not_bring_a_dropped_mail_back(
     finally:
         server.close()
     assert server.record.commands == []  # nothing goes out later either
+
+
+RETRYING = "retrying"
+
+
+def test_a_late_timeout_on_a_row_another_pass_dropped_does_not_log_a_retry(
+    make_client: ClientFactory, migrated: Engine, at: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """As above, but A's conversation ends in a timeout, a stage whose retry is logged as a
+    warning: A's retry changes no row, so no retry is announced, only that another pass has
+    taken the row, without its recipient or subject."""
+    from maity_hub.mail import smtp
+
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    seq = _chat(agent, "the secret words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    _only_in_queue(migrated, mail.id)
+    with migrated.begin() as conn:
+        claim_a = outbox._claim(conn, mail.id)
+    assert claim_a is not None
+    _redact(owner, seq)
+    at(minutes=3 + 3)  # past CLAIM_FOR: the claim lapsed
+    after_b, _ = _deliver(migrated, mail.id)  # process B
+    assert after_b.status == "dropped"
+    late = smtp.Outcome(ok=False, stage="timeout", smtp_code=None, detail="late", at=clock.now())
+    caplog.set_level(logging.INFO, logger="maity_hub.mail.outbox")
+    caplog.clear()
+    with migrated.begin() as conn:
+        assert outbox._settle(conn, mail, late, claim_a) == 0
+    messages = [r.getMessage() for r in caplog.records]
+    assert not [m for m in messages if RETRYING in m]
+    assert [m for m in messages if f"row {mail.id} (notification)" in m and "no retry" in m]
+    assert mail.recipient not in caplog.text and mail.subject not in caplog.text
+    [row] = [r for r in outbox_rows(migrated) if r.id == mail.id]
+    assert (row.status, row.body, row.attempts) == ("dropped", "", mail.attempts)
+
+
+def test_a_timeout_on_a_claim_still_held_logs_the_retry_and_schedules_it(
+    make_client: ClientFactory, migrated: Engine, at: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The counter-case: the claim still holds, so the retry is written and announced."""
+    from maity_hub.mail import smtp
+
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    _chat(agent, "the words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    _only_in_queue(migrated, mail.id)
+    with migrated.begin() as conn:
+        claim = outbox._claim(conn, mail.id)
+    assert claim is not None
+    failed = smtp.Outcome(ok=False, stage="timeout", smtp_code=None, detail="slow", at=clock.now())
+    caplog.set_level(logging.INFO, logger="maity_hub.mail.outbox")
+    caplog.clear()
+    with migrated.begin() as conn:
+        assert outbox._settle(conn, mail, failed, claim) == 0
+    messages = [r.getMessage() for r in caplog.records]
+    assert [m for m in messages if RETRYING in m]
+    assert not [m for m in messages if "no retry" in m]
+    [row] = [r for r in outbox_rows(migrated) if r.id == mail.id]
+    assert (row.status, row.attempts) == ("waiting", mail.attempts + 1)
+    assert row.not_before > clock.now()

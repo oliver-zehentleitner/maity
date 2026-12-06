@@ -7767,6 +7767,195 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && a.querySelector("svg") && a.querySelector("svg").getAttribute("aria-hidden") === "true"
       && a.querySelector("svg path").getAttribute("fill-rule") === "evenodd"),
     "chat list: New group chat and Message the project are icon links named by their text, with it as the tooltip");
+  // A read that only fills one control says its failure under that control, with Try again, and an
+  // empty answer says nothing (tsk-ampersnvpg34, js/app.js readNote): the cards a message may be
+  // about, and the project's roles a card may need (the new card form and the opened card).
+  {
+    const frAll = win.Maity.api.getAll, frGet = win.Maity.api.get, frPost = win.Maity.api.post, frPatch = win.Maity.api.patch;
+    const frFocused = document.activeElement;
+    const frCardsPath = "/projects/maintainer/maity/tasks?status=proposed,open,in_progress,blocked,review";
+    const frRolesPath = "/projects/maintainer/maity/roles";
+    const frDown = (what, p) => Promise.reject(new win.Maity.api.ApiError(what + " down", 503, p, "unavailable"));
+    // Each looks its element up and answers without it too, so a case whose line or button is
+    // missing fails with what it found instead of throwing.
+    const frValues = (id) => { const select = byId(id); return select ? select.querySelectorAll("option").map((o) => o.attrs.value) : []; };
+    const frSays = (id) => { const note = byId(id); return note ? text(note) : "no note"; };
+    const frEmpty = (id) => { const note = byId(id); return !!note && note.childNodes.length === 0; };
+    const frRetry = (root) => (root && btn(root, "Try again")) || null;
+    const frSet = (id, value) => { const field = byId(id); if (field) field.value = value; };
+    const frSubmit = (form) => { if (form) form.dispatch("submit"); };
+    const frPanelForm = () => { const panel = main.querySelector("aside.card-panel"); return (panel && panel.querySelector("form.card-family-form")) || null; };
+    const frPosts = [];
+    win.Maity.api.post = (p, b) => { frPosts.push([p, b]); return Promise.resolve({ payload: {} }); };
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frDown("cards", p) : frAll(p, ...rest));
+    await go("#/maintainer/maity/message"); for (let k = 0; k < 2; k++) await tick();
+    const frMessageForm = () => main.querySelector("form.message-form");
+    const frCardNote = () => byId("message-card-read") || null;
+    frSet("message-body", "Without a card.");
+    frSubmit(frMessageForm()); for (let k = 0; k < 4; k++) await tick();
+    const frCardSelect = byId("message-card") || null, frBody = byId("message-body") || null;
+    expect(!!frCardNote() && !!frCardSelect && frCardNote().getAttribute("role") === "status" && frCardSelect.nextSibling === frCardNote()
+      && frCardSelect.getAttribute("aria-describedby") === "message-card-read"
+      && frSays("message-card-read").includes("The cards could not be read: cards down") && !!frRetry(frCardNote())
+      && JSON.stringify(frValues("message-card")) === JSON.stringify([""])
+      && JSON.stringify(frPosts) === JSON.stringify([["/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "Without a card." }]]),
+      "message: a failed read of the cards is said under the picker, the form still sends without a card (" + frSays("message-card-read") + ") " + JSON.stringify(frPosts));
+    // A second failure: the same line with the new reason, the same button usable again, the focus back on it.
+    const frAgain = frRetry(frCardNote());
+    const frAsked = [];
+    let frRefocused = false;
+    win.Maity.api.getAll = (p, ...rest) => { frAsked.push(p); return p === frCardsPath ? frDown("cards still", p) : frAll(p, ...rest); };
+    if (frAgain) { frAgain.focus = function () { frRefocused = true; document.activeElement = this; }; document.activeElement = frAgain; frAgain.click(); }
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && frAsked.filter((p) => p === frCardsPath).length === 1 && frSays("message-card-read").includes("The cards could not be read: cards still down")
+      && !frSays("message-card-read").includes("cards down") && frRetry(frCardNote()) === frAgain && frAgain.disabled === false && frRefocused
+      && JSON.stringify(frValues("message-card")) === JSON.stringify([""]),
+      "message: a second failed read keeps the line with the new reason and Try again usable (" + frSays("message-card-read") + ") "
+        + (frAgain ? "disabled " + frAgain.disabled + ", focus back " + frRefocused : "no button") + " " + JSON.stringify(frAsked));
+    // The focus moves at settlement only for a reader who stayed (tsk-ampersnvpg34, review of PR
+    // #2437): a read this test answers when it wants, the reader moving into the message meanwhile.
+    // Its rejection is always handled here too: where nothing reads it (the code before this
+    // change has no Try again), it is no unhandled rejection that ends the run, and the case
+    // fails by its expect like the others; whoever does read it still gets the rejection.
+    const frHeld = () => {
+      const d = {};
+      d.promise = new Promise((resolve, reject) => { d.resolve = resolve; d.reject = reject; });
+      d.promise.catch(() => {});
+      return d;
+    };
+    const frLate = (what) => new win.Maity.api.ApiError(what + " down", 503, frCardsPath, "unavailable");
+    let frPending = frHeld();
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frPending.promise : frAll(p, ...rest));
+    frRefocused = false;
+    if (frAgain) { document.activeElement = frAgain; frAgain.click(); }
+    await tick();
+    document.activeElement = frBody;
+    frPending.reject(frLate("cards late"));
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && !!frBody && document.activeElement === frBody && !frRefocused && frAgain.disabled === false
+      && frSays("message-card-read").includes("The cards could not be read: cards late down") && frRetry(frCardNote()) === frAgain,
+      "message: a failed Try again leaves the focus in the message the reader moved to, the button usable again ("
+        + frSays("message-card-read") + ") focus back " + frRefocused + ", on the body " + (document.activeElement === frBody));
+    document.activeElement = frFocused;
+    // The control: who stayed gets the button back, also where the browser dropped the focus
+    // from the disabled button onto the page.
+    frPending = frHeld();
+    frRefocused = false;
+    if (frAgain) { document.activeElement = frAgain; frAgain.click(); }
+    await tick();
+    document.activeElement = document.body;
+    frPending.reject(frLate("cards later"));
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && frRefocused && document.activeElement === frAgain && frAgain.disabled === false
+      && frSays("message-card-read").includes("The cards could not be read: cards later down"),
+      "message: a failed Try again gives the focus back to the button to a reader who stayed (" + frSays("message-card-read") + ") focus back " + frRefocused);
+    document.activeElement = frFocused;
+    // Try again: that read alone, into the form as it stands, the focus to the picker since the button goes.
+    const frOpen = (await frAll(frCardsPath)).items.map((t) => t.id);
+    if (frBody) frBody.value = "Typed before the retry.";
+    frSet("message-to", "role:reviewer");
+    frAsked.length = 0;
+    win.Maity.api.getAll = (p, ...rest) => { frAsked.push(p); return frAll(p, ...rest); };
+    if (frCardSelect) frCardSelect.focus = function () { document.activeElement = this; };
+    if (frAgain) { document.activeElement = frAgain; frAgain.click(); }
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && !!frCardSelect && !!frBody && frAsked.filter((p) => p === frCardsPath).length === 1
+      && frOpen.length > 0 && JSON.stringify(frValues("message-card")) === JSON.stringify([""].concat(frOpen))
+      && frEmpty("message-card-read") && !frRetry(frMessageForm()) && document.activeElement === frCardSelect
+      && byId("message-card") === frCardSelect && byId("message-body") === frBody && frBody.value === "Typed before the retry." && byId("message-to").value === "role:reviewer",
+      "message: Try again reads the cards alone and offers them, the typed text kept (" + frSays("message-card-read") + ") "
+        + (frAgain ? "" : "no button ") + JSON.stringify(frAsked) + " " + JSON.stringify(frValues("message-card")));
+    if (frBody) frBody.value = "";
+    document.activeElement = frFocused;
+    // A Try again that succeeds after the reader moved into the message: the picker is filled,
+    // the focus stays in the message.
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frDown("cards", p) : frAll(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/message"); for (let k = 0; k < 2; k++) await tick();
+    const frMovedAgain = frRetry(frCardNote()), frMovedSelect = byId("message-card") || null, frMovedBody = byId("message-body") || null;
+    let frMovedPicked = false;
+    if (frMovedSelect) frMovedSelect.focus = function () { frMovedPicked = true; document.activeElement = this; };
+    frPending = frHeld();
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frPending.promise : frAll(p, ...rest));
+    if (frMovedAgain) { document.activeElement = frMovedAgain; frMovedAgain.click(); }
+    await tick();
+    document.activeElement = frMovedBody;
+    frPending.resolve(await frAll(frCardsPath));
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frMovedAgain && !!frMovedBody && document.activeElement === frMovedBody && !frMovedPicked
+      && JSON.stringify(frValues("message-card")) === JSON.stringify([""].concat(frOpen)) && frEmpty("message-card-read"),
+      "message: a Try again that succeeds leaves the focus in the message the reader moved to, the cards offered ("
+        + frSays("message-card-read") + ") picker focused " + frMovedPicked + " " + JSON.stringify(frValues("message-card")));
+    document.activeElement = frFocused;
+    // A guard, true before this change too: an empty answer is no failure, so nothing says one.
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? Promise.resolve({ items: [], next_cursor: null }) : frAll(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/message"); for (let k = 0; k < 2; k++) await tick();
+    expect(!!frMessageForm() && !!byId("message-card") && JSON.stringify(frValues("message-card")) === JSON.stringify([""])
+      && !frRetry(frMessageForm()) && !/could not be read/i.test(text(main)),
+      "message: a project with no open cards says nothing under the picker " + JSON.stringify(frValues("message-card")));
+    win.Maity.api.getAll = frAll; win.Maity.api.post = frPost;
+
+    // The roles a card may need: the new card form.
+    const frRoles = { builtin: [], custom: [{ name: "auditor", base: "reviewer", description: "" }], version: 1 };
+    const frRoleNote = (id) => {
+      const select = byId(id), note = byId(id + "-read");
+      return !!(select && note && select.nextSibling === note && note.getAttribute("role") === "status" && select.getAttribute("aria-describedby") === id + "-read"
+        && text(note).includes("Could not read the roles: roles down") && btn(note, "Try again")
+        && frValues(id).includes("tester") && !frValues(id).includes("auditor"));
+    };
+    const frClickRetry = (id) => { const again = frRetry(byId(id + "-read") || null); if (again) again.click(); };
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? frDown("roles", p) : frGet(p, ...rest));
+    await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+    const frNewOpen = btn(main, "New card");
+    if (!main.querySelector("form.new-card") && frNewOpen) { frNewOpen.click(); for (let k = 0; k < 3; k++) await tick(); }
+    const frNewForm = () => main.querySelector("form.new-card");
+    const frNewSaid = frRoleNote("new-card-needs"), frNewLine = frSays("new-card-needs-read");
+    frSet("new-card-needs", "tester");
+    // Answered when the test wants, the reader moved into the card's text meanwhile: the
+    // roles arrive, the focus stays in the text (tsk-ampersnvpg34, review of PR #2437).
+    const frRolesHeld = frHeld();
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? frRolesHeld.promise : frGet(p, ...rest));
+    const frNewSelect = byId("new-card-needs") || null, frNewBody = byId("new-card-body") || null;
+    const frNewAgain = frRetry(byId("new-card-needs-read") || null);
+    let frNewPicked = false;
+    if (frNewSelect) frNewSelect.focus = function () { frNewPicked = true; document.activeElement = this; };
+    if (frNewAgain) { document.activeElement = frNewAgain; frNewAgain.click(); }
+    await tick();
+    document.activeElement = frNewBody;
+    frRolesHeld.resolve(frRoles);
+    for (let k = 0; k < 3; k++) await tick();
+    expect(frNewSaid && !!byId("new-card-needs") && frValues("new-card-needs").includes("auditor") && byId("new-card-needs").value === "tester"
+      && frEmpty("new-card-needs-read") && !frRetry(frNewForm()) && !!frNewBody && document.activeElement === frNewBody && !frNewPicked,
+      "new card: a failed read of the roles is said under Needs, Try again adds the project's roles, the choice kept, the focus left in the text the reader moved to ("
+        + frNewLine + ") after: (" + frSays("new-card-needs-read") + ") " + JSON.stringify(frValues("new-card-needs")) + " Needs focused " + frNewPicked);
+    document.activeElement = frFocused;
+    const frCancel = frNewForm() ? btn(frNewForm(), "Cancel") : null;
+    if (frCancel) { frCancel.click(); await tick(); }
+
+    // The opened card: the same, and its form saves the role that arrived.
+    const frPatches = [];
+    win.Maity.api.patch = (p, b) => { frPatches.push([p, b]); return Promise.resolve({}); };
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? frDown("roles", p) : frGet(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/tasks/tsk-0006"); for (let k = 0; k < 6; k++) await tick();
+    const frPanelSaid = frRoleNote("card-needs-tsk-0006"), frPanelLine = frSays("card-needs-tsk-0006-read");
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? Promise.resolve(frRoles) : frGet(p, ...rest));
+    frClickRetry("card-needs-tsk-0006");
+    for (let k = 0; k < 3; k++) await tick();
+    const frPanelAdded = frValues("card-needs-tsk-0006").includes("auditor") && frEmpty("card-needs-tsk-0006-read") && !frRetry(frPanelForm());
+    frSet("card-needs-tsk-0006", "auditor");
+    frSubmit(frPanelForm()); for (let k = 0; k < 6; k++) await tick();
+    expect(frPanelSaid && frPanelAdded && JSON.stringify(frPatches) === JSON.stringify([["/projects/maintainer/maity/tasks/tsk-0006", { needs: "auditor" }]]),
+      "card panel: a failed read of the roles is said under Needs, Try again adds the project's roles, and Save still sends (" + frPanelLine + ") added "
+        + frPanelAdded + " " + JSON.stringify(frPatches));
+    win.Maity.api.patch = frPatch;
+    // A guard, true before this change too: a project without roles of its own is no failure, so nothing says one.
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? Promise.resolve({ builtin: [], custom: [], version: 0 }) : frGet(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/tasks/tsk-0006"); for (let k = 0; k < 6; k++) await tick();
+    expect(!!frPanelForm() && frValues("card-needs-tsk-0006").includes("tester") && !frValues("card-needs-tsk-0006").includes("auditor")
+      && !frRetry(frPanelForm()) && !/Could not read the roles/.test(text(main)),
+      "needs: no project roles says nothing " + JSON.stringify(frValues("card-needs-tsk-0006")));
+    win.Maity.api.get = frGet;
+    await go("#/maintainer/maity/inbox");
+  }
   const msgPosts = [];
   const mPost0 = win.Maity.api.post;
   win.Maity.api.post = (p, b) => { msgPosts.push([p, b]); return mPost0(p, b); };

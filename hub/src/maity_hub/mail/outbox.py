@@ -484,12 +484,22 @@ def _settle(
         _finish(conn, row.id, "dropped", claim=claim)
         return 0
     backoff = timedelta(minutes=min(60, 2**attempts))
-    conn.execute(
+    scheduled = conn.execute(
         update(t.mail_outbox)
         .where(_fenced(row.id, claim))
         .values(status="waiting", attempts=attempts, not_before=clock.now() + backoff)
-    )
-    if outcome.stage in SETTING_STAGES:
+    ).rowcount
+    if scheduled != 1:
+        # The claim lapsed during the send and another pass took the row: no retry is
+        # scheduled, so none is announced.
+        log.info(
+            "mail: outbox row %s (%s) failed at stage %s; another pass has taken it since, "
+            "no retry scheduled",
+            row.id,
+            row.kind,
+            outcome.stage,
+        )
+    elif outcome.stage in SETTING_STAGES:
         log.warning("mail: sending failed at stage %s; retrying", outcome.stage)
     return 0
 
