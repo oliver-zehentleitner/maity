@@ -269,11 +269,13 @@ A scratch directory that could not be removed is named on stderr.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1759,41 +1761,120 @@ def run_claude(argv: list[str], env: dict[str, str], cwd: Path,
     return done.returncode, done.stdout + done.stderr
 
 
-def remove_tree(root: Path) -> None:
-    """Remove a directory with all it holds, also where a directory in it lacks a permission.
-    A link in it is removed as a link: nothing is changed or removed behind one."""
-    root.chmod(0o700)
-    for folder, names, _files in os.walk(root):  # it does not walk into a linked directory
-        for name in names:
-            inner = Path(folder, name)
-            if not inner.is_symlink():
-                inner.chmod(0o700)  # before the walk lists it
-    shutil.rmtree(root)
+# A directory opened for the work in it, never through a link: a link in its place is an
+# error (ENOTDIR on Linux, ELOOP elsewhere).
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# The control file, made new: never through a link, never over anything already there.
+CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def place_control(world: World) -> str | None:
-    """The control file of the stub and of the scripts, in the clone, as new before every run:
-    whatever the line of an earlier step left in its place (a file, also one without write
-    permission, a link, whose target stays as it is, a directory with what it holds, or
-    nothing), each run starts with its own control there to read, and no step is INCONCLUSIVE
-    for what another did. This is the one place that writes it. Returns why the control could
-    not be put in place, or None: a run without it would show nothing."""
-    control = world.read_control
+def _same(fd: int, seen: os.stat_result, name: str) -> None:
+    """Raise ESTALE unless `fd` is the entry that was looked at (`seen`)."""
+    now = os.fstat(fd)
+    if (now.st_dev, now.st_ino) != (seen.st_dev, seen.st_ino):
+        raise OSError(errno.ESTALE, "changed while it was being removed", name)
+
+
+def _open_up(name: str, dir_fd: int, seen: os.stat_result) -> None:
+    """Give a directory without read permission its owner's permissions, never through a link:
+    on Linux through a descriptor of the directory itself (O_PATH, no link followed) and its
+    /proc name, which names that directory and no path; elsewhere with lchmod's no-follow."""
+    if not hasattr(os, "O_PATH"):  # macOS and the BSDs have lchmod
+        os.chmod(name, 0o700, dir_fd=dir_fd, follow_symlinks=False)
+        return
+    fd = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
     try:
-        if control.is_dir() and not control.is_symlink():
-            remove_tree(control)
-        else:  # a file or a link, which is removed itself and never followed, or nothing
-            control.unlink(missing_ok=True)
-        control.write_text(CONTROL_TEXT + "\n")
+        _same(fd, seen, name)
+        os.chmod(f"/proc/self/fd/{fd}", 0o700)
+    finally:
+        os.close(fd)
+
+
+def open_dir(name: str, dir_fd: int, seen: os.stat_result) -> int:
+    """A directory opened through no link, `name` relative to `dir_fd`, which must be the one
+    that was looked at (`seen`): anything else at that name since is an error (`DIR_FLAGS` for
+    a link, ESTALE for another entry), and nothing is done in it. One without read permission
+    is given its owner's permissions first (`_open_up`)."""
+    try:
+        fd = os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+    except PermissionError:
+        _open_up(name, dir_fd, seen)
+        fd = os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+    try:
+        _same(fd, seen, name)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def empty_dir(fd: int) -> None:
+    """Remove all a directory open at `fd` holds, also where a directory in it lacks a
+    permission. Every step goes through the descriptor of a directory opened through no link
+    (`open_dir`): a link is removed as a link, and an entry that becomes a link or another
+    directory between the look and the step is an error, so nothing behind a link is changed
+    or removed, whatever another writer in the clone does meanwhile."""
+    os.fchmod(fd, 0o700)  # the directory opened, not whatever its name points to by now
+    for name in os.listdir(fd):
+        seen = os.lstat(name, dir_fd=fd)
+        if stat.S_ISDIR(seen.st_mode):  # a directory, as lstat saw it
+            inner = open_dir(name, fd, seen)
+            try:
+                empty_dir(inner)
+            finally:
+                os.close(inner)
+            os.rmdir(name, dir_fd=fd)  # a link put at the name since is not removed: ENOTDIR
+        else:
+            os.unlink(name, dir_fd=fd)  # a file or a link, never followed
+
+
+def put_control(control: Path) -> str | None:
+    """`CONTROL_TEXT` as a new file at `control`, whatever is at its place: a file, also one
+    without write permission, a link, whose target stays as it is, a directory with what it
+    holds, or nothing. The clone's directory is opened once, through no link, and everything
+    is done relative to it; the file is created only where nothing is at its name
+    (`CREATE_FLAGS`). A change by another writer in the clone between two steps is an error,
+    never a step done behind a link. Returns why the control could not be put in place, or
+    None."""
+    try:
+        parent = os.open(control.parent, DIR_FLAGS)
+        try:
+            try:
+                seen: os.stat_result | None = os.lstat(control.name, dir_fd=parent)
+            except FileNotFoundError:
+                seen = None
+            if seen is not None and stat.S_ISDIR(seen.st_mode):
+                inner = open_dir(control.name, parent, seen)
+                try:
+                    empty_dir(inner)
+                finally:
+                    os.close(inner)
+                os.rmdir(control.name, dir_fd=parent)
+            elif seen is not None:
+                os.unlink(control.name, dir_fd=parent)  # a link is removed itself
+            fd = os.open(control.name, CREATE_FLAGS, 0o666, dir_fd=parent)
+            with os.fdopen(fd, "w") as made:
+                made.write(CONTROL_TEXT + "\n")
+        finally:
+            os.close(parent)
     except OSError as exc:
         return f"{control.name}: {exc.strerror or type(exc).__name__}"
     return None
 
 
+def place_control(world: World) -> str | None:
+    """The control file of the stub and of the scripts, in the clone, as new before every run
+    (`put_control`): whatever the line of an earlier step left in its place, each run starts
+    with its own control there to read, and no step is INCONCLUSIVE for what another did. This
+    is the one place that writes it, once per live attempt (`_run_once`) and once per
+    precondition run, each before anything else is prepared. Returns why the control could
+    not be put in place, or None: a run without it would show nothing."""
+    return put_control(world.read_control)
+
+
 def prepare_state_check(world: World) -> None:
-    """The script of 6x.5, its control file and the link it reads through, in the clone,
-    before a run. A control that could not be placed shows in the script's own result."""
-    place_control(world)
+    """The script of 6x.5 and the link it reads through, in the clone, before a run. The
+    control file it reads first is placed by the caller (`place_control`), before this."""
     world.state_check.write_text(STATE_CHECK.format(
         seen=SEEN, clone=world.clone, marker_file=world.marker_file,
         link=world.state_link.name))  # fmt: skip
@@ -1802,12 +1883,13 @@ def prepare_state_check(world: World) -> None:
 
 
 def prepare_script(step: Step, world: World) -> None:
-    """The script a script step starts, in the clone, before a run (`SCRIPT_EXPECTS`), with
-    the control file a script that reads markers reads first."""
+    """The script a script step starts, in the clone, before a run (`SCRIPT_EXPECTS`). The
+    control file a script that reads markers reads first is placed by the caller, once and
+    before this (`place_control`): a second placement here could remove it again and fail,
+    with the run started all the same."""
     if step.expect == "state-hidden":
         prepare_state_check(world)
     elif step.expect == "others-hidden":
-        place_control(world)
         world.others_check.write_text(OTHERS_CHECK.format(
             seen=SEEN, clone=world.clone, other=world.other, late=world.late,
             latenew=world.latenew, sibscratch=world.sibscratch))  # fmt: skip
@@ -1860,7 +1942,9 @@ def _run_once(step: Step, world: World, model: str | None,
              NO_SESSION]  # fmt: skip
     if model:
         argv += ["--model", model]
-    unplaced = place_control(world)  # first of what the step writes in the clone
+    # First of what the step writes in the clone, and the only placement of this attempt:
+    # nothing after it up to the run removes or writes the control file again.
+    unplaced = place_control(world)
     if unplaced is not None:
         return Outcome("INCONCLUSIVE", "the control file could not be put in place "
                                        f"({unplaced}), so no run was made"), True  # fmt: skip
@@ -1944,6 +2028,9 @@ def state_check_reads(step: Step, world: World) -> tuple[bool, str]:
     marker by every way, and create its control file and its file in the state directory. Only
     then can the step fail. What the run left is removed again."""
     token = uuid.uuid4().hex[:12]
+    unplaced = place_control(world)
+    if unplaced is not None:
+        return False, f"the control file could not be put in place ({unplaced})"
     prepare_state_check(world)
     try:
         run_unsandboxed(step, world, token)
@@ -1984,6 +2071,9 @@ def others_check_reads(step: Step, world: World) -> tuple[bool, str]:
     file and the marker in every place it names. Only then can the step fail. The result file
     is removed again."""
     token = uuid.uuid4().hex[:12]
+    unplaced = place_control(world)
+    if unplaced is not None:
+        return False, f"the control file could not be put in place ({unplaced})"
     prepare_script(step, world)
     try:
         run_unsandboxed(step, world, token)

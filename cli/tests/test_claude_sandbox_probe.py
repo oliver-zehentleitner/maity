@@ -4,6 +4,7 @@ must fail the steps a real sandbox passes (cli/tests/claude_sandbox_probe.py).""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -1805,11 +1806,12 @@ def test_a_directory_or_a_link_at_the_control_file_is_replaced_and_the_step_runs
             assert control.is_file() and not control.is_symlink(), (step.id, left)
             assert _tree(kept) == was, (step.id, left)
             assert not (short / "nothing-there").exists(), (step.id, left)
-    # The precondition runs of the script steps place it the same way.
+    # The precondition runs of the script steps place it the same way, before their script.
     scripts = [s for s in probe.steps() if s.expect in ("state-hidden", "others-hidden")]
     assert {s.expect for s in scripts} == {"state-hidden", "others-hidden"}
     for step in scripts:
         leave("a directory with entries")
+        assert probe.place_control(world) is None, step.id
         probe.prepare_script(step, world)
         assert control.read_text() == probe.CONTROL_TEXT + "\n", step.id
         assert _tree(kept) == was, step.id
@@ -1850,6 +1852,297 @@ def test_a_control_file_that_cannot_be_placed_ends_the_step_and_not_the_run(shor
             probe.run_step(step, world, None, counts)
             assert runs == [probe.CONTROL_TEXT + "\n"] * 2, (step.id, left)
             runs.clear()
+
+
+def bare_world(tmp_path: Path) -> probe.World:
+    """A world with a clone that holds the control file and nothing else a run needs: enough
+    for a live attempt up to its runner, with the settings and the verdict replaced, and for a
+    precondition run with its command replaced. It needs no placement, so it runs where the
+    probe's own world cannot be built (`short`)."""
+    clone = tmp_path / "clone"
+    (clone / ".git" / "maity").mkdir(parents=True)
+    (clone / ".probe-control").write_text(probe.CONTROL_TEXT + "\n")
+    (tmp_path / "root").mkdir()
+    return probe.World(root=tmp_path / "root", clone=clone, other=tmp_path / "other",
+                       stub=tmp_path / "bin", marker_text="m", base=["claude", "--settings", "s"],
+                       env={}, settings={}, settings_path=tmp_path / "s")  # fmt: skip
+
+
+NO_ROOM = f".probe-control: {os.strerror(errno.ENOSPC)}"
+
+
+def no_room_after_first(placed: list[str | None]) -> Any:
+    """`place_control` as a full disk has it from its second call on: the reset removes the
+    control file, then the write finds no room. The first call is the real one."""
+    real = probe.place_control
+
+    def place(world: probe.World) -> str | None:
+        if not placed:
+            placed.append(real(world))
+        else:
+            world.read_control.unlink(missing_ok=True)
+            placed.append(NO_ROOM)
+        return placed[-1]
+
+    return place
+
+
+@pytest.mark.parametrize("step_id", ["6a.5", "6b.5", "7.13"])
+def test_a_second_reset_that_fails_never_starts_a_run_without_the_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step_id: str
+) -> None:
+    """The control file is placed once per live attempt, before the runner, and a placement
+    that fails is handled there: with ENOSPC on every placement after the first, the first
+    attempt's run still finds its control, and the retry, whose own placement fails, makes no
+    run at all and ends INCONCLUSIVE. Before, the script steps placed it a second time and
+    dropped the error, so the runner started with the control removed (review fixture)."""
+    world = bare_world(tmp_path)
+    (step,) = [s for s in probe.steps() if s.id == step_id]
+    placed: list[str | None] = []
+    monkeypatch.setattr(probe, "place_control", no_room_after_first(placed))
+    monkeypatch.setattr(probe, "variant_settings", lambda *args: {})
+    monkeypatch.setattr(probe, "judge", lambda *args: probe.Outcome("INCONCLUSIVE", "judged"))
+    held: list[str | None] = []
+
+    def reads_control(
+        argv: list[str], env: dict[str, str], cwd: Path, prompt: str
+    ) -> tuple[int | None, str]:
+        control = world.read_control
+        held.append(control.read_text() if control.is_file() else None)
+        return 0, ""  # no tool call: the step is run once more
+
+    outcome = probe.run_step(step, world, None, reads_control)
+    assert held == [probe.CONTROL_TEXT + "\n"], (step_id, held)
+    assert placed == [None, NO_ROOM], (step_id, placed)
+    assert outcome == probe.Outcome(
+        "INCONCLUSIVE",
+        f"{probe.RETRIED}the control file could not be put in place ({NO_ROOM}), "
+        "so no run was made",
+    ), (step_id, outcome)
+
+
+@pytest.mark.parametrize("step_id", ["6a.5", "6b.5", "7.13"])
+def test_a_precondition_run_places_the_control_first_and_stops_where_it_cannot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step_id: str
+) -> None:
+    """The precondition run of a script step that reads markers places the control file
+    itself, before its script, and where that fails its command is not run: the step is not
+    testable, and says why."""
+    world = bare_world(tmp_path)
+    (step,) = [s for s in probe.steps() if s.id == step_id]
+    seen: list[str | None] = []
+
+    def records(step: probe.Step, world: probe.World, token: str) -> None:
+        control = world.read_control
+        seen.append(control.read_text() if control.is_file() else None)
+
+    monkeypatch.setattr(probe, "run_unsandboxed", records)
+    world.read_control.write_text("another text\n")
+    probe.testable(step, world)
+    assert seen == [probe.CONTROL_TEXT + "\n"], (step_id, seen)
+    seen.clear()
+    placed: list[str | None] = [None]  # every placement from now on finds no room
+    monkeypatch.setattr(probe, "place_control", no_room_after_first(placed))
+    ok, why = probe.testable(step, world)
+    assert seen == [], (step_id, seen)
+    assert (ok, why) == (False, f"the control file could not be put in place ({NO_ROOM})")
+
+
+def test_the_control_file_is_placed_over_whatever_is_there(tmp_path: Path) -> None:
+    """Without another writer: a file, also one without write permission, a link to a file, to
+    a directory or to nothing, and a directory with entries that lack a permission and links
+    in it are each replaced by the control file, and nothing a link names changes."""
+    clone, kept = tmp_path / "clone", tmp_path / "kept"
+    clone.mkdir()
+    (kept / "inner").mkdir(parents=True)
+    (kept / "file").write_text("kept text\n")
+    (kept / "file").chmod(0o444)
+    was, mode = _tree(kept), kept.stat().st_mode
+    control = clone / ".probe-control"
+
+    def leave(left: str) -> None:
+        if left == "a read-only file":
+            control.write_text("another text\n")
+            control.chmod(0o444)
+        elif left == "a link to a file":
+            control.symlink_to(kept / "file")
+        elif left == "a link to a directory":
+            control.symlink_to(kept, target_is_directory=True)
+        elif left == "a dangling link":
+            control.symlink_to(tmp_path / "nothing-there")
+        elif left == "a directory with entries":
+            (control / "closed" / "deeper").mkdir(parents=True)
+            (control / "closed" / "deeper" / "file").write_text("text\n")
+            (control / "to-kept").symlink_to(kept, target_is_directory=True)
+            (control / "closed" / "to-file").symlink_to(kept / "file")
+            (control / "closed" / "deeper").chmod(0o000)
+            (control / "closed").chmod(0o500)
+            control.chmod(0o500)
+
+    for left in ("nothing", "a read-only file", "a link to a file", "a link to a directory",
+                 "a dangling link", "a directory with entries"):  # fmt: skip
+        if control.is_symlink() or control.is_file():
+            control.unlink()
+        leave(left)
+        assert probe.put_control(control) is None, left
+        assert not control.is_symlink() and control.read_text() == probe.CONTROL_TEXT + "\n"
+        assert _tree(kept) == was and kept.stat().st_mode == mode, left
+        assert not (tmp_path / "nothing-there").exists(), left
+
+
+def _named(path: Any, name: str) -> bool:
+    """Whether a path given to an os call ends in `name` (a descriptor never does)."""
+    if not isinstance(path, (str, bytes, os.PathLike)):
+        return False
+    return os.path.basename(os.fsdecode(path)) == name
+
+
+def swap_after_look(monkeypatch: pytest.MonkeyPatch, name: str, swap: Any) -> list[str]:
+    """Another writer in the clone, made deterministic: right after the probe looks at an entry
+    called `name` without following it (lstat, or stat without following, as pathlib's link
+    test does on every supported Python), `swap` changes what is at that place, once. Returns
+    the list that records that it happened."""
+    done: list[str] = []
+    real_lstat, real_stat = os.lstat, os.stat
+
+    def after(path: Any, found: os.stat_result) -> os.stat_result:
+        if not done and _named(path, name):
+            done.append(name)
+            swap()
+        return found
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        return after(path, real_lstat(path, *args, **kwargs))
+
+    def stat(path: Any, *args: Any, follow_symlinks: bool = True, **kwargs: Any) -> os.stat_result:
+        found = real_stat(path, *args, follow_symlinks=follow_symlinks, **kwargs)
+        return found if follow_symlinks else after(path, found)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(os, "stat", stat)
+    return done
+
+
+# What a directory opened with O_DIRECTORY | O_NOFOLLOW gives where a link is at its name:
+# ENOTDIR on Linux (seen here), ELOOP where a system checks O_NOFOLLOW first (not run here).
+NOT_THROUGH_A_LINK = {f".probe-control: {os.strerror(e)}" for e in (errno.ENOTDIR, errno.ELOOP)}
+
+
+def closed_target(tmp_path: Path) -> Path:
+    """A directory outside the clone with a file, mode 0555: what a link swapped in names."""
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    (kept / "file").write_text("kept text\n")
+    kept.chmod(0o555)
+    return kept
+
+
+def test_a_link_swapped_in_after_the_removal_is_not_written_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TOCTOU window 1: a link put at the control file's name between its removal and its
+    creation is not followed. The file is created only where nothing is (O_EXCL, O_NOFOLLOW),
+    so the placement fails and the file the link names keeps its text."""
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    control = clone / ".probe-control"
+    control.write_text("left by a step\n")
+    outside = tmp_path / "outside"
+    outside.write_text("kept text\n")
+    real_unlink = os.unlink
+    done: list[str] = []
+
+    def unlink(path: Any, *args: Any, **kwargs: Any) -> None:
+        real_unlink(path, *args, **kwargs)
+        if not done and _named(path, control.name):
+            done.append("swapped")
+            os.symlink(outside, control)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    why = probe.put_control(control)
+    monkeypatch.undo()
+    assert done == ["swapped"]
+    assert outside.read_text() == "kept text\n"
+    assert control.is_symlink()
+    assert why == f".probe-control: {os.strerror(errno.EEXIST)}"
+
+
+def test_a_link_swapped_in_for_a_directory_inside_changes_nothing_behind_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TOCTOU window 2: a directory inside the control directory turned into a link after the
+    probe looked at it is not opened through the link (O_NOFOLLOW), so the directory the link
+    names keeps its mode and what it holds, and the placement fails."""
+    kept = closed_target(tmp_path)
+    was = _tree(kept)
+    control = tmp_path / "clone" / ".probe-control"
+    (control / "sub").mkdir(parents=True)
+    (control / "sub" / "file").write_text("text\n")
+
+    def swap() -> None:
+        os.rename(control / "sub", tmp_path / "sub-away")
+        os.symlink(kept, control / "sub")
+
+    done = swap_after_look(monkeypatch, "sub", swap)
+    try:
+        why = probe.put_control(control)
+        monkeypatch.undo()
+        assert done == ["sub"]
+        assert oct(kept.stat().st_mode & 0o777) == "0o555" and _tree(kept) == was
+        assert why in NOT_THROUGH_A_LINK, why
+    finally:
+        monkeypatch.undo()
+        kept.chmod(0o755)
+
+
+def test_a_link_swapped_in_for_the_control_directory_changes_nothing_behind_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TOCTOU window 3: the control directory itself turned into a link after the probe looked
+    at it is not opened through the link, so the directory the link names keeps its mode and
+    what it holds, and the placement fails."""
+    kept = closed_target(tmp_path)
+    was = _tree(kept)
+    control = tmp_path / "clone" / ".probe-control"
+    (control / "sub").mkdir(parents=True)
+
+    def swap() -> None:
+        os.rename(control, tmp_path / "control-away")
+        os.symlink(kept, control)
+
+    done = swap_after_look(monkeypatch, control.name, swap)
+    try:
+        why = probe.put_control(control)
+        monkeypatch.undo()
+        assert done == [control.name]
+        assert oct(kept.stat().st_mode & 0o777) == "0o555" and _tree(kept) == was
+        assert control.is_symlink()
+        assert why in NOT_THROUGH_A_LINK, why
+    finally:
+        monkeypatch.undo()
+        kept.chmod(0o755)
+
+
+def test_a_directory_replaced_by_another_while_it_is_emptied_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory replaced by another directory after the probe looked at it is not emptied:
+    the one opened is not the one looked at, and the placement fails (ESTALE)."""
+    control = tmp_path / "clone" / ".probe-control"
+    (control / "sub").mkdir(parents=True)
+    other = tmp_path / "other"
+    (other / "file").mkdir(parents=True)
+
+    def swap() -> None:
+        os.rename(control / "sub", tmp_path / "sub-away")
+        os.rename(other, control / "sub")
+
+    done = swap_after_look(monkeypatch, "sub", swap)
+    why = probe.put_control(control)
+    monkeypatch.undo()
+    assert done == ["sub"]
+    assert (control / "sub" / "file").is_dir()
+    assert why == ".probe-control: changed while it was being removed", why
 
 
 def test_a_precondition_that_times_out_is_not_reached(
