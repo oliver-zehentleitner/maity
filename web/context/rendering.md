@@ -1706,3 +1706,37 @@ in the same pull request, so that `M.dom` holds only DOM helpers. That is
 cleaner in the end, but it is wide, it can't be verified without the smoke
 run, and it conflicts with parallel work. Moving the call sites over one
 view at a time, when a change edits that view anyway, stays open.
+
+## M.dom.svg builds only the passive shapes on a list; attributes are refused by a short denylist
+
+**Id:** 78289d9a-039e-465a-b493-b7ccea19d1dd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the security review of PR #2445 (card tsk-0911am9f8bre), 2026-12-06, findings S1 and S2
+**Revisit when:** a view needs an SVG element that can run, link, fetch or style (text with a link, an `<image>`, an animation)
+
+`M.dom.svg` builds a tag only when its exact name is in `SVG_TAGS`: svg,
+defs, marker, path, circle, rect, line, polyline and polygon, the shapes
+the views draw. Anything else throws, including a prefixed name such as
+`svg:script`. An attribute throws when it is a handler (`on…`), `href`,
+`style`, or any namespaced name (one with a `:`, which covers
+`xlink:href`). A view that needs another passive shape adds it to the list
+in the same change.
+
+**Reason:** the first version refused only `script` and `foreignObject`
+by name. Review showed how much gets past that.
+`createElementNS(SVG_NS, "svg:script")` builds a live script, because the
+browser follows the local name. `<style>` takes CSS as a child.
+`<set>` and `<animate>` can set `href` while running, which slips past an
+attribute check. `<a>`, `<use>`, `<image>` and `<feImage>` link or fetch.
+A list of what a drawing may hold is short and closed. A list of what it
+may not hold has to know every active element now and later.
+
+**Rejected alternative:** extending the denylist with the elements the
+review named. That would hold only as long as nobody forgets a newer or
+rarer active element. An attribute allowlist as well: every view sets
+different presentation attributes, so the list would grow with each
+drawing and fail on harmless ones. The attribute denylist covers the
+script-bearing names, and the tag allowlist keeps out the elements that
+could act on any other attribute.

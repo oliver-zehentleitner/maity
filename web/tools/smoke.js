@@ -2032,11 +2032,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "namespace: the limits of names said in words");
   expect(throws(() => win.Maity.dom.h("a", { href: "javascript:alert(1)" })), "h() refuses a javascript: href");
   expect(throws(() => win.Maity.dom.h("a", { onclick: "alert(1)" })), "h() refuses a string handler");
-  // M.dom.svg, the one SVG builder (tsk-0911am9f8bre): no handler, no link, no style, no script
-  // or foreign HTML, however spelled; an ordinary drawing still builds, null leaving an attribute out.
-  const svgRefused = [["path", { onclick: "alert(1)" }], ["path", { onLoad: () => {} }], ["a", { href: "javascript:alert(1)" }],
-    ["use", { "xlink:href": "#x" }], ["path", { style: "fill:red" }], ["script", {}], ["foreignObject", {}], ["SCRIPT", null]];
-  expect(svgRefused.every(([tag, attrs]) => throws(() => win.Maity.dom.svg(tag, attrs))), "svg() refuses handlers, links, style, script and foreignObject");
+  // M.dom.svg, the one SVG builder (tsk-0911am9f8bre): only the passive shapes the views draw, by
+  // their exact names; no handler, link, style or namespaced attribute; an ordinary drawing still
+  // builds, null leaving an attribute out.
+  const svgRefused = [["path", { onclick: "alert(1)" }], ["path", { onLoad: () => {} }], ["path", { HREF: "#x" }],
+    ["path", { "xlink:href": "#x" }], ["path", { style: "fill:red" }], ["path", { "xml:base": "x" }],
+    ["script", {}], ["SCRIPT", null], ["foreignObject", {}], ["svg:script", {}], ["x:foreignObject", {}], ["style", {}],
+    ["set", { attributeName: "href", to: "javascript:alert(1)" }], ["animate", {}], ["animateTransform", {}], ["animateMotion", {}],
+    ["discard", {}], ["mpath", {}], ["handler", {}], ["a", {}], ["use", {}], ["image", {}], ["feImage", {}], ["Path", {}], ["g", {}]];
+  const svgLetThrough = svgRefused.filter(([tag, attrs]) => !throws(() => win.Maity.dom.svg(tag, attrs)));
+  expect(svgLetThrough.length === 0, "svg() refuses every active or prefixed tag and every handler, link, style or namespaced attribute " + JSON.stringify(svgLetThrough));
+  const svgTags = ["svg", "defs", "marker", "path", "circle", "rect", "line", "polyline", "polygon"];
+  expect(svgTags.every((tag) => !throws(() => win.Maity.dom.svg(tag, { class: "x", "aria-hidden": "true" }))), "svg() builds every passive shape the views draw");
   const svgDrawn = win.Maity.dom.svg("svg", { viewBox: "0 0 24 24", width: 16, class: "icon", "fill-rule": null },
     win.Maity.dom.svg("path", { d: "M0 0h1", class: "icon-fill" }));
   expect(svgDrawn.attrs.width === "16" && svgDrawn.attrs.class === "icon" && !("fill-rule" in svgDrawn.attrs) && svgDrawn.childNodes.length === 1,
@@ -2044,9 +2051,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // The member helpers and the contract's words live in js/member-ref.js and js/words.js; M.dom
   // keeps their names for the views that read them there (web/context/rendering.md). Who may
   // bring an agent is M.trust's.
-  expect(win.Maity.dom.memberRef === win.Maity.memberRefs.memberRef && win.Maity.dom.handleOf === win.Maity.memberRefs.handleOf
+  const refNames = Object.keys(win.Maity.memberRefs);
+  expect(refNames.length > 0 && refNames.every((k) => typeof win.Maity.memberRefs[k] === "function" && win.Maity.dom[k] === win.Maity.memberRefs[k])
     && win.Maity.dom.word === win.Maity.words.word && typeof win.Maity.trust.bringing === "function" && win.Maity.bringing === undefined,
-    "dom.js split: the moved helpers are the same functions under both names; M.trust.bringing replaces M.bringing");
+    "dom.js split: every moved helper is the same function under both names; M.trust.bringing replaces M.bringing");
 
   await go("#/maintainer/maity/board");
   expect(!main.querySelector(".error"), "board renders");

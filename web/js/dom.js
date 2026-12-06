@@ -72,15 +72,19 @@ window.Maity = window.Maity || {};
   // svg("path", {d: "…", class: "icon-fill"}, child, [more]): an SVG element, the one builder
   // of the dashboard's drawings (js/icons.js). Every value is set as a string; null and
   // undefined leave the attribute out. Children as append() takes them. As h() it makes no
-  // script: no handler (on…), no link (href, xlink:href), no style (the page's policy refuses
-  // inline style), no <script> and no <foreignObject> (HTML inside the drawing); a drawing needs
-  // none of them, so asking for one throws.
+  // script. Only the passive shapes the views draw are built, by their exact names (SVG_TAGS):
+  // no <script>, <foreignObject>, <style>, animation (<set>, <animate>, …) or link and fetch
+  // element (<a>, <use>, <image>, …), and no prefixed name ("svg:script"), whose local name the
+  // browser would follow. No attribute is a handler (on…), a link (href, xlink:href), style (the
+  // page's policy refuses inline style) or namespaced (a ":"). Asking for any of them throws.
+  // A view that needs another shape adds that passive tag here.
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const SVG_TAG_REFUSED = /^(script|foreignobject)$/i;
-  const SVG_ATTR_REFUSED = /^(on|href$|xlink:href$|style$)/i;
+  const SVG_TAGS = new Set(["svg", "defs", "marker", "path", "circle", "rect", "line", "polyline", "polygon"]);
+  const SVG_ATTR_REFUSED = /^on|^(href|style)$|:/i;
   function svg(tag, attrs) {
-    if (SVG_TAG_REFUSED.test(String(tag))) throw new TypeError("svg(): no <" + tag + ">");
-    const el = document.createElementNS(SVG_NS, tag);
+    const name = String(tag);
+    if (!SVG_TAGS.has(name)) throw new TypeError("svg(): no <" + name + "> in a drawing");
+    const el = document.createElementNS(SVG_NS, name);
     Object.entries(attrs || {}).forEach(([k, v]) => {
       if (SVG_ATTR_REFUSED.test(k)) throw new TypeError("svg(): " + k + " is not set on a drawing");
       if (v !== null && v !== undefined) el.setAttribute(k, String(v));

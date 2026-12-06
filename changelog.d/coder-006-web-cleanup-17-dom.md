@@ -8,5 +8,7 @@
 
 ### Security
 
-- web: `M.dom.svg` refuses what a drawing never needs, as `h()` does: an `on…` handler, `href`,
-  `xlink:href`, `style`, and a `<script>` or `<foreignObject>` element.
+- web: `M.dom.svg` builds only the passive shapes the views draw (svg, defs, marker, path,
+  circle, rect, line, polyline, polygon), by their exact names, and refuses an `on…` handler,
+  `href`, `style` and any namespaced attribute such as `xlink:href`, as `h()` refuses what a page
+  never needs.
