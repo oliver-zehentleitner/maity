@@ -135,7 +135,9 @@ def patch_account(
         # the write under one set of locks (`apply`).
         reach = briefing_texts.namespace_projects(conn, human_id)
         events.lock_projects(conn, reach)
-        conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
+        # Then every human row the change locks, the caller's and each owner a notice or a
+        # consent goes to, in the order of their ids.
+        briefing_firewall.lock_humans(conn, [human_id, *briefing_firewall.owners_of(conn, reach)])
         changed = apply(
             conn,
             ACCOUNT,
@@ -263,7 +265,10 @@ def before_onboarding(conn: Connection, project: Any) -> briefing_firewall.Snaps
     while the setting still holds the old briefing, and with that briefing made a stored text
     first where none was (`seed_onboarding`), so the comparison and any hold see the text the
     agents had, or that they had none."""
-    return briefing_firewall.snapshot(conn, [project.id])
+    snapshot = briefing_firewall.snapshot(conn, [project.id])
+    # The owners a notice or a consent goes to, in the order of their ids (`lock_humans`).
+    briefing_firewall.lock_humans(conn, briefing_firewall.owners_of(conn, [project.id]))
+    return snapshot
 
 
 def from_onboarding(
@@ -307,6 +312,8 @@ def patch_project(
         changes = briefing_texts.parse(PROJECT, body, mine.project)
         _authorise(mine, changes)
         project = events.lock_project(conn, mine.project.id)
+        # The owners a notice or a consent goes to, in the order of their ids (`lock_humans`).
+        briefing_firewall.lock_humans(conn, briefing_firewall.owners_of(conn, [project.id]))
         by = ("human", mine.row.human_id) if mine.kind == "human" else ("agent", mine.principal_id)
         changed = write_project(conn, project, changes, by, caller.actor(mine.id), mine.id)
         shown = _answer(load_project(conn, project.id), changed)

@@ -822,3 +822,63 @@ def test_the_project_text_versions_cost_the_same_for_3_and_for_30(
         ),
         grow,
     )
+
+
+# --- the second review round of #2448 ------------------------------------------------------
+
+
+def test_the_project_text_is_plain_through_either_route(owner: flow.Human) -> None:
+    """1): one check before either store is written: the onboarding setting's briefing and the
+    project text refuse the same characters. Built from code points, so this file holds none."""
+    for point in (0x0, 0x202E, 0xE0041, 0x200B):
+        bad = f"a{chr(point)}b"
+        through_setting = owner.patch(
+            PROJECT,
+            {"settings": {"onboarding": {"briefing": bad, "check_in_with": "coordinator"}}},
+        )
+        assert through_setting.status_code == 400, hex(point)
+        assert through_setting.json()["error"]["details"]["fields"] == {
+            "settings.onboarding.briefing": "control_character"
+        }
+        through_texts = owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": bad}})
+        assert through_texts.status_code == 400, hex(point)
+        assert through_texts.json()["error"]["details"]["fields"] == {
+            "project": "control_character"
+        }
+    assert owner.get(f"{PROJECT}/briefings").json().get("project") is None  # nothing stored
+    assert "briefing" not in (owner.get(PROJECT).json()["settings"].get("onboarding") or {})
+
+
+def test_the_owners_rows_are_locked_in_one_order_before_any_write(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2): the firewall's rows come by owner, and each route locks every human row it will
+    touch, sorted, after the projects' and before it writes."""
+    from maity_hub import briefing_firewall
+
+    friends = [flow.human(make_client, migrated, handle) for handle in ("zed", "amy")]
+    for friend in friends:
+        lent(migrated, make_client, friend)
+        lent(migrated, make_client, friend)
+    project_key = project_id(migrated)
+    with migrated.connect() as conn:
+        project = conn.execute(select(t.project).where(t.project.c.id == project_key)).one()
+        _, rows, agents = briefing_firewall._foreign_rows(conn, project)
+    keys = [(agents[r.agent_id].owner_id, r.id) for r in rows]
+    assert keys == sorted(keys) and len(keys) == 4
+    locked: list[list[str]] = []
+    real = briefing_firewall.lock_humans
+
+    def spy(conn: Any, human_ids: Any) -> list[str]:
+        done = real(conn, human_ids)
+        locked.append(done)
+        return done
+
+    monkeypatch.setattr(briefing_firewall, "lock_humans", spy)
+    owner.patch("/me/briefings", {"global": {"markdown": "Mine."}})
+    owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Ours."}})
+    expected = sorted(f.id for f in friends)
+    assert locked == [sorted([owner.id, *expected]), expected]

@@ -53,14 +53,39 @@ def _foreign_rows(conn: Connection, project: Any) -> tuple[Any, list[Any], dict[
     ).all()
     agents = briefing_layers.agents(conn, [r.agent_id for r in rows])
     ctx = briefing_layers.context(conn, project)
-    foreign = [
-        r
-        for r in rows
-        if briefing_layers.foreign(
-            ctx, agents[r.agent_id].owner_id if r.agent_id in agents else None
-        )
-    ]
+
+    def owner(row: Any) -> str:
+        return (agents[row.agent_id].owner_id or "") if row.agent_id in agents else ""
+
+    # By owner, then membership: what the firewall files locks each owner's row (the personal
+    # request's records), and two writes over the same owners lock them in one order.
+    foreign = sorted(
+        (r for r in rows if briefing_layers.foreign(ctx, owner(r) or None)),
+        key=lambda r: (owner(r), r.id),
+    )
     return ctx, foreign, agents
+
+
+def owners_of(conn: Connection, project_ids: list[str]) -> list[str]:
+    """The owners of every other owner's agent in the projects, sorted: whose rows a
+    change's notices and consents lock."""
+    found: set[str] = set()
+    for project_id in project_ids:
+        project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+        _, rows, agents = _foreign_rows(conn, project)
+        found |= {agents[r.agent_id].owner_id or "" for r in rows if r.agent_id in agents}
+    return sorted(found - {""})
+
+
+def lock_humans(conn: Connection, human_ids: Any) -> list[str]:
+    """Lock the humans' rows once each, in the order of their ids, after the projects' and
+    before any write: the caller's (an account text) and every owner the firewall may file to
+    (`owners_of`), so two changes over the same humans never wait on each other in a cycle.
+    A later lock of a row locked here is the transaction's own. Returns the ids in order."""
+    ordered = sorted(set(human_ids))
+    for human_id in ordered:
+        conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
+    return ordered
 
 
 def snapshot(conn: Connection, project_ids: list[str]) -> Snapshot:

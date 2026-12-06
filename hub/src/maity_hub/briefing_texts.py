@@ -217,6 +217,15 @@ def versions(
 # --- writing ----------------------------------------------------------------------------------
 
 
+def is_plain(markdown: str) -> bool:
+    """The one check every briefing text passes before it is stored, by whichever route: plain
+    text of several lines (§1.7.1, line feed and tab kept), as the preferences are. An agent
+    reads it, so nothing in it may hide from the human who wrote it or who consents to it; a
+    NUL is no text either. `parse` (the briefing routes) and the onboarding setting
+    (`onboarding.replace_setting`, whose briefing is the `project` text) both ask it."""
+    return plain(markdown, keep="\n\t")
+
+
 def parse(scope: str, body: Any, project: Any | None = None) -> dict[str, str | None]:
     """A `PATCH` body (§6.28) as `{path: markdown or None}`: each text `{"markdown": "…"}` to
     set it or `null` to remove it; an empty text removes it too. Every error at once, as
@@ -246,9 +255,7 @@ def parse(scope: str, body: Any, project: Any | None = None) -> dict[str, str | 
         if len(markdown) > cap_of(path):
             errors[path] = "too_long"
             return
-        if not plain(markdown, keep="\n\t"):
-            # §1.7.1, as the preferences: an agent reads it, so nothing in it may hide from the
-            # human who wrote it or who consents to it; a NUL is no text either.
+        if not is_plain(markdown):
             errors[path] = "control_character"
             return
         found[path] = markdown or None
