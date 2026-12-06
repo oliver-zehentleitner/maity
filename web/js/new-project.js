@@ -250,7 +250,7 @@ window.Maity = window.Maity || {};
           M.route.go(ctx.projectLink(created.full_name, "agents"));
         } catch (err) {
           submit.disabled = false;
-          const fields = err.code === "invalid" && err.details && err.details.fields ? err.details.fields : null;
+          const fields = M.dom.invalidFields(err);
           if (fields) {
             const rest = showErrors(fields);
             if (rest.length) status.fail(M.t("new_project.not_created"), { message: rest.join("; ") });

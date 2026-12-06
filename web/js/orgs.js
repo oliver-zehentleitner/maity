@@ -34,7 +34,7 @@ window.Maity = window.Maity || {};
     get mismatch() { return M.t("orgs.field.mismatch"); },
   };
   function said(err) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields) {
       const [name, why] = Object.entries(fields)[0];
       return { message: M.t("orgs.refused.field", { field: name === "display_name" ? M.t("orgs.field.name") : name,

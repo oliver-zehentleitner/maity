@@ -147,7 +147,7 @@ window.Maity = window.Maity || {};
     if (!changed.length) return states;
     try { await M.api.post(AUTH_PAGES + "/check", next); }
     catch (err) {
-      const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+      const fields = M.dom.invalidFields(err) || {};
       const hit = (p) => Object.entries(fields).filter(([f]) => f.startsWith("pages." + p + "."));
       const any = held.some((p) => hit(p).length);
       held.forEach((p) => {

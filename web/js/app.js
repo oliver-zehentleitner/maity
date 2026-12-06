@@ -852,7 +852,7 @@ window.Maity = window.Maity || {};
           settingsSaved = M.t("settings.links.saved");
           render();
         } catch (err) {
-          const refused = err.code === "invalid" && err.details && err.details.fields;
+          const refused = M.dom.invalidFields(err);
           const hits = refused ? fields.filter((f) => refused["links." + f.key]) : [];
           if (!hits.length) { status.fail(M.t("settings.links.not_saved"), err); return; }
           status.done();
@@ -897,7 +897,7 @@ window.Maity = window.Maity || {};
           reason.value = "";
           status.ok(M.t("settings.remove.done", { n }));
         } catch (err) {
-          const mismatch = err.code === "invalid" && err.details && err.details.fields && err.details.fields.expect === "mismatch";
+          const mismatch = (M.dom.invalidFields(err) || {}).expect === "mismatch";
           status.fail(M.t("settings.remove.not_removed"), mismatch || err.code === "not_found"
             ? { message: M.t("settings.remove.no_message", { n }) } : err);
         }
@@ -1189,7 +1189,7 @@ window.Maity = window.Maity || {};
           imagesNote = words.uploaded();
           render();
         } catch (err) {
-          const why = err.code === "invalid" && err.details && err.details.fields && err.details.fields.body;
+          const why = (M.dom.invalidFields(err) || {}).body;
           status.fail(words.not_uploaded(), why ? { message: Object.hasOwn(IMAGE_REASONS, why) ? IMAGE_REASONS[why]() : why } : err);
           input.value = "";
         }
@@ -2114,7 +2114,7 @@ window.Maity = window.Maity || {};
   }
   // A refused `starred` list (§5.1): its field's reason, and the reason in words.
   function starRefused(err) {
-    const fields = err && err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     const why = fields && fields.starred;
     const hidden = err && err.details && Number(err.details.hidden) > 0 ? Number(err.details.hidden) : 0;
     const reason = why === "too_many" && hidden ? M.t("tabs.star_refused.too_many_hidden", { hidden })

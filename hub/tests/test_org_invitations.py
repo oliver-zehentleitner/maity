@@ -198,6 +198,29 @@ def test_what_an_invitation_may_name_and_who_may_send_it(
     assert len(owner.get(URL).json()["items"]) == 2
 
 
+def test_a_members_alias_is_a_member_too_and_a_non_members_alias_is_invited(
+    make_client: ClientFactory, migrated: Engine, owner: flow.Human
+) -> None:
+    """§6.26: a handle that is a member already, its current handle or an alias (§6.24), is
+    `invalid` / `member`; it was checked against current handles only, so an alias passed."""
+    _, people = team(make_client, migrated, owner)
+    renamed = people["member"].patch("/me", {"handle": "team-member-new"})
+    assert renamed.status_code == 200, renamed.text
+    outsider = flow.human(make_client, migrated, "outsider")
+    assert outsider.patch("/me", {"handle": "outsider-new"}).status_code == 200
+    for handle in ("team-member", "team-member-new"):
+        refused = invite(owner, handle)
+        assert refused.status_code == 400, (handle, refused.text)
+        assert refused.json()["error"]["details"]["fields"] == {"handle": "member"}
+    assert owner.get(URL).json() == {"items": []}
+    assert [r for r in request_rows(migrated) if r.org_id is not None] == []
+    # A non-member's alias is invited as before, the request filed to that person.
+    made = invite(owner, "outsider")
+    assert made.status_code == 202, made.text
+    assert made.json()["handle"] == "outsider"
+    assert len(requests_of(outsider)) == 1
+
+
 def test_an_owner_revokes_any_invitation_and_an_admin_those_for_member_and_admin(
     make_client: ClientFactory, migrated: Engine, owner: flow.Human
 ) -> None:

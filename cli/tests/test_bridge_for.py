@@ -59,7 +59,7 @@ def test_for_is_a_usage_error_on_commands_that_call_me(
     assert cli.main(["--for", "agt-s", "resume"]) == cli.EXIT_USAGE
     assert "--for applies to project commands" in capsys.readouterr().err
     assert not [s for s in fake.seen if s.path.startswith("/api/v1/me")]
-    assert cli.main(["--for", "agt-s", "join", "https://x/j/t", "--code", "c"]) == cli.EXIT_USAGE
+    assert cli.main(["--for", "agt-s", "join", "https://x/join/t", "--code", "c"]) == cli.EXIT_USAGE
 
 
 def test_wait_for_reads_with_for_and_keeps_its_own_cursor(

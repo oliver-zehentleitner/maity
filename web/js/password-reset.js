@@ -22,7 +22,7 @@ window.Maity = window.Maity || {};
     const d = (err && err.details) || {};
     if (err.code === "forbidden" && d.reason === "method_disabled") return { message: M.t("reset.disabled") };
     if (err.code === "rate_limited") return { message: M.t("reset.rate_limited", { minutes: M.secondFactor.minutes(d.retry_after) }) };
-    if (err.code === "invalid" && d.fields && d.fields.new === "too_short") return { message: M.t("reset.short_password", { min: PASSWORD_MIN }) };
+    if ((M.dom.invalidFields(err) || {}).new === "too_short") return { message: M.t("reset.short_password", { min: PASSWORD_MIN }) };
     return err;
   }
 

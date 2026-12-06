@@ -425,7 +425,7 @@ window.Maity = window.Maity || {};
           // The session is gone (signed out elsewhere, revoked): the next render
           // shows sign-in; knocking on would only collect more 401s.
           if (err.status === 401) break;
-          if (err.code === "invalid" && err.details && err.details.fields && err.details.fields.after === "position") {
+          if ((M.dom.invalidFields(err) || {}).after === "position") {
             after = null;
             changed();
           }

@@ -6,7 +6,8 @@ the public routes by rewriting the path, never by a redirect, so the CLI and the
 curl recipe work without following one. A token-shaped path is always the join. An
 invitation's link, `GET /i/{token}`, is a `302` to the public `/invite/{token}` without a
 lookup: the invitation is accepted signed in, and this host has no session. Maity's tab icon
-(`ICON_PATH`), which the join page links, is answered from the package's bytes. Any other
+(`ICON_PATH`), which the join page links, is answered from the package's bytes. A project's
+address, `/<owner>/<slug>…`, is a `302` to the same path on the public host. Any other
 `GET` is a `302` to the public start page, any other method `not_found`. The
 host carries no session: cookies and an `Authorization` header are dropped before a
 route sees them.

@@ -83,7 +83,7 @@ window.Maity = window.Maity || {};
   }
 
   // A pin's refusal (§9.3), in words.
-  const pinSaid = (err) => (err.code === "invalid" && err.details && err.details.fields && err.details.fields.pin === "too_many"
+  const pinSaid = (err) => ((M.dom.invalidFields(err) || {}).pin === "too_many"
     ? { message: M.t("pin.too_many") } : err);
 
   // Pins or unpins a chat (§9.3, human only), then onDone() re-reads the list for the hub's order.
