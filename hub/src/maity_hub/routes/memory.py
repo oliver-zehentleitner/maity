@@ -35,6 +35,19 @@ class SoulIn(Strict):
     markdown: str = Field(max_length=memory.SOUL_MAX)
 
 
+class OwnerSoulIn(SoulIn):
+    # Optional for the owner during the transition (§19.1, §1.6): absent, no check, as before.
+    base_version: int | None = Field(default=None, ge=0)
+
+
+class MySoulIn(SoulIn):
+    base_version: int = Field(ge=0)
+
+
+class RollbackIn(Strict):
+    version: int = Field(ge=0)
+
+
 class SoulProposalIn(SoulIn):
     reason: str = markdown(min_length=1)
     # The project the consent request is filed in; an instance in several projects names it.
@@ -63,22 +76,48 @@ def get_soul(agent_id: str, request: Request, caller: HumanCaller) -> JSONRespon
 
 
 @router.put("/agents/{agent_id}/soul")
-def put_soul(agent_id: str, body: SoulIn, request: Request, caller: HumanCaller) -> JSONResponse:
+def put_soul(
+    agent_id: str, body: OwnerSoulIn, request: Request, caller: HumanCaller
+) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
         agent = owned(conn, agent_id, caller.principal_id)
+        by = memory.SoulAuthor("human", str(caller.principal_id))
         view = memory.write_soul(
-            conn, agent, body.markdown, ("human", caller.principal_id), None, caller
+            conn, agent, body.markdown, by, None, caller, base_version=body.base_version
         )
         return idempotency.Outcome(200, "soul", f"{agent_id}@{view['version']}", view)
 
     return idempotency.run(engine_of(request), request, caller, action)
 
 
+@router.post("/agents/{agent_id}/soul/rollback")
+def rollback_soul(
+    agent_id: str, body: RollbackIn, request: Request, caller: HumanCaller
+) -> JSONResponse:
+    """A new version with an earlier version's text and `rollback_of`; 0 empties the soul.
+    The owner's: it files no notice (§19.1)."""
+
+    def action(conn: Connection) -> idempotency.Outcome:
+        agent = owned(conn, agent_id, caller.principal_id)
+        text = memory.rollback_text(conn, agent_id, body.version)
+        by = memory.SoulAuthor("human", str(caller.principal_id))
+        view = memory.write_soul(conn, agent, text, by, None, caller, rollback_of=body.version)
+        return idempotency.Outcome(200, "soul", f"{agent_id}@{view['version']}", view)
+
+    return idempotency.run(engine_of(request), request, caller, action)
+
+
 @router.get("/agents/{agent_id}/soul/versions")
-def soul_versions(agent_id: str, request: Request, caller: HumanCaller) -> JSONResponse:
+def soul_versions(
+    agent_id: str,
+    request: Request,
+    caller: HumanCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
     with engine_of(request).begin() as conn:
         owned(conn, agent_id, caller.principal_id)
-        return JSONResponse({"items": memory.soul_versions(conn, agent_id)})
+        return JSONResponse(memory.soul_versions(conn, agent_id, limit, cursor))
 
 
 @router.get("/me/soul")
@@ -87,8 +126,55 @@ def my_soul(request: Request, caller: AgentCaller) -> JSONResponse:
         return JSONResponse(memory.soul_view(conn, str(caller.agent_id)))
 
 
+@router.get("/me/soul/versions")
+def my_soul_versions(
+    request: Request,
+    caller: AgentCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
+    with engine_of(request).begin() as conn:
+        return JSONResponse(memory.soul_versions(conn, str(caller.agent_id), limit, cursor))
+
+
+@router.put("/me/soul")
+def put_my_soul(body: MySoulIn, request: Request, caller: AgentCaller) -> JSONResponse:
+    """The agent writes its own soul on the version it read (§19.1), from any instance and
+    any membership, a guest's included; refused `isolated` only while every attachment is
+    (the project-less check, `auth.caller.refuse_isolated_everywhere`). The owner's notice is
+    filed in the project of the first attachment that is not isolated; `by.project` names it
+    for an instance with one attachment and is null for one in several."""
+
+    def action(conn: Connection) -> idempotency.Outcome:
+        agent_id = str(caller.agent_id)
+        targets, single = attached.every(conn, caller, None)
+        here = targets[0]
+        agent = conn.execute(select(t.agent_profile).where(t.agent_profile.c.id == agent_id)).one()
+        by = memory.SoulAuthor(
+            "agent",
+            agent_id,
+            instance=caller.instance,
+            project_id=str(here.project_id) if single else None,
+            session_id=caller.session_id,
+        )
+        view = memory.write_soul(
+            conn,
+            agent,
+            body.markdown,
+            by,
+            None,
+            caller,
+            base_version=body.base_version,
+            notice=memory.NoticeFrom(str(here.project_id), here.membership_id),
+        )
+        return idempotency.Outcome(200, "soul", f"{agent_id}@{view['version']}", view)
+
+    return idempotency.run(engine_of(request), request, caller, action)
+
+
 @router.post("/me/soul/proposals")
 def propose_soul(body: SoulProposalIn, request: Request, caller: AgentCaller) -> JSONResponse:
+    """Superseded by `PUT /me/soul`; served unchanged until v2 (§19.1, §1.6)."""
     if memory.size(body.markdown) > memory.SOUL_MAX:
         raise invalid({"markdown": "too_long"}, "a soul is at most 8 KiB")
 

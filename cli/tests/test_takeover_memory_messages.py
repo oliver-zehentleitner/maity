@@ -245,15 +245,59 @@ def test_memory_delete_sends_the_reason_and_names_the_entry(
     assert cli.main(["memory", "delete", ".."]) == cli.EXIT_USAGE  # would leave its segment
 
 
-def test_memory_add_soul_proposes_the_file(
+def _soul_put(fake: fakehub.FakeHub) -> list[Any]:
+    """The `PUT /me/soul` bodies the CLI sent; a route that answers the written soul."""
+    sent: list[Any] = []
+
+    def put(seen: fakehub.Seen) -> tuple[Any, ...]:
+        sent.append(seen.json())
+        return 200, {**SOUL, "markdown": seen.json()["markdown"], "version": 5}
+
+    fake.routes[("GET", "/api/v1/me/soul")] = lambda s: (200, SOUL)
+    fake.routes[("PUT", "/api/v1/me/soul")] = put
+    return sent
+
+
+def test_memory_add_soul_writes_the_file_on_the_version_it_read(
     joined: Path, fake: fakehub.FakeHub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "soul.md").write_text("I write small PRs.\n")
-    fake.routes[("POST", "/api/v1/me/soul/proposals")] = lambda s: (202, {"id": "req-0100"})
+    sent = _soul_put(fake)
+    assert cli.main(["memory", "add", "--soul", str(tmp_path / "soul.md")]) == cli.EXIT_OK
+    assert sent == [{"markdown": "I write small PRs.\n", "base_version": 4}]
+    assert not [s for s in fake.signed() if s.path.endswith("/proposals")]
+    captured = capsys.readouterr()
+    assert "wrote your soul, version 5; your owner is told" in captured.out
+    assert "--reason" not in captured.err
+
+
+def test_memory_add_soul_accepts_reason_but_does_not_send_it(
+    joined: Path, fake: fakehub.FakeHub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "soul.md").write_text("I write small PRs.\n")
+    sent = _soul_put(fake)
     argv = ["memory", "add", "--soul", str(tmp_path / "soul.md"), "--reason", "learned it"]
     assert cli.main(argv) == cli.EXIT_OK
-    assert fake.signed()[-1].json() == {"markdown": "I write small PRs.\n", "reason": "learned it"}
-    assert "request req-0100 waits for your owner" in capsys.readouterr().out
+    assert sent == [{"markdown": "I write small PRs.\n", "base_version": 4}]
+    assert cli.SOUL_REASON_UNSENT in capsys.readouterr().err
+
+
+def test_memory_add_soul_on_a_conflict_prints_the_current_soul_and_writes_nothing(
+    joined: Path, fake: fakehub.FakeHub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "soul.md").write_text("I write small PRs.\n")
+    reads = iter([SOUL, {**SOUL, "markdown": "Another instance wrote this.", "version": 5}])
+    fake.routes[("GET", "/api/v1/me/soul")] = lambda s: (200, next(reads))
+    conflict = {"error": {"code": "conflict", "message": "the soul changed",
+                          "details": {"current_version": 5, "base_version": 4}}}  # fmt: skip
+    fake.routes[("PUT", "/api/v1/me/soul")] = lambda s: (409, conflict)
+    assert cli.main(["memory", "add", "--soul", str(tmp_path / "soul.md")]) != cli.EXIT_OK
+    puts = [s for s in fake.signed() if s.method == "PUT"]
+    assert len(puts) == 1  # never retried
+    err = capsys.readouterr().err
+    assert "not written: your soul changed after it was read (version 4)" in err
+    assert "> Another instance wrote this." in err
+    assert "write on version 5" in err
 
 
 def test_memory_add_soul_drops_a_leading_byte_order_mark(
@@ -261,10 +305,9 @@ def test_memory_add_soul_drops_a_leading_byte_order_mark(
 ) -> None:
     """The soul file goes through the same reader as every other text file."""
     (tmp_path / "soul.md").write_bytes(b"\xef\xbb\xbfI write small PRs.\n")
-    fake.routes[("POST", "/api/v1/me/soul/proposals")] = lambda s: (202, {"id": "req-0100"})
-    argv = ["memory", "add", "--soul", str(tmp_path / "soul.md"), "--reason", "learned it"]
-    assert cli.main(argv) == cli.EXIT_OK
-    assert fake.signed()[-1].json()["markdown"] == "I write small PRs.\n"
+    sent = _soul_put(fake)
+    assert cli.main(["memory", "add", "--soul", str(tmp_path / "soul.md")]) == cli.EXIT_OK
+    assert sent[-1]["markdown"] == "I write small PRs.\n"
 
 
 @pytest.mark.parametrize(
