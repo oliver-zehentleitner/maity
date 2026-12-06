@@ -756,7 +756,7 @@ window.Maity = window.Maity || {};
           if (bossSaid) append(status.el, " ", h("span", { class: "flag join-reports-said" }, bossWaits ? bossSaid : M.t("join.reports.kept", { said: bossSaid })));
         };
         say();
-        const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+        const fields = M.dom.invalidFields(err) || {};
         if (fields.handle === "taken" && agent.handle) { refused.add(agent.handle); checkHandle(); handle.focus(); }
         // Join fields for a profile the list on screen took for one not here yet: the members
         // are read again, the button held until then.
@@ -944,7 +944,7 @@ window.Maity = window.Maity || {};
           // Closed meanwhile: its refusal is not the newer form's to say.
           if (mine !== submission) return;
           if (err.code === "cancelled") { status.done(); sayBoss(); return; }
-          const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+          const fields = M.dom.invalidFields(err) || {};
           const why = fields.handle;
           const d = err.details || {};
           const takeover = ["takes_over", "handover"].find((f) => Object.hasOwn(TAKEOVER_REFUSALS, f + ":" + fields[f]));

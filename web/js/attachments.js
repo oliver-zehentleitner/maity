@@ -50,7 +50,8 @@ window.Maity = window.Maity || {};
   // in force (its 10 MiB for files, or a smaller body cap where it has no
   // upload route yet) is the hub's to name, not this page's.
   function said(err, size) {
-    const why = err.code === "invalid" && err.details && err.details.fields && (err.details.fields.body || err.details.fields.name);
+    const fields = M.dom.invalidFields(err) || {};
+    const why = fields.body || fields.name;
     if (why) return { message: Object.hasOwn(REFUSED, why) ? REFUSED[why]() : why };
     if (err.code === "payload_too_large") {
       // The hub's own words when it sent words; anything else is left out.

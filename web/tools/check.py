@@ -27,7 +27,8 @@ What is checked:
   regular expressions; none of the HTML-parsing or code-evaluating calls
   (context/rendering.md); no native append/prepend outside js/dom.js;
   no fragment route (#/), location.hash or History API outside
-  js/route.js (context/routing.md);
+  js/route.js (context/routing.md); no written-out `code === "invalid"`
+  and details.fields guard outside js/dom.js (Maity.dom.invalidFields);
   no var, console or debugger; plus
   `node --check` per file when a node binary happens to be on the PATH
   (it is not required, and its absence is reported, not hidden).
@@ -315,6 +316,11 @@ FORBIDDEN_JS = [
 # stringify arrays; outside js/dom.js the views use Maity.dom.append.
 NATIVE_INSERT = r"\.(append|prepend|replaceChildren|before|after)\("
 
+# The hub's refusal of fields is read through Maity.dom.invalidFields (js/dom.js), not
+# written out as `err.code === "invalid" && err.details && err.details.fields` (tsk-fxdv2skj4gf6).
+# A guard that reads details.fields of any code is another meaning and is not matched.
+INVALID_FIELDS = r"""code\s*===\s*["']invalid["'].*details\??\.fields"""
+
 # After these characters (or at the start) a "/" begins a regular expression.
 REGEX_PREV = set("(,=:[!&|?{};+-*%<>~^")
 
@@ -436,6 +442,10 @@ def check_js(node):
                     finding(path, lineno, "a fragment route (#/): routes are paths, js/route.js")
                 if re.search(r"location\.hash|history\.(pushState|replaceState)", text):
                     finding(path, lineno, "the address outside js/route.js: use Maity.route")
+        if not path.endswith(os.sep + "dom.js"):
+            for lineno, text in enumerate(src.split("\n"), 1):
+                if re.search(INVALID_FIELDS, text):
+                    finding(path, lineno, "a written-out invalid/details.fields guard: use Maity.dom.invalidFields(err)")
         check_brackets(path, code)
     if node:
         for path in files + [BUNDLE]:

@@ -155,7 +155,7 @@ window.Maity = window.Maity || {};
       } catch (err) {
         save.disabled = false;
         if (err.code === "cancelled") { status.done(); return; }
-        const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+        const fields = M.dom.invalidFields(err) || {};
         const mine = Object.keys(fields).filter((k) => k.startsWith("settings.restricted_access"));
         if (mine.length) {
           status.done();
@@ -325,7 +325,7 @@ window.Maity = window.Maity || {};
           } catch (err) {
             save.disabled = false;
             status.done();
-            const why = err.code === "invalid" && err.details && err.details.fields && err.details.fields.text;
+            const why = (M.dom.invalidFields(err) || {}).text;
             if (why) { error.textContent = Object.hasOwn(TEXT_WORDS, why) ? TEXT_WORDS[why]() : why; field.focus(); return; }
             if (err.code === "conflict") { await conflicted(field.value); return; }
             if (err.code === "forbidden") { refused(err); return; }

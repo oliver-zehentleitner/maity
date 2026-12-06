@@ -26,7 +26,7 @@ window.Maity = window.Maity || {};
   // `naming`: the call names agents (creating the chat, adding one), so a 404 is about an
   // agent the caller does not own; on every other call it is the chat (or the message) gone.
   function said(err, naming) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     const why = fields && (fields.participants || fields.member_id || fields.attachments);
     if (why && Object.hasOwn(REFUSED, why)) return { message: REFUSED[why] };
     if (err.code === "conversation_closed") return { message: M.t("cross.refused.closed") };

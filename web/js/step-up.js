@@ -23,7 +23,7 @@ window.Maity = window.Maity || {};
       hint: (what) => M.t("stepup.password.hint", { what }),
       get label() { return M.t("stepup.password.label"); }, type: "password", autocomplete: "current-password",
       prove: (value) => M.api.post("/auth/reauthenticate", { password: value }),
-      wrong: (err) => (err.code === "invalid" && err.details && err.details.fields && err.details.fields.password
+      wrong: (err) => ((M.dom.invalidFields(err) || {}).password
         ? M.t("stepup.password.wrong") : err.code === "rate_limited" ? M.t("stepup.password.rate_limited") : null),
     },
     step_up_required: {
