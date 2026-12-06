@@ -436,6 +436,85 @@ def test_the_copy_checks_each_object_after_its_put(
     assert done == {"copied": 0, "present": 0, "differs": 0, "skipped_deleted": 0, "failed": 1}
 
 
+def _counting_reads(
+    source: attachment_store.LocalStore, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, int]:
+    """The bytes the copy reads from each file, by key."""
+    read: dict[str, int] = {}
+    real_open = source.open
+
+    class Counted:
+        def __init__(self, key: str, blob: Any) -> None:
+            self.key, self.blob, self.size = key, blob, blob.size
+
+        def __iter__(self) -> Iterator[bytes]:
+            for chunk in self.blob:
+                read[self.key] = read.get(self.key, 0) + len(chunk)
+                yield chunk
+
+        def close(self) -> None:
+            self.blob.close()
+
+    def counted_open(key: str) -> Any:
+        blob = real_open(key)
+        return None if blob is None else Counted(key, blob)
+
+    monkeypatch.setattr(source, "open", counted_open)
+    return read
+
+
+def test_a_file_over_the_upload_cap_is_not_read_nor_copied_and_counts_as_failed(
+    config: AttachmentS3,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The copy takes the cap uploads have (`middleware.ATTACHMENT_CAP`): a file at the cap is
+    copied, a larger one is skipped before a byte of it is read, counted as failed and named in
+    the log by its key, without its bytes."""
+    from maity_hub import middleware
+
+    monkeypatch.setattr(middleware, "ATTACHMENT_CAP", 8)
+    source = attachment_store.LocalStore(tmp_path)
+    source.put("prj-1/att-1", b"at-cap!!")  # 8 bytes
+    source.put("prj-1/att-2", b"over-cap!")  # 9 bytes
+    read = _counting_reads(source, monkeypatch)
+    caplog.set_level(logging.ERROR, logger="maity_hub.attachment_store")
+    target = S3Store(config)
+    done = attachment_store.copy_local_to_s3(source, target, apply=True)
+    assert done == {"copied": 1, "present": 0, "differs": 0, "skipped_deleted": 0, "failed": 1}
+    assert read == {"prj-1/att-1": 8}  # not one byte of the larger file
+    assert target.get("prj-1/att-1") == b"at-cap!!" and target.get("prj-1/att-2") is None
+    assert "prj-1/att-2" in caplog.text and "over-cap" not in caplog.text
+    counted = attachment_store.copy_local_to_s3(source, target, apply=False)
+    assert counted == {"copied": 0, "present": 1, "differs": 0, "skipped_deleted": 0, "failed": 1}
+
+
+def test_a_file_that_grows_past_the_upload_cap_while_it_is_read_is_not_copied(
+    config: AttachmentS3, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The size checked on the open file may be older than the bytes: the read stops past the
+    cap, and the file counts as failed."""
+    from maity_hub import middleware
+
+    monkeypatch.setattr(middleware, "ATTACHMENT_CAP", 8)
+    source = attachment_store.LocalStore(tmp_path)
+    source.put("prj-1/att-1", b"grown-past")
+    real_open = source.open
+
+    def stale_size(key: str) -> Any:
+        blob = real_open(key)
+        assert blob is not None
+        blob.size = 1  # as it was when the size was taken
+        return blob
+
+    monkeypatch.setattr(source, "open", stale_size)
+    target = S3Store(config)
+    done = attachment_store.copy_local_to_s3(source, target, apply=True)
+    assert done == {"copied": 0, "present": 0, "differs": 0, "skipped_deleted": 0, "failed": 1}
+    assert target.get("prj-1/att-1") is None
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder without permissions")
 def test_an_unreadable_folder_on_the_volume_fails_alone(
     config: AttachmentS3, tmp_path: Path

@@ -4385,8 +4385,8 @@ without an operator's help.
 | `GET /me` | human | carries `deletion: {requested_at, expires_at}` while one is pending, else `null` |
 
 **The export** holds what is about the caller or written by them, and
-nothing that is only another person's: the account (handle, aliases,
-display name, avatar URL, addresses with their state, languages,
+nothing that is only another person's: the account (handle, aliases
+(`aliases`: every earlier handle, oldest first; §6.24), display name, avatar URL, addresses with their state, languages,
 preferences, notification settings, the broadcast choice (§16.12),
 `terms`, `experiment_notice_understood_at` (§5.1), the public profile
 fields, `public_stats` and `public_agents` among them), the sessions (method, created, last seen, device text — no
@@ -4395,16 +4395,20 @@ code), the forge links (forge, login, kind, status, created — never a token), 
 runners they own (§15.3, never a credential), the agent profiles they
 own with their souls and every version of each soul (`soul_versions`:
 version, text, who wrote it as `{kind, id}`, time; §19.1), memberships
-and daily usage totals per project (§15.15), every version of their
+and, once §15.15 exists, daily usage totals per project (§15.15), every version of their
 preferences (`preferences_versions`: version, text, `by_kind`,
 `proposed_by`, `confirmed_by`, time; §19.4) with their "discuss first"
 switch (`discuss_first`, in the account and on each agent membership),
 every version of their account's own briefing texts
 (`briefing_versions`: path, version, text, time; §6.28) and each agent
 profile's `project_texts` (§6.3), the organisations they
-belong to (handle, role, joined; §6.26), the abuse reports they
+belong to (handle, role, joined; §6.26) and the invitations to
+organisations they sent (`organisation_invitations`: organisation, the
+handle as typed, role, status, created, expires, closed; §6.26), the abuse reports they
 filed (§16.8), the campaign origin while the hub still keeps it
-(§16.7.2: variant, campaign, day), the chats they pinned
+(§16.7.2: variant, campaign, day), their own meat-proxy choice per
+conversation (`conversation_meat_proxy`: project id, conversation id,
+`meat_proxy`; §9.3), the chats they pinned
 (`pinned_conversations`: project, conversation id, `pinned_at`; §9.3), their contacts
 and the people who have them as a contact (`contacts` and `contact_of`:
 handle, `since`; §6.29), their allow and deny entries and the history
@@ -4464,7 +4468,8 @@ messages and chat messages they wrote (a review result with its
 message's seq, value and sentence, never the message's text; §9.7),
 also in a chat they read along from outside the project, the requests they asked and the
 answers they gave, the cards they created, the card reports, approvals
-and notes they wrote, and their named jour fixe answers — each with its
+(`card_approvals`: each signature they gave, with its slot and revision;
+§6.4) and notes they wrote, and their named jour fixe answers — each with its
 project, id and time. Another person's text appears only as the title
 of the thing the caller's own entry belongs to, and only where the
 caller may still read that thing when exporting; otherwise its id

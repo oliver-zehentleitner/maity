@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
+from maity_hub import account_deletion, events
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -205,6 +206,32 @@ def test_removing_either_member_withdraws_the_requests(
     assert owner.delete(f"{PROJECT}/members/{boss}").status_code == 200
     for request in _requests(migrated):
         assert request.status == "withdrawn" and request.withdraw_reason == "member_removed"
+
+
+@pytest.mark.parametrize("asker", ["project_owner", "subordinates_owner"])
+@pytest.mark.parametrize("deleted", ["subordinates_owner", "boss_owner"])
+def test_deleting_the_account_on_either_side_withdraws_the_open_pair(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, asker: str, deleted: str
+) -> None:
+    """§2.9 and §6.2 "Pending": the deletion removes the deleted owner's agent from the project,
+    and removing either member of the edge withdraws its open requests (`member_removed`),
+    whether the deleted account asked for the edge, is asked by it, or both."""
+    friend, other, lent, boss = _two_sides(owner, make_client, migrated)
+    by = owner if asker == "project_owner" else friend
+    asked = put(by, lent, reports_to=boss)
+    assert asked.status_code == 202, asked.text
+    pair = _requests(migrated)
+    # The project owner asks both owners; the subordinate's owner consents by asking.
+    assert [r.to_human for r in pair] == (
+        [other.id, friend.id] if asker == "project_owner" else [other.id]
+    )
+    assert all(r.status == "open" for r in pair)
+    gone = friend if deleted == "subordinates_owner" else other
+    with events.transaction(migrated) as conn:
+        account_deletion.delete_account(conn, gone.client.app.state.settings, gone.id)  # type: ignore[attr-defined]
+    for request in pair:
+        after = _status(migrated, request.id)
+        assert (after.status, after.withdraw_reason) == ("withdrawn", "member_removed")
 
 
 def test_the_fields_of_the_patch_wait_for_their_own_consent_beside_the_edge(
