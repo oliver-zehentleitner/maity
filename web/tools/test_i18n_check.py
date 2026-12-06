@@ -527,5 +527,11 @@ expect(G('a();\nconst f = err.code === "invalid" && err.details && err.details.f
 expect(G("const f = M.dom.invalidFields(err);\nconst g = (err.details || {}).fields || {};") == []
        and G('if (err.code !== "invalid" && d.fields) x();') == [],
        "invalid guard: the helper, and a read of any code's fields, are no finding")
+expect(G('if (a.code === "invalid") return;\nrender(b.details.fields);') == [],
+       "invalid guard: one error's code tested, another's fields read in the next statement, is no finding")
+expect(G('a();\nconst f = err.code === "invalid"\n  && err.details\n  && err.details.fields;\nb();') == [2],
+       "invalid guard: one statement over three lines, reported once at its first line")
+expect(G('const f = err.code === "invalid" && other.details && other.details.fields;') == [],
+       "invalid guard: the code of one error and the fields of another in one statement is no finding")
 
 raise SystemExit(1 if failures else 0)
