@@ -28,8 +28,10 @@ What is checked:
   (context/rendering.md); no native append/prepend outside js/dom.js;
   no fragment route (#/), location.hash or History API outside
   js/route.js (context/routing.md); no written-out `code === "invalid"`
-  and details.fields guard in one statement outside js/dom.js, read in linear time
-  (Maity.dom.invalidFields);
+  and details.fields guard in one statement outside js/dom.js
+  (Maity.dom.invalidFields), read in time linear in the length of names and
+  dotted paths; a statement that chains the tail itself many times
+  (`a.details.fields.details.fields…`) takes quadratic time;
   no var, console or debugger; plus
   `node --check` per file when a node binary happens to be on the PATH
   (it is not required, and its absence is reported, not hidden).
@@ -333,7 +335,10 @@ NATIVE_INSERT = r"\.(append|prepend|replaceChildren|before|after)\("
 # strings kept, so a comparison written only in a comment counts for nothing. A path may have
 # spaces around its dots (`a . err`); it is compared with them taken out. The fixed tail
 # (`.code === "invalid"`, `.details.fields`) is found first and the path is read backwards from
-# it, name by name over the dots, so the scan stays linear in the text. A path ends where no
+# it, name by name over the dots, so the scan stays linear in the length of names and paths;
+# a statement that chains the tail itself (`a.details.fields.details.fields…`) walks back over
+# the same prefix once per tail and takes quadratic time (a known case). A name is Unicode
+# letters and digits, `_` and `$`, as `[\w$]` reads it. A path ends where no
 # dot stands before its first name (spaces skipped): `return err…`, `if (x) err…`, `typeof err…`
 # and `) err…` start a path; a dot with no name before it (`f().err`, `x[0].err`) means the path
 # belongs to something not read, and it does not count. `fields` and an alias name count only as
@@ -341,7 +346,9 @@ NATIVE_INSERT = r"\.(append|prepend|replaceChildren|before|after)\("
 # and the quotes around "invalid" must match each other.
 _CODE_TAIL = r"""\.\s*code\s*===\s*(["'])invalid\1"""
 _FIELDS_TAIL = r"\.\s*details\s*\??\.\s*fields(?![\w$])"
-_NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
+def _name_char(c):
+    """A character of a name, as `[\\w$]` reads it: Unicode letters and digits, `_` and `$`."""
+    return c == "$" or c == "_" or c.isalnum()
 
 
 def _path_before(text, end):
@@ -353,7 +360,7 @@ def _path_before(text, end):
         while i > 0 and text[i - 1].isspace():
             i -= 1
         j = i
-        while j > 0 and text[j - 1] in _NAME_CHARS:
+        while j > 0 and _name_char(text[j - 1]):
             j -= 1
         if j == i:
             return None

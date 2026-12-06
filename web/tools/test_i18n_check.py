@@ -568,6 +568,10 @@ for src, what in [
     ('while (go()) err.code === "invalid" && err.details.fields && x();', "after a closing parenthesis"),
 ]:
     expect(G(src) == [1], "invalid guard: found " + what)
+expect(G('if (erreuré.code === "invalid" && erreuré.details.fields) x();') == [1],
+       "invalid guard: found on a name with a non-ASCII letter")
+expect(G('if (caféErr.code === "invalid" && privéErr.details.fields) x();') == [],
+       "invalid guard: two names that differ before a non-ASCII letter are two errors")
 expect(G('const f = err.details.fields;\nif (err.code === "invalid" && obj . f) x();') == [],
        "invalid guard: a member named like the alias (obj . f) is no use of it")
 expect(G('if (g().err.code === "invalid" && g().err.details.fields) x();') == [],
