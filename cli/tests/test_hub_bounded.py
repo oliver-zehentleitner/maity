@@ -1,0 +1,180 @@
+"""The CLI's own reads from the hub keep to a total deadline and a byte cap (tsk-km8q7rznrtrr
+point 3): a socket's timeout bounds one read only, so a hub or a proxy that sends a byte now
+and then held a call for as long as it liked, and one that sent without end was read to its
+end into memory.
+
+Each test has its own control: what the same server does to a read without the bound (the
+plain `response.read()` the CLI made before), so a test that passes proves the bound, not a
+server that happened to be fast or short."""
+
+from __future__ import annotations
+
+import socket
+import socketserver
+import threading
+import time
+import urllib.request
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
+import pytest
+
+from maity import hub, sign
+
+KEY = sign.SigningKey("crd-test", b"k" * 32)
+Serve = Callable[[socket.socket], None]
+
+
+@contextmanager
+def server(serve: Serve) -> Iterator[str]:
+    """A loopback HTTP server whose every connection `serve` answers by hand; yields its base."""
+
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            conn: socket.socket = self.request
+            conn.settimeout(10)
+            data = b""
+            while b"\r\n\r\n" not in data:  # the request's head; none of these calls sends a body
+                more = conn.recv(4096)
+                if not more:
+                    return
+                data += more
+            try:
+                serve(conn)
+            except OSError:
+                pass  # the client gave up: what the bound is for
+
+    class Server(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    with Server(("127.0.0.1", 0), Handler) as srv:
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{srv.server_address[1]}"
+        finally:
+            srv.shutdown()
+
+
+def trickle(status: str, total: int, every: float) -> Serve:
+    """`total` bytes of body announced, then sent one byte every `every` seconds."""
+
+    def serve(conn: socket.socket) -> None:
+        head = f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+        conn.sendall(f"{head}Content-Length: {total}\r\nConnection: close\r\n\r\n".encode())
+        for _ in range(total):
+            conn.sendall(b" ")
+            time.sleep(every)
+
+    return serve
+
+
+def flood(status: str, total: int) -> Serve:
+    """`total` bytes of body, sent as fast as the client takes them."""
+
+    def serve(conn: socket.socket) -> None:
+        head = f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+        conn.sendall(f"{head}Content-Length: {total}\r\nConnection: close\r\n\r\n".encode())
+        block = b" " * 65536
+        sent = 0
+        while sent < total:
+            part = block[: total - sent]
+            conn.sendall(part)
+            sent += len(part)
+
+    return serve
+
+
+def plain_read(url: str, timeout: float) -> tuple[bytes, float]:
+    """The control: the read as the CLI made it before, a socket timeout and `read()`."""
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
+            body: bytes = response.read()
+    except urllib.error.HTTPError as exc:
+        body = exc.read()
+    return body, time.monotonic() - started
+
+
+@pytest.mark.parametrize("status", ["200 OK", "400 Bad Request"])
+def test_a_trickled_answer_ends_at_the_call_s_timeout(status: str) -> None:
+    """Twenty bytes, one every 0.1 s: each read is well within a 1-second socket timeout, the
+    whole body is not. The call ends at its timeout as no answer (`network`); an error
+    envelope sent the same way does not hold it either."""
+    with server(trickle(status, 20, 0.1)) as base:
+        body, took = plain_read(f"{base}/api/v1/me", timeout=1.0)
+        assert len(body) == 20 and took > 1.5, "control: the plain read outlasted its timeout"
+        client = hub.Client(base, KEY, timeout=1.0)
+        started = time.monotonic()
+        with pytest.raises(hub.HubError) as caught:
+            client.call("GET", "/me")
+        took = time.monotonic() - started
+    assert took < 1.6, took
+    if status.startswith("200"):
+        assert caught.value.unreached and hub.error_code(caught.value) == "network"
+    else:
+        assert caught.value.status == 400  # the status speaks for itself, without the envelope
+
+
+def test_get_text_keeps_to_its_timeout_too() -> None:
+    with server(trickle("200 OK", 20, 0.1)) as base:
+        started = time.monotonic()
+        with pytest.raises(hub.HubError) as caught:
+            hub.get_text(f"{base}/api/v1/help", timeout=1.0)
+        took = time.monotonic() - started
+    assert caught.value.unreached
+    assert took < 1.6, took
+
+
+def test_an_answer_past_the_cap_is_refused_not_read_to_its_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A body past the cap is refused at the first byte beyond it, with its own line; the
+    control reads all of it."""
+    monkeypatch.setattr(hub, "MAX_BODY", 256 * 1024)
+    total = 4 * 1024 * 1024
+    with server(flood("200 OK", total)) as base:
+        body, _ = plain_read(f"{base}/api/v1/me", timeout=10.0)
+        assert len(body) == total, "control: the plain read took the whole body"
+        with pytest.raises(hub.HubError, match=r"GET /api/v1/me is larger than 262144 bytes"):
+            hub.Client(base, KEY, timeout=10.0).call("GET", "/me")
+        with pytest.raises(hub.HubError, match=r"is larger than 262144 bytes"):
+            hub.get_text(f"{base}/api/v1/help", timeout=10.0)
+
+
+def test_an_error_envelope_past_its_cap_leaves_the_status() -> None:
+    total = 4 * 1024 * 1024
+    with server(flood("409 Conflict", total)) as base:
+        with pytest.raises(hub.HubError) as caught:
+            hub.Client(base, KEY, timeout=10.0).call("GET", "/me")
+    assert caught.value.status == 409 and caught.value.code is None
+    assert "409 Conflict" in str(caught.value)
+
+
+def test_an_answer_within_the_cap_and_time_reads_as_before() -> None:
+    def serve(conn: socket.socket) -> None:
+        body = b'{"ok": true}'
+        head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+        conn.sendall(f"{head}Content-Length: {len(body)}\r\n\r\n".encode() + body)
+
+    with server(serve) as base:
+        assert hub.Client(base, KEY).call("GET", "/me") == {"ok": True}
+
+
+def test_read_body_keeps_to_size_and_cap() -> None:
+    class Answer:
+        def __init__(self, data: bytes) -> None:
+            self.data = data
+
+        def read(self, n: int) -> bytes:
+            out, self.data = self.data[:n], self.data[n:]
+            return out
+
+    far = time.monotonic() + 60
+    assert hub.read_body(Answer(b"abcdef"), far, 6) == b"abcdef"
+    assert hub.read_body(Answer(b"abcdef"), far, 100, size=4) == b"abcd"
+    with pytest.raises(hub.TooLarge):
+        hub.read_body(Answer(b"abcdefg"), far, 6)
+    with pytest.raises(TimeoutError):
+        hub.read_body(Answer(b"abc"), time.monotonic() - 1, 6)

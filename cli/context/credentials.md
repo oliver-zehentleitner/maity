@@ -688,6 +688,38 @@ body and its idempotency key to an unknown target, and it turns a
 misconfigured hub URL into confusing `unauthenticated` errors instead of
 one clear message.
 
+## A hub read keeps to the call's timeout as a whole and to a byte cap
+
+**Id:** 05aad1ed-238a-4066-99a8-9efeadf47425
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** inferred
+**Source:** CLI hardening card from the security rounds, 2026-12-06, modelled on the hub's own outbound reads
+**Revisit when:** the CLI moves off `urllib`/`http.client`, the hub sends a JSON answer near 32 MiB, or the status line and headers need the same bound
+
+`hub.read_body` reads every answer body the CLI takes from the hub (a
+signed call, a download, `get_text`, the join and pairing exchanges, an
+error envelope) in steps, giving each socket read only what is left of
+the call's timeout, and refuses a body past its cap at the first byte
+beyond it: 32 MiB for an answer, 64 KiB for an error envelope and a
+credential, the download's own limit for a download.
+
+**Reason:** a socket timeout bounds one read, so a hub or proxy that
+sent a byte now and then held a command (and `wait`'s window) as long
+as it liked, and one that sent without end was read into memory. The
+hub bounds its own outbound reads the same way (`outbound._body`).
+
+**Constraint:** connecting and the status line and headers still get
+the timeout per socket operation: `urllib` hands over no socket before
+the answer, and a watchdog that closes it would need a connection class
+of maity's own. The socket is reached through `http.client`'s buffered
+reader (`SocketIO._sock`), a private name; where it is missing the
+deadline is checked between reads only.
+
+**Rejected alternative:** a plain `read()` with the socket timeout
+alone, as before. Alternatives for the header phase: unknown.
+
 ## The hub URL from an exchange may only be the given host or its direct parent
 
 **Id:** 1489833b-8fea-4acb-83b1-7e604ff64bc6

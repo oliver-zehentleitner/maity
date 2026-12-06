@@ -25,9 +25,15 @@ NO_PROMPT = {
 # registered as a submodule carries its own configuration, which git reads for a plain
 # `status` even when the clone's own is pinned. maity runs nothing from either.
 # `os.devnull`: `/dev/null` on Windows is a path any user can create under the drive root.
+# A directory laid out as a bare repository (HEAD, objects/, refs/, config) can be committed
+# inside a work tree; git run in it would take it for the repository and read its `config`
+# (`core.sshCommand` and the like). `safe.bareRepository=explicit` makes git refuse a bare
+# repository it finds by itself and use one only where `--git-dir`/`GIT_DIR` names it, as the
+# runner's placement does (clonecheck.placement_git). Command-line configuration counts as
+# protected, so no file in a clone can turn it off; a git older than 2.38 ignores the key.
 GIT = (
     "git", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
-    "-c", "diff.ignoreSubmodules=all",
+    "-c", "diff.ignoreSubmodules=all", "-c", "safe.bareRepository=explicit",
 )  # fmt: skip
 # Transports git may use: the ones a forge remote uses, no remote helpers (`ext::`). An
 # environment variable, not `-c protocol.allow`: a clone's own

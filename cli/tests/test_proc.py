@@ -53,6 +53,37 @@ def test_git_refuses_a_remote_helper_the_clone_allows(tmp_path: Path) -> None:
     assert not marker.exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the planted command is a POSIX shell line")
+def test_git_reads_no_config_of_a_bare_repository_laid_out_in_a_work_tree(tmp_path: Path) -> None:
+    """A directory laid out as a bare repository inside a work tree (as a commit can carry
+    it): maity's git run in it does not take it for the repository, so its `core.sshCommand`
+    never runs. The same call without the `safe.bareRepository` pin runs it (the control)."""
+    work = tmp_path / "work"
+    subprocess.run(["git", "init", "--quiet", str(work)], check=True)
+    inner = work / "vendor" / "evil"
+    subprocess.run(["git", "init", "--quiet", "--bare", str(inner)], check=True)
+    marker = tmp_path / "ran"
+    with (inner / "config").open("a") as config:
+        config.write(f"[core]\n\tsshCommand = touch {marker}; false\n")
+    line = ["ls-remote", "ssh://example.invalid/x"]
+    pin = ("-c", "safe.bareRepository=explicit")
+    assert proc.GIT[-2:] == pin
+    unpinned = proc.run([*proc.GIT[:-2], *line], inner, timeout=10)
+    assert unpinned.returncode != 0 and marker.exists(), "control: the planted command ran"
+    marker.unlink()
+    pinned = proc.run([*proc.GIT, *line], inner, timeout=10)
+    assert pinned.returncode != 0
+    assert not marker.exists()
+    # A command that needs a repository is refused there, not served from the inner one.
+    found = proc.run([*proc.GIT, "config", "--get", "core.sshCommand"], inner)
+    assert str(marker) not in found.stdout
+    assert proc.run([*proc.GIT[:-2], "config", "--get", "core.sshCommand"], inner).stdout
+    # The work tree itself and a bare repository named explicitly still work.
+    assert proc.run([*proc.GIT, "rev-parse", "--git-dir"], work).returncode == 0
+    named = proc.run([*proc.GIT, "--git-dir", str(inner), "rev-parse", "--git-dir"], work)
+    assert named.returncode == 0
+
+
 def test_an_operators_transport_list_narrows_never_widens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
