@@ -29,13 +29,17 @@ from sqlalchemy import (
     URL,
     Connection,
     Engine,
+    Insert,
     MetaData,
+    Table,
     create_engine,
     event,
     func,
+    insert,
     make_url,
     select,
 )
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -379,6 +383,21 @@ def xact_lock(conn: Connection, name: str) -> None:
     PostgreSQL a no-op: SQLite writes one transaction at a time, and MariaDB runs one process."""
     if conn.dialect.name == "postgresql":
         conn.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(name, 0))))
+
+
+def insert_ignoring_duplicates(conn: Connection, table: Table) -> Insert:
+    """`INSERT` into `table` that skips a row whose key exists, waiting for a concurrent writer
+    of it first, on every database the hub runs on: `ON CONFLICT DO NOTHING` on PostgreSQL and
+    SQLite, `INSERT IGNORE` on MariaDB and MySQL. The caller adds `.values(...)`.
+
+    `.returning(...)` (which rows were written) is for PostgreSQL and SQLite only: MySQL has
+    no RETURNING, and on MariaDB it is not relied on. The callers that add it (`auth.nonces`,
+    `worker_runs`) run on PostgreSQL alone, the one engine replicas run on."""
+    if conn.dialect.name == "postgresql":
+        return postgresql.insert(table).on_conflict_do_nothing()
+    if conn.dialect.name == "sqlite":
+        return sqlite.insert(table).on_conflict_do_nothing()
+    return insert(table).prefix_with("IGNORE")
 
 
 # The execution option that marks a transaction as one that only reads (`read_transaction`).

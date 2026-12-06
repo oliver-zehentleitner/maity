@@ -3,16 +3,13 @@ the counts, the items, positions and read marks, all from one snapshot."""
 
 from __future__ import annotations
 
-import base64
 import binascii
-import json
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, NamedTuple
 
-from sqlalchemy import Connection, and_, case, false, func, insert, or_, select, true, update
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy import Connection, and_, case, false, func, or_, select, true, update
 
 from maity_hub import (
     claim_requests,
@@ -21,10 +18,12 @@ from maity_hub import (
     events,
     namespace,
     outside_chat,
+    paging,
     wakeups,
 )
 from maity_hub import tables as t
 from maity_hub.auth import sessions
+from maity_hub.db import insert_ignoring_duplicates
 from maity_hub.inbox import open_requests
 from maity_hub.notifications import items as derived
 from maity_hub.notifications import records
@@ -593,13 +592,12 @@ def at_least(position: Position, floor: Position | None) -> Position:
 def cursor_of(item: Item) -> str:
     """The exact place of the last listed item: its `at` to the microsecond and the tie
     keys, so items that share a timestamp are neither skipped nor repeated."""
-    raw = json.dumps([item.at.astimezone(UTC).isoformat(), item.order[1], item.order[2]])
-    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+    return paging.encode_cursor([item.at.astimezone(UTC).isoformat(), item.order[1], item.order[2]])
 
 
 def older_than(cursor: str) -> tuple[datetime, int, int] | None:
     try:
-        at, side, number = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        at, side, number = paging.decode_cursor(cursor)
         moment = datetime.fromisoformat(str(at))
         place = (moment, int(side), int(number))
     except (binascii.Error, ValueError, TypeError):
@@ -657,21 +655,11 @@ def mark(
             seqs.append(item.seq)
     if seqs:  # one statement; a mark that another wrote meanwhile is skipped, not an error
         conn.execute(
-            ignoring_duplicates(conn, t.notification_read),
+            insert_ignoring_duplicates(conn, t.notification_read),
             [{"human_id": where.human_id, "seq": seq, "at": now} for seq in seqs],
         )
     wakeups.ring(conn, "bell", where.human_id)  # the human's other held bells look again
     return skipped
-
-
-def ignoring_duplicates(conn: Connection, table: Any) -> Any:
-    """`INSERT` that skips a row whose key exists, waiting for a concurrent writer of it
-    first, on every database the hub runs on."""
-    if conn.dialect.name == "postgresql":
-        return postgresql.insert(table).on_conflict_do_nothing()
-    if conn.dialect.name == "sqlite":
-        return sqlite.insert(table).on_conflict_do_nothing()
-    return insert(table).prefix_with("IGNORE")  # MariaDB / MySQL
 
 
 # The security items that only an earlier session in good standing marks read (§18.3); the

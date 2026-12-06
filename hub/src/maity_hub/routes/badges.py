@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 from sqlalchemy import Connection
 
-from maity_hub import badges, namespace, public_projects
+from maity_hub import badges, http_cache, namespace, public_projects
 from maity_hub.deps import engine_of, origin_of
 from maity_hub.errors import not_found, rate_limited
 from maity_hub.landing import PUBLIC_CACHE
@@ -55,8 +55,7 @@ def badge(owner: str, slug: str, request: Request) -> Response:
     document = badges.render(value, color, animated=animated)
     etag = '"' + hashlib.sha256(document).hexdigest() + '"'
     headers = {"ETag": etag, "Cache-Control": PUBLIC_CACHE}
-    candidates = request.headers.get("if-none-match", "").split(",")
-    if any(tag.strip() == "*" or tag.strip().removeprefix("W/") == etag for tag in candidates):
+    if http_cache.not_modified(request, etag):
         return Response(status_code=304, headers=headers)
     return Response(document, media_type="image/svg+xml", headers=headers)
 

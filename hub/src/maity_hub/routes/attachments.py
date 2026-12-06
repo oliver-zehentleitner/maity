@@ -20,7 +20,16 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import Connection, Engine, delete, insert, select, update
 
 from maity_hub import attachment_store as blobs
-from maity_hub import attachments, avatars, clock, group_chats, idempotency, limits, paging
+from maity_hub import (
+    attachments,
+    avatars,
+    clock,
+    group_chats,
+    http_cache,
+    idempotency,
+    limits,
+    paging,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of, settings_of
@@ -31,7 +40,6 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.routes.conversations import Outsider, _reader
 from maity_hub.routes.events import chat_parties
-from maity_hub.routes.project_images import _matches
 from maity_hub.scopes import in_admin_team
 
 router = APIRouter(route_class=ProjectRoute)
@@ -314,7 +322,7 @@ def get_content(slug: str, attachment_id: str, request: Request, caller: AnyCall
             raise not_found()
     tag = f'"{row.sha256}"'
     headers = {**HEADERS, "ETag": tag}
-    if _matches(request.headers.get("if-none-match"), tag):
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     blob = store.open(blobs.key_of(row.project_id, row.id))
     if blob is None:

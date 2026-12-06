@@ -18,11 +18,11 @@ from datetime import datetime, timedelta
 from typing import cast
 
 from sqlalchemy import Connection, ScalarSelect, delete, func, select
-from sqlalchemy.dialects import postgresql
 
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.auth.credentials import NONCE_WINDOW_SECONDS
+from maity_hub.db import insert_ignoring_duplicates
 
 EPOCH_ID = 1
 # Every this many claims a process deletes the spent nonces whose window is over; with several
@@ -53,9 +53,9 @@ def epoch(conn: Connection) -> datetime:
     # The database's clock, not the replica's: a replica whose clock runs behind could put the
     # boundary before nonces another replica spent just before the loss.
     conn.execute(
-        postgresql.insert(t.nonce_epoch)
-        .values(id=EPOCH_ID, since=func.timezone("UTC", func.now()))
-        .on_conflict_do_nothing()
+        insert_ignoring_duplicates(conn, t.nonce_epoch).values(
+            id=EPOCH_ID, since=func.timezone("UTC", func.now())
+        )
     )
     return cast(
         datetime,
@@ -70,13 +70,12 @@ def first_use(conn: Connection, credential_id: str, nonce: str) -> bool:
     now = clock.now()
     # RETURNING, not `rowcount`: the driver reports -1 for an insert that skips its conflict.
     inserted = conn.execute(
-        postgresql.insert(t.request_nonce)
+        insert_ignoring_duplicates(conn, t.request_nonce)
         .values(
             credential_id=credential_id,
             nonce=nonce,
             expires_at=now + timedelta(seconds=NONCE_WINDOW_SECONDS),
         )
-        .on_conflict_do_nothing()
         .returning(t.request_nonce.c.nonce)
     ).first()
     _claims[0] += 1

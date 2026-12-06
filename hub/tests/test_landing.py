@@ -107,6 +107,21 @@ def test_the_admin_publishes_it_and_the_etag_follows(
     assert (disabled.status_code, disabled.json()) == (200, {"enabled": False})
 
 
+def test_the_public_answer_takes_a_star_and_a_weak_tag_as_every_route_does(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """`landing.cached_json` uses the one `If-None-Match` rule (`http_cache`, RFC 9110
+    §13.1.2): `*` and a weak tag of the same value are a match, as in a list, and only the
+    tag's value decides."""
+    visitor = make_client()
+    tag = public(visitor).headers["etag"]
+    for given in ("*", f"W/{tag}", f'"other", W/{tag}', f' {tag} , "other"'):
+        answer = public(visitor, **{"If-None-Match": given})
+        assert (answer.status_code, answer.headers["etag"]) == (304, tag), given
+    for given in ('"other"', f'W/{tag[:-2]}x"', "W/*", ""):
+        assert public(visitor, **{"If-None-Match": given}).status_code == 200, given
+
+
 def test_a_field_named_replaces_the_stored_one_and_the_rest_stays(owner: flow.Human) -> None:
     owner.patch(ADMIN_PATH, {**body(text(GOOD)), "default_language": "de"})
     owner.patch(ADMIN_PATH, {"footer": {"operator": "Op"}})
