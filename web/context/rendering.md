@@ -1756,7 +1756,10 @@ unchanged save says its "Nothing changed." the same way: before, ten forms
 did, eight put it in a plain span and three in `busy()`, so its colour
 depended on the form. `M.fieldRefusal(err, { reasons, labels, line, at,
 anyCode })` in `js/errors.js` says the hub's `invalid` refusal of fields:
-a field with a node in `at` is written there, the rest come back as one
+a field with a reason and a node in `at` is written there (one the hub
+names without a reason stays with the rest, so a form that returns once a
+field was answered still says the save's failure, as its own check of the
+reason did; `atBlank` keeps the landing editor's old way), the rest come back as one
 message, `<label>: <words>` joined by "; " unless `line` says otherwise.
 `anyCode` keeps the admin's maintenance and mail sections and the
 registration page as they were, which took `details.fields` from any code. `M.dom.field(id, label, input,

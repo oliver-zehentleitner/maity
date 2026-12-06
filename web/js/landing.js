@@ -333,7 +333,7 @@ window.Maity = window.Maity || {};
     Object.values(errors).forEach((e) => { e.textContent = ""; });
     // A request over the hub's cap (§16.7: 512 KiB for these two calls) never reaches the checks.
     if (err && err.code === "payload_too_large") { status.fail(before, { message: M.t("landing.too_large_request") }); return; }
-    const said = M.fieldRefusal(err, { at: errors, reasons: (reason, path) => {
+    const said = M.fieldRefusal(err, { at: errors, atBlank: true, reasons: (reason, path) => {
       const at = Object.hasOwn(errors, path) ? errors[path] : null;
       return at && at.limit && reason === "invalid" ? M.t("landing.empty_or_long", { limit: at.limit }) : reasonText(reason);
     } });
