@@ -928,6 +928,53 @@ callable keeps `preferences` free of the caller and the hub settings.
 - Asking only on approval of the held change and on the removal: a change with the password from a
   full session is the main way an address moves, and it is the first thing §2.8.4 lists.
 
+## Turning sign-in by mail or the password reset by mail back on takes good standing and the step-up, and is recorded; turning one off stays free
+
+**Id:** 56e33e18-c448-4b9a-9760-5e17f70d3250
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** maintainer order, 2026-12-06; docs/api.md §2.8.4, §18.4
+**Revisit when:** another account setting comes to decide whether a way into the account is open, or the proof a change of the verified address needs changes
+**See:** notifications.md#changing-or-removing-the-verified-address-and-approving-a-held-change-take-the-step-up-the-caller-gives-in — b4c0e7a3-61d8-4f29-9a5e-0d83f7b1c2e6 — as of 2026-12-06
+
+`preferences.patch` treats `email.sign_in_link` and `email.password_reset` by direction. A
+`PATCH` that sets one to `true` while it is `false` needs a session in good standing
+(`sessions.good_standing`, else `forbidden` with `not_in_good_standing`) and then the `step_up`
+callable the address change already uses; both are asked before anything is written, so a refusal
+changes nothing, the other fields of the same body included. Once applied, one account record
+`mail_path_enabled` per switch is written with the calling session's browser, system and IP
+address, a `security` item in the bell. Setting one to `false` asks for nothing, and so does a
+value sent as it already is. The dashboard sends the form through the step-up question it has for
+the address.
+
+What is confirmed and what is inferred: that turning one back on is protected like the address
+change and recorded, and that turning one off stays free, is the maintainer's order. The reasons
+below are read from the contract and the code, not stated with the order.
+
+**Reason:** the two switches are what §2.3 and §2.10 give a human to close the mailbox as a way
+into the account. Turning one back on opens such a way again, so it takes the proof the hub
+already asks before the sign-in address moves, and the account hears of it as it hears of an
+address change. Reusing `step_up` and `good_standing` keeps one mechanism: the route hands the
+same callable in, `test_step_up_routes` already lists the route, and a human who is not enrolled
+is not asked for a factor they do not have.
+
+**Rejected alternative:** ask for the current password instead of the step-up. It was named as
+an option beside the step-up; the order chose good standing and the step-up. Inferred: a human
+without a password has none to give, and the address change needs its held-change path for
+exactly that case, which a switch has no use for.
+
+**Rejected alternative:** protect both directions. The order keeps off free. Inferred: turning
+one off only closes a way in, and the human who wants it closed should not first need a session
+in good standing or a code.
+
+**Consequence:** for a human with no second factor, the protection is the session's standing
+alone; the address change asks such a human for the password as well, this does not. The record
+is an ordinary `security` item: it is mailed by the `security` kind's mode, not at once like a
+password change, and any session of the human may mark it read (it is not in `listing.GUARDED`).
+Neither of the two was part of the order; they are how it was built, not decided against an
+alternative.
+
 ## A change of the second factor and wrong second-factor codes are security items, each mailed on its own
 
 **Id:** 3e9a6f12-8c47-4b05-a1d3-52c7e0b9f8a6

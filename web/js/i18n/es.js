@@ -2782,6 +2782,8 @@ window.MAITY_I18N["es"] = {
   "mail.password_reset": "Permitir restablecer la contraseña por correo",
   "mail.password_reset.hint.mailbox": "Desactívalo si un agente o cualquier otra persona puede leer este buzón: quien lo lea puede poner tu contraseña. Desactivarlo anula un enlace ya enviado.",
   "mail.password_reset.hint.totp": "Un restablecimiento por correo también necesita un código de tu app de autenticación. Desactivarlo anula un enlace ya enviado.",
+  "mail.paths.forbidden.not_in_good_standing": "esta sesión no está confirmada, así que no puede volver a activar un enlace de inicio de sesión ni el restablecimiento de contraseña por correo. Inicia sesión con tu contraseña o confirma esta sesión desde otra: {link}.",
+  "mail.paths.step_up": "Volver a activar un enlace de inicio de sesión o el restablecimiento de contraseña por correo",
   "mail.quiet.from": "Desde",
   "mail.quiet.legend": "Horas de silencio",
   "mail.quiet.on": "Ningún correo durante estas horas salvo el correo de seguridad; lo que toque enviar sale en un solo correo cuando terminen",

@@ -2782,6 +2782,8 @@ window.MAITY_I18N["it"] = {
   "mail.password_reset": "Consenti la reimpostazione della password per email",
   "mail.password_reset.hint.mailbox": "Disattivalo se un agente o chiunque altro può leggere questa casella: chi la legge può impostare la tua password. Disattivarlo annulla un link già inviato.",
   "mail.password_reset.hint.totp": "Una reimpostazione per email chiede anche un codice della tua app di autenticazione. Disattivarlo annulla un link già inviato.",
+  "mail.paths.forbidden.not_in_good_standing": "questa sessione non è confermata, quindi non può riattivare un link di accesso né la reimpostazione della password per email. Accedi con la tua password oppure conferma questa sessione da un'altra: {link}.",
+  "mail.paths.step_up": "Riattivazione di un link di accesso o della reimpostazione della password per email",
   "mail.quiet.from": "Dalle",
   "mail.quiet.legend": "Ore di silenzio",
   "mail.quiet.on": "Nessuna email in queste ore tranne le email di sicurezza; ciò che scade parte in un'unica email quando finiscono",

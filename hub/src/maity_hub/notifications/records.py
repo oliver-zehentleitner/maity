@@ -23,9 +23,13 @@ KEPT = timedelta(days=90)
 SIGN_IN = "session_created"
 # The records that move `sessions_rev` (§18.2).
 SESSION_RECORDS = (SIGN_IN, "session_ended")
+# The human turned sign-in by mail or the password reset by mail back on (§18.4); `path` in
+# its data names which.
+MAIL_PATH_ON = "mail_path_enabled"
 # The records that are `security` items in the bell.
 SECURITY = (
     "email_address_changed",
+    MAIL_PATH_ON,
     "second_factor_changed",
     "second_factor_failed",
     "forge_access_changed",

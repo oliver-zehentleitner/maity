@@ -1772,8 +1772,10 @@ def check_step_up():
             if not hits:
                 continue
             if len(hits) == 1 and hits[0][1]:
+                # `body` is one key or a list of them: the call counts when it names any.
+                keys = hits[0][1] if isinstance(hits[0][1], list) else [hits[0][1]]
                 body = body_text(src, code, src[end + 1:call_end(code, m.end())], m.start())
-                if not re.search(r"\b" + re.escape(hits[0][1]) + r"\b", body):
+                if not any(re.search(r"\b" + re.escape(key) + r"\b", body) for key in keys):
                     continue
             if not asks_first(code, m.start(), src):
                 finding(path, code.count("\n", 0, m.start()) + 1,

@@ -83,11 +83,14 @@ window.Maity = window.Maity || {};
     "PATCH /admin/settings/sign-in",
     "PATCH /admin/settings/site-values",
   ];
-  // Where the hub asks only in some cases: a change of restricted_access, of the address, a go
-  // (the hub on a project transfer's go only), never on a reject.
+  // Where the hub asks only in some cases: a change of restricted_access, of the address, a mail
+  // path (sign_in_link, password_reset) that is off turned back on, a go (the hub on a project
+  // transfer's go only), never on a reject.
+  const mailPathOn = (e) => ["sign_in_link", "password_reset"].some((k) => e[k] === true
+    && fixtures()["notifications.json"].settings.email[k] === false);
   const STEP_UP_WHEN = {
     "PATCH /projects/{owner}/{slug}": (b) => !!(b.settings && "restricted_access" in b.settings),
-    "PATCH /me/notification-settings": (b) => !!(b.email && "address" in b.email),
+    "PATCH /me/notification-settings": (b) => !!(b.email && ("address" in b.email || mailPathOn(b.email))),
     "POST /me/notification-settings/email/address-change/reject": () => false,
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer": (b) => b.reply_id === "go",
     "POST /requests/{request_id}/answer": (b) => b.reply_id === "go",

@@ -171,7 +171,7 @@ def change_address(
             pending = held(row)
             standing = sessions.good_standing(session)
             if not standing and pending is not None:
-                raise _session_forbidden("not_in_good_standing")
+                raise session_forbidden("not_in_good_standing")
             if not standing or clock.now() - session.created_at < APPROVER_AGE:
                 change = {
                     "id": f"adc-{secrets.token_hex(6)}",
@@ -457,7 +457,7 @@ def decide_held(
     row = row_of(conn, human.id, lock=True)
     pending = held(row)
     if not sessions.good_standing(session):
-        raise _session_forbidden("not_in_good_standing")
+        raise session_forbidden("not_in_good_standing")
     if pending is None or pending["id"] != change_id or pending["address"] != address:
         raise ApiError(409, "conflict", "no held change with that id and address")
     if not approve:
@@ -473,7 +473,7 @@ def decide_held(
     if pending["address"] is None and row.address_status == "verified":
         keeps_factor()  # the policy may have come to `email` since it was held (§2.8.8)
     if clock.now() - session.created_at < APPROVER_AGE:
-        raise _session_forbidden("session_too_new")
+        raise session_forbidden("session_too_new")
     apply_address(
         conn, row=row, human_id=human.id, wanted=pending["address"], signing_key=signing_key,
         public_url=public_url, session=session,
@@ -491,7 +491,7 @@ def _keeps_admin_address(conn: Connection, human_id: str) -> None:
         )
 
 
-def _session_forbidden(reason: str) -> ApiError:
+def session_forbidden(reason: str) -> ApiError:
     return ApiError(403, "forbidden", "this session may not decide that", {"reason": reason})
 
 

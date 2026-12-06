@@ -609,6 +609,8 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "password_changed": _DEVICE,
     "forge_access_changed": ("forge", "source", "change", "login"),
     "email_address_changed": ("masked", "removed"),
+    # Which mail path was turned back on, and from where (notifications/preferences.py).
+    "mail_path_enabled": ("path", *_DEVICE),
     "mail_disabled": ("address",),
     "registration_approved": ("human",),
     "personal_request_created": _PERSONAL_REQUEST,

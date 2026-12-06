@@ -107,6 +107,8 @@
   "notify.jf_no_moderator": "Reunião fixa ignorada, ninguém para moderar: {topic}",
   "notify.jf_reported": "Relatório da reunião fixa: {topic}",
   "notify.mail_disabled": "E-mail para {address} desativado após 3 falhas",
+  "notify.mail_path_password_reset": "Redefinição de senha por e-mail reativada: {browser} em {os}, {ip}",
+  "notify.mail_path_sign_in_link": "Link de acesso por e-mail reativado: {browser} em {os}, {ip}",
   "notify.mentioned": "{who} mencionou você em {chat}",
   "notify.moderated": "Moderação: {action} — {type}",
   "notify.password_changed": "Senha alterada: {browser} em {os}, {ip}",

@@ -20979,6 +20979,47 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await mmSubmit();
     expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && !byId("mail-password-reset").checked,
       "mail modes: turning the reset off sends password_reset false");
+    // §18.4, §2.8.4: turning a mail path back on is a sensitive call. A session not in good standing is
+    // told so with the way to the sessions; otherwise the second factor is asked for, and Cancel is quiet.
+    const mpSection = () => main.querySelector("section.mail-modes");
+    const mpRecording = win.Maity.api.patch;
+    win.Maity.api.patch = (p) => Promise.reject(new win.Maity.api.ApiError("this session may not decide that", 403, p, "forbidden", { reason: "not_in_good_standing" }));
+    byId("mail-sign-in-link").checked = true;
+    await mmSubmit();
+    expect(text(mpSection()).includes("this session is not confirmed, so it cannot turn a sign-in link or a password reset by mail back on")
+      && mpSection().querySelectorAll("a").find((a) => text(a) === "your sessions" && a.getAttribute("href").endsWith("/account/security/sessions"))
+      && !mpSection().querySelector("form.step-up")
+      && !mmForm().querySelector('button[type="submit"]').disabled,
+      "mail modes: a session not in good standing is told why a mail path stays off, with the way to the sessions " + JSON.stringify(text(mpSection()).slice(-260)));
+    win.Maity.api.patch = mpRecording;
+    byId("mail-sign-in-link").checked = false;
+    win.MAITY_FIXTURE_STEP_UP = Date.now();
+    byId("mail-password-reset").checked = true;
+    mmForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    expect(mpSection().querySelector("form.step-up") && text(mpSection().querySelector("form.step-up")).includes("Turning a sign-in link or a password reset by mail back on")
+      && !text(mpSection()).includes("Not saved") && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+      "mail modes: turning the reset back on asks for the second factor, nothing saved yet");
+    btn(mpSection().querySelector("form.step-up"), "Cancel").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(!mpSection().querySelector("form.step-up") && !text(mpSection()).includes("Not saved") && !text(mpSection()).includes("Saved.")
+      && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+      "mail modes: Cancel on the question leaves the reset off, quietly");
+    mmForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    const mpCode = mpSection().querySelector("form.step-up input");
+    mpCode.value = mpCode.id === "step-up-step_up_mail" ? "654321" : "123456";
+    mpSection().querySelector("form.step-up").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    win.MAITY_FIXTURE_STEP_UP = false;
+    expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } }) && byId("mail-password-reset").checked
+      && text(mpSection()).includes("Saved.") && !mpSection().querySelector("form.step-up")
+      && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === true,
+      "mail modes: the code given, the reset is turned back on and the answer shown");
+    // Off again asks for nothing, the factor owed or not.
+    win.MAITY_FIXTURE_STEP_UP = Date.now() + 1;
+    byId("mail-password-reset").checked = false;
+    await mmSubmit();
+    win.MAITY_FIXTURE_STEP_UP = false;
+    expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && !mpSection().querySelector("form.step-up")
+      && text(mpSection()).includes("Saved."),
+      "mail modes: turning the reset off asks for no factor");
     // The tab's presence (§18.4), driven here with its own clock, timers and listeners: fixture mode
     // never starts it (js/app.js), so the dashboard drawn above did not.
     expect(!win.Maity.presence.running(), "presence: fixture mode sends no presence");

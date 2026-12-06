@@ -2782,6 +2782,8 @@ window.MAITY_I18N["nl"] = {
   "mail.password_reset": "Wachtwoord opnieuw instellen per e-mail toestaan",
   "mail.password_reset.hint.mailbox": "Zet dit uit als een agent of iemand anders deze mailbox kan lezen: wie hem leest, kan je wachtwoord instellen. Uitzetten maakt een al verzonden link ongeldig.",
   "mail.password_reset.hint.totp": "Opnieuw instellen per e-mail vraagt ook om een code uit je authenticator-app. Uitzetten maakt een al verzonden link ongeldig.",
+  "mail.paths.forbidden.not_in_good_standing": "deze sessie is niet bevestigd en kan een inloglink of wachtwoord opnieuw instellen per e-mail dus niet weer inschakelen. Log in met je wachtwoord of bevestig deze sessie vanuit een andere: {link}.",
+  "mail.paths.step_up": "Een inloglink of wachtwoord opnieuw instellen per e-mail weer inschakelen",
   "mail.quiet.from": "Van",
   "mail.quiet.legend": "Stille uren",
   "mail.quiet.on": "Geen e-mail tijdens deze uren behalve beveiligingsmail; wat dan aan de beurt is, gaat als één e-mail weg als ze voorbij zijn",
