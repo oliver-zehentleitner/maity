@@ -996,6 +996,7 @@ def _owners_circles(conn: Connection, rows: Sequence[Any]) -> set[str]:
     """`circle:<seq>` for the jour fixe events of an owner's round or series (§20.7): a round
     is judged by the `config` it opened with, so it stays private after its series goes."""
     refs = {r.seq: _jour_fixe_ref(r) for r in rows if getattr(r, "seq", None) is not None}
+    refs.update(_tombstoned_request_rounds(conn, rows, refs))
     round_ids = {rid for rid, _ in refs.values() if rid}
     series_ids = {sid for rid, sid in refs.values() if sid and not rid}
     owners: set[str] = set()
@@ -1021,6 +1022,36 @@ def _owners_circles(conn: Connection, rows: Sequence[Any]) -> set[str]:
         for seq, (rid, sid) in refs.items()
         if (rid and rid in owners) or (not rid and sid in owners)
     }
+
+
+def _tombstoned_request_rounds(
+    conn: Connection, rows: Sequence[Any], refs: dict[int, tuple[str | None, str | None]]
+) -> dict[int, tuple[str | None, str | None]]:
+    """The round of each redacted event about a request that a round filed (§20.6), read from
+    the request in one statement: the tombstone replaced the payload that named the round
+    (§8.5, §20.8), and it is never read through the see-all of owners and admins (§20.7)."""
+    asked: dict[int, str] = {}
+    for r in rows:
+        seq = getattr(r, "seq", None)
+        if (
+            seq is not None
+            and getattr(r, "redacted", False)
+            and getattr(r, "subject_type", None) == "request"
+            and getattr(r, "subject_id", None)
+            and refs.get(seq) == (None, None)
+        ):
+            asked[seq] = r.subject_id
+    if not asked:
+        return {}
+    rounds = {
+        request_id: (marker or {}).get("round_id")
+        for request_id, marker in conn.execute(
+            select(t.request.c.id, t.request.c.jour_fixe).where(
+                t.request.c.id.in_(set(asked.values())), t.request.c.jour_fixe.isnot(None)
+            )
+        )
+    }
+    return {seq: (rounds[rid], None) for seq, rid in asked.items() if rounds.get(rid)}
 
 
 def _outside_rounds(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
