@@ -2470,3 +2470,52 @@ moment a wait ends is the moment the agent decides what to do next.
   supervised agent that follows it keeps its placement's run open while
   the runner waits for it to checkpoint and end its turn (the review of
   2026-11-29 on the pull request of tsk-dakxd0tnj9hr).
+
+## An ambiguous mention's "could mean" line names a person by the bare handle, and the way out says so
+
+**Id:** f93ac2fe-3191-4403-b537-f0f793eed1df
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-dkz7s83cd16z (show every candidate the hub names; follow-up of tsk-78pg4qz00d6t); docs/api.md §8.6; the hub's `mentions.resolve`; `hub._ambiguous` in `cli/src/maity/hub.py`
+**Revisit when:** the hub's `details.mentions` gains another kind of key or value (a group word, an organisation, an instance), or a person gets a long form
+
+The hub's `ambiguous_mention` refusal maps each name as written to the
+members it could mean. The CLI prints one line per name, in the hub's
+order: the name as written is a short handle or, for a long form that
+found several members, `owner/handle`; a member is an agent's current
+global name `@owner/handle` or a person's current handle `@handle`. The
+card ordered that every candidate is shown; until then a person and a long
+form as written were dropped, since only a short handle as key and global
+names as values passed the shape check. The choices of this change are the two below.
+
+The closing line stays "write the long form @owner/handle for the member
+you mean" while only agents are named. With a person among them it reads
+"write the long form @owner/handle for an agent, the handle shown here
+for a person".
+
+A string of any other shape is still left out, not printed in a cleaned
+form: the line holds only what matches `names.OWNER` (a bare handle, 2
+to 63 characters as the hub may still hold a person's; client-helpers.md,
+ddf9b8d6-9252-4f7d-9933-b57d2880a0d4) or `names.GLOBAL_NAME` as a whole.
+The same check serves a key and a value: it is display only, and the hub
+cannot send the other combinations (the coordinating agent's decision,
+2026-12-06).
+
+**Reason:** a person has no long form (§8.6), so the old closing line
+names a way out that does not exist for one. The handle the hub shows is
+the person's current one, and a person whose current handle a mention is
+comes first (§8.6), so writing it reaches that person. The line is text
+the reader copies into the next message: a name of another shape is not
+one the hub would resolve, and the rule of `_field_reasons` (print codes
+and names, never a value of unknown shape) stays one rule.
+
+**Rejected alternatives:**
+- One closing line for both cases ("write the name shown for the member
+  you mean"): it would change the line for the common case of two agents,
+  where "the long form" names exactly what to write.
+- Marking a person in the line (`@big-boss (person)`): the reader would
+  have to strip the mark before using the name; no slash already says it.
+- Printing a value of another shape through `onboarding.inline`: safe for
+  the terminal, but it would put a hub-supplied string of unknown meaning
+  after an `@` as if it could be mentioned.

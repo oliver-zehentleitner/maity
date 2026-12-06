@@ -214,8 +214,14 @@ def test_every_place_checks_with_the_shared_pattern_of_its_kind() -> None:
     assert scratchop.TOKEN is names.TOKEN and workspace.TOKEN is names.TOKEN
 
 
-# `hub._ambiguous`: the keys are short handles (a person's or an agent's), the values agents'
-# global names.
+# `hub._ambiguous`: a key is the name as written, a short handle (a person's or an agent's) or
+# `owner/handle`; a value is an agent's global name or a person's handle (docs/api.md §8.6,
+# the hub's `mentions.resolve`). A bare handle takes a person's bound as read, 2 to 63.
+
+LONG_FORM = "  write the long form @owner/handle for the member you mean"
+LONG_FORM_OR_PERSON = (
+    "  write the long form @owner/handle for an agent, the handle shown here for a person"
+)
 
 
 def test_an_ambiguous_mention_shows_handles_and_global_names_the_hub_may_hold() -> None:
@@ -235,8 +241,116 @@ def test_an_ambiguous_mention_shows_handles_and_global_names_the_hub_may_hold() 
         f"  @{H31} could mean: @xy/zz",
         f"  @{H40} could mean: @xy/forty",
         f"  @{S63} could mean: @xy/long",
-        "  write the long form @owner/handle for the member you mean",
+        LONG_FORM,
     ]
+
+
+def test_an_ambiguous_long_form_is_shown_with_the_names_it_could_mean() -> None:
+    """The hub's key for a long form that found several members is `owner/handle`."""
+    shown = hub._ambiguous({"old-oz/coder": ["oz/coder", "oz/coder-2"], f"{H31}/{H31}": ["xy/zz"]})
+    assert shown.splitlines()[1:] == [
+        "  @old-oz/coder could mean: @oz/coder, @oz/coder-2",
+        f"  @{H31}/{H31} could mean: @xy/zz",
+        LONG_FORM,
+    ]
+
+
+def test_an_ambiguous_long_form_has_an_owner_as_read_and_an_agent_s_handle() -> None:
+    """The owner part of the long form as written is 2 to 63 characters, as the hub may still
+    hold a person's handle; the agent's handle after it is the hub's 2 to 31."""
+    shown = hub._ambiguous(
+        {
+            f"{H32}/coder": ["xy/one"],
+            f"{H40}/coder": ["xy/two"],
+            f"{S63}/{H31}": ["xy/three"],
+            f"{S64}/coder": ["xy/four"],
+            f"oz/{H32}": ["xy/five"],
+            f"oz/{H40}": ["xy/six"],
+        }
+    )
+    assert shown.splitlines()[1:] == [
+        f"  @{H32}/coder could mean: @xy/one",
+        f"  @{H40}/coder could mean: @xy/two",
+        f"  @{S63}/{H31} could mean: @xy/three",
+        LONG_FORM,
+    ]
+
+
+def test_an_ambiguous_mention_shows_a_person_by_the_bare_handle() -> None:
+    """A person has no long form: the hub names one by the current handle alone. The answer
+    is the one in the hub's `test_a_human_whose_current_handle_it_is_comes_first_but_not_
+    through_an_alias`."""
+    shown = hub._ambiguous({"maintainer": ["anna/maintainer", "big-boss"]})
+    assert shown.splitlines()[1:] == [
+        "  @maintainer could mean: @anna/maintainer, @big-boss",
+        LONG_FORM_OR_PERSON,
+    ]
+    alone = hub._ambiguous({"ab": ["zz", H31]})
+    assert alone.splitlines()[1:] == [f"  @ab could mean: @zz, @{H31}", LONG_FORM_OR_PERSON]
+
+
+def test_a_person_s_bare_handle_is_shown_as_the_hub_may_still_hold_it() -> None:
+    """Two to 63 characters (`names.OWNER`): a person's handle of 32 to 63 can exist, and the
+    hub names that person by it. One character and 64 are no handle."""
+    shown = hub._ambiguous({"ab": ["oz/coder", "b", "bb", H31, H32, H40, S63, S64]})
+    assert shown.splitlines()[1:] == [
+        f"  @ab could mean: @oz/coder, @bb, @{H31}, @{H32}, @{H40}, @{S63}",
+        LONG_FORM_OR_PERSON,
+    ]
+    assert hub._ambiguous({"ab": ["b", S64]}) == ""
+
+
+def test_an_agent_s_global_name_among_the_names_keeps_its_two_bounds() -> None:
+    """Beside a person: the owner part as read (40 and 63 shown, 64 not), the agent's handle
+    2 to 31 (32 not shown)."""
+    names_sent = [f"{H40}/coder", f"{S63}/{H31}", f"{S64}/coder", f"oz/{H32}", "big-boss"]
+    shown = hub._ambiguous({"ab": names_sent})
+    assert shown.splitlines()[1:] == [
+        f"  @ab could mean: @{H40}/coder, @{S63}/{H31}, @big-boss",
+        LONG_FORM_OR_PERSON,
+    ]
+
+
+def test_an_ambiguous_mention_shows_every_form_in_the_hub_s_order() -> None:
+    shown = hub._ambiguous(
+        {
+            "builder": ["anna/builder", "maintainer/builder-2"],
+            "maintainer": ["anna/maintainer", "big-boss"],
+            "old-oz/coder": ["oz/coder", "oz/coder-2"],
+            "zed": ["zed-2", "anna/zed"],
+        }
+    )
+    assert shown.splitlines()[1:] == [
+        "  @builder could mean: @anna/builder, @maintainer/builder-2",
+        "  @maintainer could mean: @anna/maintainer, @big-boss",
+        "  @old-oz/coder could mean: @oz/coder, @oz/coder-2",
+        "  @zed could mean: @zed-2, @anna/zed",
+        LONG_FORM_OR_PERSON,
+    ]
+
+
+def test_an_ambiguous_mention_s_name_of_another_shape_is_left_out() -> None:
+    """Neither a person's handle nor a global name: not printed, whatever it is."""
+    other = [
+        "Big Boss", "b", S64, "big_boss", "role:lead", "oz/coder#wqe2", "big-boss#wqe2",
+        "oz/coder/x", "/coder", "oz/", "x/\x1b[2J", "\x1b[2Jab", "", 7, None, ["zz"],
+        f"oz/{H32}", f"{S64}/coder",
+    ]  # fmt: skip
+    shown = hub._ambiguous({"ab": ["oz/coder", *other, "big-boss"]})
+    assert shown.splitlines()[1:] == ["  @ab could mean: @oz/coder, @big-boss", LONG_FORM_OR_PERSON]
+    assert hub._ambiguous({"ab": other}) == ""
+    keys = ["oz/coder/x", "Oz/coder", "o/coder", "oz/c", f"{S64}/coder", f"oz/{H32}",
+            "oz/coder#wqe2", "/ab"]  # fmt: skip
+    for key in keys:
+        assert hub._ambiguous({key: ["oz/coder", "big-boss"]}) == "", key
+
+
+def test_a_person_s_handle_or_a_long_form_with_a_trailing_newline_is_not_shown() -> None:
+    assert hub._ambiguous({"ab": ["big-boss\n", f"{H40}\n", f"{H40}/coder\n"]}) == ""
+    assert hub._ambiguous({"old-oz/coder\n": ["oz/coder", "big-boss"]}) == ""
+    assert hub._ambiguous({f"{H40}\n": ["oz/coder", "big-boss"]}) == ""
+    shown = hub._ambiguous({"ab": ["big-boss\n", "boss-2", "oz/coder\n"]})
+    assert shown.splitlines()[1:] == ["  @ab could mean: @boss-2", LONG_FORM_OR_PERSON]
 
 
 def test_an_ambiguous_handle_with_a_trailing_newline_is_not_shown() -> None:

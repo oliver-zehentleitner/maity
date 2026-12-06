@@ -121,7 +121,8 @@ still hold of that kind, and every place checks the kind that arrives there:
 
 - An owner's or a person's handle as read, `OWNER`, 2 to 63 characters: the owner part of a
   project's full name and of an agent's global name, and the short handle in an
-  ambiguous-mention refusal (`hub._ambiguous`), which may be a person's.
+  ambiguous-mention refusal (`hub._ambiguous`), which may be a person's, as may a bare
+  handle among the names it could mean (commands.md, f93ac2fe-3191-4403-b537-f0f793eed1df).
 - An agent's handle, `HANDLE_TEXT`, 2 to 31 (the hub's `HANDLE_PATTERN`, which is also what
   every new handle gets): the second part of a global name, and the join page's
   `Your handle` row (`cli._PAGE_HANDLE`), which names the agent's profile or the one the
