@@ -112,7 +112,7 @@ def test_join_prints_the_exchange_headers_cleaned(
         return dataclasses.replace(result, project=EVIL, member_id=EVIL, credential_id=EVIL)
 
     monkeypatch.setattr(hub, "exchange", exchange)
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert cli.main(["join", url, "--code", fakehub.CODE, "--no-resume"]) == cli.EXIT_OK
     out = output(capsys)
     assert_clean(out)
@@ -223,7 +223,7 @@ def test_join_pointer_with_a_linked_agents_md_writes_nothing_and_prints_the_bloc
     outside = tmp_path / "outside.txt"
     outside.write_text("keep me\n")
     (clone / "AGENTS.md").symlink_to(outside)
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
     err = capsys.readouterr().err
     assert code == cli.EXIT_OK, err
@@ -340,7 +340,7 @@ def test_join_pointer_prints_the_block_when_opening_the_file_fails(
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(pointer._Root, "open", fails)
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
     err = capsys.readouterr().err
     assert code == cli.EXIT_OK, err
@@ -384,9 +384,15 @@ def test_release_show_prints_the_summary_and_checklist_cleaned(
     assert_clean(captured.out + captured.err)
     lines = captured.out.splitlines()
     assert lines[0].startswith("rel-1  0.9a\\x1b[2J")
-    assert len(lines) == 4  # the summary, one blocking line, two checklist items: no fake line
-    assert lines[2].startswith("  [ ] chk-1  a\\x1b[2J") and lines[2].endswith("\\nfake line")
-    assert lines[3].startswith("  [x] a\\x1b[2J")
+    # The summary, one blocking line, two checklist items, each with its text quoted below it:
+    # the text's second line is a quoted line too, never one of the output's own.
+    assert len(lines) == 7
+    assert lines[2] == "  [ ] chk-1"
+    assert lines[3].startswith("    > a\\x1b[2J")
+    assert lines[4] == "    > fake line"
+    assert lines[5].startswith("  [x] a\\x1b[2J")
+    assert lines[6] == "    > tag"
+    assert not any(line.startswith("fake") or line.startswith("  fake") for line in lines)
 
 
 def test_release_show_json_keeps_the_hub_data(
@@ -480,7 +486,7 @@ def test_join_pointer_refuses_claude_md_when_looking_it_up_fails(
         return real(self, name)
 
     monkeypatch.setattr(pointer._Root, "lstat", lstat)
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
     err = capsys.readouterr().err
     assert code == cli.EXIT_OK, err

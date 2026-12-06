@@ -24,7 +24,7 @@ window.Maity = window.Maity || {};
     get invalid() { return M.t("agents.field.git"); },
   };
   function said(err) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields) {
       return { message: Object.entries(fields).map(([k, v]) => M.t("agents.refused.field", { field: k.replace("_", " "),
         why: Object.hasOwn(FIELD_WORDS, v) ? FIELD_WORDS[v] : v })).join("; ") };
@@ -154,7 +154,7 @@ window.Maity = window.Maity || {};
         if (wanted !== a.handle) body.handle = wanted;
         const git = gitName.value.trim() || gitMail.value.trim() ? { name: gitName.value.trim(), email: gitMail.value.trim() } : null;
         if (JSON.stringify(git) !== JSON.stringify(a.git_identity || null)) body.git_identity = git;
-        if (!Object.keys(body).length) { status.busy(M.t("agents.edit.unchanged")); return; }
+        if (!Object.keys(body).length) { status.ok(M.t("agents.edit.unchanged")); return; }
         go.disabled = true;
         status.busy(M.t("agents.edit.saving"));
         try {
@@ -223,7 +223,7 @@ window.Maity = window.Maity || {};
       onsubmit: async (e) => {
         e.preventDefault();
         const value = any.checked ? null : [...boxes.keys()].filter((full) => boxes.get(full).checked);
-        if (JSON.stringify(value) === JSON.stringify(stored)) { status.busy(M.t("agents.edit.unchanged")); return; }
+        if (JSON.stringify(value) === JSON.stringify(stored)) { status.ok(M.t("agents.edit.unchanged")); return; }
         go.disabled = true;
         status.busy(M.t("agents.edit.saving"));
         try {

@@ -96,7 +96,7 @@ window.Maity = window.Maity || {};
         const patch = {};
         if (mode.value !== nl.mode) patch.mode = mode.value;
         if (n !== nl.minutes) patch.minutes = n;
-        if (!Object.keys(patch).length) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("notify.unchanged"))); return; }
+        if (!Object.keys(patch).length) { status.ok(M.t("notify.unchanged")); return; }
         button.disabled = true;
         status.busy(M.t("notify.saving"));
         try {
@@ -104,10 +104,9 @@ window.Maity = window.Maity || {};
           saved(now);
           Object.assign(nl, now.not_listening);
           mode.value = nl.mode; minutes.value = String(nl.minutes);
-          status.done();
-          append(status.el, h("span", { class: "ok" }, M.t("notify.saved")));
+          status.ok(M.t("notify.saved"));
         } catch (err) {
-          const fields = err.code === "invalid" && err.details && err.details.fields;
+          const fields = M.dom.invalidFields(err);
           if (fields && fields["not_listening.minutes"]) fail("minutes", range());
           if (fields && fields["not_listening.mode"]) fail("mode", M.t("notify.mode.unknown"));
           status.fail(M.t("notify.not_saved"), err);
@@ -133,7 +132,7 @@ window.Maity = window.Maity || {};
   function mailAddressForm(settings, saved) {
     const box = h("section", { class: "mail-address", "aria-labelledby": "mail-address-title" });
     const status = M.statusLine();
-    const say = (words) => { status.done(); append(status.el, h("span", { class: "ok" }, words)); };
+    const say = (words) => status.ok(words);
     function draw() {
       const email = settings.email;
       const confirmed = !!(email.address && email.verified_at);
@@ -172,7 +171,7 @@ window.Maity = window.Maity || {};
           else say(M.t("mail.address.sent", { address }));
         } catch (err) {
           if (err.code === "cancelled") { status.done(); buttons.forEach((b) => { b.disabled = false; }); return; }
-          const fields = err.code === "invalid" && err.details && err.details.fields;
+          const fields = M.dom.invalidFields(err);
           if (fields && fields["email.address"]) fail("address", M.t("mail.address.invalid"));
           if (fields && fields.current_password === "required") fail("password", M.t("mail.address.password_required"));
           if (fields && fields.current_password === "mismatch") fail("password", M.t("mail.address.password_wrong"));
@@ -331,17 +330,16 @@ window.Maity = window.Maity || {};
           if (hold.checked !== (email.hold_while_online !== false)) patch.hold_while_online = hold.checked;
           if (signIn.checked !== (email.sign_in_link !== false)) patch.sign_in_link = signIn.checked;
           if (reset.checked !== (email.password_reset !== false)) patch.password_reset = reset.checked;
-          if (!Object.keys(patch).length) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("notify.unchanged"))); return; }
+          if (!Object.keys(patch).length) { status.ok(M.t("notify.unchanged")); return; }
           button.disabled = true;
           status.busy(M.t("notify.saving"));
           try {
             settings = await M.api.patch("/me/notification-settings", { email: patch });
             saved(settings);
             draw();
-            status.done();
-            append(status.el, h("span", { class: "ok" }, M.t("notify.saved")));
+            status.ok(M.t("notify.saved"));
           } catch (err) {
-            const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+            const fields = M.dom.invalidFields(err) || {};
             Object.keys(fields).forEach((name) => {
               const kind = /^email\.kinds\.(\w+)/.exec(name);
               if (kind && byKind(kind[1])) byKind(kind[1]).textContent = M.t("mail.mode.unknown");
@@ -418,8 +416,7 @@ window.Maity = window.Maity || {};
         settings = await M.api.patch("/me/notification-settings", { email: { timezone: value } });
         saved(settings);  // M.api has set the zone from the answer
         show();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("zone.saved")));
+        status.ok(M.t("zone.saved"));
       } catch (err) {
         if (err.code === "invalid") refuse();
         status.fail(M.t("zone.failed"), err);
@@ -500,8 +497,7 @@ window.Maity = window.Maity || {};
         try {
           settings = await M.api.patch("/me/notification-settings", { email: { language: language.value } });
           picker.set(settings.email.language);
-          languageStatus.done();
-          append(languageStatus.el, h("span", { class: "ok" }, M.t("notify.language.saved")));
+          languageStatus.ok(M.t("notify.language.saved"));
         } catch (err) { languageStatus.fail(M.t("notify.language.failed"), err); }
         button.disabled = false;
       } }, h("h3", null, M.t("notify.language.title")), h("label", { for: "personal-language" }, M.t("notify.language.label")), picker.search, language,
@@ -531,8 +527,7 @@ window.Maity = window.Maity || {};
         settings = await M.api.patch("/me/notification-settings", { browser: patch });
         M.notify.state.settings = settings;
         M.notify.startBrowser(ctx, settings);
-        status.done();
-        append(status.el, h("span", { class: "ok" }, words));
+        status.ok(words);
       } catch (err) {
         status.fail(M.t("notify.not_saved"), err);
       }
@@ -713,8 +708,8 @@ window.Maity = window.Maity || {};
         busy = false;
         cancel.disabled = false;
         confirm.disabled = false;
-        const fields = err.details && err.details.fields;
-        if (err.code === "invalid" && fields && fields.member === "last_owner") {
+        const fields = M.dom.invalidFields(err);
+        if (fields && fields.member === "last_owner") {
           status.el.textContent = M.t("mine.leave.last_owner");
           status.el.className = "send-status failed";
         } else if (err.code === "namespace_owner") {
@@ -813,16 +808,15 @@ window.Maity = window.Maity || {};
         if (value !== null && !M.notListening.minutesOk(value)) {
           error.textContent = range(); minutes.setAttribute("aria-invalid", "true"); minutes.focus(); return;
         }
-        if (value === mine.not_listening.minutes) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("notify.unchanged"))); return; }
+        if (value === mine.not_listening.minutes) { status.ok(M.t("notify.unchanged")); return; }
         button.disabled = true;
         status.busy(M.t("notify.saving"));
         try {
           mine = await M.api.patch(path, { not_listening: { minutes: value } });
           show(mine);
-          status.done();
-          append(status.el, h("span", { class: "ok" }, value === null ? M.t("mine.saved_default") : M.t("mine.saved_here")));
+          status.ok(value === null ? M.t("mine.saved_default") : M.t("mine.saved_here"));
         } catch (err) {
-          const fields = err.code === "invalid" && err.details && err.details.fields;
+          const fields = M.dom.invalidFields(err);
           if (fields && fields["not_listening.minutes"]) { error.textContent = range(); minutes.setAttribute("aria-invalid", "true"); }
           status.fail(M.t("notify.not_saved"), err);
         }
@@ -853,8 +847,7 @@ window.Maity = window.Maity || {};
       status.busy(M.t("notify.saving"));
       try {
         await M.tabs.startWith(ctx, mine.id, on);
-        status.done();
-        append(status.el, h("span", { class: "ok" }, on ? M.t("mine.start_tab.saved_on") : M.t("mine.start_tab.saved_off")));
+        status.ok(on ? M.t("mine.start_tab.saved_on") : M.t("mine.start_tab.saved_off"));
       } catch (err) {
         box.checked = !on;
         status.fail(M.t("notify.not_saved"), err);

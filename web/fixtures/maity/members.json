@@ -53,6 +53,7 @@
       "placements": [],
       "briefing": null,
       "owner_preferences": false,
+      "discuss_first": null,
       "subagents": true,
       "subagents_language": "en",
       "subagents_by": {

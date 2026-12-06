@@ -768,6 +768,12 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
         t.chat_access_history,  # the history of their lists, after every write to them (§9.6)
     ):
         conn.execute(delete(table).where(table.c.human_id == human_id))
+    # The account's own briefing texts and their versions (§6.28) go; a project's texts the
+    # person wrote stay the project's, their writer shown as a deleted person, as a
+    # membership's `briefing_by` is.
+    for table in (t.briefing_hold, t.briefing_text_version, t.briefing_text):
+        # A hold that kept one of them goes too: the version it named is gone.
+        conn.execute(delete(table).where(table.c.scope == "account", table.c.scope_id == human_id))
     conn.execute(delete(t.avatar_image).where(t.avatar_image.c.owner_id == human_id))
     conn.execute(delete(t.avatar_size).where(t.avatar_size.c.owner_id == human_id))
     conn.execute(
@@ -804,6 +810,7 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
             starred=None,  # the public projects the person kept (§5.1 "Stars", §2.9)
             experiment_notice_understood_at=None,  # the person's own confirmation (§5.1)
             broadcasts=None,  # the owner's choice of hub broadcasts (§16.12)
+            discuss_first=False,  # the person's "discuss first" switch (§19.4), its default
             deleted_at=clock.now(),
         )
     )

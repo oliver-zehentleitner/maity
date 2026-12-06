@@ -73,7 +73,7 @@ window.Maity = window.Maity || {};
       return { message: deps.length ? M.t("cards.refused.subtasks_and_deps", o) : M.t("cards.refused.subtasks", o) };
     }
     if (refusal(err.code)) return { message: refusal(err.code) };
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields) {
       const words = Object.entries(fields).map(([f, r]) => f.replace("_", " ") + ": " + (refusal(r) || r));
       return { message: words.join("; ") };

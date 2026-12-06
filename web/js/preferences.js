@@ -115,8 +115,8 @@ window.Maity = window.Maity || {};
 
   // The hub's refusals, in words.
   function said(err) {
-    const fields = err.details && err.details.fields;
-    if (err.code === "invalid" && fields && fields.markdown) return { message: M.t("prefs.refused.too_long", { cap: CAP / 1024 }) };
+    const fields = M.dom.invalidFields(err);
+    if (fields && fields.markdown) return { message: M.t("prefs.refused.too_long", { cap: CAP / 1024 }) };
     if (err.code === "rate_limited") return { message: M.t("prefs.refused.rate") };
     return err;
   }
@@ -160,8 +160,7 @@ window.Maity = window.Maity || {};
       try {
         shown = await M.api.put("/me/preferences", { markdown: text.value, base_version: baseVersion });
         drawLine();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("prefs.saved", { version: String(shown.version) })));
+        status.ok(M.t("prefs.saved", { version: String(shown.version) }));
       } catch (err) {
         if (err.code === "conflict") await conflicted();
         else status.fail(M.t("prefs.not_saved"), said(err));

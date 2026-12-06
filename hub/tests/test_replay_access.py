@@ -116,6 +116,12 @@ CASES: dict[str, Case] = {
         f"{PROJECT}/jour-fixe/series",
         {"topic": "Bea's series", "circle": "all", "reason": "t"},
     ),
+    # §6.28: the project's briefing texts, replayed only to a member who reads them now.
+    "project_briefings": lambda w: (
+        "PATCH",
+        f"{PROJECT}/briefings",
+        {"project": {"markdown": "Bea's briefing"}},
+    ),
 }
 
 
@@ -430,8 +436,30 @@ def _takeover_row(conn: Any, project_id: str, card_id: str, human_id: str) -> di
 # How each type's replay re-checks the caller. A new type fails here until it is named, so a
 # loader cannot be added without deciding what its replay may show (§1.5).
 OWN = {"chat_access", "abuse_report"}
-CALLERS_RECORD = {"me", "human_profile", "preferences"}
+# `account_briefings` (§6.28): a human's own briefing texts, stored by the human's id as the
+# preferences are, so `is_caller` is the whole check: no other caller's key replays them.
+CALLERS_RECORD = {"me", "human_profile", "preferences", "account_briefings"}
 ROUTE_CHECKS = {"avatar"}
+
+
+def test_an_account_briefings_replay_is_the_callers_alone(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.28, §1.5: the account's texts are stored by the human's id and replayed through
+    `is_caller`: the same key from another human is that human's own call, never a replay of
+    the first one's texts."""
+    world = World(make_client, migrated)
+    call = ("PATCH", "/me/briefings", {"global": {"markdown": "Owner's way."}})
+    key = "replay-access-account-briefings"
+    first = world.send(world.owner, call, key)
+    assert first.status_code == 200, first.text
+    again = world.send(world.owner, call, key)
+    assert again.headers["Idempotent-Replayed"] == "true"
+    assert again.json()["global"]["markdown"] == "Owner's way."
+    other = world.send(world.bea, ("PATCH", "/me/briefings", {"global": None}), key)
+    assert other.status_code == 200, other.text
+    assert "Idempotent-Replayed" not in other.headers
+    assert "global" not in other.json()  # Bea's own texts, never the owner's
 
 
 def test_every_loader_is_registered_with_a_check(make_client: ClientFactory) -> None:
@@ -450,6 +478,7 @@ def test_every_loader_is_registered_with_a_check(make_client: ClientFactory) -> 
 
 EXPECTED = {
     "abuse_report",
+    "account_briefings",
     "agent",
     "attachment",
     "avatar",
@@ -500,6 +529,7 @@ EXPECTED = {
     "preferences",
     "project",
     "project_banner",
+    "project_briefings",
     "project_logo",
     "proposal_request",
     "removed_link",

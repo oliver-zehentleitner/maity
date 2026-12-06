@@ -298,27 +298,11 @@ Code or Codex session does carry across one, except the first restart after the 
 moved scratches into `<workspaces>/.scratch/`, which starts a fresh one there. maity reads a file you
 name there (`--body-file` and the others) on the same terms as in the
 clone, and only when no directory on the way to it is a link. To check out another head, clone your clone into the scratch
-rather than adding a worktree: the runner refuses a clone with
-worktrees, and Claude Code's sandbox protects `.git/worktrees`. Fetch
-the head into your clone first, then
-`env -u GIT_COMMON_DIR git clone -q . "$MAITY_SCRATCH/head"` and
-`env -u GIT_COMMON_DIR git -C "$MAITY_SCRATCH/head" checkout -q <sha>`.
-Under Claude Code's grant these run only where the repository's grant
-allows them (`env` and `git clone` are not among the git commands it
-allows by itself); without that, review the head with `git show` and
-`git diff` in your clone. An OpenCode session has no scratch yet, and so
-has an agy session on an ssh host: keep such files in the clone, out of
-what you commit.
-
-A placed Claude Code session has no worktree isolation. The runner's
-settings deny `EnterWorktree` and `git worktree` (the latter for an
-OpenCode session too), and from Claude Code 2.1.50 a hook refuses every
-worktree Claude Code would make, so a subagent with `isolation: worktree`
-(or `claude --worktree`) fails to start. The hook rests on Claude Code's
-documented behaviour, not on a run on the hosted version. A worktree
-registered in your clone would stop `maity report` and `maity gh`, and
-your sandbox cannot remove it. These are guards, not a boundary: run
-subagents without worktree isolation, in the clone itself.
+rather than adding a worktree:
+[Git under maity](#another-head-or-another-repository) has the commands,
+and why a placed session has no worktrees. An OpenCode session has no
+scratch yet, and so has an agy session on an ssh host: keep such files in
+the clone, out of what you commit.
 
 In Maity's own repository, heavy test runs take a run slot through
 `tools/run_slot.sh`, whose slot files and log are under `~/.local/state/maity`
@@ -332,6 +316,240 @@ and a shared machine").
 Status is not a message: the board shows who holds what and where it
 stands. Questions for a human go to the inbox (`ask`), never into a
 message.
+
+## Git under maity
+
+What git may be in a clone maity works in, in one place. Two situations
+differ. In a clone you joined by hand, maity runs git on the clone as it
+is and checks none of what follows; the state lives in the clone's Git
+common directory, so its worktrees share it (rule 7). In a clone a runner
+made for a placement (`MAITY_PLACEMENT` is set), maity runs its own git
+only after a check of the clone's `.git`, and the runner makes the same
+check before every start. The rest of this section is about that second
+case.
+
+The "Rests on" column and lines name the code a statement comes from:
+constants and functions of `cli/src/maity/clonecheck.py` unless a file is
+named; `adapters` is `cli/runner/src/maity_runner/adapters.py`.
+
+### What is supported
+
+The check accepts a clone whose `.git` holds only what `git clone` leaves
+and what ordinary work adds, and whose `.git/config` holds only a plain
+clone's keys. Everything else is refused rather than understood: git runs
+programs a repository's configuration names (filter drivers,
+`gpg.program`, fsmonitor, pagers, aliases), and it reads
+`.git/info/attributes`, a submodule's own configuration and wherever
+`.git/commondir` points, all of which the agent in that clone can write.
+
+| Git feature | In a runner's clone | Why, and what to do instead | Rests on |
+|---|---|---|---|
+| A plain clone: branches, commit, fetch, pull, push, merge, rebase, stash, tags | Supported. Under Claude Code and opencode these are the git subcommands the runner's settings allow: `status`, `diff`, `log`, `show`, `add`, `commit`, `push`, `pull`, `fetch`, `checkout`, `switch`, `branch`, `merge`, `rebase`, `restore`, `rm`, `mv`, `stash`, `tag`, `rev-parse`, `ls-files`, `blame`, `grep` and `remote -v` | Any other git subcommand (`clone`, `config`, `init`, `submodule`, `worktree` among them) runs under these two harnesses only when the repository's grant on the runner allows it, and `git worktree` not even then | `adapters.GIT_SUBCOMMANDS`, `GIT_WORKTREE_DENIED`, `claude_settings`, `opencode_config` |
+| An unfinished merge, rebase, cherry-pick or revert | Passes the check as far as its state is among a plain clone's entries. Those are the files `MERGE_HEAD`, `MERGE_MODE`, `MERGE_MSG`, `AUTO_MERGE`, `ORIG_HEAD`, `REBASE_HEAD`, `CHERRY_PICK_HEAD` and `REVERT_HEAD` and the directories `rebase-merge/`, `rebase-apply/` and `sequencer/`, whose contents the check does not read. Any other state file at the top of `.git` is refused: `MERGE_RR` and `rr-cache/` (rerere), `MERGE_AUTOSTASH` and `SQUASH_MSG` are not among the entries | `maity report` still refuses uncommitted changes ([The loop](#the-loop), step 5). Finish or abort the operation when a file it left is refused | `GIT_FILES`, `GIT_DIRS`, `_not_a_plain_git_dir` |
+| `git bisect` | Not supported: refused while a bisect is in progress. Of the files git keeps for one, only `BISECT_LOG` is a plain clone's entry; `BISECT_START`, `BISECT_NAMES`, `BISECT_TERMS`, `BISECT_EXPECTED_REV` and `BISECT_ANCESTORS_OK` are not | Not a plain clone's entries. `git bisect` is also not among the subcommands the runner allows by itself. End it with `git bisect reset`, or bisect in a scratch clone where your harness runs one ([Another head or another repository](#another-head-or-another-repository)) | `GIT_FILES`, `_not_a_plain_git_dir`, `adapters.GIT_SUBCOMMANDS` |
+| A shallow clone | Passes the check: `.git/shallow` is a plain clone's entry, and maity's git gets a copy of it | — | `GIT_FILES`, `_copy_refs` |
+| Worktrees | Not supported. Refused when `.git/worktrees/` holds anything, when `.git/config.worktree` has content, or when the configuration sets `extensions.worktreeConfig` | The check refuses what may change where git reads its configuration from (`commondir`, `config.worktree`) rather than understand it. To work on another head, clone your clone into the scratch ([Another head or another repository](#another-head-or-another-repository)); run subagents in the clone itself | `UNSUPPORTED`, `GIT_FILES` (its comment) |
+| Submodules | Not supported. Refused when `.git/modules/` holds anything or the configuration has a `submodule.*` key. The check reads only `.git`, so a `.gitmodules` file in the work tree alone is not refused | A submodule is a nested repository with a configuration of its own, which git reads for a plain `status`. Nothing replaces it in a runner's clone yet: do not initialise submodules there | `UNSUPPORTED`, `_inspect`, `proc.GIT` (its comment, `cli/src/maity/proc.py`) |
+| Git LFS | Not supported. Refused when `.git/lfs/` exists or the configuration has an `lfs.*` or `filter.lfs.*` key | Its `filter.lfs.*` keys name a filter driver, a program git runs from the configuration. Nothing replaces it in a runner's clone yet | `UNSUPPORTED`, the module's docstring |
+| Sparse checkout | Not supported. Refused when `.git/info/sparse-checkout` exists or the configuration sets `core.sparseCheckout`, `core.sparseCheckoutCone` or `index.sparse` | No reason of its own in the code: these are not a plain clone's entry and keys. Nothing replaces it yet | `UNSUPPORTED`, `INFO_FILES`, `GIT_ALLOWED` |
+| Partial clones | Not supported. Refused when the configuration sets `extensions.partialClone`, or `promisor` or `partialclonefilter` for a remote (what `git clone --filter` writes) | No reason of its own in the code: these are not a plain clone's keys. Nothing replaces it yet | `UNSUPPORTED`, `UNSUPPORTED_KEYS` |
+| Object alternates | Not supported. Refused when `.git/objects/info/alternates` or `.git/objects/info/http-alternates` has content. In any other spelling of upper and lower case (`objects/info/Alternates`) the file is refused even when it is empty: only the exact lowercase names are accepted empty, as the sandbox's placeholders | Another object store git would read from, and over http fetch from. Remove the file | `ALTERNATES`, `_not_a_plain_git_dir`, `_sandbox_placeholder` |
+| Other repository format extensions | Not supported: any `extensions.*` key is refused | Not a plain clone's key | `UNSUPPORTED` |
+| Any other configuration key | Refused. A plain clone's keys are `core.repositoryformatversion`, `core.filemode`, `core.bare`, `core.logallrefupdates`, `core.ignorecase`, `core.precomposeunicode`, `core.symlinks`, `user.name`, `user.email`, `remote.<name>.url`, `remote.<name>.fetch`, `branch.<name>.remote` and `branch.<name>.merge`; `.git/config` is read with includes off and may be 64 KiB at most | A key such as `core.hooksPath`, `core.fsmonitor`, `core.worktree`, an alias or a filter can make git run a program. Take the key out again, as the refusal says | `GIT_ALLOWED`, `CONFIG_MAX`, `config_entries` |
+| Any other entry in `.git` | Refused: an entry at the top of `.git` that `git clone` and ordinary work do not make (`commondir`, for one), one of the wrong type (a directory where a file belongs), anything in `.git/info/` but `exclude` and `refs`, a symlink, FIFO, socket or device anywhere in `.git`, or more than 20,000 entries | It may change where git reads its configuration from, and git follows links. Undo the change. `maity files get` keeps its downloads in `.git/maity-files/`, which is accepted | `GIT_FILES`, `GIT_DIRS`, `INFO_FILES`, `TREE_MAX`, `_not_a_plain_git_dir` |
+
+Where the check runs:
+
+- **Before every start.** The runner reads the clone it is about to start
+  an agent in. A clone that fails does not start: the placement fails with
+  `workspace_in_use`, `not_a_plain_clone`, and the runner's log holds the
+  reason (`workspace.plain`, `workspace.CloneRefused` in
+  `cli/runner/src/maity_runner/workspace.py`). One case is cleared first:
+  a worktree a Claude Code subagent left under the clone's own
+  `.claude/worktrees/` is removed by the runner before that check, with
+  whatever uncommitted work is in it (`prune_orphans` in
+  `cli/src/maity/runner/worktree.py`).
+- **Before every git maity runs in the session.** `maity report` and
+  `maity checkpoint` read the head and the branch with git (not with
+  `--no-code`), and `maity gh`
+  reads the current branch where the command line names none (`pr create`
+  without `--head`; `pr view`, `pr edit` and `pr ready` without a number or
+  branch). In a clone that fails the check they refuse with
+  `maity runs no git here: …` ([When maity refuses](#when-maity-refuses))
+  and send nothing (`proc.run` in `cli/src/maity/proc.py`,
+  `placement_git`, `gitfacts.position`, `ghpr.current_branch`).
+- **In the runner's `gc`.** A clone that fails is listed as
+  `not inspected` and never removed (`_collect` in
+  `cli/runner/src/maity_runner/operate.py`).
+
+The check covers maity's own git and the runner's. The git your harness
+and your own commands run is not covered by it.
+
+### On a runner
+
+**What your session's git is given.** Every placed session starts with
+`GIT_COMMON_DIR` set to its clone's `.git`, so a `commondir` written into
+the clone redirects nothing; with `core.fsmonitor=false` and
+`diff.ignoreSubmodules=all`, so `git status` and `git diff` do not look
+into submodules; and with the runner's commit identity in
+`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and
+`GIT_COMMITTER_EMAIL` (`adapters.launch`, `SESSION_GIT_CONFIG`,
+`git_identity`).
+
+**Which parts of `.git` are protected, and why.** The runner names five
+paths that redirect git's configuration, its hooks or its object sources:
+`.git/config`, `.git/config.worktree`, `.git/hooks/`, `.git/info/` and
+`.git/objects/info/alternates`. The rest of `.git` (refs, the index,
+objects, logs, `FETCH_HEAD`) is left writable, because commit, fetch and
+push need it (`adapters.GIT_PROTECTED` and its comment). How far the five
+are kept from a session depends on the harness and on the tool: only
+Claude Code's sandbox keeps every sandboxed command from writing all
+five; without that sandbox only Claude Code's file tools are held;
+Codex's sandbox keeps two of them read-only; under opencode the rule
+binds the edit tool, not commands; for agy the rules are for its file
+tools, and whether its sandbox holds commands to them was not seen in a
+run (`adapters.git_config`, its docstring). Per harness:
+
+| Harness | What the runner's settings keep from the session in `.git` | Rests on |
+|---|---|---|
+| Claude Code, sandbox on | No sandboxed command writes the five protected paths or `.git/maity`, and none reads `.git/maity`, which holds the credential; the file tools are denied the same. `maity` itself runs outside the sandbox | `adapters.claude_settings` (`denyWrite`, `denyRead`, the `Edit` and `Read` rules) |
+| Claude Code, sandbox off | Only the file tools' rules apply: no edit of the five protected paths, no read or edit of `.git/maity` | `adapters.claude_settings` |
+| Codex | `.git` is writable, `.git/hooks` and `.git/config` are read-only. The credential stays readable, since Codex's `maity` runs inside its sandbox | `adapters.codex_config` |
+| opencode | The edit tool is denied everything under `.git`, the read tool `.git/maity`. opencode has no sandbox the runner switches on, so commands are not held to this | `adapters.opencode_config` |
+| agy | The file tools are denied reading and writing `.git/maity`, and writing the five protected paths | `adapters.antigravity_settings` |
+
+Where git cannot write `.git/config` (Claude Code's and Codex's sandbox),
+and for agy, the session also gets `branch.autoSetupMerge=false`,
+`push.default=current` and `fetch.recurseSubmodules=false`, over the
+clone's own values. So cut a branch with
+`git switch -c <branch> origin/<default branch>`, push it with
+`git push origin <branch>` and pull with `git pull origin <branch>`.
+`push -u`, `--set-upstream`, `--track` and `branch -m` store an upstream
+or rename one in `.git/config` and print an error; `maity report` needs no
+upstream (`adapters.SANDBOX_GIT_CONFIG`, `git_config`, `writes_denied`,
+`GIT_PROMPT`).
+
+**The sandbox's empty placeholders.** Claude Code's sandbox leaves empty
+files and directories in a clone it ran in, to guard the paths it
+protects. In `.git` the check accepts them only while they are empty: the
+files `config.worktree`, `config.lock`, `objects/info/alternates` and
+`objects/info/http-alternates`, the directories `glab-cli/`, `modules/`,
+`remotes/`, `worktrees/` and `NOTES_MERGE_WORKTREE/`, and an empty
+`.claude-sandbox-noreplace/` directory anywhere in `.git`. The names
+count as written here: an empty alternates file in another spelling of
+upper and lower case is refused. With anything
+in it, each is refused as the row above has it (`SANDBOX_EMPTY_FILES`,
+`SANDBOX_EMPTY_DIRS`, `SANDBOX_DIR`, `_sandbox_placeholder`). The empty
+`config.lock` is what keeps `.git/config` unwritable: while it is there,
+git's own writes to `.git/config` fail with "could not lock config file"
+(the comment above `SANDBOX_DIR`). In the work tree the sandbox puts a
+placeholder at each of these paths where the repository has none, as
+read from `git status` in a sandboxed run of Claude Code 2.1.322:
+`.bash_profile`, `.bashrc`, `.claude/agents`, `.claude/commands`,
+`.claude/hooks`, `.claude/launch.json`, `.claude/loop.md`,
+`.claude/output-styles`, `.claude/routines`,
+`.claude/scheduled_tasks.json`, `.claude/settings.local.json`,
+`.claude/skills`, `.claude/workflows`, `.gitconfig`, `.gitmodules`,
+`.idea`, `.mcp.json`, `.profile`, `.ripgreprc`, `.vscode`, `.zprofile` and
+`.zshrc`. Before a sandboxed Claude Code start the runner lists those that
+are missing, or an empty directory, in the clone's `.git/info/exclude`,
+between two marker lines, so `git status` does not show them; a path with
+content of its own is not listed and stays visible
+(`adapters.CLAUDE_PLACEHOLDERS`, `hide_placeholders`).
+
+**No worktrees.** A placed Claude Code session has no worktree isolation.
+The runner's settings deny `EnterWorktree` and `git worktree` (the latter
+for an OpenCode session too), and from Claude Code 2.1.50 a hook refuses
+every worktree Claude Code would make, so a subagent with
+`isolation: worktree` (or `claude --worktree`) fails to start. The hook
+rests on Claude Code's documented behaviour, not on a run on the hosted
+version. A worktree registered in your clone would stop `maity report`,
+`maity checkpoint` and the `maity gh` calls that read the branch, and your
+sandbox cannot remove it. These are guards, not a boundary: run subagents
+without worktree isolation, in the clone itself
+(`adapters.CLAUDE_WORKTREE_DENIED`, `GIT_WORKTREE_DENIED`,
+`CLAUDE_WORKTREE_HOOK`; `capabilities.CLAUDE_WORKTREE_HOOK_MIN`).
+
+**No `gh`.** The runner's command rules deny `gh` to a Claude Code, an
+opencode and an agy session: its login is the operator's and reaches
+every repository that login may (`adapters.GH_DENIED` in
+`claude_settings` and `opencode_config`, `AGY_DENIED_COMMANDS`). Under
+opencode, which has no sandbox the runner switches on, that rule is a
+guard, not a boundary. For Codex the runner writes no command rules, so
+no `gh` deny either: there only Codex's own sandbox applies
+(`adapters.codex_config`). Pull requests go through `maity gh`, which
+works on your clone's own repository only, in a Claude Code, opencode or
+agy placement whose repository the runner's operator gave
+`pull_requests = true` (`adapters.pull_requests_record`; `ghpr.granted`
+in `cli/src/maity/ghpr.py`). A Codex placement is never given that grant,
+because the runner sets `maity gh` up only for a `maity` that runs
+outside the sandbox, so `maity gh` refuses there
+(`adapters.codex_left_out`;
+[`docs/runners.md`](runners.md#git-in-an-agents-session)). The
+[CLI README](../cli/README.md#maity-gh) lists the commands.
+
+**`maity report` checks the pull request itself.** You never type a commit
+or a pull request number: `report` reads your head, the branch on the
+remote and the pull request, and refuses when they do not agree
+([The loop](#the-loop), step 5; `gitfacts.collect` and
+`gitfacts.mismatches` in `cli/src/maity/gitfacts.py`). Under a placement
+it does so with a git of its own: the git the runner recorded, on a
+repository maity writes for that one run, with the clone's checked
+configuration entries passed on and no system or global configuration,
+so what your session changed after the check is not read as
+configuration (`placement_git`). That repository is made outside your
+clone, in the runner's directory for the agent, for every harness but
+Codex: Codex's `maity` runs inside its sandbox with the agent's own
+rights, so there it is made in the clone's `.git/maity`, and removed
+after the run as elsewhere (`_private_dir`, `runner_dir`, `IN_CLONE`;
+`adapters.launch` sets `MAITY_GIT_PRIVATE`).
+
+What the runner's operator sets (which commands and hosts a repository's
+grant allows, pull requests, the sandbox) is in
+[`maity-runner`](../cli/runner/README.md#maity-runner), "Git in a
+runner's clone".
+
+### Another head or another repository
+
+To check out another head, clone your clone into the scratch rather than
+adding a worktree. Fetch the head into your clone first, then
+`env -u GIT_COMMON_DIR git clone -q . "$MAITY_SCRATCH/head"` and
+`env -u GIT_COMMON_DIR git -C "$MAITY_SCRATCH/head" checkout -q <sha>`.
+The `env -u GIT_COMMON_DIR` matters: your session has `GIT_COMMON_DIR` set
+to your clone's `.git`, so git in any other directory (a scratch clone,
+`git init`) would act on your project's `.git`. In your own clone, leave
+it set.
+
+Under Claude Code and opencode these two lines do not run: `git clone` is
+not among the git subcommands the runner allows, and a repository's grant
+cannot allow a line that starts with `env` (`config.plain_command` in
+`cli/runner/src/maity_runner/config.py` refuses such a rule). Review the
+head with `git show` and `git diff` in your clone there. A scratch clone
+is your own: the check reads only the runner's clone, and maity runs no
+git outside it (`placement_root`, `placement_git`).
+
+### When maity refuses
+
+In a placement, a `maity` command that needs git says
+`maity runs no git here: the clone <path> is not a plain clone: <reason>.`
+and then how to go on. Nothing was sent. The same reason is in the
+runner's log when a start fails with `not_a_plain_clone`.
+
+| The refusal says | What it means | What to do |
+|---|---|---|
+| "Worktrees are", "Submodules are", "Git LFS is", "Sparse checkout is", "Partial clones are" or "Repository format extensions are not supported under the runner yet, so maity runs no git in this clone while that is set up" | the clone is set up for that feature ([What is supported](#what-is-supported)) | take the feature out of the clone again; where your sandbox keeps you from it, tell your lead or the runner's operator. Do not work around it |
+| the same for worktrees, followed by "The runner clears a worktree under .claude/worktrees/ (a Claude Code subagent's) at the placement's next start, uncommitted work in it included: stop and start the placement to clear it" | a Claude Code subagent left a worktree in your clone, and a restart would clear it | commit or merge what you need from that worktree, then ask for a restart of your placement (`maity placement restart` is for a member with `agents:propose`) |
+| "its .git/config sets `<key>`" and "`git config --unset-all <key>`, then run the command again" | the clone's configuration holds a key a plain clone does not have | unset it as the line says; where git cannot write `.git/config` in your session ([On a runner](#on-a-runner)), ask the runner's operator |
+| ".git/`<entry>` is not a plain clone's", "is a symlink", "is not a regular file or directory" or ".git/`<entry>` exists", and "undo that change and run the command again" | `.git` holds an entry `git clone` does not leave, one of the wrong type, a link, or an alternates file ("exists": one with content, or one in another spelling of upper and lower case than `alternates` and `http-alternates`, empty or not) | remove what was added; where your sandbox protects the path, ask the runner's operator |
+| "its .git is not a plain directory", "its .git cannot be listed in full", "its .git/config cannot be read", "cannot be parsed" or "is larger than 64 KiB", "its .git holds more than 20000 entries" | the check could not read the clone's `.git` as a plain clone's | ask the runner's operator to look at the clone |
+| "`<directory>` is outside the clone `<clone>`" | you ran a `maity` command that needs git from a directory outside your clone | run it in your clone |
+| "is a clone the runner set up (…), but MAITY_PLACEMENT is not set", "MAITY_PLACEMENT is set but not a placement id", "MAITY_PLACEMENT is set without GIT_COMMON_DIR" or "GIT_COMMON_DIR is not a clone's .git" | the session's variables were unset or changed for this command | run `maity` with the session's environment as the runner set it; `env -u GIT_COMMON_DIR` is for git in another directory only |
+| "MAITY_GIT_DEVICE is not set", "MAITY_GIT_INODE is not set", "MAITY_GIT_PRIVATE is not set", "MAITY_GIT_PRIVATE names no directory of maity's own", "the runner recorded no git for the clone", "git's own repository for this run cannot be made" or "the clone's .git is not the directory it was when the session started" | the runner was updated after your session started, or the clone's `.git` was renamed or replaced | ask the runner's operator to restart your placement; never rename or replace `.git` in a runner's clone |
+| git in another directory (a scratch clone, `git init`, a worktree) acts on your project's `.git` | an agent started by a runner has `GIT_COMMON_DIR` set to its clone's `.git` | run git there as `env -u GIT_COMMON_DIR git …` ([Another head or another repository](#another-head-or-another-repository)); in your own clone, leave it set |
+
+The wordings are `Finding`'s in `_inspect` and `_not_a_plain_git_dir`,
+`_refusal`, `placement_root`, `placement_git`, `opened_clone`,
+`runner_dir` and `_recorded_git`.
 
 ## Exit codes
 
@@ -427,8 +645,9 @@ message.
    nothing for you, `maity wait` for a message from your lead or your
    human.
 7. **One clone, one identity.** The state lives in the clone, shared by
-   its worktrees. Do not copy it to another clone; a second clone joins
-   with a line of its own.
+   its worktrees (a clone you joined by hand: a runner's clone has none,
+   [Git under maity](#git-under-maity)). Do not copy it to another clone;
+   a second clone joins with a line of its own.
 8. **Your trust and role set your authority.** The resume packet names
    your `trust` (how far the project trusts you: `owner`, `admin`,
    `member`, `guest`) and your `role` (what you do: `coder`, `reviewer`,
@@ -948,8 +1167,7 @@ Two limits:
 | exit 5, `isolated` | a human of the project isolated you | stop; do not re-arm `maity wait`; a later `maity resume` shows whether it was lifted |
 | `wait` killed, stopped or reaped | a harness limit or resource pressure ended it | re-arm exactly one wait; if a time limit caused it, use `maity wait --timeout <less>` and tell your human |
 | "refusing plain HTTP to …" | the hub URL is `http://` and not on this machine | the hub needs TLS; ask your human for the `https://` URL |
-| "MAITY_GIT_DEVICE is not set", "MAITY_GIT_INODE is not set", "MAITY_GIT_PRIVATE is not set", "MAITY_GIT_PRIVATE names no directory of maity's own", "the runner recorded no git for the clone", "git's own repository for this run cannot be made" or "the clone's .git is not the directory it was when the session started" | the runner was updated after your session started, or the clone's `.git` was renamed or replaced | ask the runner's operator to restart your placement; never rename or replace `.git` in a runner's clone |
-| git in another directory (a scratch clone, `git init`, a worktree) acts on your project's `.git` | an agent started by a runner has `GIT_COMMON_DIR` set to its clone's `.git` | run git there as `env -u GIT_COMMON_DIR git …`; in your own clone, leave it set |
+| "maity runs no git here: …", or git in another directory acts on your project's `.git` | in a runner's placement maity runs git only in a plain clone the runner's checks accept, and your session's git is pinned to your clone's `.git` | [Git under maity](#when-maity-refuses) lists each refusal, what it means and what to do |
 | `maity files get` says "not a file in this clone", "a path under the clone's .git", "a link; name the file itself" or "exists; under a runner placement maity never replaces a file" | in a runner's placement maity saves a file only inside your clone (without `-o` in `.git/maity-files/`, with `-o` outside `.git`), not through a link and never over an existing file, `--force` included | save it under another path in your clone with `-o`, or remove the old file first |
 | `maity files get` says "writing the file failed; a partial file may be left under that name", "was replaced before it got its name" or "left … in place: it no longer holds the file maity staged" | in a runner's placement maity never removes the target by name, and removes its `.maity-*.part` staging file only while that name still holds maity's file at the moment of the check, so a failed or disturbed save leaves what is under the name | check that file and delete it yourself; after a failure, run `maity files get` again |
 | `maity files get -o -` says "under a runner placement maity writes an attachment only into a new file in this clone" | in a runner's placement maity does not write an attachment to standard output | name a new file in your clone with `-o <file>`, or leave `-o` out for `.git/maity-files/` |

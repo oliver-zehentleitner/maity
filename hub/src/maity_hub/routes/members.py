@@ -100,6 +100,8 @@ class MemberPausedIn(PausedIn):
 class MemberPatch(Strict):
     team: instances.TeamIn | None = None
     owner_preferences: bool | None = None
+    # The owner's override of their "discuss first" preference (§19.4); null follows it.
+    discuss_first: bool | None = None
     # The owner's instruction to work in subagents and its language (§3.1, §6.2).
     subagents: bool | None = None
     subagents_language: str | None = Field(default=None, max_length=16)
@@ -969,6 +971,13 @@ def apply_patch(
         # A signature that stopped counting before this change goes first, so that a
         # raise never brings it back (§6.4); the one this change ends goes below.
         cards.drop_signatures(conn, change.project.id, member_id, change.actor)
+        from maity_hub import briefing_firewall
+
+        # A held guide or role briefing was the old trust's or role's text (§6.28): it ends,
+        # with its open request, and the new one's layers apply.
+        briefing_firewall.release(
+            conn, target.id, change.actor, layers=briefing_firewall.ROLE_LAYERS
+        )
     if changed:
         columns = {k: v for k, v in changed.items() if k != "briefing"}
         if "reports_to" in changed:
@@ -1085,6 +1094,8 @@ def patch_member(
             return _patched(conn, caller, slug, target.id)
         if "owner_preferences" in given:
             return _owner_preferences(conn, caller, slug, member_id, body, given)
+        if "discuss_first" in given:
+            return _discuss_first(conn, caller, slug, member_id, body, given)
         if given & {"subagents", "subagents_language"}:
             return _subagents(conn, caller, slug, member_id, body, given)
         if given & EXPERT_FIELDS:
@@ -1449,6 +1460,27 @@ def _owner_preferences(
     return _patched(conn, caller, slug, row.id)
 
 
+def _discuss_first(
+    conn: Connection, caller: Caller, slug: str, member_id: str, body: Any, given: set[str]
+) -> idempotency.Outcome:
+    """The owner's override of their "discuss first" preference for one agent (§19.4): `true`,
+    `false`, or `null` to follow the preference again; set alone, by the profile's owner and
+    nobody else, member of the project or not, as `owner_preferences` is."""
+    if caller.kind != "human":
+        raise instances.humans_only()
+    if given != {"discuss_first"}:
+        raise invalid({"discuss_first": "alone"}, "set discuss_first on its own")
+    target, reader = instances.team_target(conn, caller, slug, member_id)
+    conn.execute(
+        update(t.membership)
+        .where(t.membership.c.id == target.id)
+        .values(discuss_first=body.discuss_first)
+    )
+    if reader is None:
+        return idempotency.Outcome(204, None, None, {})
+    return _patched(conn, caller, slug, target.id)
+
+
 def _expert_fields(
     conn: Connection, caller: Caller, slug: str, member_id: str, body: Any, given: set[str]
 ) -> idempotency.Outcome:
@@ -1700,6 +1732,9 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
     )
     foreign_agent.withdraw_open(conn, target.id, change.actor, "member_removed")
     cross_owner.withdraw_for_member(conn, target.id, change.actor)  # §6.2 "Pending"
+    from maity_hub import briefing_firewall
+
+    briefing_firewall.release(conn, target.id, change.actor)  # its holds and notices (§6.28)
     withdraw_owners_round(conn, target.id, change.actor)  # §20.7
     return_held_by(conn, target.id, change.by)  # §7
     bridges.end_for_member(conn, target.id, change.actor, "member_removed")  # §2.3

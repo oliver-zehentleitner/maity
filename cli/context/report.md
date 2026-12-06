@@ -230,6 +230,51 @@ before PATH for a bare program name.
   transports are limited by the environment anyway.
 - `shutil.which`: on Windows it searches the current directory first.
 
+## maity's git refuses a bare repository it finds by itself
+
+**Id:** 2d3f4128-7fdd-4d25-ab72-7bb3bb36d1a2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** CLI hardening card from the security rounds, 2026-12-06; checked with the git of the build machine (a planted `core.sshCommand` in a bare layout inside a work tree ran without the setting and not with it); the card asks for every git call, older git included
+**See:** report.md#what-maity-hands-to-git-and-gh-is-checked-first-and-gits-transports-are-fixed — 4f4e8ada-9e3b-47bc-8a9e-d44daf025512 — as of 2026-12-06
+**Revisit when:** maity's minimum git rises to 2.38 or later (the own check could then go), git changes how it discovers a repository, or maity runs git outside a work tree where a bare repository is meant
+
+Every git maity starts carries `-c safe.bareRepository=explicit` in
+`proc.GIT`: git uses a bare repository only where `--git-dir` or
+`GIT_DIR` names it, as the runner's placement does, and treats one it
+would otherwise discover from the working directory as none. Outside a
+placement, `proc.run` also checks before it starts git: walking up
+from where git will look (the working directory after every `-C`
+before the subcommand) as git's discovery does, the first directory
+with a `.git` entry (or named `.git`) ends the walk, and one that may
+be a repository before it (a `HEAD` beside a `commondir`, a `refs/` or
+an `objects/`) refuses the run, with any git. The test is wider than
+git's own on purpose: with `commondir` git takes refs and objects from
+the directory that file names, so `HEAD` and `commondir` alone are
+enough. A `GIT_DIR` or `--git-dir` the caller gave names
+the repository, so the check is skipped then.
+
+**Reason:** a directory laid out as a bare repository (`HEAD`,
+`objects/`, `refs/`, `config`) can be committed inside a work tree, and
+git run there would take it for the repository and read its `config`,
+`core.sshCommand` among it. Command-line configuration is protected
+configuration, which the setting is read from, so nothing in a clone
+can turn it off. One setting covers every git maity runs outside a
+placement, with no change to how the repository is found.
+
+**Rejected alternative:** pin `GIT_DIR` (and the work tree) for every
+call outside a placement, as the placement already does. maity would
+then find the repository itself, a second discovery beside git's own,
+with linked worktrees and submodules to get right, and every git call
+would see another environment. The own check only looks at the layout
+and changes nothing git sees where it passes.
+
+**Rejected alternative:** require git 2.38 or later before running git.
+maity documents no minimum git, and a floor of 2.38 would refuse
+distributions still shipping an older one (2.34 on Ubuntu 22.04) for
+every command, not only in a clone that carries such a directory.
+
 ## Without a working gh, the card's linked pull request is read through the hub's probe
 
 **Id:** a8ce93bb-51ca-49cb-9782-46f15eaa49e2

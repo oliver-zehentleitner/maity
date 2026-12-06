@@ -88,6 +88,7 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         # A project or request is named in these two only where the account is a member of
         # that project now (`readers`, its active memberships); elsewhere the kind alone.
         "preferences_versions": _preferences_versions(conn, human_id, set(readers)),  # §19.4
+        "briefing_versions": _briefing_versions(conn, human_id),  # §6.28, the account's texts
         "memberships": [_membership_view(row, names, member_ids) for row in mine],
         "account_records": _account_records(conn, human_id, readers),  # §18.1
         # What they issued: metadata and their own note or briefing, never a token, code or
@@ -269,6 +270,7 @@ def _account(conn: Connection, human: Any) -> dict[str, Any]:
             else None
         ),
         "experiment_notice_understood_at": ts(human.experiment_notice_understood_at),  # §5.1
+        "discuss_first": human.discuss_first,  # §19.4, the person's switch
         "limit": (
             {
                 "until": ts(human.limit_until),
@@ -845,6 +847,7 @@ _MEMBERSHIP_COLUMNS = (
     t.membership.c.reports_to,
     t.membership.c.areas,
     t.membership.c.own_settings,
+    t.membership.c.discuss_first,
     t.membership.c.joined_at,
     t.membership.c.removed_at,
 )
@@ -888,9 +891,27 @@ def _membership_view(row: Any, names: dict[str, str], member_ids: dict[int, str]
                 "minutes": ((row.own_settings or {}).get("not_listening") or {}).get("minutes")
             }
         },
+        # An agent membership's "discuss first" override, set by its owner (§19.4); null for a
+        # human's membership and where it follows the preference.
+        "discuss_first": row.discuss_first,
         "joined_at": ts(row.joined_at),
         "left_at": ts(row.removed_at),
     }
+
+
+def _briefing_versions(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """Every version of the account's own briefing texts (§6.28), the current ones included,
+    by path and oldest first; a removal as `markdown` null. A project's texts the person wrote
+    are the project's, not the account's."""
+    c = t.briefing_text_version.c
+    rows = conn.execute(
+        select(c.path, c.version, c.markdown, c.at)
+        .where(c.scope == "account", c.scope_id == human_id)
+        .order_by(c.path, c.version)
+    ).all()
+    return [
+        {"text": r.path, "version": r.version, "markdown": r.markdown, "at": ts(r.at)} for r in rows
+    ]
 
 
 def _agent_profiles(conn: Connection, human_id: str) -> Sequence[Any]:
@@ -901,6 +922,7 @@ def _agent_profiles(conn: Connection, human_id: str) -> Sequence[Any]:
             t.agent_profile.c.display_name,
             t.agent_profile.c.git_name,
             t.agent_profile.c.git_email,
+            t.agent_profile.c.project_texts,
             t.agent_profile.c.created_at,
             t.agent_profile.c.deleted_at,
         )
@@ -978,6 +1000,7 @@ def _agent_views(
                 "handle": agent.handle,
                 "display_name": agent.display_name,
                 "git_identity": git_identity(agent),
+                "project_texts": agent.project_texts,  # §6.3, the owner's choice
                 "created_at": ts(agent.created_at),
                 "deleted_at": ts(agent.deleted_at),
                 "soul": (

@@ -12,7 +12,7 @@ window.Maity = window.Maity || {};
 
   // The hub's refusals of a rename or a transfer, in words.
   function said(err, receiver) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields && fields.slug === "taken") {
       return { message: receiver ? M.t("names.refused.taken_receiver", { handle: receiver }) : M.t("names.refused.taken") };
     }
@@ -64,7 +64,7 @@ window.Maity = window.Maity || {};
         error.textContent = "";
         input.removeAttribute("aria-invalid");
         const slug = input.value.trim();
-        if (slug === p.slug) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("names.unchanged"))); return; }
+        if (slug === p.slug) { status.ok(M.t("names.unchanged")); return; }
         if (!rule.test.test(slug)) { fail(rule.text); return; }
         if (!window.confirm(M.t("names.rename.confirm", { from: p.full_name, to: owner + "/" + slug }))) return;
         button.disabled = true;
@@ -74,7 +74,7 @@ window.Maity = window.Maity || {};
           M.route.go(ctx.projectLink((updated && updated.full_name) || owner + "/" + slug, "settings"));
         } catch (err) {
           const why = said(err);
-          if (err.code === "invalid" && err.details && err.details.fields && err.details.fields.slug) { status.done(); fail(why.message); }
+          if ((M.dom.invalidFields(err) || {}).slug) { status.done(); fail(why.message); }
           else status.fail(M.t("names.not_renamed"), why);
         } finally {
           button.disabled = false;

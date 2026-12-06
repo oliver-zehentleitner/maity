@@ -107,7 +107,7 @@ window.Maity = window.Maity || {};
     if (err.code === "conflict" && err.details && err.details.reason === "holds_cards") {
       return { message: M.t("members.refused.holds_cards") };
     }
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (!fields) return err;
     const said = Object.entries(fields).map(([f, reason]) => (Object.hasOwn(REFUSALS, f + ":" + reason) ? REFUSALS[f + ":" + reason]()
       : M.t("members.refused.unknown", { field: f.replace(/_/g, " "), reason })));
@@ -336,7 +336,7 @@ window.Maity = window.Maity || {};
           const want = { max_instances: n, distribution: distribution.value, lead_instance: lead.value || null, wake: wake.value, review_within_team: review.checked };
           const team = {};
           Object.keys(want).forEach((k) => { if (want[k] !== t[k]) team[k] = want[k]; });
-          if (!Object.keys(team).length) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("members.unchanged"))); return; }
+          if (!Object.keys(team).length) { status.ok(M.t("members.unchanged")); return; }
           save.disabled = true;
           await act(M.t("team.saving"), M.t("team.saved", { name: m.display_name }), () => M.api.patch(memberPath, { team }), "team-max:" + m.id);
           save.disabled = false;
@@ -445,7 +445,7 @@ window.Maity = window.Maity || {};
           if (list.some((a) => !areaOk(a))) { fail(M.t("members.expert.refused.invalid_path")); return; }
           if (list.length > EXPERT_SOURCES_MAX) { fail(M.t("members.expert.refused.sources_too_long")); return; }
           if (list.join("\n") !== (m.expert_sources || []).join("\n")) body.expert_sources = list;
-          if (!Object.keys(body).length) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("members.unchanged"))); return; }
+          if (!Object.keys(body).length) { status.ok(M.t("members.unchanged")); return; }
           act(M.t("members.expert.saving"), M.t("members.expert.saved", { name: m.display_name }),
             () => M.api.patch(memberPath, body), "expert-for:" + m.id,
             () => { const d = edits.get(m.id); if (d) { delete d.expertFor; delete d.expertSources; } });
@@ -567,7 +567,7 @@ window.Maity = window.Maity || {};
         onsubmit: async (e) => {
           e.preventDefault();
           const to = pick.value || null;
-          if (to === (m.reports_to || null)) { status.done(); append(status.el, h("span", null, M.t("members.reports.unchanged"))); return; }
+          if (to === (m.reports_to || null)) { status.ok(M.t("members.reports.unchanged")); return; }
           save.disabled = true;
           await act(M.t("members.reports.saving"), to ? M.t("members.reports.saved", { name: m.display_name, boss: ctx.nameOf(to) })
             : M.t("members.reports.saved_nobody", { name: m.display_name }),
@@ -611,7 +611,7 @@ window.Maity = window.Maity || {};
         class: "inline-form owner-role",
         onsubmit: async (e) => {
           e.preventDefault();
-          if (pick.value === M.trust.currentValue(m)) { status.done(); append(status.el, h("span", null, M.t("members.owner_role.unchanged"))); return; }
+          if (pick.value === M.trust.currentValue(m)) { status.ok(M.t("members.owner_role.unchanged")); return; }
           save.disabled = true;
           await act(M.t("members.owner_role.saving"), M.t("members.owner_role.saved", { name: m.display_name, role: M.trust.roleLabel(pick.value) }),
             () => M.api.patch(memberPath, { role: pick.value }), "owner-role:" + m.id);
@@ -1033,7 +1033,7 @@ window.Maity = window.Maity || {};
           const kept = (m.capabilities || []).filter((c) => !CAPABILITIES.some(([k]) => k === c));
           const capList = kept.concat(caps.filter((c) => c.box.checked).map((c) => c.cap));
           if ([...capList].sort().join() !== [...(m.capabilities || [])].sort().join()) body.capabilities = capList;
-          if (!Object.keys(body).length) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("members.unchanged"))); return; }
+          if (!Object.keys(body).length) { status.ok(M.t("members.unchanged")); return; }
           // A guest raised enters the restricted-access set, and its agents with it: said
           // before the change is sent (§6.1 "Every way into the set").
           const ahead = body.trust && M.restricted

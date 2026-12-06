@@ -544,8 +544,10 @@ def test_release_show_picks_the_one_in_flight(
         "tsk-0010  0.1.0  in_progress  ready: no",
         "  blocking: pr_open pr=3",
         "  blocking: checklist_open item=chk-2",
-        "  [x] chk-1  CHANGELOG has a section",
-        "  [ ] chk-2  live version equals the tag",
+        "  [x] chk-1",
+        "    > CHANGELOG has a section",
+        "  [ ] chk-2",
+        "    > live version equals the tag",
     ]
 
 
@@ -1133,7 +1135,7 @@ def test_join_offers_the_pointer_block_instead_of_writing_it(
 ) -> None:
     from maity import pointer
 
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
+    assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
     assert not (clone / "AGENTS.md").exists()
     assert pointer.BEGIN in capsys.readouterr().err
 

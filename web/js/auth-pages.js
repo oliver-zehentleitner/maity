@@ -86,10 +86,9 @@ window.Maity = window.Maity || {};
           const saved = await M.stepUp.run(() => M.api.patch(URL, bodyOf(draft)), slot, M.t("auth_pages.step_up"));
           draft = { default_language: saved.default_language, pages: saved.pages };
           redrawAll();
-          status.done();
-          append(status.el, h("span", { class: "ok" }, M.t("auth_pages.saved")));
+          status.ok(M.t("auth_pages.saved"));
         } catch (err) {
-          errors = (err.code === "invalid" && err.details && err.details.fields) || {};
+          errors = M.dom.invalidFields(err) || {};
           redrawAll();
           status.fail(M.t("auth_pages.not_saved"), { message: refusal(err) });
         }
@@ -108,8 +107,7 @@ window.Maity = window.Maity || {};
           draft.pages[page] = data;
           errors = {};
           redrawAll();
-          io.done();
-          append(io.el, h("span", { class: "ok" }, M.t("auth_pages.loaded")));
+          io.ok(M.t("auth_pages.loaded"));
           return true;
         },
       });

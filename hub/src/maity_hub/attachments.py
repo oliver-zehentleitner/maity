@@ -239,7 +239,8 @@ def message_readable(conn: Connection, mine: Any, seq: int) -> bool:
             return False
     seen = reader_row(mine)
     hidden = events.hidden_redactions(conn, [row], seen)
-    return events.readable_by(row, seen, mine.principal_id, hidden)
+    carried = bool(getattr(mine, "bridged", False))  # a bridge's read for an agent (§2.3)
+    return events.readable_by(row, seen, mine.principal_id, hidden, carried=carried)
 
 
 def readable(conn: Connection, mine: Membership, row: Any) -> bool:
