@@ -526,7 +526,7 @@ def test_wrong_code_writes_nothing(home: Path, fake: fakehub.FakeHub) -> None:
 
 
 @pytest.mark.parametrize(
-    "url", ["https://h/r/", "https://h/j/abc", "https://h/r/a/b", "https://h/api/v1/join/a"]
+    "url", ["https://h/r/", "https://h/join/abc", "https://h/r/a/b", "https://h/api/v1/join/a"]
 )
 def test_pair_token_refuses(url: str) -> None:
     from maity import hub
@@ -2769,7 +2769,7 @@ def test_another_command_after_a_global_option_is_not_taken_for_runner(
 ) -> None:
     """Only the `runner` group is held to the first argument; `--for` before another
     command keeps its own handling (tests/test_bridge_for.py covers those commands)."""
-    assert cli.main(["--for", "x", "join", "https://x/j/t", "--code", "c"]) == cli.EXIT_USAGE
+    assert cli.main(["--for", "x", "join", "https://x/join/t", "--code", "c"]) == cli.EXIT_USAGE
     err = capsys.readouterr().err
     assert FIRST_ONLY not in err and "--for applies to project commands" in err
 

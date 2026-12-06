@@ -1133,7 +1133,7 @@ def test_join_offers_the_pointer_block_instead_of_writing_it(
 ) -> None:
     from maity import pointer
 
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
+    assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
     assert not (clone / "AGENTS.md").exists()
     assert pointer.BEGIN in capsys.readouterr().err
 
