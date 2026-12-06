@@ -312,18 +312,14 @@ window.Maity = window.Maity || {};
     let left = false;
     if (ctx.onDispose) ctx.onDispose(() => { left = true; });
     let form = null;
-    // Detached counts only after the form was in the page: the app attaches a view's root after the
-    // view has drawn it (js/app.js), so a form not yet attached is not gone (review of #2435, 3C).
-    let mounted = false;
-    const gone = () => {
-      if (left || !form) return left;
-      if (form.isConnected === true) mounted = true;
-      return mounted && form.isConnected === false;
-    };
+    // A form out of the page is gone: left, or drawn over in the same view (a redaction's reload calls
+    // no dispose). The app attaches a view's root after the view has drawn it (js/app.js), on the
+    // microtask turn, so everything that asks this before the form could be attached waits for a timer
+    // first (below): by then a form of the drawing that stands is in the page (review of #2435, 3C).
+    const gone = () => left || (!!form && form.isConnected === false);
     const key = reportKey(ctx, r);
     form = h("form", { class: "jfa-form", onsubmit: async (e) => {
       e.preventDefault();
-      gone();
       if (sending) return;
       // The whole draft, read once before anything is awaited: what is sent is what the form held at
       // the click, whatever changes while the preferences are read.

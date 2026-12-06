@@ -166,11 +166,16 @@ A report with a decision first reads the moderator's preferences
   showed as `reporting` would get an ordinary form, not a loop.
   A count rather than a "reported" mark kept per round: a mark would also
   hold back a form drawn from a read made after the success.
-- The app attaches a view's root only after the view has drawn it
-  (`js/app.js`). A form that was never in the page therefore does not
-  count as gone; only one that was attached and then is no longer counts.
-  A waiting form acts on the earlier `POST`'s answer on a timer, after its
-  own drawing is appended (3C in the review).
+- A form out of the page counts as gone. That covers a round that was
+  left, and a form drawn over in the same view, such as a redaction's
+  reload, which calls no dispose. The app attaches a view's root only after
+  the view has drawn it (`js/app.js`), on the microtask turn. So a waiting
+  form acts on the earlier `POST`'s answer, and a stale form reads the
+  round again, only on a timer, when the form of the drawing that stands is
+  in the page (3C in the review). A latch that counted a form as gone only
+  after it had been seen attached was rejected (review round 3): a waiting
+  form never runs the code that would see it, so one drawn over in the same
+  view drew the round a second time.
 
 **Reason:** the hub accepts one report per round. A second click would
 send a second report, which the hub refuses with `jour_fixe_state`, and

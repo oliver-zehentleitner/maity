@@ -13668,7 +13668,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     psPosts.length = 0;
     const pcOk = await pcPair();
     pcOk.first.parentNode.removeChild(pcOk.first);
-    psPostHold.res({}); await psWait(6);
+    // Answered while the second is not attached; attached on the microtask turns after, as the app does, before any timer.
+    psPostHold.res({}); for (let k = 0; k < 6; k++) await Promise.resolve();
     pcBox.appendChild(pcOk.second); await psWait(4);
     const pcOkSaid = [psPosts.length, pcOk.reloads.second];
     pcBox.removeChild(pcOk.second);
@@ -13676,16 +13677,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const pcNo = await pcPair();
     pcNo.first.parentNode.removeChild(pcNo.first);
     pcNo.second.querySelector("textarea").value = "Kept while waiting.";
-    psPostHold.rej(new win.Maity.api.ApiError("down", 503, "/x", "unavailable", {})); await psWait(6);
+    psPostHold.rej(new win.Maity.api.ApiError("down", 503, "/x", "unavailable", {})); for (let k = 0; k < 6; k++) await Promise.resolve();
     pcBox.appendChild(pcNo.second); await psWait(4);
     const pcNoSaid = [psPosts.length, pcNo.reloads.second, pcNo.second.querySelector('button[type="submit"]').disabled === true,
       pcNo.second.querySelector("textarea").value, text(pcNo.second).includes("Filing")];
+    pcBox.removeChild(pcNo.second);
+    // A waiting form drawn over in the same view (review of #2435, round 3): a redaction's reload replaces it without a
+    // dispose. When the POST goes through, only the form that stands draws the round again, so the round is drawn once.
+    psPosts.length = 0;
+    const pdReloads = { first: 0, second: 0, third: 0 };
+    const pdFirst = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { pdReloads.first += 1; }));
+    pcBox.appendChild(pdFirst);
+    pdFirst.querySelector("select").value = "to_owner";
+    psDefer = true; psPostHold = null;
+    pdFirst.querySelector("form").dispatch("submit"); await psWait(4);
+    pcBox.removeChild(pdFirst);
+    const pdSecond = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { pdReloads.second += 1; }));
+    pcBox.appendChild(pdSecond); await psWait(2);
+    const pdThird = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { pdReloads.third += 1; }));
+    pcBox.removeChild(pdSecond); pcBox.appendChild(pdThird); await psWait(2);
+    psPostHold.res({}); await psWait(6);
+    const pdSaid = [psPosts.length, pdReloads.first, pdReloads.second, pdReloads.third];
+    pcBox.removeChild(pdThird);
     delete Node_.prototype.isConnected;
     body.removeChild(pcBox);
     psDefer = false; psPostHold = null;
     expect(JSON.stringify(pcOkSaid) === JSON.stringify([1, 1]) && JSON.stringify(pcNoSaid) === JSON.stringify([1, 0, false, "Kept while waiting.", false]),
       "jour fixe report: a waiting form answered before it is attached draws the round again on success, is freed with its draft on failure "
       + JSON.stringify([pcOkSaid, pcNoSaid]));
+    expect(JSON.stringify(pdSaid) === JSON.stringify([1, 0, 0, 1]),
+      "jour fixe report: a waiting form drawn over in the same view does not draw the round again; the one that stands does, once " + JSON.stringify(pdSaid));
     win.Maity.api.get = psWrapped;
     // A decision without its reason stops before the preferences are read.
     await psOpen();
