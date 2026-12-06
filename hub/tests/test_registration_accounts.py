@@ -125,6 +125,30 @@ def test_completion_makes_an_active_account_and_signs_it_in(
     assert complete(migrated, settings, row.id).kind == "gone"  # used: as if it never was
 
 
+def test_a_completion_takes_the_handles_lock_once(
+    admin: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The completion takes the handle's lock before its names are checked (§6.24), and the
+    check asks under it without taking it a second time."""
+    from maity_hub import handles
+
+    taken: list[tuple[str, str]] = []
+    real = handles.lock
+
+    def counted(conn: Any, scope: str, handle: str) -> None:
+        taken.append((scope, handle))
+        real(conn, scope, handle)
+
+    monkeypatch.setattr(handles, "lock", counted)
+    settings = settings_for(MAITY_REGISTRATION_APPROVAL="automatic")
+    row = requested(make_client, migrated, settings)
+    assert complete(migrated, settings, row.id).kind == "created"
+    assert taken.count((handles.HUMANS, "adalove")) == 1
+
+
 def test_the_account_holds_its_address_as_verified(
     admin: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

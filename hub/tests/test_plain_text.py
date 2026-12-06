@@ -10,10 +10,10 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, update
 
-from maity_hub import orgs, person_links, registration_accounts, reviews, rules
+from maity_hub import person_links, registration_accounts, reviews, rules
 from maity_hub import tables as t
 from maity_hub.board import links
-from maity_hub.plain_text import NOT_PLAIN, plain, plain_line, plain_name
+from maity_hub.plain_text import NOT_PLAIN, display_name_ok, plain, plain_line, plain_name
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_board import REPOSITORY
@@ -125,7 +125,7 @@ NOT_EMOJI = {
 def test_a_name_keeps_an_emoji_sequence(
     make_client: ClientFactory, migrated: Engine, name: str
 ) -> None:
-    assert plain_name(name) and orgs.display_name_ok(name)
+    assert plain_name(name) and display_name_ok(name)
     owner = flow.human(make_client, migrated)
     made = owner.post("/projects", {"slug": "maity", "name": name})
     assert made.status_code == 201, made.text
@@ -137,7 +137,7 @@ def test_a_name_keeps_an_emoji_sequence(
 def test_a_name_refuses_a_joiner_or_selector_outside_an_emoji_sequence(
     make_client: ClientFactory, migrated: Engine, name: str
 ) -> None:
-    assert not plain_name(name) and not orgs.display_name_ok(name)
+    assert not plain_name(name) and not display_name_ok(name)
     with migrated.begin() as conn:
         assert registration_accounts.check_names(conn, "free-name", name) == {
             "display_name": "invalid"
@@ -165,7 +165,7 @@ BLANK_NAMES = {
 def test_a_name_of_fillers_and_spaces_alone_is_refused(
     make_client: ClientFactory, migrated: Engine, name: str
 ) -> None:
-    assert not plain_name(name) and not orgs.display_name_ok(name)
+    assert not plain_name(name) and not display_name_ok(name)
     with migrated.begin() as conn:
         assert registration_accounts.check_names(conn, "free-name", name) == {
             "display_name": "invalid"
@@ -182,7 +182,7 @@ def test_a_name_of_fillers_and_spaces_alone_is_refused(
 def test_a_filler_or_a_space_inside_a_name_with_something_to_read_passes() -> None:
     assert not plain_name("   ")
     for name in ("Ann\U00003164Lee", "Ann \U00002800", "\U00003164Ann", "Ann Lee"):
-        assert plain_name(name) and orgs.display_name_ok(name), name
+        assert plain_name(name) and display_name_ok(name), name
 
 
 def test_only_a_name_takes_the_joiner() -> None:
@@ -213,12 +213,12 @@ def test_an_agent_display_name_refuses_each_kind(
 
 @pytest.mark.parametrize("bad", KINDS, ids=IDS)
 def test_human_and_organisation_display_names_refuse_each_kind(migrated: Engine, bad: str) -> None:
-    assert not orgs.display_name_ok(f"Team{bad}x")
+    assert not display_name_ok(f"Team{bad}x")
     with migrated.begin() as conn:
         assert registration_accounts.check_names(conn, "free-name", f"Ann{bad}x") == {
             "display_name": "invalid"
         }
-    assert orgs.display_name_ok("Team 👩 ❤️")
+    assert display_name_ok("Team 👩 ❤️")
 
 
 # --- invitation notes and the invitation page -------------------------------------------------

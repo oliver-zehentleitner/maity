@@ -105,6 +105,15 @@ def plain_name(value: str) -> bool:
     return True
 
 
+DISPLAY_NAME_MAX = 64  # a person's or an organisation's display name (§2.7.4, §6.26)
+
+
+def display_name_ok(value: str) -> bool:
+    """A person's or an organisation's display name: 1 to `DISPLAY_NAME_MAX` characters, and
+    a `plain_name` (§1.7.1, §2.7.4, §6.26)."""
+    return 1 <= len(value) <= DISPLAY_NAME_MAX and plain_name(value)
+
+
 def is_plain_line(value: str) -> bool:
     """One line of plain text (§2.3, a bridge's purpose): `plain` with nothing kept."""
     return plain(value)
