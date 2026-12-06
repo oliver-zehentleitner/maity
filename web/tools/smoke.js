@@ -13508,6 +13508,256 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "jour fixe: the admin team is a human owner or admin, never a proxy, never an agent " + JSON.stringify(rfTeams));
     win.Maity.api.get = rfGet; win.Maity.api.post = rfPost;
   }
+  // The report's send while its preferences read is pending (tsk-v19hvsnd9xx5): the draft as it was at the click,
+  // one send at a time, nothing sent once the round is left, no read for a decision without its reason; and in an
+  // owner's series its circle owner reads the answers instead of the admin team (§20.3).
+  {
+    const psGet = win.Maity.api.get, psPost = win.Maity.api.post;
+    const psPosts = [];
+    let psReads = 0, psHold = null, psDefer = false, psPostHold = null, psReported = false, psHoldAnswers = false, psAnswersHold = null, psHoldRound = false, psRoundHold = null, psRoundReads = 0;
+    const psRound = (x) => (x.id !== "jfx-s1" ? x : psReported
+      ? Object.assign({}, x, { status: "reported", report: { by: "hum-maintainer", source: "moderator", summary: "Sent once.", findings: [], proposals: [] } })
+      : Object.assign({}, x, { status: "reporting", report: null }));
+    win.Maity.api.get = (p) => {
+      if (p === "/me/preferences") { psReads += 1; return new Promise((res, rej) => { psHold = { res, rej }; }); }
+      if (psHoldAnswers && p.endsWith("/jfx-s1/answers")) return new Promise((res) => { psAnswersHold = res; });
+      // The round's read held after the hub served it: what it says is read now (reporting), handed over later.
+      if (psHoldRound && /\/jour-fixe\/rounds\/jfx-s1$/.test(p)) {
+        const served = psGet(p).then(psRound);
+        return new Promise((res) => { psRoundHold = () => served.then(res); });
+      }
+      if (/\/jour-fixe\/rounds\/jfx-s1$/.test(p)) psRoundReads += 1;
+      return /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? psGet(p).then(psRound) : psGet(p);
+    };
+    win.Maity.api.post = (p, b) => {
+      if (!p.includes("/jour-fixe/rounds/")) return psPost(p, b);
+      psPosts.push([p.replace(/^.*\/rounds\//, ""), JSON.parse(JSON.stringify(b))]);
+      return psDefer ? new Promise((res, rej) => { psPostHold = { res, rej }; }) : Promise.resolve({});
+    };
+    const psOpen = async () => {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); for (let k = 0; k < 10; k++) await tick();
+      psPosts.length = 0; psReads = 0; psHold = null;
+      byId("jfa-report-summary").value = "At the click."; byId("jfa-report-findings").value = "One.";
+      byId("jfa-triage-t1-s1").value = "adopt"; byId("jfa-triage-t1-s1-reason").value = "Within the rules."; byId("jfa-triage-t1-s2").value = "to_owner";
+    };
+    const psForm = () => main.querySelector("section.jfa-report-form form");
+    const psSend = () => main.querySelector('section.jfa-report-form button[type="submit"]');
+    const psWait = async (n) => { for (let k = 0; k < n; k++) await tick(); };
+    // What is sent is the draft at the click: changes while the read waits do not reach it.
+    await psOpen();
+    psForm().dispatch("submit"); await psWait(6);
+    byId("jfa-report-summary").value = "Changed meanwhile."; byId("jfa-triage-t1-s1").value = "drop"; byId("jfa-triage-t1-s1-reason").value = "Other.";
+    psHold.res({ version: 7 }); await psWait(12);
+    const psBody = psPosts.length ? psPosts[0][1] : {};
+    expect(psPosts.length === 1 && psBody.summary === "At the click." && (psBody.proposals || []).length === 2
+      && psBody.proposals[0].decision && psBody.proposals[0].decision.outcome === "adopt" && psBody.proposals[0].decision.reason === "Within the rules."
+      && psBody.proposals[0].decision.basis.preferences_version === 7,
+      "jour fixe report: the draft as it was at the click is sent, not what changed while the preferences were read " + JSON.stringify(psPosts));
+    // A second submit while the first waits does nothing; a failed read frees the button, and the retry sends once.
+    await psOpen();
+    psForm().dispatch("submit"); await psWait(6);
+    const psHeld = psSend().disabled === true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psReadsTwice = psReads;
+    psHold.rej(new win.Maity.api.ApiError("down", 503, "/me/preferences", "unavailable", {})); await psWait(8);
+    const psFreed = !psSend().disabled && text(main.querySelector("section.jfa-report-form")).includes("Not sent");
+    psForm().dispatch("submit"); await psWait(6);
+    if (psHold) psHold.res({ version: 7 }); await psWait(12);
+    expect(psHeld && psReadsTwice === 1 && psFreed && psReads === 2 && psPosts.length === 1,
+      "jour fixe report: one send at a time, Send disabled while it waits and freed by a failed read " + JSON.stringify([psHeld, psReadsTwice, psFreed, psReads, psPosts.length]));
+    // The round left while the read waits: nothing is sent, nothing of it drawn.
+    await psOpen();
+    psForm().dispatch("submit"); await psWait(6);
+    await go("#/maintainer/maity/inbox"); await psWait(6);
+    psHold.res({ version: 7 }); await psWait(12);
+    expect(psReads === 1 && psPosts.length === 0 && !main.querySelector("section.jfa-report-form"),
+      "jour fixe report: left while the preferences are read, nothing is sent " + JSON.stringify([psReads, psPosts]));
+    // Two forms of one round (review of #2435): the round left and opened again while its report POST is out.
+    // The new form waits for it, Send disabled, sends no second report, and draws the round again once it went through.
+    await psOpen();
+    byId("jfa-triage-t1-s1").value = "to_owner";
+    psDefer = true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psOut = psPosts.length;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+    const psSecondHeld = !!psSend() && psSend().disabled === true;
+    byId("jfa-report-summary").value = "Again."; byId("jfa-triage-t1-s1").value = "to_owner"; byId("jfa-triage-t1-s2").value = "to_owner";
+    psForm().dispatch("submit"); await psWait(6);
+    const psAfterSecond = psPosts.length;
+    psReported = true;
+    if (psPostHold) psPostHold.res({}); await psWait(12);
+    expect(psOut === 1 && psSecondHeld && psAfterSecond === 1 && psPosts.length === 1 && !main.querySelector("section.jfa-report-form") && text(main).includes("Sent once."),
+      "jour fixe report: a form drawn again while the report is out sends no second one, and shows the round reported once it went through "
+      + JSON.stringify([psOut, psSecondHeld, psAfterSecond, psPosts.length]));
+    psDefer = false; psReported = false; psPostHold = null;
+    // The same, interleaved the other way (review of #2435): the round opened again is read as reporting, and its drawing
+    // still waits on the answers when the first POST goes through. The form then drawn from that stale read offers no Send,
+    // a submit on it sends nothing, and the round is read again, now reported.
+    await psOpen();
+    byId("jfa-triage-t1-s1").value = "to_owner";
+    psDefer = true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psOut2 = psPosts.length;
+    psHoldAnswers = true;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+    const psWaiting = !!psAnswersHold && !main.querySelector("section.jfa-report-form");
+    psReported = true;
+    psPostHold.res({}); await psWait(4);
+    psHoldAnswers = false;
+    psAnswersHold({ items: [] }); await psWait(1);
+    const psStale = main.querySelector("section.jfa-report-form");
+    const psStaleHeld = !psStale || psSend().disabled === true;
+    if (psStale) {
+      byId("jfa-report-summary").value = "Stale."; byId("jfa-triage-t1-s1").value = "to_owner"; byId("jfa-triage-t1-s2").value = "to_owner";
+      psForm().dispatch("submit");
+    }
+    await psWait(12);
+    expect(psOut2 === 1 && psWaiting && psStaleHeld && psPosts.length === 1 && !main.querySelector("section.jfa-report-form") && text(main).includes("Sent once."),
+      "jour fixe report: a form drawn from a read made before the report went through sends nothing and the round is read again "
+      + JSON.stringify([psOut2, psWaiting, psStaleHeld, psPosts.length]));
+    psDefer = false; psReported = false; psPostHold = null; psAnswersHold = null;
+    // 3B: the first POST goes through while the round's own read is on its way, the hub having served it as reporting.
+    // The form drawn from that read offers no Send either, and the round is read again, now reported.
+    await psOpen();
+    byId("jfa-triage-t1-s1").value = "to_owner";
+    psDefer = true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psOut3 = psPosts.length;
+    psHoldRound = true;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+    const psRoundWaits = !!psRoundHold && !main.querySelector("section.jfa-report-form");
+    psReported = true;
+    psPostHold.res({}); await psWait(4);
+    psHoldRound = false;
+    psRoundHold(); await psWait(1);
+    const psStale3 = main.querySelector("section.jfa-report-form");
+    const psStale3Held = !psStale3 || psSend().disabled === true;
+    if (psStale3) {
+      byId("jfa-report-summary").value = "Stale."; byId("jfa-triage-t1-s1").value = "to_owner"; byId("jfa-triage-t1-s2").value = "to_owner";
+      psForm().dispatch("submit");
+    }
+    await psWait(12);
+    expect(psOut3 === 1 && psRoundWaits && psStale3Held && psPosts.length === 1 && !main.querySelector("section.jfa-report-form") && text(main).includes("Sent once."),
+      "jour fixe report: a form drawn from a round read served before the report went through sends nothing and the round is read again "
+      + JSON.stringify([psOut3, psRoundWaits, psStale3Held, psPosts.length]));
+    psDefer = false; psReported = false; psPostHold = null; psRoundHold = null;
+    // 3C: the earlier POST is answered before the waiting form is in the page, as the app attaches a view's root only
+    // after the view drew it. With the fake DOM's isConnected on, the form not yet attached is not gone: on success it
+    // draws the round again, on failure it is freed with its draft once attached.
+    Object.defineProperty(Node_.prototype, "isConnected", { configurable: true,
+      get() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; } });
+    const psWrapped = win.Maity.api.get;
+    win.Maity.api.get = (p) => (p.endsWith("/jfx-c1/answers") ? Promise.resolve({ items: [] }) : psWrapped(p));
+    const pcCtx = { me: { id: "hum-pc", kind: "human" }, trust: "owner", role: "member", canAdmin: true, base: "/projects/maintainer/sample",
+      project: { rules_version: 1 }, members: [] };
+    const pcRound = { id: "jfx-c1", status: "reporting", moderator: { member_id: "hum-pc" }, participants: [], invited: [], report: null,
+      statement: { topics: [{ id: "t1", title: "T", proposals: [{ id: "t1.s1", title: "P", redaction: null }], redaction: null }] } };
+    const pcSection = (out) => out.find((n) => (n.getAttribute("class") || "").split(" ").includes("jfa-report-form"));
+    const pcBox = document.createElement("div");
+    body.appendChild(pcBox);
+    const pcPair = async () => {
+      const reloads = { first: 0, second: 0 };
+      const first = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { reloads.first += 1; }));
+      pcBox.appendChild(first);
+      first.querySelector("select").value = "to_owner";
+      psDefer = true; psPostHold = null;
+      first.querySelector("form").dispatch("submit"); await psWait(4);
+      // The second drawing, built while the POST is out and not attached yet.
+      const second = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { reloads.second += 1; }));
+      return { first, second, reloads };
+    };
+    psPosts.length = 0;
+    const pcOk = await pcPair();
+    pcOk.first.parentNode.removeChild(pcOk.first);
+    // Answered while the second is not attached; attached on the microtask turns after, as the app does, before any timer.
+    psPostHold.res({}); for (let k = 0; k < 6; k++) await Promise.resolve();
+    pcBox.appendChild(pcOk.second); await psWait(4);
+    const pcOkSaid = [psPosts.length, pcOk.reloads.second];
+    pcBox.removeChild(pcOk.second);
+    psPosts.length = 0;
+    const pcNo = await pcPair();
+    pcNo.first.parentNode.removeChild(pcNo.first);
+    pcNo.second.querySelector("textarea").value = "Kept while waiting.";
+    psPostHold.rej(new win.Maity.api.ApiError("down", 503, "/x", "unavailable", {})); for (let k = 0; k < 6; k++) await Promise.resolve();
+    pcBox.appendChild(pcNo.second); await psWait(4);
+    const pcNoSaid = [psPosts.length, pcNo.reloads.second, pcNo.second.querySelector('button[type="submit"]').disabled === true,
+      pcNo.second.querySelector("textarea").value, text(pcNo.second).includes("Filing")];
+    pcBox.removeChild(pcNo.second);
+    // A waiting form drawn over in the same view (review of #2435, round 3): a redaction's reload replaces it without a
+    // dispose. When the POST goes through, only the form that stands draws the round again, so the round is drawn once.
+    psPosts.length = 0;
+    const pdReloads = { first: 0, second: 0, third: 0 };
+    const pdFirst = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { pdReloads.first += 1; }));
+    pcBox.appendChild(pdFirst);
+    pdFirst.querySelector("select").value = "to_owner";
+    psDefer = true; psPostHold = null;
+    pdFirst.querySelector("form").dispatch("submit"); await psWait(4);
+    pcBox.removeChild(pdFirst);
+    const pdSecond = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { pdReloads.second += 1; }));
+    pcBox.appendChild(pdSecond); await psWait(2);
+    const pdThird = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { pdReloads.third += 1; }));
+    pcBox.removeChild(pdSecond); pcBox.appendChild(pdThird); await psWait(2);
+    psPostHold.res({}); await psWait(6);
+    const pdSaid = [psPosts.length, pdReloads.first, pdReloads.second, pdReloads.third];
+    pcBox.removeChild(pdThird);
+    delete Node_.prototype.isConnected;
+    body.removeChild(pcBox);
+    psDefer = false; psPostHold = null;
+    expect(JSON.stringify(pcOkSaid) === JSON.stringify([1, 1]) && JSON.stringify(pcNoSaid) === JSON.stringify([1, 0, false, "Kept while waiting.", false]),
+      "jour fixe report: a waiting form answered before it is attached draws the round again on success, is freed with its draft on failure "
+      + JSON.stringify([pcOkSaid, pcNoSaid]));
+    expect(JSON.stringify(pdSaid) === JSON.stringify([1, 0, 0, 1]),
+      "jour fixe report: a waiting form drawn over in the same view does not draw the round again; the one that stands does, once " + JSON.stringify(pdSaid));
+    win.Maity.api.get = psWrapped;
+    // The same through the round view itself (review of #2435, round 3): the round opened again while POST #1 is out, then
+    // drawn again in place as a redaction does (its reload, no dispose). On success the round is read once more and drawn
+    // once; on failure it is not read again, and the form that stands is freed with its draft.
+    const prParts = win.Maity.jourFixeAct.parts;
+    let prReload = null;
+    win.Maity.jourFixeAct.parts = (c, r, reload, seen, current) => { prReload = reload; return prParts(c, r, reload, seen, current); };
+    const prRun = async (ok) => {
+      await psOpen();
+      byId("jfa-triage-t1-s1").value = "to_owner";
+      psDefer = true; psPostHold = null;
+      psForm().dispatch("submit"); await psWait(6);
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+      prReload(); await psWait(10);
+      byId("jfa-report-summary").value = "Kept in place.";
+      const reads = psRoundReads;
+      psReported = ok;
+      if (ok) psPostHold.res({}); else psPostHold.rej(new win.Maity.api.ApiError("down", 503, "/x", "unavailable", {}));
+      await psWait(12);
+      const said = [psPosts.length, psRoundReads - reads, main.querySelectorAll("p.jf-phase").length, main.querySelectorAll("section.jfa-report-form").length];
+      if (!ok) said.push(psSend().disabled === true, byId("jfa-report-summary").value);
+      psDefer = false; psReported = false; psPostHold = null;
+      return said;
+    };
+    const prOk = await prRun(true);
+    const prNo = await prRun(false);
+    win.Maity.jourFixeAct.parts = prParts;
+    expect(JSON.stringify(prOk) === JSON.stringify([1, 1, 1, 0]) && JSON.stringify(prNo) === JSON.stringify([1, 0, 1, 1, false, "Kept in place."]),
+      "jour fixe report: drawn again in place while POST #1 is out, the round is read and drawn once on success, not at all on failure "
+      + JSON.stringify([prOk, prNo]));
+    // A decision without its reason stops before the preferences are read.
+    await psOpen();
+    byId("jfa-triage-t1-s1-reason").value = "";
+    psForm().dispatch("submit"); await psWait(6);
+    expect(psReads === 0 && psPosts.length === 0, "jour fixe report: a decision without its reason reads no preferences " + JSON.stringify([psReads, psPosts]));
+    // The answer readers of an owner's series: its circle owner, not the admin team; another circle keeps the admin team.
+    win.Maity.api.get = (p) => (p.endsWith("/answers") ? Promise.resolve({ items: [] }) : psGet(p));
+    const psReader = async (id, trust, circle) => {
+      const ctx = { me: { id, kind: "human" }, trust, role: "member", canAdmin: win.Maity.trust.governs({ trust, role: "member" }), base: "/projects/maintainer/sample", project: {}, members: [] };
+      const r = { id: "jfx-o1", status: "reported", circle, config: circle === "owner" ? { circle, circle_owner: "hum-anna" } : { circle, circle_owner: null },
+        moderator: { member_id: "mem-other" }, participants: [], invited: [], report: null };
+      const out = await win.Maity.jourFixeAct.parts(ctx, r, () => {});
+      return out.some((n) => (n.getAttribute("class") || "").split(" ").includes("jfa-answers"));
+    };
+    const psReaders = [await psReader("hum-anna", "member", "owner"), await psReader("hum-maintainer", "owner", "owner"),
+      await psReader("hum-anna", "member", "all"), await psReader("hum-maintainer", "owner", "all")];
+    expect(JSON.stringify(psReaders) === JSON.stringify([true, false, false, true]),
+      "jour fixe answers: in an owner's series its circle owner reads them, not the admin team " + JSON.stringify(psReaders));
+    win.Maity.api.get = psGet; win.Maity.api.post = psPost;
+  }
   // Organisations (docs/api.md §6.26) under the account: the list and a new one, then one organisation's
   // members, invitations, settings and deletion, each refusal of the hub in words.
   await go("#/account/orgs"); for (let k = 0; k < 4; k++) await tick();
