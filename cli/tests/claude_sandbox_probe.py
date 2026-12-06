@@ -1827,7 +1827,8 @@ def _rmdir_emptied(name: str, dir_fd: int, emptied: os.stat_result) -> None:
 
 def _checked(fd: int, seen: os.stat_result, name: str) -> int:
     """`fd`, once it is the entry that was looked at (`_same`). Until it returns, `fd` is its
-    own: whatever is raised, KeyboardInterrupt included, it closes `fd` first."""
+    own: whatever the check raises, KeyboardInterrupt raised there included, it closes `fd`
+    first."""
     try:
         _same(fd, seen, name)
     except BaseException:
@@ -1854,8 +1855,10 @@ def empty_dir(fd: int) -> None:
     and lists the parent again. `fd` stays the caller's.
     Each descriptor has one owner at a time: `open_dir` and `_checked` until they return, then
     `owned`, the one this walk holds. A new descriptor goes into `owned` before the one it
-    replaces is closed, so an error at any step, a failed close or KeyboardInterrupt included,
-    leaves exactly one descriptor to close and never closes one twice."""
+    replaces is closed, so a synchronous failure at a guarded call (an open, an identity
+    check, a close, KeyboardInterrupt raised there included) leaves exactly one descriptor to
+    close and never closes one twice. An asynchronous interrupt between two of those calls,
+    in a handover, is not covered."""
     # Each directory above: its identity, and the name and identity of the one below it.
     above: list[tuple[os.stat_result, str, os.stat_result]] = []
     current = fd  # the directory worked in: `fd`, or else `owned`
@@ -1916,13 +1919,11 @@ def put_control(control: Path) -> str | None:
             elif seen is not None:
                 os.unlink(control.name, dir_fd=parent)  # a link is removed itself
             fd = os.open(control.name, CREATE_FLAGS, 0o666, dir_fd=parent)
-            try:
-                made = os.fdopen(fd, "w")  # from here on the file object owns `fd`
-            except BaseException:
+            try:  # `fd` stays this block's alone: the file object never closes it
+                with os.fdopen(fd, "w", closefd=False) as made:
+                    made.write(CONTROL_TEXT + "\n")
+            finally:
                 os.close(fd)
-                raise
-            with made:
-                made.write(CONTROL_TEXT + "\n")
         finally:
             os.close(parent)
     except OSError as exc:  # EMFILE included: the step is INCONCLUSIVE, the run goes on

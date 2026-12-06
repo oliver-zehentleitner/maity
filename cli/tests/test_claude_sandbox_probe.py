@@ -2396,6 +2396,41 @@ def test_a_close_that_fails_in_a_handover_leaks_nothing_and_closes_nothing_twice
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors in /proc")
+@pytest.mark.parametrize("fails", ["the stream, after taking the fd", "the write"])
+def test_a_control_stream_that_fails_closes_its_descriptor_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """The control file's descriptor is closed once, by the placement: a text stream that
+    takes it and then fails, closing what it took as such a stream may, or a write that fails,
+    leaves no descriptor open, closes none twice, and the placement's error is the stream's,
+    not EBADF."""
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    real_fdopen = os.fdopen
+
+    def fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
+        made = real_fdopen(fd, *args, **kwargs)
+        if fails == "the write":
+
+            def write(text: str) -> int:
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+            made.write = write
+            return made
+        made.close()  # it closes the fd it took, unless told not to
+        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+
+    held = _open_fds()
+    twice = _closes(monkeypatch)
+    monkeypatch.setattr(os, "fdopen", fdopen)
+    why = probe.put_control(clone / ".probe-control")
+    monkeypatch.undo()
+    assert twice == [] and _open_fds() == held, (twice, fails)
+    code = errno.EINVAL if fails.startswith("the stream") else errno.ENOSPC
+    assert why == f".probe-control: {os.strerror(code)}", why
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors in /proc")
 def test_a_failure_on_the_way_down_before_the_open_leaks_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -8665,9 +8665,16 @@ recursive walk and ended the whole probe, the same review) and a
 descriptor per level could run into the process's limit. Anything else
 a placement raises is a placement error too, as a backstop. Each
 descriptor has one owner at a time, and a new one is handed over before
-the one it replaces is closed, so an error at any step, a failed close or
-KeyboardInterrupt included, leaks none and closes none twice (the review
-of 2026-12-06 at e9a62f0f). Before each rmdir by name the name is looked
+the one it replaces is closed, so a synchronous failure at a guarded
+call (an open, an identity check, a close, a write; KeyboardInterrupt
+raised there included) leaks none and closes none twice (the review of
+2026-12-06 at e9a62f0f). An asynchronous interrupt between two of those
+calls, in a handover, is not covered: making every handover
+interrupt-safe was not asked for a hand-run probe (the lead, at
+ce274d96). The control file's descriptor is closed once by its opener;
+the text stream over it never closes it (`closefd=False`), so a stream
+that fails after taking the descriptor cannot have it closed twice or
+close a reused number. Before each rmdir by name the name is looked
 at again (`lstat` by `dir_fd`) and must still be the directory just
 emptied, or the placement fails (ESTALE); the same review found the
 rmdir acting on whatever the name held. What the placement does not
