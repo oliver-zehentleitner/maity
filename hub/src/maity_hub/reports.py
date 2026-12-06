@@ -26,10 +26,11 @@ from maity_hub import (
     moderation,
     namespace,
     public_people,
+    public_projects,
     worker_runs,
 )
 from maity_hub import tables as t
-from maity_hub.access import Membership, membership
+from maity_hub.access import Membership, membership, reads_from_outside
 from maity_hub.admin import instance_admin_id
 from maity_hub.auth.caller import Caller
 from maity_hub.chunks import chunks
@@ -98,6 +99,18 @@ def _page(conn: Connection, pages: bool, path: str, view: str) -> Any:
             t.public_page.c.path == path, t.public_page.c.view == view
         )
     ).first()
+
+
+def _repository_on_page(page: Any, project: Any) -> str | None:
+    """The repository URL a stranger read on the project's stored page (§16.8, §16.9): the
+    page's own `repository_url`, and only while the project would still show that same URL.
+    The stored page is what was served: under `interval` a repository the hub has just found
+    public is not on it until the next render, and the copy holds what the reporter could
+    read, not what the next render will show. A repository that turned private or changed
+    since the render gives None, whatever the page still says."""
+    on_page = (page.data or {}).get("repository_url")
+    shown = public_projects.shown_repository(project)
+    return shown if shown is not None and shown == on_page else None
 
 
 def _pages_at(conn: Connection, pages: bool, paths: Iterable[str]) -> dict[str, Any]:
@@ -345,18 +358,29 @@ def _project(
     conn: Connection, caller: Caller, full_name: str, pages: bool
 ) -> tuple[str, dict[str, Any]]:
     try:
-        project = _member(conn, caller, full_name).project
+        mine = _member(conn, caller, full_name)
+        project = mine.project
+        # An agent with trust `outside` is in the project and reads it as its owner does from
+        # outside (§2.3 "Outside"), never `repository`. That read (`_outside_view`) is drawn
+        # from the project's row, not from the stored page, so its copy follows the row too:
+        # the URL only while the hub's last look found the repository public.
+        repository_url = (
+            public_projects.shown_repository(project)
+            if reads_from_outside(mine)
+            else project.repository_url
+        )
     except ApiError as refused:
         page = _page(conn, pages, f"/{full_name}", "project")
         if refused.code != "not_found" or page is None:
             raise
         project = conn.execute(select(t.project).where(t.project.c.id == page.target_id)).one()
+        repository_url = _repository_on_page(page, project)
     owner = namespace.owner_of(conn, project)
     return project.id, {
         "type": "project",
         "full_name": namespace.full_name(conn, project),
         "name": project.name,
-        "repository_url": project.repository_url,
+        "repository_url": repository_url,
         "author": {"id": owner["id"], "handle": owner["handle"]},
     }
 
