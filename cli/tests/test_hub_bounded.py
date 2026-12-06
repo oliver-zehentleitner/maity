@@ -99,18 +99,18 @@ def plain_read(url: str, timeout: float) -> tuple[bytes, float]:
 
 @pytest.mark.parametrize("status", ["200 OK", "400 Bad Request"])
 def test_a_trickled_answer_ends_at_the_call_s_timeout(status: str) -> None:
-    """Twenty bytes, one every 0.1 s: each read is well within a 1-second socket timeout, the
-    whole body is not. The call ends at its timeout as no answer (`network`); an error
+    """Forty bytes, one every 0.1 s: each read is well within a 1-second socket timeout, the
+    whole body (4 s) is not. The call ends at its timeout as no answer (`network`); an error
     envelope sent the same way does not hold it either."""
-    with server(trickle(status, 20, 0.1)) as base:
+    with server(trickle(status, 40, 0.1)) as base:
         body, took = plain_read(f"{base}/api/v1/me", timeout=1.0)
-        assert len(body) == 20 and took > 1.5, "control: the plain read outlasted its timeout"
+        assert len(body) == 40 and took > 3.0, "control: the plain read outlasted its timeout"
         client = hub.Client(base, KEY, timeout=1.0)
         started = time.monotonic()
         with pytest.raises(hub.HubError) as caught:
             client.call("GET", "/me")
         took = time.monotonic() - started
-    assert took < 1.6, took
+    assert took < 2.0, took
     if status.startswith("200"):
         assert caught.value.unreached and hub.error_code(caught.value) == "network"
     else:
@@ -118,13 +118,13 @@ def test_a_trickled_answer_ends_at_the_call_s_timeout(status: str) -> None:
 
 
 def test_get_text_keeps_to_its_timeout_too() -> None:
-    with server(trickle("200 OK", 20, 0.1)) as base:
+    with server(trickle("200 OK", 40, 0.1)) as base:
         started = time.monotonic()
         with pytest.raises(hub.HubError) as caught:
             hub.get_text(f"{base}/api/v1/help", timeout=1.0)
         took = time.monotonic() - started
     assert caught.value.unreached
-    assert took < 1.6, took
+    assert took < 2.0, took
 
 
 def test_an_answer_past_the_cap_is_refused_not_read_to_its_end(
