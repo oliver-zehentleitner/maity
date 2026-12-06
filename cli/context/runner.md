@@ -8656,7 +8656,14 @@ O_NOFOLLOW`. Without `O_PATH` (every system but Linux) there is no
 descriptor-bound way to change such a directory's mode, so there the
 placement fails before any `chmod`, with that reason (the review of
 2026-12-06 at 05baa3ab). Any change met on the way is a placement error,
-and the step is INCONCLUSIVE with no run.
+and the step is INCONCLUSIVE with no run. The walk that empties a
+directory is iterative: it holds only the directory it works in and
+goes back up through `..`, checked against the identity it kept for the
+directory it came from, since a step can leave a tree deeper than
+Python's recursion limit (1,006 levels raised RecursionError out of the
+recursive walk and ended the whole probe, the same review) and a
+descriptor per level could run into the process's limit. Anything else
+a placement raises is a placement error too, as a backstop.
 The control is placed once per live attempt, before the step's script,
 and once per precondition run whose verdict reads it: those of 6x.5 and
 7.13, whose scripts note `control=` and need `control=read`. A second

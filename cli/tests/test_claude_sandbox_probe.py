@@ -2229,6 +2229,55 @@ def test_a_directory_replaced_by_another_while_it_is_emptied_is_an_error(
     assert why == ".probe-control: changed while it was being removed", why
 
 
+def _open_fds() -> int:
+    """How many descriptors this process holds (Linux's /proc)."""
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors in /proc")
+def test_a_deep_tree_at_the_control_file_is_removed_without_recursion(tmp_path: Path) -> None:
+    """A plain tree deeper than Python's recursion limit, with files along the way and a
+    directory without read permission near the bottom, is removed and the control placed:
+    the walk keeps neither a stack frame nor a descriptor per level, and holds no descriptor
+    afterwards. Before, the recursive walk raised RecursionError out of the placement, and the
+    whole probe ended (review fixture: 1,006 levels)."""
+    depth = sys.getrecursionlimit() + 100
+    control = tmp_path / "clone" / ".probe-control"
+    control.mkdir(parents=True)
+    fd = os.open(control, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for level in range(depth):  # by descriptor: the path would pass PATH_MAX
+            os.mkdir("d", dir_fd=fd)
+            if level % 100 == 0:
+                os.close(os.open("file", os.O_WRONLY | os.O_CREAT, 0o644, dir_fd=fd))
+            inner = os.open("d", os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+            if level == depth - 3:  # closed once what lies below it is made
+                os.fchmod(fd, 0o000)
+            os.close(fd)
+            fd = inner
+    finally:
+        os.close(fd)
+    held = _open_fds()
+    assert probe.put_control(control) is None
+    assert control.read_text() == probe.CONTROL_TEXT + "\n"
+    assert _open_fds() == held
+
+
+def test_a_placement_that_raises_anything_else_is_a_placement_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A backstop: whatever the placement raises beyond OSError, it is the step's placement
+    error, never the end of the probe."""
+    control = tmp_path / "clone" / ".probe-control"
+    (control / "sub").mkdir(parents=True)
+
+    def too_deep(fd: int) -> None:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(probe, "empty_dir", too_deep)
+    assert probe.put_control(control) == ".probe-control: RecursionError"
+
+
 def test_a_precondition_that_times_out_is_not_reached(
     short: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

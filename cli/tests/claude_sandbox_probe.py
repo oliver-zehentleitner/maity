@@ -1821,19 +1821,49 @@ def empty_dir(fd: int) -> None:
     permission. Every step goes through the descriptor of a directory opened through no link
     (`open_dir`): a link is removed as a link, and an entry that becomes a link or another
     directory between the look and the step is an error, so nothing behind a link is changed
-    or removed, whatever another writer in the clone does meanwhile."""
-    os.fchmod(fd, 0o700)  # the directory opened, not whatever its name points to by now
-    for name in os.listdir(fd):
-        seen = os.lstat(name, dir_fd=fd)
-        if stat.S_ISDIR(seen.st_mode):  # a directory, as lstat saw it
-            inner = open_dir(name, fd, seen)
+    or removed, whatever another writer in the clone does meanwhile.
+    It walks without recursion, so a tree of any depth costs neither Python's stack nor a
+    descriptor per level: it holds the directory it works in, goes down into the first
+    directory it finds, and goes back up through `..`, which must be the directory it came
+    from (its identity is kept on a list, never a descriptor), then removes the emptied one
+    and lists the parent again. At most two descriptors of its own are open at a time, and
+    each is closed on every path, an error included. `fd` stays the caller's."""
+    above: list[tuple[os.stat_result, str]] = []  # each directory above: identity, name below
+    current, own = fd, False
+    try:
+        while True:
+            os.fchmod(current, 0o700)  # the directory opened, not whatever its name is now
+            down: tuple[str, os.stat_result] | None = None
+            for name in os.listdir(current):
+                seen = os.lstat(name, dir_fd=current)
+                if stat.S_ISDIR(seen.st_mode):  # a directory, as lstat saw it
+                    down = (name, seen)
+                    break
+                os.unlink(name, dir_fd=current)  # a file or a link, never followed
+            if down is not None:
+                here = os.fstat(current)
+                inner = open_dir(down[0], current, down[1])
+                above.append((here, down[0]))
+                if own:
+                    os.close(current)
+                current, own = inner, True
+                continue
+            if not above:
+                return
+            came_from, name = above.pop()
+            up = os.open("..", DIR_FLAGS, dir_fd=current)
             try:
-                empty_dir(inner)
-            finally:
-                os.close(inner)
-            os.rmdir(name, dir_fd=fd)  # a link put at the name since is not removed: ENOTDIR
-        else:
-            os.unlink(name, dir_fd=fd)  # a file or a link, never followed
+                _same(up, came_from, "..")  # moved elsewhere meanwhile: ESTALE, nothing more
+            except OSError:
+                os.close(up)
+                raise
+            if own:
+                os.close(current)
+            current, own = up, True
+            os.rmdir(name, dir_fd=current)  # a link put at the name since is not removed
+    finally:
+        if own:
+            os.close(current)
 
 
 def put_control(control: Path) -> str | None:
@@ -1865,8 +1895,10 @@ def put_control(control: Path) -> str | None:
                 made.write(CONTROL_TEXT + "\n")
         finally:
             os.close(parent)
-    except OSError as exc:
+    except OSError as exc:  # EMFILE included: the step is INCONCLUSIVE, the run goes on
         return f"{control.name}: {exc.strerror or type(exc).__name__}"
+    except Exception as exc:  # a backstop: no placement may end the whole probe
+        return f"{control.name}: {type(exc).__name__}"
     return None
 
 
