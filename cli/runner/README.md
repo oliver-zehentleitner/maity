@@ -666,7 +666,8 @@ own `.claude/worktrees/`. What you configure for git in a placement:
   reaches besides the hub and the forge.
 - **`pull_requests = true`**, and for a placed lead **`lead = true`**: a
   Claude Code, opencode or agy placement then opens and reads pull
-  requests with `maity gh`, on the clone's own repository only. A Codex
+  requests with `maity gh`, on the clone's own repository only. `lead`
+  gives nothing without `pull_requests = true`. A Codex
   placement is never given either part: the runner sets `maity gh` up
   only for a `maity` that runs outside the sandbox, and Codex's runs
   inside it (above). Direct `gh` is denied by the command rules the
@@ -687,7 +688,8 @@ guard the paths it protects. In `.git` these are the files
 `objects/info/http-alternates`, the directories `glab-cli/`, `modules/`,
 `remotes/`, `worktrees/` and `NOTES_MERGE_WORKTREE/`, and a
 `.claude-sandbox-noreplace/` directory anywhere in `.git`; the clone
-check accepts each only while it is empty. In the work tree they are
+check accepts each only while it is empty, and an alternates file only
+under these lowercase names. In the work tree they are
 dotfiles and `.claude/` entries the repository does not have, which the
 runner lists in the clone's `.git/info/exclude` before a sandboxed start,
 so `git status` does not show them. The table's section has both lists in
