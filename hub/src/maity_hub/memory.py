@@ -308,10 +308,11 @@ NO_NEWLINE = "\\ No newline at end of file\n"
 def unified_diff(old: str, new: str, old_version: int, new_version: int) -> str:
     """A unified diff of two texts, one diff line per line: a text's last line without a
     newline ends its diff line with one and is followed by `\\ No newline at end of file`,
-    as `diff -u` writes it, so it never runs into the next diff line."""
+    as `diff -u` writes it, so it never runs into the next diff line. A line ends at LF
+    alone, as for `diff -u`: U+2028, CR and the other Unicode line boundaries stay inside it."""
     lines = difflib.unified_diff(
-        old.splitlines(keepends=True),
-        new.splitlines(keepends=True),
+        _lf_lines(old),
+        _lf_lines(new),
         fromfile=f"version {old_version}",
         tofile=f"version {new_version}",
     )
@@ -322,6 +323,13 @@ def unified_diff(old: str, new: str, old_version: int, new_version: int) -> str:
         else:
             out.append(line + "\n" + NO_NEWLINE)
     return "".join(out)
+
+
+def _lf_lines(text: str) -> list[str]:
+    """The text's lines, each with its LF; a last line without one is kept unterminated."""
+    lines = [line + "\n" for line in text.split("\n")]
+    lines[-1] = lines[-1][:-1]
+    return lines if lines[-1] else lines[:-1]
 
 
 SOUL_TEXT_KEYS = {SOUL_NOTICE: ("old", "new", "diff"), "soul": ("markdown",)}
