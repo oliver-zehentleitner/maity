@@ -4,14 +4,13 @@ filter set: `scope` fingerprints them and the cursor carries it."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from maity_hub import cards
+from maity_hub import b64url, cards
 from maity_hub.errors import invalid
 from maity_hub.tables import ID
 
@@ -24,22 +23,27 @@ def scope(**filters: Any) -> str:
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
-def _encode(value: Any) -> str:
-    return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+def encode_cursor(value: Any) -> str:
+    """A JSON value as an opaque cursor: `json.dumps` with its default separators, then
+    base64url without padding. A route with a cursor of its own shape uses it too."""
+    return b64url.encode(json.dumps(value).encode())
 
 
-def _decode(text: str) -> Any:
-    return json.loads(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)))
+def decode_cursor(text: str) -> Any:
+    """The JSON value of `encode_cursor`. A text that is no such cursor raises `ValueError`
+    (`binascii.Error` and `json.JSONDecodeError` are ones); the caller maps it to its own
+    refusal, `invalid` with its field."""
+    return json.loads(b64url.decode(text))
 
 
 def cursor(at: datetime, row_id: str, bound: str | None = None) -> str:
     """After (`at`, `row_id`); `bound` ties it to a `scope`."""
-    return _encode([at.isoformat(), row_id] + ([bound] if bound is not None else []))
+    return encode_cursor([at.isoformat(), row_id] + ([bound] if bound is not None else []))
 
 
 def uncursor(text: str, bound: str | None = None) -> tuple[datetime, str]:
     try:
-        iso, row_id, *rest = _decode(text)
+        iso, row_id, *rest = decode_cursor(text)
         if rest != ([bound] if bound is not None else []):
             raise ValueError
         # Most callers bind the id; some carry more than an id in it (a band, a project's
@@ -54,12 +58,12 @@ def uncursor(text: str, bound: str | None = None) -> tuple[datetime, str]:
 def after_cursor(key: str, bound: str) -> str:
     """After the item whose sort key is `key`, for a list ordered by a unique text key (a
     handle, §3.1's outsiders)."""
-    return _encode(["after", key, bound])
+    return encode_cursor(["after", key, bound])
 
 
 def unafter(text: str, bound: str) -> str:
     try:
-        tag, key, given = _decode(text)
+        tag, key, given = decode_cursor(text)
         if tag != "after" or given != bound or not isinstance(key, str):
             raise ValueError
         return key
@@ -77,7 +81,7 @@ def key_cursor(
     the last item shown and the first one not shown, each with its sort key, and the ids
     the page showed in the last item's column, so the next page can go on after the one,
     from the other, or from the column's top without what it showed."""
-    return _encode(
+    return encode_cursor(
         [
             "key",
             [anchor[0], list(anchor[1])],
@@ -92,7 +96,7 @@ def unkey(
     text: str, bound: str
 ) -> tuple[tuple[str, tuple[Any, ...]], tuple[str, tuple[Any, ...]], frozenset[str]]:
     try:
-        tag, (anchor, was), (following, next_was), shown, given = _decode(text)
+        tag, (anchor, was), (following, next_was), shown, given = decode_cursor(text)
         if tag != "key" or given != bound or not isinstance(was, list):
             raise ValueError
         if not isinstance(next_was, list) or not isinstance(shown, list):
@@ -112,12 +116,12 @@ def closed_cursor(position: int, closed_at: datetime | None, row_id: str, bound:
     and no move changes it, so, unlike `key_cursor`, it needs no list of the ids shown and
     keeps one size however long the column is (tsk-d4anfsk1e94j)."""
     at = closed_at.isoformat() if closed_at is not None else None
-    return _encode(["closed", position, at, row_id, bound])
+    return encode_cursor(["closed", position, at, row_id, bound])
 
 
 def unclosed(text: str, bound: str) -> tuple[int, datetime | None, str]:
     try:
-        tag, position, iso, row_id, given = _decode(text)
+        tag, position, iso, row_id, given = decode_cursor(text)
         if tag != "closed" or given != bound:
             raise ValueError
         if not isinstance(position, int) or isinstance(position, bool):
@@ -174,7 +178,7 @@ def tag_of(text: str) -> str | None:
     """The kind a tagged cursor names (`key`, `closed`, `seq`), or None for any other text;
     the decode that follows still checks the whole cursor."""
     try:
-        value = _decode(text)
+        value = decode_cursor(text)
     except (ValueError, TypeError):
         return None
     return value[0] if isinstance(value, list) and value and isinstance(value[0], str) else None
@@ -182,12 +186,12 @@ def tag_of(text: str) -> str | None:
 
 def seq_cursor(seq: int, bound: str) -> str:
     """After `seq` in the list's direction; `bound` ties it to a `scope`."""
-    return _encode(["seq", seq, bound])
+    return encode_cursor(["seq", seq, bound])
 
 
 def unseq(text: str, bound: str) -> int:
     try:
-        tag, seq, given = _decode(text)
+        tag, seq, given = decode_cursor(text)
         if tag != "seq" or given != bound or not isinstance(seq, int) or isinstance(seq, bool):
             raise ValueError
         if not 0 <= seq <= SEQ_MAX:

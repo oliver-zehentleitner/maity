@@ -5,28 +5,21 @@ only the newest link of a human holds."""
 
 from __future__ import annotations
 
-import base64
 import binascii
 import hashlib
 import hmac
 import json
 from typing import Any
 
+from maity_hub import b64url
+
 MAX_LENGTH = 1024
 
 
-def _b64(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def _unb64(text: str) -> bytes:
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
 def make(key: bytes, payload: dict[str, Any]) -> str:
-    body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
+    body = b64url.encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
     mac = hmac.new(key, body.encode(), hashlib.sha256).digest()
-    return f"{body}.{_b64(mac)}"
+    return f"{body}.{b64url.encode(mac)}"
 
 
 def read(key: bytes | None, token: str) -> dict[str, Any] | None:
@@ -36,9 +29,9 @@ def read(key: bytes | None, token: str) -> dict[str, Any] | None:
     body, mac = token.split(".")
     expected = hmac.new(key, body.encode(), hashlib.sha256).digest()
     try:
-        if not hmac.compare_digest(expected, _unb64(mac)):
+        if not hmac.compare_digest(expected, b64url.decode(mac)):
             return None
-        payload = json.loads(_unb64(body))
+        payload = json.loads(b64url.decode(body))
     except (binascii.Error, ValueError):
         return None
     return payload if isinstance(payload, dict) else None

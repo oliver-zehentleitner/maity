@@ -14,11 +14,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, delete, func, insert, or_, select, update
-from sqlalchemy.dialects import postgresql
 
 from maity_hub import availability, clock
 from maity_hub import tables as t
 from maity_hub.cards import open_claims
+from maity_hub.db import insert_ignoring_duplicates
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_id
@@ -186,13 +186,10 @@ def moderator_order(conn: Connection, series_id: str, members: list[Any]) -> lis
 
 
 def _count_minute(conn: Connection, membership_id: str, minute: datetime) -> None:
+    # Another pod's pass may count the same minute after `known` was read (only PostgreSQL runs
+    # replicas): the row is the same, so either one will do.
     values = {"membership_id": membership_id, "minute": minute}
-    if conn.dialect.name == "postgresql":
-        # Another pod's pass may count the same minute after `known` was read (only PostgreSQL
-        # runs replicas): the row is the same, so either one will do.
-        conn.execute(postgresql.insert(t.presence_minute).values(values).on_conflict_do_nothing())
-    else:
-        conn.execute(insert(t.presence_minute).values(values))
+    conn.execute(insert_ignoring_duplicates(conn, t.presence_minute).values(values))
 
 
 def record_presence(conn: Connection, now: datetime) -> None:

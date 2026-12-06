@@ -18,6 +18,7 @@ from sqlalchemy import Connection, Engine, insert, select, update
 
 from maity_hub import clock, forge
 from maity_hub import tables as t
+from maity_hub.chunks import slices
 from maity_hub.errors import ApiError, invalid
 from maity_hub.ids import new_id
 from maity_hub.models import Strict
@@ -386,8 +387,7 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
         reads = _observe_commits(engine, fg, project, commits)
     except forge.ForgeUnavailableError as error:
         refused, reads = error, 0
-    for start in range(0, len(wanted), BATCH):
-        batch = wanted[start : start + BATCH]
+    for batch in slices(wanted, BATCH):
         at = clock.rfc3339(clock.now())  # when the read started
         answer, public = fg.items(
             forge.repository_of(project.repository_url), sorted({r.number for r in batch})

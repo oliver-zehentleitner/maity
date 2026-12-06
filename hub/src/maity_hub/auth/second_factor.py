@@ -26,6 +26,7 @@ from maity_hub.auth import mail_factor, passwords, sessions, totp
 from maity_hub.auth.caller import Caller, session_expires_at
 from maity_hub.auth.permitted import API, Calls
 from maity_hub.auth.sign_in_settings import second_factor_policy
+from maity_hub.chunks import slices
 from maity_hub.config import Settings
 from maity_hub.db import xact_lock
 from maity_hub.errors import ApiError, invalid, rate_limited, unauthenticated
@@ -1118,11 +1119,11 @@ def _told_about(conn: Connection, humans: list[str], old_id: str) -> set[str]:
     record names it (`rotation`)."""
     record = t.account_record.c
     told: set[str] = set()
-    for start in range(0, len(humans), _IN_CHUNK):
+    for batch in slices(humans, _IN_CHUNK):
         rows = conn.execute(
             select(record.human_id, record.data).where(
                 record.type == "second_factor_changed",
-                record.human_id.in_(humans[start : start + _IN_CHUNK]),
+                record.human_id.in_(batch),
             )
         ).all()
         told |= {

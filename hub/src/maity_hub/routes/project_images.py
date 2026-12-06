@@ -15,7 +15,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection
 
-from maity_hub import access, forge, idempotency, images
+from maity_hub import access, forge, http_cache, idempotency, images
 from maity_hub.access import membership
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of
 from maity_hub.errors import ApiError, invalid, not_found
@@ -24,17 +24,9 @@ from maity_hub.namespace import ProjectRoute
 router = APIRouter(route_class=ProjectRoute)
 
 
-def _matches(header: str | None, tag: str) -> bool:
-    """`If-None-Match` names this ETag (or `*`); weak tags compare by value."""
-    if not header:
-        return False
-    given = [part.strip().removeprefix("W/") for part in header.split(",")]
-    return "*" in given or tag in given
-
-
 def _image_response(image: images.Image, request: Request) -> Response:
     headers = {**images.HEADERS, "ETag": image.etag}
-    if _matches(request.headers.get("if-none-match"), image.etag):
+    if http_cache.not_modified(request, image.etag):
         return Response(status_code=304, headers=headers)
     return Response(content=image.data, media_type=image.content_type, headers=headers)
 

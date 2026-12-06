@@ -7,7 +7,6 @@ checks a bearer presentation and is the HMAC key of a signed request.
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
@@ -19,6 +18,8 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote_from_bytes, unquote_to_bytes
+
+from maity_hub import b64url
 
 PREFIX = "mty1"
 # No boundary in front: a credential counts whatever stands right before it, a letter or the
@@ -38,7 +39,7 @@ class Presented:
 
 def issue(credential_id: str) -> tuple[str, str]:
     """A new credential value and its verifier (hex)."""
-    secret = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+    secret = b64url.encode(secrets.token_bytes(32))
     return f"{PREFIX}.{credential_id}.{secret}", verifier_of(secret)
 
 

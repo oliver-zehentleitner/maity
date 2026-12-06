@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import Connection, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import clock, handles, jcs, site_values
+from maity_hub import clock, handles, http_cache, jcs, site_values
 from maity_hub import tables as t
 from maity_hub.errors import invalid
 from maity_hub.views import ts
@@ -809,13 +809,13 @@ PUBLIC_CACHE = "public, max-age=60"
 
 def cached_json(request: Request, body: dict[str, Any], *, by_language: bool = False) -> Response:
     """A public JSON answer a visitor may cache for a minute, with its ETag: `304` when the
-    request names that tag in `If-None-Match`. `by_language` adds `Vary: Accept-Language` for
-    an answer that follows the visitor's language."""
+    request's `If-None-Match` names that tag, weak or strong, or is `*` (`http_cache`).
+    `by_language` adds `Vary: Accept-Language` for an answer that follows the visitor's
+    language."""
     tag = etag(body)
     headers = {"Cache-Control": PUBLIC_CACHE, "ETag": tag}
     if by_language:
         headers["Vary"] = "Accept-Language"
-    wanted = request.headers.get("if-none-match", "")
-    if tag in [part.strip() for part in wanted.split(",")]:
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     return JSONResponse(body, headers=headers)

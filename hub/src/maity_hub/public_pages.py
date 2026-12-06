@@ -25,7 +25,7 @@ from fastapi import Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import Connection, Engine, delete, insert, literal, select
 
-from maity_hub import clock, render, worker_runs
+from maity_hub import clock, http_cache, render, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import caller as auth_caller
 from maity_hub.config import Settings
@@ -221,7 +221,6 @@ def answer(
     if shelled is not None:
         # The shell's files change with a deploy: its digest is part of the tag.
         tag = '"' + hashlib.sha256(shelled).hexdigest() + '"'
-        candidates = request.headers.get("if-none-match", "").split(",")
         # The frame's words follow `?lang` and the reader's language, so the answer varies by both.
         wrapped = {
             "Cache-Control": PUBLIC_CACHE,
@@ -229,7 +228,7 @@ def answer(
             "Vary": "Cookie, Accept-Language",
             **_robots(page),
         }
-        if any(c.strip() == "*" or c.strip().removeprefix("W/") == tag for c in candidates):
+        if http_cache.not_modified(request, tag):
             return Response(status_code=304, headers=wrapped)
         if request.method == "HEAD":
             return Response(media_type="text/html", headers=wrapped)
@@ -262,8 +261,7 @@ def answer(
             "X-Content-Type-Options": "nosniff",
             **_robots(page),
         }
-    candidates = request.headers.get("if-none-match", "").split(",")
-    if any(c.strip() == "*" or c.strip().removeprefix("W/") == tag for c in candidates):
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     if request.method == "HEAD":
         return Response(media_type="text/html", headers=headers)
@@ -384,8 +382,7 @@ def read(request: Request, path: str) -> Response:
         "ETag": tag,
         "X-Content-Type-Options": "nosniff",
     }
-    candidates = request.headers.get("if-none-match", "").split(",")
-    if any(c.strip() == "*" or c.strip().removeprefix("W/") == tag for c in candidates):
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     return Response(payload, media_type="application/json", headers=headers)
 

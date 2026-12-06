@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from maity_hub import access, clock, errors, forge, forge_access, ktw, ktw_reads
+from maity_hub import access, clock, errors, forge, forge_access, http_cache, ktw, ktw_reads
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import (
@@ -186,14 +186,6 @@ def read_keep_the_why(
 # --- §11.5: the Keep the Why views' reads -------------------------------------------------------
 
 
-def _matches(header: str | None, etag: str) -> bool:
-    """Whether `If-None-Match` names `etag`, weak or strong, or is `*`."""
-    if not header:
-        return False
-    tags = [tag.strip() for tag in header.split(",")]
-    return "*" in tags or any(tag.removeprefix("W/") == etag for tag in tags)
-
-
 def _views_read(
     which: str,
     mine: access.Membership | access.OutsideReader,
@@ -276,7 +268,7 @@ def _views_read(
 
 def _answer(which: str, served: ktw_reads.Served, request: Request) -> Response:
     headers = {"ETag": served.etag, "Cache-Control": "private, no-cache"}
-    if _matches(request.headers.get("If-None-Match"), served.etag):
+    if http_cache.not_modified(request, served.etag):
         return Response(status_code=304, headers=headers)
     return Response(served.document(which), media_type="application/json", headers=headers)
 

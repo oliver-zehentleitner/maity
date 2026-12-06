@@ -12,7 +12,6 @@ a sealed handle to it, kept 30 days after its last use (`retention`).
 
 from __future__ import annotations
 
-import base64
 import binascii
 import json
 import os
@@ -23,7 +22,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import Connection, Engine, insert, select, update
 
-from maity_hub import clock, ids, secretbox
+from maity_hub import b64url, clock, ids, secretbox
 from maity_hub import instance_settings as store
 from maity_hub import tables as t
 
@@ -73,12 +72,12 @@ def _aad(human_id: str) -> bytes:
 def _seal(key: bytes, human_id: str, body: dict[str, Any]) -> str:
     nonce = os.urandom(NONCE_BYTES)
     sealed = AESGCM(key).encrypt(nonce, json.dumps(body).encode(), _aad(human_id))
-    return base64.urlsafe_b64encode(nonce + sealed).decode().rstrip("=")
+    return b64url.encode(nonce + sealed)
 
 
 def _open(key: bytes, human_id: str, token: str) -> dict[str, Any] | None:
     try:
-        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+        raw = b64url.decode(token)
         if len(raw) <= NONCE_BYTES:
             return None
         plain = AESGCM(key).decrypt(raw[:NONCE_BYTES], raw[NONCE_BYTES:], _aad(human_id))

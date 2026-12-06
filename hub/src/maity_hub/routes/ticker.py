@@ -3,7 +3,6 @@ listing, and one's own follow and mute."""
 
 from __future__ import annotations
 
-import base64
 import json
 import re
 from datetime import datetime
@@ -13,7 +12,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, select
 
-from maity_hub import clock, events, idempotency, ticker
+from maity_hub import clock, events, idempotency, paging, ticker
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of
@@ -234,14 +233,13 @@ def _since(raw: str | None) -> datetime | None:
 
 
 def _cursor(seq: int, filters: str, ascending: bool) -> str:
-    raw = json.dumps([seq, filters, "asc" if ascending else "desc"])
-    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+    return paging.encode_cursor([seq, filters, "asc" if ascending else "desc"])
 
 
 def _uncursor(text: str, filters: str) -> tuple[int, bool]:
     """(seq, ascending): a cursor goes on in the order its page was in, for one filter set."""
     try:
-        seq, made_for, order = json.loads(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)))
+        seq, made_for, order = paging.decode_cursor(text)
     except (ValueError, TypeError):
         raise invalid({"cursor": "invalid"}) from None
     if made_for != filters or not isinstance(seq, int) or order not in ("asc", "desc"):
