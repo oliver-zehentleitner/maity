@@ -8486,7 +8486,7 @@ socket room of the scratch's `tmp` is unchanged.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. The probe run by hand by the lead on a runner host (Linux, the agents' OS user, Claude Code 2.1.336), 2026-12-05: a first run of parts 6 and 7 and steps 4.9 and 4.10 from the pull request's first head (19 PASS, 2 FAIL, 3 INCONCLUSIVE), after which the lead ordered part 6 rebuilt so that the sandbox answers for the state directory; then, at the pull request's head 6a382527, the same selection (22 PASS, 0 FAIL, 2 INCONCLUSIVE), the whole probe without `--managed` and `--user-settings` (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE), and between the two steps 6a.3 and 7.7 alone, of which no output was kept and which the lead reported the same day; the review of the pull request at that head (A3271, 2026-12-05), which found that the probe passed a step whose command a permission rule had refused, and the lead's decision the same day to put the script steps for part 7 and for the protected git paths into this change, in place of a follow-up card; the probe run by hand by the lead on a runner host of the same kind at the pushed head ff88a8e3, 2026-12-05, whose script steps had no control of their own yet: a selection (`--only 4.4,4.6,4.11,6a,7.7,7.8,7.12,7.13`: 11 PASS, 0 FAIL, 0 SKIP, 1 INCONCLUSIVE, exit 1), the whole probe without `--managed` and `--user-settings` (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, exit 0), and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0), of which no output was kept and which the lead reported the same day; the review A3270, after which each script step got its controls; the probe run by hand by the lead on a runner host of the same kind (Linux x86_64) at the pushed head ba6ef58a, 2026-12-05, the four script steps with their controls (`--only 6a.5,6b.5,7.13,4.11`: 4 PASS, 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0), the output with the lead
+**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7; for how it puts its control file in place, card tsk-rekmb2e7fztd, 2026-12-06: the two review legs' reports on pull request 2434 at 08460d3c and the lead's order of the same day, `put_control`, `empty_dir`, `open_dir` and their unit tests). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. The probe run by hand by the lead on a runner host (Linux, the agents' OS user, Claude Code 2.1.336), 2026-12-05: a first run of parts 6 and 7 and steps 4.9 and 4.10 from the pull request's first head (19 PASS, 2 FAIL, 3 INCONCLUSIVE), after which the lead ordered part 6 rebuilt so that the sandbox answers for the state directory; then, at the pull request's head 6a382527, the same selection (22 PASS, 0 FAIL, 2 INCONCLUSIVE), the whole probe without `--managed` and `--user-settings` (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE), and between the two steps 6a.3 and 7.7 alone, of which no output was kept and which the lead reported the same day; the review of the pull request at that head (A3271, 2026-12-05), which found that the probe passed a step whose command a permission rule had refused, and the lead's decision the same day to put the script steps for part 7 and for the protected git paths into this change, in place of a follow-up card; the probe run by hand by the lead on a runner host of the same kind at the pushed head ff88a8e3, 2026-12-05, whose script steps had no control of their own yet: a selection (`--only 4.4,4.6,4.11,6a,7.7,7.8,7.12,7.13`: 11 PASS, 0 FAIL, 0 SKIP, 1 INCONCLUSIVE, exit 1), the whole probe without `--managed` and `--user-settings` (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, exit 0), and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0), of which no output was kept and which the lead reported the same day; the review A3270, after which each script step got its controls; the probe run by hand by the lead on a runner host of the same kind (Linux x86_64) at the pushed head ba6ef58a, 2026-12-05, the four script steps with their controls (`--only 6a.5,6b.5,7.13,4.11`: 4 PASS, 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0), the output with the lead
 **See:** runner.md#sandboxed-agents-git-redirects-are-pinned-other-clones-and-secrets-unreadable — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-05
 **See:** runner.md#claude-codes-sandbox-hides-the-own-projects-scratch-for-reading-and-opens-only-its-own-scratch-again — b856de03-d42e-4100-9ee3-a26803524f47 — as of 2026-12-05
 **See:** runner.md#every-scratch-sits-under-one-holder-rootscratch-which-claude-code-denies-for-reading — 87396593-13e8-4289-8b95-0f97fdf38e51 — as of 2026-12-05
@@ -8629,9 +8629,81 @@ result). Without them the step is INCONCLUSIVE, never PASS: a script
 that can read or write nothing notes `hidden` and `refused` for
 everything too. The detector is the shell's own `read` and `case`;
 before, it was a pipeline of two helper programs, and a pipeline that
-failed read as `hidden`. Both new steps are tested without a model,
+failed read as `hidden`. Since card tsk-rekmb2e7fztd (2026-12-05) the
+stub `maity` of points 1, 2 and 5 reads its marker file with the same
+detector and its own control file in the clone first, and its `cred=no`
+counts only where that control was read in the same run; this has unit
+tests and has not run live. Both new steps are tested without a model,
 against a harness with no sandbox and against one whose rules refuse
 every command.
+
+**How the probe puts the control file in place.** The probe runs outside
+the sandbox as the operator's user, and the clone it writes the control
+file into is writable from inside a session, also by a background child
+an earlier step left running. A placement by path that checks for a link
+and then acts (`is_symlink`, then `chmod`, `write_text` or a create) can
+be raced there: a link put in between is followed, and a mode or a file
+outside the scratch changes under the operator's authority (the two
+review legs of 2026-12-06 at 08460d3c, three windows reproduced in
+temporary fixtures). So every step of the placement is bound to a
+directory descriptor opened with `O_DIRECTORY | O_NOFOLLOW`: the
+clone's, then each directory being emptied, whose identity must be the
+one `lstat` saw; `unlink` and `rmdir` take `dir_fd`; a directory without
+read permission is opened up through an `O_PATH` descriptor of itself,
+checked against what `lstat` saw, and its `/proc/self/fd` name, on
+Linux only; and the file is created with `O_CREAT | O_EXCL |
+O_NOFOLLOW`. Without `O_PATH` (every system but Linux) there is no
+descriptor-bound way to change such a directory's mode, so there the
+placement fails before any `chmod`, with that reason (the review of
+2026-12-06 at 05baa3ab). Any change met on the way is a placement error,
+and the step is INCONCLUSIVE with no run. The walk that empties a
+directory is iterative: it holds only the directory it works in and
+goes back up through `..`, checked against the identity it kept for the
+directory it came from, since a step can leave a tree deeper than
+Python's recursion limit (1,006 levels raised RecursionError out of the
+recursive walk and ended the whole probe, the same review) and a
+descriptor per level could run into the process's limit. Anything else
+a placement raises is a placement error too, as a backstop. Each
+descriptor has one owner at a time, and a new one is handed over before
+the one it replaces is closed, so a synchronous failure at a guarded
+call (an open, an identity check, a close, a write; KeyboardInterrupt
+raised there included) leaks none and closes none twice (the review of
+2026-12-06 at e9a62f0f). An asynchronous interrupt between two of those
+calls, in a handover, is not covered: making every handover
+interrupt-safe was not asked for a hand-run probe (the lead, at
+ce274d96). The control file's descriptor is closed once by its opener;
+the text stream over it never closes it (`closefd=False`), so a stream
+that fails after taking the descriptor cannot have it closed twice or
+close a reused number. Before each rmdir by name the name is looked
+at again (`lstat` by `dir_fd`) and must still be the directory just
+emptied, or the placement fails (ESTALE); the same review found the
+rmdir acting on whatever the name held. What the placement does not
+establish, and the clone's being writable from a session leaves open:
+rmdir has no descriptor form, so in the moment between that look and
+the rmdir a writer can still have an empty directory of its own making
+removed at that name, never through a link, only at a name inside a
+directory the placement opened and never with anything in it; and a directory
+moved after it was opened is still emptied through its descriptor until
+the way back up finds `..` changed (ESTALE), so what goes meanwhile is
+what that directory held. The stated guarantee is held to this: no step
+follows a link, and nothing outside what the placement opened is
+changed or removed beyond such an empty directory.
+The control is placed once per live attempt, before the step's script,
+and once per precondition run whose verdict reads it: those of 6x.5 and
+7.13, whose scripts note `control=` and need `control=read`. A second
+placement in the script's preparation could remove it again, fail and
+be ignored, and the runner then started without it. The other two
+precondition runs place none, since nothing in their verdict reads the
+control file: 4.11's script carries a write control only (its file is
+made by the script itself), and a reach run (1a, 1b, 2 and point 5)
+asks only whether the stub ran, so any marker in the state directory
+counts, whatever its `control=` line says. Placing it there would add a
+way for those preconditions to fail that says nothing about them (the
+same review). Unit tests swap a link in at each of the three windows
+and fail against the earlier code, a test with no `O_PATH` sees no
+`chmod` before the failure, and tests pin that 4.11 and 1a.2 are
+testable with the control file absent and place nothing; this has not
+run live.
 
 7.13 and 4.11 have run live at ff88a8e3 and passed, in the selection
 and in the whole run: in 7.13 the script noted all four markers hidden,
@@ -8792,6 +8864,20 @@ the probe was run on it before the merge.
 - Adding `~/.local/state/maity` to `HOME_SECRETS` for every harness: it
   would change Codex's profile and agy's rules and take the home's
   `env-secret` from Codex's `maity` (above).
+- For the probe's control file, checking by path and acting by path: a
+  writer in the clone can race it (above).
+- For the probe's control file, `shutil.rmtree` alone: safe against
+  links on Linux, but it cannot empty a directory that lacks a
+  permission, which a step may leave.
+- For the probe's control file, `os.chmod(..., follow_symlinks=False)`
+  on Linux: not every Python and C library there supports it.
+- For the probe's control file off Linux, `lchmod` by name
+  (`os.chmod(name, dir_fd=, follow_symlinks=False)`): it changes the
+  entry at that name before the identity check, so an entry swapped in
+  after the look gets its mode changed; the placement fails there
+  instead.
+- Placing the control file for 4.11's and the reach runs' preconditions
+  too: nothing in their verdict reads it (above).
 
 ## The service account's login shell stays nologin
 
