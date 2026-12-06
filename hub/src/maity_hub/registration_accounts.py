@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 from maity_hub import (
     campaigns,
+    catalog,
     clock,
     handle_register,
     handles,
@@ -42,6 +43,7 @@ from maity_hub.ids import new_id
 from maity_hub.mail.text import quoted
 from maity_hub.notifications import records
 from maity_hub.plain_text import display_name_ok
+from maity_hub.text_language import text_language
 
 WRONG_PASSWORDS_BEFORE_VOID = 5  # §2.7.3
 PENDING_ACCOUNT_FOR = timedelta(days=30)  # undecided, then deleted (§2.7.5)
@@ -365,14 +367,14 @@ def approve(conn: Connection, row: Any, by: str, hub: Any) -> None:
     # account record is no notification (§18.1).
     records.write(conn, row.human_id, "registration_approved", {"human": row.human_id, "by": by})
     if row.address:
+        words = catalog.section("registration_mail", text_language(conn, row.human_id))
         _mail(
             conn,
             hub,
             row.address,
             row.human_id,
-            "[Maity] Your Maity account is approved",
-            f"Your Maity account on {hub.public_url} is approved.\n\n"
-            f"Sign in: {hub.public_url}/login\n",
+            words["approved_subject"],
+            words["approved"].format(url=hub.public_url, login=f"{hub.public_url}/login"),
         )
 
 
@@ -388,6 +390,8 @@ def remove(
     a rejection (`by`, `reason`) or an expiry (§2.7.5). The row keeps the decision and
     the reason, no longer the address or where the request came from."""
     now = clock.now()
+    # The language of the mail below (§6.2), read while the account and its settings exist.
+    language = text_language(conn, row.human_id)
     # What the account itself has made, whatever the table: its sessions, records, devices,
     # its settings row (which holds the address's claim), the mail waiting for it and the
     # state of the notification mail. A pending account holds no project or membership.
@@ -410,28 +414,25 @@ def remove(
         )
     )
     if row.address:  # the address was read before the row forgot it
-        _mail(conn, hub, row.address, None, *_ending(status, reason, hub.public_url))
+        _mail(conn, hub, row.address, None, *_ending(status, reason, hub.public_url, language))
 
 
-def _ending(status: str, reason: str | None, public_url: str) -> tuple[str, str]:
+def _ending(status: str, reason: str | None, public_url: str, language: str) -> tuple[str, str]:
     """Subject and body of the mail that tells the person their pending account is gone
-    (§2.7.5): the operator's `reason` on a rejection, as plain text (§18.5); "was not
-    approved in time" on an expiry. Neither says more about the instance than its address."""
+    (§2.7.5), in `language`: the operator's `reason` on a rejection, as plain text (§18.5);
+    "was not approved in time" on an expiry. Neither says more about the instance than its
+    address."""
+    words = catalog.section("registration_mail", language)
     if status == "rejected":
         # The operator's words, defanged: the hub's own address is the only link (§18.5).
-        why = f"The operator gave this reason: {quoted(reason)}\n\n" if reason else ""
-        return (
-            "[Maity] Your Maity account was not approved",
-            f"Your request for a Maity account on {public_url} was not approved, and the "
-            f"account was deleted.\n\n{why}"
-            "This address cannot register there again for 30 days.\n",
+        # Each a whole text of the catalog, with the reason and without: none is built from pieces.
+        body = (
+            words["rejected"].format(url=public_url, reason=quoted(reason))
+            if reason
+            else words["rejected_no_reason"].format(url=public_url)
         )
-    return (
-        "[Maity] Your Maity account was not approved in time",
-        f"Your request for a Maity account on {public_url} was not approved in time, and "
-        "the account was deleted after 30 days.\n\n"
-        "This address cannot register there again for 30 days.\n",
-    )
+        return words["rejected_subject"], body
+    return words["expired_subject"], words["expired"].format(url=public_url)
 
 
 def _mail(

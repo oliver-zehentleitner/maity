@@ -3760,7 +3760,9 @@ the account is deleted with its sessions, the person gets a mail with
 the reason (security budget), and the address is blocked from
 registering for 30 days (§16.4). A pending account that nobody decides
 on is deleted after 30 days, with the same block and a mail without
-reason ("was not approved in time"). A block holds the address only
+reason ("was not approved in time"). Each of the three mails is in the
+language §6.2 ("Interface language") gives for that human, read for a
+rejection and an expiry before the account is deleted. A block holds the address only
 while it runs: once its 30 days are over, the registration's hourly
 pass (the one that deletes undecided accounts) deletes it, address
 included; an instance admin who lifts it early deletes it at once
