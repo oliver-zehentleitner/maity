@@ -261,9 +261,11 @@ window.Maity = window.Maity || {};
     if (entry.state === "loaded") return placeLoaded(entry, px);
     return null;
   }
-  function claim(url, base, shown, px) {
-    // Removed while this placeholder waited to be seen: the generated picture stays.
-    if (retired.has(base)) return null;
+  function claim(url, base, shown, px, id) {
+    // Being removed while this placeholder waited to be seen: the generated picture stays for
+    // now, and the placeholder is noted, so a removal the hub refuses still loads it.
+    const gone = removalOf(id, base);
+    if (gone) { note(gone, shown, url, px); return null; }
     const entry = made.get(url);
     if (entry && entry.state === "flight") { noteTarget(entry, shown, px); return null; }
     if (entry && entry.state === "loaded") {
@@ -274,29 +276,82 @@ window.Maity = window.Maity || {};
     return beginLoad(url, base, shown, px);
   }
 
-  // Pictures being removed or removed (§6.10: a human's address then answers 404): the
-  // avatar_url as the hub wrote it, without `s`. Nothing asks for one of them again: a
+  // Pictures being removed or removed (§6.10: a human's address then answers 404), one per
+  // owner: the avatar_url as the hub wrote it, without `s`, and the moment of the removal on
+  // this page's own clock. While one stands, nothing asks for that address again: a
   // placeholder that still waits to be seen stays the generated picture, a load in flight is
-  // ended (its src taken away, so the browser cancels it) and its placeholders keep the
-  // generated picture, a loaded one is not handed out again, and a member record that still
-  // names the address (a view drawn before the removal) draws the generated picture. Images
-  // already on the page stay until their view is drawn again. `revive` undoes it: a removal the
-  // hub refused, or the same address current again (the same bytes uploaded once more).
-  const retired = new Set();
-  function retire(avatarUrl) {
-    if (!avatarUrl) return;
-    retired.add(avatarUrl);
+  // ended (its src taken away, so the browser cancels it; a request that already reached the
+  // hub is not called back by that) and its placeholders keep the generated picture, a loaded
+  // one is not handed out again, and a member record that still names the address (a view drawn
+  // before the removal) draws the generated picture. Images already on the page stay until
+  // their view is drawn again.
+  //
+  // It ends three ways. A removal the hub refused (`revive` with the removal it got from
+  // `retire`). An answer of the hub that names the address as current and was asked after the
+  // removal (`current`, with `clock()` taken before the read): a fresh /me, or the editor's own
+  // upload, so the same bytes stored again elsewhere show again; an answer asked before the
+  // removal is older than it and changes nothing. A sign-out (`forget`). When it ends, every
+  // placeholder it held back that is still on the page loads its picture. At most REMOVED_MAX
+  // owners are held; a new removal drops the oldest.
+  const REMOVED_MAX = 16;
+  const NOTED_MAX = 64;
+  const removals = new Map(); // owner id -> { url, at, noted: [{ ref, url, px }] }
+  let tick = 0;
+  const clock = () => tick;
+  const weak = (el) => (typeof window.WeakRef === "function" ? new window.WeakRef(el) : { deref: () => el });
+  function removalOf(id, base) {
+    const r = id ? removals.get(id) : null;
+    return r && r.url === base ? r : null;
+  }
+  function note(r, el, url, px) {
+    if (!el || r.noted.length >= NOTED_MAX) return;
+    r.noted.push({ ref: weak(el), url, px });
+  }
+  function retire(id, avatarUrl) {
+    if (!id || !avatarUrl) return null;
+    tick += 1;
+    const r = { url: avatarUrl, at: tick, noted: [] };
+    removals.delete(id);
+    removals.set(id, r);
+    while (removals.size > REMOVED_MAX) removals.delete(removals.keys().next().value);
     Array.from(made).forEach(([key, entry]) => {
       if (entry.base !== avatarUrl) return;
       made.delete(key);
-      (entry.targets || []).forEach((item) => pending.delete(item.el));
+      (entry.targets || []).forEach((item) => { pending.delete(item.el); note(r, item.el, key, item.px); });
       entry.targets = [];
       // Its load and error events find it no longer in the map and do nothing.
       if (entry.state === "flight") entry.img.removeAttribute("src");
     });
+    return r;
   }
-  function revive(avatarUrl) {
-    if (avatarUrl) retired.delete(avatarUrl);
+  // The removal ends: the placeholders it held back that are still on the page load now.
+  function end(id, r) {
+    if (removals.get(id) !== r) return;
+    removals.delete(id);
+    r.noted.forEach((item) => {
+      const el = item.ref.deref();
+      if (el && el.parentNode && onPage(el)) claim(item.url, r.url, el, item.px, id);
+    });
+    r.noted = [];
+  }
+  // A removal the hub refused: only the one `retire` returned, not a newer one.
+  function revive(id, r) {
+    if (r) end(id, r);
+  }
+  // The hub named avatarUrl as this owner's current address in an answer asked at `since`.
+  function current(id, avatarUrl, since) {
+    const r = id ? removals.get(id) : null;
+    if (!r || r.url !== avatarUrl || typeof since !== "number" || since < r.at) return;
+    end(id, r);
+  }
+  // Whether this owner's picture was removed after `since`, and the removal still stands: an
+  // answer asked before it is older than the removal.
+  function outdated(id, since) {
+    const r = id ? removals.get(id) : null;
+    return !!r && typeof since === "number" && since < r.at;
+  }
+  function forget() {
+    removals.clear();
   }
 
   // member: { id, avatar_url? }. The generated picture is shown at once; where the member
@@ -311,19 +366,28 @@ window.Maity = window.Maity || {};
     const shown = identicon(member && member.id ? member.id : "?", px);
     const base = member && member.avatar_url ? member.avatar_url : null;
     const url = base ? sized(base, px) : null;
-    if (!url || !M.dom.isOwnImage(url) || retired.has(base)) return shown;
+    if (!url || !M.dom.isOwnImage(url)) return shown;
+    const id = member.id || null;
+    const gone = removalOf(id, base);
+    if (gone) { note(gone, shown, url, px); return shown; }
     const reused = imageFor(url, px);
     if (reused) return reused;
     let ready = null;
-    whenSeen(shown, () => { ready = claim(url, base, shown, px); });
+    whenSeen(shown, () => { ready = claim(url, base, shown, px, id); });
     if (ready) return ready;
     return shown;
   };
   M.avatar.retire = retire;
   M.avatar.revive = revive;
+  M.avatar.current = current;
+  M.avatar.outdated = outdated;
+  M.avatar.clock = clock;
+  M.avatar.forget = forget;
+  M.avatar.REMOVED_MAX = REMOVED_MAX;
   M.avatar.picture = (placeholder) => pending.get(placeholder) || null;
-  // Smoke tests only: whether an avatar_url is retired.
-  M.avatar.retired = (avatarUrl) => retired.has(avatarUrl);
+  // Smoke tests only: whether an owner's address is held back as removed, and how many are.
+  M.avatar.retired = (id, avatarUrl) => !!removalOf(id, avatarUrl);
+  M.avatar.removals = () => removals.size;
   // Smoke tests only: how many sized URLs the reuse map holds, and whether one is among them.
   M.avatar.held = () => made.size;
   M.avatar.REUSE_MAX = REUSE_MAX;

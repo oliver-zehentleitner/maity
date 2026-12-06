@@ -52,7 +52,7 @@ window.Maity = window.Maity || {};
   // An agent's motif: chosen by its owner with PATCH /agents/{id} (§6.3), or
   // cleared; it shows while the agent has no upload. who and done as in the
   // picture editor below.
-  function motifPicker(who, path, status, done) {
+  function motifPicker(who, path, status, done, lock) {
     const id = "avatar-motif-" + who.id;
     const slot = h("div", { class: "picture-motif field-stack" },
       h("p", { class: "muted" }, M.t("picture.motif.reading")));
@@ -82,20 +82,23 @@ window.Maity = window.Maity || {};
       save.addEventListener("click", async () => {
         const name = select.value || null;
         if (name === (who.avatar_motif || null)) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("picture.motif.unchanged"))); return; }
-        save.disabled = true;
+        const op = lock.begin();
+        if (!op) return;
         status.busy(M.t("picture.motif.saving"));
         try {
           const answer = await M.api.patch(path, { avatar_motif: name });
-          who.avatar_motif = answer.avatar_motif === undefined ? name : answer.avatar_motif;
+          if (!lock.latest(op)) return;
+          const motif = answer.avatar_motif === undefined ? name : answer.avatar_motif;
           const words = !name ? M.t("picture.motif.cleared")
             : answer.avatar_source === "uploaded" ? M.t("picture.motif.chosen_behind_upload") : M.t("picture.motif.chosen");
-          done({ avatar_url: answer.avatar_url, avatar_source: answer.avatar_source, avatar_motif: who.avatar_motif }, words);
+          done({ avatar_url: answer.avatar_url, avatar_source: answer.avatar_source, avatar_motif: motif }, words, op);
         } catch (err) {
-          status.fail(M.t("picture.motif.not_saved"), motifRefusal(err));
+          if (lock.latest(op)) status.fail(M.t("picture.motif.not_saved"), motifRefusal(err));
         } finally {
-          save.disabled = false;
+          lock.end(op);
         }
       });
+      lock.add(save);
       append(clear(slot),
         h("label", { for: id }, M.t("picture.motif.label", { name: who.display_name })),
         h("div", { class: "picture-motif-choice" }, select, preview),
@@ -120,13 +123,43 @@ window.Maity = window.Maity || {};
   // upload and, for an upload, Remove. who: { id, display_name,
   // avatar_url, avatar_source }; path: the PUT/DELETE endpoint; changed
   // gets the hub's answer, { avatar_url, avatar_source }.
+  // One change of a picture at a time per editor: Upload, Remove and an agent's motif Save are
+  // all disabled while one of them is out, and only the newest change's answer is applied
+  // (`latest`). Each change notes the avatar clock when it starts (`at`), so an answer asked
+  // before a newer removal of the same picture, from another editor, does not undo it.
+  function pictureLock() {
+    const controls = [];
+    let seq = 0;
+    let out = 0;
+    const set = (off) => controls.forEach((c) => { c.disabled = off; });
+    return {
+      add(control) { if (control) { controls.push(control); control.disabled = out !== 0; } },
+      begin() {
+        if (out) return null;
+        seq += 1;
+        out = seq;
+        set(true);
+        return { seq, at: M.avatar.clock() };
+      },
+      latest: (op) => op.seq === seq,
+      end(op) {
+        if (out !== op.seq) return;
+        out = 0;
+        set(false);
+      },
+    };
+  }
+
   function pictureEditor(who, path, own, changed) {
     const status = M.statusLine();
     const id = "avatar-file-" + who.id;
     const input = h("input", { id, type: "file", accept: "image/png,image/jpeg,image/webp" });
-    const done = (answer, words) => {
-      // An address the hub names as current is loaded again, also one a removal retired.
-      M.avatar.revive(answer.avatar_url);
+    const lock = pictureLock();
+    const done = (answer, words, op) => {
+      // The hub names this address as current in an answer asked at op.at: a removal of it
+      // made since then in another editor stands, and this older answer is not applied.
+      if (M.avatar.outdated(who.id, op.at)) { changed(answer, words); return; }
+      M.avatar.current(who.id, answer.avatar_url, op.at);
       who.avatar_url = answer.avatar_url;
       who.avatar_source = answer.avatar_source;
       if ("avatar_motif" in answer) who.avatar_motif = answer.avatar_motif;
@@ -139,38 +172,48 @@ window.Maity = window.Maity || {};
       if (file.size > IMAGE_MAX) { stop(M.t("picture.refused.too_large")); return; }
       const type = await sniffImage(file);
       if (!type) { stop(M.t("picture.refused.type")); return; }
-      input.disabled = true;
+      const op = lock.begin();
+      if (!op) { input.value = ""; return; }
       status.busy(own ? M.t("picture.uploading_own") : M.t("picture.uploading", { name: who.display_name }));
       try {
-        done(await M.api.putImage(path, file, type), M.t("picture.uploaded"));
+        const answer = await M.api.putImage(path, file, type);
+        if (lock.latest(op)) done(answer, M.t("picture.uploaded"), op);
       } catch (err) {
-        status.fail(M.t("picture.not_uploaded"), refusal(err, own));
+        if (lock.latest(op)) status.fail(M.t("picture.not_uploaded"), refusal(err, own));
         input.value = "";
       } finally {
-        input.disabled = false;
+        lock.end(op);
       }
     });
     const remove = who.avatar_source === "uploaded" ? h("button", {
       type: "button",
       onclick: async () => {
-        remove.disabled = true;
+        const op = lock.begin();
+        if (!op) return;
         status.busy(M.t("picture.removing"));
         // Before the DELETE, not after its answer: a picture of this address that is still
         // waiting to be seen, or still loading, would ask the hub once the upload is gone, and a
-        // human's then answers 404 (§6.10). Given back if the hub refuses the removal.
-        const gone = who.avatar_url;
-        M.avatar.retire(gone);
+        // human's then answers 404 (§6.10). Given back if the hub refuses the removal: the
+        // pictures it held back that are still on the page load then.
+        const gone = M.avatar.retire(who.id, who.avatar_url);
+        // The removal's own answer is newer than its removal.
+        const after = { seq: op.seq, at: M.avatar.clock() };
         try {
           const answer = await M.api.del(path);
-          done(answer, answer.avatar_source === "forge" ? M.t("picture.removed_forge")
-            : answer.avatar_source === "motif" ? M.t("picture.removed_motif") : M.t("picture.removed_generated"));
+          if (lock.latest(op)) {
+            done(answer, answer.avatar_source === "forge" ? M.t("picture.removed_forge")
+              : answer.avatar_source === "motif" ? M.t("picture.removed_motif") : M.t("picture.removed_generated"), after);
+          }
         } catch (err) {
-          M.avatar.revive(gone);
-          status.fail(M.t("picture.not_removed"), refusal(err, own));
-          remove.disabled = false;
+          M.avatar.revive(who.id, gone);
+          if (lock.latest(op)) status.fail(M.t("picture.not_removed"), refusal(err, own));
+        } finally {
+          lock.end(op);
         }
       },
     }, M.t("picture.remove")) : null;
+    lock.add(input);
+    lock.add(remove);
     return h("div", { class: "picture" },
       h("div", { class: "picture-now" }, M.avatar(who, 64),
         h("p", { class: "muted" }, Object.hasOwn(SOURCE_WORDS, who.avatar_source) ? SOURCE_WORDS[who.avatar_source] : M.t("picture.source.generated"))),
@@ -180,7 +223,7 @@ window.Maity = window.Maity || {};
         h("p", { class: "hint" }, M.t("picture.hint")),
         h("div", { class: "actions" }, remove),
         // An agent's motif (§6.10): its owner's choice here; a human has none.
-        !own && /^agt-/.test(who.id || "") ? motifPicker(who, "/agents/" + encodeURIComponent(who.id), status, done) : null,
+        !own && /^agt-/.test(who.id || "") ? motifPicker(who, "/agents/" + encodeURIComponent(who.id), status, done, lock) : null,
         status.el));
   }
 

@@ -14538,20 +14538,91 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && memberAfter.avatar_source === "uploaded" && memberAfter.avatar_url === meAfter.member.avatar_url,
     "picture: uploaded with the sniffed type; the member is the same everywhere");
   expect(text(main).includes("Picture uploaded.") && text(main).includes("Uploaded.") && btn(main, "Remove the upload"), "picture: the page says so and offers Remove");
+  // A fresh /me that names a held-back address as current ends its removal (review of #2440,
+  // P2-3: the same bytes stored again from another tab or the CLI). Guarded: without the fix
+  // this fails, it does not throw.
+  {
+    const meUrl = meAfter.member.avatar_url;
+    const meAv = win.Maity.avatar;
+    if (meAv.retire) meAv.retire("hum-maintainer", meUrl);
+    const meBox = document.createElement("div");
+    body.appendChild(meBox);
+    const mePh = meAv({ id: "hum-maintainer", avatar_url: meUrl }, 128);
+    meBox.appendChild(mePh);
+    const meHeldBack = !meAv.picture(mePh);
+    await win.Maity.redraw(); for (let k = 0; k < 6; k++) await tick();
+    expect(meHeldBack && !!meAv.picture(mePh) && !(meAv.retired && meAv.retired("hum-maintainer", meUrl)),
+      "picture: a fresh /me that names the address as current gives it back, and the place it held back loads");
+    body.removeChild(meBox);
+  }
   // The address is retired when the DELETE is sent, not after its answer (tsk-rgbnqxkc1xem); a
-  // refused removal gives it back.
-  const rmIsRetired = (u) => !!(win.Maity.avatar.retired && win.Maity.avatar.retired(u));
+  // refused removal gives it back, and the account's own picture, the same node, loads again.
+  const rmIsRetired = (u) => !!(win.Maity.avatar.retired && win.Maity.avatar.retired("hum-maintainer", u));
   const rmDel = win.Maity.api.del;
   let rmAtSend = null;
+  const rmOwn = main.querySelector(".picture-now svg");
   win.Maity.api.del = () => { rmAtSend = rmIsRetired(meAfter.member.avatar_url); return Promise.reject(new win.Maity.api.ApiError("down", 503, "/me/avatar", "unavailable", {})); };
   btn(main, "Remove the upload").click(); for (let k = 0; k < 4; k++) await tick();
-  expect(rmAtSend === true && !rmIsRetired(meAfter.member.avatar_url) && text(main).includes("Not removed") && btn(main, "Remove the upload"),
-    "picture: Remove stops loading the picture before the DELETE is sent; a refused removal gives it back (" + rmAtSend + ")");
+  expect(rmAtSend === true && !rmIsRetired(meAfter.member.avatar_url) && text(main).includes("Not removed") && btn(main, "Remove the upload")
+    && rmOwn && rmOwn.parentNode && !!win.Maity.avatar.picture(rmOwn),
+    "picture: Remove stops loading the picture before the DELETE is sent; a refused removal gives it back, and the same placeholder loads (" + rmAtSend + ")");
   win.Maity.api.del = (p) => { rmAtSend = rmIsRetired(meAfter.member.avatar_url); return rmDel(p); };
   btn(main, "Remove the upload").click(); for (let k = 0; k < 6; k++) await tick();
   win.Maity.api.del = rmDel;
   expect(rmAtSend === true && JSON.stringify(avCalls.slice(1)) === JSON.stringify([["DELETE", "/me/avatar"]]) && text(main).includes("Uploaded picture removed; the generated one shows again.")
     && !btn(main, "Remove the upload"), "picture: Remove deletes the upload; the generated picture applies again");
+  // One change of a picture at a time per editor, and an older answer does not undo a newer
+  // removal (review of #2440, P2-2). Two editors of one picture, answers held and let go by hand.
+  {
+    const rcAv = win.Maity.avatar;
+    const rcPut = win.Maity.api.putImage, rcDel = win.Maity.api.del;
+    const later = () => { const d = {}; d.p = new Promise((ok, no) => { d.ok = ok; d.no = no; }); return d; };
+    const rcOld = "/api/v1/avatars/hum-race01?v=r0", rcUrl = "/api/v1/avatars/hum-race01?v=r1";
+    const rcWho = (url) => ({ id: "hum-race01", display_name: "Race", avatar_url: url, avatar_source: "uploaded" });
+    const rcHeld = () => !!(rcAv.retired && rcAv.retired("hum-race01", rcUrl));
+    const rcBox = document.createElement("div");
+    body.appendChild(rcBox);
+    try {
+      // Reversed delivery: A (drawn from an older read, r0) uploads; B (drawn after it, r1) removes
+      // r1 and is answered first; A's answer, naming r1, comes last.
+      const whoA = rcWho(rcOld), whoB = rcWho(rcUrl);
+      const edA = win.Maity.pictureEditor(whoA, "/me/avatar", true, () => {});
+      const edB = win.Maity.pictureEditor(whoB, "/me/avatar", true, () => {});
+      rcBox.appendChild(edA); rcBox.appendChild(edB);
+      const inA = edA.querySelector("input"), rmA = btn(edA, "Remove the upload");
+      const upA = later(), delB = later();
+      win.Maity.api.putImage = () => upA.p;
+      win.Maity.api.del = () => delB.p;
+      inA.files = [fakeFile(PNG, 3000)]; inA.dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+      const rcLocked = inA.disabled === true && !!rmA && rmA.disabled === true;
+      btn(edB, "Remove the upload").click(); await tick();
+      delB.ok({ avatar_url: null, avatar_source: null }); for (let k = 0; k < 4; k++) await tick();
+      upA.ok({ avatar_url: rcUrl, avatar_source: "uploaded" }); for (let k = 0; k < 4; k++) await tick();
+      const rcDrawn = rcAv({ id: "hum-race01", avatar_url: rcUrl }, 32);
+      rcBox.appendChild(rcDrawn);
+      expect(rcLocked && inA.disabled === false && rmA.disabled === false && rcHeld() && whoA.avatar_url === rcOld && !rcAv.picture(rcDrawn),
+        "picture: an editor's Upload and Remove are both disabled while one is out; an upload's answer older than a removal from another editor neither gives the address back nor is applied");
+      // A late refusal: C removes r1 and its answer is held; D removes it as well and is answered;
+      // C's refusal comes last and must not give back what D removed.
+      const whoC = rcWho(rcUrl), whoD = rcWho(rcUrl);
+      const edC = win.Maity.pictureEditor(whoC, "/me/avatar", true, () => {});
+      const edD = win.Maity.pictureEditor(whoD, "/me/avatar", true, () => {});
+      rcBox.appendChild(edC); rcBox.appendChild(edD);
+      const delC = later(), delD = later();
+      win.Maity.api.del = () => delC.p;
+      btn(edC, "Remove the upload").click(); await tick();
+      const rcCLocked = edC.querySelector("input").disabled === true;
+      win.Maity.api.del = () => delD.p;
+      btn(edD, "Remove the upload").click(); await tick();
+      delD.ok({ avatar_url: null, avatar_source: null }); for (let k = 0; k < 4; k++) await tick();
+      delC.no(new win.Maity.api.ApiError("down", 503, "/me/avatar", "unavailable", {})); for (let k = 0; k < 4; k++) await tick();
+      expect(rcCLocked && rcHeld() && text(edC).includes("Not removed") && edC.querySelector("input").disabled === false,
+        "picture: a removal's late refusal does not give back an address a newer removal took");
+    } finally {
+      win.Maity.api.putImage = rcPut; win.Maity.api.del = rcDel;
+      body.removeChild(rcBox);
+    }
+  }
   // An agent in one's project: its picture in its row on Members, opened with Manage.
   await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick(); await agOpen("agt-b");
   const avRow = () => main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-agt-b");
@@ -14667,16 +14738,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(AVL.watched() === 0 && ioLive.size === 0, "picture: nothing stays observed once every placeholder has left the page");
   // A removed picture is asked for no more (tsk-rgbnqxkc1xem): the e2e saw the account's 64 px
   // picture ask the hub for the removed upload after the DELETE and get 404. One placeholder still
-  // waiting to be seen, one whose load is in flight; then the removal retires the address.
+  // waiting to be seen, one whose load is in flight; then the removal retires the address. Every
+  // call of the removal API is guarded: without the fix these cases fail, they do not throw.
   {
+    const rmId = "hum-gone01";
     const rmUrl = "/api/v1/avatars/hum-gone01?v=d1";
-    const rmMember = { id: "hum-gone01", avatar_url: rmUrl };
+    const rmMember = { id: rmId, avatar_url: rmUrl };
     const rmSets = [];
     const rmSetAttr = El.prototype.setAttribute;
     El.prototype.setAttribute = function (k, v) {
       if (k === "src" && String(v).startsWith(rmUrl)) rmSets.push(v);
       return rmSetAttr.call(this, k, v);
     };
+    const rmRetire = (id, url) => (AVL.retire ? AVL.retire(id, url) : null);
+    const rmHeld = (id, url) => !!(AVL.retired && AVL.retired(id, url));
     const rmBox = document.createElement("div");
     body.appendChild(rmBox);
     try {
@@ -14687,8 +14762,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ioSee(rmFlying);
       const rmLoad = AVL.picture(rmFlying);
       const rmBefore = rmSets.length;
-      // Without the fix there is no retire: the cases below then fail, they do not throw.
-      if (AVL.retire) AVL.retire(rmUrl);
+      const rmFirst = rmRetire(rmId, rmUrl);
       ioSee(rmWaiting);
       if (rmLoad) rmLoad.dispatch("load");
       const rmFresh = AVL(rmMember, 32);
@@ -14699,12 +14773,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "picture: once removed, neither a placeholder still waiting to be seen nor a member record drawn later asks for it (" + JSON.stringify(rmSets) + ")");
       expect(rmLoad && rmLoad.attrs.src === undefined && !rmBox.querySelector("img") && rmBox.querySelectorAll("svg").length === 3,
         "picture: a load in flight when the picture is removed is ended, and its place keeps the generated picture");
-      if (AVL.revive) AVL.revive(rmUrl);
-      const rmBack = AVL(rmMember, 32);
-      rmBox.appendChild(rmBack);
+      // A refused removal (review of #2440, P2-1): the SAME three nodes, still on the page, load.
+      if (AVL.revive) AVL.revive(rmId, rmFirst);
+      const rmAsked = rmSets.slice();
+      const rmPics = [rmWaiting, rmFlying, rmFresh].map((el) => AVL.picture(el));
+      rmPics.forEach((pic) => { if (pic) pic.dispatch("load"); });
+      expect(!rmHeld(rmId, rmUrl) && rmPics.every(Boolean) && rmAsked.length === 3
+        && rmBox.querySelectorAll("img").length === 3 && rmBox.querySelectorAll("svg").length === 0,
+        "picture: a refused removal loads the pictures it held back in the places still showing the generated one (" + JSON.stringify(rmAsked) + ")");
+      // A fresh read that names the address as current again (P2-3): one asked before the
+      // removal changes nothing, one asked after it ends it and the held-back place loads.
+      const rmEarly = AVL.clock ? AVL.clock() : 0;
+      rmRetire(rmId, rmUrl);
+      const rmLate = AVL.clock ? AVL.clock() : 0;
+      const rmHeldBack = AVL(rmMember, 128);
+      rmBox.appendChild(rmHeldBack);
       AVL.sweep();
-      ioSee(rmBack);
-      expect(AVL.picture(rmBack) && rmSets.length === 2, "picture: an address given back (a refused removal) loads again");
+      ioSee(rmHeldBack);
+      const rmStale = rmHeld(rmId, rmUrl) && !AVL.picture(rmHeldBack) && !!(AVL.outdated && AVL.outdated(rmId, rmEarly));
+      if (AVL.current) AVL.current(rmId, rmUrl, rmEarly);
+      const rmStillHeld = rmHeld(rmId, rmUrl) && !AVL.picture(rmHeldBack);
+      if (AVL.current) AVL.current(rmId, rmUrl, rmLate);
+      expect(rmStale && rmStillHeld && !rmHeld(rmId, rmUrl) && !!AVL.picture(rmHeldBack),
+        "picture: a read asked before the removal leaves it; one asked after it that names the address as current ends it, and the held-back place loads");
+      // Bounded: at most REMOVED_MAX owners, and nothing once signed out.
+      for (let k = 0; k < 40; k++) rmRetire("hum-many" + k, "/api/v1/avatars/hum-many" + k + "?v=1");
+      const rmCount = AVL.removals ? AVL.removals() : -1;
+      const rmNewest = rmHeld("hum-many39", "/api/v1/avatars/hum-many39?v=1") && !rmHeld("hum-many0", "/api/v1/avatars/hum-many0?v=1");
+      if (AVL.forget) AVL.forget();
+      expect(AVL.REMOVED_MAX > 0 && rmCount === AVL.REMOVED_MAX && rmNewest && AVL.removals && AVL.removals() === 0,
+        "picture: the removals held are bounded, the oldest dropped (" + rmCount + " of " + AVL.REMOVED_MAX + "), and a sign-out forgets them");
     } finally {
       El.prototype.setAttribute = rmSetAttr;
       body.removeChild(rmBox);

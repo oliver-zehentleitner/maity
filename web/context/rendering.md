@@ -167,35 +167,61 @@ pictures for good (both from the review of #1541).
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-rgbnqxkc1xem (web-e2e of #2433, run 47606871739: after `DELETE /me/avatar` the page read `GET /api/v1/avatars/hum-…?v=<digest>&s=64` and got 404), the lead's order of 2026-12-06; hub/src/maity_hub/routes/avatars.py `get_avatar`
-**Revisit when:** the hub serves a removed human picture's old address with the generated picture instead of `404`, or a picture's address can come back from the hub without passing through the picture editor
+**Source:** card tsk-rgbnqxkc1xem (web-e2e of #2433, run 47606871739: after `DELETE /me/avatar` the page read `GET /api/v1/avatars/hum-…?v=<digest>&s=64` and got 404), the lead's order of 2026-12-06; hub/src/maity_hub/routes/avatars.py `get_avatar`; the review of #2440 (a refused removal, an older answer, the same bytes stored again elsewhere), 2026-12-06
+**Revisit when:** the hub serves a removed human picture's old address with the generated picture instead of `404`, or reads other than /me (an agent profile, a member list) should end a removal
 **See:** rendering.md#an-avatar-shows-the-generated-picture-at-once-and-loads-the-hubs-picture-only-near-the-screen-at-the-size-shown — 4db0d863-545e-46bb-b031-b5c9bbbfacb8 — as of 2026-12-06
 
-The picture editor's Remove retires the picture's `avatar_url`
-(`M.avatar.retire`) before it sends the DELETE. From then on nothing asks
-the hub for any size of that address: a placeholder still waiting to come
-near the screen keeps the generated picture, a load in flight is ended (its
-`src` taken away) and its places keep the generated picture, a loaded one is
-not handed out again, and a member record drawn later that still names the
-address draws the generated picture. Images already on the page stay until
-their view is drawn again, which the removal's redraw does. A refused DELETE
-gives the address back (`M.avatar.revive`), and so does any answer of the
-editor that names it as current again (the same bytes uploaded once more).
+The picture editor's Remove retires the picture's `avatar_url` for its
+owner (`M.avatar.retire`) before it sends the DELETE, and the removal notes
+the moment on a counter of the page (`M.avatar.clock`). While it stands,
+nothing asks the hub for any size of that address: a placeholder still
+waiting to come near the screen keeps the generated picture, a load in flight
+is ended (its `src` taken away) and its places keep the generated picture, a
+loaded one is not handed out again, and a member record drawn later that
+still names the address draws the generated picture. Every such place still
+on the page is noted. Images already on the page stay until their view is
+drawn again, which the removal's redraw does.
+
+A removal ends three ways, and then the noted places that are still on the
+page load their picture. A refused DELETE ends the removal it made, not a
+newer one (`M.avatar.revive`). An answer that names the address as current
+and was asked after the removal ends it (`M.avatar.current`): a fresh /me in
+any drawing, or the editor's own upload, so the same bytes stored again from
+another tab or the CLI show again at this tab's next drawing; an answer asked
+before the removal is older than it and changes nothing, nor is it applied to
+the editor's member (`M.avatar.outdated`). A sign-out forgets every removal.
+At most 16 owners' removals are held, the oldest dropped first. An editor
+makes one change at a time: Upload, Remove and an agent's motif Save are all
+disabled while one is out, and only the newest change's answer is applied. No
+read but /me is taken as current: for an agent's or an organisation's picture,
+the same bytes stored again elsewhere show in this tab after a reload or a
+sign-out, an accepted cost.
 
 **Reason:** a human's picture without an upload or forge picture has no
 image, and its address then answers `404` whatever its `v` (§6.10), which
 is the contract: the client falls back to the generated picture. The page, not the hub, knew the
 picture was going. The 64 px picture on Profile loads only near the screen
 (4db0d863), so it could still be waiting, or loading, when Remove was
-pressed; its read then reached the hub after the DELETE and was refused.
-Retiring only after the DELETE's answer leaves that window open.
+pressed; its read could then still reach the hub after the DELETE and be
+refused. Retiring only after the DELETE's answer leaves that window open;
+retiring before it narrows the window but cannot close it: taking the `src`
+away cannot call back a request that already reached the hub. The digest
+in the address is the stored image's (`avatars.url_of`), so the same bytes
+stored again give the same address, and a removal that only an editor's own
+answer could end would hide that picture until a reload; the page's clock
+tells an answer asked before the removal from one asked after it.
 
 **Rejected alternative:** the e2e step waiting for the 64 px picture before
 it presses Remove: a person can press it as fast, and the page would still
 ask for a picture it is removing. Counting an avatar's `404` as no problem
 in the e2e's `no_problems()`: it would hide every other missing picture. A
 hub that answers an old digest with the generated picture: the generated
-picture is drawn by the client, the hub has no image to send (§6.10).
+picture is drawn by the client, the hub has no image to send (§6.10). One
+"current address" per owner that every draw checks: a member list read
+before a change elsewhere would then hide a newer picture, and every read
+that names a member would have to report to it; holding back only the one
+address being removed touches the draws that could ask for it, and nothing
+else (review of #2440).
 
 
 ## Chat messages are Markdown drawn as DOM nodes by a small renderer of our own, never an HTML-producing library
