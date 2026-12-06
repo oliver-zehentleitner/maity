@@ -160,6 +160,7 @@ PENDING = {
     "/me/preferences/versions",
     "/me/reports",
     "/me/soul",
+    "/me/soul/versions",
     "/orgs",
     "/orgs/{}",
     "/orgs/{}/members",

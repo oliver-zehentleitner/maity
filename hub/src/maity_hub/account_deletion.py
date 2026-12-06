@@ -536,6 +536,7 @@ def _delete_account(conn: Connection, hub: Settings, human_id: str) -> None:
         )
         conn.execute(delete(t.soul_version).where(t.soul_version.c.agent_id.in_(owned)))
         conn.execute(delete(t.soul).where(t.soul.c.agent_id.in_(owned)))
+        _forget_soul_texts(conn, owned)
     # Its memberships in organisations end (§2.9, §6.26); the check that it is nobody's last
     # owner is `blocker`, made under the organisations' locks. Before the project memberships
     # end: the `member_updated` of a seat the hub kept must not say `org_owner`.
@@ -557,6 +558,26 @@ def _delete_account(conn: Connection, hub: Settings, human_id: str) -> None:
     _end_access(conn, hub, human_id)
     _remove_person(conn, human_id, hub.secret_key)
     public_pages.touch(conn, "person", human_id)  # a deleted person has no page (§16.9)
+
+
+def _forget_soul_texts(conn: Connection, owned: list[str]) -> None:
+    """The copies of a soul's text in requests go with the soul (§19.1, §2.9): the owner's
+    notices of the agents' versions (`soul_change`'s old and new text and diff) and the soul
+    proposals' text, whatever their state, seen, answered or open, so no deleted soul
+    survives in a request row. The rows stay, as the rest of the account's requests do."""
+    from maity_hub import memory
+
+    rows = conn.execute(
+        select(t.request.c.id, t.request.c.proposal).where(
+            t.request.c.to_profile.in_(owned), t.request.c.proposal.is_not(None)
+        )
+    ).all()
+    for row in rows:
+        scrubbed = memory.without_soul_text(row.proposal or {})
+        if scrubbed is not None:
+            conn.execute(
+                update(t.request).where(t.request.c.id == row.id).values(proposal=scrubbed)
+            )
 
 
 def _ids(conn: Connection, query: Any) -> list[str]:

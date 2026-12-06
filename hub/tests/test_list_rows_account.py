@@ -83,6 +83,39 @@ def test_a_soul_s_versions_cost_the_same_for_3_and_for_30(
     )
 
 
+@flat_rows("/me/soul/versions")
+def test_the_agent_s_soul_versions_cost_the_same_for_3_and_for_30(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The agent's own list (§19.1): every second version the agent's, written from the
+    project, so `by.project` is read too."""
+    project_id = _project_id(migrated)
+    stored = factory.agent(migrated, project_id, owner.id)
+    agent = flow.Agent(
+        make_client(), stored.value, stored.credential_id, stored.agent_id, stored.instance
+    )
+    written = [0]
+
+    def grow(n: int) -> None:
+        with migrated.begin() as conn:
+            for _ in range(n):
+                written[0] += 1
+                by_agent = written[0] % 2 == 0
+                conn.execute(
+                    insert(t.soul_version).values(
+                        agent_id=stored.agent_id,
+                        version=written[0],
+                        markdown=f"soul {written[0]}",
+                        by_kind="agent" if by_agent else "human",
+                        by_id=stored.agent_id if by_agent else owner.id,
+                        by_project=project_id if by_agent else None,
+                        at=clock.now(),
+                    )
+                )
+
+    same_for_3_and_30(migrated, "/me/soul/versions", lambda: agent.get("/me/soul/versions"), grow)
+
+
 @flat_rows("/auth/sessions")
 def test_the_sessions_cost_the_same_for_3_and_for_30(owner: flow.Human, migrated: Engine) -> None:
     with migrated.connect() as conn:

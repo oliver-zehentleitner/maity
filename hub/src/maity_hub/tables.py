@@ -2807,6 +2807,12 @@ soul = Table(
     Column("by_kind", String(16), nullable=False),  # human, agent
     Column("by_id", String(ID), nullable=False),
     _ref("confirmed_by", "human.id"),
+    # An agent's write: the instance, the project it wrote from (null for an instance in
+    # several) and its session; null for the owner's and for versions written before them.
+    Column("by_instance", String(INSTANCE)),
+    Column("by_project", String(ID)),
+    Column("by_session", String(ID)),
+    Column("rollback_of", Integer),  # the version a rollback restored (§19.1)
     Column("updated_at", UtcDateTime, nullable=False),
     **MYSQL_TABLE,
 )
@@ -2821,6 +2827,10 @@ soul_version = Table(
     Column("by_kind", String(16), nullable=False),
     Column("by_id", String(ID), nullable=False),
     _ref("confirmed_by", "human.id"),
+    Column("by_instance", String(INSTANCE)),
+    Column("by_project", String(ID)),
+    Column("by_session", String(ID)),
+    Column("rollback_of", Integer),
     Column("at", UtcDateTime, nullable=False),
     PrimaryKeyConstraint("agent_id", "version"),
     **MYSQL_TABLE,
