@@ -56,12 +56,22 @@ def test_b64url_is_the_old_text_byte_for_byte_and_reads_it_back(size: int) -> No
 
 @pytest.mark.parametrize("text", ["!!!!", "AA!AA", "A.A?AA", "YWJj\n", " YWJj"])
 def test_b64url_discards_what_is_outside_its_alphabet_as_every_old_copy_did(text: str) -> None:
-    """Permissive on purpose (review of #2442): an ASCII character outside the alphabet is
-    discarded, as `base64.urlsafe_b64decode` without `validate` did in each copy it replaced;
-    the result is pinned to that old decoder's."""
+    """Permissive on purpose (review of #2442): an ASCII character in neither the base64url
+    nor the standard alphabet is discarded, as `base64.urlsafe_b64decode` without `validate`
+    did in each copy it replaced; the result is pinned to that old decoder's."""
     old = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
     assert b64url.decode(text) == old
     assert b64url.decode("!!!!") == b""
+
+
+@pytest.mark.parametrize(("standard", "url_safe"), [("+/8=", "-_8="), ("+/8", "-_8")])
+def test_b64url_reads_standard_plus_and_slash_as_their_url_safe_twins(
+    standard: str, url_safe: str
+) -> None:
+    """The standard alphabet's `+` and `/` are not discarded: they keep their values, read as
+    `-` and `_`, as the old copies read them (review of #2442)."""
+    assert b64url.decode(standard) == b64url.decode(url_safe) == b"\xfb\xff"
+    assert b64url.decode(standard) == base64.urlsafe_b64decode(url_safe.ljust(4, "="))
 
 
 def test_b64url_refuses_what_is_not_base64url_as_the_callers_expect() -> None:

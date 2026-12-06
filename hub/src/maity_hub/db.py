@@ -393,9 +393,12 @@ def insert_ignoring_duplicates(conn: Connection, table: Table) -> Insert:
     `INSERT IGNORE` is broader than a duplicate key: on MariaDB and MySQL it also turns other
     errors of the row into warnings, such as a foreign key with no parent, a NULL in a NOT NULL
     column or a value out of its column's range, and the row is then skipped or stored
-    adjusted. On PostgreSQL and SQLite those errors still fail the statement; only a key
-    conflict is skipped there. A caller that needs those errors on MariaDB checks its values
-    first.
+    adjusted. On PostgreSQL and SQLite the conflict clause skips only a uniqueness conflict and
+    leaves every other constraint the database enforces in effect (a NOT NULL, a CHECK, a
+    foreign key where it is enforced), so those still fail the statement. Whether a column's
+    type and range are enforced at all depends on the database: SQLite, for one, stores an
+    out-of-range value in a SMALLINT column. A caller that needs those errors on MariaDB checks
+    its values first.
 
     `.returning(...)` (which rows were written) is for PostgreSQL and SQLite only: MySQL has
     no RETURNING, and on MariaDB it is not relied on. The callers that add it (`auth.nonces`,
