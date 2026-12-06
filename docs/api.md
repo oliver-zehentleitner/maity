@@ -25033,16 +25033,39 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   stays `rate_limited` while the runner checks what the nudge did, for
   up to `reply_within_minutes`, so a check that starts on time ends at
   least 60 seconds before the stored `until`.
-- **Never a nudge the stored `until` cannot cover.** Right before any
-  nudge, on time or late, the runner compares the time left until the
-  stored `until`, in hub time, with the cover span. When less is left,
-  it first reports `rate_limited` again with `retry_at` = now + the
-  cover span, and nudges only once the hub has taken that report; while
-  the hub has not, it types nothing and tries again, and if the stored
-  `until` passes meanwhile, that is the gap below. With the noon nudge,
-  a ten-minute reply window and a stored `until` of 12:11, a person who
-  detaches at 12:09 leaves two minutes: the runner reports a `retry_at`
-  of 12:20 first, then nudges, and the check ends by 12:19.
+- **Never a nudge the stored `until` cannot cover.** A renewal is a
+  `rate_limited` report whose `retry_at` = now + the cover span + an
+  **acknowledgement reserve** of 2 minutes, all in hub time (the
+  runner's clock corrected by its offset from `server_time`, §15.8);
+  the reserve is the time the report may take to be taken. The check
+  that decides a nudge is made at the moment the runner would type it,
+  against the `until` the hub has taken, never against the one the
+  runner meant to send:
+  1. When the time left until the stored `until` is at least the cover
+     span, the runner nudges at once.
+  2. Otherwise it renews and waits for the hub's answer, typing nothing.
+     Once the hub has taken the renewal, it makes the check of step 1
+     again, at that moment, against the renewal's `until`.
+  3. When that check fails too (the answer took longer than the
+     reserve), the runner renews once more and checks once more as in
+     step 2. If the check still fails, or no renewal was taken before
+     the stored `until` passed, it nudges nothing for this limit: it
+     reports `running` (when the `until` already passed, the gap below
+     has happened anyway), and the own check and the watch apply as
+     usual, never while someone is attached (§15.14).
+
+  So each nudge has at most two renewals before it, and the renewals
+  cannot repeat without end. A renewal that would not fit before the
+  24-hour bound below is not sent: that is the bound's exit. With the
+  noon nudge, a ten-minute reply window and a stored `until` of 12:11,
+  a person who detaches at 12:09 leaves two minutes: the runner reports
+  a `retry_at` of 12:22; taken within the 2-minute reserve, say at
+  12:09:05, the check finds 12 minutes 55 seconds left, the runner
+  nudges, and its check ends by 12:19:05, 2 minutes 55 seconds before
+  the `until`. If the hub takes it in time but its answer reaches the
+  runner only at 12:11:30, 10 minutes 30 seconds are left, less than
+  the cover span, so the runner renews once more (to 12:24:30) and
+  checks again before it nudges.
 - **Why the outage and the cap hold.** The hub's sweep clears a limit
   only once its `until` has passed (§6.12), and a member that returns to
   `available` ends its outage and its cover. The runner therefore never
@@ -25061,14 +25084,15 @@ changes nothing about the diagnosis, since the reaction ends nothing.
 - **Someone attached.** While a client is attached at the nudge time,
   the runner types nothing and waits until the last client has left.
   Whenever the time left until the stored `until` falls below the cover
-  span, it reports `rate_limited` again with `retry_at` = now + the
-  cover span, so a detach at any moment finds a full cover span left
-  or gets one by the rule above before the nudge.
+  span plus the acknowledgement reserve, it renews (above), so a detach
+  at any moment usually finds a full cover span left, and otherwise gets
+  one by the steps above before the nudge.
 - **The 24-hour bound.** No renewal reports a `retry_at` more than 24
   hours after the report that set the nudge time (the first
   `limit_open` report, or the continuation that set a new one). When
-  the cover span no longer fits before that bound, the runner renews no
-  more and nudges no more for this limit: it reports `running`, which
+  a renewal (the cover span plus the reserve, from now) no longer fits
+  before that bound, the runner sends none, renews no more and nudges
+  no more for this limit: it reports `running`, which
   ends the runner's limit, and with it the outage and cover, as §6.12's
   24-hour bound on a declared limit's hold intends. The session stays
   as it is; while someone is attached the own check never ends it
