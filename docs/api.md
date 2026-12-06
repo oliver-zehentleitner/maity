@@ -2526,7 +2526,8 @@ limit the hub states, not one it closes. What it does instead:
   off by any session of the human. Turning one back on needs a session
   in good standing (§2.6.5) and the second factor within the last 10
   minutes (§2.8.4), as a change of the verified address does, and the
-  account records it as a `security` notification (§18.4).
+  account records it: a `security` item in the dashboard's bell, with
+  no mail of its own (§18.4).
 - **Every mail sign-in is shown where the agent cannot hide it.** Every
   other session of the human shows it in the dashboard at once, with
   the session and a one-click "End this session" (§2.6.5) — not only by
@@ -31891,7 +31892,7 @@ device; the browser's own permission is per browser and is not stored.
   which since 2026-11-04 is no item in the dashboard): an `immediate`
   one is not held by quiet hours, one the human put in a digest goes
   out with that digest, `off` sends none. The other `security` items are dashboard-only (`forge_access_changed`,
-  `email_address_changed`) or go out at once (below).
+  `email_address_changed`, `mail_path_enabled`) or go out at once (below).
 - **At once, whatever the mode.** These mails warn of a takeover under
   way or answer something the human did, so no mode, digest, quiet
   hours or `off` holds them: the notice to the old address after an
@@ -31941,7 +31942,9 @@ device; the browser's own permission is per browser and is not stored.
   fields of the same body. Once applied, the hub writes one account
   record `mail_path_enabled` `{path, ip, browser, os}` per switch
   turned on, `path` being `sign_in_link` or `password_reset` and the
-  rest the calling session's; it is a `security` notification (§18.1).
+  rest the calling session's. It is a `security` item in the bell
+  (§18.1) and in the account export (§2.9); no mail is sent for it,
+  whatever the `security` mode (it is dashboard-only, above).
   A value sent as it already is (`true` while `true`, `false` while
   `false`) is no change: it asks for nothing and writes no record. The
   dashboard asks for the factor in the form and repeats the call.

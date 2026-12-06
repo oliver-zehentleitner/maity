@@ -954,7 +954,7 @@ below are read from the contract and the code, not stated with the order.
 
 **Reason:** the two switches are what §2.3 and §2.10 give a human to close the mailbox as a way
 into the account. Turning one back on opens such a way again, so it takes the proof the hub
-already asks before the sign-in address moves, and the account hears of it as it hears of an
+already asks before the sign-in address moves, and the account records it as it records an
 address change. Reusing `step_up` and `good_standing` keeps one mechanism: the route hands the
 same callable in, `test_step_up_routes` already lists the route, and a human who is not enrolled
 is not asked for a factor they do not have.
@@ -970,10 +970,12 @@ in good standing or a code.
 
 **Consequence:** for a human with no second factor, the protection is the session's standing
 alone; the address change asks such a human for the password as well, this does not. The record
-is an ordinary `security` item: it is mailed by the `security` kind's mode, not at once like a
-password change, and any session of the human may mark it read (it is not in `listing.GUARDED`).
-Neither of the two was part of the order; they are how it was built, not decided against an
-alternative.
+is an item in the bell and a record in the account export, and it has no mail of its own: the
+mailer sends a security record only as one of its dedicated mails or as a sign-in alert
+(`mailer.AT_ONCE`, `mailer.SIGN_IN_ALERT`), and this record is neither, at any mode of the
+`security` kind. Any session of the human may mark the item read (it is not in
+`listing.GUARDED`). A mail for it and a guarded read mark were not part of the order; they are
+left as built, not decided against an alternative.
 
 ## A change of the second factor and wrong second-factor codes are security items, each mailed on its own
 

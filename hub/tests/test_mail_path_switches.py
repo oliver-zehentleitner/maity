@@ -10,10 +10,14 @@ import pytest
 from sqlalchemy import Engine, select, update
 
 from maity_hub import tables as t
+from maity_hub.notifications import mailer
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_address_step_up import given, person
-from tests.test_notification_address import S, mail_env
+from tests.test_email_sign_in import setup
+from tests.test_notification_address import S, mail_env, outbox_rows
+from tests.test_password_changed import PUBLIC
+from tests.test_password_changed import signed_in as ada_signed_in
 from tests.test_two_factor import KEY, Clock, signed_in
 from tests.test_two_factor import moment as moment  # noqa: F401  (the clock fixture)
 
@@ -145,6 +149,27 @@ def test_a_mail_path_sent_as_it_already_is_asks_for_nothing(
     assert switch(human, key, False).status_code == 200
     assert switch(human, key, False).status_code == 200  # off, sent off
     assert recorded(migrated) == []
+
+
+def test_turning_a_mail_path_back_on_queues_no_mail_of_its_own(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The record is an item in the bell; the mailer sends nothing for it, whatever it is set
+    to send of the `security` kind (§18.4)."""
+    anonymous, human_id = setup(make_client, migrated)  # a verified address, mail configured
+    ada = ada_signed_in(make_client, anonymous, human_id)
+    hub = anonymous.app.state.settings
+    assert switch(ada, "password_reset", False).status_code == 200
+    mailer.run(migrated, hub.mail, None, PUBLIC)  # what the sign-in itself may mail goes first
+    before = len(outbox_rows(migrated))
+    assert switch(ada, "password_reset", True).status_code == 200
+    assert [r.data["path"] for r in recorded(migrated)] == ["password_reset"]
+    mailer.run(migrated, hub.mail, None, PUBLIC)
+    assert len(outbox_rows(migrated)) == before
+    bell = ada.get("/me/notifications").json()["items"]
+    assert [i["kind"] for i in bell if i["title"].startswith(TITLES["password_reset"])] == [
+        "security"
+    ]
 
 
 def test_a_refused_mail_path_changes_nothing_else_in_the_same_call(
