@@ -3639,11 +3639,17 @@ def file_hub_notice(
     *,
     task_id: str | None = None,
     claim_notice: dict[str, Any] | None = None,
+    proposal: dict[str, Any] | None = None,
+    consent: bool = False,
 ) -> str:
     """A notice the hub files to the owner of agent profile `agent_id` on the agent's
     behalf (`filed_by: hub`, §7): class `info`, one option `seen`, `asked_by` the agent's
     member with no instance. Its events reach the owner only, and only when a member. The
-    notice of an outsider's claim request carries the card and `claim_notice` (§6.5)."""
+    notice of an outsider's claim request carries the card and `claim_notice` (§6.5).
+    `consent`: a `consent` request instead, answered `go` or `no`, whose `proposal` its
+    answer settles (a briefing layer of another owner's agent, §6.28)."""
+    if proposal is not None:
+        proposals.check_kind(proposal)
     owner = conn.execute(
         select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
     ).scalar_one()
@@ -3653,10 +3659,10 @@ def file_hub_notice(
             {
                 "id": request_id,
                 "project_id": project_id,
-                "class": "info",
+                "class": "consent" if consent else "info",
                 "title": title_text[: t.TITLE],
                 "summary": summary,
-                "options": SEEN,
+                "options": [] if consent else SEEN,
                 "priority": "normal",
                 "to_kind": "profile_owner",
                 "to_profile": agent_id,
@@ -3667,6 +3673,7 @@ def file_hub_notice(
                 "asked_session_id": None,
                 "task_id": task_id,
                 "claim_notice": claim_notice,
+                "proposal": proposal,
                 "while_open": "wait",
                 "status": "open",
                 "created_at": clock.now(),

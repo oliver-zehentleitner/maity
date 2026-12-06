@@ -3157,3 +3157,87 @@ def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_req
     assert [tuple(r) for r in stored()] == [tuple(r) for r in after]
     migrate(engine, revision)  # a second run: no event rewritten, no second notice
     assert [tuple(r) for r in stored()] == [tuple(r) for r in after]
+
+
+def test_briefing_texts_copy_the_onboarding_briefing_and_stored_guides_and_keep_them(
+    engine: Engine,
+) -> None:
+    """§6.28: the revision copies each project's onboarding briefing into its `project` text,
+    with the setting's version, writer and time, and each project role's stored guide into
+    `guides.role.<name>`, its writer found by the stored handle; both stay where they were. The
+    new columns read their defaults on old rows. The downgrade drops the tables and columns and
+    leaves the setting and the guides, and the upgrade copies them again."""
+    from sqlalchemy import inspect, select, update
+
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261206104504_briefing_texts"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+    assert "briefing_text" not in inspect(engine).get_table_names()
+    owner = factory.human(engine, "o")
+    plain = factory.project(engine, "plain")
+    project_id = factory.project(engine, "alpha")
+    onboarding = {
+        "briefing": "Start with the README.",
+        "check_in_with": "coordinator",
+        "version": 3,
+        "by": {"id": owner, "handle": "o", "kind": "human"},
+        "updated_at": "2026-11-02T08:00:00Z",
+    }
+    roles = [
+        {"name": "legal", "base": "reviewer", "description": "", "guide": "You check.",
+         "guide_by": "o"},
+        {"name": "bare", "base": "coder", "description": "", "guide": "", "guide_by": None},
+        {"name": "lost", "base": "writer", "description": "", "guide": "Gone.",
+         "guide_by": "nobody"},
+    ]  # fmt: skip
+    with engine.begin() as conn:
+        row = conn.execute(select(t.project.c.settings).where(t.project.c.id == project_id))
+        settings = {**(row.scalar_one() or {}), "onboarding": onboarding}
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == project_id)
+            .values(settings=settings, roles=roles)
+        )
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        with engine.connect() as conn:
+            texts = {
+                (r.scope_id, r.path): r
+                for r in conn.execute(select(t.briefing_text).order_by(t.briefing_text.c.path))
+            }
+            versions = conn.execute(select(t.briefing_text_version)).all()
+            kept = conn.execute(
+                select(t.project.c.settings, t.project.c.roles).where(t.project.c.id == project_id)
+            ).one()
+            human = conn.execute(select(t.human.c.discuss_first).where(t.human.c.id == owner))
+            assert human.scalar_one() is False
+        assert set(texts) == {
+            (project_id, "project"),
+            (project_id, "guides.role.legal"),
+            (project_id, "guides.role.lost"),
+        }
+        assert all(scope_id != plain for scope_id, _ in texts)
+        text = texts[(project_id, "project")]
+        assert (text.scope, text.markdown, text.version) == ("project", onboarding["briefing"], 3)
+        assert (text.by_kind, text.by_id) == ("human", owner)
+        assert text.updated_at.isoformat().startswith("2026-11-02T08:00:00")
+        legal = texts[(project_id, "guides.role.legal")]
+        assert (legal.markdown, legal.version, legal.by_kind, legal.by_id) == (
+            "You check.", 1, "human", owner
+        )  # fmt: skip
+        lost = texts[(project_id, "guides.role.lost")]
+        assert (lost.by_kind, lost.by_id) == ("unknown", None)
+        assert len(versions) == 3
+        assert kept.settings["onboarding"] == onboarding and kept.roles == roles  # left in place
+        downgrade(engine, _before(engine, rev))
+        tables = inspect(engine).get_table_names()
+        assert not {"briefing_text", "briefing_text_version", "briefing_hold"} & set(tables)
+        for table in ("human", "membership"):
+            assert "discuss_first" not in {c["name"] for c in inspect(engine).get_columns(table)}
+        profile = {c["name"] for c in inspect(engine).get_columns("agent_profile")}
+        assert "project_texts" not in profile
+    migrate(engine)

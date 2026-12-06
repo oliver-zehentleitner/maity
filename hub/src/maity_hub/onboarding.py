@@ -166,20 +166,6 @@ def replace_setting(
     return True, stored, {**metadata, "check_in_with": content.get("check_in_with")}
 
 
-def briefing(project: Any, membership: Any) -> dict[str, Any]:
-    if membership.briefing is not None:
-        return {"briefing": membership.briefing, "briefing_source": "membership"}
-    value = settings(project)
-    if value.get("briefing") is not None:
-        return {
-            "briefing": value["briefing"],
-            "briefing_source": "project",
-            "briefing_by": value.get("by"),
-            "briefing_version": value.get("version"),
-        }
-    return {"briefing": None, "briefing_source": None}
-
-
 def hint(
     conn: Connection, project: Any, membership: Any, *, supervised: bool = False
 ) -> dict[str, Any] | None:

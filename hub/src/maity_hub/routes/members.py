@@ -100,6 +100,8 @@ class MemberPausedIn(PausedIn):
 class MemberPatch(Strict):
     team: instances.TeamIn | None = None
     owner_preferences: bool | None = None
+    # The owner's override of their "discuss first" preference (§19.4); null follows it.
+    discuss_first: bool | None = None
     # The owner's instruction to work in subagents and its language (§3.1, §6.2).
     subagents: bool | None = None
     subagents_language: str | None = Field(default=None, max_length=16)
@@ -1085,6 +1087,8 @@ def patch_member(
             return _patched(conn, caller, slug, target.id)
         if "owner_preferences" in given:
             return _owner_preferences(conn, caller, slug, member_id, body, given)
+        if "discuss_first" in given:
+            return _discuss_first(conn, caller, slug, member_id, body, given)
         if given & {"subagents", "subagents_language"}:
             return _subagents(conn, caller, slug, member_id, body, given)
         if given & EXPERT_FIELDS:
@@ -1447,6 +1451,27 @@ def _owner_preferences(
     if reader is None:
         return idempotency.Outcome(204, None, None, {})
     return _patched(conn, caller, slug, row.id)
+
+
+def _discuss_first(
+    conn: Connection, caller: Caller, slug: str, member_id: str, body: Any, given: set[str]
+) -> idempotency.Outcome:
+    """The owner's override of their "discuss first" preference for one agent (§19.4): `true`,
+    `false`, or `null` to follow the preference again; set alone, by the profile's owner and
+    nobody else, member of the project or not, as `owner_preferences` is."""
+    if caller.kind != "human":
+        raise instances.humans_only()
+    if given != {"discuss_first"}:
+        raise invalid({"discuss_first": "alone"}, "set discuss_first on its own")
+    target, reader = instances.team_target(conn, caller, slug, member_id)
+    conn.execute(
+        update(t.membership)
+        .where(t.membership.c.id == target.id)
+        .values(discuss_first=body.discuss_first)
+    )
+    if reader is None:
+        return idempotency.Outcome(204, None, None, {})
+    return _patched(conn, caller, slug, target.id)
 
 
 def _expert_fields(

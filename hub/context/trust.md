@@ -294,7 +294,7 @@ bridge's sentence bind as an admin's.
 
 **Id:** 9f0cef12-062a-4fcd-ae05-0afde1dfad91
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the lead's approval of the plan for tsk-g83nf2q1j728 (docs/api.md §2.3 "Project roles", §6.28)
 **Revisit when:** the briefings bring the project's and the account's `guide_role` texts (tsk-k0k3jzrkpza2), or the dashboard needs the descriptions without the contract's markup
@@ -553,7 +553,7 @@ the two from drifting.
 
 **Id:** 66b19935-0440-4a76-9ebd-3ef6df9fbe94
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the lead's approval of the plan for tsk-m15sg396s947 (docs/api.md §2.3 "Project roles", §6.28)
 **Revisit when:** the briefings take the project roles' guides over (tsk-k0k3jzrkpza2)

@@ -1474,6 +1474,12 @@ def patch_project(
                 actor=actor,
                 subject=("project", namespace.full_name(conn, project)),
             )
+        if "settings.onboarding" in settings_changed:
+            # The onboarding's briefing is the project's briefing text too (§6.28), kept equal
+            # while the setting takes it (req-yg92aqzf1knw): a change here is its next version.
+            from maity_hub.routes import briefings as briefing_routes
+
+            briefing_routes.from_onboarding(conn, project, mine, caller)
         if restricted_before is not None and "settings.restricted_access" in settings_changed:
             # A change that widens the set is told to the set (§6.1 "Not encryption", §6.4).
             restricted.entered(

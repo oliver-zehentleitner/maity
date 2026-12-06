@@ -16,9 +16,8 @@ from sqlalchemy import Connection, select
 from maity_hub import (
     avatars,
     bridges,
-    briefings,
+    briefing_layers,
     clock,
-    guide,
     instances,
     ktw_skill,
     memory,
@@ -47,18 +46,6 @@ COMMITMENT = ("commitment", "acknowledged_at", "acknowledge_by", "ack")
 SOUL_OUTLINE = ("version", "by", "confirmed_by", "updated_at")
 # Never "all but the text": `proposed_by` can name a project the reader is no member of.
 PREFERENCES_OUTLINE = ("human", *SOUL_OUTLINE)
-
-
-def briefing_block(conn: Connection, project: Any, row: Any) -> dict[str, Any]:
-    """`membership.briefing` and whose it is (§5.2): the membership's own, with who wrote it and
-    its version (§6.2), else the project default with the setting's author and version, else
-    none."""
-    block = onboarding.briefing(project, row)
-    if block["briefing_source"] == "membership":
-        by = row.briefing_by
-        block["briefing_by"] = briefings.writers(conn, {by}).get(by) if by else None
-        block["briefing_version"] = row.briefing_version
-    return block
 
 
 def _caller_membership(conn: Connection, caller: Caller, slug: str) -> Membership | None:
@@ -193,8 +180,20 @@ def _view(
             },
         }
     texts, given = preferences.texts(conn, told)
+    bridging = bool(bridges.views(conn, [told.id])[told.id]["bridging_for"])
+    # The resume's own assembly (§6.28), so the two cannot drift; the packet's shape of before
+    # the layers until the transition is decided (req-yg92aqzf1knw).
+    built = briefing_layers.assemble(
+        conn,
+        project,
+        target,
+        bridging=bridging,
+        restricted=told.id in restricted.resolve(conn, project),
+    )
+    legacy = briefing_layers.legacy(conn, built)
     outside = {
-        **briefing_block(conn, project, target),
+        **legacy["briefing"],
+        "discuss_first": built.discuss_first,
         "owner_preferences": given if owns else _outline(given),
         # The owner's instruction as the resume packet carries it (§5.2, §19.3.1).
         "subagents": subagents.block(conn, target),
@@ -203,7 +202,6 @@ def _view(
     }
     if reader is None:  # what §6.2 lets an owner outside read of the agent
         return {**head, "membership": outside}
-    bridging = bool(bridges.views(conn, [told.id])[told.id]["bridging_for"])
     supervised = _supervised(conn, told.id, credential)
     waiting = setup_cards.waiting(conn, project.id)
     check_in = onboarding.hint(conn, project, target, supervised=supervised)
@@ -214,14 +212,7 @@ def _view(
         "membership": {
             "trust": told.trust,
             "role": told.role,
-            "guide": guide.of(
-                project,
-                told.trust,
-                told.role,
-                base=told.role_base,
-                bridging=bridging,
-                restricted=told.id in restricted.resolve(conn, project),
-            ),
+            "guide": legacy["guide"],
             "isolated": None,
             **outside,
         },

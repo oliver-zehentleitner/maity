@@ -1,0 +1,176 @@
+# Briefings
+
+## The account's and the project's texts are rows keyed by scope, owner and path, with every version in a table beside them
+
+**Id:** 7007871f-3e80-4a79-93fb-5df05e3c4984
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** implementation session, 2026-12-06 (tsk-ssd3gcxvnrkm, the hub part of `docs/api.md` §6.28); the lead's approval of the plan (seq 285792)
+**Revisit when:** a text of a third scope is added, the versions of one text grow large enough to need pruning, or a project role is renamed
+**See:** https://github.com/oliver-zehentleitner/maity — 3060de10-a03e-4d8a-a847-064f16f9da15 — as of 2026-12-06
+
+`briefing_text` holds the current version of each text, keyed by `scope`
+(`account` or `project`), `scope_id` (the human's or the project's id) and
+the text's contract path (`global`, `project`, `roles.<role>`,
+`guides.trust.<trust>`, `guides.role.<role>`). `briefing_text_version`
+holds every version, the current one included. A removal is a row with
+`markdown` null, so its version goes on counting and "back to the
+default" is a version too. The membership's own briefing stays on the
+membership and in `member_briefing` (§6.2). The lengths are counted in
+characters, as the Markdown bodies of §1.7 are; the contract gives them
+in KiB without saying which.
+
+**Reason:** one shape for both scopes keeps one write path, one version
+read and one event for every text, and the path the contract already
+names is the key, so a `PATCH` maps to rows without a translation. A
+null row keeps the version line unbroken, which the contract asks for a
+removal.
+
+**Rejected alternatives:**
+- The texts in `project.settings` and a JSON column on `human`, as the
+  onboarding briefing was: no per-text version or writer, and every write
+  of a text rewrites the whole settings object.
+- One table per scope: the same columns twice, two write paths.
+- Only the versions table, the current one read as the highest version:
+  every resume would read a `max` per text instead of one keyed row.
+
+## The packet keeps its shape and `legacy` fills it from the assembled layers until the transition is decided
+
+**Id:** d1757c2a-4459-444f-8b22-6aa9ca35b550
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's go for PR 1 (seq 285792): "Do NOT change the resume packet shape of membership.briefing/guide … Build assemble so the packet switch is one small step afterwards"; the transition is open with the maintainer as req-yg92aqzf1knw
+**Revisit when:** req-yg92aqzf1knw is answered
+**See:** briefings.md#the-accounts-and-the-projects-texts-are-rows-keyed-by-scope-owner-and-path-with-every-version-in-a-table-beside-them — 7007871f-3e80-4a79-93fb-5df05e3c4984 — as of 2026-12-06
+
+`briefing_layers.assemble` decides every layer of one membership (the
+sources of §6.28's table, the holds of another owner's agent, "discuss
+first"); `layers` renders them as the contract's target and `legacy` as
+the packet of today: `membership.guide` from the `guide_trust` and
+`guide_role` layers (so a human's guide text reaches the agent now),
+`membership.briefing` from the membership's own text, else the `project`
+layer. The resume and the view of §19.3.1 call `legacy`; the layers
+`own_owner_global`, `owner_global` and `role` and the "discuss first"
+sentence reach no agent until the packet changes. `briefing_version` of a
+project briefing is now the `project` text's version, no longer the
+onboarding setting's, which also counted changes of `check_in_with`.
+
+**Reason:** `membership.briefing` turning from a string into an object is
+a change of meaning within `v1` of a released project (§1.6), and an
+older CLI would print the object as the humans' text. Until the
+maintainer decides how the packet changes, the old fields stay; reading
+them from the same assembly keeps one source, so the switch later is the
+call of `layers` in place of `legacy`.
+
+**Rejected alternatives:**
+- Switch the packet to the layers now: refused by the lead until the
+  transition is decided.
+- Keep the old fields read from their old sources (the guide constants,
+  the onboarding setting): the texts written through the new routes would
+  not reach the agent at all, and two code paths would decide the guide.
+- Fold the global and role briefings into the one-text `briefing`: the
+  writer and version of that field would name one of several texts.
+
+## The onboarding briefing and the `project` text are kept one text, written either way, and the old stores are still read where no text exists
+
+**Id:** 11cafcf8-db08-448f-bad1-c3c30f2f0310
+**Type:** decision
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** implementation session, 2026-12-06 (tsk-ssd3gcxvnrkm); the lead's go (seq 285792): "do not refuse settings.onboarding.briefing until Oliver answers"
+**Revisit when:** req-yg92aqzf1knw is answered and the setting refuses `briefing` as `moved`, or the release after the migration has no older pod left to write the old stores
+**See:** briefings.md#the-packet-keeps-its-shape-and-legacy-fills-it-from-the-assembled-layers-until-the-transition-is-decided — d1757c2a-4459-444f-8b22-6aa9ca35b550 — as of 2026-12-06
+
+A change of `settings.onboarding.briefing` through `PATCH
+/projects/{owner}/{slug}` writes the next version of the `project` text
+by the same writer (`routes/briefings.from_onboarding`), and a change of
+the `project` text writes the setting with its own version and
+`project_updated` (`onboarding_briefing`). The migration copied every
+onboarding briefing and every project role's stored guide into texts and
+left both in place. Where a project has no `project` row at all, the
+assembly still reads the setting's briefing, and where a project role has
+no `guides.role.<name>` row at all, its guide as stored in `project.roles`.
+
+**Reason:** the setting must keep taking the briefing until the
+transition is decided, and the dashboard and API clients read it there;
+two stores that could disagree would give an agent one text and a reader
+another. The fallback covers a row an older pod writes during a rolling
+deploy, after the backfill ran, and the tests that write the settings
+directly.
+
+**Rejected alternatives:**
+- Refuse `settings.onboarding.briefing` as `moved` now: what the contract
+  targets, held back by the lead until the maintainer answers.
+- One store with the setting read through from the texts on every project
+  read: every project view would read the texts table.
+- No fallback: a briefing an older pod wrote after the migration would
+  vanish from the packet until written again.
+
+## The firewall compares each other owner's agent's layers before and after a change, and a waiting layer keeps its text in a hold
+
+**Id:** 6d610fda-f582-485b-8a16-a670831bf710
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** implementation session, 2026-12-06 (tsk-ssd3gcxvnrkm, `docs/api.md` §6.28 "Another owner's agent", §6.3 `project_texts`)
+**Revisit when:** the transfer of a project is counted as a change of the layers it swaps (not built), the organisation rule is confirmed or changed, or the fan-out over a namespace's projects proves slow
+**See:** https://github.com/oliver-zehentleitner/maity — 3060de10-a03e-4d8a-a847-064f16f9da15 — as of 2026-12-06
+
+Around each write of a project text or of the project owner's account
+text, `briefing_firewall.snapshot` reads, for every active agent of
+another owner in each project the text reaches, the source of each layer
+the firewall covers (`guide_trust`, `guide_role`, `owner_global`, `role`,
+`project`) with `briefing_layers.current`, the resume's own function;
+`after` reads them again and acts on each layer whose text, version or
+place changed. Under `consent_at_join` it files the owner a hub notice
+with the old and the new text, and updates an open one; under
+`consent_per_change` it files a hub consent request and writes a
+`briefing_hold` row with the text the layer keeps (a stored version, the
+hub's default, or none), which the assembly shows with `pending_version`
+until `go` removes the row. Both requests carry a proposal of their own
+kind (`briefing_notice`, `briefing_layer`), so the open one of a layer is
+found and settled through the proposals registry. An agent counts as
+another owner's when its owner is not the namespace's human, or in an
+organisation's namespace not one of its owners.
+
+**Reason:** comparing what the agent receives, by the function that
+builds it, catches every way a text reaches a layer (a project text
+replacing an account text, a removal bringing a default back, a project
+role falling back to its base) without a second table of which path
+reaches which member. The hold keeps the old text where it was written,
+so nothing is copied.
+
+**Rejected alternatives:**
+- Derive the affected agents from the path alone (a `roles.coder` change
+  reaches the coders): misses a project text that shadows the account
+  text, and duplicates the fallback rules of the assembly.
+- Copy the kept text onto the membership: the contract says no text is
+  copied onto the membership, and the version would lose its writer.
+- Count the organisation's every agent as another owner's: every agent of
+  an organisation's own owners would file notices on each change; the
+  contract names the organisation rule as inferred, so it is the open
+  question here too.
+
+## "Discuss first" lives on the human row, not on the preferences row
+
+**Id:** e47a0a37-a92f-4cf3-8b8b-3470b090dc40
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** implementation session, 2026-12-06 (tsk-ssd3gcxvnrkm, `docs/api.md` §19.4)
+**Revisit when:** a human without preferences gets a `preferences` row by default
+
+`human.discuss_first` (default false) is the preference, and
+`membership.discuss_first` (nullable) the owner's override for one agent;
+`PATCH /me/preferences` sets the first without a new version of the text.
+
+**Reason:** the `preferences` row exists only once the human wrote a text
+(its `markdown` is not null), and the switch must be settable before
+that.
+
+**Rejected alternative:** a column on `preferences`: would need a row with
+an empty text, which the version-0 view of a human without preferences
+does not have.

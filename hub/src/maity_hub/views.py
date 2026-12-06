@@ -821,6 +821,8 @@ def member_views(
             view["shared_environment"] = sharing.get(row.id, [])
             if row.agent_id is not None:  # given its owner's preferences (§19.4)
                 view["owner_preferences"] = bool(row.owner_preferences)
+                # The owner's "discuss first" override; null follows the preference (§19.4).
+                view["discuss_first"] = row.discuss_first
         if row.agent_id is not None:  # the owner's subagent instruction, never its words (§6.2)
             view["subagents"] = bool(row.subagents)
             view["subagents_language"] = row.subagents_language if row.subagents else None
@@ -1023,6 +1025,7 @@ def agent_view(
         "owner_id": row.owner_id,
         "git_identity": git_identity(row),
         "allowed_projects": row.allowed_projects,  # null: any project (§6.3)
+        "project_texts": row.project_texts,  # how another owner's texts reach it (§6.28)
         "memberships": [
             {"project": names[m.id], "trust": m.trust, "role": m.role} for m in memberships
         ],  # full names (§6.25)
