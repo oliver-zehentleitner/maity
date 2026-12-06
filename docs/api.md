@@ -25090,11 +25090,19 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   the reserve, so the time left falls below the cover span again only a
   reserve after the renewal was sent: with a ten-minute reply window, a
   renewal grants 13 minutes and the next one is due 2 minutes after it
-  was sent at the earliest, never at the next look. A detach then finds at
-  least a cover span left whenever the hub has taken the last renewal,
-  and otherwise gets one by the steps above before the nudge. These
-  renewals are not the steps' two: they are bounded by the 24-hour
-  bound below.
+  was sent at the earliest, never at the next look. These renewals are
+  not the steps' two: they are bounded by the 24-hour bound below.
+  A detach promises no cover span by itself: when the last client
+  leaves, the runner checks the `until` the hub has taken against the
+  time left, in hub time, and nudges only through the steps of "Never a
+  nudge the stored `until` cannot cover" above, with their reserve,
+  their cap of two renewals and the 24-hour exit. So whenever less than
+  the cover span is left at the detach, it renews first. Example: a
+  renewal sent at noon grants 12:13 and the hub takes it at 12:00:01,
+  but its answer reaches the runner only at 12:02:30, when the last
+  client leaves; 10 minutes 30 seconds are left, less than the cover
+  span, so the runner renews (to 12:15:30) and checks again before it
+  nudges.
 - **The 24-hour bound.** No renewal reports a `retry_at` more than 24
   hours after the report that set the nudge time (the first
   `limit_open` report, or the continuation that set a new one). When
