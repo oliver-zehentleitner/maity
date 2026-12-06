@@ -303,6 +303,32 @@ def test_a_text_with_newlines_has_no_marker() -> None:
     assert diff.splitlines()[-2:] == ["-b", "+c"] and "No newline" not in diff
 
 
+@pytest.mark.parametrize(
+    "boundary", [chr(0x2028), chr(0x2029), "\r", "\x0b", "\x0c", "\x1c", "\x85"]
+)
+def test_a_line_ends_at_lf_alone(boundary: str) -> None:
+    """As `diff -u`: for old 'a<U+2028>b\\n' and new 'a<U+2028>c\\n' one changed line each,
+    `@@ -1 +1 @@`, and no marker, since both texts end with LF."""
+    from maity_hub.memory import unified_diff
+
+    diff = unified_diff(f"a{boundary}b\n", f"a{boundary}c\n", 1, 2)
+    assert diff.split("\n") == [
+        "--- version 1",
+        "+++ version 2",
+        "@@ -1 +1 @@",
+        f"-a{boundary}b",
+        f"+a{boundary}c",
+        "",
+    ]
+
+
+def test_a_crlf_line_keeps_its_cr() -> None:
+    from maity_hub.memory import unified_diff
+
+    diff = unified_diff("a\r\nb\r\n", "a\r\nc\r\n", 1, 2)
+    assert diff.split("\n")[2:] == ["@@ -1,2 +1,2 @@", " a\r", "-b\r", "+c\r", ""]
+
+
 @pytest.mark.parametrize("version", [False, True, "0", 0.0, None])
 def test_a_rollback_version_is_a_json_integer(
     owner: flow.Human, make_client: ClientFactory, version: Any
