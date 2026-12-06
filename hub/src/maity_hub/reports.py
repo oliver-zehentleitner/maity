@@ -30,7 +30,7 @@ from maity_hub import (
     worker_runs,
 )
 from maity_hub import tables as t
-from maity_hub.access import Membership, membership
+from maity_hub.access import Membership, membership, reads_from_outside
 from maity_hub.admin import instance_admin_id
 from maity_hub.auth.caller import Caller
 from maity_hub.chunks import chunks
@@ -346,8 +346,15 @@ def _project(
     conn: Connection, caller: Caller, full_name: str, pages: bool
 ) -> tuple[str, dict[str, Any]]:
     try:
-        project = _member(conn, caller, full_name).project
-        repository_url = project.repository_url
+        mine = _member(conn, caller, full_name)
+        project = mine.project
+        # An agent with trust `outside` is in the project and reads it as its owner does from
+        # outside (§2.3 "Outside"), never `repository`: its copy holds what the page shows.
+        repository_url = (
+            public_projects.shown_repository(project)
+            if reads_from_outside(mine)
+            else project.repository_url
+        )
     except ApiError as refused:
         page = _page(conn, pages, f"/{full_name}", "project")
         if refused.code != "not_found" or page is None:

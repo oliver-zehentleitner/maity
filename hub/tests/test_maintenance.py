@@ -125,6 +125,12 @@ def test_the_fields_are_checked(admin: flow.Human, now: Clock) -> None:
     }
     late = put(admin, starts=START - timedelta(hours=2), ends=START - timedelta(hours=1))
     assert late.json()["error"]["details"]["fields"]["until"] == "until_past"
+    # a `from` both after `until` and too far back is named for the order, not for the past
+    both = put(admin, starts=START - timedelta(hours=1), ends=START - timedelta(hours=2))
+    assert both.json()["error"]["details"]["fields"] == {
+        "until": "until_past",
+        "from": "from_after_until",
+    }
     long = put(admin, text="x" * 501)
     assert long.json()["error"]["details"]["fields"] == {"text": "too_long"}
     assert put(admin, text="x" * 500).status_code == 200

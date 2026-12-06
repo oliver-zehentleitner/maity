@@ -9,11 +9,12 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, delete, select, update
 
-from maity_hub import chunks, public_pages, reports
+from maity_hub import chunks, outsiders, public_pages, reports
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.statements import listening
+from tests.test_outsider_join import _outside_agent, _row
 from tests.test_public_projects_team import World, pages
 from tests.test_public_projects_team import world as world  # noqa: F401  (the fixture)
 
@@ -67,6 +68,31 @@ def test_a_stranger_s_copy_of_a_project_names_its_repository_only_while_it_is_pu
     assert shot["full_name"] == PROJECT
     assert shot["repository_url"] == (url if copied else None)
     member = snapshot(world, report(world.anna, {"type": "project", "id": PROJECT}))
+    assert member["repository_url"] == url
+
+
+@pytest.mark.parametrize(("public", "copied"), [(True, True), (False, False), (None, False)])
+def test_an_outside_agent_s_copy_of_its_project_names_the_repository_as_the_page_shows_it(
+    world: World,
+    make_client: ClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    public: bool | None,
+    copied: bool,
+) -> None:
+    """§16.8, §2.3 "Outside": an outsider's own agent is in the project and reads it as its
+    owner does from outside, never its repository, so its copy holds no more than the page
+    shows; a member's agent keeps the URL it reads in the project."""
+    monkeypatch.setattr(outsiders, "JOINS_ON", True)
+    url = "https://github.com/maintainer/secret"
+    with world.migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_url=url, repository_public=public))
+    agent = _outside_agent(pages(make_client), world.owner, stranger(world, make_client))
+    assert _row(world.migrated, agent.id).trust == "outside"
+    assert "repository" not in agent.get(f"/projects/{PROJECT}").json()
+    shot = snapshot(world, report(agent, {"type": "project", "id": PROJECT}))
+    assert shot["full_name"] == PROJECT
+    assert shot["repository_url"] == (url if copied else None)
+    member = snapshot(world, report(world.bot, {"type": "project", "id": PROJECT}))
     assert member["repository_url"] == url
 
 

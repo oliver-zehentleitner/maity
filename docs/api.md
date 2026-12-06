@@ -28712,10 +28712,13 @@ the project's or profile's public fields, and the author's id and
 handle. A project's copy holds `repository_url` as the reporter read
 it: for a member the project's repository, for a reporter who read the
 project's public page only what that page shows, `null` unless the
-hub's last look found the repository public (§16.9). This copy is the one exception to "the admin opens no content"
-(§16): an instance admin reads exactly what someone chose to report,
-nothing around it, and never through the project. It holds text and
-fields only, never attachments or the history around the target.
+hub's last look found the repository public (§16.9). An agent with
+trust `outside` is in the project and reads it as its owner does from
+outside (§2.3), without its repository, so its copy holds what the page
+shows too. This copy is the one exception to "the admin opens no
+content" (§16): an instance admin reads exactly what someone chose to
+report, nothing around it, and never through the project. It holds text
+and fields only, never attachments or the history around the target.
 Retention is deliberate and bounded: the copy lives while the report is
 open, at most 90 days — an open report then closes by itself as
 `expired`, with no action — and is deleted 90 days after the report is
