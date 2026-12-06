@@ -628,12 +628,17 @@ Four reads are kept for one drawing of a view and dropped by the write that chan
   page shows or is drawing for that project, the page draws again, so a create shows in the list
   and a revoke in the form; a panel a draw waited for while the revision moved is not shown.
   The one-time link of a create (§3.4) is the exception to "drawn again shows it": the list
-  never shows it. A form that is no longer the project's form on the page (dropped, or not shown
-  now) hands it to the page (`issued`), which keeps it per project, in the page's closure only,
-  until that project's form is drawn next, and shows it there once (`M.invite.showIssued`); a
-  revoke of that invitation before then drops it. Otherwise a create from a form whose list read
-  failed, answering after the project was chosen away and back, rendered the only copy of the
-  link into a form no longer in the page (review of PR #2433, round 3).
+  never shows it. Every form hands its links to the page (`issued`), which keeps them per
+  project, in the page's closure only, until the page is left; the project's form the page shows
+  holds all of them, one block with its own copy control per link (`M.invite.showIssued`), and
+  a form drawn again shows them again. A revoke of an invitation drops its link. Otherwise a
+  create from a form whose list read failed, answering after the project was chosen away and
+  back, rendered the only copy of the link into a form no longer in the page (review of PR
+  #2433, round 3); and with two creates out at once (one from that form, one from the form
+  made in its place) one link was lost, because a single slot per project kept only the last,
+  the form showed one link at a time, and a link shown in place vanished when the other
+  create's write dropped and redrew that form (round 4). Making creates wait for each other
+  across a project's forms was the alternative; keeping every link is what the creator needs.
 
 **Reason:** each of these was read again for every row opened, every section, every save or
 every choice, with nothing new to show. A cache that the writes on the same page drop, and

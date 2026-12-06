@@ -8,5 +8,6 @@
   save, revocation, join, invitation made or revoked still shows at once, and
   a read that failed is tried again the next time. An invitation made or
   revoked while you chose another project shows in the project's panel drawn
-  then, and the one-time link of an invitation made there shows in that
-  project's form when it is shown.
+  then, and the one-time link of each invitation made there shows in that
+  project's form when it is shown, each with its own Copy button, until you
+  leave the page or revoke it.

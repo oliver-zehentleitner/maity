@@ -18569,7 +18569,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // there has the invitation, also chosen away and back (review of PR #2433, round 3).
     const lkHold = [], lkMade = [];
     win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => lkHold.push(() => ifPost(p, b).then((v) => { lkMade.push(v); resolve(v); }, reject))) : ifPost(p, b));
-    const lkUrls = (box) => (box ? box.querySelectorAll("input").filter((x) => x.getAttribute("id") === "invite-url").map((x) => x.value) : []);
+    const lkUrls = (box) => (box ? box.querySelectorAll("input").filter((x) => String(x.getAttribute("id")).startsWith("invite-url")).map((x) => x.value) : []);
     const lkRow = (box, id) => !!box && box.querySelectorAll("li.invite-item").some((li) => li.getAttribute("data-invitation") === id);
     // The same with the form dropped because its project roles' read failed, not its list.
     const lkGet = win.Maity.api.get;
@@ -18631,6 +18631,50 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await ifChoose("maintainer/maity");
     expect(lkGone && lkGoneLi && !lkUrls(main).length,
       "invite: a link whose invitation was revoked before its form was shown again is not shown " + JSON.stringify(lkUrls(main)));
+    // Two creates out at once (review of PR #2433, round 4): A from a form whose list read failed,
+    // B from the form made in its place. Either order, answering with the project shown or while
+    // another is: the form shows both links, each with its own copy control, and both rows.
+    const dbHold = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => {
+      const held = { made: null };
+      held.release = () => ifPost(p, b).then((v) => { held.made = v; resolve(v); }, reject);
+      dbHold.push(held);
+    }) : ifPost(p, b));
+    const dbSet = (urls) => JSON.stringify(urls.slice().sort());
+    for (const [dbOrder, dbAway] of [["AB", false], ["BA", false], ["AB", true], ["BA", true]]) {
+      ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const dbAt = dbHold.length;
+      byId("invite-address").value = "";
+      ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      byId("invite-address").value = "second@example.org";
+      ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+      if (dbAway) await ifChoose("maintainer/sample");
+      const dbA = dbHold[dbAt], dbB = dbHold[dbAt + 1];
+      for (const x of dbOrder === "AB" ? [dbA, dbB] : [dbB, dbA]) { if (x) await x.release(); await ifSettle(); }
+      const dbElsewhere = dbAway ? lkUrls(main) : [];
+      if (dbAway) await ifChoose("maintainer/maity");
+      const dbIds = [dbA, dbB].map((x) => x && x.made && x.made.id);
+      const dbWant = [dbA, dbB].map((x) => x && x.made && x.made.url);
+      const dbNow = lkUrls(main);
+      const dbOk = dbIds[0] && dbIds[1] && dbIds[0] !== dbIds[1] && dbSet(lkUrls(ifForm())) === dbSet(dbWant) && dbNow.length === 2
+        && ifForm().querySelectorAll("button").filter((x) => text(x) === "Copy").length === 2
+        && lkRow(ifForm(), dbIds[0]) && lkRow(ifForm(), dbIds[1]) && !dbElsewhere.length;
+      await ifChoose("maintainer/sample");
+      const dbOther = lkUrls(main);
+      await ifChoose("maintainer/maity");
+      expect(dbOk && !dbOther.length && dbSet(lkUrls(main)) === dbSet(dbWant),
+        "invite: two creates out at once, answering " + dbOrder.split("").join(" then ") + (dbAway ? " while another project is shown" : " with the project shown")
+          + ": the form shows both links, each to copy, and both rows; no other project's form " + JSON.stringify([dbIds, dbNow, dbElsewhere, dbOther]));
+      // A link shown, then its invitation revoked: that link goes, the other stays.
+      if (dbOrder === "BA" && dbAway) {
+        const dbLi = ifForm().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === dbIds[0]);
+        if (dbLi && btn(dbLi, "Revoke")) { btn(dbLi, "Revoke").click(); await ifSettle(); }
+        expect(dbLi && JSON.stringify(lkUrls(main)) === JSON.stringify([dbWant[1]]),
+          "invite: a shown link whose invitation is revoked goes; the other link stays " + JSON.stringify(lkUrls(main)));
+      }
+    }
     win.Maity.api.getAll = ifGetAll; win.Maity.api.post = ifPost;
   }
   // A project's own roles can be invited to (tsk-0e7mrvccjttn): after the built-in ones, with their base,
