@@ -88,11 +88,24 @@ A change of `settings.onboarding.briefing` through `PATCH
 /projects/{owner}/{slug}` writes the next version of the `project` text
 by the same writer (`routes/briefings.from_onboarding`), and a change of
 the `project` text writes the setting with its own version and
-`project_updated` (`onboarding_briefing`). The migration copied every
+`project_updated` (`onboarding_briefing`, which writes only the briefing
+and does not check `check_in_with` again). The migration copied every
 onboarding briefing and every project role's stored guide into texts and
 left both in place. Where a project has no `project` row at all, the
 assembly still reads the setting's briefing, and where a project role has
 no `guides.role.<name>` row at all, its guide as stored in `project.roles`.
+Before either store changes, the firewall's snapshot is taken (the
+onboarding `PATCH` takes it before it writes the setting) and a setting
+without a `project` row is first made that row (`seed_onboarding`), so
+what other owners' agents had is a stored version, or nothing (the
+review of #2448: the setting written first let a first briefing through
+before the owner's go).
+
+The entry carries two types on purpose, one `**Type:**` line per value
+as the Keep the Why spec has it ("a second line rather than a
+comma-separated list"): keeping the two stores one text is a decision,
+and reading the old stores where no row exists is a workaround for a
+rolling deploy.
 
 **Reason:** the setting must keep taking the briefing until the
 transition is decided, and the dashboard and API clients read it there;
@@ -136,6 +149,21 @@ found and settled through the proposals registry. An agent counts as
 another owner's when its owner is not the namespace's human, or in an
 organisation's namespace not one of its owners.
 
+After the review of #2448: the comparison runs under the locks of every
+project it reaches, taken before the human's row (the project-before-
+account order the deletion uses), so no join falls between its two reads.
+A change under `consent_at_join` ends a hold left from
+`consent_per_change` and supersedes its open consent; switching the
+setting alone ends none, as §6.3 says a waiting version keeps waiting. A
+removal ends the member's holds and withdraws its open requests; a role
+or trust change does so for the layers that follow them. The request
+keeps both texts whole in its proposal and shows them as
+`briefing_change` in `GET /requests/{id}`, which only its addressee and
+the agent read, and the summary says where it cut. For an agent with
+trust `outside`, whose packet carries no project text, the request
+carries the versions alone. After a `no` nothing is pending, so no
+`pending_version` shows.
+
 **Reason:** comparing what the agent receives, by the function that
 builds it, catches every way a text reaches a layer (a project text
 replacing an account text, a removal bringing a default back, a project
@@ -153,6 +181,37 @@ so nothing is copied.
   an organisation's own owners would file notices on each change; the
   contract names the organisation rule as inferred, so it is the open
   question here too.
+- Clear the holds when the owner switches `project_texts` to
+  `consent_at_join`: §6.3 keeps a waiting version waiting across the
+  switch; the next change ends it instead.
+- Leave an agent from outside out of the firewall: its layers would change
+  without its owner knowing; naming the versions keeps the notice without
+  showing texts the owner does not read.
+- Refuse a text past what the summary can hold: §6.28's caps are larger
+  than one request summary for two texts; the whole text in the request's
+  own view keeps the caps.
+
+## A project role that kept a built-in role's name reads no text by that name
+
+**Id:** d8e15c10-3240-4418-b347-1d4f527cadea
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the review of #2448 (tsk-ssd3gcxvnrkm), 2026-12-06
+**Revisit when:** a project text gets a path of its own for a project role, or §2.3 lets a project role be renamed
+**See:** trust.md#a-project-role-that-kept-a-built-in-roles-name-is-told-apart-by-role_base-read-wherever-the-hub-looks-a-role-up — 5073f174-d0b2-451e-8ae9-1aaea027e296 — as of 2026-12-06
+
+The path `guides.role.marketing` or `roles.marketing` means the built-in
+role, as every other input with that name does. A project role that kept
+the name (`marketing`, its base another role) reads its guide as stored
+in `project.roles` and then its base's, never a project or account text by
+the name; the backfill copies no guide of such a role.
+
+**Reason:** keyed by name alone, the kept role's stored guide became the
+built-in role's project text, and the built-in role's members got it.
+
+**Rejected alternative:** a path of its own for the kept role
+(`guides.role.marketing@custom`): a name the contract does not have.
 
 ## "Discuss first" lives on the human row, not on the preferences row
 

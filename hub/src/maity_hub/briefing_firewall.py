@@ -25,7 +25,7 @@ from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select, update
 
-from maity_hub import briefing_layers, clock, namespace, proposals
+from maity_hub import briefing_layers, briefing_texts, clock, namespace, proposals
 from maity_hub import tables as t
 from maity_hub.briefing_layers import HELD_LAYERS, Source
 
@@ -69,6 +69,7 @@ def snapshot(conn: Connection, project_ids: list[str]) -> Snapshot:
     found: Snapshot = {}
     for project_id in project_ids:
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+        briefing_texts.seed_onboarding(conn, project)
         ctx, rows, agents = _foreign_rows(conn, project)
         for row in rows:
             now = briefing_layers.current(ctx, row, agents.get(row.agent_id))
@@ -104,19 +105,44 @@ def _quote(source: Source | None) -> str:
     return f"({head})\n" + "\n".join(f"> {line}" for line in source.markdown.splitlines())
 
 
-def _summary(was: Source | None, now: Source | None, note: str) -> str:
-    """The old and the new text, each cut so that the whole stays within the cap."""
+CUT = "\n… (cut here: the whole text is in this request's `briefing_change`, GET /requests/{id})"
+WITHHELD = (
+    "The texts are not shown: your agent joined from outside, and the project keeps its "
+    "briefing texts with its members (§6.28). The layer and its versions are below."
+)
+
+
+def _summary(was: Source | None, now: Source | None, note: str, *, texts: bool = True) -> str:
+    """The old and the new text, each cut so that the whole stays within the cap, and a cut
+    one says so and where the whole text is (`briefing_change`, the request's own view, which
+    its addressee reads). For an agent from outside, the versions alone (`texts`)."""
+    if not texts:
+
+        def version(source: Source | None) -> str:
+            if source is None:
+                return "(no text)"
+            return (
+                f"version {source.version}" if source.version is not None else "the hub's default"
+            )
+
+        return f"{note}\n\n{WITHHELD}\n\nBefore: {version(was)}\nNow: {version(now)}"
     room = (SUMMARY_CAP - len(note) - 64) // 2
     old, new = _quote(was), _quote(now)
-    cut = "\n… (cut)"
     if len(old) > room:
-        old = old[: room - len(cut)] + cut
+        old = old[: room - len(CUT)] + CUT
     if len(new) > room:
-        new = new[: room - len(cut)] + cut
+        new = new[: room - len(CUT)] + CUT
     return f"{note}\n\nBefore:\n{old}\n\nNow:\n{new}"
 
 
-def _open(conn: Connection, kind: str, membership_id: int, layer: str) -> list[Any]:
+def _shows_texts(row: Any) -> bool:
+    """An agent from outside (trust `outside`) gets no project text through its packet (§2.3,
+    `me_session`), so its owner, who reads none of them, is shown none in a request either."""
+    return bool(row.trust != "outside")
+
+
+def _open(conn: Connection, kind: str, membership_id: int, layer: str | None) -> list[Any]:
+    """The open hub requests of `kind` for the membership, of `layer` (every layer for None)."""
     rows = conn.execute(
         select(t.request).where(
             t.request.c.status == "open",
@@ -128,7 +154,8 @@ def _open(conn: Connection, kind: str, membership_id: int, layer: str) -> list[A
     return [
         r
         for r in rows
-        if (r.proposal or {}).get("kind") == kind and (r.proposal or {}).get("layer") == layer
+        if (r.proposal or {}).get("kind") == kind
+        and (layer is None or (r.proposal or {}).get("layer") == layer)
     ]
 
 
@@ -152,25 +179,51 @@ def _changed(
     from maity_hub.routes.requests import close_request, file_hub_notice
 
     title = _title(conn, project, layer, row.agent_id)
+    texts = _shows_texts(row)
     proposal = {
         "membership": row.id,
         "layer": layer,
         "version": now.version if now is not None else None,
     }
+    hold = conn.execute(
+        select(t.briefing_hold).where(
+            t.briefing_hold.c.membership_id == row.id, t.briefing_hold.c.layer == layer
+        )
+    ).first()
+    # What the agent has now: the text a hold keeps, else the one that applied.
+    had = briefing_layers.kept(conn, ctx, row, agent, hold) if hold is not None else was
+    for older in _open(conn, CONSENT, row.id, layer):
+        # A newer change supersedes an open consent, under either setting (§6.28).
+        close_request(conn, older.id, "withdrawn", None, reason="superseded")
     if agent.project_texts != "consent_per_change":
+        # The change applies at once: a hold left from `consent_per_change` (a `no`, or a go
+        # still open when the owner switched) ends with this change, as §6.3 says.
+        if hold is not None:
+            conn.execute(
+                delete(t.briefing_hold).where(
+                    t.briefing_hold.c.membership_id == row.id, t.briefing_hold.c.layer == layer
+                )
+            )
         notices = _open(conn, NOTICE, row.id, layer)
         if notices:  # a further change before it is seen updates it (§6.28)
             first = notices[0]
-            kept = first.proposal or {}
+            stored = first.proposal or {}
             summary = _summary(
-                _from_proposal(kept.get("before")), now, "The change applies already."
+                _from_proposal(stored.get("before")),
+                now,
+                "The change applies already.",
+                texts=texts,
             )
             conn.execute(
                 update(t.request)
                 .where(t.request.c.id == first.id)
                 .values(
                     summary=summary,
-                    proposal={**kept, "version": proposal["version"]},
+                    proposal={
+                        **stored,
+                        "version": proposal["version"],
+                        "after": _to_proposal(now, texts),
+                    },
                 )
             )
             return
@@ -180,26 +233,28 @@ def _changed(
             row.id,
             row.agent_id,
             title,
-            _summary(was, now, "The change applies already."),
-            proposal={"kind": NOTICE, **proposal, "before": _to_proposal(was)},
+            _summary(had, now, "The change applies already.", texts=texts),
+            proposal={
+                "kind": NOTICE,
+                **proposal,
+                "before": _to_proposal(had, texts),
+                "after": _to_proposal(now, texts),
+            },
         )
         return
-    hold = conn.execute(
-        select(t.briefing_hold).where(
-            t.briefing_hold.c.membership_id == row.id, t.briefing_hold.c.layer == layer
-        )
-    ).first()
-    for older in _open(conn, CONSENT, row.id, layer):
-        close_request(conn, older.id, "withdrawn", None, reason="superseded")
-    kept = briefing_layers.kept(conn, ctx, row, agent, hold) if hold is not None else was
     request_id = file_hub_notice(
         conn,
         project.id,
         row.id,
         row.agent_id,
         title,
-        _summary(kept, now, "Your agent keeps the version before until you answer go."),
-        proposal={"kind": CONSENT, **proposal},
+        _summary(had, now, "Your agent keeps the version before until you answer go.", texts=texts),
+        proposal={
+            "kind": CONSENT,
+            **proposal,
+            "before": _to_proposal(had, texts),
+            "after": _to_proposal(now, texts),
+        },
         consent=True,
     )
     if hold is None:
@@ -224,17 +279,65 @@ def _changed(
         )
 
 
-def _to_proposal(source: Source | None) -> dict[str, Any] | None:
-    """The text a notice started from, kept so a later update still shows it as before."""
+def _to_proposal(source: Source | None, texts: bool = True) -> dict[str, Any] | None:
+    """A text as the request keeps it, whole: what `briefing_change` shows its addressee, and
+    what a later update of a notice still shows as before. Without the text for an agent from
+    outside (`_shows_texts`)."""
     if source is None:
         return None
-    return {"markdown": source.markdown, "version": source.version, "scope": source.scope}
+    return {
+        "markdown": source.markdown if texts else None,
+        "version": source.version,
+        "scope": source.scope,
+    }
 
 
 def _from_proposal(value: Any) -> Source | None:
-    if not isinstance(value, dict) or not isinstance(value.get("markdown"), str):
+    if not isinstance(value, dict):
         return None
-    return Source(value.get("scope") or "hub", value["markdown"], version=value.get("version"))
+    markdown = value.get("markdown")
+    return Source(
+        value.get("scope") or "hub",
+        markdown if isinstance(markdown, str) else "",
+        version=value.get("version"),
+    )
+
+
+def _view(conn: Connection, request: Any, proposal: dict[str, Any]) -> dict[str, Any]:
+    """`briefing_change` in `GET /requests/{id}` (and the project's read of it): the layer and
+    the whole texts before and after, which the summary may cut (§1.7's cap); its readers are
+    the request's own, the agent's owner and the agent."""
+    return {
+        "briefing_change": {
+            "layer": proposal.get("layer"),
+            "before": proposal.get("before"),
+            "after": proposal.get("after"),
+        }
+    }
+
+
+def release(conn: Connection, membership_id: int, actor: Any = None, layers: Any = None) -> None:
+    """A membership that ends drops its holds and withdraws its open briefing requests; a role
+    or trust change does so for the layers that follow the role or the trust (`layers`), whose
+    kept text belonged to the old one."""
+    from maity_hub.routes.requests import close_request
+
+    holds = t.briefing_hold.c
+    where = holds.membership_id == membership_id
+    if layers is not None:
+        where = where & holds.layer.in_(list(layers))
+    conn.execute(delete(t.briefing_hold).where(where))
+    wanted = set(layers if layers is not None else HELD_LAYERS)
+    reason = "member_removed" if layers is None else "superseded"
+    for kind in (CONSENT, NOTICE):
+        for row in _open(conn, kind, membership_id, None):
+            if (row.proposal or {}).get("layer") in wanted:
+                close_request(conn, row.id, "withdrawn", actor, reason=reason)
+
+
+# The layers that follow a membership's role or trust: a change of either makes them another
+# text, so what a hold kept for the old one no longer applies.
+ROLE_LAYERS = ("guide_trust", "guide_role", "role")
 
 
 def _settle_consent(conn: Connection, s: proposals.Settlement) -> None:
@@ -262,9 +365,11 @@ proposals.register(
     CONSENT,
     _settle_consent,
     proposals.Answerer(refusal="only the agent's owner answers this consent"),
+    view=_view,
 )
 proposals.register(
     NOTICE,
     _settle_notice,
     proposals.Answerer(refusal="only the agent's owner answers this notice"),
+    view=_view,
 )

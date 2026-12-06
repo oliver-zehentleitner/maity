@@ -702,7 +702,7 @@ def _packet(
         bridging=bool(bridging_for),
         restricted=mine.id in restricted.resolve(conn, project),
     )
-    told = briefing_layers.legacy(conn, built)
+    told = briefing_layers.legacy(conn, built, outside=outside)
     packet: dict[str, Any] = {
         "server_time": clock.rfc3339(clock.now()),
         "api_version": API_VERSION,
@@ -766,11 +766,7 @@ def _packet(
             # The layers of §6.28, in the packet's shape of before them until the transition
             # is decided (req-yg92aqzf1knw): the guide and the one-text briefing.
             "guide": told["guide"],
-            **(
-                told["briefing"]
-                if not outside or mine.row.briefing is not None
-                else {"briefing": None, "briefing_source": None}
-            ),
+            **told["briefing"],  # an agent from outside: its own text only (§2.3)
             "discuss_first": built.discuss_first,  # the owner's switch as it applies (§19.4)
             # The owner's instruction to work in subagents, beside the briefing (§5.2).
             "subagents": subagents.block(conn, mine.row),

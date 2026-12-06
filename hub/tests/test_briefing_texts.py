@@ -13,10 +13,12 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import briefing_layers, guide
+from maity_hub import account_deletion, briefing_layers, guide, rules
+from maity_hub import events as hub_events
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.list_rows import flat_rows, same_for_3_and_30
 
 PROJECT = "/projects/maintainer/maity"
 
@@ -69,11 +71,13 @@ def membership_row(engine: Engine, agent_id: str) -> Any:
         ).one()
 
 
-def layers(engine: Engine, agent_id: str, *, view: bool = False) -> list[dict[str, Any]]:
+def layers(
+    engine: Engine, agent_id: str, *, view: bool = False, restricted: bool = False
+) -> list[dict[str, Any]]:
     row, project_key = membership_row(engine, agent_id), project_id(engine)
     with engine.connect() as conn:
         project = conn.execute(select(t.project).where(t.project.c.id == project_key)).one()
-        built = briefing_layers.assemble(conn, project, row)
+        built = briefing_layers.assemble(conn, project, row, restricted=restricted)
         found: list[dict[str, Any]] = briefing_layers.layers(conn, built, view=view)["layers"]
     return found
 
@@ -524,4 +528,295 @@ def test_an_onboarding_briefing_without_a_text_is_still_read(
         "From the setting.",
         "project",
         4,
+    )
+
+
+# --- the review of #2448 --------------------------------------------------------------------
+
+
+def write_setting(engine: Engine, briefing: str) -> None:
+    """The onboarding briefing as an older pod writes it, beside the texts."""
+    project_key = project_id(engine)
+    with engine.begin() as conn:
+        row = conn.execute(select(t.project).where(t.project.c.id == project_key)).one()
+        settings = {
+            **(row.settings or {}),
+            "onboarding": {"briefing": briefing, "check_in_with": "coordinator", "version": 2},
+        }
+        conn.execute(update(t.project).where(t.project.c.id == row.id).values(settings=settings))
+
+
+def onboarding(owner: flow.Human, briefing: str) -> Any:
+    answer = owner.patch(
+        PROJECT,
+        {"settings": {"onboarding": {"briefing": briefing, "check_in_with": "coordinator"}}},
+    )
+    assert answer.status_code == 200, answer.text
+    return answer
+
+
+def test_a_first_briefing_through_the_onboarding_waits_for_the_go(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A) 1: the onboarding write snapshots before the setting changes; the agent had no text,
+    and keeps none until its owner's go."""
+    friend = flow.human(make_client, migrated, "friend")
+    theirs = lent(migrated, make_client, friend)
+    friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_per_change"})
+    onboarding(owner, "First.")
+    assert theirs.resume().json()["membership"]["briefing"] is None
+    consent = [r for r in requests(migrated) if getattr(r, "class") == "consent"]
+    assert len(consent) == 1
+    friend.post(f"/requests/{consent[0].id}/answer", {"reply_id": "go"})
+    assert theirs.resume().json()["membership"]["briefing"] == "First."
+
+
+def test_a_setting_an_older_pod_wrote_is_the_text_a_hold_keeps(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A) 1: with no `project` text yet, the setting's briefing is made a stored version before
+    the change, so the agent keeps it, through either write path."""
+    friend = flow.human(make_client, migrated, "friend")
+    theirs = lent(migrated, make_client, friend)
+    friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_per_change"})
+    write_setting(migrated, "From the old pod.")
+    onboarding(owner, "Through the onboarding.")
+    assert theirs.resume().json()["membership"]["briefing"] == "From the old pod."
+    owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Through the texts."}})
+    assert theirs.resume().json()["membership"]["briefing"] == "From the old pod."
+    held = [x for x in layers(migrated, theirs.id) if x["layer"] == "project"][0]
+    assert (held["markdown"], held["version"]) == ("From the old pod.", 2)
+
+
+def test_a_held_role_guide_still_ends_with_the_fixed_sentences(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A) 2: the restricted-text sentence ends the guide the agent keeps, not only the new one."""
+    friend = flow.human(make_client, migrated, "friend")
+    theirs = lent(migrated, make_client, friend)
+    friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_per_change"})
+    owner.patch(f"{PROJECT}/briefings", {"guides": {"role": {"coder": {"markdown": "Newer."}}}})
+    held = [x for x in layers(migrated, theirs.id, restricted=True) if x["layer"] == "guide_role"]
+    assert held[0]["markdown"] == f"{guide.ROLE['coder']} {rules.RESTRICTED}"
+    assert held[0]["pending_version"] == 1
+
+
+def test_after_a_no_and_a_switch_the_next_change_applies(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A) 3: a `no` keeps the old text until the next change; under `consent_at_join` that change
+    applies at once and ends the hold. After the `no` nothing is pending."""
+    friend = flow.human(make_client, migrated, "friend")
+    theirs = lent(migrated, make_client, friend)
+    owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Old."}})
+    friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_per_change"})
+    owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "New."}})
+    consent = [r for r in requests(migrated) if getattr(r, "class") == "consent"][0]
+    friend.post(f"/requests/{consent.id}/answer", {"reply_id": "no"})
+    held = [x for x in layers(migrated, theirs.id) if x["layer"] == "project"][0]
+    assert held["markdown"] == "Old." and "pending_version" not in held
+    friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_at_join"})
+    assert theirs.resume().json()["membership"]["briefing"] == "Old."  # until the next change
+    owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Newest."}})
+    assert theirs.resume().json()["membership"]["briefing"] == "Newest."
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.briefing_hold)).all() == []
+
+
+def test_removal_and_a_role_change_end_the_holds_and_their_requests(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A) 4: a removed member's holds go and its open requests are withdrawn; a role change
+    drops the holds of the layers that follow the role."""
+    friend = flow.human(make_client, migrated, "friend")
+    theirs = lent(migrated, make_client, friend)
+    other = lent(migrated, make_client, friend)
+    for agent in (theirs, other):
+        friend.patch(f"/agents/{agent.id}", {"project_texts": "consent_per_change"})
+    owner.patch(f"{PROJECT}/briefings", {"guides": {"role": {"coder": {"markdown": "Code."}}}})
+    owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Here."}})
+
+    def holds(agent: flow.Agent) -> set[str]:
+        row = membership_row(migrated, agent.id)
+        with migrated.connect() as conn:
+            return set(
+                conn.execute(
+                    select(t.briefing_hold.c.layer).where(t.briefing_hold.c.membership_id == row.id)
+                ).scalars()
+            )
+
+    assert holds(theirs) == holds(other) == {"guide_role", "project"}
+    moved = owner.patch(f"{PROJECT}/members/{other.id}", {"role": "reviewer"})
+    assert moved.status_code == 202, moved.text  # another owner's agent: its owner's go
+    friend.post(f"/requests/{moved.json()['id']}/answer", {"reply_id": "go"})
+    assert holds(other) == {"project"}
+    removed_row = membership_row(migrated, theirs.id)
+    gone = owner.delete(f"{PROJECT}/members/{theirs.id}")
+    assert gone.status_code in (200, 204), gone.text
+    with migrated.connect() as conn:
+        left = conn.execute(
+            select(t.request.c.status).where(
+                t.request.c.asked_by == removed_row.id, t.request.c.filed_by == "hub"
+            )
+        ).scalars()
+        assert set(left) == {"withdrawn"}
+        assert (
+            conn.execute(
+                select(t.briefing_hold).where(t.briefing_hold.c.membership_id == removed_row.id)
+            ).all()
+            == []
+        )
+
+
+def test_an_outside_agents_owner_reads_no_project_text_in_the_view_or_a_request(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """C): the view applies the packet's rule for an agent from outside, and a request to its
+    owner names the versions, never the texts."""
+    stranger = flow.human(make_client, migrated, "stranger")
+    made = factory.agent(migrated, project_id(migrated), stranger.id, "coder", trust="outside")
+    owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Members only."}})
+    view = stranger.get(f"{PROJECT}/members/{made.agent_id}/briefing")
+    assert view.status_code == 200, view.text
+    assert view.json()["membership"]["briefing"] is None
+    notice = [r for r in requests(migrated) if r.to_human == stranger.id]
+    assert len(notice) == 1
+    assert "Members only." not in notice[0].summary
+    assert "version 1" in notice[0].summary
+    assert notice[0].proposal["after"]["markdown"] is None
+
+
+def test_a_text_takes_no_hidden_character(owner: flow.Human) -> None:
+    """D): §1.7.1, as the preferences: a NUL, a bidi control or a tag character is refused."""
+    for bad in ("a\x00b", "a‮b", "a\U000e0041b", "a​b"):
+        refused = owner.patch("/me/briefings", {"global": {"markdown": bad}})
+        assert refused.status_code == 400, bad
+        assert refused.json()["error"]["details"]["fields"] == {"global": "control_character"}
+    fine = owner.patch("/me/briefings", {"global": {"markdown": "Lines\n\tand tabs."}})
+    assert fine.status_code == 200, fine.text
+
+
+def test_a_cut_summary_says_so_and_the_request_carries_the_whole_text(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """D): past the summary's cap, the cut is marked and `briefing_change` holds the whole text,
+    for the request's addressee to read before a go."""
+    friend = flow.human(make_client, migrated, "friend")
+    theirs = lent(migrated, make_client, friend)
+    friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_per_change"})
+    long = "\n".join(f"line {i} " + "x" * 90 for i in range(150)) + "\nTHE TAIL"
+    assert len(long) <= 16384
+    owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": long}})
+    consent = [r for r in requests(migrated) if getattr(r, "class") == "consent"][0]
+    assert "THE TAIL" not in consent.summary and "cut here" in consent.summary
+    shown = friend.get(f"/requests/{consent.id}")
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["briefing_change"]["after"]["markdown"] == long
+
+
+def test_deleting_an_account_removes_its_texts_and_keeps_the_projects(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """E): the account's own texts and versions go with it and its switch is reset; a
+    project's text it wrote stays the project's. The export holds the account's texts."""
+    writer = flow.human(make_client, migrated, "writer")
+    factory.membership(migrated, project_id(migrated), "admin", human_id=writer.id)
+    writer.patch("/me/briefings", {"global": {"markdown": "Mine."}})
+    writer.patch("/me/preferences", {"discuss_first": True})
+    writer.patch(f"{PROJECT}/briefings", {"project": {"markdown": "The project's."}})
+    exported = writer.get("/me/export").json()
+    assert exported["briefing_versions"] == [
+        {
+            "text": "global",
+            "version": 1,
+            "markdown": "Mine.",
+            "at": exported["briefing_versions"][0]["at"],
+        }
+    ]
+    assert exported["account"]["discuss_first"] is True
+    settings = owner.client.app.state.settings  # type: ignore[attr-defined]
+    with hub_events.transaction(migrated) as conn:
+        account_deletion.delete_account(conn, settings, writer.id)
+    with migrated.connect() as conn:
+        rows = conn.execute(select(t.briefing_text.c.scope, t.briefing_text.c.scope_id)).all()
+        versions = conn.execute(
+            select(t.briefing_text_version.c.scope).where(
+                t.briefing_text_version.c.scope_id == writer.id
+            )
+        ).all()
+        switch = conn.execute(
+            select(t.human.c.discuss_first).where(t.human.c.id == writer.id)
+        ).scalar_one()
+    assert ("account", writer.id) not in [tuple(r) for r in rows]
+    assert ("project", project_id(migrated)) in [tuple(r) for r in rows]
+    assert versions == [] and switch is False
+
+
+def test_a_project_role_named_like_a_built_in_one_keeps_its_own_guide(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """F): a project role that kept the name `marketing` reads its stored guide; the built-in
+    role's members read the project's text for `guides.role.marketing`, which is theirs."""
+    project_key = project_id(migrated)
+    kept = {"name": "marketing", "base": "writer", "description": "", "guide": "Kept.",
+            "guide_by": "maintainer"}  # fmt: skip
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).where(t.project.c.id == project_key).values(roles=[kept]))
+    builtin = flow.agent(make_client, owner, trust="member", role="marketing")
+    custom = factory.agent(migrated, project_key, owner.id, "marketing", trust="member")
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == custom.membership_id)
+            .values(role_base="writer")
+        )
+    owner.patch(f"{PROJECT}/briefings", {"guides": {"role": {"marketing": {"markdown": "Built."}}}})
+    mine = {x["layer"]: x["markdown"] for x in layers(migrated, builtin.id)}
+    theirs = {x["layer"]: x["markdown"] for x in layers(migrated, custom.agent_id)}
+    assert mine["guide_role"] == "Built."
+    assert theirs["guide_role"] == "Kept."
+
+
+@flat_rows("/me/briefings/versions")
+def test_the_account_text_versions_cost_the_same_for_3_and_for_30(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    count = [0]
+
+    def grow(n: int) -> None:
+        for _ in range(n):
+            count[0] += 1
+            written = owner.patch("/me/briefings", {"global": {"markdown": f"v{count[0]}"}})
+            assert written.status_code == 200, written.text
+
+    same_for_3_and_30(
+        migrated,
+        "/me/briefings/versions",
+        lambda: owner.get("/me/briefings/versions", params={"text": "global", "limit": 200}),
+        grow,
+    )
+
+
+@flat_rows("/projects/{}/{}/briefings/versions")
+def test_the_project_text_versions_cost_the_same_for_3_and_for_30(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    other = flow.human(make_client, migrated, "other")
+    factory.membership(migrated, project_id(migrated), "admin", human_id=other.id)
+    count = [0]
+
+    def grow(n: int) -> None:
+        for _ in range(n):  # two writers, so the writers' lookup is part of what is measured
+            count[0] += 1
+            who = owner if count[0] % 2 else other
+            written = who.patch(f"{PROJECT}/briefings", {"project": {"markdown": f"v{count[0]}"}})
+            assert written.status_code == 200, written.text
+
+    same_for_3_and_30(
+        migrated,
+        "/projects/{}/{}/briefings/versions",
+        lambda: owner.get(
+            f"{PROJECT}/briefings/versions", params={"text": "project", "limit": 200}
+        ),
+        grow,
     )

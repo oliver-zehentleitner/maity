@@ -21,6 +21,7 @@ from sqlalchemy import Connection, insert, or_, select, update
 from maity_hub import briefings, clock, events, project_roles, scopes
 from maity_hub import tables as t
 from maity_hub.errors import invalid
+from maity_hub.plain_text import plain
 from maity_hub.views import ts
 
 ACCOUNT, PROJECT = "account", "project"
@@ -220,7 +221,8 @@ def parse(scope: str, body: Any, project: Any | None = None) -> dict[str, str | 
     """A `PATCH` body (§6.28) as `{path: markdown or None}`: each text `{"markdown": "…"}` to
     set it or `null` to remove it; an empty text removes it too. Every error at once, as
     `invalid` with `details.fields.<path>`: `unknown` for a key the scope does not have,
-    `too_long` past the text's cap, `format` for anything that is not such a text."""
+    `too_long` past the text's cap, `control_character` for a character the plain-text rule
+    refuses (§1.7.1; line feed and tab stay), `format` for anything that is not such a text."""
     errors: dict[str, str] = {}
     found: dict[str, str | None] = {}
     if not isinstance(body, dict):
@@ -243,6 +245,11 @@ def parse(scope: str, body: Any, project: Any | None = None) -> dict[str, str | 
         markdown = value["markdown"]
         if len(markdown) > cap_of(path):
             errors[path] = "too_long"
+            return
+        if not plain(markdown, keep="\n\t"):
+            # §1.7.1, as the preferences: an agent reads it, so nothing in it may hide from the
+            # human who wrote it or who consents to it; a NUL is no text either.
+            errors[path] = "control_character"
             return
         found[path] = markdown or None
 
@@ -313,6 +320,42 @@ def write(
         )
     )
     return Text(scope, scope_id, path, markdown, version, by[0], by[1], now)
+
+
+def seed_onboarding(conn: Connection, project: Any) -> None:
+    """A project with an onboarding briefing (§6.1) and no `project` text yet, as an older pod
+    can leave it during a rolling deploy, gets that briefing as its `project` text first, with
+    the setting's version and writer: before anything is compared or written, so the text the
+    agents had is a stored version a hold can keep, never the setting that the write changes
+    next (the backfill's own copy, for a row it did not see)."""
+    c = t.briefing_text.c
+    found = conn.execute(
+        select(c.version).where(c.scope == PROJECT, c.scope_id == project.id, c.path == "project")
+    ).first()
+    value = (project.settings or {}).get("onboarding")
+    if found is not None or not isinstance(value, dict) or not value.get("briefing"):
+        return
+    stored = value.get("by")
+    by: dict[str, Any] = stored if isinstance(stored, dict) else {}
+    kind = str(by["kind"]) if by.get("kind") in ("human", "agent", "hub") else "unknown"
+    principal = by.get("id") if kind in ("human", "agent") else None
+    version = value.get("version")
+    values = {
+        "scope": PROJECT,
+        "scope_id": project.id,
+        "path": "project",
+        "markdown": value["briefing"],
+        "version": (
+            version
+            if isinstance(version, int) and not isinstance(version, bool) and version > 0
+            else 1
+        ),
+        "by_kind": kind,
+        "by_id": principal if isinstance(principal, str) else None,
+    }
+    now = clock.now()
+    conn.execute(insert(t.briefing_text).values(updated_at=now, **values))
+    conn.execute(insert(t.briefing_text_version).values(at=now, **values))
 
 
 def warnings_of(changed: list[Text]) -> list[dict[str, str]]:

@@ -19,6 +19,7 @@ from sqlalchemy import Connection, select, update
 from maity_hub import (
     briefing_firewall,
     briefing_texts,
+    clock,
     events,
     idempotency,
     namespace,
@@ -85,11 +86,16 @@ def apply(
     by: tuple[str, str | None],
     reach: list[str],
     actor_of: Callable[[str], Any],
+    before: briefing_firewall.Snapshot | None = None,
 ) -> list[Text]:
     """Write each changed text, emit its event in the projects it reaches, and tell the owners
-    of other owners' agents there of each layer that changed. The caller holds the lock of the
-    scope's owner."""
-    before = briefing_firewall.snapshot(conn, reach)
+    of other owners' agents there of each layer that changed. The caller holds the locks of
+    every project in `reach`, taken before the human's row (the project-before-account order
+    of `account_deletion`), so no join, removal or other write of those projects falls between
+    the comparison's two reads. `before`: a snapshot the caller took before it changed another
+    store of the same text (the onboarding setting, `from_onboarding`)."""
+    if before is None:
+        before = briefing_firewall.snapshot(conn, reach)
     changed = [
         text
         for path, markdown in sorted(changes.items())
@@ -125,6 +131,10 @@ def patch_account(
     changes = briefing_texts.parse(ACCOUNT, body)
 
     def action(conn: Connection) -> idempotency.Outcome:
+        # The projects first, then the human: the established order, and the comparison and
+        # the write under one set of locks (`apply`).
+        reach = briefing_texts.namespace_projects(conn, human_id)
+        events.lock_projects(conn, reach)
         conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
         changed = apply(
             conn,
@@ -132,7 +142,7 @@ def patch_account(
             human_id,
             changes,
             ("human", human_id),
-            briefing_texts.namespace_projects(conn, human_id),
+            reach,
             _member_actor(conn, caller),
         )
         shown = _answer(load_account(conn, human_id), changed)
@@ -191,10 +201,11 @@ def write_project(
     actor_member: int | None,
     *,
     mirror: bool = True,
+    before: briefing_firewall.Snapshot | None = None,
 ) -> list[Text]:
     """A project's texts, under its lock; the `project` text also into the onboarding setting
     (`mirror`), so that both say the same while the setting takes it."""
-    changed = apply(conn, PROJECT, project.id, changes, by, [project.id], lambda _: actor)
+    changed = apply(conn, PROJECT, project.id, changes, by, [project.id], lambda _: actor, before)
     if mirror and any(text.path == "project" for text in changed):
         onboarding_briefing(conn, project.id, changes["project"], actor, actor_member)
     return changed
@@ -208,18 +219,34 @@ def onboarding_briefing(
     actor_member: int | None,
 ) -> None:
     """The onboarding setting's `briefing` (§6.1) set to the `project` text, its `check_in_with`
-    kept, with the setting's own version and `project_updated`, as an onboarding `PATCH`
-    writes it."""
+    kept as it is, with the setting's own version and `project_updated`, as an onboarding
+    `PATCH` writes it. Only the briefing changes, so `check_in_with` is not checked again: a
+    target that became a guest since must not refuse a briefing."""
     project = events.lock_project(conn, project_id)
     current = onboarding.settings(project)
     if current.get("briefing") == markdown:
         return
-    body = onboarding.OnboardingIn(briefing=markdown, check_in_with=current.get("check_in_with"))
-    changed, stored, announcement = onboarding.replace_setting(conn, project, body, actor_member)
-    if not changed:
-        return
-    merged = {**(project.settings or {}), "onboarding": stored}
-    conn.execute(update(t.project).where(t.project.c.id == project_id).values(settings=merged))
+    content = {k: v for k, v in current.items() if k == "check_in_with"}
+    if markdown is not None:
+        content["briefing"] = markdown
+    writer = next(
+        (row for row in onboarding.members(conn, project_id) if row.id == actor_member), None
+    )
+    version = project.onboarding_version + 1
+    metadata = {
+        "version": version,
+        "by": onboarding.identity(writer) if writer is not None else onboarding.HUB_WRITER,
+        "updated_at": clock.rfc3339(clock.now()),
+    }
+    conn.execute(
+        update(t.project)
+        .where(t.project.c.id == project_id)
+        .values(
+            onboarding_version=version,
+            settings={**(project.settings or {}), "onboarding": {**content, **metadata}},
+        )
+    )
+    announcement = {**metadata, "check_in_with": content.get("check_in_with")}
     events.emit(
         conn,
         project_id,
@@ -231,14 +258,36 @@ def onboarding_briefing(
     )
 
 
-def from_onboarding(conn: Connection, project: Any, mine: Membership, caller: Caller) -> None:
+def before_onboarding(conn: Connection, project: Any) -> briefing_firewall.Snapshot:
+    """What other owners' agents have before an onboarding `PATCH` writes the setting: taken
+    while the setting still holds the old briefing, and with that briefing made a stored text
+    first where none was (`seed_onboarding`), so the comparison and any hold see the text the
+    agents had, or that they had none."""
+    return briefing_firewall.snapshot(conn, [project.id])
+
+
+def from_onboarding(
+    conn: Connection,
+    project: Any,
+    mine: Membership,
+    caller: Caller,
+    before: briefing_firewall.Snapshot | None = None,
+) -> None:
     """An onboarding `PATCH` that changed the setting's `briefing`: the `project` text follows
-    it, as its next version by the same writer (the other half of `write_project`'s mirror)."""
+    it, as its next version by the same writer (the other half of `write_project`'s mirror),
+    compared against `before`, which the `PATCH` took before it wrote the setting."""
     fresh = conn.execute(select(t.project).where(t.project.c.id == project.id)).one()
     markdown = onboarding.settings(fresh).get("briefing")
     by = ("human", mine.row.human_id) if mine.kind == "human" else ("agent", mine.principal_id)
     write_project(
-        conn, fresh, {"project": markdown or None}, by, caller.actor(mine.id), mine.id, mirror=False
+        conn,
+        fresh,
+        {"project": markdown or None},
+        by,
+        caller.actor(mine.id),
+        mine.id,
+        mirror=False,
+        before=before,
     )
 
 

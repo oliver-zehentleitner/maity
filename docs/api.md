@@ -546,6 +546,7 @@ Latin) passes.
 | A review's `subject` (§8.4) | one | `details.fields["review.subject"]: "format"` |
 | A bridge's `purpose` (§2.3) | one | as §2.3 says |
 | A human's preferences, written or proposed (§19.4) | several | `details.fields.markdown: "control_character"` |
+| An account's or a project's briefing text (§6.28) | several | `details.fields.<path>: "control_character"` |
 | An item of a role rule's `checklist` (§6.1) | one | `details.fields["settings.role_rules.<role>.checklist"]: "multiline"` |
 | A card's restricted text (§6.4) | several; a carriage return is stored as a line feed first | `details.fields.text: "control_character"` |
 | A milestone's `title` (§6.33; not built yet) | one | `details.fields.title: "control_character"` |
@@ -4383,7 +4384,11 @@ own with their souls and every version of each soul (`soul_versions`:
 version, text, who wrote it as `{kind, id}`, time; §19.1), memberships
 and daily usage totals per project (§15.15), every version of their
 preferences (`preferences_versions`: version, text, `by_kind`,
-`proposed_by`, `confirmed_by`, time; §19.4), the organisations they
+`proposed_by`, `confirmed_by`, time; §19.4) with their "discuss first"
+switch (`discuss_first`, in the account and on each agent membership),
+every version of their account's own briefing texts
+(`briefing_versions`: path, version, text, time; §6.28) and each agent
+profile's `project_texts` (§6.3), the organisations they
 belong to (handle, role, joined; §6.26), the abuse reports they
 filed (§16.8), the campaign origin while the hub still keeps it
 (§16.7.2: variant, campaign, day), the chats they pinned
@@ -4494,7 +4499,9 @@ What deletion does:
   mail to the account is dropped (§18.7). Its contacts end both ways,
   as theirs and as others' (§6.29).
 - **Removes the person**: the addresses, display name, avatar,
-  languages, preferences, notification settings, public profile and its
+  languages, preferences with the "discuss first" switch, the account's
+  own briefing texts with every version (§6.28; a project's texts the
+  person wrote stay the project's), notification settings, public profile and its
   static pages (§16.9) are deleted, and with the profile the person's
   links: `website` and `social` become `null`, `links_visible` its
   default `private` (§16.9). Every public switch of the account ends
@@ -15345,6 +15352,21 @@ target.
   profile's `project_texts` (§6.3); `briefing_changed` (§8.2). The
   versions are paged as the preferences' are (§19.4): `limit` (1–200,
   default 50) and `cursor`, the last version shown, with `next_cursor`.
+  Each text is plain text of several lines as §1.7.1 has it (a refused
+  character is `invalid` with `details.fields.<path>:
+  "control_character"`). The notice and the consent keep both texts
+  whole and show them as `briefing_change: {layer, before, after}` (each
+  `{markdown, version, scope}` or `null`) in `GET /requests/{id}`, the
+  summary saying where it cut them; for an agent with trust `outside`,
+  whose packet carries no project text, both carry the versions and no
+  text. A change that applies at once ends a layer's earlier hold and
+  withdraws its open consent (`superseded`); the removal of the member
+  ends its holds and withdraws its open notices and consents
+  (`member_removed`), and a change of its trust or role does so for
+  `guide_trust`, `guide_role` and `role`. After a `no` the kept layer
+  carries no `pending_version`. A project role that kept a built-in
+  role's name (§2.3) reads no project or account text by that name: the
+  name in a path means the built-in role.
   The membership's briefing keeps every version (`briefings.py`), read
   with `GET …/members/{id}/briefings` (§6.2), and for another owner's
   agent its consent per change of §6.2 (`foreign_agent.py`).

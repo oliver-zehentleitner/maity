@@ -31,7 +31,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select
 
-from maity_hub import briefing_texts, briefings, guide, project_roles, rules
+from maity_hub import briefing_texts, briefings, guide, project_roles, rules, scopes
 from maity_hub import tables as t
 from maity_hub.briefing_texts import ACCOUNT, PROJECT, Text
 from maity_hub.views import ts
@@ -170,12 +170,18 @@ def agents(conn: Connection, agent_ids: list[str]) -> dict[str, Agent]:
     return {r.id: Agent(r.owner_id, r.handle, bool(r.discuss_first), r.project_texts) for r in rows}
 
 
-def current(
-    ctx: Context, row: Any, agent: Agent | None, *, bridging: bool = False, restricted: bool = False
-) -> dict[str, Source]:
-    """Each layer's source as it applies now, before any hold: the layers of §6.28's table. The
-    `agent` layer's membership text is under `agent`; the "discuss first" sentence is not a
-    source of its own (`discuss_first`)."""
+def kept_name(custom: dict[str, Any] | None, role: str) -> bool:
+    """A project role that kept the name of a built-in role added after it (`marketing`, §2.3
+    "Marketing"): the name in a text's path means the built-in role (hub/context/trust.md
+    5073f174), so such a role reads no project or account text by its name."""
+    return custom is not None and role in scopes.ROLES
+
+
+def current(ctx: Context, row: Any, agent: Agent | None) -> dict[str, Source]:
+    """Each layer's source as it applies now, before any hold and before the fixed sentences
+    that end the role's guide (`with_sentences`): the layers of §6.28's table. The `agent`
+    layer's membership text is under `agent`; the "discuss first" sentence is not a source of
+    its own (`discuss_first`)."""
     project = ctx.project
     trust, role = row.trust, row.role
     base = getattr(row, "role_base", None)
@@ -192,31 +198,17 @@ def current(
         )
     if trust != "guest":  # a guest takes no cards (§5.2)
         found["guide_role"] = _role_guide(ctx, role, base)
-    sentences = [s for s, on in ((rules.BRIDGING, bridging), (rules.RESTRICTED, restricted)) if on]
-    if sentences:  # they end the role's guide, whatever its source (§2.3, §6.4)
-        was = found.get("guide_role")
-        text = " ".join(([was.markdown] if was is not None else []) + sentences)
-        found["guide_role"] = (
-            Source(
-                was.scope,
-                text,
-                was.text,
-                was.by_kind,
-                was.by_id,
-                was.version,
-                was.updated_at,
-                was.stored_handle,
-            )
-            if was is not None
-            else Source("hub", text)
-        )
     if agent is not None and foreign(ctx, agent.owner_id):
         found["own_owner_global"] = _stored(ctx.others.get(agent.owner_id or "", {}).get("global"))
     found["owner_global"] = _stored(ot.get("global"))
     custom = project_roles.custom_of(project, role, base)
-    found["role"] = first(
-        _stored(pt.get(f"roles.{role}")),
-        _stored(ot.get(f"roles.{role}")) if custom is None else None,
+    found["role"] = (
+        None
+        if kept_name(custom, role)
+        else first(
+            _stored(pt.get(f"roles.{role}")),
+            _stored(ot.get(f"roles.{role}")) if custom is None else None,
+        )
     )
     found["project"] = _stored(pt.get("project")) or (
         _onboarding(project) if "project" not in pt else None
@@ -232,6 +224,36 @@ def current(
             row.briefing_updated_at,
         )
     return {layer: source for layer, source in found.items() if source is not None}
+
+
+def with_sentences(
+    sources: dict[str, Source], *, bridging: bool = False, restricted: bool = False
+) -> dict[str, Source]:
+    """The bridge sentence and the restricted-text sentence end the role's guide, whatever its
+    source (§2.3, §6.4), a held version included: applied after the guide that applies is
+    chosen, never as part of a text a hold keeps or compares."""
+    sentences = [s for s, on in ((rules.BRIDGING, bridging), (rules.RESTRICTED, restricted)) if on]
+    if not sentences:
+        return sources
+    was = sources.get("guide_role")
+    text = " ".join(([was.markdown] if was is not None else []) + sentences)
+    return {
+        **sources,
+        "guide_role": (
+            Source(
+                was.scope,
+                text,
+                was.text,
+                was.by_kind,
+                was.by_id,
+                was.version,
+                was.updated_at,
+                was.stored_handle,
+            )
+            if was is not None
+            else Source("hub", text)
+        ),
+    }
 
 
 def _onboarding(project: Any) -> Source | None:
@@ -262,13 +284,14 @@ def _role_guide(ctx: Context, role: str, base: str | None) -> Source | None:
     guides moved, while no text was ever written for it, then its base's (§6.28)."""
     pt, ot = ctx.project_texts, ctx.owner_texts
     key = f"guides.role.{role}"
-    own = _stored(pt.get(key))
+    custom = project_roles.custom_of(ctx.project, role, base)
+    shared_name = kept_name(custom, role)
+    own = None if shared_name else _stored(pt.get(key))
     if own is not None:
         return own
-    custom = project_roles.custom_of(ctx.project, role, base)
     if custom is None:
         return _stored(ot.get(key)) or _hub(guide.ROLE.get(role))
-    if key not in pt and custom.get("guide"):
+    if (shared_name or key not in pt) and custom.get("guide"):
         # Copied by the backfill; a role whose guide was stored after it, as a test or an old
         # pod may write, still reads its own text until one is written here.
         return Source(
@@ -324,7 +347,7 @@ def assemble(
     agent = agents(conn, [row.agent_id]).get(row.agent_id) if row.agent_id else None
     if ctx is None:
         ctx = context(conn, project, {agent.owner_id} if agent and agent.owner_id else None)
-    now = current(ctx, row, agent, bridging=bridging, restricted=restricted)
+    now = current(ctx, row, agent)
     pending: dict[str, int | None] = {}
     absent: set[str] = set()
     if agent is not None and foreign(ctx, agent.owner_id):
@@ -332,7 +355,8 @@ def assemble(
             if hold.layer not in HELD_LAYERS:
                 continue
             waiting = now.get(hold.layer)
-            pending[hold.layer] = _pending(ctx, hold, waiting)
+            if hold.request_id is not None:  # after a `no` nothing waits (§6.28)
+                pending[hold.layer] = _pending(ctx, hold, waiting)
             held = kept(conn, ctx, row, agent, hold)
             if held is None:
                 now.pop(hold.layer, None)
@@ -340,7 +364,7 @@ def assemble(
             else:
                 now[hold.layer] = held
     return Assembled(
-        now,
+        with_sentences(now, bridging=bridging, restricted=restricted),
         pending,
         discuss_first(row, agent),
         agent.owner_handle if agent else None,
@@ -356,7 +380,9 @@ def kept(conn: Connection, ctx: Context, row: Any, agent: Agent | None, hold: An
         return _stored(
             briefing_texts.version_of(conn, hold.scope, hold.scope_id, hold.path, hold.version)
         )
-    if hold.scope is None:
+    if hold.scope is None or hold.layer == "project":
+        # A project briefing is kept as a stored version only (`seed_onboarding` makes one
+        # before any change): the onboarding setting may already say the new text.
         return None
     bare = Context(ctx.project, ctx.owner_human, ctx.project_owners, {}, {}, ctx.others)
     return current(bare, row, agent).get(hold.layer)
@@ -378,8 +404,6 @@ def roles_view(conn: Connection, project: Any) -> dict[str, Any]:
     """`GET …/roles` (§2.3): each built-in role's guide as `guide_role` resolves it in the
     project (the project's text, the owner's account text, the hub's default), and each project
     role's own guide, the project's text where one was written, else as it was stored."""
-    from maity_hub import scopes
-
     ctx = context(conn, project)
     builtin = [
         {
@@ -470,11 +494,13 @@ def layers(conn: Connection, built: Assembled, *, view: bool = False) -> dict[st
     return {"notice": NOTICE, "layers": items}
 
 
-def legacy(conn: Connection, built: Assembled) -> dict[str, Any]:
+def legacy(conn: Connection, built: Assembled, *, outside: bool = False) -> dict[str, Any]:
     """The packet's fields of before the layers, from the same assembly (req-yg92aqzf1knw):
     `guide` `{trust, role, guide_by}` from the two guide layers, `guide_by` the handle of a
     human's text; and `briefing` with `briefing_source`, `briefing_by`, `briefing_version`
-    from the membership's own text, else the project's briefing."""
+    from the membership's own text, else the project's briefing. An agent from outside
+    (`outside`, trust `outside`, §2.3) gets its own text only, never the project's: the rule
+    of the packet, which the view of §19.3.1 applies too, so neither shows its owner more."""
     sources = built.sources
     trust, role = sources.get("guide_trust"), sources.get("guide_role")
     shown = [s for s in (role, sources.get("agent"), sources.get("project")) if s is not None]
@@ -498,7 +524,7 @@ def legacy(conn: Connection, built: Assembled) -> dict[str, Any]:
             "briefing_by": writers.get(own.by_id) if own.by_id else None,
             "briefing_version": own.version,
         }
-    elif common is not None:
+    elif common is not None and not outside:
         by = HUB_WRITER if common.by_kind == "hub" else _by(common, writers)
         out["briefing"] = {
             "briefing": common.markdown,

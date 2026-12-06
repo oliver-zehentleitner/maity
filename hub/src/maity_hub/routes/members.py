@@ -971,6 +971,13 @@ def apply_patch(
         # A signature that stopped counting before this change goes first, so that a
         # raise never brings it back (§6.4); the one this change ends goes below.
         cards.drop_signatures(conn, change.project.id, member_id, change.actor)
+        from maity_hub import briefing_firewall
+
+        # A held guide or role briefing was the old trust's or role's text (§6.28): it ends,
+        # with its open request, and the new one's layers apply.
+        briefing_firewall.release(
+            conn, target.id, change.actor, layers=briefing_firewall.ROLE_LAYERS
+        )
     if changed:
         columns = {k: v for k, v in changed.items() if k != "briefing"}
         if "reports_to" in changed:
@@ -1725,6 +1732,9 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
     )
     foreign_agent.withdraw_open(conn, target.id, change.actor, "member_removed")
     cross_owner.withdraw_for_member(conn, target.id, change.actor)  # §6.2 "Pending"
+    from maity_hub import briefing_firewall
+
+    briefing_firewall.release(conn, target.id, change.actor)  # its holds and notices (§6.28)
     withdraw_owners_round(conn, target.id, change.actor)  # §20.7
     return_held_by(conn, target.id, change.by)  # §7
     bridges.end_for_member(conn, target.id, change.actor, "member_removed")  # §2.3

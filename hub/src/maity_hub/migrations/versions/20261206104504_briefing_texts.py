@@ -13,7 +13,9 @@ first" and an agent profile's `project_texts` (docs/api.md §6.28, §6.3, §19.4
 Backfill, additive: each project's onboarding briefing (`settings.onboarding.briefing`, §6.1)
 becomes its `project` text with the setting's `version`, writer and time; each project role's
 stored guide (`project.roles[].guide`, kept since `PUT …/roles` refused it, §2.3) becomes its
-`guides.role.<name>` text, version 1, its writer found by the stored handle. Nothing is taken
+`guides.role.<name>` text, version 1, its writer found by the stored handle; a project role that
+kept a built-in role's name (`marketing`, §2.3) is left out, since that path means the
+built-in role, and its stored guide stays the one it reads. Nothing is taken
 out: both stay where they are, so a hub of the revision before reads what it read. The two
 are copies at this point, and the hub keeps the onboarding briefing equal to the `project`
 text while the setting still takes it (the transition of req-yg92aqzf1knw).
@@ -60,7 +62,18 @@ project = sa.table(
     sa.column("settings", JSON_VALUE),
     sa.column("roles", JSON_VALUE),
 )
+# The built-in roles at this revision (maity_hub.scopes.ROLES), inlined so that a later role
+# does not change what this revision wrote.
+BUILTIN_ROLES = frozenset(
+    {
+        "coder", "reviewer", "tester", "designer", "ops", "writer", "marketing", "proxy",
+        "manager", "red-team", "blue-team", "purple-team", "expert", "steward",
+    }
+)  # fmt: skip
 human = sa.table("human", sa.column("id", sa.String(ID)), sa.column("handle", sa.String(64)))
+alias = sa.table(
+    "handle_alias", sa.column("human_id", sa.String(ID)), sa.column("handle", sa.String(64))
+)
 
 
 def upgrade() -> None:
@@ -175,7 +188,15 @@ def _writer(by: Any) -> tuple[str, str | None]:
 
 def rows(bind: sa.Connection, now: datetime) -> list[dict[str, Any]]:
     """The texts the backfill writes, one dict per text, in project order."""
-    handles = {h: i for i, h in bind.execute(sa.select(human.c.id, human.c.handle))}
+    # A writer by any handle it had: its current one first, then its former ones (§6.24), so a
+    # guide whose author was renamed since keeps its author.
+    handles = {
+        h: i
+        for i, h in bind.execute(
+            sa.select(alias.c.human_id, alias.c.handle).where(alias.c.human_id.isnot(None))
+        )
+    }
+    handles.update({h: i for i, h in bind.execute(sa.select(human.c.id, human.c.handle))})
     found: list[dict[str, Any]] = []
     for project_id, settings, roles in bind.execute(
         sa.select(project.c.id, project.c.settings, project.c.roles).order_by(project.c.id)
@@ -192,7 +213,13 @@ def rows(bind: sa.Connection, now: datetime) -> list[dict[str, Any]]:
                     "scope_id": project_id,
                     "path": "project",
                     "markdown": briefing,
-                    "version": version if isinstance(version, int) and version > 0 else 1,
+                    "version": (
+                        version
+                        if isinstance(version, int)
+                        and not isinstance(version, bool)
+                        and version > 0
+                        else 1
+                    ),
                     "by_kind": kind,
                     "by_id": principal,
                     "at": _when(onboarding.get("updated_at"), now),
@@ -201,6 +228,10 @@ def rows(bind: sa.Connection, now: datetime) -> list[dict[str, Any]]:
         for role in _json(roles) or []:
             guide = role.get("guide") if isinstance(role, dict) else None
             if not isinstance(guide, str) or not guide or not isinstance(role.get("name"), str):
+                continue
+            if role["name"] in BUILTIN_ROLES:
+                # A project role that kept a built-in role's name: the path means the built-in
+                # role, so its guide stays where it is stored and is read from there.
                 continue
             writer = handles.get(role.get("guide_by"))
             found.append(

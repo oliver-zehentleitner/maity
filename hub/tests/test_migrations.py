@@ -3169,6 +3169,7 @@ def test_briefing_texts_copy_the_onboarding_briefing_and_stored_guides_and_keep_
     leaves the setting and the guides, and the upgrade copies them again."""
     from sqlalchemy import inspect, select, update
 
+    from maity_hub import clock
     from maity_hub import tables as t
     from tests import factory
 
@@ -3192,7 +3193,15 @@ def test_briefing_texts_copy_the_onboarding_briefing_and_stored_guides_and_keep_
         {"name": "bare", "base": "coder", "description": "", "guide": "", "guide_by": None},
         {"name": "lost", "base": "writer", "description": "", "guide": "Gone.",
          "guide_by": "nobody"},
+        # A former handle of the author still finds them (§6.24).
+        {"name": "renamed", "base": "writer", "description": "", "guide": "Old name.",
+         "guide_by": "old-o"},
+        # A project role that kept a built-in role's name: its path would be the built-in
+        # role's, so it is not copied and keeps reading its stored guide.
+        {"name": "marketing", "base": "writer", "description": "", "guide": "Kept.",
+         "guide_by": "o"},
     ]  # fmt: skip
+    flagged = factory.project(engine, "beta")  # a version that is a JSON boolean
     with engine.begin() as conn:
         row = conn.execute(select(t.project.c.settings).where(t.project.c.id == project_id))
         settings = {**(row.scalar_one() or {}), "onboarding": onboarding}
@@ -3200,6 +3209,16 @@ def test_briefing_texts_copy_the_onboarding_briefing_and_stored_guides_and_keep_
             update(t.project)
             .where(t.project.c.id == project_id)
             .values(settings=settings, roles=roles)
+        )
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == flagged)
+            .values(settings={"onboarding": {"briefing": "Beta.", "version": True}})
+        )
+        conn.execute(
+            t.handle_alias.insert().values(
+                human_id=owner, scope="human", handle="old-o", created_at=clock.now()
+            )
         )
     for _ in range(2):  # up, down, up
         migrate(engine)
@@ -3219,7 +3238,11 @@ def test_briefing_texts_copy_the_onboarding_briefing_and_stored_guides_and_keep_
             (project_id, "project"),
             (project_id, "guides.role.legal"),
             (project_id, "guides.role.lost"),
+            (project_id, "guides.role.renamed"),
+            (flagged, "project"),
         }
+        assert texts[(project_id, "guides.role.renamed")].by_id == owner
+        assert texts[(flagged, "project")].version == 1  # `true` is no version
         assert all(scope_id != plain for scope_id, _ in texts)
         text = texts[(project_id, "project")]
         assert (text.scope, text.markdown, text.version) == ("project", onboarding["briefing"], 3)
@@ -3231,7 +3254,7 @@ def test_briefing_texts_copy_the_onboarding_briefing_and_stored_guides_and_keep_
         )  # fmt: skip
         lost = texts[(project_id, "guides.role.lost")]
         assert (lost.by_kind, lost.by_id) == ("unknown", None)
-        assert len(versions) == 3
+        assert len(versions) == 5
         assert kept.settings["onboarding"] == onboarding and kept.roles == roles  # left in place
         downgrade(engine, _before(engine, rev))
         tables = inspect(engine).get_table_names()

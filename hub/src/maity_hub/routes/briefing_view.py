@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, select
 
 from maity_hub import (
+    access,
     avatars,
     bridges,
     briefing_layers,
@@ -190,7 +191,9 @@ def _view(
         bridging=bridging,
         restricted=told.id in restricted.resolve(conn, project),
     )
-    legacy = briefing_layers.legacy(conn, built)
+    # The target's own rule: an agent from outside gets the project's briefing in no packet,
+    # so the view shows its owner none either (§19.3.1: no right of its own).
+    legacy = briefing_layers.legacy(conn, built, outside=access.reads_from_outside(told))
     outside = {
         **legacy["briefing"],
         "discuss_first": built.discuss_first,
