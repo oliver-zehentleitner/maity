@@ -2691,6 +2691,8 @@
   "mail.password_reset": "Autoriser la réinitialisation du mot de passe par e-mail",
   "mail.password_reset.hint.mailbox": "Désactivez cette option si un agent ou quelqu'un d'autre peut lire cette boîte mail : qui la lit peut définir votre mot de passe. La désactiver annule un lien déjà envoyé.",
   "mail.password_reset.hint.totp": "Une réinitialisation par e-mail demande aussi un code de votre application d'authentification. La désactiver annule un lien déjà envoyé.",
+  "mail.paths.step_up": "La réactivation d'un lien de connexion ou de la réinitialisation du mot de passe par e-mail",
+  "mail.paths.forbidden.not_in_good_standing": "cette session n'est pas confirmée, elle ne peut donc pas réactiver un lien de connexion ni la réinitialisation du mot de passe par e-mail. Connectez-vous avec votre mot de passe, ou confirmez cette session depuis une autre : {link}.",
   "mail.hold_while_online": "Pas d'e-mail tant que je suis en ligne dans l'application web",
   "mail.hold_while_online.hint": "Les e-mails envoyés « Immédiatement » attendent tant que vous utilisez le tableau de bord. Quelques minutes après l'avoir quitté, seul ce que vous n'avez pas lu est envoyé.",
   "mail.time.invalid": "Une heure au format HH:MM, de 00:00 à 23:59.",

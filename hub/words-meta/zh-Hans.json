@@ -435,6 +435,14 @@
     "en": "9bb8fee2e033a643",
     "text": "1b4b929556809748"
   },
+  "notify.mail_path_password_reset": {
+    "en": "8ba1ba8754b0516e",
+    "text": "980954664a579046"
+  },
+  "notify.mail_path_sign_in_link": {
+    "en": "8250ab3c6d25e25f",
+    "text": "8afa4c7854064a20"
+  },
   "notify.mentioned": {
     "en": "1c63ac02a50bed90",
     "text": "a851950dbec22edc"

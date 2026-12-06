@@ -1586,13 +1586,24 @@ def body_text(src, code, body, at, depth=0):
     """A call's body as written, with the value of every name in it put beside it, names in those
     too, three deep: a key behind a variable (`{ email: patch }`) is read (xyfr at #1547). A name is
     resolved by the blocks around the call (declaration_of), not by the last `const` of that name in
-    the file (4hch at #1566); a parameter or a reassignment is not followed."""
+    the file (4hch at #1566); a parameter or a reassignment is not followed. A key given to such a
+    name afterwards, `patch.sign_in_link = …` between its declaration and the call, is put beside it
+    too, the key alone, where that statement sees the same binding (js/notify-settings.js builds
+    its body so)."""
     if depth >= 3:
         return body
     names = set(re.findall(r"(?<![\w$.])[A-Za-z_$][\w$]*", body))
     blocks = brace_blocks(code)
-    more = [bound_value(src, code, declaration_of(code, blocks, name, at)) for name in sorted(names)]
-    return body + " " + " ".join(body_text(src, code, x, at, depth + 1) for x in more if x)
+    more, keys = [], []
+    for name in sorted(names):
+        declared = declaration_of(code, blocks, name, at)
+        more.append(bound_value(src, code, declared))
+        if declared is None:
+            continue
+        given = re.compile(r"(?<![\w$.])" + re.escape(name) + r"\s*\.\s*([A-Za-z_$][\w$]*)\s*=(?![=>])")
+        keys += [g.group(1) for g in given.finditer(code, declared, at)
+                 if declaration_of(code, blocks, name, g.start()) == declared]
+    return " ".join([body] + keys + [body_text(src, code, x, at, depth + 1) for x in more if x])
 
 
 def bound_value(src, code, name_at):
@@ -1850,8 +1861,10 @@ def check_step_up():
             if not hits:
                 continue
             if len(hits) == 1 and hits[0][1]:
+                # `body` is one key or a list of them: the call counts when it names any.
+                keys = hits[0][1] if isinstance(hits[0][1], list) else [hits[0][1]]
                 body = body_text(src, code, src[end + 1:call_end(code, m.end())], m.start())
-                if not re.search(r"\b" + re.escape(hits[0][1]) + r"\b", body):
+                if not any(re.search(r"\b" + re.escape(key) + r"\b", body) for key in keys):
                     continue
             if not asks_first(code, m.start(), src):
                 finding(path, code.count("\n", 0, m.start()) + 1,

@@ -2641,6 +2641,8 @@
   "mail.password_reset": "允许通过邮件重置密码",
   "mail.password_reset.hint.mailbox": "如果代理或其他任何人能读这个邮箱，请关闭此项：能读它的人可以设置你的密码。关闭后，已发送的链接失效。",
   "mail.password_reset.hint.totp": "通过邮件重置时也需要验证器应用中的验证码。关闭后，已发送的链接失效。",
+  "mail.paths.step_up": "重新开启邮件登录链接或通过邮件重置密码",
+  "mail.paths.forbidden.not_in_good_standing": "此会话尚未确认，因此不能重新开启邮件登录链接或通过邮件重置密码。请使用密码登录，或从另一个会话确认此会话：{link}。",
   "mail.hold_while_online": "我在网页应用中在线时不发送邮件",
   "mail.hold_while_online.hint": "“立即”发送的邮件会在你使用控制台期间暂缓。离开几分钟后，只会发送你还没读过的内容。",
   "mail.time.invalid": "时间格式为 HH:MM，从 00:00 到 23:59。",
