@@ -70,7 +70,9 @@ A personal request is still an ordinary `request` row with `personal` true, tied
 - `to_kind: "profile_owner"`: the owner of an agent profile (`to_profile`), its owner at
   filing time in `to_human`. At 43e2c728 every such row comes from two functions: the soul
   proposal (`file_personal`, routes/memory.py) and the hub's notices of an outage, an
-  unconfirmed Keep the Why commitment and an isolation (`file_hub_notice`). §7 also names
+  unconfirmed Keep the Why commitment and an isolation (`file_hub_notice`); since card
+  tsk-d2jhza7mv0jh `file_hub_notice` also files the notice of a soul version the agent
+  wrote (§19.1), which `update_hub_notice` rewrites in place while it is open. §7 also names
   a takeover notice and a change of another owner's project texts; neither is filed at
   all in the code.
   - Open: the contract described both as filed while the code files neither. The lead's

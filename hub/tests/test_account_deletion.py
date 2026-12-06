@@ -884,6 +884,44 @@ def test_old_event_payloads_show_the_deleted_account(
     assert "Human pat" in str(stored)
 
 
+def test_the_soul_texts_in_requests_go_with_the_account(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """§19.1: the soul goes with the account, and so does every copy of its text in a
+    request: a seen notice, an open one, and a soul proposal."""
+    w = world(make_client, migrated, moment)
+    pat, agent = w["pat"], w["agent"]
+
+    def write(markdown: str, base: int) -> None:
+        answer = agent.client.put(
+            "/api/v1/me/soul",
+            json={"markdown": markdown, "base_version": base},
+            headers=agent.auth | agent.key(),
+        )
+        assert answer.status_code == 200, answer.text
+
+    write("secret soul one", 0)
+    seen = [r for r in pat.get("/requests").json()["items"] if r.get("filed_by") == "hub"]
+    assert pat.post(f"/requests/{seen[0]['id']}/answer", {"reply_id": "seen"}).status_code == 200
+    write("secret soul two", 1)
+    proposed = agent.post("/me/soul/proposals", {"markdown": "secret soul three", "reason": "r"})
+    assert proposed.status_code == 202, proposed.text
+    assert press(pat, requested(pat, migrated)).status_code == 200
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.request.c.status, t.request.c.proposal).where(
+                t.request.c.to_profile == agent.id
+            )
+        ).all()
+    kinds = sorted(row.proposal["kind"] for row in rows)
+    assert kinds == ["soul", "soul_notice", "soul_notice"]
+    assert {row.status for row in rows} >= {"answered", "withdrawn"}
+    for row in rows:
+        assert "secret soul" not in str(row.proposal)
+        keys = ("markdown",) if row.proposal["kind"] == "soul" else ("old", "new", "diff")
+        assert all(row.proposal[key] is None for key in keys)
+
+
 def test_tombstoned_profiles_lose_git_identity_and_soul(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:

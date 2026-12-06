@@ -302,6 +302,7 @@ window.Maity = window.Maity || {};
       const fieldOf = { daily_at: dailyAt, quiet_hours: quietFrom };
       const fail = (field, text) => { errors[field].textContent = text; fieldOf[field].setAttribute("aria-invalid", "true"); };
       const button = h("button", { type: "submit" }, M.t("notify.save"));
+      const stepSlot = h("div", { class: "step-up-slot", hidden: true });
       const form = h("form", {
         class: "mail-modes-form",
         novalidate: true,
@@ -334,11 +335,22 @@ window.Maity = window.Maity || {};
           button.disabled = true;
           status.busy(M.t("notify.saving"));
           try {
-            settings = await M.api.patch("/me/notification-settings", { email: patch });
+            // Turning sign_in_link or password_reset back on is a sensitive call (§2.8.4, §18.4):
+            // the hub asks for the second factor then, and only then.
+            settings = await M.stepUp.run(() => M.api.patch("/me/notification-settings", { email: patch }), stepSlot, M.t("mail.paths.step_up"));
             saved(settings);
             draw();
             status.ok(M.t("notify.saved"));
           } catch (err) {
+            if (err.code === "cancelled") { status.done(); button.disabled = false; return; }
+            // A session not in good standing turns neither back on (§18.4): said with the way to the sessions.
+            if (err.code === "forbidden" && err.details && err.details.reason === "not_in_good_standing") {
+              status.fail(M.t("notify.not_saved"), { message: "" });
+              append(status.el, M.tn("mail.paths.forbidden.not_in_good_standing", {
+                link: h("a", { href: "/account/security/sessions" }, M.t("mail.address.held_link")) }));
+              button.disabled = false;
+              return;
+            }
             const fields = M.dom.invalidFields(err) || {};
             Object.keys(fields).forEach((name) => {
               const kind = /^email\.kinds\.(\w+)/.exec(name);
@@ -369,7 +381,7 @@ window.Maity = window.Maity || {};
       h("p", { class: "hint" }, M.t("mail.sign_in_link.hint")),
       h("label", { class: "check", for: "mail-password-reset" }, reset, " " + M.t("mail.password_reset")),
       resetHint,
-      button);
+      stepSlot, button);
       const byKind = (k) => form.querySelector("#mail-mode-" + k + "-error");
       append(clear(box),
         h("h3", { id: "mail-modes-title" }, M.t("mail.modes.title")),

@@ -107,6 +107,8 @@
   "notify.jf_no_moderator": "例会已跳过，无人主持：{topic}",
   "notify.jf_reported": "例会报告：{topic}",
   "notify.mail_disabled": "发往 {address} 的邮件在失败 3 次后已停用",
+  "notify.mail_path_password_reset": "已重新开启通过邮件重置密码：{os} 上的 {browser}，{ip}",
+  "notify.mail_path_sign_in_link": "已重新开启邮件登录链接：{os} 上的 {browser}，{ip}",
   "notify.mentioned": "{who} 在 {chat} 中提到了你",
   "notify.moderated": "审核管理：{action} — {type}",
   "notify.password_changed": "密码已更改：{os} 上的 {browser}，{ip}",

@@ -3645,7 +3645,8 @@ def file_hub_notice(
     """A notice the hub files to the owner of agent profile `agent_id` on the agent's
     behalf (`filed_by: hub`, §7): class `info`, one option `seen`, `asked_by` the agent's
     member with no instance. Its events reach the owner only, and only when a member. The
-    notice of an outsider's claim request carries the card and `claim_notice` (§6.5).
+    notice of an outsider's claim request carries the card and `claim_notice` (§6.5); the
+    notice of a soul change its texts as a `proposal` of its own kind (§19.1).
     `consent`: a `consent` request instead, answered `go` or `no`, whose `proposal` its
     answer settles (a briefing layer of another owner's agent, §6.28)."""
     if proposal is not None:
@@ -3691,6 +3692,22 @@ def file_hub_notice(
         subject=("request", request_id),
     )
     return request_id
+
+
+def update_hub_notice(
+    conn: Connection, request_id: str, title_text: str, summary: str, proposal: dict[str, Any]
+) -> bool:
+    """Rewrite a hub notice that is still open in place (§19.1: a further soul version before
+    the owner has seen the notice): its title, summary and proposal. No event and no record:
+    the owner was told once and reads the current state when they open it. False when it is
+    no longer open (seen or withdrawn since it was read); the caller then files a new one."""
+    proposals.check_kind(proposal)
+    done = conn.execute(
+        update(t.request)
+        .where(t.request.c.id == request_id, t.request.c.status == "open")
+        .values(title=title_text[: t.TITLE], summary=summary, proposal=proposal)
+    ).rowcount
+    return bool(done == 1)
 
 
 def file_lapse(

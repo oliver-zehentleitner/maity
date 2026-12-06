@@ -61,12 +61,13 @@ class Membership:
     bridged: bool = False  # a bridge calls as this agent, with `Maity-For` (§2.3)
     go: proxy_go.ProxyGo | None = None  # a proxy's call: the owner's go for it (§2.3)
     # A bridge's call: its own membership's hidden windows (§6.2), which the reads hide beside
-    # the served agent's. `row` is then the agent's row with both (`events.carried_row`), also
-    # after a `replace` with a row read again.
+    # the served agent's. `row` is then the agent's row as the bridge reads it, with both
+    # windows and without what `owner` and `admin` add (`events.carried_row`), also after a
+    # `replace` with a row read again.
     bridge_windows: tuple[dict[str, int], ...] = ()
 
     def __post_init__(self) -> None:
-        if self.bridge_windows:
+        if self.bridged:
             from maity_hub.events import carried_row
 
             object.__setattr__(self, "row", carried_row(self.row, self.bridge_windows))

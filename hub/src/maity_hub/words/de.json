@@ -107,6 +107,8 @@
   "notify.jf_no_moderator": "Jour fixe ausgefallen, niemand moderiert: {topic}",
   "notify.jf_reported": "Jour-fixe-Bericht: {topic}",
   "notify.mail_disabled": "Mail an {address} nach 3 Fehlern deaktiviert",
+  "notify.mail_path_password_reset": "Passwort-Zurücksetzen per Mail wieder eingeschaltet: {browser} auf {os}, {ip}",
+  "notify.mail_path_sign_in_link": "Anmelde-Link per Mail wieder eingeschaltet: {browser} auf {os}, {ip}",
   "notify.mentioned": "{who} hat dich in {chat} erwähnt",
   "notify.moderated": "Moderation: {action} — {type}",
   "notify.password_changed": "Passwort geändert: {browser} auf {os}, {ip}",

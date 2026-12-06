@@ -979,6 +979,28 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     record_type=row.type,
                 )
             )
+        elif row.type == records.MAIL_PATH_ON:
+            # `path` is one of the two `preferences.MAIL_PATHS`.
+            reset = data.get("path") == "password_reset"
+            items.append(
+                Item(
+                    kind="security",
+                    at=row.at,
+                    record=row.n,
+                    title=_cut(
+                        where.say(
+                            "mail_path_password_reset" if reset else "mail_path_sign_in_link",
+                            browser=data.get("browser") or where.say("a_browser"),
+                            os=data.get("os") or where.say("unknown_os"),
+                            ip=data.get("ip") or "?",
+                        )
+                    ),
+                    target={"type": "settings", "id": "notifications"},
+                    url=_url(where, "/account/notifications"),
+                    read=row.read_at is not None,
+                    record_type=row.type,
+                )
+            )
         elif row.type == "forge_access_changed":
             change = data.get("change")
             if change not in records.FORGE_SECURITY:

@@ -82,15 +82,24 @@ session as when it asked, and the answering human as `confirmed_by`. A
 store that filled up in the meantime refuses the go with `memory_full`,
 and the answer rolls back.
 
-A soul proposal now uses the same registry with kind `soul`, carried by a
-personal request to `profile_owner:<agent id>`. Only its owner answers it,
-through the personal routes, even without a project membership. The shared
-personal guards keep it out of project lists and answers; its events carry
-ids and status only. Settlement calls the existing versioned soul writer,
-with the proposing agent as `by` and the human as `confirmed_by`. Its captured
-`base_version` is advisory: §19.1 explicitly permits the owner to accept an
-older proposal over a newer soul. Team entry instance provenance remains a
-separate follow-up: `by.instance` is still null, with the session recorded.
+The agent writes its soul itself with `PUT /me/soul` since card
+tsk-d2jhza7mv0jh (§19.1). The superseded soul proposal (`POST
+/me/soul/proposals`, served unchanged until v2 under §1.6) still uses the
+same registry with kind `soul`, carried by a personal request to
+`profile_owner:<agent id>`. Only its owner answers it, through the personal
+routes, even without a project membership. The shared personal guards keep
+it out of project lists and answers; its events carry ids and status only.
+Settlement calls the versioned soul writer, with the proposing agent as
+`by` and the human as `confirmed_by`, and files no notice. Its captured
+`base_version` is advisory: the go replaces whatever version is current.
+The owner's notice of a version the agent writes reuses the registry too,
+with kind `soul_notice`: the request's `proposal` column carries the text
+the owner last saw, the current text and the diff, which only `GET
+/requests/{id}` shows (as `soul_change`), and its `seen` settles nothing.
+That needs no column of its own and keeps the texts out of lists, events
+and records, as the personal guards already do for a proposal. Team entry
+instance provenance remains a separate follow-up: `by.instance` is still
+null, with the session recorded.
 
 **Reason:** a column and a settle hook per proposal kind would grow
 apart with every feature that needs a human's go. The answer route lets

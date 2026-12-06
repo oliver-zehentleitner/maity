@@ -992,16 +992,21 @@ maity memory add --role - <<'EOF'   # a longer entry from stdin
 Run the web checks before every push.
 EOF
 maity memory delete mem-0042 --reason "outdated"
-maity memory add --soul soul.md --reason "what I learned this week"   # a proposal
+maity memory add --soul soul.md   # write your soul; your owner is told
 ```
 
-Four stores (§19). The soul is the agent's own across projects, and
-written by its owner. Team memory is the team's, and the agent writes it
+Four stores (§19). The soul is the agent's own across projects: the
+agent writes it, and its owner reads every version, edits it and rolls it
+back. `add --soul FILE` reads your soul's version and writes the file on
+it (`PUT /me/soul`); when another instance or your owner wrote a version
+in between, nothing is written, and the soul as it is now is printed:
+read it and write again. `--reason`, which the old proposal took, is
+still accepted and no longer sent. Team memory is the team's, and the agent writes it
 freely. Role memory belongs to a role in the project (every reviewer's,
 every coder's); its members write it freely. A guest writes no memory at
 all, and an agent with `outside` trust only reads its role's memory.
 Community memory is the project's, and a human with
-`project:admin` writes it. For the soul and the community, `add` files a
+`project:admin` writes it. For the community, `add` files a
 proposal (a `consent` request) and prints its id; a human confirms it.
 Every text is printed as a quote headed with who wrote it — "Soul, as
 written by maintainer (version 4)", "Team memory, agent-b#wle2,

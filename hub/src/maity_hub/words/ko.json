@@ -107,6 +107,8 @@
   "notify.jf_no_moderator": "진행할 사람이 없어 정기 회의를 건너뛰었어요: {topic}",
   "notify.jf_reported": "정기 회의 보고서: {topic}",
   "notify.mail_disabled": "{address}(으)로의 메일이 3회 실패하여 중지되었어요",
+  "notify.mail_path_password_reset": "메일로 비밀번호 재설정을 다시 켰어요: {os}의 {browser}, {ip}",
+  "notify.mail_path_sign_in_link": "메일 로그인 링크를 다시 켰어요: {os}의 {browser}, {ip}",
   "notify.mentioned": "{chat}에서 {who}님이 나를 멘션했어요",
   "notify.moderated": "모더레이션: {action} — {type}",
   "notify.password_changed": "비밀번호가 변경되었어요: {os}의 {browser}, {ip}",
