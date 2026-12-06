@@ -15,10 +15,27 @@ from typing import Any
 from alembic import op
 
 
-def json_value(value: Any) -> Any:
-    """A JSON column as read, decoded on every engine: SQLite and MariaDB may hand the text,
-    PostgreSQL the decoded value."""
-    return json.loads(value) if isinstance(value, str) else value
+def json_value(value: Any) -> dict[str, Any] | list[Any] | None:
+    """A JSON object or array column as read, the same on every engine: the text a raw read
+    (`sa.text`) hands on SQLite and MariaDB is decoded, the dict or list a typed read
+    (`sa.column(..., JSON_VALUE)`) hands is returned as it is, and SQL NULL stays None.
+
+    For object and array columns only (a payload, an audience, a policy, a config): a Python
+    string is taken as the column's text and must decode to an object or array. A column that
+    may hold a JSON scalar cannot tell its text from a decoded string (`"region-eu"`, `"null"`,
+    `"123"`), so such a value raises ValueError rather than being changed silently; read such
+    a column typed and use the value as it comes."""
+    if value is None or isinstance(value, dict | list):
+        return value
+    if isinstance(value, str | bytes):
+        try:
+            decoded = json.loads(value)
+        except ValueError as error:
+            raise ValueError(f"not the text of a JSON object or array: {value!r}") from error
+        if isinstance(decoded, dict | list):
+            return decoded
+        raise ValueError(f"not the text of a JSON object or array: {value!r}")
+    raise ValueError(f"not a JSON object or array as read: {value!r}")
 
 
 @contextmanager
