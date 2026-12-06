@@ -55,26 +55,88 @@ def test_what_is_no_name_of_any_kind(value: str) -> None:
         assert not pattern.fullmatch(value)
 
 
-def _hub_pattern(path: str, name: str) -> list[str]:
-    text = (HUB / path).read_text(encoding="utf-8")
-    return re.findall(rf'^{name} = r"(.+)"$', text, re.MULTILINE)
+HUB_FILES = ("models.py", "handles.py", "namespace.py", "routes/placements.py")
+
+
+def _hub_rules(hub: Path) -> dict[str, list[str]]:
+    """What the hub's source under `hub` says a name is, each as every line that defines it:
+    the handle and the slug (`models.py`), what `handles.FORMAT` compiles, the names
+    `handles.py` imports from `maity_hub.models`, any pattern `handles.py` would define for
+    itself, a project's full name as the hub resolves it (`namespace.FULL_NAME`) and a
+    clone's name (`routes/placements.py`)."""
+    models, handles, namespace, placements = (
+        (hub / name).read_text(encoding="utf-8") for name in HUB_FILES
+    )
+
+    def lines(pattern: str, text: str) -> list[str]:
+        return re.findall(pattern, text, re.MULTILINE)
+
+    imported = lines(r"^from maity_hub\.models import (.+)$", handles)
+    return {
+        "handle": lines(r'^HANDLE_PATTERN = r"(.+)"$', models),
+        "slug": lines(r'^SLUG_PATTERN = r"(.+)"$', models),
+        "format": lines(r"^FORMAT = (.+)$", handles),
+        "format_from_models": sorted(n.strip() for line in imported for n in line.split(",")),
+        "format_own_pattern": lines(r"^HANDLE_PATTERN\b.*=.*$", handles),
+        "full_name": lines(r'^FULL_NAME = re\.compile\(r"(.+)"\)$', namespace),
+        "clone": lines(r'^CLONE_PATTERN = r"(.+)"$', placements),
+    }
+
+
+def _the_cli_s_rules() -> dict[str, list[str]]:
+    return {
+        "handle": [names.HANDLE.pattern],
+        "slug": [names.SLUG.pattern],
+        # Every check of a handle outside a request model (a rename, a person's registration,
+        # an organisation, the operator's `owner create`) is `handles.FORMAT`: the models'
+        # pattern, imported and not written a second time.
+        "format": ["re.compile(HANDLE_PATTERN)"],
+        "format_from_models": ["HANDLE_PATTERN"],
+        "format_own_pattern": [],
+        # Written with `\A`, `\Z` and a group per part.
+        "full_name": [rf"\A({names.HANDLE_TEXT})/({names.SLUG_TEXT})\Z"],
+        "clone": [names.TOKEN.pattern],
+    }
 
 
 def test_the_bounds_are_the_hubs() -> None:
-    """Read from the hub's source, so the two cannot drift: the handle and the slug
-    (`models.py`), what a rename takes (`handles.FORMAT`), a clone's name
-    (`routes/placements.py`) and a project's full name as the hub resolves it
-    (`namespace.FULL_NAME`, written with `\\A`, `\\Z` and a group per part)."""
-    assert _hub_pattern("models.py", "HANDLE_PATTERN") == [names.HANDLE.pattern]
-    assert _hub_pattern("models.py", "SLUG_PATTERN") == [names.SLUG.pattern]
-    assert _hub_pattern("routes/placements.py", "CLONE_PATTERN") == [names.TOKEN.pattern]
-    handles = (HUB / "handles.py").read_text(encoding="utf-8")
-    assert f'FORMAT = re.compile(r"{names.HANDLE.pattern}")' in handles
-    namespace = (HUB / "namespace.py").read_text(encoding="utf-8")
-    resolved = rf"\A({names.HANDLE_TEXT})/({names.SLUG_TEXT})\Z"
-    assert f'FULL_NAME = re.compile(r"{resolved}")' in namespace
+    """Read from the hub's source, so the two cannot drift."""
+    assert _hub_rules(HUB) == _the_cli_s_rules()
     assert names.FULL_NAME.pattern == f"^{names.HANDLE_TEXT}/{names.SLUG_TEXT}$"
     assert names.GLOBAL_NAME.pattern == f"^{names.HANDLE_TEXT}/{names.HANDLE_TEXT}$"
+
+
+@pytest.mark.parametrize(
+    "path, old, new, differs",
+    [
+        ("models.py", "{1,30}$", "{1,31}$", "handle"),
+        ("models.py", "{1,62}$", "{0,62}$", "slug"),
+        ("handles.py", "FORMAT = re.compile(HANDLE_PATTERN)",
+         'FORMAT = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")', "format"),
+        ("handles.py", "from maity_hub.models import HANDLE_PATTERN",
+         "from maity_hub.other import HANDLE_PATTERN", "format_from_models"),
+        ("handles.py", "\nFORMAT = ", '\nHANDLE_PATTERN = r"^.{1,99}$"\nFORMAT = ',
+         "format_own_pattern"),
+        ("namespace.py", "{1,30})/(", "{1,62})/(", "full_name"),
+        ("namespace.py", 'FULL_NAME = re.compile(r"\\A(', 'FULL_NAME = re.compile(r"^(',
+         "full_name"),
+        ("routes/placements.py", "{0,62}$", "{1,30}$", "clone"),
+    ],
+)  # fmt: skip
+def test_a_hub_rule_written_otherwise_is_seen(
+    tmp_path: Path, path: str, old: str, new: str, differs: str
+) -> None:
+    """The check above against a copy of the hub's four files with one line changed: it must
+    name that rule, and only that one, as no longer the CLI's."""
+    (tmp_path / "routes").mkdir()
+    for name in HUB_FILES:
+        text = (HUB / name).read_text(encoding="utf-8")
+        if name == path:
+            assert text.count(old) >= 1, f"{name} no longer holds {old!r}"
+            text = text.replace(old, new)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    found, expected = _hub_rules(tmp_path), _the_cli_s_rules()
+    assert [key for key in expected if found[key] != expected[key]] == [differs]
 
 
 @pytest.mark.parametrize(
