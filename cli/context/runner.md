@@ -9217,3 +9217,69 @@ modules (hub, state, clonecheck, …), which have no compatibility promise betwe
   systemd unit would restart every ten seconds with no word of the fix.
 - Letting `install --force` do the unit's rewrite: `--force` also rewrites `runner.toml`, and
   the operator's harness tables would be lost.
+
+## The scratch-clone recipe gets no grant rule: under Claude Code and opencode another head is read in the clone
+
+**Id:** f72e1172-034c-44c8-8c23-a123cbc6cfad
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-xz6baree2srx (follow-up of tsk-090wm1dqx6y3); the proposal on that card and the go of the coordinating agent in the project's messages, 2026-12-06; code reading at 9e90195e (`config.plain_command`, `adapters.GIT_SUBCOMMANDS`, `adapters.launch`, `claude_settings`, `opencode_config`), no run in a session with a grant
+**See:** runner.md — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-06
+**See:** runner.md — 6e3b9c41-27d8-4f5a-b0c3-9a1d47e82f65 — as of 2026-12-06
+**Revisit when:** a checked-out other head is wanted under Claude Code or opencode (a card of its own), the two recipe lines are tried in a Claude Code or opencode session with a grant and run, git gets a command-line option that overrides `GIT_COMMON_DIR`, or the grant's grammar starts to take a rule with something in front of the program
+
+The recipe for checking out another head without a worktree
+(`docs/agents.md`, "Another head or another repository") is two lines that
+start with `env -u GIT_COMMON_DIR git`: a clone of the agent's clone into
+the placement's scratch, and a checkout there. It stays as it is, for the
+harnesses that are held by a sandbox and not by a command allowlist (Codex)
+or whose command grants the runner does not apply (agy). Under Claude Code
+and opencode it does not run, and nothing is changed to make it run: no
+rule form, no change to `plain_command`. There an agent reads the other
+head with `git show` and `git diff` in its own clone. The handbook says so
+in that section, and the agent skill (`cli/skill/maity/SKILL.md`) in one
+sentence that points there.
+
+What is confirmed and what is inferred: the decision is confirmed (the go
+of 2026-12-06). That the lines do not run under the two harnesses is read
+from the code, not tried:
+
+- `git clone` is not among `adapters.GIT_SUBCOMMANDS`, the git subcommands
+  `claude_settings` and `opencode_config` allow.
+- The lines need git without the session's `GIT_COMMON_DIR`
+  (`adapters.launch` sets it for every placed session). That takes `env -u`
+  or an assignment in front of git, and a repository's grant can add
+  neither: `config.plain_command` refuses the program `env`
+  (`_REFUSED_PROGRAMS`) and a first word with `=` (`_PROGRAM`), and both
+  adapters skip such a rule as well.
+- Not checked here: that git has no command-line option that overrides the
+  variable (from git's documented global options, not from a run), and
+  what `git clone` does with the variable set, which the handbook states.
+
+**Reason:** the refusal of `env` in a grant is the earlier decision (first
+`See` line): a grant rule is matched as written, so a rule with something
+in front of the program is allowed outside the rules the runner checked.
+For this rule that means two things. It takes the variable away that
+`launch` sets so that a `commondir` written into the clone redirects
+nothing. And a line that starts with `env` does not start with `git`, so
+the runner's git denies (`GIT_DENIED`, `GIT_WORKTREE_DENIED`), which name a
+command's start, would not be the rules it is held by (inferred from the
+rules' form; how either harness matches such a line was not tried). Reading
+the other head in the clone needs none of it and covers a review.
+
+**Rejected alternatives:**
+- Loosening `plain_command` for `env -u GIT_COMMON_DIR git …`: a
+  repository's grant could then take the pin off a session's git, and
+  with Claude Code's sandbox off, or under opencode, which has no sandbox
+  the runner switches on, that git runs in no sandbox either.
+- A rule form without `env`: there is none. Only `env -u` or an assignment
+  takes the variable away, and a granted `git clone …` alone would run
+  with the variable set.
+- Dropping the recipe from the handbook: it is what Codex and agy
+  placements use, agy's because its `.git` is read-only to it (the entry
+  on agy's session settings in this file).
+
+**Left open:** a subcommand of the CLI that makes the scratch clone outside
+the sandbox, for a checked-out other head under Claude Code and opencode.
+Not decided; it needs a design and a card of its own.
