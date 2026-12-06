@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 
 import pytest
 
@@ -63,8 +63,33 @@ def planted_bare(tmp_path: Path) -> tuple[Path, Path, Path]:
     (inner / "sub").mkdir()
     marker = tmp_path / "ran"
     with (inner / "config").open("a") as config:
-        config.write(f"[core]\n\tsshCommand = touch {marker}; false\n")
+        config.write(planted_ssh_command(marker))
     return work, inner, marker
+
+
+def test_the_planted_config_stays_readable_with_a_windows_marker_path(tmp_path: Path) -> None:
+    """The fixture's planted configuration with a Windows path for the marker is a
+    configuration git reads (forward slashes); the same path written as Windows spells it is
+    not (the control: git exits 128 on the backslashes as escapes). Checked here on any
+    system, with a Windows path given as text."""
+    windows = PureWindowsPath(r"C:\Users\runneradmin\AppData\Local\Temp\ran")
+    raw = f"[core]\n\tsshCommand = touch {windows}; false\n"
+    for written, readable in ((planted_ssh_command(windows), True), (raw, False)):
+        bare = tmp_path / ("ok" if readable else "raw")
+        subprocess.run(["git", "init", "--quiet", "--bare", str(bare)], check=True)
+        with (bare / "config").open("a") as config:
+            config.write(written)
+        read = subprocess.run(
+            ["git", "--git-dir", str(bare), "rev-parse", "--git-dir"], capture_output=True
+        )
+        assert (read.returncode == 0) is readable, (written, read.stderr)
+
+
+def planted_ssh_command(marker: PurePath) -> str:
+    """The planted `[core] sshCommand` that touches `marker`, with the path in forward
+    slashes: a Windows path's backslashes are escapes in a git configuration value, and an
+    invalid escape makes the whole file unreadable to git, even where the command never runs."""
+    return f"[core]\n\tsshCommand = touch {marker.as_posix()}; false\n"
 
 
 SSH_LINE = ["ls-remote", "ssh://example.invalid/x"]
@@ -155,7 +180,7 @@ def test_a_head_and_commondir_layout_without_refs_is_refused(tmp_path: Path) -> 
     subprocess.run(["git", "init", "--quiet", "--bare", str(common)], check=True)
     marker = tmp_path / "ran"
     with (common / "config").open("a") as config:
-        config.write(f"[core]\n\tsshCommand = touch {marker}; false\n")
+        config.write(planted_ssh_command(marker))
     linked = work / "vendor" / "linked"
     (linked / "sub").mkdir(parents=True)
     (linked / "HEAD").write_text("ref: refs/heads/main\n")
