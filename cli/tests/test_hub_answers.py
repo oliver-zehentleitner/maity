@@ -1,10 +1,15 @@
 """What the CLI takes from a hub's answer besides its body: the ids in the join and pairing
-exchanges' headers, and the charset a text answer names (tsk-ax5wn8f3mjfs items 1 and 2)."""
+exchanges' headers, and the charset a text answer names (tsk-ax5wn8f3mjfs items 1 and 2); and
+which codes of an error's details it prints (tsk-dkz7s83cd16z)."""
 
 from __future__ import annotations
 
 import email.message
+import io
+import json
+import urllib.error
 from pathlib import Path
+from typing import Any
 
 import fakehub
 import pytest
@@ -67,6 +72,45 @@ def test_the_pairing_exchange_drops_an_attached_name_or_id_of_another_shape(
     # `s` and `o/shop`: no slug and no handle is one character (the hub's bounds, maity.names).
     assert paired.attached == ["maity", "oz/shop"]
     assert paired.credential_id == fakehub.RUNNER_CREDENTIAL_ID
+
+
+def _refusal(details: dict[str, Any]) -> urllib.error.HTTPError:
+    envelope = {"error": {"code": "forbidden", "message": "not yours", "details": details}}
+    body = io.BytesIO(json.dumps(envelope).encode())
+    headers = email.message.Message()
+    return urllib.error.HTTPError("https://hub.example/x", 403, "Forbidden", headers, body)
+
+
+def test_an_error_s_reason_and_scope_are_shown_as_codes() -> None:
+    error = hub._error_from(_refusal({"reason": "humans_only", "scope": "tasks:admin"}), "claim")
+    assert str(error).splitlines() == [
+        "claim: forbidden: not yours", "  reason: humans_only", "  needs: tasks:admin"
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"reason": "humans_only\n", "scope": "tasks:admin"},
+        {"reason": "humans_only", "scope": "tasks:admin\n"},
+    ],
+)
+def test_an_error_s_reason_or_scope_with_a_trailing_newline_is_not_shown(
+    details: dict[str, Any],
+) -> None:
+    """`match` with `$` took it, and the newline went out with the line (tsk-dkz7s83cd16z)."""
+    kept = "  reason: humans_only" if details["scope"].endswith("\n") else "  needs: tasks:admin"
+    error = hub._error_from(_refusal(details), "claim")
+    assert str(error).split("\n") == ["claim: forbidden: not yours", kept]
+
+
+def test_a_field_s_name_with_a_trailing_newline_is_not_shown() -> None:
+    assert hub._field_reasons({"title": "required"}) == "\n  title: required"
+    assert hub._field_reasons({"title\n": "required"}) == "\n  (field): required"
+
+
+def test_a_field_s_reason_with_a_trailing_newline_is_not_shown() -> None:
+    assert hub._field_reasons({"title": "required\n"}) == "\n  title: (reason not shown)"
 
 
 @pytest.mark.parametrize(
