@@ -236,14 +236,20 @@ before PATH for a bare program name.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** CLI hardening card from the security rounds, 2026-12-06; checked with the git of the build machine (a planted `core.sshCommand` in a bare layout inside a work tree ran without the setting and not with it)
+**Source:** CLI hardening card from the security rounds, 2026-12-06; checked with the git of the build machine (a planted `core.sshCommand` in a bare layout inside a work tree ran without the setting and not with it); the second review leg of #2453, 2026-12-06 (the card asks for every git call, older git included)
 **See:** report.md#what-maity-hands-to-git-and-gh-is-checked-first-and-gits-transports-are-fixed — 4f4e8ada-9e3b-47bc-8a9e-d44daf025512 — as of 2026-12-06
-**Revisit when:** maity's minimum git rises to 2.38 or later, or maity runs git outside a work tree where a bare repository is meant
+**Revisit when:** maity's minimum git rises to 2.38 or later (the own check could then go), git changes how it discovers a repository, or maity runs git outside a work tree where a bare repository is meant
 
 Every git maity starts carries `-c safe.bareRepository=explicit` in
 `proc.GIT`: git uses a bare repository only where `--git-dir` or
 `GIT_DIR` names it, as the runner's placement does, and treats one it
-would otherwise discover from the working directory as none.
+would otherwise discover from the working directory as none. Outside a
+placement, `proc.run` also checks before it starts git: walking from
+the working directory up as git's discovery does, the first directory
+with a `.git` entry (or named `.git`) ends the walk, and one laid out
+as a repository before it (`HEAD`, `refs/`, and `objects/` or
+`commondir`) refuses the run, with any git. A `GIT_DIR` the caller set
+names the repository, so the check is skipped then.
 
 **Reason:** a directory laid out as a bare repository (`HEAD`,
 `objects/`, `refs/`, `config`) can be committed inside a work tree, and
@@ -256,10 +262,14 @@ placement, with no change to how the repository is found.
 **Rejected alternative:** pin `GIT_DIR` (and the work tree) for every
 call outside a placement, as the placement already does. maity would
 then find the repository itself, a second discovery beside git's own,
-with linked worktrees and submodules to get right; the card allowed
-either, and the setting closes the same hole. A git older than 2.38
-ignores the key, so there the hole stays open (alternatives for that
-case: unknown).
+with linked worktrees and submodules to get right, and every git call
+would see another environment. The own check only looks at the layout
+and changes nothing git sees where it passes.
+
+**Rejected alternative:** require git 2.38 or later before running git.
+maity documents no minimum git, and a floor of 2.38 would refuse
+distributions still shipping an older one (2.34 on Ubuntu 22.04) for
+every command, not only in a clone that carries such a directory.
 
 ## Without a working gh, the card's linked pull request is read through the hub's probe
 

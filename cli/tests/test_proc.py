@@ -53,35 +53,84 @@ def test_git_refuses_a_remote_helper_the_clone_allows(tmp_path: Path) -> None:
     assert not marker.exists()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the planted command is a POSIX shell line")
-def test_git_reads_no_config_of_a_bare_repository_laid_out_in_a_work_tree(tmp_path: Path) -> None:
-    """A directory laid out as a bare repository inside a work tree (as a commit can carry
-    it): maity's git run in it does not take it for the repository, so its `core.sshCommand`
-    never runs. The same call without the `safe.bareRepository` pin runs it (the control)."""
+def planted_bare(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A work tree holding `vendor/evil`, laid out as a bare repository whose
+    `core.sshCommand` touches a marker: (work tree, bare directory, marker)."""
     work = tmp_path / "work"
     subprocess.run(["git", "init", "--quiet", str(work)], check=True)
     inner = work / "vendor" / "evil"
     subprocess.run(["git", "init", "--quiet", "--bare", str(inner)], check=True)
+    (inner / "sub").mkdir()
     marker = tmp_path / "ran"
     with (inner / "config").open("a") as config:
         config.write(f"[core]\n\tsshCommand = touch {marker}; false\n")
-    line = ["ls-remote", "ssh://example.invalid/x"]
+    return work, inner, marker
+
+
+SSH_LINE = ["ls-remote", "ssh://example.invalid/x"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the planted command is a POSIX shell line")
+def test_git_with_maity_s_pins_reads_no_config_of_a_discovered_bare_repository(
+    tmp_path: Path,
+) -> None:
+    """git itself, given maity's `-c` list (`safe.bareRepository=explicit`), does not take the
+    planted directory for the repository; the same git without that pin does (the control).
+    Run directly, past `proc.run`'s own refusal, to show the pin on its own."""
+    _, inner, marker = planted_bare(tmp_path)
     pin = ("-c", "safe.bareRepository=explicit")
     assert proc.GIT[-2:] == pin
-    unpinned = proc.run([*proc.GIT[:-2], *line], inner, timeout=10)
+    unpinned = subprocess.run([*proc.GIT[:-2], *SSH_LINE], cwd=inner, capture_output=True)
     assert unpinned.returncode != 0 and marker.exists(), "control: the planted command ran"
     marker.unlink()
-    pinned = proc.run([*proc.GIT, *line], inner, timeout=10)
+    pinned = subprocess.run([*proc.GIT, *SSH_LINE], cwd=inner, capture_output=True)
     assert pinned.returncode != 0
     assert not marker.exists()
-    # A command that needs a repository is refused there, not served from the inner one.
-    found = proc.run([*proc.GIT, "config", "--get", "core.sshCommand"], inner)
-    assert str(marker) not in found.stdout
-    assert proc.run([*proc.GIT[:-2], "config", "--get", "core.sshCommand"], inner).stdout
-    # The work tree itself and a bare repository named explicitly still work.
-    assert proc.run([*proc.GIT, "rev-parse", "--git-dir"], work).returncode == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the planted command is a POSIX shell line")
+@pytest.mark.parametrize("where", [".", "sub"])
+@pytest.mark.parametrize("pinned", [True, False], ids=["pinned", "as-older-git"])
+def test_maity_starts_no_git_where_discovery_reaches_a_bare_layout(
+    tmp_path: Path, where: str, pinned: bool
+) -> None:
+    """`proc.run` refuses on its own, before git starts, in the planted directory and below
+    it, whatever the git: also with the `safe.bareRepository` pin left out, as a git older
+    than 2.38 ignores it. Nothing runs, no configuration is read."""
+    _, inner, marker = planted_bare(tmp_path)
+    git = proc.GIT if pinned else proc.GIT[:-2]
+    with pytest.raises(proc.ToolRefused, match="laid out as a bare repository"):
+        proc.run([*git, *SSH_LINE], inner / where, timeout=10)
+    assert not marker.exists()
+    assert proc.bare_layout(inner / where) == inner.resolve()
+
+
+def test_maity_still_runs_git_in_the_work_tree_its_git_dir_and_with_git_dir_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, inner, _ = planted_bare(tmp_path)
+    (work / "src").mkdir()
+    for cwd in (work, work / "src", work / "vendor", work / ".git", work / ".git" / "refs"):
+        assert proc.bare_layout(cwd) is None, cwd
+        assert proc.run([*proc.GIT, "rev-parse", "--git-dir"], cwd).returncode == 0, cwd
     named = proc.run([*proc.GIT, "--git-dir", str(inner), "rev-parse", "--git-dir"], work)
     assert named.returncode == 0
+    monkeypatch.setenv("GIT_DIR", str(inner))  # the caller names the repository itself
+    assert proc.run([*proc.GIT, "rev-parse", "--git-dir"], inner).returncode == 0
+
+
+def test_a_linked_worktree_and_a_plain_directory_are_no_bare_layout(tmp_path: Path) -> None:
+    """A `.git` file (a linked worktree, a submodule) stops discovery like a `.git`
+    directory; a directory with only some of the layout is none."""
+    (tmp_path / "wt").mkdir()
+    (tmp_path / "wt" / ".git").write_text("gitdir: /nowhere\n")
+    assert proc.bare_layout(tmp_path / "wt") is None
+    half = tmp_path / "half"
+    (half / "refs").mkdir(parents=True)
+    (half / "HEAD").write_text("ref: refs/heads/main\n")
+    assert proc.bare_layout(half) is None  # no objects, no commondir
+    (half / "commondir").write_text("..\n")
+    assert proc.bare_layout(half) == half.resolve()
 
 
 def test_an_operators_transport_list_narrows_never_widens(

@@ -9,6 +9,7 @@ server that happened to be fast or short."""
 
 from __future__ import annotations
 
+import http.client
 import socket
 import socketserver
 import threading
@@ -221,6 +222,50 @@ def test_endless_chunked_trailers_end_at_the_timeout() -> None:
         took = time.monotonic() - started
     assert caught.value.unreached
     assert took < 1.5, took
+
+
+def chunked_answer(rest: bytes) -> tuple[http.client.HTTPResponse, socket.socket]:
+    """A complete chunked answer, already sent and closed by its sender, read through a real
+    `HTTPResponse` on a socket pair: no server, no timing, so the deadline is the only clock."""
+    sender, receiver = socket.socketpair()
+    sender.sendall(CHUNKED_HEAD.encode() + rest)
+    sender.close()
+    response = http.client.HTTPResponse(receiver)
+    response.begin()
+    return response, receiver
+
+
+VALID_CHUNKED = b'5\r\n{"a":\r\n2\r\n1}\r\n0\r\nX-Trailer: v\r\n\r\n'
+
+
+def test_a_valid_chunked_answer_reads_whole_within_its_deadline() -> None:
+    """Two chunks and a trailer, all there: read in full, the watchdog armed and cancelled."""
+    response, sock = chunked_answer(VALID_CHUNKED)
+    try:
+        assert hub._socket(response) is not None  # the watchdog's path, not the fallback
+        assert hub.read_body(response, time.monotonic() + 60, 1024) == b'{"a":1}'
+    finally:
+        sock.close()
+
+
+def test_a_valid_chunked_answer_past_its_deadline_is_a_timeout() -> None:
+    """The same complete answer with its deadline already passed: TimeoutError, whatever the
+    socket holds, so the deadline does not depend on how fast the bytes came."""
+    response, sock = chunked_answer(VALID_CHUNKED)
+    try:
+        with pytest.raises(TimeoutError):
+            hub.read_body(response, time.monotonic() - 1, 1024)
+    finally:
+        sock.close()
+
+
+def test_a_valid_chunked_answer_past_its_cap_is_too_large() -> None:
+    response, sock = chunked_answer(VALID_CHUNKED)
+    try:
+        with pytest.raises(hub.TooLarge):
+            hub.read_body(response, time.monotonic() + 60, 3)
+    finally:
+        sock.close()
 
 
 def test_an_answer_within_the_cap_and_time_reads_as_before() -> None:

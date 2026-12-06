@@ -30,7 +30,9 @@ NO_PROMPT = {
 # (`core.sshCommand` and the like). `safe.bareRepository=explicit` makes git refuse a bare
 # repository it finds by itself and use one only where `--git-dir`/`GIT_DIR` names it, as the
 # runner's placement does (clonecheck.placement_git). Command-line configuration counts as
-# protected, so no file in a clone can turn it off; a git older than 2.38 ignores the key.
+# protected, so no file in a clone can turn it off. A git older than 2.38 ignores the key, so
+# `run` also refuses by itself to start git where its discovery would reach such a directory
+# (`bare_layout`), whatever the git.
 GIT = (
     "git", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
     "-c", "diff.ignoreSubmodules=all", "-c", "safe.bareRepository=explicit",
@@ -91,6 +93,39 @@ def search_path() -> str:
     return os.pathsep.join(e for e in entries if e and os.path.isabs(e))
 
 
+def _git_dir_layout(path: Path) -> bool:
+    """Whether git would take `path` for a repository directory: a `HEAD` file, a `refs`
+    directory, and `objects` or a `commondir` file (git's own test, with HEAD's content left
+    unread, so this errs towards a refusal)."""
+    try:
+        return (
+            (path / "HEAD").is_file()
+            and (path / "refs").is_dir()
+            and ((path / "objects").is_dir() or (path / "commondir").is_file())
+        )
+    except OSError:
+        return False
+
+
+def bare_layout(cwd: Path) -> Path | None:
+    """The directory at or above `cwd` that git's discovery would take for a bare repository
+    before it reaches a `.git`, or None. Git looks in each directory, from `cwd` upwards, first
+    for a `.git` entry and then whether the directory itself is a repository: a directory laid
+    out as one and committed inside a work tree is found first when git runs in it or below
+    it. A directory named `.git` is a clone's own (a commit cannot carry that name), and
+    discovery stops at it as at a `.git` entry."""
+    try:
+        here = cwd.resolve()
+    except (OSError, RuntimeError):
+        return None
+    for directory in (here, *here.parents):
+        if directory.name == ".git" or os.path.lexists(directory / ".git"):
+            return None
+        if _git_dir_layout(directory):
+            return directory
+    return None
+
+
 def run(
     cmd: list[str], cwd: Path, timeout: float = TIMEOUT, transports: str = TRANSPORTS
 ) -> subprocess.CompletedProcess[str]:
@@ -105,6 +140,18 @@ def run(
     try:
         with clonecheck.placement_git(cwd) as pinned:
             if pinned is None:
+                # A placement names its repository (GIT_DIR); here git discovers it, so a
+                # bare repository's layout on the way is refused before git starts, also for
+                # a git too old for `safe.bareRepository`. A GIT_DIR the caller set names one.
+                found = None if "GIT_DIR" in os.environ else bare_layout(cwd)
+                if found is not None:
+                    from maity import onboarding
+
+                    raise ToolRefused(
+                        f"maity runs no git here: {onboarding.inline(str(found))} is laid out"
+                        " as a bare repository, and git would read its configuration; run"
+                        " the command from the clone's root"
+                    )
                 return _start(cmd, cwd, timeout, env)
             kept = {**clonecheck.kept_env(os.environ), **NO_PROMPT}
             return _start(cmd, cwd, timeout, {**kept, "GIT_ALLOW_PROTOCOL": allowed(transports),
