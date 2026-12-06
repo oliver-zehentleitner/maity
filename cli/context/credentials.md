@@ -705,10 +705,19 @@ the call's timeout, and refuses a body past its cap at the first byte
 beyond it: 32 MiB for an answer, 64 KiB for an error envelope and a
 credential, the download's own limit for a download.
 
+A chunked answer's framing (a chunk-size line with its extensions, the
+trailer lines after the last chunk) is read inside `http.client` in
+loops of its own, which a per-read timeout never reaches, so a
+watchdog also shuts the socket down at the deadline, and a read it
+ends is the timeout. The trailers are discarded as they are read, so
+they hold no memory; the deadline is what bounds them, not the cap.
+
 **Reason:** a socket timeout bounds one read, so a hub or proxy that
 sent a byte now and then held a command (and `wait`'s window) as long
 as it liked, and one that sent without end was read into memory. The
-hub bounds its own outbound reads the same way (`outbound._body`).
+hub bounds its own outbound reads the same way (`outbound._body`, with
+its watchdog in `outbound.read`). The per-read timeout alone was the
+first version; review showed chunk framing and trailers passing it.
 
 **Constraint:** connecting and the status line and headers still get
 the timeout per socket operation: `urllib` hands over no socket before
