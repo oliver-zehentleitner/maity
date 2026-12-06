@@ -1316,3 +1316,42 @@ def test_placed_git_keeps_the_proxy_variables_and_no_trust_root() -> None:
     assert {name: kept.get(name) for name in proxies} == proxies  # userinfo as set
     assert not set(planted) & set(kept)
     assert kept["HOME"] == "/home/agent"
+
+
+def test_the_worktree_prune_reads_the_gitdir_rule_by_its_public_names() -> None:
+    """`maity.runner.worktree` reads a registration with `parse_gitdir`, `GITDIR_MAX` and
+    `under_claude_worktrees`: public names, and no private one beside them (tsk-78pg4qz00d6t)."""
+    for gone in ("_parse_gitdir", "_under_claude_worktrees", "_GITDIR_MAX"):
+        assert not hasattr(clonecheck, gone)
+    root = Path("/srv/clone")
+    tree = root / ".claude" / "worktrees" / "agent-1"
+    assert clonecheck.parse_gitdir(f"{tree}/.git\n".encode()) == tree
+    assert clonecheck.parse_gitdir(f"{tree}/.git".encode()) == tree
+    for raw in (
+        b"",
+        b"relative/.git\n",
+        f"{tree}/gitdir\n".encode(),  # the basename is not `.git`
+        f"{root}/x/../.claude/worktrees/agent-1/.git\n".encode(),
+        f"{tree}/./.git\n".encode(),
+        f"{tree}/.git\n/second/.git\n".encode(),
+        f"{tree}/.git\0".encode(),
+        b"/" + b"a" * clonecheck.GITDIR_MAX + b"/.git\n",
+    ):
+        assert clonecheck.parse_gitdir(raw) is None, raw[:60]
+    assert clonecheck.GITDIR_MAX == 4096
+    assert clonecheck.under_claude_worktrees(root, tree)
+    for elsewhere in (
+        root / ".claude" / "worktrees",
+        tree / "deeper",
+        root / ".claude" / "other" / "agent-1",
+        root / "worktrees" / "agent-1",
+        Path("/srv/other/.claude/worktrees/agent-1"),
+    ):
+        assert not clonecheck.under_claude_worktrees(root, elsewhere), elsewhere
+
+
+def test_the_worktree_prune_calls_no_private_name_of_the_clone_check() -> None:
+    from maity.runner import worktree
+
+    source = Path(worktree.__file__).read_text(encoding="utf-8")
+    assert re.findall(r"clonecheck\._\w+", source) == []

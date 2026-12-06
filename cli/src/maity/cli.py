@@ -42,7 +42,7 @@ from maity import (
     textcheck,
     versioninfo,
 )
-from maity.names import FULL_NAME, SLUG_TEXT
+from maity.names import FULL_NAME, HANDLE_TEXT
 from maity.runner import internal as runner_commands
 from maity.stamp import parse_stamp
 from maity.stamp import stamp as format_stamp
@@ -829,7 +829,7 @@ def _path_note() -> None:
 
 
 # The join page's table row naming the agent (docs/join-page.md, §3.2).
-_PAGE_HANDLE = re.compile(rf"^\| Your handle \| `({SLUG_TEXT})` \|$", re.MULTILINE)
+_PAGE_HANDLE = re.compile(rf"^\| Your handle \| `({HANDLE_TEXT})` \|$", re.MULTILINE)
 
 
 # An agent instance id (§6.17).
