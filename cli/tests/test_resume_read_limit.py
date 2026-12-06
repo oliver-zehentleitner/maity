@@ -70,7 +70,7 @@ def test_join_ends_well_when_the_first_resume_meets_the_read_limit(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _refuse_board(fake)
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
+    assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
     out = capsys.readouterr()
     assert "first resume failed" not in out.err and "rate_limited" not in out.err
     assert "Next:" in out.out

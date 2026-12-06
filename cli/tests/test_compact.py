@@ -331,7 +331,7 @@ def test_join_prints_the_compact_text(
     clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("POST", RESUME)] = lambda seen: (200, realistic())
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert cli.main(["join", url, "--code", fakehub.CODE, "--no-pointer"]) == cli.EXIT_OK
     out = capsys.readouterr().out
     assert "Not shown: " in out and len(out.encode()) < 8 * 1024
