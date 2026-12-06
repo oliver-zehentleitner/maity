@@ -330,10 +330,27 @@ NATIVE_INSERT = r"\.(append|prepend|replaceChildren|before|after)\("
 # N is the whole dotted path before `.code` or `.details` (`err`, `this.err`, `a.err`), compared
 # as a whole, so `a.err` and `b.err` are two errors; a path behind a call or an index (`f().err`,
 # `x[0].err`) is not read at all. `code === "invalid"` is read with comments taken out and
-# strings kept, so a comparison written only in a comment counts for nothing.
-_PATH = r"(?<![\w$.)\]])((?:[\w$]+\.)*[\w$]+)"
-_CODE_INVALID = _PATH + r"""\.code\s*===\s*["']invalid["']"""
-_ALIAS = r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*" + _PATH + r"\.details\??\.fields\s*$"
+# strings kept, so a comparison written only in a comment counts for nothing. A path may have
+# spaces around its dots (`a . err`); it is compared with them taken out, and a path is read only
+# where what stands before it (spaces skipped) is no dot, name, `)` or `]`. `fields` and an alias
+# name count only as whole names (`fieldsX`, `f$` are other names), and the quotes around
+# "invalid" must match each other.
+_PATH = r"((?:[\w$]+\s*\.\s*)*[\w$]+)"
+_CODE_INVALID = _PATH + r"""\s*\.\s*code\s*===\s*(["'])invalid\2"""
+_DETAILS_FIELDS = _PATH + r"\s*\.\s*details\s*\??\.\s*fields(?![\w$])"
+_ALIAS = r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*" + _DETAILS_FIELDS + r"\s*$"
+
+
+def _paths(pattern, text, skip=None):
+    """The whole paths (group 1 of `pattern`, spaces taken out) that `pattern` finds in `text`
+    where no dot, name, `)` or `]` stands before them; `skip(m)` drops a match besides."""
+    found = set()
+    for m in re.finditer(pattern, text):
+        before = text[:m.start(1)].rstrip()[-1:]
+        if (before and (before in ".)]$" or before.isalnum() or before == "_")) or (skip and skip(m)):
+            continue
+        found.add(re.sub(r"\s+", "", m.group(1)))
+    return found
 
 
 def _without_comments(src, code):
@@ -374,19 +391,18 @@ def invalid_field_guards(src):
     def code_invalid(span):
         # The paths N with `N.code === "invalid"` in the span's code: comments are out of `semi`,
         # and a match whose path starts inside a string (blank in `code`) does not count.
-        return {m.group(1) for m in re.finditer(_CODE_INVALID, semi[span[0]:span[1]])
-                if not code[span[0] + m.start()].isspace()}
+        return _paths(_CODE_INVALID, semi[span[0]:span[1]], lambda m: code[span[0] + m.start(1)].isspace())
 
     for k, span in enumerate(spans):
         bare = code[span[0]:span[1]]
-        names = code_invalid(span)
-        if any(re.search(r"(?<![\w$.)\]])%s\.details\??\.fields" % re.escape(n), bare) for n in names):
+        if code_invalid(span) & _paths(_DETAILS_FIELDS, bare):
             found.append(line_of(span))
             continue
         alias = re.search(_ALIAS, bare.strip())
         if alias and k + 1 < len(spans):
             nbare = code[spans[k + 1][0]:spans[k + 1][1]]
-            if alias.group(2) in code_invalid(spans[k + 1]) and re.search(r"(?<![\w$.])%s\b" % re.escape(alias.group(1)), nbare):
+            if (re.sub(r"\s+", "", alias.group(2)) in code_invalid(spans[k + 1])
+                    and re.search(r"(?<![\w$.])%s(?![\w$])" % re.escape(alias.group(1)), nbare)):
                 found.append(line_of(span))
     return found
 

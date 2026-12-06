@@ -544,5 +544,16 @@ expect(G('if (a.err.code === "invalid" && b.err.details.fields) x();') == []
 expect(G('if (this.err.code === "invalid" && this.err.details.fields) x();') == [1]
        and G('const f = a.err.details.fields;\nif (a.err.code === "invalid" && f) x();') == [1],
        "invalid guard: the same whole path is one error, in a statement and through an alias")
+# tsk-m9gsk0tzk4kq: spaces around a dot, a longer name after `fields`, a `$` after an alias name.
+expect(G('if (a . err.code === "invalid" && b . err.details.fields) x();') == [],
+       "invalid guard: two paths with spaces around their dots are still two errors")
+expect(G('if (a . err.code === "invalid" && a.err . details.fields) x();') == [1],
+       "invalid guard: one path written with and without spaces around its dots is one error")
+expect(G('if (err.code === "invalid" && err.details.fieldsSeen) x();') == [],
+       "invalid guard: a longer name that begins with fields is not the fields")
+expect(G('const f = err.details.fields;\nif (err.code === "invalid" && f$) x();') == [],
+       "invalid guard: an alias name with a $ after it is another name, no use of the alias")
+expect(G('if (err.code === "invalid\'" && err.details.fields) x();') == [],
+       "invalid guard: a string that is not invalid (a quote of one kind inside the other) is no comparison")
 
 raise SystemExit(1 if failures else 0)
