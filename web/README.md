@@ -2200,7 +2200,9 @@ web/
 ├── js/errors.js                the hub's refusals in the reader's language, by code and reason (§6.2)
 ├── js/route.js                 the address: paths over http(s), the fragment in fixture mode (§16.11)
 ├── js/dom.js                   element builder (HTML and SVG), text only; https-only links
-├── js/trust.js                 trust × role (§2.3): the questions the views ask of a membership
+├── js/member-ref.js            a member as the views name them: handle, link, chip, mentions (M.memberRefs)
+├── js/words.js                 the contract's words more than one page shows (M.words)
+├── js/trust.js                 trust × role (§2.3): the questions the views ask of a membership; who may bring an agent
 ├── js/ids.js                   ids in text as links (cards, requests, members, #n)
 ├── js/markdown.js              Markdown as DOM nodes, for chat messages; ids linked by js/ids.js
 ├── js/avatar.js                generated member pictures (identicons)
