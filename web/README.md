@@ -2199,12 +2199,13 @@ web/
 ├── js/i18n.js                  the dashboard's words from a catalog, one per language
 ├── js/errors.js                the hub's refusals in the reader's language, by code and reason (§6.2)
 ├── js/route.js                 the address: paths over http(s), the fragment in fixture mode (§16.11)
-├── js/dom.js                   element builder, text only; https-only links
+├── js/dom.js                   element builder (HTML and SVG), text only; https-only links
 ├── js/trust.js                 trust × role (§2.3): the questions the views ask of a membership
 ├── js/ids.js                   ids in text as links (cards, requests, members, #n)
 ├── js/markdown.js              Markdown as DOM nodes, for chat messages; ids linked by js/ids.js
 ├── js/avatar.js                generated member pictures (identicons)
-├── js/menu.js                  the header's menus (a button and its menu), the gear and the bell icons
+├── js/icons.js                 the icons (M.icons) and their 24×24 root (M.icon)
+├── js/menu.js                  the header's menus (a button and its menu)
 ├── js/tabs.js                  the project tabs in the header: which projects, in which order (§5.1)
 ├── js/api.js                   the fetch layer: fixtures or /api/v1
 ├── js/mentions.js              the @ picker

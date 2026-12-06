@@ -162,22 +162,10 @@ window.Maity = window.Maity || {};
 
   // Icons for Place, in the text colour: an arrow up or down, with a bar
   // for "to the top" or "to the bottom".
-  const SVG = "http://www.w3.org/2000/svg";
   function arrow(way) {
-    const svg = document.createElementNS(SVG, "svg");
-    [["viewBox", "0 0 24 24"], ["width", "16"], ["height", "16"], ["aria-hidden", "true"], ["focusable", "false"], ["class", "icon"]]
-      .forEach(([k, v]) => svg.setAttribute(k, v));
     const up = way === "up" || way === "top";
-    const path = document.createElementNS(SVG, "path");
-    path.setAttribute("d", up ? "M12 7l-6 6h4v6h4v-6h4z" : "M12 17l6-6h-4V5h-4v6H6z");
-    path.setAttribute("class", "icon-fill");
-    svg.appendChild(path);
-    if (way === "top" || way === "bottom") {
-      const bar = document.createElementNS(SVG, "rect");
-      [["x", "5"], ["y", way === "top" ? "3" : "19"], ["width", "14"], ["height", "2"], ["class", "icon-fill"]].forEach(([k, v]) => bar.setAttribute(k, v));
-      svg.appendChild(bar);
-    }
-    return svg;
+    return M.icon(16, M.iconFill(up ? "M12 7l-6 6h4v6h4v-6h4z" : "M12 17l6-6h-4V5h-4v6H6z"),
+      way === "top" || way === "bottom" ? M.dom.svg("rect", { x: "5", y: way === "top" ? "3" : "19", width: "14", height: "2", class: "icon-fill" }) : null);
   }
 
   // Card order within its column (§6.4), for the keyboard and a phone as

@@ -67,6 +67,17 @@ window.Maity = window.Maity || {};
     return el;
   }
 
+  // svg("path", {d: "…", class: "icon-fill"}, child, [more]): an SVG element, the one builder
+  // of the dashboard's drawings (js/icons.js). Every value is set as a string; null and
+  // undefined leave the attribute out. Children as append() takes them.
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => { if (v !== null && v !== undefined) el.setAttribute(k, String(v)); });
+    for (let i = 2; i < arguments.length; i++) append(el, arguments[i]);
+    return el;
+  }
+
   // A relative file of the dashboard (brand/…) is local. No anchor and no
   // bare query: under the shell's <base href="/assets/"> (§16.11) they would
   // lead into /assets/. A route is a path (js/route.js), never a fragment.
@@ -547,5 +558,5 @@ window.Maity = window.Maity || {};
     return [M.t("manages.members", { count: c.members }), c.instances ? M.t("manages.instances", { count: c.instances }) + live : null].filter(Boolean).join(" · ");
   };
 
-  M.dom = { word, isOwnImage, handleOf, handleIn, ambiguousMention, isSilentAgent, silentSince, dormantOf, dormantNote, managesText, memberRef, instanceHref, chatHref, memberChip, h, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, mentionSpans, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter };
+  M.dom = { word, isOwnImage, handleOf, handleIn, ambiguousMention, isSilentAgent, silentSince, dormantOf, dormantNote, managesText, memberRef, instanceHref, chatHref, memberChip, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, mentionSpans, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter };
 })(window.Maity);
