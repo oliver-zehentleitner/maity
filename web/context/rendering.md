@@ -161,6 +161,42 @@ the page 10 s after it was drawn: a view mounted later than that (the
 board waits for a card's own read before it is mounted) kept the generated
 pictures for good (both from the review of #1541).
 
+## A picture being removed is asked for no more, from the moment Remove is pressed
+
+**Id:** 3fb9cdf7-be11-4726-8e45-a869244d4680
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-rgbnqxkc1xem (web-e2e of #2433, run 47606871739: after `DELETE /me/avatar` the page read `GET /api/v1/avatars/hum-…?v=<digest>&s=64` and got 404), the lead's order of 2026-12-06; hub/src/maity_hub/routes/avatars.py `get_avatar`
+**Revisit when:** the hub serves a removed human picture's old address with the generated picture instead of `404`, or a picture's address can come back from the hub without passing through the picture editor
+**See:** rendering.md#an-avatar-shows-the-generated-picture-at-once-and-loads-the-hubs-picture-only-near-the-screen-at-the-size-shown — 4db0d863-545e-46bb-b031-b5c9bbbfacb8 — as of 2026-12-06
+
+The picture editor's Remove retires the picture's `avatar_url`
+(`M.avatar.retire`) before it sends the DELETE. From then on nothing asks
+the hub for any size of that address: a placeholder still waiting to come
+near the screen keeps the generated picture, a load in flight is ended (its
+`src` taken away) and its places keep the generated picture, a loaded one is
+not handed out again, and a member record drawn later that still names the
+address draws the generated picture. Images already on the page stay until
+their view is drawn again, which the removal's redraw does. A refused DELETE
+gives the address back (`M.avatar.revive`), and so does any answer of the
+editor that names it as current again (the same bytes uploaded once more).
+
+**Reason:** a human's picture without an upload or forge picture has no
+image, and its address then answers `404` whatever its `v` (§6.10), which
+is the contract: the client falls back to the generated picture. The page, not the hub, knew the
+picture was going. The 64 px picture on Profile loads only near the screen
+(4db0d863), so it could still be waiting, or loading, when Remove was
+pressed; its read then reached the hub after the DELETE and was refused.
+Retiring only after the DELETE's answer leaves that window open.
+
+**Rejected alternative:** the e2e step waiting for the 64 px picture before
+it presses Remove: a person can press it as fast, and the page would still
+ask for a picture it is removing. Counting an avatar's `404` as no problem
+in the e2e's `no_problems()`: it would hide every other missing picture. A
+hub that answers an old digest with the generated picture: the generated
+picture is drawn by the client, the hub has no image to send (§6.10).
+
 
 ## Chat messages are Markdown drawn as DOM nodes by a small renderer of our own, never an HTML-producing library
 

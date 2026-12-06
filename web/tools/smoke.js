@@ -14538,8 +14538,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && memberAfter.avatar_source === "uploaded" && memberAfter.avatar_url === meAfter.member.avatar_url,
     "picture: uploaded with the sniffed type; the member is the same everywhere");
   expect(text(main).includes("Picture uploaded.") && text(main).includes("Uploaded.") && btn(main, "Remove the upload"), "picture: the page says so and offers Remove");
+  // The address is retired when the DELETE is sent, not after its answer (tsk-rgbnqxkc1xem); a
+  // refused removal gives it back.
+  const rmIsRetired = (u) => !!(win.Maity.avatar.retired && win.Maity.avatar.retired(u));
+  const rmDel = win.Maity.api.del;
+  let rmAtSend = null;
+  win.Maity.api.del = () => { rmAtSend = rmIsRetired(meAfter.member.avatar_url); return Promise.reject(new win.Maity.api.ApiError("down", 503, "/me/avatar", "unavailable", {})); };
+  btn(main, "Remove the upload").click(); for (let k = 0; k < 4; k++) await tick();
+  expect(rmAtSend === true && !rmIsRetired(meAfter.member.avatar_url) && text(main).includes("Not removed") && btn(main, "Remove the upload"),
+    "picture: Remove stops loading the picture before the DELETE is sent; a refused removal gives it back (" + rmAtSend + ")");
+  win.Maity.api.del = (p) => { rmAtSend = rmIsRetired(meAfter.member.avatar_url); return rmDel(p); };
   btn(main, "Remove the upload").click(); for (let k = 0; k < 6; k++) await tick();
-  expect(JSON.stringify(avCalls[1]) === JSON.stringify(["DELETE", "/me/avatar"]) && text(main).includes("Uploaded picture removed; the generated one shows again.")
+  win.Maity.api.del = rmDel;
+  expect(rmAtSend === true && JSON.stringify(avCalls.slice(1)) === JSON.stringify([["DELETE", "/me/avatar"]]) && text(main).includes("Uploaded picture removed; the generated one shows again.")
     && !btn(main, "Remove the upload"), "picture: Remove deletes the upload; the generated picture applies again");
   // An agent in one's project: its picture in its row on Members, opened with Manage.
   await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick(); await agOpen("agt-b");
@@ -14654,6 +14665,52 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   body.removeChild(ioBox);
   AVL.sweep();
   expect(AVL.watched() === 0 && ioLive.size === 0, "picture: nothing stays observed once every placeholder has left the page");
+  // A removed picture is asked for no more (tsk-rgbnqxkc1xem): the e2e saw the account's 64 px
+  // picture ask the hub for the removed upload after the DELETE and get 404. One placeholder still
+  // waiting to be seen, one whose load is in flight; then the removal retires the address.
+  {
+    const rmUrl = "/api/v1/avatars/hum-gone01?v=d1";
+    const rmMember = { id: "hum-gone01", avatar_url: rmUrl };
+    const rmSets = [];
+    const rmSetAttr = El.prototype.setAttribute;
+    El.prototype.setAttribute = function (k, v) {
+      if (k === "src" && String(v).startsWith(rmUrl)) rmSets.push(v);
+      return rmSetAttr.call(this, k, v);
+    };
+    const rmBox = document.createElement("div");
+    body.appendChild(rmBox);
+    try {
+      const rmWaiting = AVL(rmMember, 64);
+      const rmFlying = AVL(rmMember, 24);
+      rmBox.appendChild(rmWaiting); rmBox.appendChild(rmFlying);
+      AVL.sweep();
+      ioSee(rmFlying);
+      const rmLoad = AVL.picture(rmFlying);
+      const rmBefore = rmSets.length;
+      // Without the fix there is no retire: the cases below then fail, they do not throw.
+      if (AVL.retire) AVL.retire(rmUrl);
+      ioSee(rmWaiting);
+      if (rmLoad) rmLoad.dispatch("load");
+      const rmFresh = AVL(rmMember, 32);
+      rmBox.appendChild(rmFresh);
+      AVL.sweep();
+      ioSee(rmFresh);
+      expect(rmBefore === 1 && rmSets.length === 1 && !AVL.picture(rmWaiting) && !AVL.picture(rmFresh),
+        "picture: once removed, neither a placeholder still waiting to be seen nor a member record drawn later asks for it (" + JSON.stringify(rmSets) + ")");
+      expect(rmLoad && rmLoad.attrs.src === undefined && !rmBox.querySelector("img") && rmBox.querySelectorAll("svg").length === 3,
+        "picture: a load in flight when the picture is removed is ended, and its place keeps the generated picture");
+      if (AVL.revive) AVL.revive(rmUrl);
+      const rmBack = AVL(rmMember, 32);
+      rmBox.appendChild(rmBack);
+      AVL.sweep();
+      ioSee(rmBack);
+      expect(AVL.picture(rmBack) && rmSets.length === 2, "picture: an address given back (a refused removal) loads again");
+    } finally {
+      El.prototype.setAttribute = rmSetAttr;
+      body.removeChild(rmBox);
+      AVL.sweep();
+    }
+  }
   delete Node_.prototype.isConnected;
   delete win.IntersectionObserver;
   delete win.WeakRef;

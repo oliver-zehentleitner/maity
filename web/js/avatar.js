@@ -233,14 +233,14 @@ window.Maity = window.Maity || {};
     if (!entry || entry.state !== "loaded" || !entry.img) return null;
     return placeLoaded(entry, px);
   }
-  function beginLoad(url, shown, px) {
+  function beginLoad(url, base, shown, px) {
     let img;
     try {
       img = M.dom.h("img", { class: "avatar-img", alt: "", width: String(px), height: String(px), decoding: "async" });
     } catch (refused) {
       return null; // not an image the page may load: the generated one stays
     }
-    const entry = { url, img, state: "flight", targets: [], handed: 0 };
+    const entry = { url, base, img, state: "flight", targets: [], handed: 0 };
     const done = (ok) => {
       if (made.get(url) !== entry) return;
       if (!ok) {
@@ -261,7 +261,9 @@ window.Maity = window.Maity || {};
     if (entry.state === "loaded") return placeLoaded(entry, px);
     return null;
   }
-  function claim(url, shown, px) {
+  function claim(url, base, shown, px) {
+    // Removed while this placeholder waited to be seen: the generated picture stays.
+    if (retired.has(base)) return null;
     const entry = made.get(url);
     if (entry && entry.state === "flight") { noteTarget(entry, shown, px); return null; }
     if (entry && entry.state === "loaded") {
@@ -269,7 +271,32 @@ window.Maity = window.Maity || {};
       if (node && shown.parentNode) shown.parentNode.replaceChild(node, shown);
       return node;
     }
-    return beginLoad(url, shown, px);
+    return beginLoad(url, base, shown, px);
+  }
+
+  // Pictures being removed or removed (§6.10: a human's address then answers 404): the
+  // avatar_url as the hub wrote it, without `s`. Nothing asks for one of them again: a
+  // placeholder that still waits to be seen stays the generated picture, a load in flight is
+  // ended (its src taken away, so the browser cancels it) and its placeholders keep the
+  // generated picture, a loaded one is not handed out again, and a member record that still
+  // names the address (a view drawn before the removal) draws the generated picture. Images
+  // already on the page stay until their view is drawn again. `revive` undoes it: a removal the
+  // hub refused, or the same address current again (the same bytes uploaded once more).
+  const retired = new Set();
+  function retire(avatarUrl) {
+    if (!avatarUrl) return;
+    retired.add(avatarUrl);
+    Array.from(made).forEach(([key, entry]) => {
+      if (entry.base !== avatarUrl) return;
+      made.delete(key);
+      (entry.targets || []).forEach((item) => pending.delete(item.el));
+      entry.targets = [];
+      // Its load and error events find it no longer in the map and do nothing.
+      if (entry.state === "flight") entry.img.removeAttribute("src");
+    });
+  }
+  function revive(avatarUrl) {
+    if (avatarUrl) retired.delete(avatarUrl);
   }
 
   // member: { id, avatar_url? }. The generated picture is shown at once; where the member
@@ -282,16 +309,21 @@ window.Maity = window.Maity || {};
   M.avatar = function (member, size) {
     const px = size || 24;
     const shown = identicon(member && member.id ? member.id : "?", px);
-    const url = member && member.avatar_url ? sized(member.avatar_url, px) : null;
-    if (!url || !M.dom.isOwnImage(url)) return shown;
+    const base = member && member.avatar_url ? member.avatar_url : null;
+    const url = base ? sized(base, px) : null;
+    if (!url || !M.dom.isOwnImage(url) || retired.has(base)) return shown;
     const reused = imageFor(url, px);
     if (reused) return reused;
     let ready = null;
-    whenSeen(shown, () => { ready = claim(url, shown, px); });
+    whenSeen(shown, () => { ready = claim(url, base, shown, px); });
     if (ready) return ready;
     return shown;
   };
+  M.avatar.retire = retire;
+  M.avatar.revive = revive;
   M.avatar.picture = (placeholder) => pending.get(placeholder) || null;
+  // Smoke tests only: whether an avatar_url is retired.
+  M.avatar.retired = (avatarUrl) => retired.has(avatarUrl);
   // Smoke tests only: how many sized URLs the reuse map holds, and whether one is among them.
   M.avatar.held = () => made.size;
   M.avatar.REUSE_MAX = REUSE_MAX;

@@ -125,6 +125,8 @@ window.Maity = window.Maity || {};
     const id = "avatar-file-" + who.id;
     const input = h("input", { id, type: "file", accept: "image/png,image/jpeg,image/webp" });
     const done = (answer, words) => {
+      // An address the hub names as current is loaded again, also one a removal retired.
+      M.avatar.revive(answer.avatar_url);
       who.avatar_url = answer.avatar_url;
       who.avatar_source = answer.avatar_source;
       if ("avatar_motif" in answer) who.avatar_motif = answer.avatar_motif;
@@ -153,11 +155,17 @@ window.Maity = window.Maity || {};
       onclick: async () => {
         remove.disabled = true;
         status.busy(M.t("picture.removing"));
+        // Before the DELETE, not after its answer: a picture of this address that is still
+        // waiting to be seen, or still loading, would ask the hub once the upload is gone, and a
+        // human's then answers 404 (§6.10). Given back if the hub refuses the removal.
+        const gone = who.avatar_url;
+        M.avatar.retire(gone);
         try {
           const answer = await M.api.del(path);
           done(answer, answer.avatar_source === "forge" ? M.t("picture.removed_forge")
             : answer.avatar_source === "motif" ? M.t("picture.removed_motif") : M.t("picture.removed_generated"));
         } catch (err) {
+          M.avatar.revive(gone);
           status.fail(M.t("picture.not_removed"), refusal(err, own));
           remove.disabled = false;
         }
