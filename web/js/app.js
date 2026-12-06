@@ -258,8 +258,10 @@ window.Maity = window.Maity || {};
   // start() makes the first read and never rejects. Focus moves only for whoever pressed Try
   // again: to the control once the read is in, since the button is gone then.
   function readNote(control, id, sentence, read) {
-    const el = h("p", { class: "send-status read-note", id, role: "status" });
-    const said = h("span", { class: "send-status failed" });
+    // Neither carries send-status: the form's own status line is the one a query for it finds
+    // (as the board's open-read line, js/board.js), and a refusal of the form is said there.
+    const el = h("p", { class: "read-note", id, role: "status" });
+    const said = h("span", null);
     const fail = (err) => {
       said.textContent = sentence((err && err.message) || String(err));
       again.disabled = false;

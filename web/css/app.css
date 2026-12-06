@@ -579,8 +579,9 @@ main { --main-pad: var(--gap); padding: var(--main-pad); max-width: 1200px; marg
 
 .send-status { min-height: 1.2em; margin: 6px 0 0; color: var(--muted); }
 .send-status.failed { color: var(--bad); }
-/* The line under a control whose own read failed (js/app.js readNote): no room while it says nothing. */
-.read-note { margin: 0; }
+/* The line under a control whose own read failed (js/app.js readNote): no room while it says nothing.
+   Coloured as a failed status line, but no .send-status: that is the form's own line. */
+.read-note { margin: 0; color: var(--bad); }
 .read-note:empty { display: none; }
 
 /* ---- inbox ---------------------------------------------------------- */
