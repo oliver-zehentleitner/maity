@@ -192,6 +192,9 @@ window.Maity = window.Maity || {};
       h("span", { "aria-current": "page" }, id));
     const status = M.statusLine();
     append(root, crumb, status.el);
+    // This tab's reports of the round that went through, noted before the round is read: one that
+    // goes through while the read or the answers are on their way makes this drawing stale (js/jour-fixe-act.js).
+    const seen = M.jourFixeAct ? M.jourFixeAct.seen(ctx, id) : 0;
     let r;
     try {
       r = await M.api.get(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(id));
@@ -219,7 +222,7 @@ window.Maity = window.Maity || {};
         h("ol", { class: "jf-topics" }, (r.statement.topics || []).map((t) => topicBox(ctx, t, r.posts || [])))) : null,
       r.report ? reportBox(ctx, r.report) : null);
     // What this reader may do here (js/jour-fixe-act.js); a change draws the round again.
-    if (M.jourFixeAct) append(root, await M.jourFixeAct.parts(ctx, r, () => { clear(root); roundView(ctx, root, id); }));
+    if (M.jourFixeAct) append(root, await M.jourFixeAct.parts(ctx, r, () => { clear(root); roundView(ctx, root, id); }, seen));
   }
 
   M.views.jourFixe = view;

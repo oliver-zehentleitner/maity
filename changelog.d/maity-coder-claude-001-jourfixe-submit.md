@@ -7,8 +7,8 @@
   pending sends nothing. A round left and opened again while its report is
   still being sent shows Send disabled until the hub answers, then the
   round as reported, so no second report can be sent. The same holds when
-  the report goes through while the round opened again is still being
-  drawn: that form offers no Send, and the round is read again. A decision without its reason is caught before the
+  the report goes through while the round opened again is still being read
+  or drawn: that form offers no Send, and the round is read again. A decision without its reason is caught before the
   preferences are read.
 - web: in a round of a series with circle `owner`, the answers are shown to
   its circle owner instead of the admin team (docs/api.md §20.3), as the hub

@@ -155,16 +155,22 @@ A report with a decision first reads the moderator's preferences
   is said only by the form that sent it, if that form still stands (review
   of #2435).
 - The tab also counts the reports of each round that went through
-  (`reportsDone`). The count stays after the `POST`'s entry is gone, and
-  `parts()` notes it as soon as the round has been read. A report form
-  built when the count has grown since then comes from a read made before
-  the success. That happens when the drawing still waited on the answers
-  while the `POST` went through. Such a form starts with Send disabled, and
-  the round is read again once that drawing is in the page (a timer). The
-  new drawing notes the new count, so a round the hub still showed as
-  `reporting` would get an ordinary form, not a loop.
+  (`reportsDone`). The count stays after the `POST`'s entry is gone. The
+  round view (`js/jour-fixe.js`) notes it before it reads the round. A
+  report form built when the count has grown since then comes from a read
+  that does not know of the success. The `POST` went through while the
+  round's read was on its way, served as `reporting` (3B in the review),
+  or while the answers' read was (3A). Such a form starts with Send
+  disabled, and the round is read again once that drawing is in the page
+  (a timer). The new drawing notes the new count, so a round the hub still
+  showed as `reporting` would get an ordinary form, not a loop.
   A count rather than a "reported" mark kept per round: a mark would also
   hold back a form drawn from a read made after the success.
+- The app attaches a view's root only after the view has drawn it
+  (`js/app.js`). A form that was never in the page therefore does not
+  count as gone; only one that was attached and then is no longer counts.
+  A waiting form acts on the earlier `POST`'s answer on a timer, after its
+  own drawing is appended (3C in the review).
 
 **Reason:** the hub accepts one report per round. A second click would
 send a second report, which the hub refuses with `jour_fixe_state`, and

@@ -13514,13 +13514,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   {
     const psGet = win.Maity.api.get, psPost = win.Maity.api.post;
     const psPosts = [];
-    let psReads = 0, psHold = null, psDefer = false, psPostHold = null, psReported = false, psHoldAnswers = false, psAnswersHold = null;
+    let psReads = 0, psHold = null, psDefer = false, psPostHold = null, psReported = false, psHoldAnswers = false, psAnswersHold = null, psHoldRound = false, psRoundHold = null;
     const psRound = (x) => (x.id !== "jfx-s1" ? x : psReported
       ? Object.assign({}, x, { status: "reported", report: { by: "hum-maintainer", source: "moderator", summary: "Sent once.", findings: [], proposals: [] } })
       : Object.assign({}, x, { status: "reporting", report: null }));
     win.Maity.api.get = (p) => {
       if (p === "/me/preferences") { psReads += 1; return new Promise((res, rej) => { psHold = { res, rej }; }); }
       if (psHoldAnswers && p.endsWith("/jfx-s1/answers")) return new Promise((res) => { psAnswersHold = res; });
+      // The round's read held after the hub served it: what it says is read now (reporting), handed over later.
+      if (psHoldRound && /\/jour-fixe\/rounds\/jfx-s1$/.test(p)) {
+        const served = psGet(p).then(psRound);
+        return new Promise((res) => { psRoundHold = () => served.then(res); });
+      }
       return /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? psGet(p).then(psRound) : psGet(p);
     };
     win.Maity.api.post = (p, b) => {
@@ -13610,6 +13615,31 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "jour fixe report: a form drawn from a read made before the report went through sends nothing and the round is read again "
       + JSON.stringify([psOut2, psWaiting, psStaleHeld, psPosts.length]));
     psDefer = false; psReported = false; psPostHold = null; psAnswersHold = null;
+    // 3B: the first POST goes through while the round's own read is on its way, the hub having served it as reporting.
+    // The form drawn from that read offers no Send either, and the round is read again, now reported.
+    await psOpen();
+    byId("jfa-triage-t1-s1").value = "to_owner";
+    psDefer = true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psOut3 = psPosts.length;
+    psHoldRound = true;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+    const psRoundWaits = !!psRoundHold && !main.querySelector("section.jfa-report-form");
+    psReported = true;
+    psPostHold.res({}); await psWait(4);
+    psHoldRound = false;
+    psRoundHold(); await psWait(1);
+    const psStale3 = main.querySelector("section.jfa-report-form");
+    const psStale3Held = !psStale3 || psSend().disabled === true;
+    if (psStale3) {
+      byId("jfa-report-summary").value = "Stale."; byId("jfa-triage-t1-s1").value = "to_owner"; byId("jfa-triage-t1-s2").value = "to_owner";
+      psForm().dispatch("submit");
+    }
+    await psWait(12);
+    expect(psOut3 === 1 && psRoundWaits && psStale3Held && psPosts.length === 1 && !main.querySelector("section.jfa-report-form") && text(main).includes("Sent once."),
+      "jour fixe report: a form drawn from a round read served before the report went through sends nothing and the round is read again "
+      + JSON.stringify([psOut3, psRoundWaits, psStale3Held, psPosts.length]));
+    psDefer = false; psReported = false; psPostHold = null; psRoundHold = null;
     // A decision without its reason stops before the preferences are read.
     await psOpen();
     byId("jfa-triage-t1-s1-reason").value = "";

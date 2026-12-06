@@ -54,10 +54,12 @@ window.Maity = window.Maity || {};
   const reportsOut = new Map();
   const reportKey = (ctx, r) => ctx.base + "\n" + r.id;
   // How many report POSTs went through from this tab, by the same key, kept after the POST's entry above
-  // is gone. parts() notes the count when it starts, right after the round was read; a report form
-  // built when the count has grown since (the drawing still waited on the answers when the POST went
-  // through) comes from a stale read, so it offers no Send and the round is read again (review of #2435).
+  // is gone. The round view notes the count before it reads the round (seen, js/jour-fixe.js); a report
+  // form built when the count has grown since comes from a stale read: the POST went through while the
+  // round's read (3B) or the answers' (3A) was on its way. It offers no Send and the round is read
+  // again (review of #2435).
   const reportsDone = new Map();
+  const seenNow = (ctx, id) => reportsDone.get(reportKey(ctx, { id })) || 0;
   // The humans of the admin team (§2.3): the project's governance rule, ctx.canAdmin (js/trust.js governs).
   const adminTeam = (ctx) => ctx.me.kind === "human" && !!ctx.canAdmin;
   // The answer readers besides the moderator (§20.3, the hub's answer_reader): in a round of a series
@@ -310,10 +312,18 @@ window.Maity = window.Maity || {};
     let left = false;
     if (ctx.onDispose) ctx.onDispose(() => { left = true; });
     let form = null;
-    const gone = () => left || (form && form.isConnected === false);
+    // Detached counts only after the form was in the page: the app attaches a view's root after the
+    // view has drawn it (js/app.js), so a form not yet attached is not gone (review of #2435, 3C).
+    let mounted = false;
+    const gone = () => {
+      if (left || !form) return left;
+      if (form.isConnected === true) mounted = true;
+      return mounted && form.isConnected === false;
+    };
     const key = reportKey(ctx, r);
     form = h("form", { class: "jfa-form", onsubmit: async (e) => {
       e.preventDefault();
+      gone();
       if (sending) return;
       // The whole draft, read once before anything is awaited: what is sent is what the form held at
       // the click, whatever changes while the preferences are read.
@@ -364,11 +374,13 @@ window.Maity = window.Maity || {};
     if (earlier) {
       busy(true);
       status.busy(M.t("jfa.report.sending"));
-      earlier.then((ok) => {
+      // On a timer: an answer already in, or one that comes before this drawing is appended, acts
+      // only after the drawing that holds this form is in place, so a reload does not race it.
+      earlier.then((ok) => window.setTimeout(() => {
         if (gone()) return;
         if (ok) { reload(); return; }
         busy(false); status.done();
-      });
+      }, 0));
     } else if ((reportsDone.get(key) || 0) > seen) {
       // Drawn from a read older than this tab's report of the round: Send stays disabled, and the round
       // is read again after this drawing is in the page (a timer, not a promise, so the drawing that
@@ -395,9 +407,9 @@ window.Maity = window.Maity || {};
   }
 
   // Everything this reader may do in this round, in the order of the round.
-  async function parts(ctx, r, reload) {
-    // Noted before the first await: the reports of this round sent from this tab that this read has seen.
-    const seen = reportsDone.get(reportKey(ctx, r)) || 0;
+  // seenBefore: seen(ctx, id) as the round view noted it before it read the round; without it, the count now.
+  async function parts(ctx, r, reload, seenBefore) {
+    const seen = Number.isInteger(seenBefore) ? seenBefore : seenNow(ctx, r.id);
     const me = ctx.me.id;
     const moderator = r.moderator && r.moderator.member_id === me;
     const participant = ids(r.participants).includes(me);
@@ -416,5 +428,5 @@ window.Maity = window.Maity || {};
     return out.filter(Boolean);
   }
 
-  M.jourFixeAct = { parts };
+  M.jourFixeAct = { parts, seen: seenNow };
 })(window.Maity);
