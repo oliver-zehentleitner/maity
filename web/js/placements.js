@@ -518,7 +518,7 @@ window.Maity = window.Maity || {};
   function runnerPart(ctx, hooks) {
     if (!M.placements.startOffered(ctx)) return null;
     // A member bringing their own agent, as the join form has it (js/join.js): its callers set it
-    // only without members:admin (M.bringing, or the Agents page's !M.trust.governs).
+    // only without members:admin (M.trust.bringing, or the Agents page's !M.trust.governs).
     const own = !!hooks.member;
     // An outsider (hooks.outsider, js/join.js): a profile of theirs not in the project yet, or
     // their agent here with trust `outside`, placed again by its id as another instance within
@@ -883,11 +883,11 @@ window.Maity = window.Maity || {};
   const sections = new WeakMap();
   const reread = (box) => (sections.has(box) ? sections.get(box)() : Promise.resolve());
   // A human with members:admin, or a member who brings agents of their own here (§3.1, §15.6;
-  // M.bringing in js/page-head.js: trust member, the policy's member_agents not off).
+  // M.trust.bringing in js/trust.js: trust member, the policy's member_agents not off).
   // An outsider while the project takes outsiders' agents (`ctx.outsiderJoins`, set by
   // js/members.js `outsiderJoin` from …/contribution): on a runner of their own (§3.1 "An outsider's
   // agent on their own runner", §15.4; tsk-s80r0zyp5ya3).
-  const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || (!!M.bringing && M.bringing(ctx).memberAdds)
+  const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || M.trust.bringing(ctx).memberAdds
     || (M.trust.outsider(ctx) && ctx.outsiderJoins === true));
   M.placements = { section, runnerPart, startOffered, reread, fnmatch };
 })(window.Maity);

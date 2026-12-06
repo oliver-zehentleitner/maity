@@ -276,5 +276,16 @@ window.Maity = window.Maity || {};
   const tokenWords = (token) => tokenIn(EVERY, (role) => M.t("trust.every.custom", { role }), token);
   const tokenWordsAny = (token) => tokenIn(ANY, (role) => M.t("trust.any.custom", { role }), token);
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny };
+  // Who may bring an agent here (§3.1, tsk-zd2ch05rk7s1): members:admin, or a human member
+  // without it, who adds agents of their own while the project allows it, up to
+  // member_agents_max. The Team and Agents pages' Join an agent and a start on a runner follow it.
+  // An outsider brings theirs through the same button in its outsider mode, which GET
+  // …/contribution decides (js/members.js `M.outsiderJoin`), never through this rule.
+  const bringing = (ctx) => {
+    const policy = ctx.project.policy || {};
+    const memberAdds = !ctx.canAdmin && !guest(ctx) && !outsider(ctx) && policy.member_agents !== "off";
+    return { memberAdds, mayAdd: (ctx.canAdmin || memberAdds) && !!M.join, policy };
+  };
+
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
 })(window.Maity);

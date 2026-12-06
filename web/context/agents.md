@@ -875,7 +875,7 @@ change small. Until then the hub's `instance_quota` answers for a lower limit.
 A new profile sends its join fields. The part reads the runners and placements each time it is
 ticked and each time the panel opens. A runner that answers after it was unticked draws nothing.
 
-A member without members:admin who brings agents of their own (`M.bringing`: trust member,
+A member without members:admin who brings agents of their own (`M.trust.bringing`: trust member,
 `member_agents` not off) gets the same part since 2026-11-21 (tsk-at3gnzqd8svy), within §15.6 "A
 profile that is not a member yet": ticked, the agent choice offers only their own profiles that
 are not members here, without "A new agent profile", and the fields are those of their own join

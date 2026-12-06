@@ -1671,3 +1671,38 @@ filled. Keying the map by the presentation size as well as the URL. Two
 sizes that share one `s=` would start two loads of the same bytes. Setting
 the size only on the shared node. A 16 px place kept the 24 px width of the
 node it reused.
+
+## The member helpers left dom.js; M.dom keeps their names
+
+**Id:** bd50f874-adcb-4bf4-9c16-4105d0057bc3
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-0911am9f8bre (web clean-up audit item #48), its order of 2026-12-06 to decide this fork on the merits
+**Revisit when:** a change already edits most of the views that read these names on `M.dom`, or a new view starts reading them there
+
+The member helpers (`memberRef`, `memberChip`, `handleOf`, `handleIn`,
+`mentionSpans`, `ambiguousMention`, `silentSince`, the dormant notes,
+`managesText`, `chatHref`, `instanceHref`) live in `js/member-ref.js`
+as `M.memberRefs`. The contract's words (`word`) live in `js/words.js` as
+`M.words`. Both files load right after `js/dom.js`. Each one copies its
+names onto `M.dom`, so the same function answers under both names. About
+36 views and `web/tools/smoke.js` read them as `M.dom.<name>` and stay as
+they are. `js/dom.js` keeps the element builders and the URL guards, and
+also the times, the typed-name rules, an image's type and Ctrl+Enter.
+A new view takes the helpers from `M.memberRefs` and `M.words`.
+
+**Reason:** the split gives the domain logic its own files without
+touching the views that use it. A rename would change about 145 lines
+that name `M.dom.<helper>`, plus the destructurings, in about 36 files. A missed one fails only when its view draws. The smoke run
+that would catch that needs node, and the coder's sandbox has none, so the
+first full check would be CI's. A diff that size also collides with every
+open web pull request that touches a view. The aliases cost one
+`Object.assign` per file and keep the change small enough to review line
+by line.
+
+**Rejected alternative:** renaming every call site to the new namespaces
+in the same pull request, so that `M.dom` holds only DOM helpers. That is
+cleaner in the end, but it is wide, it can't be verified without the smoke
+run, and it conflicts with parallel work. Moving the call sites over one
+view at a time, when a change edits that view anyway, stays open.

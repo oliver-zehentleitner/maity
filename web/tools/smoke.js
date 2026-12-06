@@ -2032,6 +2032,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "namespace: the limits of names said in words");
   expect(throws(() => win.Maity.dom.h("a", { href: "javascript:alert(1)" })), "h() refuses a javascript: href");
   expect(throws(() => win.Maity.dom.h("a", { onclick: "alert(1)" })), "h() refuses a string handler");
+  // M.dom.svg, the one SVG builder (tsk-0911am9f8bre): no handler, no link, no style, no script
+  // or foreign HTML, however spelled; an ordinary drawing still builds, null leaving an attribute out.
+  const svgRefused = [["path", { onclick: "alert(1)" }], ["path", { onLoad: () => {} }], ["a", { href: "javascript:alert(1)" }],
+    ["use", { "xlink:href": "#x" }], ["path", { style: "fill:red" }], ["script", {}], ["foreignObject", {}], ["SCRIPT", null]];
+  expect(svgRefused.every(([tag, attrs]) => throws(() => win.Maity.dom.svg(tag, attrs))), "svg() refuses handlers, links, style, script and foreignObject");
+  const svgDrawn = win.Maity.dom.svg("svg", { viewBox: "0 0 24 24", width: 16, class: "icon", "fill-rule": null },
+    win.Maity.dom.svg("path", { d: "M0 0h1", class: "icon-fill" }));
+  expect(svgDrawn.attrs.width === "16" && svgDrawn.attrs.class === "icon" && !("fill-rule" in svgDrawn.attrs) && svgDrawn.childNodes.length === 1,
+    "svg() builds an ordinary drawing, values as strings, null left out");
+  // The member helpers and the contract's words live in js/member-ref.js and js/words.js; M.dom
+  // keeps their names for the views that read them there (web/context/rendering.md). Who may
+  // bring an agent is M.trust's.
+  expect(win.Maity.dom.memberRef === win.Maity.memberRefs.memberRef && win.Maity.dom.handleOf === win.Maity.memberRefs.handleOf
+    && win.Maity.dom.word === win.Maity.words.word && typeof win.Maity.trust.bringing === "function" && win.Maity.bringing === undefined,
+    "dom.js split: the moved helpers are the same functions under both names; M.trust.bringing replaces M.bringing");
 
   await go("#/maintainer/maity/board");
   expect(!main.querySelector(".error"), "board renders");
@@ -5971,25 +5986,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
 
   // Avatars: generated from the member id, the same on every client.
   const AV = win.Maity.avatar;
-  expect(JSON.stringify(AV.cells("agt-a")) === '[[0,0],[4,0],[2,0],[1,1],[3,1],[0,2],[4,2],[1,2],[3,2],[2,2],[0,3],[4,3],[2,3],[0,4],[4,4]]'
-    && AV.hueOf("agt-a") === 340 && AV.hueOf("agt-b") === 153, "avatars: a fixed id gives a fixed picture (FNV-1a), on every client");
-  const mirrored = (id) => AV.cells(id).every(([c, r]) => AV.cells(id).some(([c2, r2]) => c2 === 4 - c && r2 === r));
-  expect(["agt-a", "agt-b", "hum-maintainer", "", "?", "\u{1F642}"].every((id) => mirrored(id) && AV.cells(id).length > 0 && AV.hueOf(id) >= 0 && AV.hueOf(id) < 360)
-    && JSON.stringify(AV.cells("agt-a")) !== JSON.stringify(AV.cells("agt-b")), "avatars: mirrored, never empty, different ids differ");
+  expect(JSON.stringify(AV._test.cells("agt-a")) === '[[0,0],[4,0],[2,0],[1,1],[3,1],[0,2],[4,2],[1,2],[3,2],[2,2],[0,3],[4,3],[2,3],[0,4],[4,4]]'
+    && AV._test.hueOf("agt-a") === 340 && AV._test.hueOf("agt-b") === 153, "avatars: a fixed id gives a fixed picture (FNV-1a), on every client");
+  const mirrored = (id) => AV._test.cells(id).every(([c, r]) => AV._test.cells(id).some(([c2, r2]) => c2 === 4 - c && r2 === r));
+  expect(["agt-a", "agt-b", "hum-maintainer", "", "?", "\u{1F642}"].every((id) => mirrored(id) && AV._test.cells(id).length > 0 && AV._test.hueOf(id) >= 0 && AV._test.hueOf(id) < 360)
+    && JSON.stringify(AV._test.cells("agt-a")) !== JSON.stringify(AV._test.cells("agt-b")), "avatars: mirrored, never empty, different ids differ");
   const pic = AV({ id: "agt-a" }, 28);
   expect(pic.tagName === "SVG" && pic.attrs["aria-hidden"] === "true" && pic.attrs.width === "28" && pic.style["--avatar-h"] === "340"
     && pic.querySelectorAll("rect").length === 16, "avatars: an SVG of nodes, decorative, its hue as a custom property");
   const evil = AV({ id: "agt-a", avatar_url: "https://evil.example/x.png" });
-  expect(evil.tagName === "SVG" && !AV.picture(evil), "avatars: a picture the page may not load is never loaded; the generated one stays");
+  expect(evil.tagName === "SVG" && !AV._test.picture(evil), "avatars: a picture the page may not load is never loaded; the generated one stays");
   const logoPic = AV({ id: "agt-a", avatar_url: "/api/v1/projects/maintainer/maity/logo?v=1" });
-  expect(logoPic.tagName === "SVG" && AV.picture(logoPic) && AV.picture(logoPic).attrs.src === "/api/v1/projects/maintainer/maity/logo?v=1",
+  expect(logoPic.tagName === "SVG" && AV._test.picture(logoPic) && AV._test.picture(logoPic).attrs.src === "/api/v1/projects/maintainer/maity/logo?v=1",
     "avatars: the generated picture first, a picture the page may load is loaded as given (no size on a logo)");
-  expect(AV.sized("/api/v1/avatars/agt-a?v=abc", 16) === "/api/v1/avatars/agt-a?v=abc&s=32"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc", 48) === "/api/v1/avatars/agt-a?v=abc&s=64"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc", 200) === "/api/v1/avatars/agt-a?v=abc&s=256"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc", 999) === "/api/v1/avatars/agt-a?v=abc&s=256"
-    && AV.sized("/api/v1/avatars/public/0123456789abcdef0123456789abcdef", 24) === "/api/v1/avatars/public/0123456789abcdef0123456789abcdef?s=32"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc&s=64", 16) === "/api/v1/avatars/agt-a?v=abc&s=64",
+  expect(AV._test.sized("/api/v1/avatars/agt-a?v=abc", 16) === "/api/v1/avatars/agt-a?v=abc&s=32"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc", 48) === "/api/v1/avatars/agt-a?v=abc&s=64"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc", 200) === "/api/v1/avatars/agt-a?v=abc&s=256"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc", 999) === "/api/v1/avatars/agt-a?v=abc&s=256"
+    && AV._test.sized("/api/v1/avatars/public/0123456789abcdef0123456789abcdef", 24) === "/api/v1/avatars/public/0123456789abcdef0123456789abcdef?s=32"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc&s=64", 16) === "/api/v1/avatars/agt-a?v=abc&s=64",
     "avatars: the smallest size the hub serves that covers the shown size (§6.10, Sizes)");
   expect(["32", "64", "128", "256"].every((side) => win.Maity.dom.isOwnImage("/api/v1/avatars/agt-a?v=abc&s=" + side)
       && win.Maity.dom.isOwnImage("/api/v1/avatars/public/0123456789abcdef0123456789abcdef?s=" + side))
@@ -14593,7 +14608,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const avBox = document.createElement("div");
   const avShown = win.Maity.avatar({ id: "agt-a", avatar_url: "/api/v1/avatars/agt-a?v=abc" }, 24);
   avBox.appendChild(avShown);
-  const avLoading = win.Maity.avatar.picture(avShown);
+  const avLoading = win.Maity.avatar._test.picture(avShown);
   const drawnFirst = avBox.querySelector("svg") && !avBox.querySelector("img");
   avLoading.dispatch("load");
   expect(foreign && drawnFirst && avLoading.attrs.src === "/api/v1/avatars/agt-a?v=abc&s=32" && avBox.querySelector("img") === avLoading && !avBox.querySelector("svg"),
@@ -14601,9 +14616,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const avBox2 = document.createElement("div");
   const avShown2 = win.Maity.avatar({ id: "agt-a", avatar_url: "/api/v1/avatars/agt-a?v=abc" }, 64);
   avBox2.appendChild(avShown2);
-  const avFailing = win.Maity.avatar.picture(avShown2);
+  const avFailing = win.Maity.avatar._test.picture(avShown2);
   avFailing.dispatch("error");
-  expect(avFailing.attrs.src === "/api/v1/avatars/agt-a?v=abc&s=64" && avBox2.querySelector("svg") === avShown2 && !avBox2.querySelector("img") && !win.Maity.avatar.picture(avShown2),
+  expect(avFailing.attrs.src === "/api/v1/avatars/agt-a?v=abc&s=64" && avBox2.querySelector("svg") === avShown2 && !avBox2.querySelector("img") && !win.Maity.avatar._test.picture(avShown2),
     "picture: an avatar that does not load leaves the generated picture");
   // Near the screen only; the observer holds only placeholders on the page (#1541 R1), and one
   // mounted late is still watched (#1541 delta 1): a fake IntersectionObserver that says when a
@@ -14628,10 +14643,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const ioAway = AVL(ioUrl, 24);
   const offFirst = !ioLive.has(ioSeen) && !ioLive.has(ioAway);
   ioBox.appendChild(ioSeen); ioBox.appendChild(ioAway);
-  AVL.sweep();
-  const notYet = !AVL.picture(ioSeen) && ioLive.has(ioSeen) && ioLive.has(ioAway);
+  AVL._test.sweep();
+  const notYet = !AVL._test.picture(ioSeen) && ioLive.has(ioSeen) && ioLive.has(ioAway);
   ioSee(ioSeen);
-  expect(offFirst && notYet && AVL.picture(ioSeen) && !ioLive.has(ioSeen) && !AVL.picture(ioAway),
+  expect(offFirst && notYet && AVL._test.picture(ioSeen) && !ioLive.has(ioSeen) && !AVL._test.picture(ioAway),
     "picture: a placeholder is observed once it is on the page; its picture loads once it is seen, one off the screen waits");
   // Twenty placeholders appended and removed before the observer ever ran (a view drawn twice at
   // once), one never mounted, and one taken off the page: none is observed after the next sweep.
@@ -14639,21 +14654,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   for (let k = 0; k < 20; k++) { const g = AVL(ioUrl, 24); ioBox.appendChild(g); ioBox.removeChild(g); ioGone.push(g); }
   const ioNever = AVL(ioUrl, 24);
   ioBox.removeChild(ioAway);
-  AVL.sweep();
-  expect(ioGone.every((g) => !ioLive.has(g)) && !ioLive.has(ioNever) && !ioLive.has(ioAway) && AVL.watched() === 0,
+  AVL._test.sweep();
+  expect(ioGone.every((g) => !ioLive.has(g)) && !ioLive.has(ioNever) && !ioLive.has(ioAway) && AVL._test.watched() === 0,
     "picture: placeholders that are not on the page are not observed, whether the observer saw them or not");
   // A view built long before it is mounted (the board waits for a card's own read), and one put
   // back on the page: both are watched once they are on the page, and their pictures load.
-  for (let k = 0; k < 3; k++) AVL.sweep();
+  for (let k = 0; k < 3; k++) AVL._test.sweep();
   ioBox.appendChild(ioNever); ioBox.appendChild(ioAway);
-  AVL.sweep();
+  AVL._test.sweep();
   const lateWatched = ioLive.has(ioNever) && ioLive.has(ioAway);
   ioSee(ioNever);
-  expect(lateWatched && AVL.picture(ioNever) && !ioLive.has(ioNever),
+  expect(lateWatched && AVL._test.picture(ioNever) && !ioLive.has(ioNever),
     "picture: a placeholder mounted late, or put back, is observed and loads its picture once seen");
   body.removeChild(ioBox);
-  AVL.sweep();
-  expect(AVL.watched() === 0 && ioLive.size === 0, "picture: nothing stays observed once every placeholder has left the page");
+  AVL._test.sweep();
+  expect(AVL._test.watched() === 0 && ioLive.size === 0, "picture: nothing stays observed once every placeholder has left the page");
   delete Node_.prototype.isConnected;
   delete win.IntersectionObserver;
   delete win.WeakRef;
@@ -14692,7 +14707,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // The identicon's class is set with setAttribute; the shim's class match reads className,
   // which h() sets and createElementNS does not. Any svg, then the picture it is waiting on.
   main.querySelectorAll("table.agents-list svg").forEach((svg) => {
-    const pic = win.Maity.avatar.picture(svg);
+    const pic = win.Maity.avatar._test.picture(svg);
     if (pic) pic.dispatch("load");
   });
   const agentImgs = () => main.querySelectorAll("table.agents-list img");
@@ -14722,27 +14737,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await win.Maity.api.patch("/agents/agt-d", { avatar_motif: null });
   {
     const loneUrl = "/api/v1/avatars/reusegone01?v=1";
-    const loneKey = win.Maity.avatar.sized(loneUrl, 24);
+    const loneKey = win.Maity.avatar._test.sized(loneUrl, 24);
     const loneBox = document.createElement("div");
     body.appendChild(loneBox);
     const lone = win.Maity.avatar({ id: "reusegone01", avatar_url: loneUrl }, 24);
     loneBox.appendChild(lone);
-    const loneImg = win.Maity.avatar.picture(lone);
+    const loneImg = win.Maity.avatar._test.picture(lone);
     if (loneImg) loneImg.dispatch("load");
-    const remembered = win.Maity.avatar.cached(loneKey) && loneBox.querySelector("img") === loneImg;
+    const remembered = win.Maity.avatar._test.cached(loneKey) && loneBox.querySelector("img") === loneImg;
     body.removeChild(loneBox);
     const stay = document.createElement("div");
     body.appendChild(stay);
-    for (let i = 0; i < win.Maity.avatar.REUSE_MAX; i++) {
+    for (let i = 0; i < win.Maity.avatar._test.REUSE_MAX; i++) {
       const id = "reusestay" + i;
       const ph = win.Maity.avatar({ id, avatar_url: "/api/v1/avatars/" + id + "?v=1" }, 24);
       stay.appendChild(ph);
-      const pic = win.Maity.avatar.picture(ph);
+      const pic = win.Maity.avatar._test.picture(ph);
       if (pic) pic.dispatch("load");
     }
-    const stayKey = win.Maity.avatar.sized("/api/v1/avatars/reusestay0?v=1", 24);
-    expect(remembered && !win.Maity.avatar.cached(loneKey) && win.Maity.avatar.cached(stayKey),
-      "avatars: reuse releases an image that left the page and keeps one that is still showing (" + win.Maity.avatar.held() + ")");
+    const stayKey = win.Maity.avatar._test.sized("/api/v1/avatars/reusestay0?v=1", 24);
+    expect(remembered && !win.Maity.avatar._test.cached(loneKey) && win.Maity.avatar._test.cached(stayKey),
+      "avatars: reuse releases an image that left the page and keeps one that is still showing (" + win.Maity.avatar._test.held() + ")");
     body.removeChild(stay);
   }
   // One picture, every place that shows it (review of tsk-4pgj07raakw7). A node
@@ -14750,7 +14765,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // the same src, so the load is not started again.
   {
     const member = { id: "reuseboth01", avatar_url: "/api/v1/avatars/reuseboth01?v=1" };
-    const sizedUrl = win.Maity.avatar.sized(member.avatar_url, 24);
+    const sizedUrl = win.Maity.avatar._test.sized(member.avatar_url, 24);
     const sets = [];
     const setAttr = El.prototype.setAttribute;
     El.prototype.setAttribute = function (k, v) {
@@ -14765,7 +14780,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       box.appendChild(a);
       box.appendChild(b);
       body.appendChild(box);
-      const loading = win.Maity.avatar.picture(a);
+      const loading = win.Maity.avatar._test.picture(a);
       if (loading) loading.dispatch("load");
       bothImgs = box.querySelectorAll("img");
     } finally {
@@ -14795,7 +14810,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const parked = { id: "reusesteal01", avatar_url: "/api/v1/avatars/reusesteal01?v=1" };
     const firstPlace = win.Maity.avatar(parked, 24);
     stayA.appendChild(firstPlace);
-    const parkedPic = win.Maity.avatar.picture(firstPlace);
+    const parkedPic = win.Maity.avatar._test.picture(firstPlace);
     if (parkedPic) parkedPic.dispatch("load");
     const stayed = stayA.querySelector("img");
     const secondPlace = win.Maity.avatar(parked, 24);
@@ -14817,7 +14832,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   {
     const flight = document.createElement("div");
     body.appendChild(flight);
-    const n = win.Maity.avatar.REUSE_MAX + 1;
+    const n = win.Maity.avatar._test.REUSE_MAX + 1;
     const ph = [];
     for (let i = 0; i < n; i++) {
       const id = "reuseflight" + i;
@@ -14825,14 +14840,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       flight.appendChild(el);
       ph.push(el);
     }
-    const firstKey = win.Maity.avatar.sized("/api/v1/avatars/reuseflight0?v=1", 24);
-    const firstPic = win.Maity.avatar.picture(ph[0]);
+    const firstKey = win.Maity.avatar._test.sized("/api/v1/avatars/reuseflight0?v=1", 24);
+    const firstPic = win.Maity.avatar._test.picture(ph[0]);
     if (firstPic) firstPic.dispatch("load");
     const firstFilled = ph[0].parentNode === null && flight.childNodes[0].tagName === "IMG";
-    expect(win.Maity.avatar.cached(firstKey) && firstFilled,
-      "avatars: a load still in flight is not dropped past the reuse bound, and it fills its placeholder (cached " + win.Maity.avatar.cached(firstKey) + ", filled " + firstFilled + ", held " + win.Maity.avatar.held() + ")");
+    expect(win.Maity.avatar._test.cached(firstKey) && firstFilled,
+      "avatars: a load still in flight is not dropped past the reuse bound, and it fills its placeholder (cached " + win.Maity.avatar._test.cached(firstKey) + ", filled " + firstFilled + ", held " + win.Maity.avatar._test.held() + ")");
     for (let i = 1; i < n; i++) {
-      const pic = win.Maity.avatar.picture(ph[i]);
+      const pic = win.Maity.avatar._test.picture(ph[i]);
       if (pic) pic.dispatch("error");
     }
     body.removeChild(flight);
@@ -14846,12 +14861,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     body.appendChild(sizeBox);
     const at24 = win.Maity.avatar(sizedMember, 24);
     sizeBox.appendChild(at24);
-    const sizePic = win.Maity.avatar.picture(at24);
+    const sizePic = win.Maity.avatar._test.picture(at24);
     if (sizePic) sizePic.dispatch("load");
     const wide = sizeBox.querySelector("img");
     sizeBox.removeChild(wide);
     const at16 = win.Maity.avatar(sizedMember, 16);
-    const sharedSrc = win.Maity.avatar.sized(sizedMember.avatar_url, 24) === win.Maity.avatar.sized(sizedMember.avatar_url, 16);
+    const sharedSrc = win.Maity.avatar._test.sized(sizedMember.avatar_url, 24) === win.Maity.avatar._test.sized(sizedMember.avatar_url, 16);
     expect(sharedSrc && at16.tagName === "IMG" && at16.getAttribute("width") === "16" && at16.getAttribute("height") === "16"
       && at16.getAttribute("src") === wide.getAttribute("src"),
       "avatars: a reused image takes the size this place asked for, on the shared sized url");
