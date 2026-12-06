@@ -663,6 +663,34 @@ def test_the_held_decisions_are_looked_for_in_the_holders_projects(
     assert held == {w["held"]}
 
 
+def test_another_members_held_decision_in_the_same_project_stays_with_them(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """Deleting pat's account returns only what pat's memberships hold (§7): an open decision
+    another member of the same project holds stays theirs, untouched."""
+    from maity_hub import events
+
+    w = world(make_client, migrated, moment)
+    sam = flow.human(make_client, migrated, "sam")
+    sam_member = factory.membership(migrated, w["project_id"], "admin", human_id=sam.id)
+    theirs = asked(w["owner"], to="trust:admin")
+    claimed = sam.post(f"/projects/maintainer/maity/requests/{theirs['id']}/claim")
+    assert claimed.status_code == 200, claimed.text
+    with migrated.connect() as conn:
+        before = conn.execute(select(t.request).where(t.request.c.id == theirs["id"])).one()
+    assert (before.status, before.holder_member, before.holder_pool) == ("open", sam_member, None)
+    with events.transaction(migrated) as conn:
+        settings = w["owner"].client.app.state.settings
+        account_deletion.delete_account(conn, settings, w["pat"].id)
+    with migrated.connect() as conn:
+        after = conn.execute(select(t.request).where(t.request.c.id == theirs["id"])).one()
+        pats = conn.execute(select(t.request).where(t.request.c.id == w["held"])).one()
+    assert (after.status, after.holder_member, after.holder_pool) == ("open", sam_member, None)
+    assert after.forwarding == before.forwarding
+    # Pat's own held decision went back to the admins.
+    assert (pats.holder_member, pats.holder_pool) == (None, True)
+
+
 def test_the_deletion_does_what_the_contract_lists(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:
