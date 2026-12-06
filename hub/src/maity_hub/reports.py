@@ -413,7 +413,7 @@ def _message(
     if row is None:
         raise not_found()
     hidden = events.hidden_redactions(conn, [row], mine.row)
-    if not events.readable_by(row, mine.row, mine.principal_id, hidden):
+    if not events.readable_by(row, mine.row, mine.principal_id, hidden, carried=mine.bridged):
         raise not_found()
     payload = row.payload or {}
     return mine.project.id, {

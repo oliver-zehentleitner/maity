@@ -306,7 +306,8 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
                 return None
             if caller.kind == "agent" and waking and events.is_isolated(row):
                 return None
-            row = events.carried_row(row, bridge_windows)
+            if carried:
+                row = events.carried_row(row, bridge_windows)
             if waking:
                 rows, examined = events.read_waking(
                     conn,
