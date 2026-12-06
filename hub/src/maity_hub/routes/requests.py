@@ -3201,33 +3201,17 @@ def file_to_human_outside(
     """A consent request to a human in person, asked by a human who is no member of the
     project (`asked_by_human`): an agent's owner setting its boss across owners (§6.2). It
     carries the project, and no event reaches the asker or anyone else outside it."""
-    proposals.check_kind(proposal)
-    request_id = new_id("request")
-    conn.execute(
-        insert(t.request).values(
-            {
-                "id": request_id,
-                "project_id": project_id,
-                "class": "consent",
-                "title": title_text[: t.TITLE],  # a project name alone may fill it
-                "summary": summary,
-                "options": [],
-                "priority": "normal",
-                "to_kind": "human",
-                "to_human": human_id,
-                "personal": True,
-                "proposal": proposal,
-                "asked_by": None,
-                "asked_by_human": caller.human_id,
-                "while_open": "wait",
-                "status": "open",
-                "changed_via": caller.via,
-                "created_at": clock.now(),
-            }
-        )
+    row = file_human_to_human(
+        conn,
+        human_id,
+        title_text,
+        summary,
+        proposal,
+        asked_by_human=caller.human_id,
+        project_id=project_id,
+        via=caller.via,
     )
-    row = _row(conn, request_id)
-    records.personal_request(conn, row)
+    request_id = str(row.id)
     emit(
         conn,
         project_id,
@@ -3238,6 +3222,53 @@ def file_to_human_outside(
         subject=("request", request_id),
     )
     return request_id
+
+
+def file_human_to_human(
+    conn: Connection,
+    human_id: str,
+    title_text: str,
+    summary: str,
+    proposal: dict[str, Any],
+    *,
+    asked_by_human: str | None,
+    project_id: str | None = None,
+    org_id: str | None = None,
+    via: str | None = None,
+) -> Any:
+    """A personal consent request from one human to another in person, asked by no member
+    (`asked_by_human`), with its notification record; returns the row and emits nothing.
+    `file_to_human_outside` carries a project and emits into its log; an organisation's
+    invitation (§6.26) carries no project, only `org_id`, and has no log to emit into."""
+    proposals.check_kind(proposal)
+    request_id = new_id("request")
+    conn.execute(
+        insert(t.request).values(
+            {
+                "id": request_id,
+                "project_id": project_id,
+                "org_id": org_id,
+                "class": "consent",
+                "title": title_text[: t.TITLE],  # a project name alone may fill it
+                "summary": summary,
+                "options": [],
+                "priority": "normal",
+                "to_kind": "human",
+                "to_human": human_id,
+                "personal": True,
+                "proposal": proposal,
+                "asked_by": None,
+                "asked_by_human": asked_by_human,
+                "while_open": "wait",
+                "status": "open",
+                "changed_via": via,
+                "created_at": clock.now(),
+            }
+        )
+    )
+    row = _row(conn, request_id)
+    records.personal_request(conn, row)
+    return row
 
 
 def file_org_consent(

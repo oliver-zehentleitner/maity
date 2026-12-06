@@ -21,10 +21,10 @@ from fastapi import Request, Response
 from fastapi.routing import APIRoute
 from sqlalchemy import Connection, delete, func, insert, inspect, select
 
-from maity_hub import clock, paths
+from maity_hub import clock, paths, ratelimit
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
-from maity_hub.errors import ApiError, rate_limited
+from maity_hub.errors import ApiError
 
 PREFIX = "/api/v1/projects/"
 # A project's aliases (§6.25), as a handle's (§6.24): at most 8, and renames and transfers
@@ -359,9 +359,7 @@ def _check_rate(conn: Connection, project_id: str) -> None:
         .order_by(t.event.c.seq)
     ).all()
     changes = [r.at for r in rows if "full_name" in ((r.payload or {}).get("fields") or {})]
-    if len(changes) >= CHANGES_PER_DAY:
-        wait = changes[-CHANGES_PER_DAY] + timedelta(seconds=DAY_SECONDS) - now
-        raise rate_limited(max(1, int(wait.total_seconds()) + 1))
+    ratelimit.refuse_if_full(changes, CHANGES_PER_DAY, timedelta(seconds=DAY_SECONDS), now)
 
 
 def move(conn: Connection, project: Any, owner_id: str, slug: str) -> None:

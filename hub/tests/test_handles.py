@@ -9,10 +9,12 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select
 
-from maity_hub import clock, handle_register, paths
+from maity_hub import clock, handle_register, handles, paths
 from maity_hub import tables as t
 from maity_hub.cli import main
+from maity_hub.errors import ApiError
 from maity_hub.ids import new_id
+from maity_hub.models import HANDLE_PATTERN
 from maity_hub.registration_accounts import check_names
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -431,6 +433,32 @@ def test_a_handle_that_speaks_for_the_hub_is_refused_on_every_path(
         )
         == 2
     )
+
+
+def test_one_check_of_a_free_handle_for_registration_an_organisation_and_ensure_free(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`handles.refusal` is `ensure_free` without raising: registration collects it per
+    field, an organisation's creation and `ensure_free` raise it. One compiled syntax."""
+    owner = flow.human(make_client, migrated)
+    assert owner.patch("/me", {"handle": "big-boss"}).status_code == 200  # `maintainer`: alias
+    with migrated.begin() as conn:
+        assert handles.refusal(conn, None, "account") == "reserved"
+        assert handles.refusal(conn, None, "big-boss") == "taken"
+        assert handles.refusal(conn, None, "maintainer") == "taken"
+        assert handles.refusal(conn, None, "maintainer", exclude=owner.id) is None
+        assert handles.refusal(conn, None, "free-one") is None
+        for handle, answer in (("account", "reserved"), ("maintainer", "taken")):
+            with pytest.raises(ApiError) as refused:
+                handles.ensure_free(conn, None, handle, field="name")
+            assert refused.value.details == {"fields": {"name": answer}}
+        handles.ensure_free(conn, None, "free-one")
+        assert check_names(conn, "maintainer", "Someone") == {"handle": "taken"}
+        assert check_names(conn, "free-one", "Someone") == {}
+    org = owner.post("/orgs", {"handle": "maintainer", "display_name": "Team"})
+    assert org.status_code == 400 and _fields(org) == {"handle": "taken"}
+    assert handles.FORMAT.pattern == HANDLE_PATTERN
+    assert handles.FORMAT.fullmatch("ab") and not handles.FORMAT.fullmatch("a")
 
 
 def test_an_agent_may_have_a_word_that_is_only_a_path() -> None:
