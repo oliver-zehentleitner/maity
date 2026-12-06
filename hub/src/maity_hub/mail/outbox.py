@@ -150,7 +150,11 @@ def _deliver(
     counts the notification mails queued before the marks, which are never sent as built.
     `claimed` gets the claim's deadline, which every later write of this delivery names."""
     marks = row.headers or {}
-    quoting = row.human_id is not None and bool(marks.get(quotes.QUOTES_MARK))
+    # Compared whenever the mark is there and not the empty string a mail quoting nothing
+    # carries; a mark of another type is compared too, and counts as changed (`quotes.parse`).
+    quoting = (
+        row.human_id is not None and quotes.QUOTES_MARK in marks and marks[quotes.QUOTES_MARK] != ""
+    )
     old = quotes.legacy(row)
     with engine.begin() as conn:
         if quoting or old:
@@ -161,10 +165,9 @@ def _deliver(
         claim = _claim(conn, row.id)
         if claim is None:
             return 0  # another process took it
-        if claimed is not None:
-            claimed.append(claim)
         if _disabled_address(conn, row):
-            _finish(conn, row.id, "dropped")  # no further mail to it (§18.7)
+            # No further mail to it (§18.7); the subject goes too, as nothing will be sent.
+            _finish(conn, row.id, "dropped", forget_subject=True)
             return 0
         if _membership_ended(conn, row):
             # It carries a project they left (§18.5); its subject may name that project's text.
@@ -206,6 +209,11 @@ def _deliver(
                 # Over the budget: security mail waits for the next hour (§16.2).
                 _release(conn, row.id, clock.now() + timedelta(minutes=5))
             return 0
+    # Handed out only once the claim committed: a failure inside that transaction rolled the
+    # claim back, so `_failed` gets none and marks the row failed by its id; a failure after it
+    # names the claim and leaves a row another process took since as that process left it.
+    if claimed is not None:
+        claimed.append(claim)
     outcome = smtp.send(resolved, mail)
     with engine.begin() as conn:
         return _settle(conn, row, outcome, claim)
@@ -235,15 +243,24 @@ def _failed(
         if claim is None:
             _unsendable(conn, row, stage, error)
             return
-        log.error(
-            "mail: outbox row %s (%s) could not be %s (%s); marked failed",
-            row.id,
-            row.kind,
-            stage,
-            type(error).__name__,
-        )
         if _finish(conn, row.id, "failed", claim=claim):
             _count(conn, row.kind, "failed")
+            log.error(
+                "mail: outbox row %s (%s) could not be %s (%s); marked failed",
+                row.id,
+                row.kind,
+                stage,
+                type(error).__name__,
+            )
+        else:
+            log.error(
+                "mail: outbox row %s (%s) could not be %s (%s); its claim lapsed and was "
+                "taken by another pass, the row left as that pass left it",
+                row.id,
+                row.kind,
+                stage,
+                type(error).__name__,
+            )
 
 
 def _resolved(engine: Engine, env: MailEnvironment, secret_key: bytes | None) -> Any:

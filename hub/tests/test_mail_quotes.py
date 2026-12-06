@@ -638,22 +638,61 @@ def test_a_digest_of_chats_and_a_personal_request_is_rebuilt_when_only_the_reque
     assert "message number 00" in rebuilt.body and "message number 01" in rebuilt.body
 
 
+@pytest.mark.parametrize("value", ["garbage", None, [], {}, 0, False])
 def test_a_mark_not_in_its_form_counts_as_changed(
-    make_client: ClientFactory, migrated: Engine, at: Any
+    make_client: ClientFactory, migrated: Engine, at: Any, value: Any
 ) -> None:
+    """A string not in the mark's form, and a mark of any other JSON type."""
     owner, agent = setup(make_client, migrated)
     _content_on(owner)
     _chat(agent, "the words")
     at(minutes=3)
     run(migrated)
     [mail] = notifications(migrated)
-    broken = {**mail.headers, quotes.QUOTES_MARK: "garbage"}
+    broken = {**mail.headers, quotes.QUOTES_MARK: value}
     with migrated.begin() as conn:
         conn.execute(
             update(t.mail_outbox).where(t.mail_outbox.c.id == mail.id).values(headers=broken)
         )
     after, record = _deliver(migrated, mail.id)
     assert after.status == "dropped" and record.commands == []
+
+
+def test_a_row_whose_check_fails_inside_the_claim_is_marked_failed_and_stops_nothing(
+    make_client: ClientFactory, migrated: Engine, at: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error that is not the database's inside the claim's transaction rolls the claim
+    back; the row is still marked failed (one row never stops the outbox) and the next pass
+    does not take it again."""
+    owner, agent = setup(make_client, migrated)
+    _content_on(owner)
+    _chat(agent, "the words")
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+
+    def broken(*args: Any, **kwargs: Any) -> bool:
+        raise RuntimeError("bad row data")
+
+    monkeypatch.setattr(quotes, "changed", broken)
+    after, record = _deliver(migrated, mail.id)
+    assert after.status == "failed" and (after.body, after.headers) == ("", {})
+    assert record.commands == []
+    taken: list[int] = []
+    real = outbox._claim
+
+    def counted(conn: Any, row_id: int) -> Any:
+        taken.append(row_id)
+        return real(conn, row_id)
+
+    monkeypatch.setattr(outbox, "_claim", counted)
+    at(minutes=10)
+    server = FakeSmtp(Script())
+    try:
+        outbox.send_due(migrated, mail_env(server.port).mail, None)
+    finally:
+        server.close()
+    assert mail.id not in taken  # not due again
 
 
 # --- a claim that lapsed during the send ---------------------------------------------------

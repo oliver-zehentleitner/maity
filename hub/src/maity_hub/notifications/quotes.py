@@ -81,8 +81,10 @@ def mark(digests: dict[str, str]) -> str:
 def parse(value: Any) -> dict[str, str] | None:
     """The mark's digests by item key; None for a mark that is not in this form, which the
     outbox reads as changed (fails closed)."""
+    if not isinstance(value, str):
+        return None  # the mailer writes a string, empty when the mail quotes nothing
     found: dict[str, str] = {}
-    for part in str(value or "").split():
+    for part in value.split():
         key, sep, value_of = part.partition("=")
         if not sep or not _KEY.fullmatch(key) or not _DIGEST.fullmatch(value_of):
             return None

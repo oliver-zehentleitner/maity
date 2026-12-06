@@ -1725,8 +1725,12 @@ Every write of a row after the SMTP conversation names its claim: `_claim` retur
 deadline as the database holds it, and `_settle` and `_failed` change the row only while it is
 `sending` with that deadline. The send runs outside a transaction; a claim that lapsed during it
 may have been taken by another process, which dropped the row for what it quotes, and a late
-retry of the first would otherwise bring the row back. A row dropped for what it quotes, for an
-ended membership or as a legacy row also loses its subject, which may quote the same text.
+retry of the first would otherwise bring the row back. The claim is handed to those writes only
+once its transaction committed: an error inside it rolls the claim back, and the row is then
+marked failed by its id, so one row still never stops the outbox. A row dropped before it is
+sent (for what it quotes, an ended membership, a disabled address, or as a legacy row) also
+loses its subject, which may quote the same text. A `_quotes` mark that is not a string counts
+as changed, as a string not in the mark's form does.
 
 A notification row queued by the release before has no `_quotes` (a new one always has the
 key, empty when it quotes no event) and no `_items`. It is never sent as built: it is dropped,
