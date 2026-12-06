@@ -1,7 +1,7 @@
 PYTHON ?= python3
 NODE ?= node
 
-.PHONY: check release-check fixtures shapes skeletons smoke smoke-run starter-configs e2e pseudo lock lock-check
+.PHONY: check release-check fixtures shapes skeletons smoke smoke-run starter-configs e2e e2e-steps pseudo lock lock-check
 
 # HTML, JavaScript, CSS and fixture checks, and the e2e harness's own
 # judgement of answers, and that ci.yml runs the web job for every file
@@ -12,6 +12,7 @@ check:
 	$(PYTHON) tools/shell_budget.py
 	$(PYTHON) tools/test_shell_budget.py
 	$(PYTHON) tools/test_e2e_harness.py
+	$(PYTHON) tools/test_e2e_steps.py
 	$(PYTHON) tools/test_i18n_check.py
 	$(PYTHON) tools/test_step_up_check.py
 	$(PYTHON) tools/test_vendor_ktw.py
@@ -67,6 +68,11 @@ pseudo:
 # for Python (README.md, "Browser end-to-end test").
 e2e:
 	$(PYTHON) tools/e2e.py $(if $(ARTIFACTS),--artifacts $(ARTIFACTS))
+
+# The e2e steps as they run, each with its order key, read from e2e.py without Playwright:
+# a new step takes a free key between its neighbours (tools/e2e_steps.py).
+e2e-steps:
+	@$(PYTHON) tools/test_e2e_steps.py --list
 
 # Playwright for the e2e and pseudo runs, pinned with hashes in requirements/e2e.txt
 # (ci.yml, web-e2e): `make lock` after changing requirements/e2e.in, with the uv that

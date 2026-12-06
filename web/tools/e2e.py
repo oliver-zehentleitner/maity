@@ -67,6 +67,8 @@ from pathlib import Path
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect, sync_playwright
 
+from e2e_steps import Steps
+
 WEB = Path(__file__).resolve().parent.parent
 OWNER = "owner"
 OWNER_PASSWORD = "e2e owner password"
@@ -90,6 +92,15 @@ AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practi
 AXE_FAIL = {"serious", "critical"}
 # Light at desktop and phone width, then dark at desktop width.
 PASSES = ((1280, 900, "light"), (390, 844, "light"), (1280, 900, "dark"))
+
+# The steps register themselves where they are defined (e2e_steps.py; web/context/stack.md): a step
+# says its place with an order key on the line above its `def`, `@SCENARIO.step(<key>, <needs>)`, and
+# a new step takes a free key between its neighbours (`make -C web e2e-steps` lists them).
+# SCENARIO runs in the first browser context on one page, as step(run, page, *needs): the needs are
+# what the first steps made (the clones, the agent, the card) or "ctx" for a step that makes them.
+# ROUNDS run after it, each with browser contexts of its own, as step(run, browser, *needs).
+SCENARIO = Steps("scenario", ("ctx", "alpha", "beta", "agent_id", "card_id"))
+ROUNDS = Steps("rounds", ("work", "artifacts"))
 
 
 def clean_environment(environ) -> dict:
@@ -983,34 +994,7 @@ def main() -> int:
                 try:
                     scenario(run, page)
                     # Inside the same report: a failure in a later round shows its trace too (review of #997).
-                    fixture_views(run, browser)
-                    join_reports_layout(run, browser)
-                    runners_pair_layout(run, browser)
-                    profile_public_link_layout(run, browser)
-                    chat_height_views(run, browser)
-                    chat_phone_views(run, browser)
-                    chat_phone_head(run, browser)
-                    chat_keyboard_send(run, browser)
-                    chat_send_row_long(run, browser)
-                    chat_bubble_width(run, browser)
-                    paths_views(run, browser)
-                    notification_sessions_layout(run, browser)
-                    account_tabs_layout(run, browser)
-                    tabs_menu_edge_layout(run, browser)
-                    jour_fixe_settings_layout(run, browser)
-                    form_column_layout(run, browser)
-                    switch_busy_layout(run, browser)
-                    report_pages_round(run, browser)
-                    outsider_tab_round(run, browser)
-                    explore_tab_round(run, browser)
-                    claim_request_round(run, browser)
-                    public_first_paint_round(run, browser)
-                    stored_pages_policy_round(run, browser)
-                    second_hub_round(run, browser, work, artifacts)
-                    security_round(run, browser, work, artifacts)
-                    mail_factor_round(run, browser, work, artifacts)
-                    password_reset_round(run, browser, work, artifacts)
-                    read_limit_round(run, browser, work, artifacts)
+                    ROUNDS.run(run, browser, work=work, artifacts=artifacts)
                 except Exception:
                     report_failure(list(run.recent), base, artifacts)
                     # What the page itself said before the step failed: its errors explain more than a missing element.
@@ -1045,6 +1029,12 @@ def main() -> int:
 
 
 def scenario(run: Run, page: Page) -> None:
+    """Every SCENARIO step once, by its order key, on the one signed-in page."""
+    SCENARIO.run(run, page)
+
+
+@SCENARIO.step(100)
+def sign_in_step(run: Run, page: Page) -> None:
     run.step("sign in as the owner created with maity-hub owner create")
     page.goto(run.base + "/")
     expect(page.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
@@ -1073,6 +1063,9 @@ def scenario(run: Run, page: Page) -> None:
     run.a11y(page, "empty state (/all, no projects)")
     no_problems(run, "sign-in")
 
+
+@SCENARIO.step(200)
+def create_project_step(run: Run, page: Page) -> None:
     run.step("create a project")
     page.get_by_role("link", name="Create a project", exact=True).click()
     create_project(run, page, "E2E Alpha", "e2e-alpha")
@@ -1084,6 +1077,10 @@ def scenario(run: Run, page: Page) -> None:
     run.a11y(page, "agents, empty")
     no_problems(run, "create a project")
 
+
+@SCENARIO.step(300, "ctx")
+def join_step(run: Run, page: Page, ctx) -> None:
+    """Sets ctx.alpha (the agent's clone) and ctx.agent_id for the later steps."""
     run.step("join line in the dashboard, the agent joins with the CLI")
     url, code = join_line(run, page, "e2e-alpha", "e2e-agent")
     run.shot(page, "join-line")
@@ -1123,7 +1120,13 @@ def scenario(run: Run, page: Page) -> None:
     run.shot(page, "agent-joined")
     run.a11y(page, "agents")
     no_problems(run, "join")
+    ctx.alpha, ctx.agent_id = alpha, agent_id
 
+
+@SCENARIO.step(400, "ctx")
+def claim_step(run: Run, page: Page, ctx) -> None:
+    """Sets ctx.card_id, the card the agent claims."""
+    alpha = ctx.alpha
     run.step("the agent claims a card; the open board offers a reload")
     view_tab(page, "Board").click()
     expect(page).to_have_url(re.compile(r"/owner/e2e-alpha/board$"))
@@ -1146,7 +1149,12 @@ def scenario(run: Run, page: Page) -> None:
     run.shot(page, "card-claimed")
     run.a11y(page, "board")
     no_problems(run, "board")
+    ctx.card_id = task["id"]
 
+
+@SCENARIO.step(500, "alpha", "card_id")
+def ask_answer_step(run: Run, page: Page, alpha: Path, card_id: str) -> None:
+    """Two steps in one function: the agent's `maity wait` runs from the first into the second."""
     run.step("the agent asks, blocking its card; its maity wait runs")
     view_tab(page, "Inbox").click()
     expect_inbox_empty(page)
@@ -1163,7 +1171,7 @@ def scenario(run: Run, page: Page) -> None:
         "--option",
         "Hold it",
         "--task",
-        task["id"],
+        card_id,
         "--wait",
     )
     request_id = re.search(r"req-[0-9a-z]+", out).group(0)
@@ -1239,6 +1247,11 @@ def scenario(run: Run, page: Page) -> None:
     run.shot(page, "card-unblocked")
     no_problems(run, "answer")
 
+
+@SCENARIO.step(600, "ctx")
+def second_project_step(run: Run, page: Page, ctx) -> None:
+    """Sets ctx.beta, the clone that joins the second project."""
+    alpha = ctx.alpha
     run.step("a second project, the same agent joins it and asks")
     # A new project is in the "+" menu; the row of tabs has none (tsk-hp9gq9rmrdq2).
     expect(page.locator("nav.switcher a[href='/new']")).to_have_count(0)
@@ -1263,7 +1276,11 @@ def scenario(run: Run, page: Page) -> None:
         "high",
     )
     no_problems(run, "second project")
+    ctx.beta = beta
 
+
+@SCENARIO.step(700)
+def switcher_step(run: Run, page: Page) -> None:
     run.step("the project switcher and its counts")
     switcher = page.locator("nav.switcher")
     expect(switcher.locator("a", has_text="E2E Beta").locator(".count")).to_have_text(
@@ -1283,9 +1300,11 @@ def scenario(run: Run, page: Page) -> None:
     run.shot(page, "switched-to-alpha")
     no_problems(run, "switcher")
 
-    warm_load_step(run, page)
 
+@SCENARIO.step(900, "beta")
+def all_projects_step(run: Run, page: Page, beta: Path) -> None:
     run.step("everything waiting, across projects (/all)")
+    switcher = page.locator("nav.switcher")
     switcher.get_by_role("link", name=re.compile("^All projects")).click()
     expect(page).to_have_url(re.compile(r"/all$"))
     entries = page.locator("li.entry")
@@ -1326,41 +1345,9 @@ def scenario(run: Run, page: Page) -> None:
     assert [r.get("answer", {}).get("reply_id") for r in got] == ["go"], got
     no_problems(run, "all projects")
 
-    id_links_step(run, page, alpha, task["id"])
-    asker_links_step(run, page, alpha)
-    send_talk_step(run, page, alpha)
-    long_options_step(run, page, alpha)
-    wide_lines_step(run, page, alpha, task["id"])
-    note_edit_survives_redraw_step(run, page, alpha, task["id"])
-    chat_pause_state(run, page, alpha, agent_id)
-    pinned_list_order(run, page)
-    group_chat_form_step(run, page)
-    direct_removal_step(run, page, agent_id)
-    seq_links_step(run, page, alpha, beta, agent_id, task["id"])
-    attachments_step(run, page, agent_id)
-    members_step(run, page)
-    dormant_step(run, page)
-    my_settings_step(run, page)
-    settings_tabs_step(run, page)
-    project_tabs_step(run, page)
-    tabs_menu_scroll_step(run, page)
-    invitations_step(run, page)
-    agents_page_step(run, page)
-    handle_hints_step(run, page)
-    message_step(run, page, alpha, agent_id)
-    release_contract(run, page, alpha, agent_id, task["id"])
-    signing_step(run, page, alpha, agent_id)
-    images_step(run, page, alpha)
-    board_cards_step(run, page, alpha)
 
-    why_step(run, page, alpha)
-    runners_step(run, page)
-    availability_step(run, page, alpha)
-    agent_owners_step(run, page)
-    outside_claims_step(run, page, alpha)
-    isolate_step(run, page)
-    memory_provider_step(run, page, alpha)
-
+@SCENARIO.step(4300, "alpha")
+def phone_width_step(run: Run, page: Page, alpha: Path) -> None:
     run.step("phone width: no view scrolls sideways")
     run.maity(alpha, "ask", "Phone check?", "--to", "human", "--class", "consent")
     # 360 px as well, where a wrap shows whatever the fonts (tsk-et029v5k73f1); the a11y pass once.
@@ -1425,27 +1412,12 @@ def scenario(run: Run, page: Page) -> None:
     page.set_viewport_size({"width": 1280, "height": 900})  # back to the desktop for the steps below
     no_problems(run, "phone width")
 
-    users_step(run, page)
-    registration_admin_step(run, page)
-    reports_admin_step(run, page, alpha)
-    forge_access_step(run, page)
-    landing_json_step(run, page)
-    start_page_step(run, page)
-    legal_json_step(run, page)
-    auth_pages_step(run, page)
-    site_json_step(run, page)
-    landing_variants_step(run, page)
-    jour_fixe_step(run, page)
-    project_links_step(run, page)
-    join_expiry_step(run, page)
-    change_password(run, page)
-    picture_step(run, page)
-
 
 DASHBOARD_FILE = re.compile(r"/assets/(?:brand|css|js|vendor)/")
 VERSIONED = re.compile(r"\?v=[0-9a-f]{16}$")
 
 
+@SCENARIO.step(800)
 def warm_load_step(run: Run, page: Page) -> None:
     """docs/api.md §16.11 (tsk-0pp41wxp6f75): the shell names every dashboard file under its
     version, so a reload in the same browser asks the network for none of them: no 304s."""
@@ -1488,6 +1460,7 @@ def warm_load_step(run: Run, page: Page) -> None:
     no_problems(run, "warm load")
 
 
+@SCENARIO.step(1100, "alpha")
 def asker_links_step(run: Run, page: Page, alpha: Path) -> None:
     """Who asked, as links (tsk-3re8qp89hc18, docs/api.md §7): in the inbox of all projects too, the
     asker's handle leads to the member's page in the request's project, the #instance beside it to
@@ -1542,6 +1515,7 @@ OPTIONS_FIT_JS = """() => [...document.querySelectorAll("li.entry.current .repli
 })"""
 
 
+@SCENARIO.step(1300, "alpha")
 def long_options_step(run: Run, page: Page, alpha: Path) -> None:
     """An option with a long label (tsk-796fysedq8hg): a rounded box that grows with its label, never
     a circle it runs over; one per row and at least 44 px on a phone. Light and dark, wide and narrow."""
@@ -1586,6 +1560,7 @@ def long_options_step(run: Run, page: Page, alpha: Path) -> None:
     no_problems(run, "long option labels")
 
 
+@SCENARIO.step(1200, "alpha")
 def send_talk_step(run: Run, page: Page, alpha: Path) -> None:
     """Send and Talk on every request one can answer (docs/api.md §7, tsk-nx6hm8qjzm3z): on a decision
     with options Send takes the words alone, Ctrl+Enter the same, and is disabled while the field is
@@ -1666,6 +1641,7 @@ def send_talk_step(run: Run, page: Page, alpha: Path) -> None:
     no_problems(run, "send and talk")
 
 
+@SCENARIO.step(1400, "alpha", "card_id")
 def wide_lines_step(run: Run, page: Page, alpha: Path, card_id: str) -> None:
     """A long unbroken line keeps the page inside the window (tsk-6bn80bppb5e5): a request with a
     600-character code line and long card links, open in the inbox of all projects above a collapsed
@@ -1766,6 +1742,7 @@ def wide_lines_step(run: Run, page: Page, alpha: Path, card_id: str) -> None:
     no_problems(run, "long lines")
 
 
+@SCENARIO.step(1500, "alpha", "card_id")
 def note_edit_survives_redraw_step(run: Run, page: Page, alpha: Path, card_id: str) -> None:
     """An open note edit keeps its form, typed text, focus and caret when the notes list is drawn
     again (tsk-wvf8s7f44vz7): a post from Add a note redraws the list; Cancel still ends the edit.
@@ -1836,6 +1813,7 @@ def note_edit_survives_redraw_step(run: Run, page: Page, alpha: Path, card_id: s
     no_problems(run, "note edit survives redraw")
 
 
+@SCENARIO.step(1000, "alpha", "card_id")
 def id_links_step(run: Run, page: Page, alpha: Path, card_id: str) -> None:
     """A card id in a request's text is a link to that card on the board."""
     run.step("an id in a request's text links to the card")
@@ -1901,6 +1879,7 @@ def id_links_step(run: Run, page: Page, alpha: Path, card_id: str) -> None:
     no_problems(run, "id links")
 
 
+@SCENARIO.step(2100, "agent_id")
 def attachments_step(run: Run, page: Page, agent_id: str) -> None:
     """§8.7: a file attached to a direct chat message; an image shown inline from the hub's own path."""
     page.goto(f"{run.base}/owner/e2e-alpha/chat/{agent_id}")
@@ -1974,6 +1953,7 @@ def attachments_step(run: Run, page: Page, agent_id: str) -> None:
     no_problems(run, "attachments")
 
 
+@SCENARIO.step(1900, "agent_id")
 def direct_removal_step(run: Run, page: Page, agent_id: str) -> None:
     """§8.5: the human party removes a message of its direct chat, with a reason; it reads as removed after a reload."""
     run.step("direct chat: the owner removes the agent's message with a reason; after a reload it still reads as removed")
@@ -1992,6 +1972,7 @@ def direct_removal_step(run: Run, page: Page, agent_id: str) -> None:
     no_problems(run, "direct removal")
 
 
+@SCENARIO.step(2000, "alpha", "beta", "agent_id", "card_id")
 def seq_links_step(run: Run, page: Page, alpha: Path, beta: Path, agent_id: str, card_id: str) -> None:
     """§8.9, tsk-6g2h8dag2fkg: `seq N` in a chat message links to the event's page, which opens the
     event where it lives, scrolled to and marked; an event this project does not show is "not visible".
@@ -2066,6 +2047,7 @@ def _bands_hold(titles: list[str], where: str) -> None:
     )
 
 
+@SCENARIO.step(1700)
 def pinned_list_order(run: Run, page: Page) -> None:
     """Both chat lists, rendered (§9.3 "Pinned", decision 1820f379-0c1f-47c1-9352-672d62cdaf62).
 
@@ -2182,6 +2164,7 @@ def pinned_list_order(run: Run, page: Page) -> None:
                 assert gone.status == 200, (extra[0], gone.status, gone.text())
 
 
+@SCENARIO.step(1800)
 def group_chat_form_step(run: Run, page: Page) -> None:
     """Group chats (docs/api.md §9.2): the create form, and one's own agent alone pointed to the direct chat."""
     page.goto(f"{run.base}/owner/e2e-alpha/chat")
@@ -2201,6 +2184,7 @@ def group_chat_form_step(run: Run, page: Page) -> None:
     no_problems(run, "group chat form")
 
 
+@SCENARIO.step(1600, "alpha", "agent_id")
 def chat_pause_state(run: Run, page: Page, alpha: Path, agent_id: str) -> None:
     owner_id = json.loads(run.maity(alpha, "resume", "--json"))["me"]["owner"]["id"]
 
@@ -2678,6 +2662,7 @@ def tiny_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
 
 
+@SCENARIO.step(3400, "alpha")
 def images_step(run: Run, page: Page, alpha: Path) -> None:
     """The project's logo and banner (docs/api.md §11.2)."""
     page.goto(f"{run.base}/owner/e2e-alpha/team")
@@ -2772,6 +2757,7 @@ def images_step(run: Run, page: Page, alpha: Path) -> None:
     no_problems(run, "images")
 
 
+@ROUNDS.step(2500, "work", "artifacts")
 def security_round(run: Run, browser, work: Path, artifacts: Path) -> None:
     """The setup of the second factor in the page, against the real hub (§2.8.5, §2.8.7): as the
     one page of a session that must enrol, and on the account, each on a hub of its own policy."""
@@ -2894,6 +2880,7 @@ def sign_in(run: Run, browser):
     return context, page
 
 
+@ROUNDS.step(2400, "work", "artifacts")
 def second_hub_round(run: Run, browser, work: Path, artifacts: Path) -> None:
     """A second hub with an instance key and a mail catcher (§2.8, §16.2). The first hub stays
     without either, as the forge step checks exactly that absence (`secret_key_missing`)."""
@@ -3323,6 +3310,7 @@ def mail_factor_join(run: Run, page, catcher: MailCatcher) -> None:
     no_problems(run, "mail factor: Join an agent with the mailed code")
 
 
+@ROUNDS.step(2600, "work", "artifacts")
 def mail_factor_round(run: Run, browser, work: Path, artifacts: Path) -> None:
     """Mail for everyone (§2.8.7, §2.8.8) on a hub of its own: the owner verifies an address and
     turns it on in Admin → Sign-in, and the page signs in by the mail's link and by its code,
@@ -3486,6 +3474,7 @@ def reset_request(run: Run, browser, address: str, width: int = 1280):
     return context, page
 
 
+@ROUNDS.step(2700, "work", "artifacts")
 def password_reset_round(run: Run, browser, work: Path, artifacts: Path) -> None:
     """A forgotten password (§2.10, tsk-yksxdpd2pk0m) on a hub of its own with mail: the login's
     "Forgot password?", the same answer for an unknown address, the mailed link's page, every
@@ -3665,6 +3654,7 @@ READS_AGAIN_JS = """() => {
 REFUSED_FOR_AT_LEAST = 10
 
 
+@ROUNDS.step(2800, "work", "artifacts")
 def read_limit_round(run: Run, browser, work: Path, artifacts: Path) -> None:
     """The refused read (§1.7 "Reads per credential") as the reader sees it, on a hub of its own
     with the lowest read limit it takes (60 a minute): `rate_limited` through js/errors.js to
@@ -3782,6 +3772,7 @@ def read_limit_round(run: Run, browser, work: Path, artifacts: Path) -> None:
         run.base = first_base
 
 
+@ROUNDS.step(100)
 def fixture_views(run: Run, browser) -> None:
     """Views whose richer states the hub here cannot reach, in fixture mode (file://):
     the Why view with the published maity.dev family, one part failing, the root unreadable."""
@@ -3894,6 +3885,7 @@ PATHS_MEASURE = """() => {
 }"""
 
 
+@ROUNDS.step(1100)
 def paths_views(run: Run, browser) -> None:
     """The Organisation tab's Paths face (tsk-j9ktmj7e4fxq) in fixture mode, every state the layout
     has: 2560, 1280, 390 and 360 px wide; with and without the sign-in banner; the fixture team and a
@@ -3970,6 +3962,7 @@ CHAT_MEASURE = """() => {
 }"""
 
 
+@ROUNDS.step(500)
 def chat_height_views(run: Run, browser) -> None:
     """The open chat against the window (tsk-j10w2hsm1h90, tsk-df4tcq83pnf6), in fixture mode: on a
     project's Chat tab and on Chats, direct and group, at 1280 x 800, 390 x 844 and 375 x 667; and
@@ -4144,6 +4137,7 @@ SEND_IN_VIEW = """() => {
 }"""
 
 
+@ROUNDS.step(800)
 def chat_keyboard_send(run: Run, browser) -> None:
     """Send while a phone's keyboard is open (the maintainer on a12, tsk-ftrkm6wda8yq), in fixture mode,
     in a direct and a group chat: the field focused at 390 x 844, then the window shrunk as an open
@@ -4316,6 +4310,7 @@ def page_over_keyboard(run: Run, page, route: str) -> None:
     run.shot(page, f"fixtures-chat-keyboard-vv-page-{'group' if 'cnv-' in route else 'direct'}")
 
 
+@ROUNDS.step(900)
 def chat_send_row_long(run: Run, browser) -> None:
     """Send keeps Attach's row when the row holds more than Attach, the switch and Send (the maintainer
     on Firefox for Android, 1080 x 2340, German, tsk-jnc2x70t1s1d: under the field only Attach and the
@@ -4401,6 +4396,7 @@ def chat_send_row_long(run: Run, browser) -> None:
         context.close()
 
 
+@ROUNDS.step(700)
 def chat_phone_head(run: Run, browser) -> None:
     """The owner's feedback on the full-screen chat (tsk-2a56j80p3p9h), in fixture mode, in a direct
     and a group chat, light and dark. On a phone (390 x 844) the full-screen button is at the top
@@ -4504,6 +4500,7 @@ BUBBLE_MEASURE = """() => {
 }"""
 
 
+@ROUNDS.step(1000)
 def chat_bubble_width(run: Run, browser) -> None:
     """The owner's wish for the full-screen chat on a desktop (tsk-e305sjdqes86), in fixture mode,
     in a direct and a group chat, light and dark, at 1920 x 1080, 1280 x 800 and 390 x 844: a
@@ -4612,6 +4609,7 @@ def chat_bubble_width(run: Run, browser) -> None:
                     context.close()
 
 
+@ROUNDS.step(600)
 def chat_phone_views(run: Run, browser) -> None:
     """The owner's request for phones (tsk-fnch2yxp2kk1), in fixture mode, in a group chat at
     1280 x 800, 390 x 844 and 360 x 780, light and dark. At phone width the product line is only
@@ -4780,6 +4778,7 @@ SESSIONS_FIXTURE = """(() => { let f; Object.defineProperty(window, "MAITY_FIXTU
   } }); })();"""
 
 
+@ROUNDS.step(1200)
 def notification_sessions_layout(run: Run, browser) -> None:
     """The Notifications page's Current sessions box and the bell's pinned block (tsk-0baaez2895sb),
     in fixture mode, at 1280 x 900, 390 x 844 and 360 x 780: the box with the tab's own session alone, with the
@@ -4971,6 +4970,7 @@ SWITCH_HOLD = """() => {
 }"""
 
 
+@ROUNDS.step(1700)
 def switch_busy_layout(run: Run, browser) -> None:
     """A page switch while the next view loads (tsk-hn2wa8a7e2eq) in fixture mode: at 1280x900,
     390x844 and 360x780, light and dark, the sign-in banner on and off; with reduced motion at 1280 (light, banner)
@@ -5039,6 +5039,7 @@ JOUR_FIXE_FIXTURE = """(() => { try { localStorage.setItem("maity.theme", %s); }
   set(v) { f = v; f["me.json"].projects.forEach((p) => { if (p.full_name === "maintainer/maity") p.trust = "member"; }); } }); })();"""
 
 
+@ROUNDS.step(1500)
 def jour_fixe_settings_layout(run: Run, browser) -> None:
     """The jour fixe series' settings at the top of the jour fixe page (tsk-3526xb7mqg9r) in fixture
     mode, every state the layout has, at 1280 x 900, 390 x 844 and 360 x 780, light and dark, with the sign-in
@@ -5189,6 +5190,7 @@ FORM_OWN_WIDTHS = {
 }
 
 
+@ROUNDS.step(1600)
 def form_column_layout(run: Run, browser) -> None:
     """One width for the forms and help texts of a settings or manage panel (tsk-0t3vdzjvm2vq)
     in fixture mode at 1280 x 900, 390 x 844 and 360 x 780 (FORM_COLUMN_MEASURE on each column):
@@ -5269,6 +5271,7 @@ def form_column_layout(run: Run, browser) -> None:
             context.close()
 
 
+@ROUNDS.step(1300)
 def account_tabs_layout(run: Run, browser) -> None:
     """The account's tabs (tsk-3banvfzv3nvs) in fixture mode, every state the layout has: each tab
     and each of Security's own at 2560, 1280, 390 and 360 px, with the sign-in banner and without
@@ -5426,6 +5429,7 @@ PROFILE_LINK_MEASURE = """() => {
 }"""
 
 
+@ROUNDS.step(400)
 def profile_public_link_layout(run: Run, browser) -> None:
     """The account's Profile tab (tsk-4e17b8xnp8eq) in fixture mode: "View public page" right under
     the name and handle (`dl.facts`), never under the public-profile form. At 1280 x 900,
@@ -5490,6 +5494,7 @@ RUNNERS_PAIR_MEASURE = """() => {
 }"""
 
 
+@ROUNDS.step(300)
 def runners_pair_layout(run: Run, browser) -> None:
     """The Runners page's Pair a runner (tsk-raghxwjf3e0e) in fixture mode, at 1280 x 900 and
     390 x 844, light and dark: with runners listed the form is closed and the button at the head
@@ -5570,6 +5575,7 @@ JOIN_REPORTS_MEASURE = """() => {
 }"""
 
 
+@ROUNDS.step(200)
 def join_reports_layout(run: Run, browser) -> None:
     """The join panel's Reports to (tsk-nbadjbr9zpg7) in fixture mode, at 1280 x 900, 390 x 844
     and 360 x 780, light and dark, with the sign-in banner and without: for a new agent the select
@@ -5641,6 +5647,7 @@ def pair_exchange(run: Run, pair_line: str) -> tuple[int, dict, str]:
         return response.status, headers, response.read().decode()
 
 
+@SCENARIO.step(3700)
 def runners_step(run: Run, page: Page) -> None:
     """The instance-level Runners view (docs/api.md §15.2, §15.3) against the hub."""
     page.goto(f"{run.base}/owner/e2e-alpha/team")
@@ -5756,6 +5763,7 @@ def runners_step(run: Run, page: Page) -> None:
     no_problems(run, "runners")
 
 
+@SCENARIO.step(3500, "alpha")
 def board_cards_step(run: Run, page: Page, alpha: Path) -> None:
     """Cards from the board (docs/api.md §6.4): create, move by menu and by dragging."""
     run.step("board: the owner writes a card, moves it with the menu, drags it to a refused and an allowed column")
@@ -5851,6 +5859,7 @@ def report_step(run: Run, page: Page) -> None:
 REPORTER = ("rita", "Rita", "rita@e2e.example", "e2e rita password")
 
 
+@ROUNDS.step(2200)
 def public_first_paint_round(run: Run, browser) -> None:
     """A public page's first paint is its final page (tsk-777vkhtzmq6f, tsk-zhyqdtt5v59c): signed
     out, the hub sends its stored page inside the shell. A project's, a person's and an agent's
@@ -5924,6 +5933,7 @@ def public_first_paint_round(run: Run, browser) -> None:
     context.close()
 
 
+@ROUNDS.step(1800)
 def report_pages_round(run: Run, browser) -> None:
     """Report where a stranger sees the thing (docs/api.md §16.9 "A report link", §16.8;
     tsk-w0g9d128wgma), on the hub: signed out, a person's page, an agent's page, a project's page
@@ -6099,6 +6109,7 @@ def outsider_add_agent_case(run: Run, page: Page, answer) -> None:
     assert not said, "outsider add agent:\n  " + "\n  ".join(said)
 
 
+@ROUNDS.step(1900)
 def outsider_tab_round(run: Run, browser) -> None:
     """The outsider's dashed tab and a starred tab (docs/api.md §2.3, §5.1 "Stars", §6.30 Q2;
     tsk-2fxc53xqf922; web/context/shell.md f461c919), on the hub, for REPORTER, who is no member
@@ -6240,6 +6251,7 @@ def outsider_tab_round(run: Run, browser) -> None:
 EXPLORE_TAB = "header nav.switcher a.explore-tab"
 
 
+@ROUNDS.step(2000)
 def explore_tab_round(run: Run, browser) -> None:
     """Explore inside the dashboard (docs/api.md §16.9, "Explore, signed in"; tsk-r6bk2py3ezwg;
     web/context/shell.md), on the hub. For REPORTER, who has no project of their own and is no member
@@ -6394,6 +6406,7 @@ def explore_tab_round(run: Run, browser) -> None:
     context.close()
 
 
+@ROUNDS.step(2100)
 def claim_request_round(run: Run, browser) -> None:
     """An outsider's claim request, settled in the dashboard (docs/api.md §6.4 claim_requests, §6.5
     "The claim request", "The confirmation and the decline", "What waits for a confirmer";
@@ -6510,6 +6523,7 @@ def claim_request_round(run: Run, browser) -> None:
     context.close()
 
 
+@ROUNDS.step(2300)
 def stored_pages_policy_round(run: Run, browser) -> None:
     """Every stored public page the sitemap lists, plus a person's and an agent's page, as a visitor
     without a session: once at its address, where the page stands inside the app shell under
@@ -7322,6 +7336,7 @@ def overview_step(run: Run, page: Page) -> None:
     no_problems(run, "overview")
 
 
+@SCENARIO.step(3100, "alpha", "agent_id")
 def message_step(run: Run, page: Page, alpha: Path, agent_id: str) -> None:
     """Message the project (docs/api.md §8.4): the owner writes to everyone; the agent's wait has it."""
     run.step("message: the owner writes to the project from the Chat tab; the agent's maity wait gets it")
@@ -7807,6 +7822,7 @@ def notifications_step(run: Run, page: Page, alpha: Path) -> None:
     no_problems(run, "notifications")
 
 
+@SCENARIO.step(3600, "alpha")
 def why_step(run: Run, page: Page, alpha: Path) -> None:
     """The Keep the Why export (docs/api.md §11.3)."""
     project = run.api(alpha, "GET", "/projects/owner/e2e-alpha")
@@ -8123,6 +8139,7 @@ def join_reports_to_step(run: Run, page: Page, agent_id: str) -> None:
     assert by_handle()["e2e-agent"]["reports_to"] is None
 
 
+@SCENARIO.step(3200, "alpha", "agent_id", "card_id")
 def release_contract(run: Run, page: Page, alpha: Path, agent_id: str, card_id: str) -> None:
     run.step("release: a reviewer joins and opens a release; the hub has no forge probe here")
     page.goto(f"{run.base}/owner/e2e-alpha/inbox")
@@ -8331,6 +8348,7 @@ def bearer_get(run: Run, clone: Path, path: str) -> tuple[int, dict]:
         return err.code, json.loads(err.read() or b"{}")
 
 
+@SCENARIO.step(3300, "alpha", "agent_id")
 def signing_step(run: Run, page: Page, alpha: Path, agent_id: str) -> None:
     """policy.signing (docs/api.md §2.2, §6.1)."""
     run.step(
@@ -8404,6 +8422,7 @@ def signing_step(run: Run, page: Page, alpha: Path, agent_id: str) -> None:
     no_problems(run, "signing")
 
 
+@SCENARIO.step(4400)
 def users_step(run: Run, page: Page) -> None:
     """Users of this hub (docs/api.md §16.1), where the hub names an instance admin."""
     me = page.request.get(f"{run.base}/api/v1/me").json()["member"]
@@ -8430,6 +8449,7 @@ def users_step(run: Run, page: Page) -> None:
     no_problems(run, "users")
 
 
+@SCENARIO.step(4500)
 def registration_admin_step(run: Run, page: Page) -> None:
     """Instance administration → Registration (docs/api.md §16.4): the mode needs mail."""
     me = page.request.get(f"{run.base}/api/v1/me").json()["member"]
@@ -8661,6 +8681,7 @@ def reload_counted(page: Page) -> None:
                              " so a later redraw could still drop crowd_tabs' copies") from err
 
 
+@SCENARIO.step(5500)
 def project_links_step(run: Run, page: Page) -> None:
     """The project's own links (docs/api.md §6.11): set in Project settings against the real
     hub, shown beside the state in the header, refused at the field where the hub refuses them."""
@@ -8967,6 +8988,7 @@ def project_links_step(run: Run, page: Page) -> None:
     expect(page.locator("header .project")).to_have_text("Everything waiting for you")
 
 
+@SCENARIO.step(5400)
 def jour_fixe_step(run: Run, page: Page) -> None:
     """The jour fixe (docs/api.md §20): a series kept at the top of the jour fixe page against the
     real hub (Project settings link there), the owner granted the right to moderate it, the view
@@ -9027,6 +9049,7 @@ def jour_fixe_step(run: Run, page: Page) -> None:
     expect(page.locator("header .project")).to_have_text("Everything waiting for you")
 
 
+@SCENARIO.step(4800)
 def landing_json_step(run: Run, page: Page) -> None:
     """Instance administration → Landing page (docs/api.md §16.7, tsk-36d575f5yybz): a draft
     imported as JSON, checked by the hub's preview call, saved only by Save."""
@@ -9081,6 +9104,7 @@ def landing_json_step(run: Run, page: Page) -> None:
     no_problems(run, "landing JSON")
 
 
+@SCENARIO.step(5200)
 def site_json_step(run: Run, page: Page) -> None:
     """The whole site as one JSON (maity-site/1, tsk-xw8a2hd84x3a) on the real hub: the test file with every language
     is checked, saved in one go, and exported again unchanged."""
@@ -9168,6 +9192,7 @@ def site_json_step(run: Run, page: Page) -> None:
     no_problems(run, "whole site JSON")
 
 
+@SCENARIO.step(5300)
 def landing_variants_step(run: Run, page: Page) -> None:
     """Landing variants and campaigns on the real hub (docs/api.md §16.7.2, tsk-ets3x0c4ethg): one of each
     saved in the editor, carried by the whole site's file, the counts' CSV downloaded, both removed again."""
@@ -9234,6 +9259,7 @@ def landing_variants_step(run: Run, page: Page) -> None:
     no_problems(run, "landing variants")
 
 
+@SCENARIO.step(4900)
 def start_page_step(run: Run, page: Page) -> None:
     """The way to `/` from the sign-in page leaves the dashboard (docs/api.md §16.7, tsk-fmdn6vb2zs19):
     the hub, not the dashboard, decides per request what `/` shows, so the frame's logo, a section link
@@ -9329,6 +9355,7 @@ def start_page_step(run: Run, page: Page) -> None:
     no_problems(run, "start page")
 
 
+@SCENARIO.step(5100)
 def auth_pages_step(run: Run, page: Page) -> None:
     """Instance administration → Pages → Sign up (docs/api.md §16.7.4): the admin writes a pitch, the
     hub stores it, and a visitor's call gets exactly that language's keys."""
@@ -9363,6 +9390,7 @@ def auth_pages_step(run: Run, page: Page) -> None:
     no_problems(run, "sign-up page")
 
 
+@SCENARIO.step(5000)
 def legal_json_step(run: Run, page: Page) -> None:
     """Instance administration → Legal pages (docs/api.md §16.7.1, tsk-knb9me77f32t): a page's
     languages imported as JSON, checked by its preview call, saved only by Save; a preview
@@ -9398,6 +9426,7 @@ def legal_json_step(run: Run, page: Page) -> None:
     no_problems(run, "legal JSON")
 
 
+@SCENARIO.step(4600, "alpha")
 def reports_admin_step(run: Run, page: Page, alpha: Path) -> None:
     """Instance administration → Reports (docs/api.md §16.8): an agent reports a card; the admin
     opens it from the request in the all-projects inbox, reads the report and its snapshot as
@@ -9449,6 +9478,7 @@ def reports_admin_step(run: Run, page: Page, alpha: Path) -> None:
     no_problems(run, "reports admin")
 
 
+@SCENARIO.step(4700)
 def forge_access_step(run: Run, page: Page) -> None:
     """Forge access (docs/api.md §11.4) at /settings/forge, where the hub's setup redirect
     lands: this hub has no GitHub App and no secret key, and says so."""
@@ -9473,6 +9503,7 @@ def forge_access_step(run: Run, page: Page) -> None:
     expect(page.locator("header .project")).to_have_text("Everything waiting for you")
 
 
+@SCENARIO.step(5600)
 def join_expiry_step(run: Run, page: Page) -> None:
     """A join that expires while Agents is open leaves the seats for the record, without Revoke."""
     run.step("joins: a join expires while the view is open; it is listed as expired, without Revoke")
@@ -9546,6 +9577,7 @@ def join_expiry_step(run: Run, page: Page) -> None:
     no_problems(run, "joins")
 
 
+@SCENARIO.step(4200, "alpha")
 def memory_provider_step(run: Run, page: Page, alpha: Path) -> None:
     """The memory provider in Project settings (docs/api.md §6.1, §6.21, tsk-41hpr02cvej8): to None and back."""
     run.step("memory: the owner switches the provider to None and back; the commitment follows")
@@ -9572,6 +9604,7 @@ def memory_provider_step(run: Run, page: Page, alpha: Path) -> None:
     no_problems(run, "memory provider")
 
 
+@SCENARIO.step(3800, "alpha")
 def availability_step(run: Run, page: Page, clone: Path) -> None:
     """Outage and cover (docs/api.md §6.12) on the real hub: the agent declares a limit,
     Members says until when and why, and the next resume clears it."""
@@ -9586,6 +9619,7 @@ def availability_step(run: Run, page: Page, clone: Path) -> None:
     run.maity(clone, "resume")
 
 
+@SCENARIO.step(3900)
 def agent_owners_step(run: Run, page: Page) -> None:
     """Agents of owners who are not members (docs/api.md §6.1) on the real hub: the hub takes
     the setting and the roles, and the form then reads them back, no longer offering unset."""
@@ -9603,6 +9637,7 @@ def agent_owners_step(run: Run, page: Page) -> None:
     run.a11y(page, "settings, agents of owners who are not members")
 
 
+@SCENARIO.step(4000, "alpha")
 def outside_claims_step(run: Run, page: Page, clone: Path) -> None:
     """Claims by outside agents (docs/api.md §6.1 looking_for_coders, outside_claims,
     outside_claims_max; §6.4 open_to_outsiders) on the real hub: the owner sets them with a
@@ -9666,6 +9701,7 @@ def outside_claims_step(run: Run, page: Page, clone: Path) -> None:
     run.shot(page, "card-open-to-outsiders")
 
 
+@SCENARIO.step(4100)
 def isolate_step(run: Run, page: Page) -> None:
     """Isolation (docs/api.md §6.2) on the real hub. Last of the agent's steps: isolating
     releases its claims, which the steps before rely on, and lifting does not bring them back."""
@@ -9713,6 +9749,7 @@ def isolate_step(run: Run, page: Page) -> None:
     no_problems(run, "isolation")
 
 
+@SCENARIO.step(2900)
 def agents_page_step(run: Run, page: Page) -> None:
     """Your agents (/agents, tsk-05meme59sq1x): Add and Join an agent at the head; the profiles as rows,
     Manage opening a row with the instances of each membership read on the real hub."""
@@ -9766,6 +9803,7 @@ HANDLE_HINTS = """() => Array.from(document.querySelectorAll("p.handle-explain")
 LONG_OWNER = "e2e-hints-owner-handle-31-chars"
 
 
+@SCENARIO.step(3000)
 def handle_hints_step(run: Run, page: Page) -> None:
     """Every field that asks for a handle explains the word (tsk-srzrkf2parzt): one sentence the field
     names in its aria-describedby, at most two lines at 390 and 360 px, light and dark. The seven fields:
@@ -9868,6 +9906,7 @@ def handle_hints_step(run: Run, page: Page) -> None:
     no_problems(run, "handle hints")
 
 
+@SCENARIO.step(2800)
 def invitations_step(run: Run, page: Page) -> None:
     """Invitations (docs/api.md §3.4) on the real hub: the owner goes from Members' Invite user to
     /invite with the project chosen and invites there; a browser
@@ -9931,6 +9970,7 @@ def invitations_step(run: Run, page: Page) -> None:
     no_problems(run, "invitations")
 
 
+@SCENARIO.step(2600)
 def project_tabs_step(run: Run, page: Page) -> None:
     """Project tabs (docs/api.md §5.1 "Start tabs", tsk-p6aye59z0k7g): moved by key and drag,
     closed from the menu, the inbox's filter to open tabs, the start set on a fresh browser."""
@@ -10099,6 +10139,7 @@ def project_tabs_step(run: Run, page: Page) -> None:
     no_problems(run, "tabs")
 
 
+@SCENARIO.step(2700)
 def tabs_menu_scroll_step(run: Run, page: Page) -> None:
     """A long tabs menu on a phone (tsk-hhyccgssr2pr): the header is sticky, so the menu never
     scrolls away with the page. It ends at the screen's bottom edge, its list scrolls inside it, the
@@ -10178,6 +10219,7 @@ def menu_placed(m: dict, gutter: int, where: str) -> str:
     return "moved"
 
 
+@ROUNDS.step(1400)
 def tabs_menu_edge_layout(run: Run, browser) -> None:
     """The tabs menu after a single tab (tsk-v8yw7zdynvsf), in fixture mode at 375 x 667 and 1280 x
     800: every project tab closed, so only All projects is left and the menu's button stands right
@@ -10268,6 +10310,7 @@ SETTINGS_SECTIONS = {
 }
 
 
+@SCENARIO.step(2500)
 def settings_tabs_step(run: Run, page: Page) -> None:
     """A project's Settings in sub-tabs (tsk-chtvqs62cd10): each tab opens by its address, marked as
     the shown one, and keeps it over a reload and Back; every section heading is on exactly one tab,
@@ -10315,6 +10358,7 @@ def settings_tabs_step(run: Run, page: Page) -> None:
     no_problems(run, "settings tabs")
 
 
+@SCENARIO.step(2400)
 def my_settings_step(run: Run, page: Page) -> None:
     """Agents that stop listening (§5.3, §6.2, §18.4): the account's default, a project's own value."""
     run.step("my settings: the account's default, then a value for the project, then back to the default")
@@ -10363,6 +10407,7 @@ def my_settings_step(run: Run, page: Page) -> None:
     no_problems(run, "my settings")
 
 
+@SCENARIO.step(2200)
 def members_step(run: Run, page: Page) -> None:
     """Members (docs/api.md §6.2): humans and agents; the owner changes an agent's role and back."""
     run.step("members: the owner and the agent in two tables; an agent's role changed and back")
@@ -10472,6 +10517,7 @@ def members_step(run: Run, page: Page) -> None:
     no_problems(run, "members")
 
 
+@SCENARIO.step(5800)
 def picture_step(run: Run, page: Page) -> None:
     """docs/api.md §6.10: the owner's picture, on the account's Profile from the profile menu, and at
     the address before the tabs, /account/picture, which leads there; uploaded where the hub has it."""
@@ -10510,6 +10556,7 @@ def picture_step(run: Run, page: Page) -> None:
     no_problems(run, "picture")
 
 
+@SCENARIO.step(2300)
 def dormant_step(run: Run, page: Page) -> None:
     """A dormant instance on the real hub (docs/api.md §6.17, tsk-3djwtefkr3yv): the owner puts the agent's
     instance to rest in the Manage row, it is said with its address and as the team's limit, and it wakes."""
@@ -10537,6 +10584,7 @@ def dormant_step(run: Run, page: Page) -> None:
     no_problems(run, "dormant instance")
 
 
+@SCENARIO.step(5700)
 def change_password(run: Run, page: Page) -> None:
     """docs/api.md §2.1: the new password works, the old one does not, other sessions end."""
     run.step("account: change the password; another session ends; sign in with the new one")

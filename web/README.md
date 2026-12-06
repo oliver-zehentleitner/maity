@@ -1918,7 +1918,8 @@ key not yet translated. `make check` fails on a code of `docs/api.md` §1.3 with
 ## Checks
 
 ```sh
-make check   # structure and the e2e harness's judgement of answers, Python standard library only
+make check   # structure, the e2e harness's judgement of answers and its step keys, Python standard library only
+make e2e-steps   # the e2e steps as they run, each with its order key
 make smoke   # behaviour, needs a node binary (no packages)
 make starter-configs   # the Runners view's configurations through maity-runner check
 ```
@@ -2174,6 +2175,16 @@ the status, and from a JSON body only an entity id with a known prefix, `credent
 Other keys, names, free text and non-JSON bodies are not copied (`tools/test_e2e_harness.py` checks it
 with synthetic secrets, including unknown routes, re-cased and percent-encoded segments).
 
+A step registers itself on the line above its `def`: `@SCENARIO.step(<key>, <needs>)` for a step
+on the scenario's signed-in page, `@ROUNDS.step(<key>, <needs>)` for a round with browser contexts
+of its own, which run after the scenario (`tools/e2e_steps.py`). Steps run once each in the order of
+their keys; a new step takes a free key between the steps it goes between (`make e2e-steps` lists
+them), so it edits no other line. The needs are what the step takes after `(run, page)` or
+`(run, browser)`: `alpha`, `beta`, `agent_id`, `card_id` from the scenario's first steps, `work` and
+`artifacts` for a round. `make check` fails on a key two steps share, needs that do not fit the
+parameters, a registered step that is also called directly, and a function shaped like a step that
+is neither registered nor called.
+
 On one machine one run goes at a time: `start_hub` takes a lock (`/tmp/maity-e2e.lock`) and waits for it, saying so each minute, and a script of its own that calls `start_hub` waits too. CI runs it in the `web-e2e` job of `.github/workflows/ci.yml`. It installs
 the headless shell only (`playwright install --only-shell chromium`) and
 checks it with `ldd`; only when a library is missing does it install a
@@ -2304,6 +2315,8 @@ web/
 ├── tools/starter_configs.py  make starter-configs
 ├── tools/e2e.py      make e2e: the browser end-to-end test
 ├── tools/test_e2e_harness.py  make check: e2e.py's judgement of answers, read from its syntax tree
+├── tools/e2e_steps.py         the e2e steps' registry: each step's order key beside its def
+├── tools/test_e2e_steps.py    make check: the registry, and e2e.py's keys unique, each step run once; make e2e-steps lists them
 └── context/          why the dashboard is built this way (Keep the Why)
 ```
 
