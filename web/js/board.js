@@ -256,7 +256,7 @@ window.Maity = window.Maity || {};
       parentSel ? [h("label", { for: parentSel.id }, M.t("board.family.parent")), parentSel]
         : h("p", { class: "hint" }, hasKids ? M.t("board.family.has_kids") : M.t("board.family.release")),
       h("label", { for: relatedSel.id }, M.t("board.family.related")), relatedSel,
-      h("label", { for: needsSel.id }, M.t("cards.new.field.needs")), needsSel,
+      h("label", { for: needsSel.id }, M.t("cards.new.field.needs")), needsSel, needsSel.note,
       outsiders ? outsiders.el : null,
       save, said.el));
     }

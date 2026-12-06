@@ -36,7 +36,16 @@ window.Maity = window.Maity || {};
   }
 
   M.views.message = async function (ctx, root, args) {
-    const tasks = await M.api.getAll(ctx.base + "/tasks?status=proposed,open,in_progress,blocked,review").catch(() => ({ items: [] }));
+    // The cards the message may be about. A failed read of them is said under the picker, with
+    // Try again, and is no empty list: a project without open cards shows the picker alone. The
+    // message can be sent without a card meanwhile (tsk-ampersnvpg34).
+    const card = h("select", { id: "message-card" }, h("option", { value: "" }, M.t("projectmessage.no_card")));
+    card.value = "";
+    const cards = M.readNote(card, "message-card-read", (reason) => M.t("projectmessage.cards_failed", { reason }), async () => {
+      const tasks = await M.api.getAll(ctx.base + "/tasks?status=proposed,open,in_progress,blocked,review");
+      tasks.items.filter((t) => !CLOSED.has(t.status)).forEach((t) => card.appendChild(h("option", { value: t.id }, t.id + " · " + t.title)));
+    });
+    await cards.start();
     const others = ctx.members.filter((m) => m.id !== ctx.me.id);
     const to = h("select", { id: "message-to" },
       h("option", { value: "all" }, M.t("projectmessage.to.all")),
@@ -49,9 +58,6 @@ window.Maity = window.Maity || {};
     to.value = "all";
     const type = h("select", { id: "message-type" }, TYPES.map(([v, l]) => h("option", { value: v }, l())));
     type.value = "notice";
-    const card = h("select", { id: "message-card" }, h("option", { value: "" }, M.t("projectmessage.no_card")),
-      tasks.items.filter((t) => !CLOSED.has(t.status)).map((t) => h("option", { value: t.id }, t.id + " · " + t.title)));
-    card.value = "";
     const body = M.dom.sendOnCtrlEnter(h("textarea", { id: "message-body", rows: "6", placeholder: M.t("projectmessage.body.placeholder"),
       "aria-describedby": "message-body-hint" }));
     // A prefilled @name from a chat (args[0]), as text, never markup.
@@ -101,7 +107,7 @@ window.Maity = window.Maity || {};
     },
     h("label", { for: "message-to" }, M.t("projectmessage.label.to")), to,
     h("label", { for: "message-type" }, M.t("projectmessage.label.type")), type,
-    h("label", { for: "message-card" }, M.t("projectmessage.label.card")), card,
+    h("label", { for: "message-card" }, M.t("projectmessage.label.card")), card, cards.el,
     h("label", { for: "message-body" }, M.t("projectmessage.label.body", { keys: M.dom.SEND_KEYS })), body,
     // With the @ picker; the hub resolves, not the page.
     M.projectMentionPicker(ctx, body),

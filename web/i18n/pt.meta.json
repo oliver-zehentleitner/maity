@@ -15459,6 +15459,10 @@
     "en": "1332fb16d021bb74",
     "text": "57332fe0fa98f746"
   },
+  "projectmessage.cards_failed": {
+    "en": "2dabe0226fc90403",
+    "text": "5fd3035ef943833d"
+  },
   "projectmessage.empty": {
     "en": "611606df1fb43c55",
     "text": "d5294092e7fc129d"
@@ -15854,6 +15858,10 @@
   "public_profile.website.too_long": {
     "en": "37e2bd2d4535d9d1",
     "text": "e40ad971f3b9813b"
+  },
+  "read.retry": {
+    "en": "514c63428de25cfb",
+    "text": "b682117a3b2a4233"
   },
   "reg.approval.automatic": {
     "en": "7d9aacac1904bbaf",

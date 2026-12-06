@@ -246,6 +246,53 @@ window.Maity = window.Maity || {};
     };
   }
 
+  // A read that only fills one control of a form (the cards a message may be about, the roles a
+  // card may need): when it fails, the line under that control says so, with Try again, which
+  // makes that read alone again. Any rejection is a failure, a 404 too (context/shell.md); an
+  // answer with nothing in it leaves the line empty, so the two never look alike. The form
+  // around it stays usable throughout.
+  //   control    the control the read fills; the line describes it
+  //   id         the line's id
+  //   sentence   (reason) => the catalog's sentence
+  //   read       makes the read and fills the control; rejects when the read fails
+  // start() makes the first read and never rejects. Focus moves only for whoever pressed Try
+  // again and stayed: to the control once the read is in, since the button is gone then, or
+  // back to the button when it failed again. Who moved on while the read ran (into the
+  // message, say) keeps the focus where they put it: it moves only while it is still on the
+  // button, or on nothing (a browser may drop it from the disabled button), and only into a
+  // control still on the page in the form it was pressed in.
+  function readNote(control, id, sentence, read) {
+    // Neither carries send-status: the form's own status line is the one a query for it finds
+    // (as the board's open-read line, js/board.js), and a refusal of the form is said there.
+    const el = h("p", { class: "read-note", id, role: "status" });
+    const said = h("span", null);
+    const fail = (err) => {
+      said.textContent = sentence((err && err.message) || String(err));
+      again.disabled = false;
+      if (!said.parentNode) append(el, said, " ", again);
+    };
+    const formOf = (n) => { for (let x = n; x; x = x.parentNode) if (x.tagName === "FORM") return x; return null; };
+    const again = h("button", { type: "button", class: "small", onclick: async () => {
+      if (again.disabled) return;
+      const held = document.activeElement === again;
+      const form = formOf(control);
+      // At settlement: the reader stayed (the focus on the button, or on nothing), and `to`
+      // is still on the page, in the form the button was pressed in.
+      const stayed = (to) => {
+        const a = document.activeElement;
+        return held && (a === again || !a || a === document.body)
+          && to.isConnected !== false && document.body.contains(to) && formOf(to) === form;
+      };
+      again.disabled = true;
+      try { await read(); } catch (err) { fail(err); if (stayed(again)) again.focus(); return; }
+      clear(el);
+      if (stayed(control)) control.focus();
+    } }, M.t("read.retry"));
+    const described = control.getAttribute("aria-describedby");
+    control.setAttribute("aria-describedby", described ? described + " " + id : id);
+    return { el, start: () => read().catch(fail) };
+  }
+
   // A paged listing the project's feed keeps current, as Messages (§8.8) and the Ticker
   // (§17.9) read theirs: the newest page first, older ones by the listing's cursor, and on
   // a signal the listing forward from the newest item shown, oldest first. Every read follows
@@ -3955,6 +4002,7 @@ window.Maity = window.Maity || {};
   M.logout = logout;
   M.brandTitle = brandTitle;
   M.statusLine = statusLine;
+  M.readNote = readNote;
   M.pagedFeed = pagedFeed;
 
   // Back, forward, a link of the dashboard, M.route.go: the view follows. Another view starts
