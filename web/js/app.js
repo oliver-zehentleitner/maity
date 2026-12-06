@@ -609,7 +609,6 @@ window.Maity = window.Maity || {};
     sessionEnded = true;
     kept = null;
     M.api.endSession();
-    M.avatar.forget();
     renderSeq++;
     M.notify.halt();
     M.presence.stop();
@@ -753,7 +752,6 @@ window.Maity = window.Maity || {};
       // Build the request while the fallback CSRF token is still available.
       const ending = M.api.post("/auth/logout");
       M.api.endSession();
-      M.avatar.forget();
       await ending;
     } finally {
       if (M.clearChatDrafts) M.clearChatDrafts();
@@ -3618,9 +3616,6 @@ window.Maity = window.Maity || {};
     // answers from its parts, in the same order and with the same handling; an older hub's 404
     // leaves them to their own routes. They end once the context is read (below), at the latest
     // when the drawing returns (render), and serve no read once a newer drawing has started.
-    // The avatar clock before this drawing's reads: a /me asked now is newer than any removal
-    // of a picture the hub answered before it (js/avatar.js, `settle` and `current`).
-    const avatarSince = M.avatar.clock();
     const primed = reuse || ownRead ? null : M.api.prime(first === "project" ? firstWhere.slug : null, () => seq === renderSeq);
     boot.primed = primed;
     const early = reuse || ownRead ? null : M.api.get("/auth/session");
@@ -3708,9 +3703,6 @@ window.Maity = window.Maity || {};
       if (seq !== renderSeq) return;
       // A kept /me is no news about a window: GET /maintenance above was read for this drawing.
       if (!reuse && "maintenance" in me) M.maintenance.know(me.maintenance, true);
-      // A fresh /me names one's own current picture: a removal of that address made before this
-      // read (the same bytes stored again elsewhere) yields to it. A kept /me is no news.
-      if (!reuse && me.member) M.avatar.current(me.member.id, me.member.avatar_url, avatarSince);
       if (M.maintenance.running() && heldPage(main, me.member, where)) return;
       // Signed in again after signing out here: the stream may run again.
       M.notify.resume();

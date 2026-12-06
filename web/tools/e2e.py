@@ -10494,6 +10494,16 @@ def picture_step(run: Run, page: Page) -> None:
     page.wait_for_function("() => { const i = document.querySelector('header .profile-menu img.avatar-img'); return i && i.complete; }")
     assert page.evaluate("() => document.querySelector('header .profile-menu img.avatar-img').naturalWidth") > 0
     run.shot(page, "account-picture")
+    # The Profile tab's own 64 px picture loads only once it is near the screen (js/avatar.js), and
+    # the shot above scrolled to the top: brought into view and loaded before Remove, or its read
+    # could reach the hub after the DELETE and get the 404 a removed picture answers (§6.10;
+    # tsk-rgbnqxkc1xem, the flake of #2433). It must load: the hub has just stored it, and a
+    # picture that fell back would have had a failing answer, which no_problems() reports anyway.
+    own = page.locator("main .picture-now img.avatar-img")
+    page.locator("main .picture-now").scroll_into_view_if_needed()
+    expect(own).to_have_attribute("src", re.compile(r"^/api/v1/avatars/[A-Za-z0-9_-]+\?v=[^&]+&s=\d+$"))
+    page.wait_for_function("() => { const i = document.querySelector('main .picture-now img.avatar-img'); return i && i.complete; }")
+    assert page.evaluate("() => document.querySelector('main .picture-now img.avatar-img').naturalWidth") > 0
     page.get_by_role("button", name="Remove the upload", exact=True).click()
     expect(page.locator("main")).to_contain_text("Uploaded picture removed")
     expect(page.locator("header .profile-menu svg.avatar-svg")).to_be_visible()
