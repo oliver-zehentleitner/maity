@@ -327,8 +327,29 @@ NATIVE_INSERT = r"\.(append|prepend|replaceChildren|before|after)\("
 # `const|let|var X = N.details.fields` (or `?.`) whose next span tests `N.code === "invalid"`
 # and uses X. Each guard is reported once, at its span's first line (for an alias, the line that
 # reads the fields). Not followed: an alias of `N.details` alone, or one read further away.
-_CODE_INVALID = r"""([\w$]+)\.code\s*===\s*["']invalid["']"""
-_ALIAS = r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*([\w$]+)\.details\??\.fields\s*$"
+# N is the whole dotted path before `.code` or `.details` (`err`, `this.err`, `a.err`), compared
+# as a whole, so `a.err` and `b.err` are two errors; a path behind a call or an index (`f().err`,
+# `x[0].err`) is not read at all. `code === "invalid"` is read with comments taken out and
+# strings kept, so a comparison written only in a comment counts for nothing.
+_PATH = r"(?<![\w$.)\]])((?:[\w$]+\.)*[\w$]+)"
+_CODE_INVALID = _PATH + r"""\.code\s*===\s*["']invalid["']"""
+_ALIAS = r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*" + _PATH + r"\.details\??\.fields\s*$"
+
+
+def _without_comments(src, code):
+    """`src` with comments and regular expressions blanked as in `code`, strings kept: `code`
+    keeps a string's quotes where they stand and blanks what is between them."""
+    out, quote = [], None
+    for s, c in zip(src, code):
+        if quote:
+            out.append(s)
+            if c == quote:
+                quote = None
+        else:
+            out.append(c)
+            if c in "'\"`":
+                quote = c
+    return "".join(out)
 
 
 def invalid_field_guards(src):
@@ -342,6 +363,7 @@ def invalid_field_guards(src):
             spans.append((start, i))
             start = i + 1
     spans.append((start, len(code)))
+    semi = _without_comments(src, code)
     found = []
 
     def line_of(span):
@@ -349,17 +371,22 @@ def invalid_field_guards(src):
         lead = len(text) - len(text.lstrip())
         return src.count("\n", 0, span[0] + lead) + 1
 
+    def code_invalid(span):
+        # The paths N with `N.code === "invalid"` in the span's code: comments are out of `semi`,
+        # and a match whose path starts inside a string (blank in `code`) does not count.
+        return {m.group(1) for m in re.finditer(_CODE_INVALID, semi[span[0]:span[1]])
+                if not code[span[0] + m.start()].isspace()}
+
     for k, span in enumerate(spans):
-        raw, bare = src[span[0]:span[1]], code[span[0]:span[1]]
-        names = set(re.findall(_CODE_INVALID, raw)) if re.search(r"code\s*===", bare) else set()
-        if any(re.search(r"\b%s\.details\??\.fields" % re.escape(n), bare) for n in names):
+        bare = code[span[0]:span[1]]
+        names = code_invalid(span)
+        if any(re.search(r"(?<![\w$.)\]])%s\.details\??\.fields" % re.escape(n), bare) for n in names):
             found.append(line_of(span))
             continue
         alias = re.search(_ALIAS, bare.strip())
         if alias and k + 1 < len(spans):
-            nraw = src[spans[k + 1][0]:spans[k + 1][1]]
             nbare = code[spans[k + 1][0]:spans[k + 1][1]]
-            if alias.group(2) in re.findall(_CODE_INVALID, nraw) and re.search(r"\b%s\b" % re.escape(alias.group(1)), nbare):
+            if alias.group(2) in code_invalid(spans[k + 1]) and re.search(r"(?<![\w$.])%s\b" % re.escape(alias.group(1)), nbare):
                 found.append(line_of(span))
     return found
 

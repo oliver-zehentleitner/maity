@@ -384,9 +384,15 @@ def test_release_show_prints_the_summary_and_checklist_cleaned(
     assert_clean(captured.out + captured.err)
     lines = captured.out.splitlines()
     assert lines[0].startswith("rel-1  0.9a\\x1b[2J")
-    assert len(lines) == 4  # the summary, one blocking line, two checklist items: no fake line
-    assert lines[2].startswith("  [ ] chk-1  a\\x1b[2J") and lines[2].endswith("\\nfake line")
-    assert lines[3].startswith("  [x] a\\x1b[2J")
+    # The summary, one blocking line, two checklist items, each with its text quoted below it:
+    # the text's second line is a quoted line too, never one of the output's own.
+    assert len(lines) == 7
+    assert lines[2] == "  [ ] chk-1"
+    assert lines[3].startswith("    > a\\x1b[2J")
+    assert lines[4] == "    > fake line"
+    assert lines[5].startswith("  [x] a\\x1b[2J")
+    assert lines[6] == "    > tag"
+    assert not any(line.startswith("fake") or line.startswith("  fake") for line in lines)
 
 
 def test_release_show_json_keeps_the_hub_data(
