@@ -7802,7 +7802,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         + (frAgain ? "disabled " + frAgain.disabled + ", focus back " + frRefocused : "no button") + " " + JSON.stringify(frAsked));
     // The focus moves at settlement only for a reader who stayed (tsk-ampersnvpg34, review of PR
     // #2437): a read this test answers when it wants, the reader moving into the message meanwhile.
-    const frHeld = () => { const d = {}; d.promise = new Promise((resolve, reject) => { d.resolve = resolve; d.reject = reject; }); return d; };
+    // Its rejection is always handled here too: where nothing reads it (the code before this
+    // change has no Try again), it is no unhandled rejection that ends the run, and the case
+    // fails by its expect like the others; whoever does read it still gets the rejection.
+    const frHeld = () => {
+      const d = {};
+      d.promise = new Promise((resolve, reject) => { d.resolve = resolve; d.reject = reject; });
+      d.promise.catch(() => {});
+      return d;
+    };
     const frLate = (what) => new win.Maity.api.ApiError(what + " down", 503, frCardsPath, "unavailable");
     let frPending = frHeld();
     win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frPending.promise : frAll(p, ...rest));
@@ -7816,6 +7824,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && frSays("message-card-read").includes("The cards could not be read: cards late down") && frRetry(frCardNote()) === frAgain,
       "message: a failed Try again leaves the focus in the message the reader moved to, the button usable again ("
         + frSays("message-card-read") + ") focus back " + frRefocused + ", on the body " + (document.activeElement === frBody));
+    document.activeElement = frFocused;
     // The control: who stayed gets the button back, also where the browser dropped the focus
     // from the disabled button onto the page.
     frPending = frHeld();
@@ -7828,6 +7837,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(!!frAgain && frRefocused && document.activeElement === frAgain && frAgain.disabled === false
       && frSays("message-card-read").includes("The cards could not be read: cards later down"),
       "message: a failed Try again gives the focus back to the button to a reader who stayed (" + frSays("message-card-read") + ") focus back " + frRefocused);
+    document.activeElement = frFocused;
     // Try again: that read alone, into the form as it stands, the focus to the picker since the button goes.
     const frOpen = (await frAll(frCardsPath)).items.map((t) => t.id);
     if (frBody) frBody.value = "Typed before the retry.";
@@ -7844,6 +7854,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "message: Try again reads the cards alone and offers them, the typed text kept (" + frSays("message-card-read") + ") "
         + (frAgain ? "" : "no button ") + JSON.stringify(frAsked) + " " + JSON.stringify(frValues("message-card")));
     if (frBody) frBody.value = "";
+    document.activeElement = frFocused;
     // A Try again that succeeds after the reader moved into the message: the picker is filled,
     // the focus stays in the message.
     win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frDown("cards", p) : frAll(p, ...rest));
