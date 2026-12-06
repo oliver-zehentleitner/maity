@@ -236,7 +236,7 @@ before PATH for a bare program name.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** CLI hardening card from the security rounds, 2026-12-06; checked with the git of the build machine (a planted `core.sshCommand` in a bare layout inside a work tree ran without the setting and not with it); the second review leg of #2453, 2026-12-06 (the card asks for every git call, older git included)
+**Source:** CLI hardening card from the security rounds, 2026-12-06; checked with the git of the build machine (a planted `core.sshCommand` in a bare layout inside a work tree ran without the setting and not with it); the card asks for every git call, older git included
 **See:** report.md#what-maity-hands-to-git-and-gh-is-checked-first-and-gits-transports-are-fixed — 4f4e8ada-9e3b-47bc-8a9e-d44daf025512 — as of 2026-12-06
 **Revisit when:** maity's minimum git rises to 2.38 or later (the own check could then go), git changes how it discovers a repository, or maity runs git outside a work tree where a bare repository is meant
 
@@ -244,12 +244,16 @@ Every git maity starts carries `-c safe.bareRepository=explicit` in
 `proc.GIT`: git uses a bare repository only where `--git-dir` or
 `GIT_DIR` names it, as the runner's placement does, and treats one it
 would otherwise discover from the working directory as none. Outside a
-placement, `proc.run` also checks before it starts git: walking from
-the working directory up as git's discovery does, the first directory
-with a `.git` entry (or named `.git`) ends the walk, and one laid out
-as a repository before it (`HEAD`, `refs/`, and `objects/` or
-`commondir`) refuses the run, with any git. A `GIT_DIR` the caller set
-names the repository, so the check is skipped then.
+placement, `proc.run` also checks before it starts git: walking up
+from where git will look (the working directory after every `-C`
+before the subcommand) as git's discovery does, the first directory
+with a `.git` entry (or named `.git`) ends the walk, and one that may
+be a repository before it (a `HEAD` beside a `commondir`, a `refs/` or
+an `objects/`) refuses the run, with any git. The test is wider than
+git's own on purpose: with `commondir` git takes refs and objects from
+the directory that file names, so `HEAD` and `commondir` alone are
+enough. A `GIT_DIR` or `--git-dir` the caller gave names
+the repository, so the check is skipped then.
 
 **Reason:** a directory laid out as a bare repository (`HEAD`,
 `objects/`, `refs/`, `config`) can be committed inside a work tree, and

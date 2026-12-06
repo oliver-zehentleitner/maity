@@ -194,6 +194,29 @@ def endless_trailers(conn: socket.socket) -> None:
         conn.sendall(line * 64)
 
 
+def call_within(call: Callable[[], object], limit: float) -> tuple[BaseException, float]:
+    """Run `call` in a thread of its own and wait for it at most `limit` seconds: a read that
+    does not keep to its deadline fails this test by name instead of hanging the run. Returns
+    what `call` raised (it must raise) and how long it took."""
+    outcome: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            call()
+        except BaseException as exc:  # noqa: BLE001 - handed back to the test
+            outcome.append(exc)
+
+    started = time.monotonic()
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(limit)
+    if thread.is_alive():
+        pytest.fail(f"the read was still running after {limit} s: its deadline did not hold")
+    if not outcome:
+        pytest.fail("the read returned an answer instead of ending at its deadline")
+    return outcome[0], time.monotonic() - started
+
+
 @pytest.mark.parametrize(
     "serve", [trickled_trailers(25, 0.08), trickled_extension(25, 0.08)], ids=["trailers", "ext"]
 )
@@ -204,24 +227,20 @@ def test_a_chunked_answer_s_framing_keeps_to_the_timeout(serve: Serve) -> None:
         body, took = plain_read(f"{base}/api/v1/me", timeout=0.5)
         assert body == b"{}" and took > 1.5, "control: the plain read outlasted its timeout"
         client = hub.Client(base, KEY, timeout=0.5)
-        started = time.monotonic()
-        with pytest.raises(hub.HubError) as caught:
-            client.call("GET", "/me")
-        took = time.monotonic() - started
-    assert caught.value.unreached and hub.error_code(caught.value) == "network"
-    assert took < 1.2, took
+        caught, _ = call_within(lambda: client.call("GET", "/me"), 1.2)
+    assert isinstance(caught, hub.HubError), caught
+    assert caught.unreached and hub.error_code(caught) == "network"
 
 
 def test_endless_chunked_trailers_end_at_the_timeout() -> None:
-    """Trailers sent without end at full speed: without the watchdog the read never ends (no
-    control run here, it would hang); with it the call ends at its timeout."""
+    """Trailers sent without end at full speed: without the watchdog the read never ends (the
+    control is this test's own bound: a read past it fails by name); with it the call ends
+    at its timeout."""
     with server(endless_trailers) as base:
-        started = time.monotonic()
-        with pytest.raises(hub.HubError) as caught:
-            hub.Client(base, KEY, timeout=0.5).call("GET", "/me")
-        took = time.monotonic() - started
-    assert caught.value.unreached
-    assert took < 1.5, took
+        client = hub.Client(base, KEY, timeout=0.5)
+        caught, _ = call_within(lambda: client.call("GET", "/me"), 1.5)
+    assert isinstance(caught, hub.HubError), caught
+    assert caught.unreached
 
 
 def chunked_answer(rest: bytes) -> tuple[http.client.HTTPResponse, socket.socket]:

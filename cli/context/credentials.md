@@ -716,8 +716,7 @@ they hold no memory; the deadline is what bounds them, not the cap.
 sent a byte now and then held a command (and `wait`'s window) as long
 as it liked, and one that sent without end was read into memory. The
 hub bounds its own outbound reads the same way (`outbound._body`, with
-its watchdog in `outbound.read`). The per-read timeout alone was the
-first version; review showed chunk framing and trailers passing it.
+its watchdog in `outbound.read`).
 
 **Constraint:** connecting and the status line and headers still get
 the timeout per socket operation: `urllib` hands over no socket before
@@ -726,8 +725,13 @@ of maity's own. The socket is reached through `http.client`'s buffered
 reader (`SocketIO._sock`), a private name; where it is missing the
 deadline is checked between reads only.
 
-**Rejected alternative:** a plain `read()` with the socket timeout
-alone, as before. Alternatives for the header phase: unknown.
+**Rejected alternatives:**
+- a plain `read()` with the socket timeout alone, as before;
+- each read's socket timeout set to what is left of the deadline,
+  without the watchdog: chunk framing and trailers are read between
+  two such reads and keep the socket's last timeout for every line.
+
+Alternatives for the header phase: unknown.
 
 ## The hub URL from an exchange may only be the given host or its direct parent
 

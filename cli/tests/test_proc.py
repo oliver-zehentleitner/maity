@@ -121,16 +121,72 @@ def test_maity_still_runs_git_in_the_work_tree_its_git_dir_and_with_git_dir_name
 
 def test_a_linked_worktree_and_a_plain_directory_are_no_bare_layout(tmp_path: Path) -> None:
     """A `.git` file (a linked worktree, a submodule) stops discovery like a `.git`
-    directory; a directory with only some of the layout is none."""
+    directory; a `HEAD` alone, or `refs`/`objects` without one, is no layout; a `HEAD` beside
+    any of `commondir`, `refs` or `objects` is one (wider than git, towards a refusal)."""
     (tmp_path / "wt").mkdir()
     (tmp_path / "wt" / ".git").write_text("gitdir: /nowhere\n")
     assert proc.bare_layout(tmp_path / "wt") is None
-    half = tmp_path / "half"
-    (half / "refs").mkdir(parents=True)
-    (half / "HEAD").write_text("ref: refs/heads/main\n")
-    assert proc.bare_layout(half) is None  # no objects, no commondir
-    (half / "commondir").write_text("..\n")
-    assert proc.bare_layout(half) == half.resolve()
+    for part in ("commondir", "refs", "objects"):
+        layout = tmp_path / part / "x"
+        layout.mkdir(parents=True)
+        (layout / "HEAD").write_text("ref: refs/heads/main\n")
+        assert proc.bare_layout(layout) is None, part  # a HEAD alone
+        if part == "commondir":
+            (layout / "commondir").write_text("../common\n")
+        else:
+            (layout / part).mkdir()
+        assert proc.bare_layout(layout) == layout.resolve(), part
+    no_head = tmp_path / "no-head"
+    (no_head / "refs").mkdir(parents=True)
+    (no_head / "objects").mkdir()
+    assert proc.bare_layout(no_head) is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the planted command is a POSIX shell line")
+def test_a_head_and_commondir_layout_without_refs_is_refused(tmp_path: Path) -> None:
+    """A committed directory with only `HEAD` and a `commondir` naming a sibling that holds
+    `objects`, `refs` and a planted `config`: git discovers it (refs and objects come from
+    the common directory). The control runs git without the pin, as a git older than 2.38
+    would, and the planted command runs; `proc.run` without the pin refuses before git
+    starts, from the directory and below it."""
+    work = tmp_path / "work"
+    subprocess.run(["git", "init", "--quiet", str(work)], check=True)
+    common = work / "vendor" / "common"
+    subprocess.run(["git", "init", "--quiet", "--bare", str(common)], check=True)
+    marker = tmp_path / "ran"
+    with (common / "config").open("a") as config:
+        config.write(f"[core]\n\tsshCommand = touch {marker}; false\n")
+    linked = work / "vendor" / "linked"
+    (linked / "sub").mkdir(parents=True)
+    (linked / "HEAD").write_text("ref: refs/heads/main\n")
+    (linked / "commondir").write_text("../common\n")
+    assert not (linked / "refs").exists()
+    old_git = proc.GIT[:-2]
+    control = subprocess.run([*old_git, *SSH_LINE], cwd=linked / "sub", capture_output=True)
+    assert control.returncode != 0 and marker.exists(), "control: the planted command ran"
+    marker.unlink()
+    for where in (linked, linked / "sub"):
+        with pytest.raises(proc.ToolRefused, match="laid out as a bare repository"):
+            proc.run([*old_git, *SSH_LINE], where, timeout=10)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the planted command is a POSIX shell line")
+def test_dash_c_is_followed_and_git_dir_names_the_repository(tmp_path: Path) -> None:
+    """`-C` before the subcommand moves where git looks, so the check follows it (each one
+    relative to the last, as git applies them); a `--git-dir` given names the repository,
+    so a run from inside a bare layout with it is not refused."""
+    work, inner, marker = planted_bare(tmp_path)
+    old_git = proc.GIT[:-2]
+    for flags in (["-C", str(inner)], ["-C", "vendor", "-C", "evil/sub"]):
+        with pytest.raises(proc.ToolRefused, match="laid out as a bare repository"):
+            proc.run([*old_git, *flags, *SSH_LINE], work, timeout=10)
+    assert not marker.exists()
+    for flags in (["--git-dir", str(inner)], [f"--git-dir={inner}"]):
+        named = proc.run([*proc.GIT, *flags, "rev-parse", "--git-dir"], inner)
+        assert named.returncode == 0, flags
+    # A `-C` after the subcommand is the subcommand's own argument, not git's.
+    assert proc._git_target(["git", "log", "-C", str(inner)], work) == (work, False)
 
 
 def test_an_operators_transport_list_narrows_never_widens(

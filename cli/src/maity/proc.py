@@ -94,17 +94,40 @@ def search_path() -> str:
 
 
 def _git_dir_layout(path: Path) -> bool:
-    """Whether git would take `path` for a repository directory: a `HEAD` file, a `refs`
-    directory, and `objects` or a `commondir` file (git's own test, with HEAD's content left
-    unread, so this errs towards a refusal)."""
+    """Whether git might take `path` for a repository directory: a `HEAD` entry beside a
+    `commondir` entry, a `refs` directory or an `objects` directory. Wider than git's own test
+    on purpose, so it errs towards a refusal: with `commondir` git finds refs and objects in
+    the directory that file names, not in `path` (a `HEAD` and a `commondir` are enough), and
+    HEAD's content and the kind of each entry are left unread."""
     try:
-        return (
-            (path / "HEAD").is_file()
-            and (path / "refs").is_dir()
-            and ((path / "objects").is_dir() or (path / "commondir").is_file())
+        return os.path.lexists(path / "HEAD") and (
+            os.path.lexists(path / "commondir")
+            or (path / "refs").is_dir()
+            or (path / "objects").is_dir()
         )
     except OSError:
-        return False
+        return True
+
+
+def _git_target(cmd: list[str], cwd: Path) -> tuple[Path, bool]:
+    """Where git will look for its repository for `cmd` started in `cwd`: the directory after
+    every `-C` before the subcommand (each relative to the one before, as git applies them),
+    and whether `--git-dir` names the repository there."""
+    target, named = cwd, False
+    args = iter(cmd[1:])
+    for arg in args:
+        if arg in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+            value = next(args, None)
+            if value is None:
+                break
+            if arg == "-C" and value:
+                target = target / value
+            named = named or arg == "--git-dir"
+        elif arg.startswith("--git-dir="):
+            named = True
+        elif not arg.startswith("-"):
+            break  # the subcommand: what follows is its own
+    return target, named
 
 
 def bare_layout(cwd: Path) -> Path | None:
@@ -142,8 +165,10 @@ def run(
             if pinned is None:
                 # A placement names its repository (GIT_DIR); here git discovers it, so a
                 # bare repository's layout on the way is refused before git starts, also for
-                # a git too old for `safe.bareRepository`. A GIT_DIR the caller set names one.
-                found = None if "GIT_DIR" in os.environ else bare_layout(cwd)
+                # a git too old for `safe.bareRepository`, from where git will look (`-C`).
+                # A GIT_DIR or `--git-dir` the caller gave names the repository itself.
+                target, named = _git_target(cmd, cwd)
+                found = None if named or "GIT_DIR" in os.environ else bare_layout(target)
                 if found is not None:
                     from maity import onboarding
 
