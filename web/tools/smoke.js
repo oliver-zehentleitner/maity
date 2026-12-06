@@ -18564,6 +18564,73 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(rvId && rvHold.length === 1 && rvStale === "open" && rvState() === "revoked",
       "invite: a revoke answering after its project was chosen shows as revoked in the form's list " + JSON.stringify([rvId, rvStale, rvState()]));
     win.Maity.api.del = ifDel;
+    // A create in a form whose list read failed, answering after the project was chosen away and
+    // back (a new form in its place): the one-time link shows in the form shown now, once; the list
+    // there has the invitation, also chosen away and back (review of PR #2433, round 3).
+    const lkHold = [], lkMade = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => lkHold.push(() => ifPost(p, b).then((v) => { lkMade.push(v); resolve(v); }, reject))) : ifPost(p, b));
+    const lkUrls = (box) => (box ? box.querySelectorAll("input").filter((x) => x.getAttribute("id") === "invite-url").map((x) => x.value) : []);
+    const lkRow = (box, id) => !!box && box.querySelectorAll("li.invite-item").some((li) => li.getAttribute("data-invitation") === id);
+    // The same with the form dropped because its project roles' read failed, not its list.
+    const lkGet = win.Maity.api.get;
+    for (const [lkAddress, lkRoles] of [["detached@example.org", false], ["", false], ["roles@example.org", true]]) {
+      let lkRolesFail = lkRoles ? 1 : 0;
+      win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/roles" && lkRolesFail-- > 0 ? Promise.reject(new Error("roles down")) : lkGet(p, o));
+      if (!lkRoles) ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const lkFailed = lkRoles ? lkRolesFail <= 0 && !ifFailed(ifForm()) : ifFailed(ifForm());
+      byId("invite-address").value = lkAddress;
+      const lkAt = lkHold.length, lkMadeAt = lkMade.length;
+      ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      if (lkHold[lkAt]) lkHold[lkAt]();
+      await ifSettle();
+      const lk = lkMade[lkMadeAt];
+      const lkShown = lkUrls(main);
+      expect(lkFailed && lk && lk.url && JSON.stringify(lkUrls(ifForm())) === JSON.stringify([lk.url]) && JSON.stringify(lkShown) === JSON.stringify([lk.url])
+        && !!btn(ifForm(), "Copy") && lkRow(ifForm(), lk.id),
+        "invite: a create from a form no longer shown gives its link to the project's form shown now, once, and its list has it ("
+          + (lkRoles ? "roles read failed" : lkAddress ? "an address" : "no address") + ") " + JSON.stringify([lkFailed, lk && lk.url, lkShown]));
+      await ifChoose("maintainer/sample");
+      const lkElsewhere = lkUrls(main);
+      await ifChoose("maintainer/maity");
+      expect(lk && !lkElsewhere.length && lkRow(ifForm(), lk.id) && !ifFailed(ifForm()),
+        "invite: chosen away and back, the project's form still lists the new invitation; the link shows in no other project's form ("
+          + (lkRoles ? "roles read failed" : lkAddress ? "an address" : "no address") + ") " + JSON.stringify(lkElsewhere));
+    }
+    win.Maity.api.get = lkGet;
+    // The create answering while another project is shown: not in that project's form; the
+    // project chosen again shows it, once.
+    ifPlan[IFM] = ["fail"];
+    await ifFresh();
+    byId("invite-address").value = "";
+    let lkAt = lkHold.length, lkMadeAt = lkMade.length;
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    if (lkHold[lkAt]) lkHold[lkAt]();
+    await ifSettle();
+    const lkOther = lkUrls(main);
+    const lkListedThere = lkMade[lkMadeAt] && lkRow(ifOther(), lkMade[lkMadeAt].id);
+    await ifChoose("maintainer/maity");
+    const lkLater = lkMade[lkMadeAt];
+    expect(lkLater && !lkOther.length && lkListedThere && JSON.stringify(lkUrls(main)) === JSON.stringify([lkLater.url]) && JSON.stringify(lkUrls(ifForm())) === JSON.stringify([lkLater.url]),
+      "invite: a link answering while another project is shown is not in that project's form; its own project's form shows it when chosen "
+        + JSON.stringify([lkOther, lkListedThere, lkUrls(main)]));
+    // Revoked in the list before its project's form was shown again: the link is not shown.
+    ifPlan[IFM] = ["fail"];
+    await ifFresh();
+    byId("invite-address").value = "";
+    lkAt = lkHold.length; lkMadeAt = lkMade.length;
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    if (lkHold[lkAt]) lkHold[lkAt]();
+    await ifSettle();
+    const lkGone = lkMade[lkMadeAt];
+    const lkGoneLi = lkGone && ifOther() && ifOther().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === lkGone.id);
+    if (lkGoneLi && btn(lkGoneLi, "Revoke")) { btn(lkGoneLi, "Revoke").click(); await ifSettle(); }
+    await ifChoose("maintainer/maity");
+    expect(lkGone && lkGoneLi && !lkUrls(main).length,
+      "invite: a link whose invitation was revoked before its form was shown again is not shown " + JSON.stringify(lkUrls(main)));
     win.Maity.api.getAll = ifGetAll; win.Maity.api.post = ifPost;
   }
   // A project's own roles can be invited to (tsk-0e7mrvccjttn): after the built-in ones, with their base,

@@ -23,7 +23,7 @@ window.Maity = window.Maity || {};
     const others = h("div", { class: "invitations-others" });
     // Each project's context and its two panels (with the form, as a list only), read once for the
     // page: choosing a project again draws them from here. A create or a revoke in one panel drops
-    // the project's other one, which shows the list as it was before; a read that fails is not kept.
+    // the project's others, which show the list as it was before; a read that fails is not kept.
     const contexts = new Map(), forms = new Map(), lists = new Map();
     const kept = (map, key, make) => {
       if (!map.has(key)) {
@@ -40,20 +40,34 @@ window.Maity = window.Maity || {};
       const map = form ? forms : lists;
       let made = null;
       const failed = () => { if (made && map.get(p.full_name) === made) map.delete(p.full_name); };
+      const changed = (revoked) => changedIn(p.full_name, made, revoked);
       return kept(map, p.full_name, () => (made = M.invite.invitationsPanel(pctx, form
-        ? { heading: M.t("invitations.for_project", { project: p.name || p.full_name }), changed: () => changedIn(p.full_name, true), failed }
-        : { heading: p.name || p.full_name, listOnly: true, changed: () => changedIn(p.full_name, false), failed })));
+        ? { heading: M.t("invitations.for_project", { project: p.name || p.full_name }), changed, failed,
+          issued: (link, box) => issuedIn(p.full_name, made, link, box) }
+        : { heading: p.name || p.full_name, listOnly: true, changed, failed })));
     };
     // Each project's revision, raised by a create or a revoke in one of its panels. The write may
-    // answer after another project was chosen: the other panel is dropped and, where it is what
-    // the page shows now (or is drawing), the page draws again, so the list shows the write. A
-    // panel a draw waited for while the revision moved is not shown.
+    // answer after another project was chosen, or after the panel was dropped and another made in
+    // its place: every panel of the project kept but the writing one is dropped and, where the
+    // writing one is not what the page shows now (or is drawing), the page draws again, so the
+    // list shows the write. A panel a draw waited for while the revision moved is not shown.
     const revs = new Map();
     const revOf = (full) => revs.get(full) || 0;
-    function changedIn(full, form) {
+    function changedIn(full, writer, revoked) {
       revs.set(full, revOf(full) + 1);
-      (form ? lists : forms).delete(full);
-      if ((full === chosen) !== form) draw();
+      for (const map of [forms, lists]) if (map.has(full) && map.get(full) !== writer) map.delete(full);
+      // The link of an invitation revoked before it was shown is not shown.
+      if (revoked && links.has(full) && links.get(full).id === revoked) links.delete(full);
+      if ((full === chosen ? forms : lists).get(full) !== writer) draw();
+    }
+    // A link exists once, in the create's answer (§3.4). A form that is no longer the project's
+    // form on the page (dropped, or not shown now) hands it here; the project's form drawn next
+    // shows it, once. It is kept only here, for this page; never in another project's form.
+    const links = new Map();
+    function issuedIn(full, writer, link, box) {
+      if (forms.get(full) === writer && full === chosen && formSlot.contains(box)) return false;
+      links.set(full, link);
+      return true;
     }
     // The chosen project with its form; the others' lists below it. A choice
     // made while a draw still reads starts a new one; the older one stops.
@@ -76,8 +90,11 @@ window.Maity = window.Maity || {};
         const panel = await panelOf(p, pctx, p.full_name === chosen);
         if (seq !== drawSeq) return;
         if (rev !== revOf(p.full_name)) { draw(); return; }
-        if (p.full_name === chosen) append(clear(formSlot), panel);
-        else append(others, panel);
+        if (p.full_name === chosen) {
+          append(clear(formSlot), panel);
+          const link = links.get(p.full_name);
+          if (link && panel) { links.delete(p.full_name); M.invite.showIssued(panel, link); }
+        } else append(others, panel);
       }
     }
     pick.addEventListener("change", () => { chosen = pick.value; draw(); });

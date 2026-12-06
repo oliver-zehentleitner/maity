@@ -616,16 +616,24 @@ Four reads are kept for one drawing of a view and dropped by the write that chan
 - **/agents/placements, `GET /runners`**: read once for all sections. Nothing on the tab
   writes runners; its actions write placements, which each section reads again.
 - **/invite, each project's context and its two panels** (with the form, a list only):
-  choosing a project again draws them from there. A create or a revoke in one panel drops the
-  project's other panel. A panel whose invitations read failed (at first, or after a create or
+  choosing a project again draws them from there. A create or a revoke in one panel drops every
+  other panel kept for the project (`changed` names the writing panel; a form dropped since may
+  be the writer, and the form kept in its place then shows an old list). A panel whose invitations read failed (at first, or after a create or
   a revoke) says so and is not kept: the panel catches that failure to show it, so it tells the
   page (`failed`), which drops that panel only, never a newer one made since; choosing the
   project again reads anew, as it did before the panels were kept. The same holds for a form
   whose project roles could not be read (`M.trust.projectRoles` keeps no failed read: the
   pickers keep the built-in roles, the next ask reads again). A write may answer after another
-  project was chosen: the project's revision moves, and where its other panel is what the page
-  shows or is drawing, the page draws again, so a create shows in the list and a revoke in the
-  form; a panel a draw waited for while the revision moved is not shown.
+  project was chosen: the project's revision moves, and where the writing panel is not what the
+  page shows or is drawing for that project, the page draws again, so a create shows in the list
+  and a revoke in the form; a panel a draw waited for while the revision moved is not shown.
+  The one-time link of a create (§3.4) is the exception to "drawn again shows it": the list
+  never shows it. A form that is no longer the project's form on the page (dropped, or not shown
+  now) hands it to the page (`issued`), which keeps it per project, in the page's closure only,
+  until that project's form is drawn next, and shows it there once (`M.invite.showIssued`); a
+  revoke of that invitation before then drops it. Otherwise a create from a form whose list read
+  failed, answering after the project was chosen away and back, rendered the only copy of the
+  link into a form no longer in the page (review of PR #2433, round 3).
 
 **Reason:** each of these was read again for every row opened, every section, every save or
 every choice, with nothing new to show. A cache that the writes on the same page drop, and

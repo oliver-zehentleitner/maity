@@ -181,8 +181,9 @@ window.Maity = window.Maity || {};
   // For a human with members:admin; null otherwise. opts.heading: the
   // section's title instead of the usual one (the /invite page names the
   // project); opts.listOnly: the invitations without the form (another
-  // project's on /invite); opts.changed(): an invitation was created or revoked here, so another
-  // panel of the project that /invite keeps shows an old list.
+  // project's on /invite); opts.changed(revokedId): an invitation was created or revoked here, so
+  // another panel of the project that /invite keeps shows an old list; opts.issued(made, box): a
+  // created link, true where the page takes it to the project's form it shows (showIssued).
   async function invitationsPanel(ctx, opts) {
     const o = opts || {};
     if (!ctx.canAdmin || ctx.me.kind !== "human") return null;
@@ -274,7 +275,8 @@ window.Maity = window.Maity || {};
         status.done();
         handle.value = ""; address.value = ""; note.value = "";
         byHandle();
-        if (made.url) showOnce(made); else sent(made);
+        // A page whose form this no longer is takes the link to the form it shows (o.issued).
+        if (made.url) { if (!(o.issued && o.issued(made, box))) showOnce(made); } else sent(made);
         if (o.changed) o.changed();
         await list();
       },
@@ -347,7 +349,7 @@ window.Maity = window.Maity || {};
               }
               status.done();
               append(status.el, h("span", { class: "ok" }, M.t("invite.revoked")));
-              if (o.changed) o.changed();
+              if (o.changed) o.changed(x.id);
               await list();
               status.el.focus();
             } }, M.t("invite.revoke")) : null);
@@ -362,8 +364,12 @@ window.Maity = window.Maity || {};
       o.listOnly ? status.el : [h("p", { class: "muted" }, M.t("invite.hint")), form, issued],
       h("h4", null, M.t("invite.list")), listBox);
     await list();
+    if (!o.listOnly) shows.set(box, showOnce);
     return box;
   }
+  // A form panel's way to show a link another form of its project was given (/invite).
+  const shows = new WeakMap();
+  const showIssued = (box, made) => { const show = shows.get(box); if (show) show(made); };
 
-  M.invite = { page, invitationsPanel, stateOf, noReferrer };
+  M.invite = { page, invitationsPanel, showIssued, stateOf, noReferrer };
 })(window.Maity);
