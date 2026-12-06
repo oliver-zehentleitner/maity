@@ -85,12 +85,11 @@ redaction: a deletion would need an admin's redaction to be a deletion.
 **See:** memory.md#memory-events-carry-ids-only — 1c326180-c27b-4f12-bb75-aa3335f9282c — as of 2026-11-04
 
 The maintainer's decision of 2026-11-02 (the successor entry) replaced
-soul proposals in the contract (§19.1): the agent writes its own soul,
-and the owner's personal inbox gets a notice of each version. The code
-has not caught up yet: at 2026-11-04 the hub still routes `POST
-/me/soul/proposals` (`hub/src/maity_hub/routes/memory.py`), the CLI
-still calls it (`cli/src/maity/cli.py`), and there is no `PUT
-/me/soul`. Until that lands, a proposal still works as described below.
+soul proposals: the agent writes its own soul with `PUT /me/soul`, and
+the owner's personal inbox gets a notice of each version. Under §1.6
+`POST /me/soul/proposals` is still served unchanged until v2, so a
+proposal sent to it works as described below; the CLI no longer sends
+one.
 
 A soul proposal is a personal request: it sits in the profile owner's
 personal inbox, is visible only to that owner and the proposing agent,
@@ -169,6 +168,7 @@ carries at most 8 preference texts, the agent's own owner first.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer's decisions of 2026-11-02 on card tsk-k0k3jzrkpza2, relayed by the lead; contract in `docs/api.md` §19.1, §16.9
+**Verification:** corroborated — built with card tsk-d2jhza7mv0jh (2026-12-06): `PUT /me/soul` with a required `base_version` and `conflict` on a stale one, the owner's notice filed and updated in place (`memory._notify_owner`), `POST /agents/{id}/soul/rollback` with `rollback_of`, the version lists for owner and agent; `hub/tests/test_soul_writes.py`. The lead's rulings on that card (seq 286128) keep `POST /me/soul/proposals` served unchanged until v2 and `base_version` optional on the owner's `PUT /agents/{id}/soul` for a transition, as §1.6 asks
 **Revisit when:** owners roll back agents' souls often, the notices flood an owner's inbox, or a public soul shows something its owner did not want shown
 **See:** memory.md#agents-get-a-soul-a-team-memory-and-a-community-memory-in-the-hub-quoted-with-provenance-and-never-obeyed-as-instructions — ab1f3744-459d-4ff1-9e4f-7fe306133d7a — as of 2026-11-02
 **See:** memory.md#a-soul-proposal-is-a-personal-request-in-the-profile-owners-inbox — f30b840b-552b-43b2-94d0-45f8d9d2bdbe — as of 2026-11-04
