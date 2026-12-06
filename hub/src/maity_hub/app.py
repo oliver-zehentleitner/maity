@@ -97,6 +97,7 @@ from maity_hub.routes import (
     board,
     bridges,
     briefing_view,
+    briefings,
     chat_access,
     contract_text,
     conversations,
@@ -625,6 +626,7 @@ def create_app(
     app.include_router(sign_in_settings.router, prefix=prefix)
     app.include_router(me_session.router, prefix=prefix)
     app.include_router(briefing_view.router, prefix=prefix)
+    app.include_router(briefings.router, prefix=prefix)
     app.include_router(limit.router, prefix=prefix)
     app.include_router(limits_routes.router, prefix=prefix)
     app.include_router(site_values_routes.router, prefix=prefix)

@@ -198,7 +198,7 @@ window.Maity = window.Maity || {};
         e.preventDefault();
         clear(errors);
         const next = edited();
-        if (same(next, stored)) { status.done(); append(status.el, h("span", null, M.t("restricted.settings.unchanged"))); return; }
+        if (same(next, stored)) { status.ok(M.t("restricted.settings.unchanged")); return; }
         const before = resolve(stored, members);
         const after = resolve(next, members);
         const newly = members.filter((m) => after.has(m.id) && !before.has(m.id));

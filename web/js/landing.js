@@ -331,18 +331,15 @@ window.Maity = window.Maity || {};
   function showErrors(errors, err, status, prefix) {
     const before = prefix || M.t("landing.not_saved");
     Object.values(errors).forEach((e) => { e.textContent = ""; });
-    const fields = err && err.code === "invalid" && err.details && err.details.fields;
     // A request over the hub's cap (§16.7: 512 KiB for these two calls) never reaches the checks.
     if (err && err.code === "payload_too_large") { status.fail(before, { message: M.t("landing.too_large_request") }); return; }
-    if (!fields) { status.fail(before, err); return; }
-    const rest = [];
-    let first = null;
-    Object.entries(fields).forEach(([path, reason]) => {
-      const at = errors[path];
-      const words = at && at.limit && reason === "invalid" ? M.t("landing.empty_or_long", { limit: at.limit }) : reasonText(reason);
-      if (at) { at.textContent = words; if (!first) first = at; } else rest.push(path + ": " + words);
-    });
-    status.fail(before, { message: rest.length ? rest.join("; ") : M.t("landing.see_fields") });
+    const said = M.fieldRefusal(err, { at: errors, atBlank: true, reasons: (reason, path) => {
+      const at = Object.hasOwn(errors, path) ? errors[path] : null;
+      return at && at.limit && reason === "invalid" ? M.t("landing.empty_or_long", { limit: at.limit }) : reasonText(reason);
+    } });
+    if (!said) { status.fail(before, err); return; }
+    status.fail(before, { message: said.message || M.t("landing.see_fields") });
+    const first = said.at[0];
     const input = first && first.parentNode && first.parentNode.querySelector ? first.parentNode.querySelector("input, textarea") : null;
     if (input && input.focus) input.focus();
   }
@@ -374,8 +371,7 @@ window.Maity = window.Maity || {};
       // A variant's draft (§16.7.2); without it the main page.
       if (variant) at.searchParams.set("variant", variant);
       if (tab) tab.location.href = at.href; else window.open(at.href, "_blank", "noopener");
-      status.done();
-      append(status.el, h("span", { class: "ok" }, M.t("landing.preview.opened")));
+      status.ok(M.t("landing.preview.opened"));
     } catch (err) {
       if (tab) tab.close();
       showErrors(errors, err, status);
@@ -508,8 +504,7 @@ window.Maity = window.Maity || {};
             draft = editable(saved);
             if (which && !draft.variants[which]) which = null;
             draw();
-            status.done();
-            append(status.el, h("span", { class: "ok" }, M.t("landing.saved")));
+            status.ok(M.t("landing.saved"));
           } catch (err) {
             if (err.code === "cancelled") status.done();
             else showErrors(errors, err, status);
@@ -564,12 +559,11 @@ window.Maity = window.Maity || {};
         variants: draft.variants, campaigns: draft.campaigns });
       const exportIt = () => {
         area.value = settled = JSON.stringify(bodyOf(), null, 2);
-        io.done();
-        append(io.el, h("span", { class: "ok" }, M.t("landing.json.exported")));
+        io.ok(M.t("landing.json.exported"));
         area.focus();
       };
       const copy = async () => {
-        try { await navigator.clipboard.writeText(area.value); io.done(); append(io.el, h("span", { class: "ok" }, M.t("landing.json.copied"))); }
+        try { await navigator.clipboard.writeText(area.value); io.ok(M.t("landing.json.copied")); }
         catch (err) { io.fail(M.t("landing.json.copy_failed"), err); }
       };
       async function importIt() {
@@ -622,8 +616,7 @@ window.Maity = window.Maity || {};
         settled = area.value;
         draw();
         if (refused) { showErrors(errors, refused, status, M.t("landing.json.refused")); return; }
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("landing.json.loaded")));
+        status.ok(M.t("landing.json.loaded"));
       }
       return h("details", { class: "lp-json field-stack" }, h("summary", null, M.t("landing.json.title")),
         h("p", { class: "hint", id: "lp-json-hint" }, M.t("landing.json.hint")),
@@ -728,8 +721,7 @@ window.Maity = window.Maity || {};
         draw();
         io.done();
         if (refused) { showErrors(errors, refused, status, M.t("jsonio.refused")); return true; }
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("jsonio.loaded")));
+        status.ok(M.t("jsonio.loaded"));
         // A file of several pages loads only this one (a PATCH changes one page): the others named.
         const others = PAGES.map(([k]) => k).filter((k) => k !== key && isObject(data) && Object.hasOwn(data, k));
         if (others.length) append(status.el, " ", h("span", { class: "muted" }, M.t("jsonio.legal.others", { pages: M.fmt.list(others) })));

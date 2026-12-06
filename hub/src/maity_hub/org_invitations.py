@@ -136,8 +136,9 @@ def create(
 
     moderation.refuse_held(conn, "org", org.id, "suspend")  # no new invitation while suspended
     expire(conn, org.id)
-    member_handles = {m["handle"] for m in orgs.members(conn, org.id)}
-    if handle in member_handles:
+    # A member's current handle or alias (§6.26): resolved to the person, whatever their state.
+    named = handles.human_id_of(conn, handle)
+    if named is not None and orgs.role_of(conn, org.id, named) is not None:
         raise invalid({"handle": "member"})
     if any(row.handle == handle for row in _open(conn, org.id)):
         raise invalid({"handle": "invited"})

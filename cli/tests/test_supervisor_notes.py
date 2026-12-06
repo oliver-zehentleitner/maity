@@ -88,7 +88,7 @@ def test_a_refused_pickup_is_noted_with_its_code_only(world: Any) -> None:
     class Refusing:
         def call(self, method: str, path: str, body: Any = None, **kwargs: Any) -> Any:
             raise hub.HubError(
-                "refused: https://hub.example/j/tok-secret", code="pickup_used", status=409
+                "refused: https://hub.example/join/tok-secret", code="pickup_used", status=409
             )
 
     sup.client = Refusing()

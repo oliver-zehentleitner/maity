@@ -31,12 +31,14 @@ import os
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine
 
-from maity_hub import request_stats
+from maity_hub import limits, request_stats
+from maity_hub.config import CAP_RANGES, Settings
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_notifications import bell
@@ -66,6 +68,19 @@ LOOP_CALLBACK_CPU_LIMIT_MS = int(os.environ.get("MAITY_LOOP_CALLBACK_CPU_LIMIT_M
 LOOP_LATE_CEILING_MS = int(os.environ.get("MAITY_LOOP_LATE_CEILING_MS", "1000"))
 THREADS = 16
 ROUNDS = int(os.environ.get("MAITY_LOOP_ROUNDS", "20"))
+
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """The highest read limit the setting takes (`CAP_RANGES`), for this test's apps only: its
+    THREADS × ROUNDS × 5 reads (the bell and four project reads a round, 1600) all come from the
+    owner's one session, past the default of 1000 a minute (docs/api.md §1.7, hub/context/
+    serving.md aaf47866) whenever the run is faster than about 96 s, and a `429 rate_limited`
+    is no loop lag. A number, not `unlimited`, so every read still takes the counter in
+    `read_limits.take` on the loop, as in production (`unlimited` returns before it); one
+    session as before, rather than one per thread, so the load is the same calls on the same
+    rows as the numbers the earlier PRs of the series name."""
+    return replace(settings, max_reads_per_minute=CAP_RANGES[limits.READS][1])
 
 
 def fields(text: str) -> dict[str, float]:

@@ -245,7 +245,7 @@ window.Maity = window.Maity || {};
           clear(errors);
           status.done();
           const next = list();
-          if (unchanged(next)) { append(status.el, h("span", null, M.t("roles.unchanged"))); return; }
+          if (unchanged(next)) { status.ok(M.t("roles.unchanged")); return; }
           const said = localErrors(next);
           if (said.length) { said.forEach((s) => append(errors, h("li", null, s))); return; }
           const moved = movedBy(next);

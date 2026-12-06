@@ -220,8 +220,7 @@ window.Maity = window.Maity || {};
           }
         }
         now = await readNow().catch(() => now);
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("site.saved_all", { parts: M.fmt.list(saved) })));
+        status.ok(M.t("site.saved_all", { parts: M.fmt.list(saved) }));
         clear(overview);
       });
       append(clear(overview), list, h("ul", { class: "site-parts" }, ["landing", "legal", "sign_in", "sign_up", "registration"].map((k) => h("li", { class: "site-part site-" + parts[k].state, "data-part": k },
@@ -258,8 +257,7 @@ window.Maity = window.Maity || {};
           rows = Object.entries(answer.values).map(([name, value]) => ({ name, value }));
           draw();
           clear(overview);
-          said.done();
-          append(said.el, h("span", { class: "ok" }, M.t("site.values.saved")));
+          said.ok(M.t("site.values.saved"));
         } catch (err) {
           said.fail(M.t("site.values.not_saved"), { message: err.code === "cancelled" ? M.t("site.cancelled") : refusalWords(err) });
         }

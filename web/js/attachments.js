@@ -451,8 +451,7 @@ window.Maity = window.Maity || {};
           onclick: async () => {
             try {
               await M.api.del(ctx.base + "/attachments/" + encodeURIComponent(a.id));
-              status.done();
-              append(status.el, h("span", { class: "ok" }, M.t("attach.admin.deleted")));
+              status.ok(M.t("attach.admin.deleted"));
               status.el.focus();
               load();
             } catch (err) {
