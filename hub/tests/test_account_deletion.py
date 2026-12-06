@@ -634,6 +634,35 @@ def world(make_client: ClientFactory, migrated: Engine, moment: Clock) -> dict[s
     }
 
 
+def test_the_held_decisions_are_looked_for_in_the_holders_projects(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """`_held` finds the open decision pat holds; a row naming pat's membership as holder in a
+    project pat is not in, or one no longer open, is not one (a holder is a member of the
+    request's project, §7)."""
+    w = world(make_client, migrated, moment)
+    owner = w["owner"]
+    other = flow.project(owner, "other")
+    elsewhere = owner.post(
+        "/projects/maintainer/other/requests", {"class": "decision", "title": "x"}
+    )
+    assert elsewhere.status_code == 201, elsewhere.text
+    closed = asked(owner, to="trust:admin")
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == elsewhere.json()["id"], t.request.c.project_id == other["id"])
+            .values(holder_member=w["pat_member"], holder_pool=None)
+        )
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == closed["id"])
+            .values(holder_member=w["pat_member"], holder_pool=None, status="withdrawn")
+        )
+        held = set(conn.execute(account_deletion._held(w["pat"].id)).scalars())
+    assert held == {w["held"]}
+
+
 def test_the_deletion_does_what_the_contract_lists(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:
