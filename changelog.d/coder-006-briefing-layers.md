@@ -26,3 +26,7 @@
   and each project role's stored guide into the new texts and leaves both in
   place.
 - hub: a project role without a guide of its own gets its base role's guide.
+- hub: `briefings` is a reserved project slug (a route word); `maity-hub migrate` stops and
+  names a project whose slug is `briefings`, to be renamed first.
+- hub: deleting an account removes its own briefing texts and resets "discuss first"; the
+  export carries the account's briefing texts, "discuss first" and `project_texts`.
