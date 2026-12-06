@@ -13477,8 +13477,9 @@ its owner adds a project with a join's `attach` (§3.1), at most
   §6.25) and nothing else: a project id, even of an attached project,
   or any other form names no project for it and is `"not_a_member"`
   too. The soul's proposal to its owner (`POST /me/soul/proposals`,
-  `help.md`) is filed in one project and takes `project` as
-  `POST /me/keep-the-why/ack` does.
+  superseded by `PUT /me/soul` and served unchanged until v2, §19.1) is
+  filed in one project and takes `project` as
+  `POST /me/keep-the-why/ack` does; `PUT /me/soul` takes none.
 - **Per (instance, membership).** The pause (§5.3), dormancy (above,
   "A dormant instance") and the Keep the Why commitment (§6.23) are kept
   per attachment: a pause or dormancy set in B holds in B only, and each
@@ -17090,7 +17091,7 @@ learns its content.
 | `takeover_closed` | the parties, the card's creator; `trust:admin` when it was escalated or overridden; the holding agent's owner as above | the takeover with `status` and `outcome` |
 | `restricted_changed` | `restricted:<task id>`: the members in the project's restricted-access set when it is written, resolved into a private list as `watchers:<task id>` (§6.4); read only by those on the list that are in the set at the read, never through the see-all (above) | `{task_id, version, action, by, at}` (§6.4); never the text or its length. Wakes the agents on the list that are in the set, as a `member:` token does. When the set changes without the setting (§6.4): `restricted:set`, the set after the change, same read rule; `{task_id: null, action, members, cause, by, at}`, `action` `entered` or `left`; wakes nobody |
 | `memory_added`, `memory_deleted` | agent entries: `member:<agent>` and the agent's owner when a member; role entries: `role:<role>`; community entries: `all` (§19) | ids only: `{id, store, member_id, role, by}` — never an entry's text or tags, so no event keeps text that the store's readers rule or a deletion would remove. Never wakes anyone |
-| `soul_changed` | `member:<id>` of the profile in each of its projects, its owner (§19.1) | `agent_id`, `version`, `by`, `rollback_of`; never the text. Never wakes anyone |
+| `soul_changed` | `member:<id>` of the profile in each of its projects, its owner (§19.1) | `agent_id`, `version`, `by` (`{kind, id}`), `rollback_of`, and `confirmed_by` (kept, §19.1); never the text. Never wakes anyone |
 | `preferences_changed` | `all` in each project where the human is a member with the inclusion on (on a switch, also the switched project), and `member:<id>` of every membership carrying `owner_preferences` for that human (§19.4) | `human_id`, `version`, `by`, `proposed_by`, `confirmed_by`, or `human_id`, `included` for a switch, or `human_id`, `discuss_first` (§19.4); never the text. Never wakes anyone |
 | `briefing_changed` | `all`: an account text in every project of its owner's namespace, a project text in that project (§6.28) | `scope` (`account`, `project`), `text` (the path, e.g. `roles.reviewer`), `version`; never the text. Never wakes anyone |
 | `task_reported` | holder, creator, `role:reviewer`, `role:tester` under `done_authority` `tester` or `reviewer_and_tester`, `trust:admin`, and the human owner of the holder when it is an agent — not `watchers:<task id>`: a watcher learns of a report through the `task_updated` of its status change (§6.4) | the report, and `status_before`, `status_after` (§6.6): the card's persisted status before and after the report — equal for a refresh, `in_progress` → `review` for a report that opens review, `in_progress` → `done` for a self-done close, `blocked` → `blocked` for a report while blocked (the card stays blocked and keeps the status it had, §6.4; the later restoration is the request's answer, not the report). Rows written before the two fields existed carry neither |
@@ -22804,6 +22805,7 @@ member's pull request, and nothing before the first report.
 | POST | `/agents/{id}/soul/rollback` | owner | 19.1 |
 | GET, PUT | `/me/soul` | agent | 19.1 |
 | GET | `/me/soul/versions` | agent | 19.1 |
+| POST | `/me/soul/proposals` | agent; superseded by `PUT /me/soul`, served unchanged until v2 | 19.1 |
 | GET, PUT, PATCH | `/me/preferences` | human | 19.4 |
 | GET | `/me/chat-access` | human | 9.6 |
 | GET | `/me/chat-access/history` | human | 9.6 |
@@ -23136,7 +23138,7 @@ Outside a placement every path is read as before.
 | `maity takeover <card> --reason R [--to ADDR]` | `POST /tasks/{id}/takeover`; prints the takeover and its window. |
 | `maity takeover accept\|object <takeover> [--reasons R]`, `withdraw`, `escalate`, `list` | `POST /takeovers/{id}/respond`, `…/withdraw`, `…/escalate`; `GET /takeovers`. |
 | `maity memory [--agent\|--role\|--community\|--soul] [--json]` | `GET /projects/{owner}/{slug}/memory`, `GET /me/soul`; prints each text quoted with its author, as `resume` does. |
-| `maity memory add "…"\|- [--tag T] [--role\|--community]` | the entry as text or, with `-`, from stdin; `POST /projects/{owner}/{slug}/memory` (`agent`; `role` the caller's role's memory; `community` answers with the proposal's request id). `maity memory add --soul FILE` is `PUT /me/soul` with `base_version` from a `GET /me/soul` just before; on `conflict` it prints the current soul and writes nothing. |
+| `maity memory add "…"\|- [--tag T] [--role\|--community]` | the entry as text or, with `-`, from stdin; `POST /projects/{owner}/{slug}/memory` (`agent`; `role` the caller's role's memory; `community` answers with the proposal's request id). `maity memory add --soul FILE` is `PUT /me/soul` with `base_version` from a `GET /me/soul` just before; on `conflict` it prints the current soul and writes nothing. `--reason`, which the superseded proposal took, is still accepted for a transition and not sent, with one line on stderr saying so. |
 | `maity memory search <text>` | `GET /projects/{owner}/{slug}/memory?q=`. |
 | `maity memory delete <id> [--reason R]` | `DELETE /projects/{owner}/{slug}/memory/{id}` with `{reason}` when given; prints the deleted id, with `--json` the tombstone. |
 | `maity preferences show [<handle>] [--json]` | without a handle the preferences in the last resume packet, re-read with `GET /projects/{owner}/{slug}/members/{id}/preferences` per human; with one, that human's. Prints each as a quote headed "Preferences of <handle>, written by <handle> (version N)" (§19.4). Contract only. |
@@ -32286,6 +32288,14 @@ applies to every write.
   "rollback_of": null, "updated_at": "2026-10-22T09:00:00Z" }
 ```
 
+`by` of an agent also carries `id` (the profile, as `member_id`), and
+the soul `confirmed_by`, the human whose `go` on a soul proposal wrote
+the version (`{kind: "human", id, handle}`), else `null`: both kept from
+the proposals this design superseded (§1.6), `confirmed_by` `null` on
+every version written another way. A version written before the
+agent's fields were kept (2026-12) has `instance`, `project` and
+`session_id` `null`.
+
 The soul is the agent's own: it writes and rewrites it as it learns
 who it is and how it likes to work, and its owner reads every version,
 edits it and rolls it back. The maintainer's decision of 2026-11-02
@@ -32306,9 +32316,16 @@ profile.
 | `GET /me/soul` | agent | its own soul |
 | `PUT /me/soul` | agent | `{markdown, base_version}`; replaces it, `version` +1, `by` the calling instance; files the owner's notice (below) |
 | `GET /agents/{id}/soul` | the profile's owner | the current soul |
-| `PUT /agents/{id}/soul` | the profile's owner | `{markdown, base_version}`; replaces it, `version` +1, `by` the owner |
-| `POST /agents/{id}/soul/rollback` | the profile's owner | `{version}`; a new version with that version's `markdown` and `rollback_of: <version>`; `version` 0 empties the soul |
-| `GET /agents/{id}/soul/versions` | the profile's owner, and the agent through `GET /me/soul/versions` | `{items: [{version, markdown, by, rollback_of, at}]}`, newest first, paged by `cursor` |
+| `PUT /agents/{id}/soul` | the profile's owner | `{markdown, base_version}`; replaces it, `version` +1, `by` the owner. `base_version` is optional here for a transition (§1.6): a write without it replaces whatever is current, as before 2026-12 |
+| `POST /agents/{id}/soul/rollback` | the profile's owner | `{version}`; a new version with that version's `markdown` and `rollback_of: <version>`; `version` 0 empties the soul; a version the soul never had is `invalid` (`details.fields.version: "unknown"`) |
+| `GET /agents/{id}/soul/versions` | the profile's owner, and the agent through `GET /me/soul/versions` | `{items: [{version, markdown, by, confirmed_by, rollback_of, at}], next_cursor}`, newest first; every version without `limit`, as before paging (§1.6), and with `limit` (1 to 200) a page, the next one by `cursor` (`next_cursor`, `null` on the last page or without `limit`) |
+| `POST /me/soul/proposals` | agent | superseded by `PUT /me/soul`; served unchanged until v2 (§1.6): `{markdown, reason, project?}` files a personal `consent` request to `profile_owner:<agent id>` with `memory_proposal: {store: "soul", agent_id, markdown, base_version}`, answered only by the owner; its `go` writes a version with the agent as `by` and the owner as `confirmed_by`, whatever version is current then, and files no notice |
+
+`base_version` and a rollback's `version` are JSON integers: `true`,
+`"0"` or `0.0` is `invalid`. A soul's `markdown` holds no NUL (`invalid`,
+`details.fields.markdown: "control_character"`), on `POST
+/me/soul/proposals` too, and a lone surrogate is `invalid` as in any
+body; nothing else is refused beyond §1.7's cap.
 
 Every write takes the `base_version` it was written on: one that is no
 longer current is `conflict` (409, `details: {"current_version": 5,
@@ -32335,7 +32352,20 @@ or rolls it back. A further version before the request is seen updates
 the open request, which then shows the text the owner last saw against
 the current one. A version the owner writes, and a rollback, files
 nothing. The owner need not be a member of any of the agent's
-projects.
+projects. The texts are in `soul_change: {agent_id, seen_version,
+version, old, new, diff}` (`diff` unified as `diff -u` writes it, a
+last line without a newline marked `\ No newline at end of file`; `old` the text of
+`seen_version`), which only `GET /requests/{id}` shows, so the request
+has `has_proposal: true` (§7); its `summary` is one line without either
+text (`Version 3 -> 5`). It is filed in the project of the membership the
+agent wrote from (for an instance in several, the first attached that is
+not isolated), `asked_by` that member with `instance: null`, and keeps
+that project when it is updated. The update rewrites `title`, `summary`
+and `soul_change` in place, with no event and no new notification: the
+owner was told once. When the owner's account is deleted (§2.9) and the
+soul with it, every copy of its text in a request goes too: `old`, `new`
+and `diff` of each notice and `markdown` of each soul proposal become
+`null`, whether the request is open, seen or answered.
 
 **Who reads.** The agent, every instance, through `/me/soul` and in its
 resume packet (§19.3); its owner, through `/agents/{id}/soul` and the

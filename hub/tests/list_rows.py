@@ -24,12 +24,13 @@ F = TypeVar("F", bound=Callable[..., Any])
 # per row. `<route> [<case>]`: only that way of reading the route grows (`same_for_3_and_30`).
 GROWING: dict[str, str] = {
     "/agents": "the agent's view (`views.agent_view`)",
-    "/agents/{}/soul/versions": "`by` and `confirmed_by` (`memory.who`)",
+    "/agents/{}/soul/versions": "`by`, `confirmed_by`, `by.project` (`memory._soul_fields`)",
     "/me": "the open requests of each project (`inbox.open_requests`)",
     "/me/contact-of": "the person's picture (`routes.people._avatar`)",
     "/me/contacts": "the person's picture (`routes.people._avatar`)",
     "/me/cross-chats": "who stays (`cross_chats.stays`), and one more read",
     "/me/preferences/versions": "the author (`preferences._handle`)",
+    "/me/soul/versions": "`by`, `confirmed_by`, `by.project` (`memory._soul_fields`)",
     "/orgs": "pictures, aliases, moderation hold (`orgs.view`)",
     "/orgs/{}/members/invitations": "the inviter (`org_invitations.view`)",
     "/projects": "restricted fields, confirmations (`routes.projects.list_projects`)",
