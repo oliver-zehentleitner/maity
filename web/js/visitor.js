@@ -295,12 +295,12 @@ window.Maity = window.Maity || {};
   }
 
   // The project's views as a bar across the page, under the hero and the band.
+  // Each view as M.tabBar's item, keyed by whether it is the one shown: a card's page belongs to
+  // the Board, the tab it is reached from.
+  const viewTabs = (answer, base) => VIEWS.map((v) =>
+    [base + v.path === answer.path || (answer.kind === "card" && v.path === "/board"), base + v.path, v.label]);
   function tabBar(answer, base, title) {
-    return h("nav", { class: "ptabs", "aria-label": title }, h("div", { class: "wrap" }, VIEWS.map((v) => h("a", {
-      href: base + v.path,
-      class: "view-tab",
-      "aria-current": base + v.path === answer.path || (answer.kind === "card" && v.path === "/board") ? "page" : null,
-    }, v.label))));
+    return M.tabBar("ptabs", title, viewTabs(answer, base), true, { bare: true, wrap: "wrap" });
   }
 
   // ---- a person's and an agent's page, signed out (tsk-2t7efzj1p8zt) ----------------------
@@ -695,12 +695,7 @@ window.Maity = window.Maity || {};
     const content = [
       h("h1", null, title),
       reporting ? [h("p", { class: "report-row" }, reporting.button), reporting.slot] : null,
-      inProject ? h("nav", { class: "view-tabs", "aria-label": title }, VIEWS.map((v) => h("a", {
-        href: base + v.path,
-        class: "view-tab",
-        // A card's page belongs to the Board, the tab it is reached from.
-        "aria-current": base + v.path === answer.path || (answer.kind === "card" && v.path === "/board") ? "page" : null,
-      }, v.label))) : null,
+      inProject ? M.tabBar("", title, viewTabs(answer, base), true) : null,
       draw[answer.kind] ? draw[answer.kind](d, base) : null];
     // Signed out the page stands in the landing's frame (§16.7.5), as the hub's stored pages do:
     // its header and footer around it, the content in the stored pages' look (public-pages.css,

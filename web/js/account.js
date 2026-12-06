@@ -343,13 +343,8 @@ window.Maity = window.Maity || {};
   // A row of tabs: links, the current one marked; one to come greyed, with no address. It scrolls
   // sideways where it is wider than the window, the current tab in sight: js/app.js sets that up
   // once the view is in the page (a row not yet in it has no width).
-  function tabRow(list, chosen, label, extra) {
-    const nav = h("nav", { class: "view-tabs account-tabs" + (extra ? " " + extra : ""), "aria-label": label },
-      list.map((t) => (t.later
-        ? h("span", { class: "view-tab later", "aria-disabled": "true", title: M.t("menu.later") }, t.label())
-        : h("a", { href: t.path, class: "view-tab", "aria-current": t.key === chosen ? "page" : null }, t.label()))));
-    return nav;
-  }
+  const tabRow = (list, chosen, label, extra) => M.tabBar("account-tabs" + (extra ? " " + extra : ""), label,
+    list.map((t) => [t.key, t.later ? null : t.path, t.label(), t.later ? M.t("menu.later") : null]), chosen);
   // What stands on every tab: the page's heading and the tab row.
   const head = (ctx, chosen) => [h("h2", null, M.t("account.title")), tabRow(shownTabs(ctx), chosen, M.t("account.tabs.label"))];
 

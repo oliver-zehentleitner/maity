@@ -10,10 +10,23 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append } = M.dom;
 
-  // items: [key, href, label] (a falsy item is left out); the one whose key is `chosen` is marked.
-  M.tabBar = (cls, label, items, chosen) => h("nav", { class: "view-tabs " + cls, "aria-label": label },
-    items.filter(Boolean).map(([key, href, text]) =>
-      h("a", { href, class: "view-tab", "aria-current": key === chosen ? "page" : null }, text)));
+  // items: [key, href, label, later] (a falsy item is left out); the one whose key is `chosen` is
+  // marked. An item with `later` (its tooltip) is a tab still to come: greyed, with no address.
+  // opts.bare: the bar carries only `cls`, not the dashboard's .view-tabs look (a public project
+  // page's .ptabs, in the landing's frame); opts.wrap: the class of a div the tabs stand in.
+  M.tabBar = (cls, label, items, chosen, opts) => {
+    const o = opts || {};
+    const tabs = items.filter(Boolean).map(([key, href, text, later]) => (later
+      ? h("span", { class: "view-tab later", "aria-disabled": "true", title: later }, text)
+      : h("a", { href, class: "view-tab", "aria-current": key === chosen ? "page" : null }, text)));
+    return h("nav", { class: o.bare ? cls : cls ? "view-tabs " + cls : "view-tabs", "aria-label": label },
+      o.wrap ? h("div", { class: o.wrap }, tabs) : tabs);
+  };
+
+  // The languages of an editor (the landing page's, a legal page's, /login's and /register's
+  // pitch) as a group of buttons, the one shown pressed; a click hands its tag to pick.
+  M.langTabs = (label, langs, chosen, pick) => h("div", { class: "lp-tabs", role: "group", "aria-label": label },
+    langs.map((l) => h("button", { type: "button", translate: "no", "aria-pressed": String(l === chosen), onclick: () => pick(l) }, l)));
 
   // spec: { title, titleId, note (a node beside the heading), actions: [nodes], tabs (M.tabBar) }.
   M.pageHead = (spec) => h("div", { class: "page-head" },
