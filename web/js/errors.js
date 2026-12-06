@@ -149,12 +149,13 @@ window.Maity = window.Maity || {};
   //   line     (field, words) => one refusal in the status line; "<label>: <words>" by default
   //   at       { field: node }; only a refusal with a reason is written there, unless atBlank
   //   anyCode  details.fields whatever the code, as the admin's maintenance and mail sections read it
-  // null when the refusal names no fields; else { message, at }: the refusals not said at a field
+  // null when the refusal names no fields (none, {} or a list); else { message, at }: the refusals not said at a field
   // joined by "; " ("" when there are none), and the nodes written, in the hub's order.
   M.fieldRefusal = (err, opts) => {
     const o = opts || {};
     const fields = o.anyCode ? (err && err.details && err.details.fields) || null : M.dom.invalidFields(err);
-    if (!fields) return null;
+    // Only a plain object with at least one field names fields; {} or a list names none.
+    if (!fields || typeof fields !== "object" || Array.isArray(fields) || !Object.keys(fields).length) return null;
     const words = (reason, field) => (typeof o.reasons === "function" ? o.reasons(reason, field)
       : o.reasons && Object.hasOwn(o.reasons, reason) ? o.reasons[reason]() : reason);
     const label = (field) => (o.labels && Object.hasOwn(o.labels, field) ? o.labels[field]() : field);

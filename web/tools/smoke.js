@@ -2077,8 +2077,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const frBlankNode = win.Maity.dom.h("p", null, "");
   const frBlank = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "" } } }, { at: { title: frBlankNode } }));
   const frBlankAt = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "" } } }, { at: { title: frBlankNode }, atBlank: true }));
-  expect(!!frBlank && frBlank.at.length === 0 && frBlank.message === "title: " && !!frBlankAt && frBlankAt.at.length === 1,
-    "fieldRefusal: a field without a reason is not said at its node, unless atBlank");
+  const frNull = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: null } } }, { at: { title: frBlankNode } }));
+  expect(!!frBlank && frBlank.at.length === 0 && frBlank.message === "title: " && !!frBlankAt && frBlankAt.at.length === 1
+    && !!frNull && frNull.at.length === 0,
+    "fieldRefusal: a field with a blank or null reason is not said at its node, unless atBlank");
+  expect(formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: {} } })) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: ["title"] } })) === null,
+    "fieldRefusal: an empty fields object or a list names no fields: null");
   expect(formTry(() => win.Maity.fieldRefusal({ code: "conflict", details: { fields: { a: "x" } } })) === null
     && formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: {} })) === null
     && formTry(() => win.Maity.fieldRefusal(undefined)) === null
@@ -26667,6 +26672,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await siSubmit();
       expect(text(siSection()).includes("Not saved: ") && !text(byId("admin-sign-in-device_code-error")),
         "sign-in: a field refused without a reason falls back to the save's failure " + text(siSection()).slice(-160));
+      siRefuse({ device_code: null });
+      await siSubmit();
+      expect(text(siSection()).includes("Not saved: ") && !text(byId("admin-sign-in-device_code-error")),
+        "sign-in: a field refused with a null reason falls back to the save's failure " + text(siSection()).slice(-160));
       siRefuse({ device_code: "invalid" });
       await siSubmit();
       expect(!text(siSection()).includes("Not saved: ") && text(byId("admin-sign-in-device_code-error")) === win.Maity.t("admin_sign_in.error.invalid"),
@@ -26849,6 +26858,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await lmSubmit();
   expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
     "limits: a field refused without a reason falls back to the save's failure " + text(lmSection()).slice(-160));
+  lmRefuse({ max_agents_per_human: null });
+  await lmSubmit();
+  expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
+    "limits: a field refused with a null reason falls back to the save's failure " + text(lmSection()).slice(-160));
   lmRefuse({ max_agents_per_human: "out_of_range" });
   await lmSubmit();
   expect(!text(lmSection()).includes("Not saved: ") && text(byId("limits-max_agents_per_human-error")) === "A whole number from 1 to 10000.",
