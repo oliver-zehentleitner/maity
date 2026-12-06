@@ -87,7 +87,7 @@ window.Maity = window.Maity || {};
   // ambiguous_mention), in words with the long forms it names; null for
   // any other error.
   function ambiguousMention(err) {
-    const fields = err && err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (!fields || !Object.values(fields).includes("ambiguous_mention")) return null;
     const named = (err.details && err.details.mentions) || {};
     // One sentence per handle; the long forms joined as the catalog's language says "or".

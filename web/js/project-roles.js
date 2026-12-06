@@ -204,7 +204,7 @@ window.Maity = window.Maity || {};
             uses: (err.details.uses || []).map(useWords).join(", ") })));
           return;
         }
-        const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+        const fields = M.dom.invalidFields(err) || {};
         const keys = Object.keys(fields);
         if (keys.length) {
           status.done();

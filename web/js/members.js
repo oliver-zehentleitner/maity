@@ -107,7 +107,7 @@ window.Maity = window.Maity || {};
     if (err.code === "conflict" && err.details && err.details.reason === "holds_cards") {
       return { message: M.t("members.refused.holds_cards") };
     }
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (!fields) return err;
     const said = Object.entries(fields).map(([f, reason]) => (Object.hasOwn(REFUSALS, f + ":" + reason) ? REFUSALS[f + ":" + reason]()
       : M.t("members.refused.unknown", { field: f.replace(/_/g, " "), reason })));

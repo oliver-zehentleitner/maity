@@ -35,7 +35,7 @@ window.Maity = window.Maity || {};
     get undecodable() { return M.t("picture.refused.undecodable"); },
   };
   function refusal(err, own) {
-    const why = err.code === "invalid" && err.details && err.details.fields && err.details.fields.body;
+    const why = (M.dom.invalidFields(err) || {}).body;
     if (why) return { message: Object.hasOwn(REFUSED, why) ? REFUSED[why] : why };
     if (err.code === "rate_limited") return { message: M.t("picture.refused.rate") };
     if (err.code === "not_found" && !own) return { message: M.t("picture.refused.not_yours") };
@@ -106,7 +106,7 @@ window.Maity = window.Maity || {};
   }
   // The hub's refusals of a motif (§6.10, §16.8), in words.
   function motifRefusal(err) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields && fields.avatar_motif === "unknown") return { message: M.t("picture.motif.refused.unknown") };
     if (err.code === "forbidden" && err.details && err.details.reason === "moderation_hold") return { message: M.t("picture.motif.refused.held") };
     if (err.code === "rate_limited") return { message: M.t("picture.refused.rate") };
@@ -394,7 +394,7 @@ window.Maity = window.Maity || {};
           all.forEach((f) => { f.input.value = ""; });
           status.ok(M.t("password.changed"));
         } catch (err) {
-          const fields = err.code === "invalid" && err.details && err.details.fields ? err.details.fields : null;
+          const fields = M.dom.invalidFields(err);
           if (fields && (fields.current || fields.new)) {
             showErrors([
               fields.current ? [current, fields.current === "mismatch" ? M.t("password.mismatch") : String(fields.current)] : null,

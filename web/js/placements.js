@@ -841,7 +841,7 @@ window.Maity = window.Maity || {};
     }
     // A refusal as the hub sends it; the fields it names, each with its code.
     const said = (err) => {
-      const named = err.code === "invalid" && err.details && err.details.fields;
+      const named = M.dom.invalidFields(err);
       const list = named ? Object.entries(named).map(([k, v]) => M.t("placements.new.field", { field: k, why: v })).join("; ") : "";
       const text = err.code ? M.t("placements.refusal", { reason: err.message || M.t("placements.an_error"), code: err.code }) : err.message || M.t("placements.an_error");
       return { message: list ? text + " — " + list : text };

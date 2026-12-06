@@ -106,7 +106,7 @@ window.Maity = window.Maity || {};
           mode.value = nl.mode; minutes.value = String(nl.minutes);
           status.ok(M.t("notify.saved"));
         } catch (err) {
-          const fields = err.code === "invalid" && err.details && err.details.fields;
+          const fields = M.dom.invalidFields(err);
           if (fields && fields["not_listening.minutes"]) fail("minutes", range());
           if (fields && fields["not_listening.mode"]) fail("mode", M.t("notify.mode.unknown"));
           status.fail(M.t("notify.not_saved"), err);
@@ -171,7 +171,7 @@ window.Maity = window.Maity || {};
           else say(M.t("mail.address.sent", { address }));
         } catch (err) {
           if (err.code === "cancelled") { status.done(); buttons.forEach((b) => { b.disabled = false; }); return; }
-          const fields = err.code === "invalid" && err.details && err.details.fields;
+          const fields = M.dom.invalidFields(err);
           if (fields && fields["email.address"]) fail("address", M.t("mail.address.invalid"));
           if (fields && fields.current_password === "required") fail("password", M.t("mail.address.password_required"));
           if (fields && fields.current_password === "mismatch") fail("password", M.t("mail.address.password_wrong"));
@@ -351,7 +351,7 @@ window.Maity = window.Maity || {};
               button.disabled = false;
               return;
             }
-            const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+            const fields = M.dom.invalidFields(err) || {};
             Object.keys(fields).forEach((name) => {
               const kind = /^email\.kinds\.(\w+)/.exec(name);
               if (kind && byKind(kind[1])) byKind(kind[1]).textContent = M.t("mail.mode.unknown");
@@ -720,8 +720,8 @@ window.Maity = window.Maity || {};
         busy = false;
         cancel.disabled = false;
         confirm.disabled = false;
-        const fields = err.details && err.details.fields;
-        if (err.code === "invalid" && fields && fields.member === "last_owner") {
+        const fields = M.dom.invalidFields(err);
+        if (fields && fields.member === "last_owner") {
           status.el.textContent = M.t("mine.leave.last_owner");
           status.el.className = "send-status failed";
         } else if (err.code === "namespace_owner") {
@@ -828,7 +828,7 @@ window.Maity = window.Maity || {};
           show(mine);
           status.ok(value === null ? M.t("mine.saved_default") : M.t("mine.saved_here"));
         } catch (err) {
-          const fields = err.code === "invalid" && err.details && err.details.fields;
+          const fields = M.dom.invalidFields(err);
           if (fields && fields["not_listening.minutes"]) { error.textContent = range(); minutes.setAttribute("aria-invalid", "true"); }
           status.fail(M.t("notify.not_saved"), err);
         }

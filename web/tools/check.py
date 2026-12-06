@@ -27,7 +27,9 @@ What is checked:
   regular expressions; none of the HTML-parsing or code-evaluating calls
   (context/rendering.md); no native append/prepend outside js/dom.js;
   no fragment route (#/), location.hash or History API outside
-  js/route.js (context/routing.md);
+  js/route.js (context/routing.md); no written-out `code === "invalid"`
+  and details.fields guard in one statement outside js/dom.js
+  (Maity.dom.invalidFields);
   no var, console or debugger; plus
   `node --check` per file when a node binary happens to be on the PATH
   (it is not required, and its absence is reported, not hidden).
@@ -315,6 +317,52 @@ FORBIDDEN_JS = [
 # stringify arrays; outside js/dom.js the views use Maity.dom.append.
 NATIVE_INSERT = r"\.(append|prepend|replaceChildren|before|after)\("
 
+# The hub's refusal of fields is read through Maity.dom.invalidFields (js/dom.js), not
+# written out as `err.code === "invalid" && err.details && err.details.fields` (tsk-fxdv2skj4gf6).
+# A guard that reads details.fields of any code is another meaning and is not matched.
+# The source is cut into spans at `;`, `{` and `}` outside strings, comments and regular
+# expressions (strip_js keeps every offset), so a span is one statement or one condition, however
+# many lines it takes. A span is a guard when one name has both `N.code === "invalid"` and
+# `N.details.fields` (or `N.details?.fields`) in it. One alias is followed: a span
+# `const|let|var X = N.details.fields` (or `?.`) whose next span tests `N.code === "invalid"`
+# and uses X. Each guard is reported once, at its span's first line (for an alias, the line that
+# reads the fields). Not followed: an alias of `N.details` alone, or one read further away.
+_CODE_INVALID = r"""([\w$]+)\.code\s*===\s*["']invalid["']"""
+_ALIAS = r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*([\w$]+)\.details\??\.fields\s*$"
+
+
+def invalid_field_guards(src):
+    """Line numbers of written-out invalid/details.fields guards in `src` (see above)."""
+    code, error = strip_js(src)
+    if error:
+        return []
+    spans, start = [], 0
+    for i, c in enumerate(code):
+        if c in ";{}":
+            spans.append((start, i))
+            start = i + 1
+    spans.append((start, len(code)))
+    found = []
+
+    def line_of(span):
+        text = code[span[0]:span[1]]
+        lead = len(text) - len(text.lstrip())
+        return src.count("\n", 0, span[0] + lead) + 1
+
+    for k, span in enumerate(spans):
+        raw, bare = src[span[0]:span[1]], code[span[0]:span[1]]
+        names = set(re.findall(_CODE_INVALID, raw)) if re.search(r"code\s*===", bare) else set()
+        if any(re.search(r"\b%s\.details\??\.fields" % re.escape(n), bare) for n in names):
+            found.append(line_of(span))
+            continue
+        alias = re.search(_ALIAS, bare.strip())
+        if alias and k + 1 < len(spans):
+            nraw = src[spans[k + 1][0]:spans[k + 1][1]]
+            nbare = code[spans[k + 1][0]:spans[k + 1][1]]
+            if alias.group(2) in re.findall(_CODE_INVALID, nraw) and re.search(r"\b%s\b" % re.escape(alias.group(1)), nbare):
+                found.append(line_of(span))
+    return found
+
 # After these characters (or at the start) a "/" begins a regular expression.
 REGEX_PREV = set("(,=:[!&|?{};+-*%<>~^")
 
@@ -436,6 +484,9 @@ def check_js(node):
                     finding(path, lineno, "a fragment route (#/): routes are paths, js/route.js")
                 if re.search(r"location\.hash|history\.(pushState|replaceState)", text):
                     finding(path, lineno, "the address outside js/route.js: use Maity.route")
+        if not path.endswith(os.sep + "dom.js"):
+            for lineno in invalid_field_guards(src):
+                finding(path, lineno, "a written-out invalid/details.fields guard: use Maity.dom.invalidFields(err)")
         check_brackets(path, code)
     if node:
         for path in files + [BUNDLE]:

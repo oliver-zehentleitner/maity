@@ -14,7 +14,7 @@ window.Maity = window.Maity || {};
 
   // The hub's refusals of a rename, in words. Null for one that is not a rename's.
   function refusal(err) {
-    const field = err.code === "invalid" && err.details && err.details.fields && err.details.fields.handle;
+    const field = (M.dom.invalidFields(err) || {}).handle;
     if (field === "format") return M.t("handles.format");
     if (field === "reserved") return M.t("handles.reserved");
     if (field === "taken") return M.t("handles.taken");
