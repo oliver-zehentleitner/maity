@@ -2278,6 +2278,147 @@ def test_a_placement_that_raises_anything_else_is_a_placement_error(
     assert probe.put_control(control) == ".probe-control: RecursionError"
 
 
+@pytest.mark.parametrize("which", ["a directory inside", "the control directory"])
+def test_another_empty_directory_swapped_in_before_the_rmdir_is_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str
+) -> None:
+    """A directory is removed by name only while the name still is the directory just
+    emptied. Another empty directory put at that name after the emptying, before the rmdir,
+    is left, and the placement fails (ESTALE). The swap comes on the way back up (`..`) for a
+    directory inside, and when the walk's caller closes the control directory for the top."""
+    control = tmp_path / "clone" / ".probe-control"
+    target = control / "b" if which == "a directory inside" else control
+    target.mkdir(parents=True)
+    done: list[str] = []
+
+    def swap() -> None:
+        done.append("swapped")
+        os.rename(target, tmp_path / "away")
+        target.mkdir()
+        (tmp_path / "theirs").write_text(str(target.stat().st_ino))
+
+    real_open, real_close = os.open, os.close
+
+    def open_(path: Any, *args: Any, **kwargs: Any) -> int:
+        fd = real_open(path, *args, **kwargs)
+        if not done and which == "a directory inside" and path == "..":
+            swap()
+        return fd
+
+    def close(fd: int) -> None:
+        real_close(fd)
+        if not done and which == "the control directory":
+            swap()
+
+    monkeypatch.setattr(os, "open", open_)
+    monkeypatch.setattr(os, "close", close)
+    why = probe.put_control(control)
+    monkeypatch.undo()
+    assert done == ["swapped"]
+    assert target.is_dir() and str(target.stat().st_ino) == (tmp_path / "theirs").read_text()
+    assert why == ".probe-control: changed while it was being removed", why
+
+
+def _two_levels(tmp_path: Path) -> Path:
+    """A control directory holding `a/b`: the walk goes down twice and up twice."""
+    control = tmp_path / "clone" / ".probe-control"
+    (control / "a" / "b").mkdir(parents=True)
+    return control
+
+
+def _closes(monkeypatch: pytest.MonkeyPatch, fail_at: int | None = None) -> list[int]:
+    """`os.close` recorded: the list holds each fd closed a second time (EBADF from the real
+    close: nothing reopened it in between). With `fail_at`, that call (1 is the first) closes
+    its fd, as Linux does on EIO, and then raises EIO."""
+    real = os.close
+    twice: list[int] = []
+    calls: list[int] = []
+
+    def close(fd: int) -> None:
+        calls.append(fd)
+        try:
+            real(fd)
+        except OSError as exc:
+            if exc.errno == errno.EBADF:
+                twice.append(fd)
+            raise
+        if len(calls) == fail_at:
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(os, "close", close)
+    return twice
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors in /proc")
+@pytest.mark.parametrize("where", ["open_dir", ".."])
+@pytest.mark.parametrize("raised", [RuntimeError, KeyboardInterrupt])
+def test_an_error_in_the_identity_check_leaks_no_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, raised: type[BaseException]
+) -> None:
+    """Whatever the identity check raises, on the way down (`open_dir`, at `b`) or on the way
+    up (`..`), the descriptor it was checking is closed, and nothing is closed twice: no open
+    descriptor is left. An Exception is the placement's error; KeyboardInterrupt goes on up."""
+    control = _two_levels(tmp_path)
+    real_same = probe._same
+
+    def same(fd: int, seen: os.stat_result, name: str) -> None:
+        if name == ("b" if where == "open_dir" else ".."):
+            raise raised("injected")
+        real_same(fd, seen, name)
+
+    monkeypatch.setattr(probe, "_same", same)
+    held = _open_fds()
+    twice = _closes(monkeypatch)
+    if raised is KeyboardInterrupt:
+        with pytest.raises(KeyboardInterrupt):
+            probe.put_control(control)
+    else:
+        assert probe.put_control(control) == ".probe-control: RuntimeError"
+    monkeypatch.undo()
+    assert twice == [] and _open_fds() == held, (twice, where, raised)
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors in /proc")
+@pytest.mark.parametrize("step", ["down", "up"])
+def test_a_close_that_fails_in_a_handover_leaks_nothing_and_closes_nothing_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The walk's first close is of `a` on the way down into `b`, its second of `b` on the way
+    back up to `a`. Where that close fails (EIO), the descriptor just opened is already the
+    walk's and is closed once; the failed one is not closed again."""
+    control = _two_levels(tmp_path)
+    held = _open_fds()
+    twice = _closes(monkeypatch, fail_at=1 if step == "down" else 2)
+    why = probe.put_control(control)
+    monkeypatch.undo()
+    assert twice == [] and _open_fds() == held, (twice, step)
+    assert why == f".probe-control: {os.strerror(errno.EIO)}", why
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors in /proc")
+def test_a_failure_on_the_way_down_before_the_open_leaks_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the walk records before it goes down (the identity of the directory it leaves)
+    is taken before the open, so a failure there has no new descriptor to lose."""
+    control = _two_levels(tmp_path)
+    real_fstat = os.fstat
+    calls: list[int] = []
+
+    def fstat(fd: int) -> os.stat_result:
+        calls.append(fd)
+        if len(calls) == 3:  # put_control's open_dir checks once, the walk then takes `.`
+            raise RuntimeError("injected")
+        return real_fstat(fd)
+
+    held = _open_fds()
+    twice = _closes(monkeypatch)
+    monkeypatch.setattr(os, "fstat", fstat)
+    assert probe.put_control(control) == ".probe-control: RuntimeError"
+    monkeypatch.undo()
+    assert twice == [] and _open_fds() == held, twice
+
+
 def test_a_precondition_that_times_out_is_not_reached(
     short: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

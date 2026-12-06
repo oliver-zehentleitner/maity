@@ -1802,15 +1802,35 @@ def open_dir(name: str, dir_fd: int, seen: os.stat_result) -> int:
     """A directory opened through no link, `name` relative to `dir_fd`, which must be the one
     that was looked at (`seen`): anything else at that name since is an error (`DIR_FLAGS` for
     a link, ESTALE for another entry), and nothing is done in it. One without read permission
-    is given its owner's permissions first (`_open_up`)."""
+    is given its owner's permissions first (`_open_up`). The descriptor is the caller's only
+    once this returns."""
     try:
         fd = os.open(name, DIR_FLAGS, dir_fd=dir_fd)
     except PermissionError:
         _open_up(name, dir_fd, seen)
         fd = os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+    return _checked(fd, seen, name)
+
+
+def _rmdir_emptied(name: str, dir_fd: int, emptied: os.stat_result) -> None:
+    """Remove the directory just emptied, by name relative to `dir_fd`, only while that name
+    still is that directory (`emptied`): anything else there now is an error (ESTALE), and is
+    left. rmdir has no descriptor form, so a swap in the moment between this look and the
+    rmdir is not caught: it can remove only an empty directory at that name, made there by a
+    writer in the clone, never through a link and never anything outside or anything a
+    directory holds."""
+    now = os.lstat(name, dir_fd=dir_fd)
+    if (now.st_dev, now.st_ino) != (emptied.st_dev, emptied.st_ino):
+        raise OSError(errno.ESTALE, "changed while it was being removed", name)
+    os.rmdir(name, dir_fd=dir_fd)
+
+
+def _checked(fd: int, seen: os.stat_result, name: str) -> int:
+    """`fd`, once it is the entry that was looked at (`_same`). Until it returns, `fd` is its
+    own: whatever is raised, KeyboardInterrupt included, it closes `fd` first."""
     try:
         _same(fd, seen, name)
-    except OSError:
+    except BaseException:
         os.close(fd)
         raise
     return fd
@@ -1820,16 +1840,26 @@ def empty_dir(fd: int) -> None:
     """Remove all a directory open at `fd` holds, also where a directory in it lacks a
     permission. Every step goes through the descriptor of a directory opened through no link
     (`open_dir`): a link is removed as a link, and an entry that becomes a link or another
-    directory between the look and the step is an error, so nothing behind a link is changed
-    or removed, whatever another writer in the clone does meanwhile.
+    directory between the look and the open is an error, so nothing behind a link is changed
+    or removed, whatever another writer in the clone does meanwhile. What this does not
+    establish, and the clone's being writable from a session leaves open: a directory that is
+    moved after it was opened is still emptied through its descriptor until the way back up
+    finds `..` changed (ESTALE), so what is removed meanwhile is what that directory holds,
+    wherever the writer moved it; and the rmdir by name (`_rmdir_emptied`) can, in the moment
+    after its look, remove an empty directory a writer put at that name instead.
     It walks without recursion, so a tree of any depth costs neither Python's stack nor a
     descriptor per level: it holds the directory it works in, goes down into the first
     directory it finds, and goes back up through `..`, which must be the directory it came
     from (its identity is kept on a list, never a descriptor), then removes the emptied one
-    and lists the parent again. At most two descriptors of its own are open at a time, and
-    each is closed on every path, an error included. `fd` stays the caller's."""
-    above: list[tuple[os.stat_result, str]] = []  # each directory above: identity, name below
-    current, own = fd, False
+    and lists the parent again. `fd` stays the caller's.
+    Each descriptor has one owner at a time: `open_dir` and `_checked` until they return, then
+    `owned`, the one this walk holds. A new descriptor goes into `owned` before the one it
+    replaces is closed, so an error at any step, a failed close or KeyboardInterrupt included,
+    leaves exactly one descriptor to close and never closes one twice."""
+    # Each directory above: its identity, and the name and identity of the one below it.
+    above: list[tuple[os.stat_result, str, os.stat_result]] = []
+    current = fd  # the directory worked in: `fd`, or else `owned`
+    owned: int | None = None
     try:
         while True:
             os.fchmod(current, 0o700)  # the directory opened, not whatever its name is now
@@ -1841,29 +1871,24 @@ def empty_dir(fd: int) -> None:
                     break
                 os.unlink(name, dir_fd=current)  # a file or a link, never followed
             if down is not None:
-                here = os.fstat(current)
-                inner = open_dir(down[0], current, down[1])
-                above.append((here, down[0]))
-                if own:
-                    os.close(current)
-                current, own = inner, True
-                continue
-            if not above:
-                return
-            came_from, name = above.pop()
-            up = os.open("..", DIR_FLAGS, dir_fd=current)
-            try:
-                _same(up, came_from, "..")  # moved elsewhere meanwhile: ESTALE, nothing more
-            except OSError:
-                os.close(up)
-                raise
-            if own:
-                os.close(current)
-            current, own = up, True
-            os.rmdir(name, dir_fd=current)  # a link put at the name since is not removed
+                # Before the open, so a failure here has no new descriptor to lose.
+                above.append((os.fstat(current), down[0], down[1]))
+                current = open_dir(down[0], current, down[1])
+                done, owned = owned, current  # handed over before the old one is closed
+            else:
+                if not above:
+                    return
+                came_from, name, emptied = above.pop()
+                # Moved elsewhere meanwhile: ESTALE, and nothing more is done.
+                current = _checked(os.open("..", DIR_FLAGS, dir_fd=current), came_from, "..")
+                done, owned = owned, current
+            if done is not None:
+                os.close(done)
+            if down is None:
+                _rmdir_emptied(name, current, emptied)
     finally:
-        if own:
-            os.close(current)
+        if owned is not None:
+            os.close(owned)
 
 
 def put_control(control: Path) -> str | None:
@@ -1871,9 +1896,9 @@ def put_control(control: Path) -> str | None:
     without write permission, a link, whose target stays as it is, a directory with what it
     holds, or nothing. The clone's directory is opened once, through no link, and everything
     is done relative to it; the file is created only where nothing is at its name
-    (`CREATE_FLAGS`). A change by another writer in the clone between two steps is an error,
-    never a step done behind a link. Returns why the control could not be put in place, or
-    None."""
+    (`CREATE_FLAGS`). A change by another writer in the clone that a step can see is an
+    error, and no step is done behind a link; what is left open is in `empty_dir`. Returns why
+    the control could not be put in place, or None."""
     try:
         parent = os.open(control.parent, DIR_FLAGS)
         try:
@@ -1887,11 +1912,16 @@ def put_control(control: Path) -> str | None:
                     empty_dir(inner)
                 finally:
                     os.close(inner)
-                os.rmdir(control.name, dir_fd=parent)
+                _rmdir_emptied(control.name, parent, seen)
             elif seen is not None:
                 os.unlink(control.name, dir_fd=parent)  # a link is removed itself
             fd = os.open(control.name, CREATE_FLAGS, 0o666, dir_fd=parent)
-            with os.fdopen(fd, "w") as made:
+            try:
+                made = os.fdopen(fd, "w")  # from here on the file object owns `fd`
+            except BaseException:
+                os.close(fd)
+                raise
+            with made:
                 made.write(CONTROL_TEXT + "\n")
         finally:
             os.close(parent)

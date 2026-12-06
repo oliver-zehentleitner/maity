@@ -8663,7 +8663,24 @@ directory it came from, since a step can leave a tree deeper than
 Python's recursion limit (1,006 levels raised RecursionError out of the
 recursive walk and ended the whole probe, the same review) and a
 descriptor per level could run into the process's limit. Anything else
-a placement raises is a placement error too, as a backstop.
+a placement raises is a placement error too, as a backstop. Each
+descriptor has one owner at a time, and a new one is handed over before
+the one it replaces is closed, so an error at any step, a failed close or
+KeyboardInterrupt included, leaks none and closes none twice (the review
+of 2026-12-06 at e9a62f0f). Before each rmdir by name the name is looked
+at again (`lstat` by `dir_fd`) and must still be the directory just
+emptied, or the placement fails (ESTALE); the same review found the
+rmdir acting on whatever the name held. What the placement does not
+establish, and the clone's being writable from a session leaves open:
+rmdir has no descriptor form, so in the moment between that look and
+the rmdir a writer can still have an empty directory of its own making
+removed at that name, never through a link, only at a name inside a
+directory the placement opened and never with anything in it; and a directory
+moved after it was opened is still emptied through its descriptor until
+the way back up finds `..` changed (ESTALE), so what goes meanwhile is
+what that directory held. The stated guarantee is held to this: no step
+follows a link, and nothing outside what the placement opened is
+changed or removed beyond such an empty directory.
 The control is placed once per live attempt, before the step's script,
 and once per precondition run whose verdict reads it: those of 6x.5 and
 7.13, whose scripts note `control=` and need `control=read`. A second
