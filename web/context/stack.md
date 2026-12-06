@@ -414,20 +414,27 @@ step functions' annotations are not read.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-5p9ymqq3137g (a pull request once reported a wrong line count because its author measured with a different method than its reviewers); implementation session, 2026-12-06; `web/tools/e2e_measure.py`, `measure_lines_round` in `web/tools/e2e.py`, `measure_cases` in `web/tools/test_e2e_harness.py`
+**Source:** card tsk-5p9ymqq3137g (a pull request once reported a wrong line count because its author measured with a different method than its reviewers); implementation session, 2026-12-06; the review of #2447 (the grouping by vertical overlap merged tight lines); `web/tools/e2e_measure.py`, `measure_lines_round` in `web/tools/e2e.py`, `measure_cases` in `web/tools/test_e2e_harness.py`
 **See:** stack.md#a-real-browser-end-to-end-test-runs-in-ci-with-playwright-for-python-next-to-the-smoke-test — fb1daf22-fe54-4073-b89e-9e099a5a389e — as of 2026-12-06
 **Revisit when:** a check needs the lines of something that is not DOM text (a textarea, a line of images), or the suite's checks of rows of boxes (`one_line`, `TABS_MEASURE`) are to count lines too
 
 A line count ("stays on one line", "at most two lines") or a text's height in `web/tools/e2e.py` is
 taken by `web/tools/e2e_measure.py`: `lines` from the client rects of a Range over each text node in
-the element (`Range.getClientRects`), empty rects dropped and rects whose vertical middles lie in each
-other's extent taken as one line, so a nested inline element, a smaller font on the line or a wrapped
-inline element's fragments count once; `height` is the element's `getBoundingClientRect().height` in
+the element (`Range.getClientRects`), empty rects dropped, read in flow order, each held against the
+one before it: a rect that starts left of where that one ended and lower (the line wrapped back), or
+lies wholly below it, begins a new line. A nested inline element or a smaller font further along the
+line counts once, a wrapped inline element counts each of its lines. Vertical overlap joins nothing:
+the first version took rects whose middles lay in each other's extent as one line, and the review of
+#2447 showed that this merges the lines of text whose line-height is under its font size, whose rects
+overlap. Text-node identity alone is not the rule either, as one text node may give more than one rect
+on a line where its text runs in different fonts (inferred, not observed); `height` is the element's `getBoundingClientRect().height` in
 CSS px, the robust number since it needs no grouping. Each measurement carries its method and the
 viewport (`innerWidth`, `innerHeight` in CSS px, `devicePixelRatio`). The page function is one string;
 `with_measure` binds it into a check's own page function, so no caller writes its own count.
-`measure_lines_round` runs first of the rounds and holds it to one line, two lines, a padded line and a
-wrapped inline element whose first line mixes two font sizes; `make check` fails when `e2e.py` counts
+`measure_lines_round` runs first of the rounds and holds it to one line, two lines, a padded line, a
+wrapped inline element whose first line mixes two font sizes, and 16 px text at a 12 px line-height
+wrapped into three lines, in one text node and across nodes; a failure states the whole measurement
+(count, height, method, viewport width, height and devicePixelRatio); `make check` fails when `e2e.py` counts
 lines with `lineHeight` or a Range's rects outside that round. A measurement stated in a pull request
 text or a review request names its method and viewport (CSS px width and height, devicePixelRatio);
 the rule stands in `CONTRIBUTING.md`, "Evidence for tests and reports".
@@ -444,10 +451,16 @@ viewport decides where a line breaks, so a number without it cannot be checked a
 - `scrollHeight`: the content's height, the same division with the same faults.
 - Distinct rounded tops of a Range's rects (the old `ONE_LINE_JS`): two font sizes on one line start
   at different tops and count as two lines.
+- Rects joined into a line by overlapping vertical middles (this helper's first version): tight lines
+  overlap and were counted as one (review of #2447).
 
 **Known limits:** only text counts (a line of images or an empty inline-block is no line, a textarea's
 text is not DOM text); text wrapping inside an inline-block or a flex item counts its own lines; text
-laid out but not seen (visibility hidden, clipped) counts. Checks that sibling boxes share one row
+laid out but not seen (visibility hidden, clipped) counts; left-to-right text only, right-to-left and
+bidi text out of scope; a wrapped line that starts with an image or inline-block, whose text then
+starts right of where the line before ended while still overlapping it vertically (a line-height under
+the font size), is not seen as a new line. The grouping has no test without a browser: no JavaScript
+engine runs in `make check`, so the browser round is its only test. Checks that sibling boxes share one row
 (`one_line` in `header_rows`, `TABS_MEASURE`, the header's buttons beside the logo) and size or fit
 checks (the composer at 1× and 3×, overflow and target sizes) are left as they were: they claim
 something about boxes, not about lines of text. The guard sees only those two spellings of an own count.

@@ -694,6 +694,8 @@ def measure_lines_round(run, browser):
     page.evaluate("(el) => { const range = document.createRange(); return range.getClientRects(); }")
 '''
     composed = e2e_measure.with_measure("(el) => measure(el)")
+    stated = e2e_measure.measured_text({"lines": 2, "height": 40, "method": e2e_measure.METHOD,
+                                        "viewport": {"width": 390, "height": 844, "dpr": 3}})
     cases = [
         ("measure: e2e.py imports e2e_measure", bool(imports), imports),
         ("measure: e2e.py counts no lines of its own", inline_measures(source) == [], inline_measures(source)),
@@ -702,6 +704,8 @@ def measure_lines_round(run, browser):
         ("measure: the page function names its method", f'method: "{e2e_measure.METHOD}"' in e2e_measure.LINES_JS, e2e_measure.METHOD),
         ("measure: a composed page function binds the one page function as measure",
          composed.startswith("(arg) => { const measure = " + e2e_measure.LINES_JS + ";"), composed[:80]),
+        ("measure: a reported measurement states count, height, method and the whole viewport",
+         stated == "2 line(s), 40.0 px high, by Range.getClientRects at 390x844 CSS px, devicePixelRatio 3", stated),
     ]
     failed = 0
     for name, ok, detail in cases:

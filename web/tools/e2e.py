@@ -67,7 +67,7 @@ from pathlib import Path
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect, sync_playwright
 
-from e2e_measure import METHOD, measure, measure_all, with_measure
+from e2e_measure import METHOD, measure, measure_all, measured_text, with_measure
 from e2e_steps import Steps
 
 WEB = Path(__file__).resolve().parent.parent
@@ -1382,9 +1382,8 @@ def phone_width_step(run: Run, page: Page, alpha: Path) -> None:
             assert not hidden, f"{view}: the current entry of nav.{hidden} is scrolled out of view"
             # Revoke keeps its label on one line: one line box for its text (e2e_measure).
             labels = measure_all(page, ".credentials button, .seat-actions button")
-            lines = [m["lines"] for m in labels]
-            assert all(n == 1 for n in lines), (
-                f"{view}: a Revoke label wraps ({lines} lines by {METHOD} at {labels[0]['viewport'] if labels else None})")
+            wrapped = [measured_text(m) for m in labels if m["lines"] != 1]
+            assert not wrapped, f"{view}: a Revoke label wraps: {wrapped}"
             run.shot(page, f"phone-{view}{suffix}")
             run.problems = [p for p in run.problems if not ("/keep-the-why" in p and "answered 409" in p)]
         # The create form: its preset select has long option labels.
@@ -1695,10 +1694,10 @@ def wide_lines_step(run: Run, page: Page, alpha: Path, card_id: str) -> None:
             expect(ref).to_have_text(f"owner/e2e-alpha/{card_id}")
             placed = ref.evaluate(with_measure(
                 "(r) => { const dd = r.closest('dd').getBoundingClientRect(), id = r.querySelector('.ref-id');"
-                " return [id.textContent, measure(id).lines, id.getBoundingClientRect().right, dd.right]; }"
+                " return [id.textContent, measure(id), id.getBoundingClientRect().right, dd.right]; }"
             ))
-            assert placed[0] == card_id and placed[1] == 1, (
-                f"the Card row at {where}: the card's id is drawn as {placed} ([text, lines by {METHOD}, right, row's right])")
+            assert placed[0] == card_id and placed[1]["lines"] == 1, (
+                f"the Card row at {where}: the card's id {placed[0]!r} is drawn as {measured_text(placed[1])}")
             assert placed[2] <= placed[3] + 0.5, f"the Card row at {where}: the id ends at {placed[2]} px, its row at {placed[3]} px"
             inside(f"the inbox's Card row at {where}")
 
@@ -2266,12 +2265,13 @@ def chat_pause_state(run: Run, page: Page, alpha: Path, agent_id: str) -> None:
         box = wide.evaluate(with_measure(
             "(m) => { const pane = m.closest('ol.messages').getBoundingClientRect(), r = m.getBoundingClientRect(),"
             " id = m.querySelector('a.id-ref .ref-id'); return [r.left, r.right, pane.left, pane.right,"
-            " m.scrollWidth - m.clientWidth, id ? measure(id).lines : 0]; }"
+            " m.scrollWidth - m.clientWidth, id ? measure(id) : null]; }"
         ))
-        left, right, start, end, over, lines = box
+        left, right, start, end, over, seen = box
         assert left >= start - 0.5 and right <= end + 0.5, f"{where}: the bubble spans {left}–{right} px in a pane of {start}–{end} px"
         assert over <= 0, f"{where}: the bubble's text is {over} px wider than the bubble"
-        assert lines == 1, f"{where}: the request id is broken over {lines} lines by {METHOD}"
+        assert seen is not None, f"{where}: the bubble has no request id"
+        assert seen["lines"] == 1, f"{where}: the request id is broken: {measured_text(seen)}"
 
     for phone in (390, 360):
         page.set_viewport_size({"width": phone, "height": 780})
@@ -3771,12 +3771,15 @@ def read_limit_round(run: Run, browser, work: Path, artifacts: Path) -> None:
 # Fixtures for e2e_measure's own test: a monospace font, a fixed 20 px line height and widths in `ch`,
 # so where a line breaks does not depend on which monospace font the machine has. #mixed puts a 12 px
 # word and 16 px words on its first line: their text rects start at different tops, one line all the same
-# (the small word's line-height 0 keeps the line box at 20 px).
+# (the small word's line-height 0 keeps the line box at 20 px). #tight and #tight-nodes wrap 16 px text
+# into three lines 12 px apart: the rects of successive lines overlap, in one text node and across nodes.
 MEASURE_FIXTURE = """<!doctype html><style>body { margin: 0 } p { margin: 0; padding: 0; font: 16px/20px monospace }</style>
 <p id="one" style="width: 20ch">aaaa bbbb</p>
 <p id="two" style="width: 6ch">aaaa bbbb</p>
 <p id="padded" style="width: 20ch; padding: 10px 0">aaaa</p>
-<p id="mixed" style="width: 10ch">xx <span id="wrapped"><small style="font-size: 12px; line-height: 0">aaaa</small> bbbb cccc</span></p>"""
+<p id="mixed" style="width: 10ch">xx <span id="wrapped"><small style="font-size: 12px; line-height: 0">aaaa</small> bbbb cccc</span></p>
+<p id="tight" style="width: 6ch; line-height: 12px">aaaa bbbb cccc</p>
+<p id="tight-nodes" style="width: 6ch; line-height: 12px">aaaa <span>bbbb</span> cccc</p>"""
 
 
 @ROUNDS.step(50)
@@ -3784,7 +3787,9 @@ def measure_lines_round(run: Run, browser) -> None:
     """e2e_measure's own test (web/context/stack.md), first of the rounds, as every line count and text
     height of the suite is taken with it: one line, two lines, and a wrapped inline element whose first
     line holds two font sizes. Its line count is 2, its height more than one line's; a padded paragraph
-    of one line is one line at twice the line height (height over line-height would say 2). Every
+    of one line is one line at twice the line height (height over line-height would say 2). Text of
+    16 px at a line-height of 12 px wrapped into three lines is three lines, in one text node and across
+    nodes, although the rects of successive lines overlap (review of #2447). Every
     measurement names its method and the window's 400 x 300 CSS px at devicePixelRatio 1. A page of its
     own in a context of its own, closed after it: nothing of it reaches another step."""
     run.step("measure: lines by Range.getClientRects and the height in px, one line, two, a wrapped inline element")
@@ -3796,7 +3801,8 @@ def measure_lines_round(run: Run, browser) -> None:
         padded = measure(page.locator("#padded"))
         mixed = measure(page.locator("#mixed"))
         wrapped = page.locator("#wrapped").evaluate(with_measure("(el) => measure(el)"))
-        seen = {"one": one, "two": two, "padded": padded, "mixed": mixed, "wrapped": wrapped}
+        tight, tight_nodes = measure_all(page, "#tight, #tight-nodes")
+        seen = {"one": one, "two": two, "padded": padded, "mixed": mixed, "wrapped": wrapped, "tight": tight, "tight-nodes": tight_nodes}
         for name, m in seen.items():
             assert m["method"] == METHOD == "Range.getClientRects", f"{name}: method {m['method']}"
             assert m["viewport"] == {"width": 400, "height": 300, "dpr": 1}, f"{name}: viewport {m['viewport']}"
@@ -3810,7 +3816,15 @@ def measure_lines_round(run: Run, browser) -> None:
         tops = page.locator("#mixed").evaluate("""(el) => { const range = document.createRange(); range.selectNodeContents(el);
           return new Set(Array.from(range.getClientRects()).map((r) => Math.round(r.top))).size; }""")
         assert tops > 2, f"the 12 px and 16 px words of #mixed start at the same top ({tops} tops): the grouping is not tested"
-        print(f"   measured by {METHOD} at {one['viewport']}: " + ", ".join(f"{n} {m['lines']} lines {m['height']:.1f} px" for n, m in seen.items()), flush=True)
+        assert tight["lines"] == 3 and abs(tight["height"] - 36) <= 0.5, f"three tight lines in one text node: {tight}"
+        assert tight_nodes["lines"] == 3 and abs(tight_nodes["height"] - 36) <= 0.5, f"three tight lines across nodes: {tight_nodes}"
+        # And the tight lines overlap: each line's text rect starts above the bottom of the one before it.
+        overlap = page.locator("#tight").evaluate("""(el) => { const range = document.createRange(); range.selectNodeContents(el.firstChild);
+          const rs = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+          return rs.length === 3 && rs.every((r, i) => i === 0 || r.top < rs[i - 1].bottom - 0.5); }""")
+        assert overlap, "the rects of #tight's lines do not overlap: the tight line-height is not tested"
+        for n, m in seen.items():
+            print(f"   {n}: {measured_text(m)}", flush=True)
     finally:
         context.close()
 
@@ -9881,11 +9895,14 @@ def handle_hints_step(run: Run, page: Page) -> None:
         if field.input_value() != "owner":
             rename_owner(field.input_value(), "owner")
 
+    taken: list[dict] = []  # every hint measured at the current width and scheme
+
     def measured(where: str) -> list[dict]:
         hints = page.evaluate(HANDLE_HINTS)
         for x in hints:
             assert x["field"], f"{where}: a handle hint no field names: {hints}"
-            assert x["lines"] <= 2 and not x["wide"], f"{where}: {x}"
+            assert x["lines"] <= 2 and not x["wide"], f"{where}: {x['field']} {measured_text(x)}, wider than itself {x['wide']}"
+        taken.extend(hints)
         return hints
 
     # Everything from the rename on is inside the try, so a failure anywhere after it, its own
@@ -9903,6 +9920,7 @@ def handle_hints_step(run: Run, page: Page) -> None:
                 page.set_viewport_size({"width": width, "height": 900})
                 at = f"{width} px {scheme}"
                 seen: set[str] = set()
+                taken.clear()
                 page.goto(f"{run.base}/account")
                 expect(page.locator(".handle-editor p.handle-explain")).to_be_visible()
                 seen |= {x["field"] for x in measured(f"account, {at}")}
@@ -9938,7 +9956,9 @@ def handle_hints_step(run: Run, page: Page) -> None:
                     "org-invite": "org-invite-handle" in fields,
                 }
                 assert all(kinds.values()), f"handle hints at {at}: {kinds} from {sorted(fields)}"
-                print(f"   handle hints: 7 kinds, each at most two lines at {at}, the owner's handle of 31 characters")
+                most = max(taken, key=lambda x: x["lines"])
+                print(f"   handle hints: 7 kinds at {at}, the owner's handle of 31 characters; the longest of {len(taken)}: "
+                      f"{most['field']} {measured_text(most)}")
     finally:
         # The handle first: a media or viewport reset that fails must not leave the owner renamed.
         try:
