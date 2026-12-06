@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import PurePath
 
 from maity.clonecheck import PLACEMENT_ID as PLACEMENT_ID
-from maity.names import NAME
+from maity.names import TOKEN as TOKEN
 
 OPS = ("make", "size", "remove", "holder")
 # agy's scratch under the host's shared temp directory (workspace.tmp_scratch_of): a per-user
@@ -55,8 +55,8 @@ TMP_LEAF = re.compile(r"^[0-9a-f]{32,64}$")
 TMP_PARENT_MODE = 0o700
 TMP_LEAF_MODE = 0o700
 TMP_OPS = ("make", "size", "remove")
-# A clone's or project's name as the runner takes it (workspace.locate).
-TOKEN = NAME
+# `TOKEN`: a clone's name or a project's id as the runner takes it (workspace.locate), a path
+# segment of 1 to 63 characters and neither a handle nor a slug (maity.names).
 # A placement's scratch (§15.5): `<workspaces>/.scratch/<project_id>/<placement id>`, every
 # scratch under the one holder `<workspaces>/.scratch` (tsk-c7zzd440x8pn), which the runner makes
 # and a Claude Code sandbox denies whole before opening its own scratch again. The former shape,
