@@ -58,10 +58,14 @@ def test_the_join_exchange_s_ids_of_the_contract_s_shape_are_kept() -> None:
 def test_the_pairing_exchange_drops_an_attached_name_or_id_of_another_shape(
     fake: fakehub.FakeHub,
 ) -> None:
-    fake.pair_headers = {"Maity-Runner-Id": "rnr 2", "Maity-Attached": "maity, Bad Name, a/b/c, s"}
+    fake.pair_headers = {
+        "Maity-Runner-Id": "rnr 2",
+        "Maity-Attached": "maity, Bad Name, a/b/c, s, oz/shop, o/shop",
+    }
     paired = hub.pair_exchange(fake.url, fakehub.PAIR_TOKEN, fakehub.PAIR_CODE)
     assert paired.runner_id is None
-    assert paired.attached == ["maity", "s"]
+    # `s` and `o/shop`: no slug and no handle is one character (the hub's bounds, maity.names).
+    assert paired.attached == ["maity", "oz/shop"]
     assert paired.credential_id == fakehub.RUNNER_CREDENTIAL_ID
 
 

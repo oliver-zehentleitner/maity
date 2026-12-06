@@ -154,3 +154,61 @@ Not decided by this: `account_deletion` and `handle_alias` stay out under
 the old reason ("not in §2.9's list"), though §2.9 names the aliases in
 the account; the lead keeps them out of this change, and the aliases
 have a card of their own.
+
+## The account's aliases follow §2.9: in the account, retired ones included, not on the agent profiles
+
+**Id:** 90ada3d4-bc78-4bc2-bd43-1890436d60e2
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's order of 2026-12-06 on the data-lifecycle clean-up card (tsk-m19tcsc1r146, item 2): "the code follows the contract", "no new keys beyond that"
+**See:** export.md#the-export-carries-every-record-about-the-person-and-every-text-they-wrote-a-projects-an-agents-or-a-runners-state-stays-out-by-name — 49432eed-dc2b-4c6e-9d1b-a6081e87bcb3 — as of 2026-12-06
+
+The export's `account` carries `aliases`, read through `handles.aliases`
+with `include_retired=True`, oldest first. The agent profiles in the
+export carry no aliases. `handle_alias` moves from `EXPORT_LEAVES_OUT` to
+`EXPORT_THROUGH` (the `handles` module) in the per-human-tables test.
+
+**Reason:** §2.9 named "handle, aliases" in the account while the code
+left them out with a stale "not in this hub yet"; the contract was right
+and the code followed it. Retired ones are read too because the export
+holds what is about the person, and a row kept for the record is still
+theirs; a human's own aliases are never retired today (only a deleted
+profile's are), so this changes nothing visible now.
+
+**Rejected alternatives:**
+- Dropping the aliases from the contract instead: the card's open
+  question; the lead ruled that the code follows the contract.
+- Adding `aliases` to each agent profile view too, as the audit card
+  proposed: §2.9 does not list them there, and the order allows no keys
+  beyond what §2.9 lists.
+
+## The export's and the deletion's request lookups filter by project instead of new indexes
+
+**Id:** d2a9a448-ac1d-4f89-a6ab-740b1574fb40
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's order of 2026-12-06 on tsk-m19tcsc1r146, item 5 ("prefer filtering by the caller's projects first, as `_requests_asked` does; an index means a migration, so only if filtering is not possible"); the clean-up audit's finding (tsk-hgnbapyw7hnh, area 16); the writers of `request_withdrawn`, `answered_by` and `holder_member` in `routes/requests.py`
+**Revisit when:** a request can be answered, held or withdrawn by a membership of another project, or its `request_withdrawn` is written in another project than the request's
+
+Three lookups no index covered now name the project first:
+`export._withdrawn_by` asks per project for `subject_type = 'request'`
+(on `ix_event_subject`), `export._answers` asks per project with that
+project's memberships (on `ix_request_project_status`), and
+`account_deletion._held` limits the open requests to the projects of
+the memberships it looks for (on the same index).
+
+**Reason:** the filter returns the same rows because every writer keeps
+the request, its event and its answerer or holder in one project: a
+withdrawal's event is emitted in the request's project with the request
+as subject, an answer stores the answerer's membership of the request's
+project (none for a non-member), and a forward or claim names a member
+of the request's project. The tests pin that a row naming a membership in
+another project is not picked up.
+
+**Rejected alternative:** indexes on `request.answered_by` and
+`request.holder_member` (and none needed for the event lookup). Each
+means a migration on every backend for a path that is not hot (the export
+runs at most once per 10 minutes per account, the deletion once), while
+the project filter reuses indexes that exist.

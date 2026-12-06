@@ -25,6 +25,7 @@ from maity_hub import (
     contacts,
     cross_chats,
     export,
+    handles,
     org_invitations,
 )
 from maity_hub import tables as t  # noqa: F401  (registers every table on the metadata)
@@ -190,6 +191,8 @@ EXPORT_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # exported: `contacts` and `contact_of`
     "cross_chat": cross_chats,  # export_of, which export.py calls
     "cross_chat_participant": cross_chats,
+    # The account's aliases, retired ones included (§2.9, §6.24): `handles.aliases`.
+    "handle_alias": handles,
     "notification_settings": notification_preferences,
     "recovery_code": second_factor,  # only how many are left, never a code
     "second_factor": second_factor,  # only whether one is enrolled, never a secret
@@ -229,7 +232,6 @@ EXPORT_LEAVES_OUT = {
     "password_reset": _SECRET,
     "password_reset_wrong": _BOOKKEEPING,
     "forge_link_state": _SECRET,
-    "handle_alias": _UNLISTED,
     "handle_register": f"the handle is in the account; {_UNLISTED}",
     "human_device": _SECRET,
     "known_source": "not part of the export, by the maintainer's decision (§2.1)",
