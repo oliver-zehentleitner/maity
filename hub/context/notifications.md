@@ -1675,6 +1675,133 @@ items to someone removed from that project in the meantime.
   a join after a leave passes with its new row, and a second query for the mark races a removal
   on READ COMMITTED.
 
+## A waiting notification mail is compared with what it quotes before it leaves, and rebuilt by the mailer when that changed
+
+**Id:** e16ac0fb-ffa6-486c-9622-63cefb0ff0d8
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-a2w4amwa5mte, its design approved by the lead before the work, the rows queued before the upgrade by the lead's ruling on the pull request, the personal requests' records, the end of the hold and the claim's fence from the pull request's review; `notifications/quotes.py`, `notifications/mailer.py` `_quotes_of`, `notifications/items.py` `quoted_from`, `mail/outbox.py` `_deliver`; tests in `tests/test_mail_quotes.py` and `tests/test_mail_quotes_claim.py`, each red without the send-time check
+**Revisit when:** a notification mail starts quoting text from a row other than its event, its request or its card (display names, project names, group chat titles and jour fixe topics are not covered); or the hub writes `event.payload` for anything but a redaction
+**See:** notifications.md#a-notification-mails-subject-is-defanged-and-cut-like-its-body-a-waiting-mail-is-dropped-once-a-membership-it-relies-on-ended — 64c0fbdf-0e1d-443e-af22-6bbc9c95df04 — as of 2026-12-06
+
+A notification mail is built as text and can wait in the outbox for a long time: an SMTP
+retry (up to 24 hours), mail switched off, a lapsed claim, a budget. The build leaves out a
+redacted item, but nothing looked at the items again before the send. A redaction reaches a
+mail's text in more ways than `event.redacted`: an event's tombstone sets it, but a note's
+redaction, a history entry's and a jour fixe proposal's rewrite event payloads in place
+(`mentioned` keeps `redacted` false), and a proposal's redaction replaces a request's and a
+card's title on their rows, which `request_forwarded`/`request_withdrawn` and
+`claim_requested` items quote.
+
+The mailer therefore marks a notification mail with `_quotes`: per event the mail shows
+(`DIGEST_MAX`), a short SHA-256 over what that event can put into the mail: its kind, its
+`redacted` flag, its whole payload, and the request's or card's title its item quotes. The
+digest is taken from the data the item was derived from (`Item.quoted_from`), not from a read of
+its own at build time, so a redaction that commits between the derive and the mail's commit
+also differs at send time. `_items` lists every item of the mail. Before delivery, beside the
+membership check of 64c0fbdf and before the build and the budget, the outbox computes the
+digests from the rows as they are now (`quotes.state`, one statement per 500 seqs). When one
+differs or its event is gone, the row is `dropped` and its items are handed back in the same
+transaction: their `mail_item_sent` rows are deleted and the human's mail state is set to
+`held_since` (if not set), `waiting`, no stamp. The next pass derives again and mails what is
+due at once, as a mail held over the instance budget does: a redacted item is left out by the
+build's rule, a rewritten one is shown with its current text, one read meanwhile is not mailed,
+and a mail whose every item was redacted is not sent at all. The marks need no column.
+
+A personal request's item comes from its account record, not an event, and quotes the
+request's title as its item shows it (`quotes.request_title`): a claim request's notice the
+card's current title while its recipient reads the card (`claim_requests.shown_notice`), every
+other request its own title. Its digest covers that (`record_source`, keyed `r:<record>` beside
+the events' `e:<seq>`), so a title or a visibility that changed, or a request that is gone,
+rebuilds the mail as for an event; its recipient may be outside the project, with no membership
+to check. A mark not in its form counts as changed (fails closed); an empty one quotes nothing.
+A pass after a give-back that finds nothing left to mail (every item redacted, read or turned
+off since) ends the hold and leaves the digests' clocks as they were, so the next item waits
+for its own mode and an idle human's passes rest on the stamp again; only items held for the
+human's presence keep the hold.
+
+Every write of a row after the SMTP conversation names its claim: `_claim` returns the claim's
+deadline as the database holds it, and `_settle` and `_failed` change the row only while it is
+`sending` with that deadline. The send runs outside a transaction; a claim that lapsed during it
+may have been taken by another process, which dropped the row for what it quotes, and a late
+retry of the first would otherwise bring the row back. The claim is handed to those writes only
+once its transaction committed: an error inside it rolls the claim back, and the row is then
+marked failed while it is still as the pass read it (its `status` and `not_before`), so one row
+still never stops the outbox and a claim another process took meanwhile is not overwritten.
+Rejected: catching the error inside the claim's transaction and marking the row there, which
+would hand failure handling a transaction an error may have left unusable. A row dropped before it is
+sent (for what it quotes, an ended membership, a disabled address, or as a legacy row) also
+loses its subject, which may quote the same text. A `_quotes` mark that is not a string counts
+as changed, as a string not in the mark's form or of blanks only does.
+
+A notification row queued by the release before has no `_quotes` (a new one always has the
+key, empty when it quotes no event) and no `_items`. It is never sent as built: it is dropped,
+and its items are found by its build's own sent marks where they are still kept. The release
+before wrote them right after it queued the row, in the same transaction, and builds at most one
+notification mail per human and pass (a pass a minute), so the human's marks from the row's
+`created_at` to `quotes.LEGACY_WINDOW` (5 s) after it are that mail's: every event item among
+them, and every record item but the types a pass mails on their own (`MAILED_ON_THEIR_OWN`, the
+mailer's at-once security mails and the sign-in alert, held equal to the mailer's by a test).
+Those stay marked, since giving one back would send a second security mail where a digest may
+lose one line. The items found are handed back as for a changed row; a row whose marks are gone
+(pruned after `retention.SENT_KEPT`) is dropped with its items left marked. Each pass that drops
+any says so in one INFO line of counts, no address and no id. Security and every other kind of
+row carry no marks and are sent as before.
+
+The lock order of a give-back: the human's `account_lock` shared before the claim of the row,
+then the human's `notification_settings` row `FOR UPDATE`. A give-back writes the human's rows,
+and an account's deletion takes `account_lock` exclusively before it empties the outbox rows;
+taken after the claim, the two could each hold what the other waits for. The settings row is the
+one `mailer.for_human` holds for a whole pass, so a give-back and a pass for the same human run
+one after the other. `test_a_give_back_takes_the_account_lock_before_the_claim_and_the_settings_after`
+holds the order of the statements; the locks themselves only show on PostgreSQL and MariaDB.
+
+What a send-time check cannot do: a mail handed to the SMTP server is beyond reach, and so is
+one whose check passed just before a redaction committed during its SMTP conversation. What it
+does not compare: the names a mail renders beside the quoted text (display names, project
+names, group chat names, jour fixe topics), which change apart from the event and the request
+and card titles; docs/api.md §18.5 says the same scope.
+
+**Reason:** comparing the digest catches every way a redaction reaches a mail's text, today's
+writers and later ones, with no list of redaction writers to keep in step. The outbox holds
+built text and does not render; handing the items back keeps the rebuild in the mailer, as
+64c0fbdf decided, and loses none of a digest's other items.
+
+**Accepted cost:** the digest changes on any change of what it covers, not only a redaction. A
+plain edit of a card's title under a waiting `claim_requested` mail, or of a request's title,
+rebuilds the mail with the new title. That costs a pass (about a minute) and never an item. The
+rebuilt mail goes with the next pass through `held_since`, so another kind's item that was not
+yet due may go with it early, as with the instance budget. A dropped retry keeps the budget
+place it was admitted with, and the rebuilt mail is admitted again; a dropped row counts towards
+the human's ten immediate mails of the hour. Each notification mail queued before the upgrade
+costs one rebuild, once, or is lost from mail (its items stay in the bell) where its build's
+marks are gone or its record items are security types mailed on their own.
+
+**Rejected alternatives:**
+- On a redaction, find the waiting mails that quote the event and drop or rebuild them: every
+  redaction writer (the event's tombstone, the note, history and jour fixe rewrites, the request
+  and card titles, any later one) would have to call it, a list to keep in step; finding the
+  mails needs an index from seq to outbox row (a new table) or matching JSON text; a redaction
+  runs under the project lock, and touching the human's mail rows there would take account-scoped
+  locks after it, against `write_guard`'s order; and a mailer pass that read the old text and
+  commits after the redaction's hook ran would not be seen by it.
+- Check only `event.redacted` at send time: misses every rewrite that keeps the flag false and
+  the titles on their rows.
+- Drop the whole mail without handing its items back, as the membership check does: one
+  redacted item of a digest would cost all the others for good, since they are marked mailed.
+- Hold `FOR SHARE` on the quoted events through the SMTP conversation to close the last window:
+  a database transaction open across network I/O, against the pool and
+  `idle_in_transaction_session_timeout`.
+- Take the digest from a read of its own when the mail is built: a redaction committing between
+  the derive and that read would leave the old text matched by the new digest.
+- Send a row queued before the upgrade as it was built (the first version of this change): such
+  a row can wait indefinitely while mail is off or its settings are incomplete, and would then
+  send text redacted in the meantime.
+- Give a legacy row's items back by every sent mark of its human, or by none: every mark would
+  send items again that other mails carried; none would lose the event items its build can still
+  name exactly.
+
 ## Account records and the mail's bookkeeping are deleted by an hourly sweep; an open inbox record stays until its matter closes
 
 **Id:** c28a0dba-829b-4476-a422-9eadcca9337a

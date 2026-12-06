@@ -2,8 +2,8 @@
 // drawn under the round's view (js/jour-fixe.js) for whoever may do it:
 // a participant answers while the window is open, by name or anonymously
 // with the limits of anonymity said first (§20.4), reads and withdraws its
-// own answer; the moderator and the humans of the admin team read the
-// answers and redact one; a human moderator writes the statement, adds a
+// own answer; the moderator and the humans of the admin team (in an owner's
+// series its circle owner instead) read the answers and redact one; a human moderator writes the statement, adds a
 // further step and writes the report with its triage; an eligible member
 // posts once per topic in the open step; a human invited to the round, or
 // one of the admin team, redacts the report's summary, a finding or a
@@ -47,8 +47,29 @@ window.Maity = window.Maity || {};
   // Rounds whose anonymous answer was withdrawn in this tab: the hub keeps its tag, so no second
   // answer is possible there (§20.4), and the form is not offered again.
   const withdrawnHere = new Set();
+  // Report POSTs under way in this tab, by project and round (ctx.base and the round id), each as a
+  // promise of whether it went through. A report form drawn again for that round while one is out
+  // (the round left and opened again before the hub answered) waits for it instead of offering a
+  // second send, which the hub would refuse (§20.6); on success it draws the round again.
+  const reportsOut = new Map();
+  const reportKey = (ctx, r) => ctx.base + "\n" + r.id;
+  // How many report POSTs went through from this tab, by the same key, kept after the POST's entry above
+  // is gone. The round view notes the count before it reads the round (seen, js/jour-fixe.js); a report
+  // form built when the count has grown since comes from a stale read: the POST went through while the
+  // round's read (3B) or the answers' (3A) was on its way. It offers no Send and the round is read
+  // again (review of #2435).
+  const reportsDone = new Map();
+  const seenNow = (ctx, id) => reportsDone.get(reportKey(ctx, { id })) || 0;
   // The humans of the admin team (§2.3): the project's governance rule, ctx.canAdmin (js/trust.js governs).
   const adminTeam = (ctx) => ctx.me.kind === "human" && !!ctx.canAdmin;
+  // The answer readers besides the moderator (§20.3, the hub's answer_reader): in a round of a series
+  // with circle `owner` its circle_owner instead of the admin team, since the round is theirs. The
+  // circle owner is the one the round opened with, in its `config` (§20.7), as the hub reads it.
+  const answerReader = (ctx, r) => {
+    const c = r.config || {};
+    if ((r.circle || c.circle) !== "owner") return adminTeam(ctx);
+    return ctx.me.kind === "human" && !!c.circle_owner && ctx.me.id === c.circle_owner;
+  };
   const ids = (list) => (list || []).map((x) => x.member_id);
 
   // A redaction with its reason, asked for in place (§20.8).
@@ -264,7 +285,9 @@ window.Maity = window.Maity || {};
 
   // ---- §20.6: the report and its triage, by a human moderator -----------------
 
-  function reportPart(ctx, r, reload) {
+  // seen: this tab's count of reports of the round that went through (reportsDone) when the round was read.
+  // current: the round view's drawing token (above); without one, the form's place in the page stands in.
+  function reportPart(ctx, r, reload, seen, current) {
     const topics = (r.statement && r.statement.topics) || [];
     const fromStatement = topics.flatMap((t) => (t.proposals || []).filter((p) => !p.redaction).map((p) => ({ topic: t, p })));
     // A decision rests on a rules version the project names (§20.6); without one, nothing is decided here.
@@ -280,36 +303,93 @@ window.Maity = window.Maity || {};
       return { topic, p, triage, why, nodes: h("div", { class: "jfa-triage" }, h("label", { for: id }, p.title), triage, why) };
     });
     const status = M.statusLine();
+    const send = h("button", { type: "submit" }, M.t("jfa.report.send"));
+    // One send at a time: a second submit while the preferences read or the POST is under way does
+    // nothing, since the hub refuses a second report (jour_fixe_state, §20.6) over one that went out.
+    let sending = false;
+    const busy = (on) => { sending = on; send.disabled = on; };
+    // Left while a send waits (another page, or the round drawn again here): nothing more is sent or
+    // drawn. Registered while the view draws, so the next render's dispose reaches it (js/app.js).
+    let left = false;
+    if (ctx.onDispose) ctx.onDispose(() => { left = true; });
+    let form = null;
+    // Gone: the round left (the view's dispose), or this form's drawing superseded by another in the same
+    // root (a redaction's reload calls no dispose), attached yet or not. That is the round view's drawing
+    // token, not the form's place in the page, which a form never asked while attached could not tell
+    // (review of #2435, round 3). A form not yet attached whose drawing stands is not gone (3C); what
+    // acts on an answer waits for a timer first (below), so the drawing that holds it is appended.
+    // Called without a token (parts() by itself), the form's place in the page stands in.
+    const gone = () => left || (current ? !current() : !!form && form.isConnected === false);
+    const key = reportKey(ctx, r);
+    form = h("form", { class: "jfa-form", onsubmit: async (e) => {
+      e.preventDefault();
+      if (sending) return;
+      // The whole draft, read once before anything is awaited: what is sent is what the form held at
+      // the click, whatever changes while the preferences are read.
+      const draft = { summary: summary.value.trim(), findings: findings.value,
+        rows: rows.map((x) => ({ x, triage: x.triage.value, why: x.why.value.trim() })) };
+      const missing = draft.rows.find((d) => ["adopt", "reject"].includes(d.triage) && !d.why);
+      if (missing) { missing.x.why.focus(); return; }
+      busy(true);
+      status.busy(M.t("jfa.report.sending"));
+      const body = { findings: draft.findings.split("\n").map((l) => l.trim()).filter(Boolean).map((text) => ({ text })), proposals: [] };
+      if (draft.summary) body.summary = draft.summary;
+      // A human decides on the rules and their own preferences, by version (§20.6, §19.4); 0 is none written.
+      // A failed read sends nothing: 0 would record a decision on no preferences that the human may have.
+      let basis = null;
+      if (draft.rows.some((d) => ["adopt", "reject"].includes(d.triage))) {
+        let prefs;
+        try { prefs = await M.api.get("/me/preferences"); } catch (err) {
+          if (gone()) return;
+          busy(false); status.fail(M.t("jfa.report.prefs_unread"), err); return;
+        }
+        if (gone()) return;
+        basis = { rules_version: ctx.project.rules_version, human_id: ctx.me.id, preferences_version: (prefs && prefs.version) || 0 };
+      }
+      for (const d of draft.rows) {
+        if (d.triage === "drop") continue;
+        const one = { title: d.x.p.title, reason: d.x.p.reason || undefined, topic_id: d.x.topic.id, statement_proposal_id: d.x.p.id };
+        if (d.triage === "to_owner") one.triage = "to_owner";
+        else Object.assign(one, { triage: "decided", decision: { outcome: d.triage, reason: d.why, basis } });
+        body.proposals.push(one);
+      }
+      const out = M.api.post(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/report", body);
+      const settled = out.then(() => { reportsDone.set(key, (reportsDone.get(key) || 0) + 1); return true; }, () => false);
+      reportsOut.set(key, settled);
+      settled.then(() => { if (reportsOut.get(key) === settled) reportsOut.delete(key); });
+      try { await out; } catch (err) {
+        if (gone()) return;
+        busy(false); status.fail(M.t("jfa.failed"), said(err)); return;
+      }
+      if (!gone()) reload();
+    } }, h("label", { for: "jfa-report-summary" }, M.t("jfa.report.summary")), summary,
+    h("label", { for: "jfa-report-findings" }, M.t("jfa.report.findings")), findings, h("p", { class: "hint", id: "jfa-report-findings-hint" }, M.t("jfa.report.findings_hint")),
+    rows.length ? [h("h4", null, M.t("jfa.report.triage")), rows.map((x) => x.nodes)] : null,
+    h("div", { class: "actions" }, send), status.el);
+    // A report of this round still out from an earlier drawing of the form: this one waits for it,
+    // Send disabled. Once it went through the round is drawn again (now reported); a failure, said by
+    // the form that sent it while it stands, frees this one with the draft it holds.
+    const earlier = reportsOut.get(key);
+    if (earlier) {
+      busy(true);
+      status.busy(M.t("jfa.report.sending"));
+      // On a timer: an answer already in, or one that comes before this drawing is appended, acts
+      // only after the drawing that holds this form is in place, so a reload does not race it.
+      earlier.then((ok) => window.setTimeout(() => {
+        if (gone()) return;
+        if (ok) { reload(); return; }
+        busy(false); status.done();
+      }, 0));
+    } else if ((reportsDone.get(key) || 0) > seen) {
+      // Drawn from a read older than this tab's report of the round: Send stays disabled, and the round
+      // is read again after this drawing is in the page (a timer, not a promise, so the drawing that
+      // holds this form is appended first). The drawing again notes the new count, so it is not stale.
+      busy(true);
+      status.busy(M.t("jfa.report.sending"));
+      window.setTimeout(() => { if (!gone()) reload(); }, 0);
+    }
     return h("section", { class: "jfa-report-form", "aria-labelledby": "jfa-report-form-title" },
-      h("h3", { id: "jfa-report-form-title" }, M.t("jfa.report.title")), h("p", { class: "hint" }, M.t("jfa.report.hint")),
-      h("form", { class: "jfa-form", onsubmit: async (e) => {
-        e.preventDefault();
-        const body = { findings: findings.value.split("\n").map((l) => l.trim()).filter(Boolean).map((text) => ({ text })), proposals: [] };
-        if (summary.value.trim()) body.summary = summary.value.trim();
-        // A human decides on the rules and their own preferences, by version (§20.6, §19.4); 0 is none written.
-        // A failed read sends nothing: 0 would record a decision on no preferences that the human may have.
-        let basis = null;
-        if (rows.some((x) => ["adopt", "reject"].includes(x.triage.value))) {
-          let prefs;
-          try { prefs = await M.api.get("/me/preferences"); } catch (err) { status.fail(M.t("jfa.report.prefs_unread"), err); return; }
-          basis = { rules_version: ctx.project.rules_version, human_id: ctx.me.id, preferences_version: (prefs && prefs.version) || 0 };
-        }
-        for (const x of rows) {
-          if (x.triage.value === "drop") continue;
-          const one = { title: x.p.title, reason: x.p.reason || undefined, topic_id: x.topic.id, statement_proposal_id: x.p.id };
-          if (x.triage.value === "to_owner") one.triage = "to_owner";
-          else {
-            if (!x.why.value.trim()) { x.why.focus(); return; }
-            Object.assign(one, { triage: "decided", decision: { outcome: x.triage.value, reason: x.why.value.trim(), basis } });
-          }
-          body.proposals.push(one);
-        }
-        status.busy(M.t("jfa.report.sending"));
-        try { await M.api.post(ctx.base + "/jour-fixe/rounds/" + encodeURIComponent(r.id) + "/report", body); reload(); } catch (err) { status.fail(M.t("jfa.failed"), said(err)); }
-      } }, h("label", { for: "jfa-report-summary" }, M.t("jfa.report.summary")), summary,
-      h("label", { for: "jfa-report-findings" }, M.t("jfa.report.findings")), findings, h("p", { class: "hint", id: "jfa-report-findings-hint" }, M.t("jfa.report.findings_hint")),
-      rows.length ? [h("h4", null, M.t("jfa.report.triage")), rows.map((x) => x.nodes)] : null,
-      h("div", { class: "actions" }, h("button", { type: "submit" }, M.t("jfa.report.send"))), status.el));
+      h("h3", { id: "jfa-report-form-title" }, M.t("jfa.report.title")), h("p", { class: "hint" }, M.t("jfa.report.hint")), form);
   }
 
   // ---- §20.8: the report's texts, redacted ------------------------------------
@@ -326,13 +406,16 @@ window.Maity = window.Maity || {};
   }
 
   // Everything this reader may do in this round, in the order of the round.
-  async function parts(ctx, r, reload) {
+  // seenBefore: seen(ctx, id) as the round view noted it before it read the round; without it, the count now.
+  // current: whether the round view's drawing these parts belong to still stands (js/jour-fixe.js).
+  async function parts(ctx, r, reload, seenBefore, current) {
+    const seen = Number.isInteger(seenBefore) ? seenBefore : seenNow(ctx, r.id);
     const me = ctx.me.id;
     const moderator = r.moderator && r.moderator.member_id === me;
     const participant = ids(r.participants).includes(me);
     const out = [];
     // One's own answer: given while the window is open, read (and, named, removed) afterwards.
-    const readers = moderator || adminTeam(ctx);
+    const readers = moderator || answerReader(ctx, r);
     if (participant && (r.status === "answering" || !readers)) out.push(await answerPart(ctx, r, reload));
     const read = readers ? await answersPart(ctx, r, reload) : { box: null, items: [] };
     if (read.box) out.push(read.box);
@@ -340,10 +423,10 @@ window.Maity = window.Maity || {};
     const open = (r.steps || []).find((s) => s.opened_at && !s.closed_at && s.kind !== "statement");
     if (r.status === "exchange" && open && (open.eligible || []).includes(me)) out.push(postsPart(ctx, r, open, reload));
     if (moderator && ctx.me.kind === "human" && r.status === "exchange") out.push(stepPart(ctx, r, reload));
-    if (moderator && ctx.me.kind === "human" && r.status === "reporting") out.push(reportPart(ctx, r, reload));
+    if (moderator && ctx.me.kind === "human" && r.status === "reporting") out.push(reportPart(ctx, r, reload, seen, current));
     out.push(reportRedactions(ctx, r, reload));
     return out.filter(Boolean);
   }
 
-  M.jourFixeAct = { parts };
+  M.jourFixeAct = { parts, seen: seenNow };
 })(window.Maity);

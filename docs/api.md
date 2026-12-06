@@ -32026,6 +32026,10 @@ Plain text only, UTF-8, no HTML, no images, no tracking.
   `content` is `true` for that kind, cut at 500 characters. A redacted
   event never reaches a mail; if it is redacted after the mail was
   sent, the mail is beyond reach and the redaction cannot follow it.
+  A notification mail waiting to be sent is rebuilt from the current
+  items when an event it quotes, or a request's or card's title it
+  shows, changed since it was built; a change committed while the mail
+  is being handed to the mail server is too late for it.
 - **Headers:** `List-Unsubscribe: <https://…/mail/unsubscribe/{token}>`
   and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058),
   for the mail's kind (a digest of several kinds: the first kind's
