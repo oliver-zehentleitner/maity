@@ -53,10 +53,11 @@ the same.
 
 **Id:** 515f27a7-79fa-4946-90a5-8747fa14aee1
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** card tsk-sgaz43qazfzx; the clean-up audit, card tsk-hgnbapyw7hnh, finding 3
 **Revisit when:** the structure card moves them into a leaf module
+**Verification:** contradicted — card tsk-kg27jk3305bn (item 4) moved `get` and `obj`, with `dangerous`, `clean`, `inline` and `quote`, into the leaf module `maity.textsafe`; `cli.py`, the runner and the other modules call them there, and `onboarding` imports the ones it uses
 
 `cli._field` was `onboarding.get` and `cli._obj` was `onboarding._dict`. The pair in `cli.py`
 is gone: it calls `onboarding.get` and `onboarding.obj` (the second renamed from `_dict`

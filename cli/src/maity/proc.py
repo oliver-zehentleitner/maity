@@ -11,6 +11,10 @@ import os
 import subprocess
 from pathlib import Path
 
+# clonecheck imports this module too; neither uses the other at load time, so the two load in
+# either order.
+from maity import clonecheck, textsafe
+
 TIMEOUT = 30.0
 NO_PROMPT = {
     "GIT_TERMINAL_PROMPT": "0",  # git: no username/password prompt
@@ -158,8 +162,6 @@ def run(
     env = {**os.environ, **NO_PROMPT, "GIT_ALLOW_PROTOCOL": allowed(transports)}
     if cmd[0] != "git":
         return _start(cmd, cwd, timeout, env)
-    from maity import clonecheck  # imports onboarding, which imports this module
-
     try:
         with clonecheck.placement_git(cwd) as pinned:
             if pinned is None:
@@ -170,10 +172,8 @@ def run(
                 target, named = _git_target(cmd, cwd)
                 found = None if named or "GIT_DIR" in os.environ else bare_layout(target)
                 if found is not None:
-                    from maity import onboarding
-
                     raise ToolRefused(
-                        f"maity runs no git here: {onboarding.inline(str(found))} is laid out"
+                        f"maity runs no git here: {textsafe.inline(str(found))} is laid out"
                         " as a bare repository, and git would read its configuration; run"
                         " the command from the clone's root"
                     )

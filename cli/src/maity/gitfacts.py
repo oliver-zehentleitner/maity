@@ -16,7 +16,7 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-from maity import proc
+from maity import clonecheck, proc, textsafe
 from maity.redact import without_userinfo
 
 
@@ -104,8 +104,6 @@ _WITHHELD = "output withheld, a proxy with credentials is set"
 def _proxy_has_credentials() -> bool:
     """Whether a proxy variable git may keep (clonecheck.ENV_PROXY) carries credentials: a
     credential is a URL's userinfo, so a value without an `@` has none."""
-    from maity import clonecheck  # imports onboarding and proc; kept out of this module's load
-
     return any("@" in os.environ.get(name, "") for name in clonecheck.ENV_PROXY)
 
 
@@ -420,10 +418,8 @@ class Retrack:
 
 def _display(value: str) -> str:
     """A branch, remote or URL as a refusal prints it: without a URL's credentials, cleaned and
-    on one line (`onboarding.inline`)."""
-    from maity import onboarding  # the renderer; kept out of this module's load
-
-    return onboarding.inline(without_userinfo(value))
+    on one line (`textsafe.inline`)."""
+    return textsafe.inline(without_userinfo(value))
 
 
 def _argument(value: str) -> str:

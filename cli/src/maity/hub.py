@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from email.message import Message
 from typing import Any
 
-from maity import __version__, onboarding, sign
+from maity import __version__, sign, textsafe
 from maity.names import GLOBAL_NAME, OWNER, OWNER_TEXT, SLUG_TEXT
 from maity.stamp import parse_stamp
 from maity.state import Secret
@@ -473,8 +473,8 @@ def _error_from(exc: urllib.error.HTTPError, what: str, end: float | None = None
     details = details if isinstance(details, dict) else {}
     # The hub's words reach a terminal: one line each, every escape shown, never acted on.
     if isinstance(code, str):
-        code = onboarding.inline(code)
-    text = f"{what}: {onboarding.inline(code or 'error')}: {onboarding.inline(message)}"
+        code = textsafe.inline(code)
+    text = f"{what}: {textsafe.inline(code or 'error')}: {textsafe.inline(message)}"
     if code == "invalid":
         text += _field_reasons(details.get("fields"))
         text += _ambiguous(details.get("mentions"))
@@ -636,7 +636,7 @@ def _charset(headers: Message, where: str) -> str:
 
 def _unknown_charset(where: str, charset: str) -> HubError:
     return HubError(
-        f"the answer from {where} names an unknown charset ({onboarding.inline(charset)})"
+        f"the answer from {where} names an unknown charset ({textsafe.inline(charset)})"
     )
 
 
@@ -663,7 +663,7 @@ def unreached(where: str, exc: OSError | http.client.HTTPException) -> HubError:
     if isinstance(exc, OSError):
         err = HubError(f"cannot reach {where}: {getattr(exc, 'reason', exc)}")
     else:
-        err = HubError(f"{where} broke off its answer ({onboarding.inline(type(exc).__name__)})")
+        err = HubError(f"{where} broke off its answer ({textsafe.inline(type(exc).__name__)})")
     err.unreached = True
     return err
 

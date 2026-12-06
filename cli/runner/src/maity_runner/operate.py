@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, hub, onboarding, state
+from maity import clonecheck, hub, state, textsafe
 from maity.redact import without_userinfo
 from maity.runner import limitread, skillop
 
@@ -57,12 +57,12 @@ def _placement_id(cfg: config.Config, which: str) -> str:
         return which
     by_agent = [p["id"] for p in known if p.get("agent") == which]
     if len(by_agent) > 1:
-        raise Refused(f"{onboarding.inline(which)} names more than one placement; use the id")
+        raise Refused(f"{textsafe.inline(which)} names more than one placement; use the id")
     if by_agent:
         return str(by_agent[0])
     if supervisor.PLACEMENT_ID.fullmatch(which):
         return which
-    raise Refused(f"no placement {onboarding.inline(which)} on this runner")
+    raise Refused(f"no placement {textsafe.inline(which)} on this runner")
 
 
 # --- logs ------------------------------------------------------------------------------------
@@ -112,7 +112,7 @@ def cmd_logs(cfg: config.Config, args: argparse.Namespace) -> int:
         if raw:
             sys.stdout.buffer.write(chunk)
         else:
-            sys.stdout.write(onboarding.clean(chunk.decode("utf-8", errors="replace")))
+            sys.stdout.write(textsafe.clean(chunk.decode("utf-8", errors="replace")))
         sys.stdout.flush()
 
     shown = 0
@@ -178,7 +178,7 @@ def _stop_all(cfg: config.Config, args: argparse.Namespace) -> int:
             assert target.backend is not None  # noqa: S101 - set by connect
             sessions = target.backend.sessions()
         except (OSError, TmuxError) as exc:
-            print(f"could not reach {target.name}: {onboarding.inline(str(exc))[:200]}")
+            print(f"could not reach {target.name}: {textsafe.inline(str(exc))[:200]}")
             missed.append(target.name)
             continue
         live = {n: s for n, s in sessions.items() if s.placement and not s.dead}
@@ -266,7 +266,7 @@ def unsaved_work(path: Path, as_user: AsUser = RUNNER) -> list[str] | None:
             return None
         if done.returncode != 0:
             return None
-        lines += [onboarding.inline(line) for line in done.stdout.splitlines() if line.strip()]
+        lines += [textsafe.inline(line) for line in done.stdout.splitlines() if line.strip()]
     return lines
 
 
@@ -370,7 +370,7 @@ def _running(cfg: config.Config, what: str = "scratch") -> set[str] | None:
     except (OSError, TmuxError) as exc:
         kept = "every scratch is kept" if what == "scratch" else "every copy is kept"
         print(f"{what:<8} none listed: the agents' sessions could not be read "
-              f"({onboarding.inline(str(exc))[:200]}), so {kept}")  # fmt: skip
+              f"({textsafe.inline(str(exc))[:200]}), so {kept}")  # fmt: skip
         return None
     return {s.placement for s in sessions.values() if s.placement}
 
@@ -438,13 +438,13 @@ def _collect_skills(cfg: config.Config, named: set[str] | None, remove: bool) ->
         if skills.KEY.fullmatch(name):
             print(f"skills   {cfg.skills_dir / skills.NAME / name}: removed")
     for what in failed:
-        print(f"skills   not removed: {onboarding.inline(what)[:200]}")
+        print(f"skills   not removed: {textsafe.inline(what)[:200]}")
     if as_user.direct:
         return  # the single layout: the agents' copy is the runner's own
     try:
         gone = as_user.skill_remove(as_user.home(), keep)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        print(f"skills   the agents' copies: not removed ({onboarding.inline(str(exc))[:200]})")
+        print(f"skills   the agents' copies: not removed ({textsafe.inline(str(exc))[:200]})")
         return
     for name in gone:
         print(f"skills   {skillop.agent_copy(as_user.home(), name)}: removed")
@@ -479,7 +479,7 @@ def _collect_scratch(cfg: config.Config, active: set[str] | None, remove: bool) 
     except (OSError, subprocess.SubprocessError) as exc:
         raise Refused(f"cannot list the scratches under {root} ({exc})") from None
     for link in sorted(skipped):  # so the operator sees why nothing behind it was cleaned
-        print(f"scratch  {onboarding.inline(str(link))}: a link, skipped (not gone into)")
+        print(f"scratch  {textsafe.inline(str(link))}: a link, skipped (not gone into)")
     for entry, kind in sorted(found):
         if entry.name in active:
             continue
@@ -487,7 +487,7 @@ def _collect_scratch(cfg: config.Config, active: set[str] | None, remove: bool) 
             print(f"scratch  {entry}: kept (a session of the placement is still there)")
             continue
         if not workspace.SCRATCH_ID.fullmatch(entry.name) or kind != "d":
-            print(f"scratch  {onboarding.inline(str(entry))}: not a placement's; left as it is")
+            print(f"scratch  {textsafe.inline(str(entry))}: not a placement's; left as it is")
             continue
         if not remove:
             print(f"scratch  {entry}: removable (the placement is not active)")
@@ -495,7 +495,7 @@ def _collect_scratch(cfg: config.Config, active: set[str] | None, remove: bool) 
         try:
             removed = scratch.remove(entry, as_user)
         except (OSError, subprocess.SubprocessError) as exc:
-            print(f"scratch  {entry}: not removed ({onboarding.inline(str(exc))})")
+            print(f"scratch  {entry}: not removed ({textsafe.inline(str(exc))})")
             continue
         if removed is None:
             continue  # gone meanwhile
@@ -569,7 +569,7 @@ def _collect(
         return False  # a placement uses it, or will
     if not credential_revoked(expected, as_user):
         return False
-    print(f"{path}  agent {onboarding.inline(record.get('agent'))}  credential revoked")
+    print(f"{path}  agent {textsafe.inline(record.get('agent'))}  credential revoked")
     extra = workspace.beside(expected, as_user)
     if extra is None or workspace.REPO in extra:  # unreadable, or `repo` is not a directory
         print(f"  not inspected (the workspace folder holds no plain clone {workspace.REPO}); "
@@ -583,7 +583,7 @@ def _collect(
     for line in work:
         print(f"  {line}")
     for name in extra:
-        print(f"  {onboarding.inline(name)} (beside the clone)")
+        print(f"  {textsafe.inline(name)} (beside the clone)")
     if not remove:
         return False
     try:
@@ -609,7 +609,7 @@ def cmd_workspace_claim(cfg: config.Config, args: argparse.Namespace) -> int:
     except workspace.Refused as refused_:
         if refused_.why:  # a resolved-path refusal (e.g. a wildcard char) explains itself
             raise Refused(refused_.why) from None
-        raise Refused(f"not <project id>/<clone>: {onboarding.inline(args.where)}") from None
+        raise Refused(f"not <project id>/<clone>: {textsafe.inline(args.where)}") from None
     as_user = _as_user(cfg)
     if not as_user.exists(place.path / ".git", "-d"):
         # A workspace folder (§15.5) holds the clone as `repo`, and is recorded as one.
@@ -622,5 +622,5 @@ def cmd_workspace_claim(cfg: config.Config, args: argparse.Namespace) -> int:
     workspace.record(cfg.state_dir, place, args.agent, args.placement or "")
     origin = workspace.origin(place.repo, as_user)
     shown = without_userinfo(origin) if origin else origin
-    print(f"recorded {place.path} for {onboarding.inline(args.agent)} (origin {shown})")
+    print(f"recorded {place.path} for {textsafe.inline(args.agent)} (origin {shown})")
     return 0
