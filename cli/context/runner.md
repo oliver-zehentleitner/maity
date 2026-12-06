@@ -9234,10 +9234,13 @@ The recipe for checking out another head without a worktree
 start with `env -u GIT_COMMON_DIR git`: a clone of the agent's clone into
 the placement's scratch, and a checkout there. It stays as it is, for the
 harnesses that are held by a sandbox and not by a command allowlist (Codex)
-or whose command grants the runner does not apply (agy). Under Claude Code
-and opencode it does not run, and nothing is changed to make it run: no
-rule form, no change to `plain_command`. There an agent reads the other
-head with `git show` and `git diff` in its own clone. The handbook says so
+or whose command grants the runner does not apply (agy), where the
+placement has a scratch: an agy session on an ssh host has none
+(`asuser.Ssh.uid`, the handbook's paragraph on `$MAITY_SCRATCH`). Under
+Claude Code and opencode it does not run (an OpenCode session has no
+scratch either), and nothing is changed to make it run: no rule form, no
+change to `plain_command`. There, and in a placement without a scratch, an
+agent reads the other head with `git show` and `git diff` in its own clone. The handbook says so
 in that section, and the agent skill (`cli/skill/maity/SKILL.md`) in one
 sentence that points there.
 
@@ -9276,9 +9279,9 @@ the other head in the clone needs none of it and covers a review.
 - A rule form without `env`: there is none. Only `env -u` or an assignment
   takes the variable away, and a granted `git clone …` alone would run
   with the variable set.
-- Dropping the recipe from the handbook: it is what Codex and agy
-  placements use, agy's because its `.git` is read-only to it (the entry
-  on agy's session settings in this file).
+- Dropping the recipe from the handbook: it is what Codex placements and
+  agy placements with a scratch use, agy's because its `.git` is read-only
+  to it (the entry on agy's session settings in this file).
 
 **Left open:** a subcommand of the CLI that makes the scratch clone outside
 the sandbox, for a checked-out other head under Claude Code and opencode.

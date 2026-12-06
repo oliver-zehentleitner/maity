@@ -277,15 +277,18 @@ Under the runner with Claude Code there is no worktree isolation:
 `EnterWorktree` and `git worktree` are denied, and from Claude Code 2.1.50
 a hook makes a subagent with `isolation: worktree` (or
 `claude --worktree`) fail to start. A worktree registered in your clone
-would stop `maity report`, `maity checkpoint` and the `maity gh` calls
-that read the branch, and your sandbox cannot remove it, so run subagents
-in the clone itself. This is a guard against mistakes, not a boundary.
+would stop `maity report` and `maity checkpoint` (not with `--no-code`),
+the `maity gh` calls that read the branch and a review result with
+`--review-file`, and your sandbox cannot remove it, so run subagents in
+the clone itself. This is a guard against mistakes, not a boundary.
 
-To look at another head in a runner's clone, add no worktree. Under Codex
-and agy, clone your clone into the scratch; under Claude Code and opencode
-that recipe does not run, so read the head with `git show` and `git diff`
-in your clone. The recipe, and what git may be in a runner's clone, are in
-the handbook's section "Git under maity".
+To look at another head in a runner's clone, add no worktree. Under Codex,
+and under agy where your placement has a scratch (`$MAITY_SCRATCH` is
+set), clone your clone into the scratch. Under Claude Code and opencode
+that recipe does not run, and an agy session on an ssh host has no
+scratch: read the head with `git show` and `git diff` in your clone
+there. The recipe, and what git may be in a runner's clone, are in the
+handbook's section "Git under maity".
 
 ## When a call breaks off
 
