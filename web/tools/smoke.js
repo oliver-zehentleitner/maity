@@ -2033,11 +2033,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(throws(() => win.Maity.dom.h("a", { href: "javascript:alert(1)" })), "h() refuses a javascript: href");
   expect(throws(() => win.Maity.dom.h("a", { onclick: "alert(1)" })), "h() refuses a string handler");
   // M.dom.svg, the one SVG builder (tsk-0911am9f8bre): only the passive shapes the views draw, by
-  // their exact names; no handler, link, style or namespaced attribute; an ordinary drawing still
+  // their exact names, so an inert shape with a prefix ("svg:path") is refused as much as an active
+  // one; no handler, link, style or namespaced attribute, in any case; an ordinary drawing still
   // builds, null leaving an attribute out.
   const svgRefused = [["path", { onclick: "alert(1)" }], ["path", { onLoad: () => {} }], ["path", { HREF: "#x" }],
     ["path", { "xlink:href": "#x" }], ["path", { style: "fill:red" }], ["path", { "xml:base": "x" }],
-    ["script", {}], ["SCRIPT", null], ["foreignObject", {}], ["svg:script", {}], ["x:foreignObject", {}], ["style", {}],
+    ["path", { OnClick: "x" }], ["path", { "XLink:HREF": "#x" }], ["path", { StYlE: "fill:red" }],
+    ["script", {}], ["SCRIPT", null], ["foreignObject", {}], ["svg:script", {}], ["x:foreignObject", {}], ["svg:path", {}], ["svg:circle", {}], ["style", {}],
     ["set", { attributeName: "href", to: "javascript:alert(1)" }], ["animate", {}], ["animateTransform", {}], ["animateMotion", {}],
     ["discard", {}], ["mpath", {}], ["handler", {}], ["a", {}], ["use", {}], ["image", {}], ["feImage", {}], ["Path", {}], ["g", {}]];
   const svgLetThrough = svgRefused.filter(([tag, attrs]) => !throws(() => win.Maity.dom.svg(tag, attrs)));
