@@ -544,8 +544,10 @@ def test_release_show_picks_the_one_in_flight(
         "tsk-0010  0.1.0  in_progress  ready: no",
         "  blocking: pr_open pr=3",
         "  blocking: checklist_open item=chk-2",
-        "  [x] chk-1  CHANGELOG has a section",
-        "  [ ] chk-2  live version equals the tag",
+        "  [x] chk-1",
+        "    > CHANGELOG has a section",
+        "  [ ] chk-2",
+        "    > live version equals the tag",
     ]
 
 
