@@ -365,6 +365,55 @@ def seed_onboarding(conn: Connection, project: Any) -> None:
     conn.execute(insert(t.briefing_text_version).values(at=now, **values))
 
 
+# The rollback mirror, until 0.1.6 (hub/context/briefings.md 6488d96d): the setting's
+# `briefing` is kept equal to the `project` text, never read and never shown
+# (`onboarding.settings` leaves it out; the setting refuses it as `moved`). A 0.1.4 hub, after
+# a rollback or beside this one in a rolling deploy, copies the setting's `briefing` into
+# the `project` text after any change of the setting, its check-in alone included; with the
+# copy equal, that write changes nothing. A removed text (a null version) and an empty one,
+# which `parse` stores as a removal, have no copy: 0.1.4 writes `markdown or None`, a removal
+# of a removed text, which `write` leaves as it is.
+MIRROR_DEFAULT = {"check_in_with": "coordinator"}
+
+
+def project_markdown(conn: Connection, project_id: str) -> str | None:
+    """The `project` text as it applies, None where none is set or it was removed."""
+    c = t.briefing_text.c
+    found: str | None = conn.execute(
+        select(c.markdown).where(c.scope == PROJECT, c.scope_id == project_id, c.path == "project")
+    ).scalar()
+    return found or None
+
+
+def mirrored(value: Any, markdown: str | None) -> Any:
+    """The onboarding setting `value` with its `briefing` copy set to `markdown`, or removed. A
+    project without the key that has a text gets the default setting with the copy: it reads as
+    the default on both versions (`{"check_in_with": "coordinator"}`)."""
+    if not isinstance(value, dict):
+        if markdown is None:
+            return value
+        value = dict(MIRROR_DEFAULT)
+    out = {k: v for k, v in value.items() if k != "briefing"}
+    if markdown is not None:
+        out["briefing"] = markdown
+    return out
+
+
+def mirror_onboarding(conn: Connection, project_id: str) -> None:
+    """After a write of the `project` text: the setting's copy follows it, silently (no version
+    of the setting, no event: no member reads it). The caller holds the project's lock."""
+    row = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+    settings = dict(row.settings or {})
+    value = mirrored(settings.get("onboarding"), project_markdown(conn, project_id))
+    if value == settings.get("onboarding"):
+        return
+    if value is None:
+        settings.pop("onboarding", None)
+    else:
+        settings["onboarding"] = value
+    conn.execute(update(t.project).where(t.project.c.id == project_id).values(settings=settings))
+
+
 def warnings_of(changed: list[Text]) -> list[dict[str, str]]:
     """The red team's guide (§6.28): set or removed, the change applies and is answered with
     this warning, since that text is today the only guard on its targets."""

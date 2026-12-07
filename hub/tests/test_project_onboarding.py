@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
+from maity_hub import events as hub_events
 from maity_hub import onboarding
 from maity_hub import tables as t
 from maity_hub.db import downgrade, migrate
@@ -191,7 +192,7 @@ def test_a_briefing_stored_before_the_move_is_never_shown_and_becomes_the_projec
 ) -> None:
     """A setting an older pod wrote with a briefing (§6.28): `GET` shows none, so a read sent
     back is not refused; the agent still gets it as its `project` layer; a change of the setting
-    makes it the `project` text first and drops it from the setting."""
+    makes it the `project` text first and keeps it in the setting as that text's rollback copy."""
     with migrated.begin() as conn:
         conn.execute(
             t.project.update().values(
@@ -206,10 +207,91 @@ def test_a_briefing_stored_before_the_move_is_never_shown_and_becomes_the_projec
     assert put(owner, {"check_in_with": "trust:owner"}).status_code == 200
     with migrated.connect() as conn:
         stored = conn.execute(select(t.project.c.settings)).scalar_one()["onboarding"]
-    assert "briefing" not in stored
+    assert stored["briefing"] == "Left here."  # the rollback copy (§6.1), never shown
+    assert (
+        "briefing" not in owner.get("/projects/maintainer/maity").json()["settings"]["onboarding"]
+    )
     text = owner.get("/projects/maintainer/maity/briefings").json()["project"]
     assert text["markdown"] == "Left here."
     assert flow.text_of(agent.resume().json()["membership"], "project") == "Left here."
+
+
+# --- the rollback copy, until 0.1.6 (§6.1, hub/context/briefings.md 6488d96d) ----------------
+
+
+def stored_onboarding(engine: Engine) -> Any:
+    with engine.connect() as conn:
+        return (conn.execute(select(t.project.c.settings)).scalar_one() or {}).get("onboarding")
+
+
+def canonical(engine: Engine) -> str | None:
+    """The `project` text as it applies: None where none is set or it was removed."""
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(t.briefing_text.c.markdown).where(
+                t.briefing_text.c.scope == "project", t.briefing_text.c.path == "project"
+            )
+        ).first()
+    return row.markdown if row is not None else None
+
+
+def old_copy_back(engine: Engine, by: str) -> None:
+    """What a 0.1.4 hub does after any change of the onboarding setting, its check-in alone
+    included (`routes/briefings.from_onboarding` at c7a638b9): the setting's `briefing`, or a
+    removal for none or an empty one, written as the next `project` text."""
+    from maity_hub import briefing_texts
+
+    value = stored_onboarding(engine)
+    markdown = (value or {}).get("briefing") if isinstance(value, dict) else None
+    with hub_events.transaction(engine) as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+        briefing_texts.write(
+            conn, "project", project_id, "project", markdown or None, ("human", by)
+        )
+
+
+def assert_mirrored(engine: Engine) -> None:
+    value = stored_onboarding(engine)
+    copy = value.get("briefing") if isinstance(value, dict) else None
+    assert copy == canonical(engine), (value, canonical(engine))
+    assert copy != ""  # an empty text is a removal: no copy
+
+
+def test_the_setting_keeps_a_copy_of_the_project_text_on_every_write_path(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The copy equals the `project` text after every write: so a 0.1.4 hub that copies the
+    setting back after a check-in change (a rollback, or a rolling deploy) changes nothing."""
+    target = flow.agent(make_client, owner)
+    assert stored_onboarding(migrated) is None  # no key and no text: nothing to copy
+
+    def step(write: Any) -> None:
+        answer = write()
+        assert answer.status_code == 200, answer.text
+        assert_mirrored(migrated)
+        before = canonical(migrated)
+        old_copy_back(migrated, owner.id)  # an old hub's next check-in change
+        assert canonical(migrated) == before
+        shown = owner.get("/projects/maintainer/maity").json()["settings"]["onboarding"]
+        assert "briefing" not in shown  # never read or shown
+
+    step(lambda: flow.project_text(owner, "First."))  # a text where the key was absent
+    assert stored_onboarding(migrated) == {"check_in_with": "coordinator", "briefing": "First."}
+    step(lambda: flow.project_text(owner, "Second."))
+    step(lambda: put(owner, {"check_in_with": target.id}))  # an onboarding write
+    step(lambda: owner.delete(f"/projects/maintainer/maity/members/{target.id}"))  # removal
+    assert stored_onboarding(migrated)["check_in_with"] == "coordinator"
+    step(lambda: put(owner, None))  # back to the default, with the copy
+    step(lambda: put(owner, {}))  # no check-in, with the copy
+    step(lambda: flow.project_text(owner, None))  # a removal: a null version, no copy
+    assert (
+        canonical(migrated) is None
+        and "project" not in owner.get("/projects/maintainer/maity/briefings").json()
+    )
+    step(lambda: flow.project_text(owner, "Third."))
+    step(lambda: owner.patch("/projects/maintainer/maity/briefings", {"project": {"markdown": ""}}))
+    assert canonical(migrated) is None  # an empty text is a removal: no copy either
+    step(lambda: put(owner, {"check_in_with": "trust:admin"}))
 
 
 @pytest.mark.parametrize("token", ["agt-not-a-member", "hum-not-a-member", "role:nonsense"])

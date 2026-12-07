@@ -1375,15 +1375,10 @@ def patch_project(
                 )
                 restricted_before = restricted.resolve(conn, project)
             if "onboarding" in named:
+                # Also the rollback copy of the `project` text, until 0.1.6 (§6.1).
                 changed, stored, announcement = onboarding.replace_setting(
                     conn, project, body.settings.onboarding, mine.id
                 )
-                if changed:
-                    from maity_hub import briefing_texts
-
-                    # A briefing an older pod left in the setting becomes the `project` text
-                    # before the setting is written without it (§6.28).
-                    briefing_texts.seed_onboarding(conn, project)
                 dumped["onboarding"] = stored
                 if changed:
                     settings_changed["settings.onboarding"] = announcement

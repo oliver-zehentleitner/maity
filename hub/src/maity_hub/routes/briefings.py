@@ -3,8 +3,8 @@
 
 A change of a text emits `briefing_changed` in every project it reaches and tells the owner of
 each other owner's agent there of a layer it changes (`briefing_firewall`). A project's own
-briefing is its `project` text alone: the onboarding setting refuses a `briefing` as `moved`
-(§6.1).
+briefing is its `project` text: the onboarding setting refuses a `briefing` as `moved` (§6.1)
+and keeps, until 0.1.6, an unread copy of it for a rollback (`briefing_texts.mirrored`).
 """
 
 from __future__ import annotations
@@ -195,8 +195,12 @@ def write_project(
     by: tuple[str, str | None],
     actor: Any,
 ) -> list[Text]:
-    """A project's texts, under its lock."""
-    return apply(conn, PROJECT, project.id, changes, by, [project.id], lambda _: actor)
+    """A project's texts, under its lock; a change of the `project` text also into the
+    onboarding setting's rollback copy, which nothing reads (until 0.1.6, §6.1)."""
+    changed = apply(conn, PROJECT, project.id, changes, by, [project.id], lambda _: actor)
+    if any(text.path == "project" for text in changed):
+        briefing_texts.mirror_onboarding(conn, project.id)
+    return changed
 
 
 @router.get("/projects/{owner}/{slug}/briefings")

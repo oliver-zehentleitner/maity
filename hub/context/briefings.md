@@ -140,8 +140,9 @@ in one step: `membership.guide` and the one-text fields
 (`briefing_source`, `briefing_by`, `briefing_version`) are gone from the
 packet and from the view of §19.3.1, and `legacy` is deleted. A
 `briefing` in `settings.onboarding` is `invalid` with `"moved"`; the
-setting no longer shows a stored briefing, and the mirror that kept the
-setting and the `project` text one text is gone. The CLI renders the
+setting no longer shows a stored briefing, and the setting no longer feeds
+the `project` text; until 0.1.6 it keeps an unread copy of it for a rollback
+(6488d96d). The CLI renders the
 layers in the same pull request, and still renders an older hub's packet
 its old way. `docs/api.md` §1.6 names this as the second exception to "no
 change of meaning within `v1`".
@@ -168,6 +169,42 @@ first") reach them.
   until a removal that is a break anyway.
 - `v2` under its own path, as §1.6 says for a change of meaning: a second
   API for one field during the beta.
+
+## Until 0.1.6 the onboarding setting keeps an unread copy of the `project` text, so a 0.1.4 hub cannot clear the briefing
+
+**Id:** 6488d96d-1f5d-4c9b-9470-a033caaacece
+**Type:** decision
+**Type:** workaround
+**Status:** active
+**Evidence:** confirmed
+**Source:** review finding on PR #2512 (second review leg, round 1: a 0.1.4 writer cleared the project briefing after a check-in-only edit, reproduced on a SQLite archive of the base); the lead's decision on the proposal, 2026-12-07 (card tsk-dm49920zkhdq)
+**Revisit when:** 0.1.6 drops the mirror
+**See:** briefings.md#the-packet-carries-the-layers-and-the-onboarding-setting-refuses-the-briefing-a-break-within-v1-without-a-transition — 53eaada3-8f9e-4884-9d8a-31a4106bb60c — as of 2026-12-07
+
+`settings.onboarding.briefing` is kept equal to the `project` text on every write of that
+text (`routes/briefings.write_project` → `briefing_texts.mirror_onboarding`), every write of
+the onboarding setting and every removal of a named check-in target
+(`onboarding.replace_setting` → `briefing_texts.mirrored`). The copy is never read: `GET`
+leaves it out, the assembly reads the `project` text, and a `briefing` in a `PATCH` is still
+refused as `moved`. A removed text and an empty one (which `parse` stores as a removal) have no
+copy. It is written silently: no version of the setting, no event. A project without the key
+that gets a text gets `{"check_in_with": "coordinator"}` with the copy, which reads as the
+default on both versions.
+
+**Reason:** a 0.1.4 hub writes the setting's `briefing` (or a removal, for none or an empty
+one) as the next `project` text after any change of the onboarding setting, its check-in alone
+included (`routes/briefings.from_onboarding` at c7a638b9). Without the copy, after a rollback,
+or while 0.1.4 and 0.1.5 pods run side by side in a rolling deploy, an edit of the check-in on
+the old hub removed or overwrote the briefing the new one had written. With the copy equal,
+that write is a no-op (`briefing_texts.write` changes nothing for the same text, nor for a
+removal of a removed text). The mirror goes in 0.1.6, when no supported version reads the
+setting's briefing any more.
+
+**Rejected alternative:** a reconcile step on the upgrade page only: copy every project's
+text into the setting by SQL before a downgrade, and change no check-in until then. It cannot
+cover a rolling deploy, where both versions write at once and there is no moment to act in; it
+needs JSON SQL that differs between PostgreSQL, MariaDB and SQLite; and 0.1.4 offers no API to
+restore the copy (re-saving the same `project` text there is a no-op that copies nothing).
 
 ## An agent with trust `outside` gets no project briefing layer
 

@@ -34,5 +34,7 @@
 - hub: BREAKING: `settings.onboarding.briefing` is refused as `invalid` with
   `details.fields["settings.onboarding.briefing"]: "moved"`; the project's
   briefing is its `project` text (`PATCH /projects/{owner}/{slug}/briefings`).
-  `GET` no longer shows a briefing in the setting, and the hub no longer keeps
-  the setting and the `project` text one text.
+  `GET` no longer shows a briefing in the setting, and the setting no longer
+  feeds the `project` text. Until 0.1.6 the hub keeps an unread copy of the
+  `project` text in the stored setting, never returned, so a rollback to
+  0.1.4, or a rolling deploy beside it, cannot clear the briefing.

@@ -7813,9 +7813,15 @@ the `PATCH` is written; the project's briefing is its `project` text,
 set with `PATCH /projects/{owner}/{slug}/briefings`. `GET` shows no
 `briefing` in the setting, also where one was stored there before the
 move (a read sent back is never refused for it); the migration of the
-texts copied each such briefing into the project's `project` text. A
-change of the setting drops a briefing still stored in it, after it was
-made the `project` text where none existed. The maintainer allowed this
+texts copied each such briefing into the project's `project` text, and a
+change of the setting first makes a briefing still stored there the
+`project` text where none exists. Until 0.1.6 the hub keeps a copy of the
+`project` text in the stored setting, written on every change of that
+text or of the setting and never read or returned, so that a 0.1.4 hub
+(after a rollback, or beside this one in a rolling deploy), which copies
+the setting's briefing back into the `project` text after any change of
+the setting, writes the same text; a removed or empty text has no copy.
+The maintainer allowed this
 break without a transition during the beta (req-yg92aqzf1knw,
 2026-12-07); until then the setting took the briefing and the hub kept
 it and the `project` text one text.
