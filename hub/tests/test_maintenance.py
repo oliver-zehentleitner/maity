@@ -374,28 +374,40 @@ def test_the_503_page_never_waits_for_the_frames_read(
     make_client: ClientFactory, admin: flow.Human, now: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # #1721's review (v5vp): with the pool used up, the frame's read would wait for the pool's
-    # timeout. The read is held here until the page has answered; the page does not wait for it.
+    # timeout. The read is held here until the pages have answered; the page does not wait for it.
+    # The proof is the order of events, not a duration (tsk-trp5sq63fkkv: three pages took 2.01 s
+    # on a loaded runner against a bound of 2 s): the read ends only when this test lets it go,
+    # so pages that answer while it is still held did not wait for it. A page that waits answers
+    # only after `hold`, the one bound left: it ends a failing run and is no measure of the page.
+    hold = 30.0
     put(admin)
     running(now)
-    held = threading.Event()
+    let_go = threading.Event()
+    reading = threading.Event()  # the read has begun
+    ended = threading.Event()  # the read has returned, let go or after `hold`
     reads: list[int] = []
 
     def frame_of(_engine: Engine) -> FrameInputs:
         reads.append(1)
-        held.wait(10)
+        reading.set()
+        let_go.wait(hold)
+        ended.set()
         raise TimeoutError("no pooled connection")
 
     monkeypatch.setattr(maintenance, "frame_of", frame_of)
     try:
         client = make_client()
-        started = time.monotonic()
         for _ in range(3):
             page = client.get("/explore")
             assert page.status_code == 503 and 'class="product-line"' in page.text
-        assert time.monotonic() - started < 2, "the 503 waited for the frame's read"
-        assert len(reads) <= 1  # one read at a time, not one per refused request
+        assert not ended.is_set(), "the 503 waited for the frame's read"
+        # The read the pages did not wait for is a real one: begun, and still held now.
+        assert reading.wait(hold), "no read of the frame was started"
+        assert not ended.is_set()
+        assert len(reads) == 1  # one read at a time, not one per refused request
     finally:
-        held.set()
+        let_go.set()
+    assert ended.wait(hold), "the held read did not end once let go"
 
 
 def test_a_visitor_at_explore_gets_the_503_page_with_the_pool_used_up(

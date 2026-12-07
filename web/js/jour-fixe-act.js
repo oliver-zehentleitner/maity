@@ -17,8 +17,8 @@ window.Maity = window.Maity || {};
 
   const FIELDS = [["went_well", () => M.t("jfa.q.went_well")], ["went_badly", () => M.t("jfa.q.went_badly")], ["would_help", () => M.t("jfa.q.would_help")]];
   const TEXT_MAX = 4096, ALL_MAX = 12288;
-  // Bytes of UTF-8, as the hub counts them: each escaped byte one.
-  const bytes = (s) => encodeURIComponent(s || "").replace(/%[0-9A-F]{2}/g, "x").length;
+  // Bytes of UTF-8, as the hub counts them.
+  const bytes = (s) => M.fmt.utf8Length(s || "");
   const REFUSALS = {
     jour_fixe_answered: () => M.t("jfa.refused.answered"), jour_fixe_state: () => M.t("jfa.refused.state"),
     not_participant: () => M.t("jfa.refused.not_participant"), not_eligible: () => M.t("jfa.refused.not_eligible"),

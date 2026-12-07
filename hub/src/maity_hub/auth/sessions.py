@@ -79,9 +79,15 @@ def describe(user_agent: str | None) -> tuple[str | None, str | None]:
     return browser, system
 
 
-def good_standing(row: Any) -> bool:
+def good_standing(row: Any, *, account_status: str) -> bool:
     """§2.6.5: signed in by password, or its sign-in confirmed from another session; and
-    since §2.8.2 a sign-in that included the second factor, whatever its first."""
+    since §2.8.2 a sign-in that included the second factor, whatever its first. Never while
+    the session's account waits for approval, however the session was made (§2.7.5):
+    `account_status` is that account's, as it is now (`caller.account_status_of`). Any
+    status other than `active` answers as `pending` does, so one added later gives no good
+    standing until this rule says so."""
+    if account_status != "active":
+        return False
     return bool(
         row.method in ("password", "register")  # a registration gave its password too
         or row.confirmed_at is not None
@@ -107,6 +113,8 @@ def view(
     current: str | None,
     now: datetime,
     sign_ins: dict[str, Any] | None = None,
+    *,
+    account_status: str,
 ) -> dict[str, Any]:
     finished = ended(row, now)
     record = (sign_ins or {}).get(row.public_id)
@@ -121,7 +129,7 @@ def view(
         "os": row.os,
         "ip": None if finished else row.ip,
         "approved_by": row.approved_by,
-        "good_standing": good_standing(row),
+        "good_standing": good_standing(row, account_status=account_status),
         "confirmed_at": ts(row.confirmed_at) if row.confirmed_at else None,
         "confirmed_by": row.confirmed_by,
         "second_factor": row.second_factor is not None,
@@ -162,11 +170,12 @@ def listing(conn: Connection, human_id: str, current: str, *, with_ended: bool) 
     return shown
 
 
-def refusal(actor: Any, target: Any, now: datetime) -> str | None:
-    """Why `actor` may not end `target`, or None (§2.6.5 "Who may end which session")."""
-    if actor.id_hash == target.id_hash or good_standing(actor):
+def refusal(actor: Any, target: Any, now: datetime, *, account_status: str) -> str | None:
+    """Why `actor` may not end `target`, or None (§2.6.5 "Who may end which session"). Both
+    are sessions of one human, whose `account_status` it is."""
+    if actor.id_hash == target.id_hash or good_standing(actor, account_status=account_status):
         return None
-    if good_standing(target):
+    if good_standing(target, account_status=account_status):
         return "not_in_good_standing"
     if now - actor.created_at < YOUNG and target.created_at < actor.created_at:
         return "session_too_new"
@@ -340,18 +349,27 @@ def _signed_in(conn: Connection, human_id: str, public_id: str, now: datetime) -
     records.session_created(conn, human_id, data)
 
 
-def complete_in_place(conn: Connection, row: Any) -> None:
+def complete_in_place(conn: Connection, row: Any) -> bool:
     """A session held at enrolment whose reason went away completes its sign-in as it
-    is, without a new cookie: it never gave a second factor to rotate for."""
+    is, without a new cookie: it never gave a second factor to rotate for.
+
+    Conditional on the row still owing the step and not ended, as `complete_sign_in` is:
+    `row` is what authentication read, and the session may have been ended since ("End my
+    other sessions", a password change). False when it was: an ended session completes
+    nothing and is no sign-in. True when the sign-in is complete, by this call or by another
+    call of the session that came first."""
+    c = t.human_session.c
     done = conn.execute(
         update(t.human_session)
-        .where(
-            t.human_session.c.id_hash == row.id_hash, t.human_session.c.sign_in_complete.is_(False)
-        )
+        .where(c.id_hash == row.id_hash, c.sign_in_complete.is_(False), c.ended_at.is_(None))
         .values(state="full", sign_in_complete=True)
     )
     if done.rowcount == 1:
         _signed_in(conn, row.human_id, row.public_id, clock.now())
+        return True
+    # Read after the update, so it is the row as the update found it (READ COMMITTED).
+    found = conn.execute(select(c.ended_at).where(c.id_hash == row.id_hash)).first()
+    return found is not None and found.ended_at is None
 
 
 def complete_sign_in(conn: Connection, row: Any, second_factor: str | None) -> tuple[str, str]:

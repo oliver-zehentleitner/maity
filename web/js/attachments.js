@@ -76,7 +76,7 @@ window.Maity = window.Maity || {};
   // The image type the hub would read from these bytes (§8.7: PNG, JPEG,
   // WebP or GIF), or null.
   async function imageType(file) {
-    const sniffed = M.dom.sniffImage ? await M.dom.sniffImage(file) : null;
+    const sniffed = await M.dom.sniffImage(file);
     if (sniffed) return sniffed;
     // GIF87a or GIF89a whole, as the hub sniffs it: any other GIF8… is no image there.
     const b = new Uint8Array(await file.slice(0, 6).arrayBuffer());
@@ -468,5 +468,6 @@ window.Maity = window.Maity || {};
 
   M.attachments = {
     // The hub is asked again whether it keeps files (the smoke test's hubs).
-    forget: () => { hubOff = false; }, picker, render, markDeleted, pendingPanel, sizeOf, said };
+    // sizeOf is read outside this file only by tools/smoke.js ("attachments: sizes stay as they read").
+    forget: () => { hubOff = false; }, picker, render, markDeleted, pendingPanel, sizeOf };
 })(window.Maity);

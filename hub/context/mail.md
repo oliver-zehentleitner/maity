@@ -327,15 +327,16 @@ from elsewhere, and no script runs before there is an account.
   this shell copies use the system fonts and one inline style, so the page would look unlike
   the pages it links, and it would need its policy widened for the hub's own fonts and sheet.
 
-## The account mails of registration and the invitation's mail are queued only while mail is ready, in English, tied to an account only where one holds the address
+## The account mails of registration and the invitation's mail are queued only while mail is ready, the invitation's in English, tied to an account only where one holds the address
 
 **Id:** 158a003c-a0d6-4ac3-a2b7-eb407292b247
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** `docs/api.md` §2.7.5, §3.4, §16.2, §18.5; implementation of the `TODO(#280)` mails (tsk-pb3vs6d65800) and its review (#776), 2026-10-30
-**Revisit when:** the registration keeps the person's language past the confirmation, or the security budget is counted per recipient
+**Source:** `docs/api.md` §2.7.5, §3.4, §16.2, §18.5; implementation of the `TODO(#280)` mails (tsk-pb3vs6d65800) and its review (#776), 2026-10-30; the language of the account mails re-checked on card tsk-fr6hmpdabmgr, 2026-12-07
+**Revisit when:** the invitation's mail is to go out in a language other than English, or the security budget is counted per recipient
 **See:** mail.md#mails-anyone-can-send-to-an-address-have-budgets-of-their-own-and-wait-over-them-verification-and-invitation — d3113259-e9eb-4321-8a8a-70080feaf52b — as of 2026-11-18
+**See:** mail.md#the-registrations-decision-mails-go-out-in-the-persons-language-read-before-the-account-is-deleted — 789c2e92-d389-415a-a36d-8ba7c46819eb — as of 2026-12-07
 
 The approval, rejection and expiry mails of registration (`registration_accounts._mail`) and the
 invitation's mail (`invitation_mail.send`) are queued only when mail is complete and enabled
@@ -349,8 +350,13 @@ the rest of this entry stands. A rejection's or an expiry's mail has no `human_i
 everything it made are deleted in the same transaction, and the address was read before. The
 invitation's mail is tied to an account only where one holds the address as verified (or disabled),
 so a disabled address stops it as it stops that account's other mail (§18.7); most often nobody
-holds it yet. The texts are English: at the decision the hub no longer knows the person's language,
-which only the pending registration kept. What the hub did not write (the operator's reason, the
+holds it yet. The invitation's mail is English. The registration's account mails were English too
+when this entry was written, because at the decision the hub no longer knew the person's language,
+which only the pending registration kept. That part has moved: the completion now stores the
+interface language on the account, which was this entry's revisit trigger, and the three account
+mails follow the person's language as the entry "The registration's decision mails go out in the
+person's language, read before the account is deleted" (789c2e92) records. The queuing rule, the
+budget and the missing `human_id` stand for them as written here. What the hub did not write (the operator's reason, the
 inviter's and the project's names, the note) goes through `mail.text.defang` and `mail.text.quoted`, so
 the only links are the hub's own (§18.5).
 
@@ -361,8 +367,42 @@ the inviter passes the link on; the account mails follow the same rule so the tw
 **Rejected alternatives:**
 - Queue them whatever the mail setting says, as the outbox holds every mail while mail is off:
   delivers stale news once mail comes back.
-- Mail in the registration's language: the account registration does not keep it; keeping it would
-  need a column and a migration for four mails the card asked to have in English.
+- Mail in the registration's language, as things were on 2026-10-30: the account registration did
+  not keep it; keeping it would have needed a column and a migration for four mails the card asked
+  to have in English. For the three account mails this no longer holds, since the account itself
+  keeps the language (789c2e92); for the invitation's mail it stands.
+
+## The registration's decision mails go out in the person's language, read before the account is deleted
+
+**Id:** 789c2e92-d389-415a-a36d-8ba7c46819eb
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer decision, 2026-12-07, on card tsk-fr6hmpdabmgr (item 4); `docs/api.md` §2.7.5, §6.2; `registration_accounts.approve`, `remove`, `_ending`
+**Revisit when:** a rejection or an expiry builds its mail where the account's rows are already gone, or the invitation's mail is to follow a language too
+**See:** mail.md#the-account-mails-of-registration-and-the-invitations-mail-are-queued-only-while-mail-is-ready-the-invitations-in-english-tied-to-an-account-only-where-one-holds-the-address — 158a003c-a0d6-4ac3-a2b7-eb407292b247 — as of 2026-12-07
+**See:** notifications.md#the-hubs-own-words-live-in-one-catalog-per-language-read-through-one-rule — 5fa1d7c2-8e34-4b6a-9c07-1d3e8f20ab46 — as of 2026-12-07
+
+The three mails after a registration decision (approved, rejected, not approved in time; §2.7.5)
+take subject and body from the catalog section `registration_mail`, in the language
+`text_language.text_language` gives for the account: its interface language, while that is unset
+its `language` if that is one of the portal's ten, else English (§6.2). The English texts are the
+ones sent before, unchanged. An approval reads the language when it queues the mail. A rejection and
+an expiry delete the account and its settings row in the transaction that queues the mail, so
+`remove` reads the language first, before the deletes, as it keeps the address. The rejection's
+body is two whole catalog texts, one with the operator's reason and one without, as 5fa1d7c2 has it
+for every text of the catalog. This replaces the English of 158a003c for these three mails: that
+entry named its own revisit trigger, the registration keeping the person's language past the
+confirmation, and the completion now stores the interface language on the account. Its queuing
+rule, its budget and the invitation's mail in English stand.
+
+**Reason:** §6.2 already states the rule for every text the hub composes for a human, and at the
+decision the account exists, so the rule can be asked of it like of any other account.
+
+**Rejected alternative:** `registration_mail.language_of`, the picker of the confirmation mail,
+applied to the stored interface language: it falls back to English whenever no interface language
+is stored, also for a person whose `language` the portal has, so the three mails would follow
+another rule than §6.2 gives for the same human.
 
 ## The registration's link page stands in the frame of the pages without a session, like the sign-in link's page
 

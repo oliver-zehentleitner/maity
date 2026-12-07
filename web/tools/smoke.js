@@ -8600,6 +8600,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(plRow("plc-0001")).includes("Session: tmux -S /var/lib/maity-runner/tmux.sock attach") && text(plRow("plc-0001")).includes("Logs: maity-runner logs plc-0001")
     && plRow("plc-0001").querySelectorAll(".placement-command").length === 2 && plRow("plc-0001").querySelectorAll(".placement-command button").every((b) => b.textContent === "Copy")
     && !text(plRow("plc-0002")).includes("Session:"), "placements: the runner's owner sees how to look at it, each command in its box with Copy");
+  // A command's Copy through the one helper (tsk-tpm9f3ct6nnz, #43: M.dom.copyButton, each place its own words and
+  // ways): Copied, or its own words when the browser refuses the clipboard, and Copy again after two seconds either
+  // way. The case waits out the two seconds once, on the real clock: no timer of the page is touched.
+  {
+    const cpNav = ctx.navigator;
+    const cpButton = plRow("plc-0001").querySelector(".placement-command button");
+    const cpCommand = cpButton.parentNode.querySelector("code").textContent;
+    ctx.copied = null;
+    cpButton.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpDone = [ctx.copied === cpCommand, cpButton.textContent];
+    ctx.navigator = { clipboard: { writeText: () => Promise.reject(new Error("denied")) } };
+    cpButton.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpFailed = cpButton.textContent;
+    ctx.navigator = cpNav;
+    await new Promise((r) => setTimeout(r, 2100));
+    expect(JSON.stringify(cpDone) === JSON.stringify([true, "Copied"]) && cpFailed === "Copy failed: select the text" && cpButton.textContent === "Copy",
+      "placements: a command's Copy says Copied, or its own words when the copy is refused, and reads Copy again after two seconds " + JSON.stringify([cpDone, cpFailed, cpButton.textContent]));
+  }
   expect(plRow("plc-0003").querySelector(".placement-state").classList.contains("pill-bad") && plRow("plc-0004").querySelector(".placement-consent").classList.contains("pill-warn"),
     "placements: the state is a pill, a failure red, a consent waiting amber");
   // Why the runner acted (§15.7 `reported.finding`, tsk-q96rs34sf581): the cause in words, when it was
@@ -13636,6 +13654,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(raForm() && byId("jfa-limits").hidden && text(main).includes("What went well?"), "jour fixe answer: the three questions, the limits of anonymity not shown yet");
     raForm().dispatch("submit"); await tick();
     expect(!raPosts.length && text(raForm()).includes("write at least one of the three"), "jour fixe answer: an empty answer is said before anything is sent");
+    // A lone surrogate in an answer, which a paste can leave (tsk-tpm9f3ct6nnz, #44): the bytes are counted, never
+    // thrown on. The count threw URIError inside the submit handler: nothing was sent and nothing was said.
+    {
+      const raThrown = [];
+      const raOnThrown = (err) => { raThrown.push(String((err && err.message) || err)); };
+      process.on("unhandledRejection", raOnThrown);
+      const raPostLone = win.Maity.api.post;
+      let raLoneSent = null;
+      win.Maity.api.post = (p, b) => { raLoneSent = b; return Promise.reject(new win.Maity.api.ApiError("went_well holds a lone surrogate", 400, p, "invalid")); };
+      byId("jfa-went_well").value = "a\ud800b";
+      raForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+      win.Maity.api.post = raPostLone;
+      const raLoneShort = !!raLoneSent && raLoneSent.went_well === "a\ud800b" && !!raForm();
+      // 3 bytes for the lone surrogate and 1366 three-byte characters: 4101 bytes, over the 4 KiB of one text.
+      byId("jfa-went_well").value = "\ud800" + "€".repeat(1366);
+      raForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+      process.removeListener("unhandledRejection", raOnThrown);
+      expect(!raThrown.length && raLoneShort && !raPosts.length && text(raForm()).includes("at most 4 KiB each, 12 KiB together"),
+        "jour fixe answer: a lone surrogate is counted as 3 bytes, a short answer sent and one over 4 KiB said, nothing thrown " + JSON.stringify(raThrown));
+      byId("jfa-went_well").value = "";
+    }
     byId("jfa-anonymous").checked = true; byId("jfa-anonymous").dispatch("change");
     expect(!byId("jfa-limits").hidden && text(byId("jfa-limits")).includes("Small rounds"), "jour fixe answer: answering anonymously shows what anonymity does not cover, first");
     byId("jfa-went_well").value = "The board is clear.";
@@ -18893,6 +18932,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && /^https:\/\/join\.example\.org\/i\/fx\d{20}$/.test(byId("invite-url").value) && text(ivBox().querySelector(".invite-issued")).includes("This link is shown only now")
     && btn(ivBox(), "Copy") && ivItems().length === 5 && ivItems()[0].endsWith(":open") && text(ivBox().querySelectorAll("li.invite-item")[0]).includes("via join.example.org"),
     "invite: created via the join host, the link shown once with Copy, the list grows and says which link went out");
+  // The link's Copy when the browser refuses the clipboard (tsk-tpm9f3ct6nnz, #43: one helper, M.dom.copyButton, each
+  // place its own words and ways): it says its own words, selects the link's field, and keeps saying so; a copy
+  // that works says Copied and selects nothing.
+  {
+    const cpNav = ctx.navigator;
+    const cpUrl = byId("invite-url");
+    let cpSelected = 0;
+    cpUrl.select = () => { cpSelected += 1; };
+    const cpLink = btn(ivBox(), "Copy");
+    ctx.navigator = { clipboard: { writeText: () => Promise.reject(new Error("denied")) } };
+    cpLink.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpFailed = [cpLink.textContent, cpSelected];
+    ctx.navigator = cpNav;
+    ctx.copied = null;
+    cpLink.click(); for (let k = 0; k < 3; k++) await tick();
+    expect(JSON.stringify(cpFailed) === JSON.stringify(["Copy failed: select the link", 1]) && cpLink.textContent === "Copied" && cpSelected === 1 && ctx.copied === cpUrl.value,
+      "invite: a refused copy of the link says so in its own words and selects the field, with no way back by itself; a copy that works says Copied " + JSON.stringify(cpFailed));
+  }
   // Off: the link on this hub's own address.
   byId("invite-via-join").checked = false;
   ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
@@ -18922,6 +18979,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const ivBefore = ivPosts.length;
   ivBox().querySelector("form.invite-form").dispatch("submit"); await tick();
   expect(ivPosts.length === ivBefore && text(ivBox()).includes("the note is longer than 1 KiB"), "invite: a note over 1 KiB in bytes is said before sending");
+  // A lone surrogate in the note, which a paste can leave (tsk-tpm9f3ct6nnz, #44): the bytes are counted, never
+  // thrown on. The count threw URIError inside the submit handler: nothing was sent and nothing was said.
+  {
+    const ivThrown = [];
+    const ivOnThrown = (err) => { ivThrown.push(String((err && err.message) || err)); };
+    process.on("unhandledRejection", ivOnThrown);
+    const ivPostLone = win.Maity.api.post;
+    let ivLoneSent = null;
+    win.Maity.api.post = (p, b) => { ivLoneSent = b; return Promise.reject(new win.Maity.api.ApiError("note holds a lone surrogate", 400, p, "invalid")); };
+    byId("invite-note").value = "a\ud800b";
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    win.Maity.api.post = ivPostLone;
+    // The short note goes out, and the hub's refusal takes the place of the words of the case above.
+    const ivLoneShort = !!ivLoneSent && ivLoneSent.note === "a\ud800b" && !text(ivBox()).includes("the note is longer than 1 KiB");
+    // 3 bytes for the lone surrogate and 341 three-byte characters: 1026 bytes, over 1 KiB.
+    byId("invite-note").value = "\ud800" + "€".repeat(341);
+    const ivLoneBefore = ivPosts.length;
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    process.removeListener("unhandledRejection", ivOnThrown);
+    expect(!ivThrown.length && ivLoneShort && ivPosts.length === ivLoneBefore && text(ivBox()).includes("the note is longer than 1 KiB"),
+      "invite: a lone surrogate in the note is counted as 3 bytes, a short note sent and one over 1 KiB said, nothing thrown " + JSON.stringify(ivThrown));
+  }
   byId("invite-note").value = "";
   // By handle (§3.4, tsk-8xsrzjv7f0yr): the handle first, the address beside it labelled as an email address.
   const ivLabels = ivBox().querySelector("form.invite-form").querySelectorAll("label").map((l) => l.getAttribute("for"));
@@ -26216,7 +26295,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // Import and export as JSON (tsk-36d575f5yybz): the draft as text; text as the draft after a confirmation, checked by
   // the hub's preview call, which stores nothing and opens no tab; only Save saves.
   {
-    const js = () => main.querySelector("details.lp-json");
+    // The shared part (js/json-io.js) under the landing editor's id; the legal pages below have the same part.
+    const js = () => { const part = byId("lp-json").parentNode; return part.tagName === "DETAILS" && part.className === "json-io field-stack" ? part : null; };
     const jsLoad = async () => { btn(js(), "Load into the editor").click(); for (let k = 0; k < 6; k++) await tick(); };
     const jsPatches = lePatches.length, jsPosts = pvPosts.length, jsTabs = pvTabs.length;
     const jsConfirm = win.confirm;
@@ -26972,7 +27052,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const pfM = win.Maity.preferences;
   expect(JSON.stringify(pfM.diffLines("a\nb\nc", "a\nc\nd").map((d) => d.op + d.text)) === JSON.stringify(["samea", "delb", "samec", "addd"]),
     "preferences: the diff keeps the common lines and marks the removed and the added ones");
-  expect(pfM.utf8Length("aä€😀") === 1 + 2 + 3 + 4, "preferences: the 8 KiB cap counts UTF-8 bytes");
+  // The one byte count of the views (M.fmt.utf8Length, tsk-tpm9f3ct6nnz): a lone surrogate, high or low, counts 3 as
+  // the hub counts it, and nothing throws.
+  const u8 = win.Maity.fmt.utf8Length;
+  expect(u8("aä€😀") === 1 + 2 + 3 + 4, "preferences: the 8 KiB cap counts UTF-8 bytes");
+  expect(u8("") === 0 && u8("plain ASCII") === 11 && u8("€") === 3 && u8("😀") === 4 && u8("\ud800") === 3 && u8("\udc00") === 3 && u8("a\ud800b") === 5
+    && u8("\ud83d") === 3 && u8("\ude00\ud83d") === 6, "byte count: ASCII 1, a euro sign 3, an emoji 4, a lone surrogate 3, in any place");
   // Near the cap a text holds thousands of lines: the diff stays bounded and says so.
   const pfMany = pfM.diffLines("x\n".repeat(4094), "y\n".repeat(4094));
   expect(pfMany.coarse && pfMany.length === 8189 && pfMany.filter((d) => d.op === "del").length === 4094,

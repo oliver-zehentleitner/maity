@@ -120,10 +120,8 @@ window.Maity = window.Maity || {};
     // after it does, since it is shown only now and a rotation already
     // ended the old one. Kept in the page only, never stored.
     function secretBlock(shown) {
-      const copy = h("button", { type: "button", class: "small" }, M.t("webhook.copy"));
-      copy.addEventListener("click", async () => {
-        try { await navigator.clipboard.writeText(shown.secret); copy.textContent = M.t("webhook.copied"); } catch (err) { copy.textContent = M.t("webhook.copy_failed"); }
-      });
+      const copy = M.dom.copyButton(() => shown.secret, {
+        label: M.t("webhook.copy"), done: () => M.t("webhook.copied"), failed: () => M.t("webhook.copy_failed"), attrs: { class: "small" } });
       return h("div", { class: "webhook-secret", role: "status" },
         h("p", { class: "flag" }, M.t("webhook.shown_once")),
         h("p", null, M.tn("webhook.payload_url", { url: h("code", null, shown.url) })),

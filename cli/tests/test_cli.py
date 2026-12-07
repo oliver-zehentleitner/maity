@@ -469,7 +469,7 @@ def test_a_clock_skew_is_not_retried_past_the_callers_timeout(
 ) -> None:
     """The second attempt gets only what is left of the timeout (`wait` relies on it)."""
     fake.skew_once = True
-    session = cli.Session()
+    session = cli.Session(cli.NO_OPTIONS)
     real = time.monotonic
 
     def clock() -> float:  # once the first attempt reached the hub, its 5 seconds are gone
@@ -975,7 +975,7 @@ def test_a_same_origin_hub_flag_in_another_ipv6_spelling_keeps_the_stored_url(
     data["hub"] = "https://[2001:db8::1]:8443"
     state.save_state(joined, data)
     before = _state_bytes(joined)
-    session = cli.Session("https://[2001:0DB8:0:0:0:0:0:1]:8443/")
+    session = cli.Session(cli.NO_OPTIONS, "https://[2001:0DB8:0:0:0:0:0:1]:8443/")
     assert session.data["hub"] == "https://[2001:db8::1]:8443"
     assert session.client.base == "https://[2001:db8::1]:8443"
     assert _state_bytes(joined) == before

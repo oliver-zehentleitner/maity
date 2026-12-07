@@ -690,7 +690,7 @@ def test_an_unchanged_credential_keeps_saving_its_state_packet_and_cursor(
     assert cli.main(["resume", "--full"]) == cli.EXIT_OK
     assert len(fake.seen) == calls  # the stored packet, offline
     assert capsys.readouterr().out.startswith("Stored packet of the last resume")
-    session = cli.Session()
+    session = cli.Session(cli.NO_OPTIONS)
     cli._save_wait_cursor(session, 4300)  # what `wait` saves after each answer
     cli._save_wait_cursor(session, 4301)
     assert state.load_state(joined)["cursor"] == 4301
@@ -700,7 +700,7 @@ def test_an_unchanged_credential_keeps_saving_its_state_packet_and_cursor(
 def test_a_wait_cursor_of_the_replaced_identity_is_dropped(
     joined: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    session = cli.Session()
+    session = cli.Session(cli.NO_OPTIONS)
     newer_state = {**NEWER_STATE, "hub": session.data["hub"]}
     state.write_credential(joined, state.Secret(NEWER))
     state.save_state(joined, newer_state)
@@ -729,7 +729,7 @@ def test_a_join_between_the_state_and_the_key_of_a_starting_command_is_refused(
 
     monkeypatch.setattr(state, "load_state", replaced_after)
     with pytest.raises(state.StateError, match="changed or could not be read"):
-        cli.Session().save()
+        cli.Session(cli.NO_OPTIONS).save()
     monkeypatch.setattr(state, "load_state", load)
     assert state.load_state(joined) == newer_state
     assert state.credential_path(joined).read_text() == NEWER
@@ -742,14 +742,14 @@ def test_a_credential_without_a_fingerprint_starts_no_command(
     before = state.load_state(joined)
     monkeypatch.setattr(state, "credential_fingerprint", lambda _dir: None)
     with pytest.raises(state.StateError, match="changed or could not be read"):
-        cli.Session().save()
+        cli.Session(cli.NO_OPTIONS).save()
     assert state.load_state(joined) == before
 
 
 def test_a_session_read_through_a_placement_reads_no_stored_packet(joined: Path) -> None:
     """Review 9bnr R3 of #2324, minor 3: a session with no generation to compare
     (`Session.through`) reads no LAST_PACKET, even one marked for the credential here."""
-    session = cli.Session()
+    session = cli.Session(cli.NO_OPTIONS)
     assert session.save({"membership": {"trust": "member"}})
     assert session.stored_packet() == {"membership": {"trust": "member"}}
     session.guarded = False
@@ -798,7 +798,7 @@ def test_a_command_starting_while_a_join_writes_waits_and_reads_one_identity(
 
     def start() -> None:
         try:
-            started.append(cli.Session())
+            started.append(cli.Session(cli.NO_OPTIONS))
         except Exception as exc:  # noqa: BLE001 - reported below
             started.append(exc)
 
@@ -832,7 +832,7 @@ def test_a_credential_beside_another_joins_state_starts_no_command(
     old = _old_state(joined, hub_url, marked)
     state.write_credential(joined, state.Secret(NEWER))  # the join, before its state.json
     with pytest.raises(state.StateError, match="belong to different joins") as refused:
-        cli.Session()
+        cli.Session(cli.NO_OPTIONS)
     assert str(joined / state.STATE_FILE) in str(refused.value)
     assert NEWER not in str(refused.value) and "crd-" not in str(refused.value)
     assert state.load_state(joined) == old
@@ -890,7 +890,7 @@ def test_a_replacement_interrupted_before_its_state_starts_no_command_there(
     assert len(fake.seen) == calls  # nothing sent
     assert state.load_state(directory) == old
     (directory / state.STATE_FILE).unlink()  # the way out the line names
-    assert cli.Session(fake.url).data["hub"] == fake.url
+    assert cli.Session(cli.NO_OPTIONS, fake.url).data["hub"] == fake.url
 
 
 def test_a_state_json_is_marked_with_its_credential_and_an_older_one_on_its_next_save(
@@ -902,12 +902,12 @@ def test_a_state_json_is_marked_with_its_credential_and_an_older_one_on_its_next
     fingerprint = state.credential_fingerprint(joined)
     legacy = {"hub": hub_url, "project": "maity", "member_id": "agt-b"}
     state.save_state(joined, {**legacy, "credential_id": fakehub.CREDENTIAL_ID})
-    session = cli.Session()
+    session = cli.Session(cli.NO_OPTIONS)
     assert cli.STATE_CREDENTIAL == STATE_MARK
     assert cli.STATE_CREDENTIAL not in session.data
     assert session.save()
     assert state.load_state(joined)[cli.STATE_CREDENTIAL] == fingerprint
-    again = cli.Session()
+    again = cli.Session(cli.NO_OPTIONS)
     assert cli.STATE_CREDENTIAL not in again.data  # never handed on as state
     cli._save_wait_cursor(again, 4300)
     assert state.load_state(joined)["cursor"] == 4300
@@ -925,7 +925,7 @@ def test_a_matching_mark_never_vouches_for_a_state_json_naming_another_credentia
     other[STATE_MARK] = state.credential_fingerprint(joined)
     state.save_state(joined, other)
     with pytest.raises(state.StateError, match="belong to different joins"):
-        cli.Session()
+        cli.Session(cli.NO_OPTIONS)
     capsys.readouterr()
     calls = len(fake.seen)
     assert cli.main(["resume"]) != cli.EXIT_OK
@@ -978,7 +978,7 @@ def test_a_read_only_state_directory_still_starts(joined: Path, lock_file: bool)
         path.chmod(0o400)
     joined.chmod(0o500)
     try:
-        session = cli.Session()
+        session = cli.Session(cli.NO_OPTIONS)
     finally:
         joined.chmod(0o700)
         for path in files:
@@ -999,7 +999,7 @@ def test_a_fifo_at_the_join_lock_refuses_the_start_at_once(joined: Path) -> None
 
     def start() -> None:
         try:
-            started.append(cli.Session())
+            started.append(cli.Session(cli.NO_OPTIONS))
         except Exception as exc:  # noqa: BLE001 - reported below
             started.append(exc)
 

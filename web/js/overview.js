@@ -154,11 +154,9 @@ window.Maity = window.Maity || {};
     const origin = raw && raw !== "null" ? raw : "https://<hub>";
     const path = "/badge/" + M.api.projectPath(ctx.slug) + ".svg";
     const snippet = "[![maity](" + origin + path + ")](" + origin + ctx.link("overview") + ")";
-    const copy = h("button", { type: "button", class: "small", "data-key": "badge-copy", "aria-label": M.t("overview.badge.copy_label") }, M.t("overview.badge.copy"));
-    copy.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(snippet); copy.textContent = M.t("overview.badge.copied"); } catch (err) { copy.textContent = M.t("overview.badge.copy_failed"); }
-      window.setTimeout(() => { copy.textContent = M.t("overview.badge.copy"); }, 2000);
-    });
+    const copy = M.dom.copyButton(() => snippet, {
+      label: () => M.t("overview.badge.copy"), done: () => M.t("overview.badge.copied"), failed: () => M.t("overview.badge.copy_failed"), revert: 2000,
+      attrs: { class: "small", "data-key": "badge-copy", "aria-label": M.t("overview.badge.copy_label") } });
     return h("section", { class: "overview-part", "aria-labelledby": "overview-badge" },
       head("overview-badge", M.t("overview.badge.title"), null,
         admin ? h("a", { href: ctx.link("settings"), "data-key": "badge-settings" }, M.t("overview.badge.change")) : null),

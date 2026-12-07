@@ -193,6 +193,45 @@ def test_a_human_whose_current_handle_it_is_comes_first_but_not_through_an_alias
     }
 
 
+def test_a_long_form_two_agents_match_is_keyed_as_written_with_hand_made_rows_the_hub_cannot_write(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Defensive (§8.6, "Aliases"): no write of the hub lets one long form find two members.
+    `handles.ensure_free` (through `handles.holder`) refuses a handle that is the handle or an
+    alias of another profile of the owner, `handles.rename` files the old handle as an alias
+    in the transaction that gives the new one, and a human's handles and aliases are unique
+    among all humans. The alias row below is inserted by hand to pin the answer's shape."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    flow.agent(make_client, owner, agent={"handle": "builder", "display_name": "Builder"})
+    carver = flow.agent(make_client, owner, agent={"handle": "carver", "display_name": "Carver"})
+    second_owners_agent(migrated, "anna", "carver")  # makes the short `@carver` ambiguous
+    # The owner was once `builder` too: a person who answers to the handle part.
+    assert owner.patch("/me", {"handle": "builder"}).status_code == 200
+    assert owner.patch("/me", {"handle": "big-boss"}).status_code == 200
+    with migrated.begin() as conn:  # the row no route writes: an alias that is a sibling's handle
+        conn.execute(
+            insert(t.handle_alias).values(
+                agent_id=carver.id, scope=owner.id, handle="builder", created_at=clock.now()
+            )
+        )
+    refused = _say(owner, "@carver, then @maintainer/builder")
+    assert refused.status_code == 400, refused.text
+    error = refused.json()["error"]
+    assert error["code"] == "invalid"
+    # The long key is the name as written (the owner's alias), its values the agents' current
+    # global names, sorted, and never the person; the keys are in the order of the handle
+    # part, so the long key sorts by what follows its slash: `builder` before `carver`.
+    assert error["details"] == {
+        "fields": {"body": "ambiguous_mention"},
+        "mentions": {
+            "maintainer/builder": ["big-boss/builder", "big-boss/carver"],
+            "carver": ["anna/carver", "big-boss/carver"],
+        },
+    }
+    assert list(error["details"]["mentions"]) == ["maintainer/builder", "carver"]
+
+
 def test_the_owner_part_of_a_project_address_follows_aliases_and_a_rename_keeps_the_login(
     make_client: ClientFactory, migrated: Engine
 ) -> None:

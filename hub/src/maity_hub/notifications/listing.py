@@ -628,17 +628,23 @@ def mark(
     found: list[Item],
     chosen: Iterable[Item],
     session: Any,
+    *,
+    account_status: str,
 ) -> list[dict[str, str]]:
     """Mark `chosen` read as this session may (§18.3): a chat item moves the chat's own
     mark, never backwards; a security item only from a session allowed to. Reading confirms
-    nothing (§2.6.5). Returns the security items it left unread, each with its reason."""
+    nothing (§2.6.5). Returns the security items it left unread, each with its reason.
+    `account_status` is the session's account's, which its good standing depends on (§2.7.5)."""
     now = clock.now()
     seqs: list[int] = []
     skipped: list[dict[str, str]] = []
     for item in chosen:
         if item.read or item.record_type in records.INBOX:
             continue  # an open matter reads as read only once it is closed (§18.3)
-        if item.kind == "security" and (reason := refusal(item, session)) is not None:
+        if (
+            item.kind == "security"
+            and (reason := refusal(item, session, account_status=account_status)) is not None
+        ):
             skipped.append({"id": item.id, "reason": reason})
             continue
         if item.record is not None:
@@ -667,7 +673,7 @@ def mark(
 GUARDED = ("email_address_changed",)
 
 
-def refusal(item: Item, session: Any) -> str | None:
+def refusal(item: Item, session: Any, *, account_status: str) -> str | None:
     """Why `session` may not mark the security `item` read, or None (§18.3): `not_earlier`
     when it was created after the address change, else `not_in_good_standing`."""
     if item.record_type not in GUARDED:
@@ -675,7 +681,7 @@ def refusal(item: Item, session: Any) -> str | None:
     since = item.at
     if not session.created_at < since:
         return "not_earlier"
-    if not sessions.good_standing(session):
+    if not sessions.good_standing(session, account_status=account_status):
         return "not_in_good_standing"
     return None
 

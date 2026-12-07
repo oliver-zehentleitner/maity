@@ -109,5 +109,6 @@ window.Maity = window.Maity || {};
   const known = (p) => Object.hasOwn(WORDS, p);
   const word = (p) => (known(p) ? WORDS[p]() : p);
 
+  // running is read only by tools/smoke.js (the cases "presence: fixture mode sends no presence" and after it).
   M.presence = { start, stop, running: () => running, known, word };
 })(window.Maity);

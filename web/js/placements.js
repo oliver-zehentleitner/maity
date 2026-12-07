@@ -124,11 +124,9 @@ window.Maity = window.Maity || {};
   // box that scrolls sideways rather than running past the row, and Copy.
   // `words`: the command's name, its label as a region and its Copy's label.
   function command(words, text) {
-    const copy = h("button", { type: "button", class: "small", "aria-label": words.copy }, M.t("placements.copy"));
-    copy.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(text); copy.textContent = M.t("placements.copied"); } catch (err) { copy.textContent = M.t("placements.copy_failed"); }
-      window.setTimeout(() => { copy.textContent = M.t("placements.copy"); }, 2000);
-    });
+    const copy = M.dom.copyButton(() => text, {
+      label: () => M.t("placements.copy"), done: () => M.t("placements.copied"), failed: () => M.t("placements.copy_failed"), revert: 2000,
+      attrs: { class: "small", "aria-label": words.copy } });
     // A box that scrolls sideways is reachable by keyboard, and named.
     return h("div", { class: "placement-command" }, h("span", { class: "muted" }, words.name, ": "),
       h("code", { tabindex: "0", role: "region", "aria-label": words.region }, text), copy);

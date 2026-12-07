@@ -9149,7 +9149,7 @@ def landing_json_step(run: Run, page: Page) -> None:
         return
     run.step("landing page: the admin imports a page as JSON, the hub checks it, then it is saved")
     page.goto(f"{run.base}/admin/pages/landing")
-    io = page.locator("details.lp-json")
+    io = page.locator("details.json-io:has(#lp-json)")
     io.locator("summary").click()
     # No footer, as a prepared landing file: the editor's footer stays (§16.7, #808's review).
     body = {
@@ -9361,7 +9361,7 @@ def start_page_step(run: Run, page: Page) -> None:
         return
     run.step("start page: from the sign-in page the logo and a section link open the landing page")
     page.goto(f"{run.base}/admin/pages/landing")
-    io = page.locator("details.lp-json")
+    io = page.locator("details.json-io:has(#lp-json)")
     io.locator("summary").click()
     landing = json.loads((WEB / "tools" / "site-fixture.json").read_text(encoding="utf-8"))["landing"]
     body = {**landing, "enabled": True, "footer": {**landing["footer"], "operator": "Example operator"}}

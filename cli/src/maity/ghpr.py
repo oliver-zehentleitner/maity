@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, gitfacts, inclone, onboarding, proc
+from maity import clonecheck, gitfacts, inclone, proc, textsafe
 
 # What the runner writes for a clone whose repository's grant has `pull_requests = true`:
 # the repository (`host/owner/name`) and the runner's PATH, where `maity gh` looks gh up at
@@ -575,7 +575,7 @@ def pr_number(gh: str, repository: str, branch: str) -> str:
 
 def _edited(answer: bytes, number: str) -> str:
     """One line for a PATCH gh reported as done: the pull request's number and address,
-    each inline-cleaned (`onboarding.inline`: a line break in a field shows as `\\n`), so the
+    each inline-cleaned (`textsafe.inline`: a line break in a field shows as `\\n`), so the
     line stays one. gh prints the whole pull request; the lead needs only which one changed.
     An answer of another shape is never echoed (it could hold the body and the title): a
     fixed line says the edit was sent and may have taken effect (review A1841 of #2081)."""
@@ -591,7 +591,7 @@ def _edited(answer: bytes, number: str) -> str:
             "so it may have taken effect: read it with maity gh pr view\n"
         )
     url = pr.get("html_url")
-    where = f" {onboarding.inline(url)}" if isinstance(url, str) else ""
+    where = f" {textsafe.inline(url)}" if isinstance(url, str) else ""
     return f"edited pull request #{pr['number']}{where}\n"
 
 
@@ -664,14 +664,14 @@ def as_log(args: argparse.Namespace) -> bool:
 
 def _tail(answer: bytes) -> str:
     """A `run view --log-failed` answer cut to its last LOG_TAIL lines, with a line that says
-    so, and only those cleaned (`onboarding`: the log is the repository's code's output), so a
+    so, and only those cleaned (`textsafe`: the log is the repository's code's output), so a
     log of megabytes is not scanned whole (review A1719 of #2054)."""
     lines = answer.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     cut = len(lines) > LOG_TAIL
     head = f"maity: cut to the last {LOG_TAIL} of {len(lines)} lines\n" if cut else ""
-    return head + "".join(onboarding.clean(line) + "\n" for line in lines[-LOG_TAIL:])
+    return head + "".join(textsafe.clean(line) + "\n" for line in lines[-LOG_TAIL:])
 
 
 # Reads the caller's role base from the hub for the clone at a root, its `.git` as checked.
@@ -697,9 +697,9 @@ def check_role(role_of: RoleOf | None, root: Path, opened: clonecheck.Opened | N
 def _readable(answer: bytes) -> str:
     """A `pr view` answer (VIEW_FIELDS, comments with `--comments`) as text; what is not
     the JSON gh gives is printed as it came. Either way the text is someone's: every field is
-    cleaned (`onboarding`), one-line fields kept on their line, so no escape reaches the
+    cleaned (`textsafe`), one-line fields kept on their line, so no escape reaches the
     terminal and no title or name starts a line of its own."""
-    one = onboarding.inline
+    one = textsafe.inline
     try:
         pr = json.loads(answer)
         author = (pr.get("author") or {}).get("login") or "?"
@@ -709,14 +709,14 @@ def _readable(answer: bytes) -> str:
             f"{one(state)}  {one(pr['headRefName'])} -> {one(pr['baseRefName'])}  by {one(author)}",
             one(pr["url"]),
             "",
-            onboarding.clean((pr.get("body") or "").rstrip()) or "(no description)",
+            textsafe.clean((pr.get("body") or "").rstrip()) or "(no description)",
         ]
         for comment in pr.get("comments") or []:
             who = one((comment.get("author") or {}).get("login") or "?")
             when = one(comment.get("createdAt", ""))
-            lines += ["", f"--- {who}, {when}", onboarding.clean(comment["body"].rstrip())]
+            lines += ["", f"--- {who}, {when}", textsafe.clean(comment["body"].rstrip())]
     except (ValueError, KeyError, TypeError, AttributeError):
-        return onboarding.clean(answer.decode("utf-8", "replace"))
+        return textsafe.clean(answer.decode("utf-8", "replace"))
     return "\n".join(lines) + "\n"
 
 
@@ -937,5 +937,5 @@ def direct_merge_only(gh: str, repository: str, number: str, head: str, cwd: str
 
 def _clean(answer: bytes) -> str:
     """gh's output as text with every character a terminal acts on shown as an escape
-    (`onboarding.clean`); line feeds and tabs stay."""
-    return onboarding.clean(answer.decode("utf-8", "replace"))
+    (`textsafe.clean`); line feeds and tabs stay."""
+    return textsafe.clean(answer.decode("utf-8", "replace"))

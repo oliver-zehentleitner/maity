@@ -17,7 +17,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from maity import hub, onboarding, proc, state
+from maity import hub, proc, state, textsafe
 from maity.runner import worktree
 
 from . import (
@@ -126,10 +126,10 @@ def cmd_pair(args: argparse.Namespace) -> int:
         },
         name=STATE_FILE,
     )
-    attached = ", ".join(onboarding.inline(name) for name in result.attached) or "none yet"
+    attached = ", ".join(textsafe.inline(name) for name in result.attached) or "none yet"
     print(
-        f"paired as runner {onboarding.inline(result.runner_id)}; attached to: {attached}; "
-        f"credential {onboarding.inline(result.credential_id)} stored in {stored} "
+        f"paired as runner {textsafe.inline(result.runner_id)}; attached to: {attached}; "
+        f"credential {textsafe.inline(result.credential_id)} stored in {stored} "
         "(mode 0600, not printed)",
         file=sys.stderr,
     )
@@ -204,7 +204,7 @@ class Report:
 
     def print(self) -> None:
         for level, text in self.lines:
-            print(f"{level:5}  {onboarding.clean(text)}")
+            print(f"{level:5}  {textsafe.clean(text)}")
 
 
 DEFAULTS = (
@@ -1273,7 +1273,7 @@ def _keep_probe(report: Report, where: str, record: ProbeRecord | None, passed: 
                                   record.version if passed else None)  # fmt: skip
     except (OSError, state.StateError) as exc:
         report.warn(f"{where}harness claude-code: the probe result is not kept "
-                    f"({onboarding.inline(str(exc))[:160]})")  # fmt: skip
+                    f"({textsafe.inline(str(exc))[:160]})")  # fmt: skip
 
 
 def _check_claude_socket_probe(
@@ -1388,7 +1388,7 @@ def _check_ssh(report: Report, cfg: config.Config, only: str | None) -> None:
         )
     hosts = [t for t in targets.ssh_hosts(cfg) if only is None or t.name == only]
     if not hosts:
-        report.error(f"no host named {onboarding.inline(only or '')} in backend.ssh.hosts")
+        report.error(f"no host named {textsafe.inline(only or '')} in backend.ssh.hosts")
     for target in hosts:
         _check_host(report, cfg, target)
 
@@ -1398,7 +1398,7 @@ def _check_host(report: Report, cfg: config.Config, target: targets.Target) -> N
     try:
         home = as_user.home()
     except OSError as exc:
-        report.error(f"{name}: {onboarding.inline(str(exc))[:200]}")
+        report.error(f"{name}: {textsafe.inline(str(exc))[:200]}")
         return
     report.ok(f"{name}: reached, host key known")
     tools = ("tmux", "git", "maity")
@@ -1667,7 +1667,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(view, indent=2))
         return 0
-    show = onboarding.inline  # every string here came from the hub or a file it wrote
+    show = textsafe.inline  # every string here came from the hub or a file it wrote
     print(f"runner   {show(view['runner_id'] or 'not paired')} on {show(view['hub'] or '-')}")
     connection = "connected" if view["connected"] else "not connected"
     print(f"service  {view['service']}, {connection} (as of {show(view['updated_at'] or '-')})")

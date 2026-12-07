@@ -106,10 +106,9 @@ window.Maity = window.Maity || {};
     // account has none.
     function emailCell(user) {
       if (!user.email) return "—";
-      const copy = h("button", { type: "button", class: "small",
-        "aria-label": M.t("users.email.copy_label", { name: user.display_name }), onclick: async () => {
-          try { await navigator.clipboard.writeText(user.email); copy.textContent = M.t("users.email.copied"); } catch (err) { copy.textContent = M.t("users.email.copy_failed"); }
-        } }, M.t("users.email.copy"));
+      const copy = M.dom.copyButton(() => user.email, {
+        label: M.t("users.email.copy"), done: () => M.t("users.email.copied"), failed: () => M.t("users.email.copy_failed"),
+        attrs: { class: "small", "aria-label": M.t("users.email.copy_label", { name: user.display_name }) } });
       return [h("span", { class: "user-email" }, user.email), " ", copy];
     }
 

@@ -260,7 +260,9 @@ itself stops the copy, and only on a click: a selection elsewhere on the
 page must not swallow Enter or Space on a focused code span, which would
 copy nothing and say nothing. Fenced blocks keep their Copy button, which says
 "Copied" the same way. Both use one clipboard helper with one fallback
-("Copy failed — select the text").
+("Copy failed — select the text"); since tsk-tpm9f3ct6nnz that helper
+writes through `M.dom.copy`, the one clipboard call of every Copy
+(1e69eda9-ba2b-4714-bbaf-fe4c2a391862).
 
 **Reason:** inline code in an agent's message is mostly a command, a
 path or an id, the things one copies; a click on the code itself is the
@@ -1781,3 +1783,63 @@ they were, so moving a form over changes nothing a reader or a test sees.
 - Dropping the views' own words for codes `M.errorWords` knows: in English
   `ApiError` keeps the hub's message, so the view's catalog sentence would
   give way to it, a change of the text.
+
+## Every Copy goes through one clipboard helper; each place keeps its words, its two seconds and its fallback
+
+**Id:** 1e69eda9-ba2b-4714-bbaf-fe4c2a391862
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the web clean-up audit's finding #43 (card tsk-tpm9f3ct6nnz); the decision of the coordinating agent on that card, 2026-12-07 (one shared helper, each site keeps its wording, its revert timing and the invitation link's select-on-failure through options; a wording unification is not part of a clean-up)
+**See:** rendering.md#inline-code-copies-itself-on-a-click-no-copy-icon-beside-it — e544d587-2aa0-4658-8771-c75e57b29422 — as of 2026-12-07
+**Revisit when:** the owner wants one wording or one timing for every Copy, or a twelfth place copies something
+
+The clipboard was written to in eleven places, each with its own try and
+catch. `M.dom.copy(text)` in `js/dom.js` is the one write now: it never
+rejects and answers null, or the browser's error. `M.dom.copyButton(textOf,
+opts)` is a button that copies and then says so in its own text. What
+differed between the places stays as it was, through `opts`: the words
+(`label`, `done`, `failed`, each from the place's own catalog keys), the
+return to the label after two seconds (`revert`: the Overview's badge and a
+placement's commands; a fenced block in Markdown keeps its own timer), and
+what else a failed copy does (`onFail`: the invitation link selects its
+field, the only Copy that has one). The JSON import's Copy says its outcome
+in the status line with the browser's reason, so it uses `M.dom.copy`
+alone, and so does Markdown's `copied`. A failed copy reads seven ways
+today ("Copy failed", "Copy failed — select the text", "Copy failed: select
+the link" and so on), and seven places never go back to "Copy".
+
+**Reason:** one place for the clipboard call means a browser without it, or
+one that refuses it, is handled once. The differences on screen are kept
+because a clean-up changes no text and no timing: nothing says they were
+chosen, and nothing says they were not.
+
+**Rejected alternative:** one sentence for every failed copy and two
+seconds everywhere, with one pair of catalog keys in place of about
+twenty-six: a visible change in ten languages, which is the owner's to
+want, not a clean-up's to bring. Leaving the eleven places as they were:
+the next Copy would have been a twelfth copy of the same lines.
+
+## The three size formatters stay apart: each puts a different unit into its own catalog sentence
+
+**Id:** c502d9ee-0b6c-4183-9585-5520e52cb64a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the web clean-up audit's finding #44, which proposed one `M.fmt.bytes` (card tsk-tpm9f3ct6nnz); the decision of the coordinating agent on that card, 2026-12-07
+**See:** rendering.md#a-size-is-handed-to-the-catalog-as-a-finished-string-each-role-and-trust-token-has-its-own-sentence — 3ffde266-1d35-4e6a-8ce3-516e13c620e7 — as of 2026-12-07
+**Revisit when:** the units on screen are made one (B, KB and MB beside KiB, MiB and GiB), or a fourth place formats a size
+
+`sizeOf` in `js/attachments.js` writes a file's size as B, KB or MB without
+grouping, `kib` in `js/preferences.js` a number for "{size} of {cap} KiB",
+and `stored` in `js/admin-limits.js` a number for a sentence in MiB or
+GiB. They are not one function written three times: the unit, the digits
+and the sentence differ, and the unit's name is in the catalog text of
+each. The byte count itself is shared (`M.fmt.utf8Length`).
+
+**Reason:** a shared formatter would have to pick one set of units, and
+every choice changes what a reader sees somewhere.
+
+**Rejected alternative:** `M.fmt.bytes` with IEC units everywhere: "1.5 KB"
+would read "1.5 KiB", with catalog changes in ten languages, for no gain in
+the code beyond three short functions.

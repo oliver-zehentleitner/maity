@@ -474,20 +474,9 @@ window.Maity = window.Maity || {};
   // `name`: the accessible name of a button whose visible text is the bare "Copy", for where
   // several stand in one step; it starts with that word, as placements.js names its Copy.
   function copyButton(textOf, label, name) {
-    const b = h("button", {
-      type: "button",
-      class: "small",
-      "aria-label": name || null,
-      onclick: async () => {
-        try {
-          await navigator.clipboard.writeText(textOf());
-          b.textContent = M.t("runners.copy.done");
-        } catch (err) {
-          b.textContent = M.t("runners.copy.failed");
-        }
-      },
-    }, label || M.t("runners.copy.label"));
-    return b;
+    return M.dom.copyButton(textOf, {
+      label: label || M.t("runners.copy.label"), done: () => M.t("runners.copy.done"), failed: () => M.t("runners.copy.failed"),
+      attrs: { class: "small", "aria-label": name || null } });
   }
 
   // The command that writes the configuration. set -C: an existing one is

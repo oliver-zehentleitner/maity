@@ -3760,7 +3760,9 @@ the account is deleted with its sessions, the person gets a mail with
 the reason (security budget), and the address is blocked from
 registering for 30 days (§16.4). A pending account that nobody decides
 on is deleted after 30 days, with the same block and a mail without
-reason ("was not approved in time"). A block holds the address only
+reason ("was not approved in time"). Each of the three mails is in the
+language §6.2 ("Interface language") gives for that human, read for a
+rejection and an expiry before the account is deleted. A block holds the address only
 while it runs: once its 30 days are over, the registration's hourly
 pass (the one that deletes undecided accounts) deletes it, address
 included; an instance admin who lifts it early deletes it at once
@@ -4469,7 +4471,9 @@ message's seq, value and sentence, never the message's text; §9.7),
 also in a chat they read along from outside the project, the requests they asked and the
 answers they gave, the cards they created, the card reports, approvals
 (`card_approvals`: each signature they gave, with its slot and revision;
-§6.4) and notes they wrote, and their named jour fixe answers — each with its
+§6.4) and notes they wrote (an edited note with its edit mark, `edited`:
+when and by whom, and the edit's reason only where they made the edit
+themselves, else `reason: null`; §6.16), and their named jour fixe answers — each with its
 project, id and time. Another person's text appears only as the title
 of the thing the caller's own entry belongs to, and only where the
 caller may still read that thing when exporting; otherwise its id
@@ -18215,7 +18219,11 @@ name (§6.3): a run, `/`, a second run — `@oliver/agent-b`:
   owner's profiles. Human handles and aliases are unique instance-wide
   and a profile's within its owner (§6.24), so an owner's rename never
   lets two members match one long form; should it ever find several
-  candidates, it is refused the same way.
+  candidates, it is refused the same way. That check is only a
+  safeguard for a case the uniqueness rules leave out: its key in
+  `details.mentions` (below) is the long form as written,
+  `owner/handle`, and its values are those agents' current global
+  names, never a human, who has no long form.
 
 - **Case-sensitive, exact.** Handles are lower case (§6.3), so `@Agent-B`
   is no mention. A trailing `-` is not part of the run.
@@ -18264,7 +18272,11 @@ name (§6.3): a run, `/`, a second run — `@oliver/agent-b`:
   each ambiguous short name to the names it could mean, in `handle`
   order: an agent's current global name, a human's current handle,
   for a member matched through an alias as much as for one matched by
-  its current handle. **A human comes first**: when the candidates are
+  its current handle. A key is the name as written, without the `@`
+  and without an `#id`; the names under one key are sorted. The one
+  key that is not a short name is the safeguard's `owner/handle`
+  ("Aliases" above); the keys are ordered by the handle part, so
+  such a long key sorts by what follows its `/`. **A human comes first**: when the candidates are
   a human whose current handle the run is and one or more agent
   members, `@oliver` is the human — humans have no long form, the agent
   has — so no one is ever impossible to mention. A human matched only

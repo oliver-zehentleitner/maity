@@ -29,6 +29,7 @@ from sqlalchemy import ColumnElement, Connection, Engine, and_, insert, select, 
 from maity_hub import clock, maintenance, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import sessions
+from maity_hub.auth.caller import account_status_of
 from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.plain_text import plain_line
@@ -546,7 +547,9 @@ def standing_refusal(conn: Connection, caller: Any) -> ApiError | None:
             select(t.human_session).where(t.human_session.c.id_hash == session_hash)
         ).first()
     )
-    if session is not None and sessions.good_standing(session):
+    if session is not None and sessions.good_standing(
+        session, account_status=account_status_of(conn, caller)
+    ):
         return None
     return ApiError(
         403,

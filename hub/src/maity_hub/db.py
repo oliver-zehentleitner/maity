@@ -183,15 +183,21 @@ def _engine_options(
     return kwargs
 
 
+def _retry_dns(engine: Engine, pause: Callable[[float], None] | None = None) -> None:
+    """Every new connection of `engine` tries once more when its host does not resolve
+    (`connect_once_more_on_dns`): the one `do_connect` hook of the serving, listener and
+    health engines."""
+
+    @event.listens_for(engine, "do_connect")
+    def _connect(dialect: Any, _record: Any, cargs: Any, cparams: Any) -> Any:
+        return connect_once_more_on_dns(dialect.loaded_dbapi.connect, cargs, cparams, pause)
+
+
 def _hook(engine: Engine, pause: Callable[[float], None] | None) -> None:
     """The connect and transaction events of a serving engine (for the async engine, its
     `sync_engine`): the DNS retry off SQLite, the pragmas and `BEGIN IMMEDIATE` on it."""
     if engine.dialect.name != "sqlite":
-
-        @event.listens_for(engine, "do_connect")
-        def _connect(dialect: Any, _record: Any, cargs: Any, cparams: Any) -> Any:
-            return connect_once_more_on_dns(dialect.loaded_dbapi.connect, cargs, cparams, pause)
-
+        _retry_dns(engine, pause)
         return
     event.listen(engine, "connect", _sqlite_pragmas)
     event.listen(engine, "begin", _sqlite_begin_immediate)
@@ -341,11 +347,7 @@ def make_listener_engine(url: str) -> Engine:
             **LISTENER_KEEPALIVES,
         },
     )
-
-    @event.listens_for(engine, "do_connect")
-    def _connect(dialect: Any, _record: Any, cargs: Any, cparams: Any) -> Any:
-        return connect_once_more_on_dns(dialect.loaded_dbapi.connect, cargs, cparams)
-
+    _retry_dns(engine)
     return engine
 
 
@@ -369,11 +371,7 @@ def make_health_engine(engine: Engine) -> Engine | None:
         # No server-side statement timeout to set per session here: the driver stops waiting.
         kwargs["connect_args"]["read_timeout"] = HEALTH_STATEMENT_SECONDS
     health = create_engine(engine.url, **kwargs)
-
-    @event.listens_for(health, "do_connect")
-    def _connect(dialect: Any, _record: Any, cargs: Any, cparams: Any) -> Any:
-        return connect_once_more_on_dns(dialect.loaded_dbapi.connect, cargs, cparams)
-
+    _retry_dns(health)
     return health
 
 

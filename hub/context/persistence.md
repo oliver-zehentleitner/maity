@@ -1256,6 +1256,33 @@ the test suite this broke the worker's schema for every later test.
 step half done on MariaDB; no transaction can undo it. An upgrade that fails there stays at the last
 step that finished, and the operator repairs the half-done step before the next `migrate`.
 
+## A new CHECK on stored rows refuses the upgrade on a row outside it, never rewrites it
+
+**Id:** 86032589-6c8c-421f-a2c0-13aa038b33da
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's go of 2026-12-07 on tsk-b7mtzr8xybp5 (the P3 roll-up, item 9das: "I prefer it fails loudly over silently rewriting"); `migrations/versions/20261207005429_avatar_size_sourc.py`
+**Revisit when:** a CHECK is added on a table whose rows are not a cache the hub makes again, so that deleting the offending rows is no longer the operator's obvious way out
+**See:** persistence.md#on-mariadb-a-migration-run-commits-per-step-and-a-refusal-stays-where-it-refused — e7f302f4-ee65-49f6-bc75-849bacb94ba8 — as of 2026-12-07
+
+`avatar_size` got `CHECK source IN ('uploaded', 'forge', 'generated')`, the set `avatar_image`
+already checks. Before it adds the constraint, the upgrade counts the rows outside the set and,
+when there are any, raises with their number and distinct values and changes nothing. It runs
+before any DDL, so a refusal leaves the revision where it was on every engine, MariaDB included.
+
+**Reason:** the hub's one writer of the table (`avatars.keep_size`) keeps a size only under the
+source of a stored `avatar_image` row, so a row outside the set was not written by the hub.
+Rewriting it would hide that. Without the count, the engine refuses the constraint on such rows
+by itself, with its own error and no hint which rows. The table is a cache: an operator deletes
+the named rows and runs the upgrade again.
+
+**Rejected alternatives:**
+- Rewriting an unknown source to a default (or deleting the rows) inside the migration: it
+  changes data silently, and it would also hide a writer the code review missed.
+- Letting the `ALTER` fail on its own: the error names the constraint, not the rows or values,
+  and on SQLite it surfaces from the batch copy of the table.
+
 ## A card is written in one shape by a migration, and no read branch carries the old one
 
 **Id:** 87be2d15-0c4d-4292-b9dd-e713b0df3de6

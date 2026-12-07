@@ -84,8 +84,10 @@ def run(
     """One pass over every human with a verified address; returns mails queued."""
     with engine.begin() as conn:
         resolved = mail_settings.resolve(conn, env, secret_key)
-        if not (resolved.complete and resolved.enabled) or env.signing_key is None:
+        if not mail_settings.ready(resolved, signing_key=True):
             return 0
+        signing_key = env.signing_key
+        assert signing_key is not None  # `ready` held it: `resolved.env` is `env`
         humans = list(
             conn.execute(
                 select(t.notification_settings.c.human_id).where(
@@ -101,7 +103,7 @@ def run(
             break
         try:
             with engine.begin() as conn:
-                queued += for_human(conn, human_id, env.signing_key, public_url, budget, grace)
+                queued += for_human(conn, human_id, signing_key, public_url, budget, grace)
         except Exception:  # one human's failure must not stop the others
             log.exception("notification mail for %s failed", human_id)
     return queued

@@ -334,8 +334,22 @@ window.Maity = window.Maity || {};
   // its text is filled once, so a value that reads "{reason}" (a file's name) stays as it is.
   M.reasonIn = (sentence, reason) => (typeof sentence === "function" ? sentence(reason)
     : sentence.includes("{reason}") ? sentence.split("{reason}").join(reason) : sentence + reason);
+  // A text's length in bytes of UTF-8, as the hub counts a limit given in bytes (docs/api.md §1.7): a
+  // walk over the code points, which cannot throw. A lone surrogate, which a paste can leave, counts
+  // 3, as the hub's size() does (hub/src/maity_hub/preferences.py: encode("utf-8", "surrogatepass"));
+  // the hub then refuses the character by its field. encodeURIComponent, which two forms counted
+  // with, throws URIError on one (tsk-tpm9f3ct6nnz).
+  function utf8Length(text) {
+    let n = 0;
+    for (const ch of String(text)) {
+      const c = ch.codePointAt(0);
+      n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    }
+    return n;
+  }
   M.fmt = {
     number,
+    utf8Length,
     // A list of names or facts as the catalog's language joins them, without
     // "and" or "or" ("a, b, c" in English): one place for every view.
     list: (items) => new Intl.ListFormat(i18n.language, { type: "unit" }).format(items),

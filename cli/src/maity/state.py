@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, SupportsIndex
 
-from maity import proc, winacl
+from maity import clonecheck, proc, winacl
 
 STATE_DIR_ENV = "MAITY_STATE_DIR"
 CREDENTIAL_FILE = "credential"
@@ -101,8 +101,6 @@ def resolve_state_dir(cwd: Path | None = None) -> Path:
     if override:  # the last part stays as named: a link there is refused, never followed
         named = Path(override).expanduser()
         return named.resolve() if named.name in ("", "..") else named.parent.resolve() / named.name
-    from maity import clonecheck  # imports onboarding, which imports this module
-
     try:
         placed = clonecheck.placement_root(cwd)
     except clonecheck.Refused as exc:

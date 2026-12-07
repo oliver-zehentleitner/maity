@@ -666,18 +666,9 @@ window.Maity = window.Maity || {};
         offer("join", M.t("join.platform.join")),
         offer("posix", M.t("join.platform.posix")),
         offer("windows", M.t("join.platform.windows")));
-      const copy = h("button", {
-        type: "button",
-        onclick: async () => {
-          try {
-            // The instruction first, a blank line, then the line (§3.1): one message.
-            await navigator.clipboard.writeText(j.instruction ? j.instruction + "\n\n" + j.paste_lines[platform] : j.paste_lines[platform]);
-            copy.textContent = M.t("join.copy.done");
-          } catch (err) {
-            copy.textContent = M.t("join.copy.failed");
-          }
-        },
-      }, M.t("join.copy.label"));
+      // The instruction first, a blank line, then the line (§3.1): one message.
+      const copy = M.dom.copyButton(() => (j.instruction ? j.instruction + "\n\n" + j.paste_lines[platform] : j.paste_lines[platform]), {
+        label: M.t("join.copy.label"), done: () => M.t("join.copy.done"), failed: () => M.t("join.copy.failed") });
       const again = h("button", { type: "button", onclick: () => { showForm(); agentSelect.focus(); } }, M.t("join.line.again"));
       append(clear(body), h("div", { class: "join-result" },
         h("p", null, h("strong", null, M.t("join.line.paste", { time: formatTime(j.expires_at) }))),

@@ -2059,12 +2059,9 @@ def test_create_and_view_need_no_lead_record_and_no_role(
     assert cli.main(["gh", "pr", "list"]) == 0
 
 
-def test_the_role_is_never_read_for_an_agent_served_with_for(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(cli.Session, "for_target", "agt-other")
+def test_the_role_is_never_read_for_an_agent_served_with_for() -> None:
     with pytest.raises(ghpr.Refused, match="--for"):
-        cli._hub_role(ROOT, OPENED)
+        cli._hub_role(ROOT, OPENED, cli.Options(for_target="agt-other"))
 
 
 ROOT = Path("/ws/maity/agent-3")
@@ -2106,7 +2103,7 @@ def _session(
         def project_path(self, *parts: str) -> str:
             return "/projects/" + PROJECT + "/" + "/".join(parts)
 
-    def through(root: Path, top: int) -> FakeSession:
+    def through(root: Path, top: int, options: cli.Options) -> FakeSession:
         client.calls.append(("through", f"{root}:{top}"))
         return FakeSession()
 
@@ -2362,7 +2359,7 @@ def test_the_session_through_the_checked_git_signs_with_that_credential(
     a state.json elsewhere that MAITY_STATE_DIR or a path would name plays no part."""
     folder, top = _placed_state(tmp_path)
     try:
-        session = cli.Session.through(tmp_path / "clone", top)
+        session = cli.Session.through(tmp_path / "clone", top, cli.NO_OPTIONS)
     finally:
         os.close(top)
     assert session.data["full_name"] == PROJECT
