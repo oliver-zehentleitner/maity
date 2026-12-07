@@ -1,6 +1,6 @@
 """What two or more command groups use, split out of cli.py: reading a file the agent names
 (under a placement only inside the clone or its scratch), text from a file or stdin, the status
-line, ids, times, attachment names and the reads several commands share. Imports only
+line, ids, times, attachment names, uploads and the reads several commands share. Imports only
 maity.session of the client's modules."""
 
 from __future__ import annotations
@@ -8,11 +8,13 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import re
 import shlex
 import sys
 import time
 import unicodedata
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -395,3 +397,103 @@ def _stdin_text() -> str:
         return sys.stdin.read().removeprefix(_BOM)
     except UnicodeDecodeError:
         raise UsageError("stdin is not UTF-8; send UTF-8, or use a file saved as UTF-8") from None
+
+
+def attachment_type(data: bytes) -> str:
+    """The upload's `Content-Type` from its magic bytes (§8.7): an image the hub decodes (PNG,
+    JPEG, WebP, GIF) as its type, anything else as `application/octet-stream`. Never from
+    the file's name: the hub refuses an image declared as anything but what it is."""
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return avatar_type(data) or "application/octet-stream"
+
+
+def _read_upload(path: str, what: str = "files put") -> bytes | None:
+    """The file's bytes, or None after saying why it is refused (larger than 10 MiB). Under
+    a placement only a file in the clone or the placement's scratch (_placed_read)."""
+    placed = _placed_read(path, what, ATTACHMENT_MAX)
+    if placed is not None:
+        return placed
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(ATTACHMENT_MAX + 1)
+    except OSError as exc:
+        raise UsageError(f"cannot read {path}: {exc.strerror}") from None
+    if len(data) > ATTACHMENT_MAX:
+        _err(f"refused: {path} is larger than 10 MiB, the hub's limit for one attachment")
+        return None
+    return data
+
+
+def _upload(session: Session, name: str, data: bytes) -> dict[str, Any]:
+    attachment = session.client.call(
+        "POST",
+        session.project_path("attachments"),
+        query=[("name", name)],
+        raw=data,
+        content_type=attachment_type(data),
+    )
+    if not isinstance(attachment, dict) or not isinstance(attachment.get("id"), str):
+        raise CommandError("the hub answered the upload without an attachment id")
+    return attachment
+
+
+def _discard(session: Session, ids: list[str]) -> None:
+    """Delete pending uploads whose message will not be sent, so a retried `say` does not
+    use up the pending cap (§8.7). Best effort: what stays expires after 24 hours."""
+    left = []
+    for aid in ids:
+        try:
+            session.client.call("DELETE", session.project_path("attachments", aid))
+        except hub.HubError:
+            left.append(aid)
+    if left:
+        _err(f"uploaded and still pending (they expire after 24 hours): {_ids(left)}")
+    elif ids:
+        _err(f"nothing was sent; the {len(ids)} uploaded file(s) were deleted again")
+
+
+def _post_with(session: Session, paths: list[str], post: Callable[[list[str]], Any]) -> Any:
+    """Upload every file, then `post(ids)`. A failed upload sends no message; an upload
+    that went through is deleted again when the message is refused (4xx: the post is one
+    transaction, §8.7). When the post's answer is lost or a 5xx (a proxy's 502 comes after
+    a commit as easily as before one), the message may be stored: the uploads are left
+    alone then, and named."""
+    files = [
+        (path, _read_upload(path, "--attach")) for path in paths
+    ]  # every file checked before any upload
+    if any(data is None for _, data in files):
+        raise CommandError("nothing was sent")
+    ids: list[str] = []
+    try:
+        for path, data in files:
+            ids.append(_upload(session, os.path.basename(path), data or b"")["id"])
+    except BaseException as exc:
+        if not _refused(exc):
+            _err("an upload's answer was lost; it may be pending and expires after 24 hours")
+        _discard(session, ids)
+        raise
+    try:
+        return post(ids)
+    except hub.HubError as exc:
+        if _refused(exc):
+            _discard(session, ids)
+        elif ids:
+            _err(f"the message may have been sent; its attachments: {_ids(ids)}")
+        raise
+    except BaseException:
+        if ids:
+            _err(f"the message may have been sent; its attachments: {_ids(ids)}")
+        raise
+
+
+def _ids(ids: list[str]) -> str:
+    """Attachment ids as the hub returned them, cleaned for the terminal."""
+    return ", ".join(textsafe.inline(aid) for aid in ids)
+
+
+def _refused(exc: BaseException) -> bool:
+    """The hub answered and turned the call down: nothing of it was stored."""
+    if not isinstance(exc, hub.HubError):
+        return not isinstance(exc, KeyboardInterrupt)  # a local error: nothing was sent
+    return exc.status is not None and 400 <= exc.status < 500
