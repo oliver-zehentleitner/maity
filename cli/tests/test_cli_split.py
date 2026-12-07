@@ -68,6 +68,7 @@ HOMES: dict[str, str] = {
     "cmd_request_withdraw": "maity.commands.work",
     "cmd_resume": "maity.commands.join",
     "cmd_say": "maity.commands.chats",
+    "cmd_takeover": "maity.commands.takeover",
     "cmd_unclaim": "maity.commands.work",
     "cmd_unwatch": "maity.commands.work",
     "cmd_wait": "maity.commands.wait",
