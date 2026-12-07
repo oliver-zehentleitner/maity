@@ -160,7 +160,10 @@ jobs:
   hub-mariadb-11-8:
     needs: decide
     if: needs.decide.outputs.run == 'true'
-    # hub-mariadb's expression, without the push term for the same reason (above)
+    # Written out beside hub-mariadb on purpose, not through an anchor or a matrix: the strict reader of
+    # tools/test_mariadb_workflow.py refuses anchors, tools/test_mariadb_pr_workflow.py fails a matrix on 11.8
+    # (hub-mariadb-pr.yml copies this file job by job), and tools/release_gate.py finds both jobs by name.
+    # runs-on is hub-mariadb's expression, without the push term for the same reason (above).
     runs-on: ${{ (vars.HUB_RUNNER_LABEL != '' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' maria ')) && fromJSON(format('["self-hosted","{0}-maria"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}
     timeout-minutes: 30
     services:
