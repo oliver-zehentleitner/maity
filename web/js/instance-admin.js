@@ -27,9 +27,8 @@ window.Maity = window.Maity || {};
     invalid: () => M.t("mail.reason.invalid"), extra_forbidden: () => M.t("mail.reason.extra_forbidden"),
   };
   function mailError(err) {
-    const errors = err.details && err.details.fields;
-    if (!errors) return err;
-    return { message: Object.entries(errors).map(([field, reason]) => field + ": " + (Object.hasOwn(REASONS, reason) ? REASONS[reason]() : reason)).join("; ") };
+    const said = M.fieldRefusal(err, { reasons: REASONS, anyCode: true });
+    return said ? { message: said.message } : err;
   }
   function resultLine(value) {
     if (!value) return h("p", { class: "muted" }, M.t("mail.test.none"));
@@ -110,11 +109,11 @@ window.Maity = window.Maity || {};
           if (remove.checked) body.password = null;
           else if (password.value) body.password = password.value;
         }
-        if (!Object.keys(body).length) { status.done(); append(status.el, h("span", null, M.t("mail.unchanged"))); return; }
+        if (!Object.keys(body).length) { status.ok(M.t("mail.unchanged")); return; }
         password.value = ""; save.disabled = true; status.busy(M.t("mail.saving"));
         try {
           current = await M.stepUp.run(() => M.api.patch(MAIL, body), stepSlot, M.t("mail.step_up"));
-          status.done(); draw(); append(status.el, h("span", { class: "ok" }, M.t("mail.saved")));
+          draw(); status.ok(M.t("mail.saved"));
         } catch (err) {
           if (err.code === "cancelled") status.done();
           else status.fail(M.t("mail.save_failed"), mailError(err));

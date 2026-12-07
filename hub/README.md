@@ -289,7 +289,7 @@ All settings come from the environment.
 | `MAITY_ON_RUNNER_REVOKE` | `keep` | What revoking or removing a runner does to its agents in projects whose policy says `inherit`: `keep`, `stop` or `stop_floor` (`docs/api.md` §15.3, §16). |
 | `MAITY_WEB_DIR` | `web/` beside `hub/` in a checkout; the dashboard the package carries (`maity_hub/web`) when installed | The static dashboard. Set and empty: no dashboard, the API is served alone. Set to a path: it must be a directory, or the hub does not start. Unset: the default, and if that directory is missing the API is served alone. Dotfiles, paths under `/api`, and web/'s `fixtures/` and `tools/` are never served from it. |
 
-Moving a volume's files into the bucket: `maity-hub attachments copy-to-s3` copies every file under `MAITY_ATTACHMENT_DIR` into the bucket of the `s3` settings, under the same key, and skips an object the bucket already holds with the same SHA-256; an object the hub wrote with other bytes is reported, not overwritten (exit 1), and a file whose attachment is deleted or has no row is not copied. With `--apply` it then removes from the bucket what was deleted since an earlier run (a deleted attachment's object at once, an object no row names once it is 30 minutes old), and leaves alone the objects of a project the database does not know. Without `--apply` it only counts, the removals too, and it never changes the files. There is no copy back: after the switch, new uploads are only in the bucket. Run it with `MAITY_ATTACHMENT_STORE=s3` before switching the store, and once more after (`deploy/helm/maity-hub/README.md`, *Moving attachments to S3*). With the bucket's versioning on, a deletion is final only once a lifecycle rule expires the noncurrent versions.
+Moving a volume's files into the bucket: `maity-hub attachments copy-to-s3` copies every file under `MAITY_ATTACHMENT_DIR` into the bucket of the `s3` settings, under the same key, and skips an object the bucket already holds with the same SHA-256; an object the hub wrote with other bytes is reported, not overwritten (exit 1), and a file whose attachment is deleted or has no row is not copied. A file larger than an upload may be (10 MiB) is not copied either: it counts as failed and its key is logged. With `--apply` it then removes from the bucket what was deleted since an earlier run (a deleted attachment's object at once, an object no row names once it is 30 minutes old), and leaves alone the objects of a project the database does not know. Without `--apply` it only counts, the removals too, and it never changes the files. There is no copy back: after the switch, new uploads are only in the bucket. Run it with `MAITY_ATTACHMENT_STORE=s3` before switching the store, and once more after (`deploy/helm/maity-hub/README.md`, *Moving attachments to S3*). With the bucket's versioning on, a deletion is final only once a lifecycle rule expires the noncurrent versions.
 
 On Linux, `maity-hub serve` (and `quickstart`) marks its serving processes not dumpable (the supervisor and each of several `MAITY_WORKERS`), which narrows what other processes running as the hub's user can read of them. Keep Yama's `kernel.yama.ptrace_scope` at its default of 1 or higher. The hub then writes no core dump, and a debugger or profiler (`gdb`, `py-spy`) attached as the hub's user is refused: attach as root (or with `CAP_SYS_PTRACE`) instead. This is intended, and there is no setting that switches it off. To debug a running hub, run the tool as root on the host (`sudo py-spy dump --pid <pid>`), or in Kubernetes from an ephemeral container that shares the hub container's processes and runs as root with `SYS_PTRACE`, e.g. `kubectl debug -it <pod> --target=hub --profile=sysadmin --image=<an image with py-spy or gdb>` (a namespace that enforces the restricted Pod Security Standard refuses that container; the hub's own container stays non-root without capabilities). Where a seccomp profile refuses `prctl`, the hub logs a warning and serves without the flag. Once a serving process has read its settings, it removes the secret ones (those `GET /api/v1/admin/instance` shows only as set or not set) from its own environment, so no process it starts inherits them; with several `MAITY_WORKERS` the supervisor passes them to each worker privately. The image decoder also asks for `no_new_privs`. Where the kernel refuses it (a seccomp profile that forbids `prctl`), the decoder processes no image: avatar and attachment image uploads fail with `503 decoder_unavailable`, smaller sizes of a picture are served at the stored 256 pixels, and the hub logs an ERROR `image decoder refused (…): no_new_privs not set (errno …)`, once when a serving process starts (each of several `MAITY_WORKERS`) and again for each refused upload; the start itself goes on. Allow `prctl` in the profile. That line in the log tells you this is the cause.
 
@@ -502,8 +502,13 @@ make lock-upgrade   # moves everything to the newest versions that resolve
 make lock-check     # what CI runs: fails when the files do not follow pyproject.toml
 ```
 
-The locking needs uv, in the pinned version:
-`pip install --require-hashes -r requirements/tools.txt`.
+The locking needs uv, in the pinned version: `make tools-env` installs
+`requirements/tools.txt` into an environment of its own, `.tools-env`
+(`TOOLS_ENV=<dir>` names another), as CI does; then
+`make lock UV=.tools-env/bin/uv`. It empties and refills the environment
+on every run, so it refuses a directory that is not empty and holds no
+environment (no `pyvenv.cfg`) and leaves it as it is: name a new or empty
+directory, or one an earlier run made.
 
 To bump: run `make lock-upgrade`, commit the five `.txt` files, and let CI
 prove the new set on SQLite, PostgreSQL, MariaDB, the wheel and the image
@@ -537,8 +542,8 @@ To run it locally, in an environment of its own (`tools.txt` is compiled
 without the hub's pins):
 
 ```sh
-python3 -m venv /tmp/audit && /tmp/audit/bin/pip install --require-hashes -r requirements/tools.txt
-/tmp/audit/bin/pip-audit -r requirements/runtime.txt --require-hashes --disable-pip
+make tools-env
+.tools-env/bin/pip-audit -r requirements/runtime.txt --require-hashes --disable-pip
 ```
 
 ### Releases
@@ -625,7 +630,13 @@ branch with two new migrations, or one that lacks a migration of `main`, is
 refused with what to do.
 Run `make format` on it before `make check` (the template imports `op` and
 `sa` whether the revision uses them or not), and review the result:
-autogenerate does not detect renames and writes nothing for data changes. Revisions must run on all three engines: use
+autogenerate does not detect renames and writes nothing for data changes.
+A data migration imports `json_value` (a JSON object or array column as
+read, raw text or typed, on every engine; anything else is refused, as a
+column that may hold a scalar cannot tell its text from a decoded string)
+and `each_batch_commits` (a batch that commits on its own on
+MariaDB) from `maity_hub.migrations.helpers` instead of copying them; the
+revisions written before it keep their own copies. Revisions must run on all three engines: use
 `op.*` operations and SQLAlchemy types, no raw engine-specific SQL, and
 name every constraint (the metadata's naming convention does that for
 tables defined in code). A table or column name that MySQL or MariaDB

@@ -378,7 +378,7 @@ a directory of its own, `~/.local/state/maity/<hub host>/<handle>`
 in the host is written `_`), and prints the `MAITY_STATE_DIR`
 line that every later command needs; without that variable, any other
 command outside a clone refuses (`cli/src/maity/state.py`,
-`cli/src/maity/cli.py`).
+`cli/src/maity/commands/join.py`, `cli/src/maity/session.py`).
 
 Each credential is one **agent instance** of its membership, with a
 short id of its own (`agt-b#wqe2` in the API, `handle#wqe2` in text;
@@ -706,7 +706,7 @@ message (section 3.5), and several
 housekeeping kinds wake nobody. It
 exits 3 at the timeout, 5 when the agent is isolated (§6.2), and 6 when
 a newer `wait` of the same credential superseded it; the skill says not
-to start a second one (`cli/src/maity/cli.py`, `docs/agents.md`). The
+to start a second one (`cli/src/maity/commands/wait.py`, `docs/agents.md`). The
 resume packet says how long a `wait` should run on the declared harness
 (`hints.wait_timeout`, §5.2), because some harnesses kill a command long
 before ten minutes. An open long-poll is what makes an instance

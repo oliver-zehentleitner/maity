@@ -352,6 +352,123 @@ caused the original flakes on CI is inferred, not observed.
 - `expect(...).to_have_css(...)` in place of the assertion: it waits too, but turns the check's own message into Playwright's, and for a size it checks the computed `width`, not the bounding box the assertion measures.
 
 
+## The e2e steps register themselves beside their definitions, placed by an order key, not listed in scenario()
+
+**Id:** 49a527a4-1e9b-42bb-a39d-9edc89eb54f4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pv5dbgabmr4m (five collisions in `scenario()` in one week, each a manual resolution and another review round); the lead's order of 2026-12-06 (a position written beside each step, no central list, a duplicate an error); implementation session, 2026-12-06; `web/tools/e2e_steps.py`, `web/tools/test_e2e_steps.py`
+**See:** stack.md#a-real-browser-end-to-end-test-runs-in-ci-with-playwright-for-python-next-to-the-smoke-test — fb1daf22-fe54-4073-b89e-9e099a5a389e — as of 2026-12-06
+**Revisit when:** two pull requests keep picking the same key, or a step needs to run under a condition or more than once
+
+Each step of `web/tools/e2e.py` carries `@SCENARIO.step(<key>, <needs>)` or `@ROUNDS.step(<key>, <needs>)`
+on the line above its `def`, and `scenario()` and `main()` run the registry: every step once, by key.
+The keys started in steps of 100 in the order the old lists had (58 scenario steps, 28 rounds), so a new
+step takes a free number between its neighbours and edits no other line. The needs are named in the
+decorator and passed by position after `(run, page)` or `(run, browser)`; the scenario's first steps,
+which were written inline in `scenario()`, became functions that set them on a context (`ctx`). A key two
+steps share stops `e2e.py`'s import with both names. `make check` (which cannot import `e2e.py` without
+Playwright) replays the decorators from the syntax tree into the same registry. It also fails on:
+- needs that do not fit the parameters;
+- a scenario step not on `page` or a round not on `browser`;
+- keyword arguments to `step()`;
+- a required keyword-only parameter;
+- a registered step also called directly;
+- a function shaped like a step that is neither registered nor called;
+- a dispatch that is not exactly once where a normal run passes it.
+
+The last rule: `SCENARIO.run`, `scenario()` and `ROUNDS.run` are each called once in the file. The first is
+a statement of `scenario()`, and the other two are statements of `main()`, rounds after scenario. "Where a
+normal run passes" means the function's statements in order, into `with` and `try` bodies, up to the first
+`return` or `raise`; not into an `if`, a loop, an `except`, a `finally` or a nested def. Without that rule,
+a duplicated dispatch would have doubled a suite and a dispatch in dead code would have skipped one, while
+the check still said every step runs once (found in review). `Steps.run` refuses a `ctx` given to it, which
+it would otherwise have dropped for its own. Which rejection reasons below were weighed when the card
+was written is not recorded; they come from this implementation.
+
+**Rejected alternatives:**
+- A sorted `STEPS` table with one line per step: still one shared place; two additions next to each other
+  meet in the same lines, and the table stands away from the step it orders.
+- A decorator without a key, in definition order: the definitions are spread over a file of 10,000 lines
+  in an order that is not the run order, and moving a function would change the run silently.
+- An `after="<step>"` anchor: two pull requests anchored after the same step need a tie rule, and the
+  merge would decide the order without an error; a renamed step breaks the anchors that name it.
+- Passing the needs by parameter name: two steps call the first clone `clone`, so their code would change.
+- Leaving the opening steps inline in `scenario()`: `warm_load_step` stands between them, so a step there
+  would edit `scenario()` again.
+- Ordering only `scenario()`: the card names it, but `main()`'s list of rounds collides the same way, and
+  the same registry costs a second instance.
+
+**Known limits:** two pull requests that pick the same key merge without a text conflict; the second to
+merge fails `make check` on its own branch only once it has `main`'s side, otherwise on `main`. A
+registration in another form than `@<REGISTRY>.step(<literal key>, ...)` is not seen by the check. The
+dispatch rule takes a `with` body as run and does not check that `main()` itself is called (the
+`__main__` guard), and a dispatch under a condition that is always true is refused like any `if`. The
+target check knows only the two registries by name (`scenario` on `page`, `rounds` on `browser`). The
+step functions' annotations are not read.
+
+## The e2e suite counts lines and reads text heights through one helper, and a measurement in a PR text names its method and viewport
+
+**Id:** c0cfe2fc-22df-4e3d-b720-9996bf84483e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-5p9ymqq3137g (a pull request once reported a wrong line count because its author measured with a different method than its reviewers); implementation session, 2026-12-06; the review of #2447 (the grouping by vertical overlap merged tight lines); `web/tools/e2e_measure.py`, `measure_lines_round` in `web/tools/e2e.py`, `measure_cases` in `web/tools/test_e2e_harness.py`
+**See:** stack.md#a-real-browser-end-to-end-test-runs-in-ci-with-playwright-for-python-next-to-the-smoke-test — fb1daf22-fe54-4073-b89e-9e099a5a389e — as of 2026-12-06
+**Revisit when:** a check needs the lines of something that is not DOM text (a textarea, a line of images), or the suite's checks of rows of boxes (`one_line`, `TABS_MEASURE`) are to count lines too
+
+A line count ("stays on one line", "at most two lines") or a text's height in `web/tools/e2e.py` is
+taken by `web/tools/e2e_measure.py`: `lines` from the client rects of a Range over each text node in
+the element (`Range.getClientRects`), empty rects dropped, read in flow order, each held against the
+one before it: a rect that starts left of where that one ended and lower (the line wrapped back), or
+lies wholly below it, begins a new line. A nested inline element or a smaller font further along the
+line counts once, a wrapped inline element counts each of its lines. Vertical overlap joins nothing:
+the first version took rects whose middles lay in each other's extent as one line, and the review of
+#2447 showed that this merges the lines of text whose line-height is under its font size, whose rects
+overlap. Text-node identity alone is not the rule either, as one text node may give more than one rect
+on a line where its text runs in different fonts (inferred, not observed); `height` is the element's `getBoundingClientRect().height` in
+CSS px, the robust number since it needs no grouping. Each measurement carries its method and the
+viewport (`innerWidth`, `innerHeight` in CSS px, `devicePixelRatio`). The page function is one string;
+`with_measure` binds it into a check's own page function, so no caller writes its own count.
+`measure_lines_round` runs first of the rounds and holds it to one line, two lines, a padded line, a
+wrapped inline element whose first line mixes two font sizes, and 16 px text at a 6 px line-height
+wrapped into three lines, in one text node and across nodes. On those rects the round also runs the
+first grouping and requires it to count fewer than three lines, so every CI run shows the fixture
+catches that bug; at 12 px apart both groupings counted three, which the closing review of #2447 found
+(a synthetic control in `test_e2e_harness.py` repeats both groupings on the expected geometry). A
+failure states the whole measurement
+(count, height, method, viewport width, height and devicePixelRatio); `make check` fails when `e2e.py` counts
+lines with `lineHeight` or a Range's rects outside that round. A measurement stated in a pull request
+text or a review request names its method and viewport (CSS px width and height, devicePixelRatio);
+the rule stands in `CONTRIBUTING.md`, "Evidence for tests and reports".
+
+**Reason:** a wrapping claim compared between author, reviewers and CI is only a claim if all three
+count the same way; the suite had three ways (distinct rounded tops of a Range's rects, an inline
+element's fragment count, height over line-height), and the last counted the handle hints. The
+viewport decides where a line breaks, so a number without it cannot be checked again.
+
+**Rejected alternatives:**
+- Height divided by line-height: padding and borders, a `normal` line-height and mixed font sizes
+  make the quotient wrong (a padded one-line paragraph reads as two).
+- `getBoundingClientRect` alone: one box, no lines; it gives the height, which the helper returns.
+- `scrollHeight`: the content's height, the same division with the same faults.
+- Distinct rounded tops of a Range's rects (the old `ONE_LINE_JS`): two font sizes on one line start
+  at different tops and count as two lines.
+- Rects joined into a line by overlapping vertical middles (this helper's first version): tight lines
+  overlap and were counted as one (review of #2447).
+
+**Known limits:** only text counts (a line of images or an empty inline-block is no line, a textarea's
+text is not DOM text); text wrapping inside an inline-block or a flex item counts its own lines; text
+laid out but not seen (visibility hidden, clipped) counts; left-to-right text only, right-to-left and
+bidi text out of scope; a wrapped line that starts with an image or inline-block, whose text then
+starts right of where the line before ended while still overlapping it vertically (a line-height under
+the font size), is not seen as a new line. The grouping has no test without a browser: no JavaScript
+engine runs in `make check`, so the browser round is its only test. Checks that sibling boxes share one row
+(`one_line` in `header_rows`, `TABS_MEASURE`, the header's buttons beside the logo) and size or fit
+checks (the composer at 1× and 3×, overflow and target sizes) are left as they were: they claim
+something about boxes, not about lines of text. The guard sees only those two spellings of an own count.
+
 ## The Keep the Why views are vendored from the pinned PyPI wheel, by their manifest and hashes, not taken as a package dependency
 
 **Id:** f3b6fe34-f86e-490c-afe6-f03ee3263ab3
@@ -442,3 +559,27 @@ job runs that, for every change under `web/`.
   needs the slower Playwright job, and the count would move with the page the run opens; the
   shell's own list is what a pull request changes.
 - Only the file count: a single large file, as a bundle or a vendored library, would pass.
+
+## An export only the smoke test reads stays where it is, with a comment naming its case
+
+**Id:** 5c71b242-60e3-4c20-bf53-8240c1b84621
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the web clean-up audit's finding #49, which proposed grouping the exports only tests use (card tsk-tpm9f3ct6nnz); the decision of the coordinating agent on that card, 2026-12-07
+**See:** stack.md#the-behaviour-smoke-test-runs-on-a-bare-node-binary-in-ci-make-check-stays-on-python-alone — ad2319c8-9158-483e-b180-ee88691c6b87 — as of 2026-12-07
+**Revisit when:** such exports become many, or a view starts to call one of them
+
+`M.ids.forgeBase`, `M.attachments.sizeOf`, `M.presence.running` and
+`M.projectNames.said` are read outside their own file only by
+`tools/smoke.js`. Each stays in its module's export, and a comment at the
+export names the smoke case that reads it. An export nothing reads at
+all is removed instead (`M.event`, `M.handles.FORMAT`).
+
+**Reason:** the comment tells a reader why a name no view uses is exported,
+at the cost of one line, and no test changes.
+
+**Rejected alternative:** a sub-object per module for them
+(`M.ids.forTests`): about nine smoke lines would follow for four names,
+and the smoke test cannot be run where this was written (no node), so a
+missed line would show only in CI.

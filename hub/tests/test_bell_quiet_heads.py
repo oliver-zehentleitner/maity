@@ -102,10 +102,21 @@ def _sharing_app(owner: flow.Human) -> TestClient:
 def _while_held(
     owner: flow.Human, derives: list[int], during: Callable[[], None], wait: int = 10
 ) -> tuple[list[Any], int, float]:
-    start = bell(owner, limit=0)["next_after"]
+    start = bell(owner, limit=0)["next_after"]  # `limit=0` derives no page
+    opening = len(derives)
     begun = time.monotonic()
     waiter, answers = _held(owner, start, wait)
-    before = len(derives)
+    # The opening answer's derivation is no held pass's: wait for it, not for a time. On SQLite
+    # nothing else in `_held` waits for it, and on a loaded runner it came after the sleep, so
+    # it was counted as a held pass (`assert 1 == 0`, tsk-kfhd7yrgbhaq). Nothing written by the
+    # test moves the stamp before `during`, so the first derivation is the opening one.
+    until = time.monotonic() + 10
+    while len(derives) == opening and waiter.is_alive() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert len(derives) == opening + 1, (opening, len(derives))
+    # Held passes count from the opening derivation, not from a second read: a held pass that
+    # derived between the assertion and that read would go uncounted (review b3wm on PR 2472).
+    before = opening + 1
     during()
     waiter.join(timeout=wait + 10)
     return answers, len(derives) - before, time.monotonic() - begun

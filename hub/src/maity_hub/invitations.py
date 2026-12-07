@@ -19,20 +19,19 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import ColumnElement, Connection, Engine, and_, insert, select, update
 
 from maity_hub import clock, maintenance, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import sessions
-from maity_hub.errors import ApiError, invalid, rate_limited
+from maity_hub.auth.caller import account_status_of
+from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
-from maity_hub.models import HANDLE_PATTERN
 from maity_hub.plain_text import plain_line
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.ratelimit import Limiter
@@ -61,7 +60,6 @@ OPEN_INVITATIONS_PER_INVITEE = 10
 # decline or revocation may free a place sooner, so a client asks again a day later at most.
 INVITEE_WAIT_MAX = 86_400
 INTERVAL = 60.0  # the sweep of expired invitations by handle
-_HANDLE = re.compile(HANDLE_PATTERN)
 # Only the owner invites to these: the roles that themselves invite (§3.4).
 # What only a caller with trust `owner` grants (§2.3 "The owner's rights").
 OWNER_TRUSTS = ("owner", "admin")
@@ -80,6 +78,18 @@ def state(row: Any, now: datetime | None = None) -> str:
     if row.expires_at <= (now or clock.now()):
         return "expired"
     return "open"
+
+
+def _not_ended() -> ColumnElement[bool]:
+    """`state` in SQL, all but the expiry: not used, revoked, voided or declined. Open once
+    `expires_at` is also later than the moment the caller compares it with."""
+    c = t.invitation.c
+    return and_(
+        c.used_at.is_(None),
+        c.revoked_at.is_(None),
+        c.voided_at.is_(None),
+        c.declined_at.is_(None),
+    )
 
 
 def view(
@@ -113,12 +123,9 @@ def view(
 
 def handles_now(conn: Connection, rows: Sequence[Any]) -> dict[str, str]:
     """Per invitation by handle, the bound account's current handle: a rename shows."""
-    invitees = {row.invitee_id for row in rows if row.invitee_id is not None}
-    if not invitees:
-        return {}
-    current = dict(
-        conn.execute(select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(invitees))).all()
-    )
+    from maity_hub.views import handles_of
+
+    current = handles_of(conn, (row.invitee_id for row in rows))
     return {row.id: current[row.invitee_id] for row in rows if row.invitee_id in current}
 
 
@@ -167,10 +174,7 @@ def admits_address(conn: Connection, normalized: str, *, lock: bool = False) -> 
     now = clock.now()
     query = select(t.invitation).where(
         t.invitation.c.address_normalized == normalized,
-        t.invitation.c.used_at.is_(None),
-        t.invitation.c.revoked_at.is_(None),
-        t.invitation.c.voided_at.is_(None),
-        t.invitation.c.declined_at.is_(None),
+        _not_ended(),
         t.invitation.c.expires_at > now,
     )
     if lock:
@@ -205,18 +209,9 @@ def account_address(conn: Connection, human_id: str) -> str | None:
 
 def audience(conn: Connection, project_id: str, *also: str) -> list[str]:
     """`member:<id>` of every human `members:admin` holder (§3.4), and `also`."""
-    humans = conn.execute(
-        select(t.membership.c.human_id)
-        .where(
-            t.membership.c.project_id == project_id,
-            t.membership.c.human_id.is_not(None),
-            t.membership.c.trust.in_(("owner", "admin")),
-            t.membership.c.role != "proxy",  # holds no members:admin (§2.3)
-            t.membership.c.active.is_(True),
-        )
-        .order_by(t.membership.c.joined_at)
-    ).scalars()
-    found = [f"member:{human_id}" for human_id in humans]
+    from maity_hub import access
+
+    found = access.admin_humans(conn, project_id)
     return found + [token for token in also if token not in found]
 
 
@@ -271,8 +266,6 @@ def use(conn: Connection, row: Any, human_id: str, actor: Actor) -> None:
         .values(used_at=clock.now(), used_by=human_id)
     ).rowcount
     if used != 1:  # under the project's lock this cannot happen; never two uses
-        from maity_hub.errors import not_found
-
         raise not_found()
     after = conn.execute(select(t.invitation).where(t.invitation.c.id == row.id)).one()
     announce(conn, "invitation_used", after, actor)
@@ -303,7 +296,7 @@ def admit(
     the caller's transaction under the project's lock, once every check of accept passed
     (§3.4). Their other open invitations by handle to this project end with it. Returns the
     new member's view."""
-    from maity_hub import project_roles, restricted, stars, start_tabs
+    from maity_hub import project_roles, restricted, start_tabs
     from maity_hub.views import member_view
 
     now = clock.now()
@@ -329,8 +322,8 @@ def admit(
     key = result.inserted_primary_key
     assert key is not None
     membership_id = int(key[0])
-    start_tabs.append(conn, human_id, row.project_id)  # it opens as the last tab (§5.1)
-    stars.drop(conn, human_id, row.project_id)  # a membership tab from now on (§5.1 "Stars")
+    # It opens as the last tab and is no star any more (§5.1): one lock of the human's row.
+    start_tabs.membership_made(conn, human_id, row.project_id)
     actor = actor_of(membership_id)
     use(conn, row, human_id, actor)
     joined(conn, row.project_id, human_id, actor, keep=row.id)
@@ -366,14 +359,7 @@ def _open_by_handle(conn: Connection, project_id: str, human_id: str) -> list[An
     c = t.invitation.c
     rows = conn.execute(
         select(t.invitation)
-        .where(
-            c.project_id == project_id,
-            c.invitee_id == human_id,
-            c.used_at.is_(None),
-            c.revoked_at.is_(None),
-            c.voided_at.is_(None),
-            c.declined_at.is_(None),
-        )
+        .where(c.project_id == project_id, c.invitee_id == human_id, _not_ended())
         .order_by(c.created_at, c.id)
     ).all()
     return [row for row in rows if state(row) == "open"]
@@ -393,7 +379,7 @@ def bound(conn: Connection, handle: str) -> str:
     account from a name that is nobody's."""
     from maity_hub import handles
 
-    if not _HANDLE.fullmatch(handle):
+    if not handles.FORMAT.fullmatch(handle):
         raise invalid({"handle": "format"}, "not a valid handle")
     human_id = handles.human_id_of(conn, handle)
     if human_id is None:
@@ -463,14 +449,7 @@ def invitee_wait(conn: Connection, human_id: str) -> int | None:
     # No bound on `created_at`: a maintenance window moves an open invitation's `expires_at`
     # (`maintenance.shift`), so an open one can be older than its lifetime and still count.
     by_projects = conn.execute(
-        select(c.expires_at).where(
-            c.invitee_id == human_id,
-            c.used_at.is_(None),
-            c.revoked_at.is_(None),
-            c.voided_at.is_(None),
-            c.declined_at.is_(None),
-            c.expires_at > now,
-        )
+        select(c.expires_at).where(c.invitee_id == human_id, _not_ended(), c.expires_at > now)
     ).scalars()
     o = t.org_invitation.c
     # The row decides: an expired row stays `live`, and its request open, until the sweep,
@@ -565,7 +544,9 @@ def standing_refusal(conn: Connection, caller: Any) -> ApiError | None:
             select(t.human_session).where(t.human_session.c.id_hash == session_hash)
         ).first()
     )
-    if session is not None and sessions.good_standing(session):
+    if session is not None and sessions.good_standing(
+        session, account_status=account_status_of(conn, caller)
+    ):
         return None
     return ApiError(
         403,
@@ -651,16 +632,12 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         admit(conn, row, human_id, via, lambda membership_id: Actor(membership_id, via=via))
 
 
-def _the_invitee(conn: Connection, request: Any, mine: Any) -> str | None:
-    """Only the invited person answers."""
-    proposal = proposals.of(request) or {}
-    return None if getattr(mine.row, "human_id", None) == proposal.get("to") else "not_the_invitee"
-
-
 proposals.register(
     KIND,
     settle,
-    proposals.Answerer(refusal="the invited person answers an invitation", predicate=_the_invitee),
+    proposals.Answerer(
+        refusal="the invited person answers an invitation", predicate=proposals.the_invitee
+    ),
 )
 
 
@@ -671,14 +648,7 @@ def expire(conn: Connection) -> None:
     """Withdraw the requests of the invitations by handle that expired, each under its
     project's lock, the projects in the order of their ids."""
     c = t.invitation.c
-    due = (
-        (c.request_id.is_not(None))
-        & c.used_at.is_(None)
-        & c.revoked_at.is_(None)
-        & c.voided_at.is_(None)
-        & c.declined_at.is_(None)
-        & (c.expires_at <= clock.now())
-    )
+    due = c.request_id.is_not(None) & _not_ended() & (c.expires_at <= clock.now())
     open_request = (
         select(t.request.c.id)
         .where(t.request.c.id == c.request_id, t.request.c.status == "open")

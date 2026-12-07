@@ -2032,6 +2032,78 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "namespace: the limits of names said in words");
   expect(throws(() => win.Maity.dom.h("a", { href: "javascript:alert(1)" })), "h() refuses a javascript: href");
   expect(throws(() => win.Maity.dom.h("a", { onclick: "alert(1)" })), "h() refuses a string handler");
+  // M.dom.svg, the one SVG builder (tsk-0911am9f8bre): only the passive shapes the views draw, by
+  // their exact names, so an inert shape with a prefix ("svg:path") is refused as much as an active
+  // one; no handler, link, style or namespaced attribute, in any case; an ordinary drawing still
+  // builds, null leaving an attribute out.
+  const svgRefused = [["path", { onclick: "alert(1)" }], ["path", { onLoad: () => {} }], ["path", { HREF: "#x" }],
+    ["path", { "xlink:href": "#x" }], ["path", { style: "fill:red" }], ["path", { "xml:base": "x" }],
+    ["path", { OnClick: "x" }], ["path", { "XLink:HREF": "#x" }], ["path", { StYlE: "fill:red" }],
+    ["script", {}], ["SCRIPT", null], ["foreignObject", {}], ["svg:script", {}], ["x:foreignObject", {}], ["svg:path", {}], ["svg:circle", {}], ["style", {}],
+    ["set", { attributeName: "href", to: "javascript:alert(1)" }], ["animate", {}], ["animateTransform", {}], ["animateMotion", {}],
+    ["discard", {}], ["mpath", {}], ["handler", {}], ["a", {}], ["use", {}], ["image", {}], ["feImage", {}], ["Path", {}], ["g", {}]];
+  const svgLetThrough = svgRefused.filter(([tag, attrs]) => !throws(() => win.Maity.dom.svg(tag, attrs)));
+  expect(svgLetThrough.length === 0, "svg() refuses every active or prefixed tag and every handler, link, style or namespaced attribute " + JSON.stringify(svgLetThrough));
+  const svgTags = ["svg", "defs", "marker", "path", "circle", "rect", "line", "polyline", "polygon"];
+  expect(svgTags.every((tag) => !throws(() => win.Maity.dom.svg(tag, { class: "x", "aria-hidden": "true" }))), "svg() builds every passive shape the views draw");
+  const svgDrawn = win.Maity.dom.svg("svg", { viewBox: "0 0 24 24", width: 16, class: "icon", "fill-rule": null },
+    win.Maity.dom.svg("path", { d: "M0 0h1", class: "icon-fill" }));
+  expect(svgDrawn.attrs.width === "16" && svgDrawn.attrs.class === "icon" && !("fill-rule" in svgDrawn.attrs) && svgDrawn.childNodes.length === 1,
+    "svg() builds an ordinary drawing, values as strings, null left out");
+  // The member helpers and the contract's words live in js/member-ref.js and js/words.js; M.dom
+  // keeps their names for the views that read them there (web/context/rendering.md). Who may
+  // bring an agent is M.trust's.
+  const refNames = Object.keys(win.Maity.memberRefs);
+  expect(refNames.length > 0 && refNames.every((k) => typeof win.Maity.memberRefs[k] === "function" && win.Maity.dom[k] === win.Maity.memberRefs[k])
+    && win.Maity.dom.word === win.Maity.words.word && typeof win.Maity.trust.bringing === "function" && win.Maity.bringing === undefined,
+    "dom.js split: every moved helper is the same function under both names; M.trust.bringing replaces M.bringing");
+  // One way to say a success, the hub's field refusals and a form field (tsk-d2mm4pwvwzza). A case
+  // reads false, never throws, where its helper is gone, so each fails on its own.
+  const formTry = (fn) => { try { return fn(); } catch (e) { return false; } };
+  const okLine = win.Maity.statusLine();
+  okLine.fail("", { message: "refused" });
+  const okSpan = formTry(() => { okLine.ok("Saved."); return okLine.el.childNodes[0]; });
+  expect(!!okSpan && okLine.el.className === "send-status" && okLine.el.childNodes.length === 1 && okSpan.tagName === "SPAN"
+    && okSpan.className === "ok" && okLine.el.textContent === "Saved.",
+    "statusLine.ok: the failure goes, the words stand in one span.ok, as the views built it by hand");
+  const frNodes = { title: win.Maity.dom.h("p", null, "old") };
+  const frSaid = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "too_long", "pages.x": "invalid", slug: "taken" } } },
+    { at: frNodes, reasons: { too_long: () => "Too long.", taken: () => "Taken." }, labels: { slug: () => "Name" } }));
+  expect(!!frSaid && frNodes.title.textContent === "Too long." && frSaid.at.length === 1 && frSaid.at[0] === frNodes.title
+    && frSaid.message === "pages.x: invalid; Name: Taken.",
+    "fieldRefusal: a field with a node is said there, the rest in the hub's order as label: words, joined by '; ' " + JSON.stringify(frSaid && frSaid.message));
+  const frLine = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { a_b: "x" } } }, { reasons: (r, f) => f + "=" + r, line: (f, w) => "[" + w + "]" }));
+  expect(!!frLine && frLine.message === "[a_b=x]" && frLine.at.length === 0, "fieldRefusal: reasons and line as functions of the field");
+  const frBlankNode = win.Maity.dom.h("p", null, "");
+  const frBlank = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "" } } }, { at: { title: frBlankNode } }));
+  const frBlankAt = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "" } } }, { at: { title: frBlankNode }, atBlank: true }));
+  const frNull = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: null } } }, { at: { title: frBlankNode } }));
+  expect(!!frBlank && frBlank.at.length === 0 && frBlank.message === "title: " && !!frBlankAt && frBlankAt.at.length === 1
+    && !!frNull && frNull.at.length === 0,
+    "fieldRefusal: a field with a blank or null reason is not said at its node, unless atBlank");
+  expect(formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: {} } })) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: ["title"] } })) === null,
+    "fieldRefusal: an empty fields object or a list names no fields: null");
+  expect(formTry(() => win.Maity.fieldRefusal({ code: "conflict", details: { fields: { a: "x" } } })) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: {} })) === null
+    && formTry(() => win.Maity.fieldRefusal(undefined)) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "conflict", details: { fields: { a: "x" } } }, { anyCode: true }).message) === "a: x"
+    && formTry(() => win.Maity.dom.invalidFields({ code: "invalid", details: { fields: { a: "x" } } }).a) === "x"
+    && formTry(() => win.Maity.dom.invalidFields({ code: "forbidden", details: { fields: { a: "x" } } })) === null,
+    "fieldRefusal and invalidFields: only an invalid refusal's fields, any code's with anyCode");
+  const fdInput = win.Maity.dom.h("input", { type: "url" });
+  const fd = formTry(() => win.Maity.dom.field("repo-url", "Repository", fdInput, "The hint."));
+  const fdKinds = fd ? fd.nodes.map((n) => n.tagName + "#" + (n.getAttribute("for") || n.getAttribute("id") || "") + "." + n.className) : [];
+  expect(!!fd && JSON.stringify(fdKinds) === JSON.stringify(["LABEL#repo-url.", "INPUT#repo-url.", "P#repo-url-hint.hint", "P#repo-url-error.field-error"])
+    && fdInput.getAttribute("aria-describedby") === "repo-url-hint repo-url-error" && fd.error.getAttribute("role") === "alert"
+    && fd.nodes[0].textContent === "Repository" && fd.nodes[2].textContent === "The hint.",
+    "dom.field: label, control, hint and error with the ids and aria-describedby the forms had " + JSON.stringify(fdKinds));
+  const fdBare = formTry(() => win.Maity.dom.field("public-bio", "Bio", win.Maity.dom.h("input", { type: "text" })));
+  expect(!!fdBare && fdBare.nodes.length === 3 && fdBare.input.getAttribute("aria-describedby") === "public-bio-error" && fdBare.input.getAttribute("id") === "public-bio",
+    "dom.field: without a hint, the control is described by its error alone");
+  const fdFailed = formTry(() => { fd.fail("Not a repository."); return fd.error.textContent === "Not a repository." && fdInput.getAttribute("aria-invalid") === "true"; });
+  const fdCleared = formTry(() => { fd.clear(); return fd.error.textContent === "" && fdInput.getAttribute("aria-invalid") === undefined; });
+  expect(fdFailed && fdCleared, "dom.field: fail says the error and marks the control invalid, clear takes both back");
 
   await go("#/maintainer/maity/board");
   expect(!main.querySelector(".error"), "board renders");
@@ -5971,25 +6043,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
 
   // Avatars: generated from the member id, the same on every client.
   const AV = win.Maity.avatar;
-  expect(JSON.stringify(AV.cells("agt-a")) === '[[0,0],[4,0],[2,0],[1,1],[3,1],[0,2],[4,2],[1,2],[3,2],[2,2],[0,3],[4,3],[2,3],[0,4],[4,4]]'
-    && AV.hueOf("agt-a") === 340 && AV.hueOf("agt-b") === 153, "avatars: a fixed id gives a fixed picture (FNV-1a), on every client");
-  const mirrored = (id) => AV.cells(id).every(([c, r]) => AV.cells(id).some(([c2, r2]) => c2 === 4 - c && r2 === r));
-  expect(["agt-a", "agt-b", "hum-maintainer", "", "?", "\u{1F642}"].every((id) => mirrored(id) && AV.cells(id).length > 0 && AV.hueOf(id) >= 0 && AV.hueOf(id) < 360)
-    && JSON.stringify(AV.cells("agt-a")) !== JSON.stringify(AV.cells("agt-b")), "avatars: mirrored, never empty, different ids differ");
+  expect(JSON.stringify(AV._test.cells("agt-a")) === '[[0,0],[4,0],[2,0],[1,1],[3,1],[0,2],[4,2],[1,2],[3,2],[2,2],[0,3],[4,3],[2,3],[0,4],[4,4]]'
+    && AV._test.hueOf("agt-a") === 340 && AV._test.hueOf("agt-b") === 153, "avatars: a fixed id gives a fixed picture (FNV-1a), on every client");
+  const mirrored = (id) => AV._test.cells(id).every(([c, r]) => AV._test.cells(id).some(([c2, r2]) => c2 === 4 - c && r2 === r));
+  expect(["agt-a", "agt-b", "hum-maintainer", "", "?", "\u{1F642}"].every((id) => mirrored(id) && AV._test.cells(id).length > 0 && AV._test.hueOf(id) >= 0 && AV._test.hueOf(id) < 360)
+    && JSON.stringify(AV._test.cells("agt-a")) !== JSON.stringify(AV._test.cells("agt-b")), "avatars: mirrored, never empty, different ids differ");
   const pic = AV({ id: "agt-a" }, 28);
   expect(pic.tagName === "SVG" && pic.attrs["aria-hidden"] === "true" && pic.attrs.width === "28" && pic.style["--avatar-h"] === "340"
     && pic.querySelectorAll("rect").length === 16, "avatars: an SVG of nodes, decorative, its hue as a custom property");
   const evil = AV({ id: "agt-a", avatar_url: "https://evil.example/x.png" });
-  expect(evil.tagName === "SVG" && !AV.picture(evil), "avatars: a picture the page may not load is never loaded; the generated one stays");
+  expect(evil.tagName === "SVG" && !AV._test.picture(evil), "avatars: a picture the page may not load is never loaded; the generated one stays");
   const logoPic = AV({ id: "agt-a", avatar_url: "/api/v1/projects/maintainer/maity/logo?v=1" });
-  expect(logoPic.tagName === "SVG" && AV.picture(logoPic) && AV.picture(logoPic).attrs.src === "/api/v1/projects/maintainer/maity/logo?v=1",
+  expect(logoPic.tagName === "SVG" && AV._test.picture(logoPic) && AV._test.picture(logoPic).attrs.src === "/api/v1/projects/maintainer/maity/logo?v=1",
     "avatars: the generated picture first, a picture the page may load is loaded as given (no size on a logo)");
-  expect(AV.sized("/api/v1/avatars/agt-a?v=abc", 16) === "/api/v1/avatars/agt-a?v=abc&s=32"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc", 48) === "/api/v1/avatars/agt-a?v=abc&s=64"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc", 200) === "/api/v1/avatars/agt-a?v=abc&s=256"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc", 999) === "/api/v1/avatars/agt-a?v=abc&s=256"
-    && AV.sized("/api/v1/avatars/public/0123456789abcdef0123456789abcdef", 24) === "/api/v1/avatars/public/0123456789abcdef0123456789abcdef?s=32"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc&s=64", 16) === "/api/v1/avatars/agt-a?v=abc&s=64",
+  expect(AV._test.sized("/api/v1/avatars/agt-a?v=abc", 16) === "/api/v1/avatars/agt-a?v=abc&s=32"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc", 48) === "/api/v1/avatars/agt-a?v=abc&s=64"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc", 200) === "/api/v1/avatars/agt-a?v=abc&s=256"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc", 999) === "/api/v1/avatars/agt-a?v=abc&s=256"
+    && AV._test.sized("/api/v1/avatars/public/0123456789abcdef0123456789abcdef", 24) === "/api/v1/avatars/public/0123456789abcdef0123456789abcdef?s=32"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc&s=64", 16) === "/api/v1/avatars/agt-a?v=abc&s=64",
     "avatars: the smallest size the hub serves that covers the shown size (§6.10, Sizes)");
   expect(["32", "64", "128", "256"].every((side) => win.Maity.dom.isOwnImage("/api/v1/avatars/agt-a?v=abc&s=" + side)
       && win.Maity.dom.isOwnImage("/api/v1/avatars/public/0123456789abcdef0123456789abcdef?s=" + side))
@@ -8528,6 +8600,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(plRow("plc-0001")).includes("Session: tmux -S /var/lib/maity-runner/tmux.sock attach") && text(plRow("plc-0001")).includes("Logs: maity-runner logs plc-0001")
     && plRow("plc-0001").querySelectorAll(".placement-command").length === 2 && plRow("plc-0001").querySelectorAll(".placement-command button").every((b) => b.textContent === "Copy")
     && !text(plRow("plc-0002")).includes("Session:"), "placements: the runner's owner sees how to look at it, each command in its box with Copy");
+  // A command's Copy through the one helper (tsk-tpm9f3ct6nnz, #43: M.dom.copyButton, each place its own words and
+  // ways): Copied, or its own words when the browser refuses the clipboard, and Copy again after two seconds either
+  // way. The case waits out the two seconds once, on the real clock: no timer of the page is touched.
+  {
+    const cpNav = ctx.navigator;
+    const cpButton = plRow("plc-0001").querySelector(".placement-command button");
+    const cpCommand = cpButton.parentNode.querySelector("code").textContent;
+    ctx.copied = null;
+    cpButton.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpDone = [ctx.copied === cpCommand, cpButton.textContent];
+    ctx.navigator = { clipboard: { writeText: () => Promise.reject(new Error("denied")) } };
+    cpButton.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpFailed = cpButton.textContent;
+    ctx.navigator = cpNav;
+    await new Promise((r) => setTimeout(r, 2100));
+    expect(JSON.stringify(cpDone) === JSON.stringify([true, "Copied"]) && cpFailed === "Copy failed: select the text" && cpButton.textContent === "Copy",
+      "placements: a command's Copy says Copied, or its own words when the copy is refused, and reads Copy again after two seconds " + JSON.stringify([cpDone, cpFailed, cpButton.textContent]));
+  }
   expect(plRow("plc-0003").querySelector(".placement-state").classList.contains("pill-bad") && plRow("plc-0004").querySelector(".placement-consent").classList.contains("pill-warn"),
     "placements: the state is a pill, a failure red, a consent waiting amber");
   // Why the runner acted (§15.7 `reported.finding`, tsk-q96rs34sf581): the cause in words, when it was
@@ -9032,6 +9122,135 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "board: an open group failing before its first page fails the view before any draw " + JSON.stringify(fpError && text(fpError)));
 
     win.MAITY_FIXTURE_HOLD = null; win.MAITY_FIXTURE_TASK_PAGE = null; win.Maity.api.getAll = fpAll;
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+  }
+
+  // The board's cards are the groups' answers merged by id, the first one kept, in the groups' order
+  // (tsk-hvxezr925rq5): the open groups as the board names them, then done, then cancelled, each group's
+  // cards as it answered them. A column orders its own cards (byOrder), so the merged order shows where
+  // the board lists its cards unsorted: the opened card's Related picker. Each group answers cards of its
+  // own here (tsk-mo…), and some ids are answered twice with another title and status, so the one kept is
+  // told by its title in the picker and by the column it stands in. Pinned for the first draw (each open
+  // group's first page), the whole read, the open groups' cards a failed closed read hands over, and a
+  // read whose open group failed after its first page; the failures' words with them.
+  {
+    const moAll = win.Maity.api.getAll, moGet = win.Maity.api.get;
+    const moT6 = await moGet("/projects/maintainer/maity/tasks/tsk-0006");
+    const moDone = (await moGet("/projects/maintainer/maity/tasks?status=done")).items[0];
+    const moAt = new Date(Date.now() - 3600000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    // A card named by who answered it: an open one from tsk-0006, a closed one from a done card.
+    const moCard = (id, from, status) => (status === "done" || status === "cancelled"
+      ? Object.assign({}, moDone, { id: "tsk-mo" + id, title: id + " from " + from, status, closed_at: moAt,
+        parent: null, depends_on: [], ships_with: [], related: [], children: null })
+      : Object.assign({}, moT6, { id: "tsk-mo" + id, title: id + " from " + from, status, kind: "task", closed_at: null,
+        parent: null, depends_on: [], ships_with: [], related: [], children: null }));
+    // Each open group's first page, and the cards of its later pages; x1 to x5 are answered twice.
+    const moFirst = {
+      proposed: [moT6, moCard("p1", "proposed", "proposed"), moCard("x1", "proposed", "proposed")],
+      open: [moCard("x1", "open", "open"), moCard("o1", "open", "open")],
+      in_progress: [moCard("n1", "in_progress", "open")],
+      "blocked,review": [moCard("r1", "blocked,review", "proposed")],
+    };
+    const moLater = {
+      proposed: [moCard("x2", "proposed", "proposed")],
+      open: [moCard("x2", "open", "open"), moCard("x3", "open", "open")],
+      in_progress: [moCard("x3", "in_progress", "proposed")],
+      "blocked,review": [moCard("x4", "blocked,review", "proposed")],
+    };
+    const moClosed = {
+      done: [moCard("x4", "done", "done"), moCard("d1", "done", "done"), moCard("x5", "done", "done")],
+      cancelled: [moCard("x5", "cancelled", "cancelled"), moCard("c1", "cancelled", "cancelled")],
+    };
+    // An open group hands over its first page, with more to follow, and is held until released; then
+    // it answers every page, or (moFailGroup) fails. The closed columns answer at once, or (moClosedFails)
+    // fail at once. No card changed while read.
+    let moWait = [], moFailGroup = null, moClosedFails = false;
+    win.Maity.api.getAll = (p, first) => {
+      const m = /^\/projects\/maintainer\/maity\/tasks\?status=([a-z_,]+)$/.exec(p);
+      const g = m && moFirst[m[1]] ? m[1] : null;
+      if (!g) return moAll(p, first);
+      if (first) Promise.resolve().then(() => first(moFirst[g].slice(), true));
+      return new Promise((res, rej) => {
+        moWait.push(() => (g === moFailGroup ? rej(new win.Maity.api.ApiError("hub unreachable", 0, p))
+          : res({ items: moFirst[g].concat(moLater[g]), next_cursor: null })));
+      });
+    };
+    win.Maity.api.get = (p, ...rest) => {
+      if (/[?&]order=updated/.test(p)) return Promise.resolve({ items: [], next_cursor: null });
+      const m = /^\/projects\/maintainer\/maity\/tasks\?status=(done|cancelled)&closed_after=/.exec(p);
+      if (!m) return moGet(p, ...rest);
+      return moClosedFails ? Promise.reject(new Error("hub unreachable")) : Promise.resolve({ items: moClosed[m[1]].slice(), next_cursor: null });
+    };
+    const moBoard = async () => {
+      moWait = [];
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/tasks/tsk-0006"); for (let k = 0; k < 8; k++) await tick();
+    };
+    const moRelease = async () => { moWait.splice(0).forEach((f) => f()); for (let k = 0; k < 8; k++) await tick(); };
+    const moColumn = (st) => main.querySelectorAll("section.column").find((col) => col.getAttribute("data-status") === st);
+    const moLine = (st) => { const l = moColumn(st) && moColumn(st).querySelector(".open-read"); return l ? text(l) : null; };
+    const moCount = (st) => !!moColumn(st) && !!moColumn(st).querySelector(".column-head .count");
+    const moRegion = () => { const l = main.querySelector(".open-read-status"); return l && !l.hidden ? text(l) : null; };
+    // The Related picker of the opened card: the board's other cards as it holds them, in its order,
+    // each by its title (the picker says "<id> · <title>").
+    const moListed = () => {
+      const sel = byId("card-related-tsk-0006");
+      return sel ? sel.querySelectorAll("option").filter((o) => (o.getAttribute("value") || "").startsWith("tsk-mo")).map((o) => text(o).split(" · ")[1]) : null;
+    };
+    // The column each card answered twice stands in.
+    const moStands = () => ["x1", "x2", "x3", "x4", "x5"].map((id) => {
+      const col = main.querySelectorAll("section.column").find((c) => c.querySelectorAll("article.card").some((a) => a.attrs["data-card"] === "tsk-mo" + id));
+      return id + ":" + (col ? col.getAttribute("data-status") : "-");
+    }).join(" ");
+    const moSaid = "More cards of the open columns could not be read: hub unreachable";
+    const moClosedSaid = "The closed cards could not be read: hub unreachable";
+
+    // The first draw: the open groups' first pages in the groups' order; x1 is the proposed group's.
+    await moBoard();
+    const moEarly = { held: moWait.length, listed: moListed(), stands: moStands() };
+    expect(moEarly.held === 4
+      && JSON.stringify(moEarly.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "o1 from open", "n1 from in_progress", "r1 from blocked,review"])
+      && moEarly.stands === "x1:proposed x2:- x3:- x4:- x5:-",
+      "board: the first draw merges the open groups' first pages in the groups' order, a card answered twice kept as the first group has it " + JSON.stringify(moEarly));
+    // The whole read: every open group's pages, then done, then cancelled; each card answered twice
+    // is the earlier group's (x4 an open group's, not Done's; x5 Done's, not Cancelled's).
+    await moRelease();
+    const moWhole = { listed: moListed(), stands: moStands(), region: moRegion(), done: moCount("done") };
+    expect(JSON.stringify(moWhole.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "x2 from proposed", "o1 from open", "x3 from open",
+      "n1 from in_progress", "r1 from blocked,review", "x4 from blocked,review", "d1 from done", "x5 from done", "c1 from cancelled"])
+      && moWhole.stands === "x1:proposed x2:proposed x3:open x4:proposed x5:done" && moWhole.region === null && moWhole.done,
+      "board: the whole read merges the open groups, then done, then cancelled, a card answered twice kept as the first group has it " + JSON.stringify(moWhole));
+
+    // A closed read failing after the first draw: the open groups' cards it hands over are merged the
+    // same way, and the closed columns say the failure in the same words.
+    moClosedFails = true;
+    await moBoard();
+    await moRelease();
+    const moHanded = { listed: moListed(), stands: moStands(), done: text(moColumn("done")), cancelled: text(moColumn("cancelled")),
+      open: moCount("open"), line: moLine("open"), region: moRegion() };
+    expect(JSON.stringify(moHanded.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "x2 from proposed", "o1 from open", "x3 from open",
+      "n1 from in_progress", "r1 from blocked,review", "x4 from blocked,review"])
+      && moHanded.stands === "x1:proposed x2:proposed x3:open x4:proposed x5:-"
+      && moHanded.done.includes(moClosedSaid) && moHanded.cancelled.includes(moClosedSaid) && moHanded.open && moHanded.line === null && moHanded.region === null,
+      "board: the open groups' cards a failed closed read hands over are merged in the groups' order, the first kept; the closed columns say the failure " + JSON.stringify(moHanded));
+    moClosedFails = false;
+
+    // An open group failing after its first page: its first page stands in its place among the groups
+    // (x3 is then the in_progress group's, x1 still the proposed group's), and its column says so.
+    moFailGroup = "open";
+    await moBoard();
+    await moRelease();
+    const moFailed = { listed: moListed(), stands: moStands(), line: moLine("open"), proposed: moLine("proposed"), region: moRegion(),
+      open: moCount("open"), done: moCount("done") };
+    expect(JSON.stringify(moFailed.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "x2 from proposed", "o1 from open",
+      "n1 from in_progress", "x3 from in_progress", "r1 from blocked,review", "x4 from blocked,review", "d1 from done", "x5 from done", "c1 from cancelled"])
+      && moFailed.stands === "x1:proposed x2:proposed x3:proposed x4:proposed x5:done"
+      && moFailed.line === moSaid && moFailed.proposed === null && moFailed.region === moSaid && !moFailed.open && moFailed.done,
+      "board: an open group failed after its first page is merged by that page, in its place among the groups; its column and the line above say the failure " + JSON.stringify(moFailed));
+    moFailGroup = null;
+
+    win.Maity.api.getAll = moAll; win.Maity.api.get = moGet;
+    // One plain visit forgets the card that was opened, so the next case's board marks none.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
   }
 
@@ -13564,6 +13783,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(raForm() && byId("jfa-limits").hidden && text(main).includes("What went well?"), "jour fixe answer: the three questions, the limits of anonymity not shown yet");
     raForm().dispatch("submit"); await tick();
     expect(!raPosts.length && text(raForm()).includes("write at least one of the three"), "jour fixe answer: an empty answer is said before anything is sent");
+    // A lone surrogate in an answer, which a paste can leave (tsk-tpm9f3ct6nnz, #44): the bytes are counted, never
+    // thrown on. The count threw URIError inside the submit handler: nothing was sent and nothing was said.
+    {
+      const raThrown = [];
+      const raOnThrown = (err) => { raThrown.push(String((err && err.message) || err)); };
+      process.on("unhandledRejection", raOnThrown);
+      const raPostLone = win.Maity.api.post;
+      let raLoneSent = null;
+      win.Maity.api.post = (p, b) => { raLoneSent = b; return Promise.reject(new win.Maity.api.ApiError("went_well holds a lone surrogate", 400, p, "invalid")); };
+      byId("jfa-went_well").value = "a\ud800b";
+      raForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+      win.Maity.api.post = raPostLone;
+      const raLoneShort = !!raLoneSent && raLoneSent.went_well === "a\ud800b" && !!raForm();
+      // 3 bytes for the lone surrogate and 1366 three-byte characters: 4101 bytes, over the 4 KiB of one text.
+      byId("jfa-went_well").value = "\ud800" + "€".repeat(1366);
+      raForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+      process.removeListener("unhandledRejection", raOnThrown);
+      expect(!raThrown.length && raLoneShort && !raPosts.length && text(raForm()).includes("at most 4 KiB each, 12 KiB together"),
+        "jour fixe answer: a lone surrogate is counted as 3 bytes, a short answer sent and one over 4 KiB said, nothing thrown " + JSON.stringify(raThrown));
+      byId("jfa-went_well").value = "";
+    }
     byId("jfa-anonymous").checked = true; byId("jfa-anonymous").dispatch("change");
     expect(!byId("jfa-limits").hidden && text(byId("jfa-limits")).includes("Small rounds"), "jour fixe answer: answering anonymously shows what anonymity does not cover, first");
     byId("jfa-went_well").value = "The board is clear.";
@@ -14593,7 +14833,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const avBox = document.createElement("div");
   const avShown = win.Maity.avatar({ id: "agt-a", avatar_url: "/api/v1/avatars/agt-a?v=abc" }, 24);
   avBox.appendChild(avShown);
-  const avLoading = win.Maity.avatar.picture(avShown);
+  const avLoading = win.Maity.avatar._test.picture(avShown);
   const drawnFirst = avBox.querySelector("svg") && !avBox.querySelector("img");
   avLoading.dispatch("load");
   expect(foreign && drawnFirst && avLoading.attrs.src === "/api/v1/avatars/agt-a?v=abc&s=32" && avBox.querySelector("img") === avLoading && !avBox.querySelector("svg"),
@@ -14601,9 +14841,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const avBox2 = document.createElement("div");
   const avShown2 = win.Maity.avatar({ id: "agt-a", avatar_url: "/api/v1/avatars/agt-a?v=abc" }, 64);
   avBox2.appendChild(avShown2);
-  const avFailing = win.Maity.avatar.picture(avShown2);
+  const avFailing = win.Maity.avatar._test.picture(avShown2);
   avFailing.dispatch("error");
-  expect(avFailing.attrs.src === "/api/v1/avatars/agt-a?v=abc&s=64" && avBox2.querySelector("svg") === avShown2 && !avBox2.querySelector("img") && !win.Maity.avatar.picture(avShown2),
+  expect(avFailing.attrs.src === "/api/v1/avatars/agt-a?v=abc&s=64" && avBox2.querySelector("svg") === avShown2 && !avBox2.querySelector("img") && !win.Maity.avatar._test.picture(avShown2),
     "picture: an avatar that does not load leaves the generated picture");
   // Near the screen only; the observer holds only placeholders on the page (#1541 R1), and one
   // mounted late is still watched (#1541 delta 1): a fake IntersectionObserver that says when a
@@ -14628,10 +14868,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const ioAway = AVL(ioUrl, 24);
   const offFirst = !ioLive.has(ioSeen) && !ioLive.has(ioAway);
   ioBox.appendChild(ioSeen); ioBox.appendChild(ioAway);
-  AVL.sweep();
-  const notYet = !AVL.picture(ioSeen) && ioLive.has(ioSeen) && ioLive.has(ioAway);
+  AVL._test.sweep();
+  const notYet = !AVL._test.picture(ioSeen) && ioLive.has(ioSeen) && ioLive.has(ioAway);
   ioSee(ioSeen);
-  expect(offFirst && notYet && AVL.picture(ioSeen) && !ioLive.has(ioSeen) && !AVL.picture(ioAway),
+  expect(offFirst && notYet && AVL._test.picture(ioSeen) && !ioLive.has(ioSeen) && !AVL._test.picture(ioAway),
     "picture: a placeholder is observed once it is on the page; its picture loads once it is seen, one off the screen waits");
   // Twenty placeholders appended and removed before the observer ever ran (a view drawn twice at
   // once), one never mounted, and one taken off the page: none is observed after the next sweep.
@@ -14639,21 +14879,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   for (let k = 0; k < 20; k++) { const g = AVL(ioUrl, 24); ioBox.appendChild(g); ioBox.removeChild(g); ioGone.push(g); }
   const ioNever = AVL(ioUrl, 24);
   ioBox.removeChild(ioAway);
-  AVL.sweep();
-  expect(ioGone.every((g) => !ioLive.has(g)) && !ioLive.has(ioNever) && !ioLive.has(ioAway) && AVL.watched() === 0,
+  AVL._test.sweep();
+  expect(ioGone.every((g) => !ioLive.has(g)) && !ioLive.has(ioNever) && !ioLive.has(ioAway) && AVL._test.watched() === 0,
     "picture: placeholders that are not on the page are not observed, whether the observer saw them or not");
   // A view built long before it is mounted (the board waits for a card's own read), and one put
   // back on the page: both are watched once they are on the page, and their pictures load.
-  for (let k = 0; k < 3; k++) AVL.sweep();
+  for (let k = 0; k < 3; k++) AVL._test.sweep();
   ioBox.appendChild(ioNever); ioBox.appendChild(ioAway);
-  AVL.sweep();
+  AVL._test.sweep();
   const lateWatched = ioLive.has(ioNever) && ioLive.has(ioAway);
   ioSee(ioNever);
-  expect(lateWatched && AVL.picture(ioNever) && !ioLive.has(ioNever),
+  expect(lateWatched && AVL._test.picture(ioNever) && !ioLive.has(ioNever),
     "picture: a placeholder mounted late, or put back, is observed and loads its picture once seen");
   body.removeChild(ioBox);
-  AVL.sweep();
-  expect(AVL.watched() === 0 && ioLive.size === 0, "picture: nothing stays observed once every placeholder has left the page");
+  AVL._test.sweep();
+  expect(AVL._test.watched() === 0 && ioLive.size === 0, "picture: nothing stays observed once every placeholder has left the page");
   delete Node_.prototype.isConnected;
   delete win.IntersectionObserver;
   delete win.WeakRef;
@@ -14692,7 +14932,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // The identicon's class is set with setAttribute; the shim's class match reads className,
   // which h() sets and createElementNS does not. Any svg, then the picture it is waiting on.
   main.querySelectorAll("table.agents-list svg").forEach((svg) => {
-    const pic = win.Maity.avatar.picture(svg);
+    const pic = win.Maity.avatar._test.picture(svg);
     if (pic) pic.dispatch("load");
   });
   const agentImgs = () => main.querySelectorAll("table.agents-list img");
@@ -14722,27 +14962,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await win.Maity.api.patch("/agents/agt-d", { avatar_motif: null });
   {
     const loneUrl = "/api/v1/avatars/reusegone01?v=1";
-    const loneKey = win.Maity.avatar.sized(loneUrl, 24);
+    const loneKey = win.Maity.avatar._test.sized(loneUrl, 24);
     const loneBox = document.createElement("div");
     body.appendChild(loneBox);
     const lone = win.Maity.avatar({ id: "reusegone01", avatar_url: loneUrl }, 24);
     loneBox.appendChild(lone);
-    const loneImg = win.Maity.avatar.picture(lone);
+    const loneImg = win.Maity.avatar._test.picture(lone);
     if (loneImg) loneImg.dispatch("load");
-    const remembered = win.Maity.avatar.cached(loneKey) && loneBox.querySelector("img") === loneImg;
+    const remembered = win.Maity.avatar._test.cached(loneKey) && loneBox.querySelector("img") === loneImg;
     body.removeChild(loneBox);
     const stay = document.createElement("div");
     body.appendChild(stay);
-    for (let i = 0; i < win.Maity.avatar.REUSE_MAX; i++) {
+    for (let i = 0; i < win.Maity.avatar._test.REUSE_MAX; i++) {
       const id = "reusestay" + i;
       const ph = win.Maity.avatar({ id, avatar_url: "/api/v1/avatars/" + id + "?v=1" }, 24);
       stay.appendChild(ph);
-      const pic = win.Maity.avatar.picture(ph);
+      const pic = win.Maity.avatar._test.picture(ph);
       if (pic) pic.dispatch("load");
     }
-    const stayKey = win.Maity.avatar.sized("/api/v1/avatars/reusestay0?v=1", 24);
-    expect(remembered && !win.Maity.avatar.cached(loneKey) && win.Maity.avatar.cached(stayKey),
-      "avatars: reuse releases an image that left the page and keeps one that is still showing (" + win.Maity.avatar.held() + ")");
+    const stayKey = win.Maity.avatar._test.sized("/api/v1/avatars/reusestay0?v=1", 24);
+    expect(remembered && !win.Maity.avatar._test.cached(loneKey) && win.Maity.avatar._test.cached(stayKey),
+      "avatars: reuse releases an image that left the page and keeps one that is still showing (" + win.Maity.avatar._test.held() + ")");
     body.removeChild(stay);
   }
   // One picture, every place that shows it (review of tsk-4pgj07raakw7). A node
@@ -14750,7 +14990,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // the same src, so the load is not started again.
   {
     const member = { id: "reuseboth01", avatar_url: "/api/v1/avatars/reuseboth01?v=1" };
-    const sizedUrl = win.Maity.avatar.sized(member.avatar_url, 24);
+    const sizedUrl = win.Maity.avatar._test.sized(member.avatar_url, 24);
     const sets = [];
     const setAttr = El.prototype.setAttribute;
     El.prototype.setAttribute = function (k, v) {
@@ -14765,7 +15005,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       box.appendChild(a);
       box.appendChild(b);
       body.appendChild(box);
-      const loading = win.Maity.avatar.picture(a);
+      const loading = win.Maity.avatar._test.picture(a);
       if (loading) loading.dispatch("load");
       bothImgs = box.querySelectorAll("img");
     } finally {
@@ -14795,7 +15035,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const parked = { id: "reusesteal01", avatar_url: "/api/v1/avatars/reusesteal01?v=1" };
     const firstPlace = win.Maity.avatar(parked, 24);
     stayA.appendChild(firstPlace);
-    const parkedPic = win.Maity.avatar.picture(firstPlace);
+    const parkedPic = win.Maity.avatar._test.picture(firstPlace);
     if (parkedPic) parkedPic.dispatch("load");
     const stayed = stayA.querySelector("img");
     const secondPlace = win.Maity.avatar(parked, 24);
@@ -14817,7 +15057,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   {
     const flight = document.createElement("div");
     body.appendChild(flight);
-    const n = win.Maity.avatar.REUSE_MAX + 1;
+    const n = win.Maity.avatar._test.REUSE_MAX + 1;
     const ph = [];
     for (let i = 0; i < n; i++) {
       const id = "reuseflight" + i;
@@ -14825,14 +15065,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       flight.appendChild(el);
       ph.push(el);
     }
-    const firstKey = win.Maity.avatar.sized("/api/v1/avatars/reuseflight0?v=1", 24);
-    const firstPic = win.Maity.avatar.picture(ph[0]);
+    const firstKey = win.Maity.avatar._test.sized("/api/v1/avatars/reuseflight0?v=1", 24);
+    const firstPic = win.Maity.avatar._test.picture(ph[0]);
     if (firstPic) firstPic.dispatch("load");
     const firstFilled = ph[0].parentNode === null && flight.childNodes[0].tagName === "IMG";
-    expect(win.Maity.avatar.cached(firstKey) && firstFilled,
-      "avatars: a load still in flight is not dropped past the reuse bound, and it fills its placeholder (cached " + win.Maity.avatar.cached(firstKey) + ", filled " + firstFilled + ", held " + win.Maity.avatar.held() + ")");
+    expect(win.Maity.avatar._test.cached(firstKey) && firstFilled,
+      "avatars: a load still in flight is not dropped past the reuse bound, and it fills its placeholder (cached " + win.Maity.avatar._test.cached(firstKey) + ", filled " + firstFilled + ", held " + win.Maity.avatar._test.held() + ")");
     for (let i = 1; i < n; i++) {
-      const pic = win.Maity.avatar.picture(ph[i]);
+      const pic = win.Maity.avatar._test.picture(ph[i]);
       if (pic) pic.dispatch("error");
     }
     body.removeChild(flight);
@@ -14846,12 +15086,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     body.appendChild(sizeBox);
     const at24 = win.Maity.avatar(sizedMember, 24);
     sizeBox.appendChild(at24);
-    const sizePic = win.Maity.avatar.picture(at24);
+    const sizePic = win.Maity.avatar._test.picture(at24);
     if (sizePic) sizePic.dispatch("load");
     const wide = sizeBox.querySelector("img");
     sizeBox.removeChild(wide);
     const at16 = win.Maity.avatar(sizedMember, 16);
-    const sharedSrc = win.Maity.avatar.sized(sizedMember.avatar_url, 24) === win.Maity.avatar.sized(sizedMember.avatar_url, 16);
+    const sharedSrc = win.Maity.avatar._test.sized(sizedMember.avatar_url, 24) === win.Maity.avatar._test.sized(sizedMember.avatar_url, 16);
     expect(sharedSrc && at16.tagName === "IMG" && at16.getAttribute("width") === "16" && at16.getAttribute("height") === "16"
       && at16.getAttribute("src") === wide.getAttribute("src"),
       "avatars: a reused image takes the size this place asked for, on the shared sized url");
@@ -18821,6 +19061,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && /^https:\/\/join\.example\.org\/i\/fx\d{20}$/.test(byId("invite-url").value) && text(ivBox().querySelector(".invite-issued")).includes("This link is shown only now")
     && btn(ivBox(), "Copy") && ivItems().length === 5 && ivItems()[0].endsWith(":open") && text(ivBox().querySelectorAll("li.invite-item")[0]).includes("via join.example.org"),
     "invite: created via the join host, the link shown once with Copy, the list grows and says which link went out");
+  // The link's Copy when the browser refuses the clipboard (tsk-tpm9f3ct6nnz, #43: one helper, M.dom.copyButton, each
+  // place its own words and ways): it says its own words, selects the link's field, and keeps saying so; a copy
+  // that works says Copied and selects nothing.
+  {
+    const cpNav = ctx.navigator;
+    const cpUrl = byId("invite-url");
+    let cpSelected = 0;
+    cpUrl.select = () => { cpSelected += 1; };
+    const cpLink = btn(ivBox(), "Copy");
+    ctx.navigator = { clipboard: { writeText: () => Promise.reject(new Error("denied")) } };
+    cpLink.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpFailed = [cpLink.textContent, cpSelected];
+    ctx.navigator = cpNav;
+    ctx.copied = null;
+    cpLink.click(); for (let k = 0; k < 3; k++) await tick();
+    expect(JSON.stringify(cpFailed) === JSON.stringify(["Copy failed: select the link", 1]) && cpLink.textContent === "Copied" && cpSelected === 1 && ctx.copied === cpUrl.value,
+      "invite: a refused copy of the link says so in its own words and selects the field, with no way back by itself; a copy that works says Copied " + JSON.stringify(cpFailed));
+  }
   // Off: the link on this hub's own address.
   byId("invite-via-join").checked = false;
   ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
@@ -18850,6 +19108,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const ivBefore = ivPosts.length;
   ivBox().querySelector("form.invite-form").dispatch("submit"); await tick();
   expect(ivPosts.length === ivBefore && text(ivBox()).includes("the note is longer than 1 KiB"), "invite: a note over 1 KiB in bytes is said before sending");
+  // A lone surrogate in the note, which a paste can leave (tsk-tpm9f3ct6nnz, #44): the bytes are counted, never
+  // thrown on. The count threw URIError inside the submit handler: nothing was sent and nothing was said.
+  {
+    const ivThrown = [];
+    const ivOnThrown = (err) => { ivThrown.push(String((err && err.message) || err)); };
+    process.on("unhandledRejection", ivOnThrown);
+    const ivPostLone = win.Maity.api.post;
+    let ivLoneSent = null;
+    win.Maity.api.post = (p, b) => { ivLoneSent = b; return Promise.reject(new win.Maity.api.ApiError("note holds a lone surrogate", 400, p, "invalid")); };
+    byId("invite-note").value = "a\ud800b";
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    win.Maity.api.post = ivPostLone;
+    // The short note goes out, and the hub's refusal takes the place of the words of the case above.
+    const ivLoneShort = !!ivLoneSent && ivLoneSent.note === "a\ud800b" && !text(ivBox()).includes("the note is longer than 1 KiB");
+    // 3 bytes for the lone surrogate and 341 three-byte characters: 1026 bytes, over 1 KiB.
+    byId("invite-note").value = "\ud800" + "€".repeat(341);
+    const ivLoneBefore = ivPosts.length;
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    process.removeListener("unhandledRejection", ivOnThrown);
+    expect(!ivThrown.length && ivLoneShort && ivPosts.length === ivLoneBefore && text(ivBox()).includes("the note is longer than 1 KiB"),
+      "invite: a lone surrogate in the note is counted as 3 bytes, a short note sent and one over 1 KiB said, nothing thrown " + JSON.stringify(ivThrown));
+  }
   byId("invite-note").value = "";
   // By handle (§3.4, tsk-8xsrzjv7f0yr): the handle first, the address beside it labelled as an email address.
   const ivLabels = ivBox().querySelector("form.invite-form").querySelectorAll("label").map((l) => l.getAttribute("for"));
@@ -20954,6 +21234,47 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await mmSubmit();
     expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && !byId("mail-password-reset").checked,
       "mail modes: turning the reset off sends password_reset false");
+    // §18.4, §2.8.4: turning a mail path back on is a sensitive call. A session not in good standing is
+    // told so with the way to the sessions; otherwise the second factor is asked for, and Cancel is quiet.
+    const mpSection = () => main.querySelector("section.mail-modes");
+    const mpRecording = win.Maity.api.patch;
+    win.Maity.api.patch = (p) => Promise.reject(new win.Maity.api.ApiError("this session may not decide that", 403, p, "forbidden", { reason: "not_in_good_standing" }));
+    byId("mail-sign-in-link").checked = true;
+    await mmSubmit();
+    expect(text(mpSection()).includes("this session is not confirmed, so it cannot turn a sign-in link or a password reset by mail back on")
+      && mpSection().querySelectorAll("a").find((a) => text(a) === "your sessions" && a.getAttribute("href").endsWith("/account/security/sessions"))
+      && !mpSection().querySelector("form.step-up")
+      && !mmForm().querySelector('button[type="submit"]').disabled,
+      "mail modes: a session not in good standing is told why a mail path stays off, with the way to the sessions " + JSON.stringify(text(mpSection()).slice(-260)));
+    win.Maity.api.patch = mpRecording;
+    byId("mail-sign-in-link").checked = false;
+    win.MAITY_FIXTURE_STEP_UP = Date.now();
+    byId("mail-password-reset").checked = true;
+    mmForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    expect(mpSection().querySelector("form.step-up") && text(mpSection().querySelector("form.step-up")).includes("Turning a sign-in link or a password reset by mail back on")
+      && !text(mpSection()).includes("Not saved") && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+      "mail modes: turning the reset back on asks for the second factor, nothing saved yet");
+    btn(mpSection().querySelector("form.step-up"), "Cancel").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(!mpSection().querySelector("form.step-up") && !text(mpSection()).includes("Not saved") && !text(mpSection()).includes("Saved.")
+      && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+      "mail modes: Cancel on the question leaves the reset off, quietly");
+    mmForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    const mpCode = mpSection().querySelector("form.step-up input");
+    mpCode.value = mpCode.id === "step-up-step_up_mail" ? "654321" : "123456";
+    mpSection().querySelector("form.step-up").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    win.MAITY_FIXTURE_STEP_UP = false;
+    expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } }) && byId("mail-password-reset").checked
+      && text(mpSection()).includes("Saved.") && !mpSection().querySelector("form.step-up")
+      && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === true,
+      "mail modes: the code given, the reset is turned back on and the answer shown");
+    // Off again asks for nothing, the factor owed or not.
+    win.MAITY_FIXTURE_STEP_UP = Date.now() + 1;
+    byId("mail-password-reset").checked = false;
+    await mmSubmit();
+    win.MAITY_FIXTURE_STEP_UP = false;
+    expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && !mpSection().querySelector("form.step-up")
+      && text(mpSection()).includes("Saved."),
+      "mail modes: turning the reset off asks for no factor");
     // The tab's presence (§18.4), driven here with its own clock, timers and listeners: fixture mode
     // never starts it (js/app.js), so the dashboard drawn above did not.
     expect(!win.Maity.presence.running(), "presence: fixture mode sends no presence");
@@ -24595,6 +24916,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && pvAgents()[1].querySelectorAll(".label-tag").map(text).join() === "Coder,Reviewer" && text(pvAgents()[1]).includes("Model: model-one · Harness: harness-x"),
     "person: the view lists each agent under the projects as the public page does, no tabs: picture at 64 px or a placeholder, a page linked with roles, model and harness, one without only named "
     + JSON.stringify(pvAgents().map(text)));
+  {
+    // Without a listed agent the view draws no Agents part, as the public page does (§16.9, tsk-bxem0rpt0vbf): no heading
+    // and no sentence, whether the hub sends an empty list or none; with agents, the heading and the list.
+    const pvListed = win.Maity.api.get;
+    // The Agents heading, the listed agents, the old empty sentence, and the projects (the view is drawn).
+    const pvPart = () => [pvView().querySelectorAll("h3").map(text).includes("Agents"), pvAgents().length,
+      text(pvView()).includes("No agents are listed here."), pvProjects().length];
+    const pvWithAgents = async (change) => {
+      win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvListed(p).then((x) => change(Object.assign({}, x))) : pvListed(p));
+      await go("#/maintainer/maity/inbox"); await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+      win.Maity.api.get = pvListed;
+    };
+    await pvWithAgents((x) => Object.assign(x, { agents: [] }));
+    const pvEmpty = pvPart();
+    await pvWithAgents((x) => { delete x.agents; return x; });
+    const pvAbsent = pvPart();
+    await pvWithAgents((x) => x);
+    const pvFull = pvPart();
+    expect(pvName() === "Wolfgang" && JSON.stringify(pvEmpty) === JSON.stringify([false, 0, false, 2]) && JSON.stringify(pvAbsent) === JSON.stringify([false, 0, false, 2])
+      && JSON.stringify(pvFull) === JSON.stringify([true, 2, false, 2]),
+      "person: without a listed agent no Agents heading and no empty sentence, as the public page; with agents the heading and the list "
+      + JSON.stringify([pvEmpty, pvAbsent, pvFull]));
+  }
   // /<handle>/agents names nothing, signed in too: the dashboard's not found, nothing read, no redirect.
   for (const at of ["wolfgang", "wolf", "oz-team"]) {
     const pvBefore = pvAsked.length;
@@ -26103,7 +26447,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // Import and export as JSON (tsk-36d575f5yybz): the draft as text; text as the draft after a confirmation, checked by
   // the hub's preview call, which stores nothing and opens no tab; only Save saves.
   {
-    const js = () => main.querySelector("details.lp-json");
+    // The shared part (js/json-io.js) under the landing editor's id; the legal pages below have the same part.
+    const js = () => { const part = byId("lp-json").parentNode; return part.tagName === "DETAILS" && part.className === "json-io field-stack" ? part : null; };
     const jsLoad = async () => { btn(js(), "Load into the editor").click(); for (let k = 0; k < 6; k++) await tick(); };
     const jsPatches = lePatches.length, jsPosts = pvPosts.length, jsTabs = pvTabs.length;
     const jsConfirm = win.confirm;
@@ -26590,6 +26935,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("admin-sign-in-device_code").checked = false;
     await siSubmit();
     expect(JSON.stringify(siPatches[0]) === JSON.stringify({ device_code: false }) && text(siSection()).includes("Saved"), "sign-in: only the changed switch is sent");
+    // A refusal that names a field of the form without a reason is no answer at that field: the save's
+    // failure is said, the status line not cleared (tsk-d2mm4pwvwzza, review of #2449). With a reason it
+    // stands at the field, the status line empty.
+    {
+      const siRefuse = (fields) => { win.Maity.api.patch = () => Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, "/admin/settings/sign-in", "invalid", { fields })); };
+      byId("admin-sign-in-device_code").checked = true;
+      siRefuse({ device_code: "" });
+      await siSubmit();
+      expect(text(siSection()).includes("Not saved: ") && !text(byId("admin-sign-in-device_code-error")),
+        "sign-in: a field refused without a reason falls back to the save's failure " + text(siSection()).slice(-160));
+      siRefuse({ device_code: null });
+      await siSubmit();
+      expect(text(siSection()).includes("Not saved: ") && !text(byId("admin-sign-in-device_code-error")),
+        "sign-in: a field refused with a null reason falls back to the save's failure " + text(siSection()).slice(-160));
+      siRefuse({ device_code: "invalid" });
+      await siSubmit();
+      expect(!text(siSection()).includes("Not saved: ") && text(byId("admin-sign-in-device_code-error")) === win.Maity.t("admin_sign_in.error.invalid"),
+        "sign-in: a field refused with a reason is said at the field " + text(siSection()).slice(-160));
+      win.Maity.api.patch = (p, b) => { if (p === "/admin/settings/sign-in") siPatches.push(b); return siPatch(p, b); };
+      await redraw();
+    }
     // Without mail ready the choice is not offered, and the section says why.
     const siGet = win.Maity.api.get;
     win.Maity.api.get = async (p, o) => { const v = await siGet(p, o); return p === "/admin/settings/sign-in" ? Object.assign(v, { missing: ["mail"], email_link_available: false }) : v; };
@@ -26758,6 +27124,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await lmSubmit();
   expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
     "limits: a refusal of a field not shown here is said in the status line");
+  // A field of the form refused without a reason is no answer at that field either: the save's failure
+  // is said (tsk-d2mm4pwvwzza, review of #2449); with a reason it stands at the field, the status line empty.
+  const lmRefuse = (fields) => { win.Maity.api.patch = () => Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, "/admin/settings/limits", "invalid", { fields })); };
+  lmRefuse({ max_agents_per_human: "" });
+  await lmSubmit();
+  expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
+    "limits: a field refused without a reason falls back to the save's failure " + text(lmSection()).slice(-160));
+  lmRefuse({ max_agents_per_human: null });
+  await lmSubmit();
+  expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
+    "limits: a field refused with a null reason falls back to the save's failure " + text(lmSection()).slice(-160));
+  lmRefuse({ max_agents_per_human: "out_of_range" });
+  await lmSubmit();
+  expect(!text(lmSection()).includes("Not saved: ") && text(byId("limits-max_agents_per_human-error")) === "A whole number from 1 to 10000.",
+    "limits: a field refused with a reason is said at the field " + text(lmSection()).slice(-160));
   win.Maity.api.patch = lmPatch;
   // The admin cases below count the mail settings' writes only.
   for (let i = adminWrites.length - 1; i >= 0; i--) if (adminWrites[i][0] === "/admin/settings/limits") adminWrites.splice(i, 1);
@@ -26823,7 +27204,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const pfM = win.Maity.preferences;
   expect(JSON.stringify(pfM.diffLines("a\nb\nc", "a\nc\nd").map((d) => d.op + d.text)) === JSON.stringify(["samea", "delb", "samec", "addd"]),
     "preferences: the diff keeps the common lines and marks the removed and the added ones");
-  expect(pfM.utf8Length("aä€😀") === 1 + 2 + 3 + 4, "preferences: the 8 KiB cap counts UTF-8 bytes");
+  // The one byte count of the views (M.fmt.utf8Length, tsk-tpm9f3ct6nnz): a lone surrogate, high or low, counts 3 as
+  // the hub counts it, and nothing throws.
+  const u8 = win.Maity.fmt.utf8Length;
+  expect(u8("aä€😀") === 1 + 2 + 3 + 4, "preferences: the 8 KiB cap counts UTF-8 bytes");
+  expect(u8("") === 0 && u8("plain ASCII") === 11 && u8("€") === 3 && u8("😀") === 4 && u8("\ud800") === 3 && u8("\udc00") === 3 && u8("a\ud800b") === 5
+    && u8("\ud83d") === 3 && u8("\ude00\ud83d") === 6, "byte count: ASCII 1, a euro sign 3, an emoji 4, a lone surrogate 3, in any place");
   // Near the cap a text holds thousands of lines: the diff stays bounded and says so.
   const pfMany = pfM.diffLines("x\n".repeat(4094), "y\n".repeat(4094));
   expect(pfMany.coarse && pfMany.length === 8189 && pfMany.filter((d) => d.op === "del").length === 4094,

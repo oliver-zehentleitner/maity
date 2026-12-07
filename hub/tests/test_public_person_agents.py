@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import avatar_generated, avatars, images, public_pages, public_snapshot
+from maity_hub import avatar_generated, avatars, image_tools, public_pages, public_snapshot
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -71,7 +71,7 @@ def private_agent(world: World, make_client: ClientFactory) -> tuple[flow.Agent,
 
 def generated(agent_id: str) -> str:
     """The public address of an agent's generated picture (§6.10)."""
-    return avatars.public_url(images.etag(avatar_generated.draw(agent_id)))
+    return avatars.public_url(image_tools.etag(avatar_generated.draw(agent_id)))
 
 
 def bot_id(world: World) -> str:

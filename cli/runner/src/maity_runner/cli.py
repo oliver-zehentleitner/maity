@@ -12,7 +12,7 @@ import sys
 from collections.abc import Sequence
 
 from maity import cli as maity_cli
-from maity import clonecheck, gitfacts, hub, onboarding, proc, sign, state
+from maity import clonecheck, gitfacts, hub, proc, sign, state, textsafe
 
 from . import __version__, commands, config
 
@@ -21,7 +21,7 @@ PROG = "maity-runner"
 
 def _err(message: str) -> None:
     """One message on stderr, cleaned as `maity`'s are."""
-    print(f"{PROG}: {onboarding.clean(message)}", file=sys.stderr)
+    print(f"{PROG}: {textsafe.clean(message)}", file=sys.stderr)
 
 
 def build_parser() -> argparse.ArgumentParser:

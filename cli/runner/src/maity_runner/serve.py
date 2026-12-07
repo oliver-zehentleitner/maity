@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import hub, onboarding, sign, state
+from maity import hub, sign, state, textsafe
 from maity.stamp import stamp as utc_stamp
 
 from . import capabilities, config, keeper, supervisor, targets
@@ -76,7 +76,7 @@ def fatal_reason(err: hub.HubError) -> str | None:
         return None
     if err.status in (408, 429) or err.status >= 500:
         return None
-    return f"the hub refuses this runner: {onboarding.inline(str(err))}"
+    return f"the hub refuses this runner: {textsafe.inline(str(err))}"
 
 
 def backoff(attempt: int, err: hub.HubError | None, rand: Callable[[], float]) -> float:
@@ -132,7 +132,7 @@ class Service:
         self.connected = True
         if self.supervisor is not None and isinstance(packet, dict):  # the watch's hub time
             self.supervisor.clock(packet.get("server_time"))
-        log(f"connected as {self._name(runner)}; session {onboarding.inline(self.session_id)}")
+        log(f"connected as {self._name(runner)}; session {textsafe.inline(self.session_id)}")
         self._take(packet.get("placements"), started)
 
     def poll(self) -> bool:
@@ -178,7 +178,7 @@ class Service:
         except hub.HubError as exc:
             if exc.status is None or exc.status >= 500 or exc.status == 429:
                 raise
-            log(f"closed placements not read: {onboarding.inline(str(exc))}")
+            log(f"closed placements not read: {textsafe.inline(str(exc))}")
             return
         items = answer.get("items") if isinstance(answer, dict) else None
         self.closed([p for p in items or [] if isinstance(p, dict)])
@@ -193,7 +193,7 @@ class Service:
     def _name(runner: Any) -> str:
         if not isinstance(runner, dict):
             return "this runner"
-        return f"{onboarding.inline(runner.get('name'))} ({onboarding.inline(runner.get('id'))})"
+        return f"{textsafe.inline(runner.get('name'))} ({textsafe.inline(runner.get('id'))})"
 
     # --- the loop --------------------------------------------------------------------------
 
@@ -251,7 +251,7 @@ class Service:
                 attempt += 1
                 delay = backoff(attempt, exc, self.rand)
                 self.connected = False
-                text = onboarding.inline(str(exc))  # the hub's words: one line, no escapes
+                text = textsafe.inline(str(exc))  # the hub's words: one line, no escapes
                 self._status_or_log(error=text, retry_in=delay)
                 log(f"{text}; trying again in {delay:.0f} s")
                 self.sleep(delay)

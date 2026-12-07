@@ -29,6 +29,8 @@ from maity_hub.auth.caller import (
     SESSION_ABSOLUTE,
     SESSION_COOKIE,
     Caller,
+    account_status_of,
+    live_session_clause,
     session_expires_at,
     session_id_hash,
 )
@@ -339,7 +341,7 @@ def list_sessions(
 ) -> JSONResponse:
     current = _session_caller(caller)
     with engine_of(request).begin() as conn:
-        return JSONResponse(_listing(conn, caller.principal_id, current, with_ended=ended))
+        return JSONResponse(_listing(conn, caller, current, with_ended=ended))
 
 
 @router.delete("/sessions/{public_id}")
@@ -350,6 +352,7 @@ def end_session(public_id: str, request: Request, caller: AnyCaller) -> JSONResp
     now = clock.now()
     with engine_of(request).begin() as conn:
         mine = _session(conn, current)
+        status = account_status_of(conn, caller)  # a pending account's standing (§2.7.5)
         target = conn.execute(
             select(t.human_session).where(
                 t.human_session.c.public_id == public_id,
@@ -360,7 +363,7 @@ def end_session(public_id: str, request: Request, caller: AnyCaller) -> JSONResp
             raise not_found()  # another human's session is not found either
         skipped: list[str] = []
         if sessions.ended(target, now) is None:
-            reason = sessions.refusal(mine, target, now)
+            reason = sessions.refusal(mine, target, now, account_status=status)
             if reason is not None:
                 raise sessions.forbidden_to_end(reason)
             by = "logout" if target.id_hash == current else "revoked"
@@ -368,14 +371,16 @@ def end_session(public_id: str, request: Request, caller: AnyCaller) -> JSONResp
             live = [s for s in chain if sessions.ended(s, now) is None]
             # The same refusal per session of the chain: what the caller may not end is
             # skipped and named, never ended (§2.6.5).
-            allowed = [s for s in live if sessions.refusal(mine, s, now) is None]
+            allowed = [
+                s for s in live if sessions.refusal(mine, s, now, account_status=status) is None
+            ]
             skipped = [s.public_id for s in live if s not in allowed]
             sessions.end(conn, [target], by)
             sessions.end(conn, allowed, "revoked")
         row = _session(conn, target.id_hash)
         sign_ins = records.sign_in_records(conn, caller.principal_id)
         answer = {
-            **sessions.view(row, current, clock.now(), sign_ins),
+            **sessions.view(row, current, clock.now(), sign_ins, account_status=status),
             "skipped": skipped,
         }
     response = JSONResponse(answer)
@@ -390,12 +395,17 @@ def confirm_session(public_id: str, request: Request, caller: AnyCaller) -> JSON
     marks nothing read: a new sign-in is no bell item."""
     current = _session_caller(caller)
     with engine_of(request).begin() as conn:
-        row = confirm(conn, caller.principal_id, current, public_id)
+        status = account_status_of(conn, caller)
+        row = confirm(conn, caller.principal_id, current, public_id, account_status=status)
         sign_ins = records.sign_in_records(conn, caller.principal_id)
-        return JSONResponse(sessions.view(row, current, clock.now(), sign_ins))
+        return JSONResponse(
+            sessions.view(row, current, clock.now(), sign_ins, account_status=status)
+        )
 
 
-def confirm(conn: Connection, human_id: str, current: str, public_id: str) -> Any:
+def confirm(
+    conn: Connection, human_id: str, current: str, public_id: str, *, account_status: str
+) -> Any:
     """Confirm `public_id` from the session `current` in `conn`'s transaction and return
     the target as it now stands. Checked in the contract's order: an ended session or
     another human's is `not_found`, then `not_earlier`, then `not_in_good_standing`.
@@ -417,9 +427,9 @@ def confirm(conn: Connection, human_id: str, current: str, public_id: str) -> An
         raise not_found()
     if target.id_hash == mine.id_hash or not mine.created_at < target.created_at:
         raise sessions.forbidden_to_confirm("not_earlier")
-    if not sessions.good_standing(mine):
+    if not sessions.good_standing(mine, account_status=account_status):
         raise sessions.forbidden_to_confirm("not_in_good_standing")
-    if not sessions.good_standing(target):
+    if not sessions.good_standing(target, account_status=account_status):
         conn.execute(
             update(t.human_session)
             .where(c.id_hash == target.id_hash, c.ended_at.is_(None), c.confirmed_at.is_(None))
@@ -436,16 +446,49 @@ def confirm(conn: Connection, human_id: str, current: str, public_id: str) -> An
 @router.post("/sessions/end-others")
 def end_others(request: Request, caller: AnyCaller) -> JSONResponse:
     """Every live session of the caller but the current one; from a session not in good
-    standing only the others that are not in good standing either (§2.6.5)."""
+    standing only the others that are not in good standing either (§2.6.5). A session that
+    still owes the second step or the enrolment (§2.8.2, §2.8.5) is in no list and is one of
+    them all the same: whoever holds it holds a first factor of the account."""
     current = _session_caller(caller)
-    now = clock.now()
     with engine_of(request).begin() as conn:
-        mine = _session(conn, current)
-        live = sessions.listing(conn, caller.principal_id, current, with_ended=False)
-        others = [row for row in live if row.id_hash != current]
-        allowed = [row for row in others if sessions.refusal(mine, row, now) is None]
-        sessions.end(conn, allowed, "end_others")
-        return JSONResponse(_listing(conn, caller.principal_id, current, with_ended=False))
+        end_other_sessions(
+            conn, caller.principal_id, current, account_status=account_status_of(conn, caller)
+        )
+        return JSONResponse(_listing(conn, caller, current, with_ended=False))
+
+
+def end_other_sessions(
+    conn: Connection, human_id: str, current: str, *, account_status: str
+) -> None:
+    """End the human's live sessions but `current`, as far as `current` may end them, in
+    `conn`'s transaction. `account_status` is the human's: while the account waits for
+    approval none of its sessions is in good standing (§2.7.5).
+
+    The others are read once, finished sign-ins and unfinished ones in the same statement,
+    and each row is held from that read on (`FOR UPDATE`). A second step that completes
+    meanwhile (`sessions.complete_sign_in`, which gives the session a new cookie hash)
+    either committed first, and the read waits for it and takes the session as it then
+    stands, or comes later, waits for this transaction and finds the session ended. Who may
+    end which is decided on the rows as held. They are ended by their public id, which a
+    completion never changes, not by the cookie hash that was read.
+
+    Only sessions live by `live_session_clause` are read: one that expired, by its age or by
+    its idle time, ended at its expiry and keeps that end."""
+    now = clock.now()
+    mine = _session(conn, current)
+    c = t.human_session.c
+    others = conn.execute(
+        select(t.human_session)
+        .where(c.human_id == human_id, c.public_id != mine.public_id, live_session_clause(now))
+        .order_by(c.public_id)  # one order for two such calls of one human
+        .with_for_update()
+    ).all()
+    allowed = [
+        row.public_id
+        for row in others
+        if sessions.refusal(mine, row, now, account_status=account_status) is None
+    ]
+    sessions.end_where(conn, c.public_id.in_(allowed), "end_others")
 
 
 def _session_caller(caller: Caller) -> str:
@@ -460,11 +503,15 @@ def _session(conn: Connection, id_hash: str) -> Any:
     return conn.execute(select(t.human_session).where(t.human_session.c.id_hash == id_hash)).one()
 
 
-def _listing(conn: Connection, human_id: str, current: str, *, with_ended: bool) -> dict[str, Any]:
+def _listing(conn: Connection, caller: Caller, current: str, *, with_ended: bool) -> dict[str, Any]:
     now = clock.now()
+    human_id = caller.principal_id
     rows = sessions.listing(conn, human_id, current, with_ended=with_ended)
     sign_ins = records.sign_in_records(conn, human_id)
-    return {"items": [sessions.view(row, current, now, sign_ins) for row in rows]}
+    status = account_status_of(conn, caller)
+    return {
+        "items": [sessions.view(row, current, now, sign_ins, account_status=status) for row in rows]
+    }
 
 
 def _require_cookie(caller: Caller) -> str:

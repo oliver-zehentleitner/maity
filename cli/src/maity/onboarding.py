@@ -29,6 +29,8 @@ from collections.abc import Callable, Iterable
 from typing import Any, TypeGuard
 
 from maity import pointer
+from maity.names import GLOBAL_NAME
+from maity.textsafe import clean, get, inline, obj, quote
 
 HANDBOOK = "https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md"
 MAX_BODY_LINES = 40
@@ -52,46 +54,6 @@ RUNNER_WAKES = (
     "Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you "
     "with the next event."
 )
-
-# Characters a terminal acts on rather than shows, plus the Unicode line and paragraph
-# separators, which some readers break lines on. Kept: newline (handled by quote/inline) and
-# tab (it can only move right).
-_BIDI = {0x061C, 0x200E, 0x200F, 0x2028, 0x2029, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
-
-
-def _visible(ch: str) -> str:
-    code = ord(ch)
-    return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}"
-
-
-def dangerous(ch: str) -> bool:
-    """A control, C1 or bidi character, a Unicode tag or a lone surrogate: tags spell ASCII no
-    reader sees, and a surrogate can't be encoded for output, so printing it would crash."""
-    code = ord(ch)
-    return (
-        (code < 0x20 and ch not in "\n\t")
-        or code == 0x7F
-        or 0x80 <= code <= 0x9F
-        or code in _BIDI
-        or 0xD800 <= code <= 0xDFFF
-        or 0xE0000 <= code <= 0xE007F
-    )
-
-
-def clean(text: Any) -> str:
-    """`text` as a string with every character `dangerous` names shown as an escape."""
-    return "".join(_visible(ch) if dangerous(ch) else ch for ch in str(text))
-
-
-def inline(text: Any) -> str:
-    """A field printed inside a line: cleaned, its line breaks shown as `\\n`."""
-    return clean(text).replace("\n", "\\n")
-
-
-def quote(text: Any) -> list[str]:
-    """Every line of `text`, cleaned, behind `> `, so nothing in it reads as a line of output."""
-    lines = clean(text).rstrip("\n").split("\n")
-    return [f"> {line}".rstrip() for line in lines]
 
 
 def capped(text: Any, pointer: str, compact: bool = False) -> list[str]:
@@ -119,20 +81,6 @@ def capped(text: Any, pointer: str, compact: bool = False) -> list[str]:
     return [*quote("\n".join(kept)), f"… (cut, {rest} more lines: {pointer})"]
 
 
-def get(data: Any, *keys: str) -> Any:
-    """`data[k1][k2]…`, or None where a level is missing or not a dict."""
-    for key in keys:
-        if not isinstance(data, dict):
-            return None
-        data = data.get(key)
-    return data
-
-
-def obj(data: Any) -> dict[str, Any]:
-    """`data` when it is a dict, else an empty one."""
-    return data if isinstance(data, dict) else {}
-
-
 def _items(data: Any) -> list[dict[str, Any]]:
     return [i for i in data if isinstance(i, dict)] if isinstance(data, list) else []
 
@@ -142,7 +90,8 @@ _ID_SHAPED = re.compile(r"^(agt|hum|role|area)[-:]", re.IGNORECASE)
 
 # A team's global name `owner/handle` (§6.3). The check-in target is a member, never an
 # instance, so an `…#id` (an instance mention, §8.6) falls back like any other value here.
-_GLOBAL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$")
+# The whole string (`fullmatch`): a name that ends in a newline falls back too.
+_GLOBAL_NAME = GLOBAL_NAME
 
 
 def shown_names(members: Iterable[tuple[Any, Any, Any, Any]]) -> dict[str, str]:
@@ -157,7 +106,7 @@ def shown_names(members: Iterable[tuple[Any, Any, Any, Any]]) -> dict[str, str]:
             member_id,
             kind,
             handle,
-            name if isinstance(name, str) and _GLOBAL_NAME.match(name) else None,
+            name if isinstance(name, str) and _GLOBAL_NAME.fullmatch(name) else None,
         )
         for member_id, kind, handle, name in members
         if isinstance(member_id, str) and isinstance(handle, str) and handle
@@ -182,7 +131,7 @@ def label(member: Any) -> str:
     the hub sent one, else its handle, else its id (§6.3)."""
     member = obj(member)
     name = member.get("name")
-    if isinstance(name, str) and _GLOBAL_NAME.match(name):
+    if isinstance(name, str) and _GLOBAL_NAME.fullmatch(name):
         return name
     return inline(member.get("handle") or member.get("member_id") or member.get("id") or "?")
 

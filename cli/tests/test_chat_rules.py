@@ -15,6 +15,8 @@ from test_chats_files import GROUP, P, listing, message
 from test_onboarding import packet
 
 from maity import cli, onboarding
+from maity import session as session_module
+from maity.commands import wait as wait_module
 
 SIDE = {
     "entry_id": "cha-1",
@@ -81,7 +83,7 @@ def test_chat_prints_the_rules_above_the_messages(
         200,
         {"items": [message(5019), message(5020, "tag?")], "earlier": None, "cursor": 5020},
     )
-    assert cli.main(["chat", "cnv-0007", "--after", "5018"]) == cli.EXIT_OK
+    assert cli.main(["chat", "cnv-0007", "--after", "5018"]) == session_module.EXIT_OK
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "Chat rules for olga's side (set by your owner):"
     assert "  In: cnv-0007, cnv-0008" not in out  # the chat is this one
@@ -99,7 +101,7 @@ def test_chat_goes_on_when_the_view_cannot_be_read(
         200,
         {"items": [message(5019)], "earlier": None, "cursor": 5019},
     )
-    assert cli.main(["chat", "cnv-0007", "--after", "5018"]) == cli.EXIT_OK
+    assert cli.main(["chat", "cnv-0007", "--after", "5018"]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert "Chat rules" not in out and "5019  maintainer" in out
 
@@ -128,7 +130,7 @@ def test_wait_prints_the_rules_with_each_message_of_the_chat(
         200,
         {**GROUP, "chat_rules": [SIDE]},
     )
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_OK
     err = capsys.readouterr().err.splitlines()
     first = next(i for i, x in enumerate(err) if x.startswith("maity: #5020 message"))
     assert err[first + 1] == "  Chat rules for olga's side (set by your owner):"
@@ -154,7 +156,7 @@ def test_a_slow_view_keeps_the_wait_within_its_timeout(
     fake.routes[("GET", f"{P}/conversations/cnv-0007")] = slow
     fake.routes[("GET", f"{P}/conversations/cnv-0008")] = slow
     started = time.monotonic()
-    assert cli.main(["wait", "--timeout", "2"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "2"]) == session_module.EXIT_OK
     took = time.monotonic() - started
     assert took < 2.5, took
     captured = capsys.readouterr()
@@ -166,7 +168,7 @@ def test_a_slow_view_keeps_the_wait_within_its_timeout(
 
 def test_wait_names_a_change_of_the_rules() -> None:
     event = {"seq": 9, "kind": "chat_rules_changed", "payload": {"entry_id": "cha-1"}}
-    assert cli._event_line(event) == (
+    assert wait_module._event_line(event) == (
         "#9 chat_rules_changed: your owner changed the rules for a side you chat with: "
         "maity resume shows them, maity chat <id> each chat's"
     )

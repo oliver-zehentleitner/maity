@@ -567,6 +567,20 @@ looks; it does not cut a retry short, so a look that starts before the
 deadline still ends with its verdict, as a slow look always did. The
 job's `timeout-minutes` leaves 10 minutes above the wait for that.
 
+(2026-12-07: the three gate jobs are one. `release-gate.yml` (`on:
+workflow_call`) holds the job; `check` in release-hub.yml and
+release-cli.yml and `gate` in publish-image.yml call it with `uses:`,
+`hub: true` for the hub's package and image (`--mariadb
+--upgrade-page`, the full history) and a `timeout-minutes` from which
+the gate's wait is the 10 minutes less, so the arguments that had to
+agree in three files live in one. Each caller still grants only
+`actions: read` and `contents: read`, and the job that publishes still
+`needs` it. Card tsk-0rt8f9ez1k7n, finding A15-5. A v* tag still runs
+the gate twice, once for the package and once for the image: one
+workflow for both was not taken, since the image's signature names
+publish-image.yml, which the documented check
+(deploy/helm/maity-hub/README.md) requires.)
+
 **Reason:** the tagged commit has already passed ci, PostgreSQL
 included; running the suite again on it only costs the release an hour
 and tests nothing new. What the rerun did guard was a tag on a commit
@@ -1694,6 +1708,16 @@ keeps 90: its 15 green jobs in the same window (finished by 18:19 UTC) took 44 m
 and now runs in three shards like `hub-postgresql`, each shard with the 90 on its own; see the note of the same day on
 f150febd-ce19-4493-9a97-cfc3bc1c01fe.)
 
+(2026-12-07: the rule now reaches every job of every workflow, not only those `ci-ok` waits for and the MariaDB suites.
+The clean-up audit (card tsk-0rt8f9ez1k7n, finding A15-1) counted 13 jobs that still ran to GitHub's six hours: `ci-ok` and
+`mariadb` in ci.yml, `decide` and `report` in hub-mariadb.yml, `pip-audit`, `ktw-lint`, the two jobs of pages.yml,
+`image` and `sign` of publish-image.yml, and `build`, `publish` and `publish-runner` of release-cli.yml. They now carry 5
+(`ci-ok`, `mariadb`: one step each), 10 (`decide`, `report`: a full-history checkout and a few gh calls), 60 (`image`:
+two builds without a cache, where ci's `hub-image` makes one in its 30) and 30 for the rest, as release-hub.yml's jobs
+already had. No run history was read for them; the limits are set well above what each job does. The card's other
+option, narrowing this entry's title to the jobs `ci-ok` waits for, was not taken. `tools/test_workflows.py` holds every
+job to a `timeout-minutes`, except one that calls a reusable workflow, whose own job carries it.)
+
 ## The team lead or ops may cancel a hanging CI run after a fixed limit; the limit is open
 
 **Id:** 6fd85f09-8fe4-4941-98d2-fecafb969da4
@@ -2467,7 +2491,7 @@ every line that was missed.
 **Type:** decision
 **Status:** needs-review
 **Evidence:** inferred
-**Source:** card tsk-3t1tvkd5ktxs (plan approved by the team lead, the reasons below are the author's); `.github/workflows/ci.yml` (`web-e2e`, `join-smoke`), `web/requirements/e2e.in`, `web/Makefile`
+**Source:** card tsk-3t1tvkd5ktxs (plan approved by the team lead, the reasons below are the author's); `.github/workflows/ci.yml` (`web-e2e`, `join-smoke`; since tsk-0rt8f9ez1k7n item 4 their install steps are `.github/actions/install-hub-locked` and `install-cli-isolated`), `web/requirements/e2e.in`, `web/Makefile`
 **Revisit when:** the CLI gets a hashed dev lock of its own (then that environment can serve), the hub's runtime lock stops constraining Playwright's dependencies (the e2e lock would then need its own environment), or pip installs from a standard lock (`pylock.toml`) without uv
 **See:** https://github.com/oliver-zehentleitner/maity — afbc9bc4-712e-4d6e-bf22-1a97ddb98c97 — as of 2026-11-30
 

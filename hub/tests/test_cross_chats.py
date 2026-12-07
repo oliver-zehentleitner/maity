@@ -284,6 +284,34 @@ def test_a_message_pins_its_fields_and_the_window(
     assert away.get("/me/cross-chats").json()["items"][0]["unread"] == 0
 
 
+def test_a_long_form_two_participants_match_is_keyed_as_written_with_a_hand_made_row(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Defensive (§8.6, "Aliases"): the hub cannot write the alias row below, since
+    `handles.ensure_free` and `handles.rename` keep a handle and an alias apart within one
+    owner. It is inserted by hand to pin the key the chat's own resolver answers with."""
+    flow.project(owner, "other")
+    home = flow.agent(make_client, owner)
+    away = flow.agent(make_client, owner, "other")
+    chat = create(owner, home.id, away.id).json()
+    by_id = {p["member_id"]: p for p in chat["participants"]}
+    handle = by_id[home.id]["handle"]
+    with migrated.begin() as conn:  # the other agent's alias is its sibling's current handle
+        conn.execute(
+            insert(t.handle_alias).values(
+                agent_id=away.id, scope=owner.id, handle=handle, created_at=clock.now()
+            )
+        )
+    written = f"{owner.handle}/{handle}"
+    refused = owner.post(f"/me/cross-chats/{chat['id']}/messages", {"body": f"@{written} go"})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["code"] == "invalid"
+    assert refused.json()["error"]["details"] == {
+        "fields": {"body": "ambiguous_mention"},
+        "mentions": {written: sorted([by_id[home.id]["name"], by_id[away.id]["name"]])},
+    }
+
+
 def test_a_mention_wakes_the_agent_once_and_an_admin_does_not_read_it(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

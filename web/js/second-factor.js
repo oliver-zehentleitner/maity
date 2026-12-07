@@ -84,8 +84,7 @@ window.Maity = window.Maity || {};
       try {
         await M.api.post("/auth/second-factor/email", {});
         draw(await M.api.get("/auth/session"));
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("sf.mail.sent_again")));
+        status.ok(M.t("sf.mail.sent_again"));
       } catch (err) {
         status.fail(M.t("sf.mail.not_sent"), said(err, true));
       }

@@ -18,18 +18,25 @@ invited human's own `no` and withdrawal.
 from __future__ import annotations
 
 import logging
-import re
 import threading
 from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import Connection, Engine, insert, select, update
 
-from maity_hub import clock, handles, invitations, maintenance, orgs, proposals, worker_runs
+from maity_hub import (
+    clock,
+    handles,
+    invitations,
+    maintenance,
+    orgs,
+    proposals,
+    ratelimit,
+    worker_runs,
+)
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
-from maity_hub.models import HANDLE_PATTERN
 from maity_hub.plain_text import plain_line
 from maity_hub.views import ts
 
@@ -39,7 +46,6 @@ KIND = "org_invitation"
 LIFETIME = timedelta(days=14)
 PER_DAY = 20  # invitations per organisation per 24 hours (§1.7)
 INTERVAL = 60.0
-_HANDLE = re.compile(HANDLE_PATTERN)
 
 
 # --- reading -------------------------------------------------------------------------------
@@ -130,14 +136,15 @@ def create(
     if role not in orgs.ROLES:
         raise invalid({"role": "invalid"})
     _allowed(actor_role, role)
-    if not _HANDLE.fullmatch(handle):
+    if not handles.FORMAT.fullmatch(handle):
         raise invalid({"handle": "invalid"})
     from maity_hub import moderation
 
     moderation.refuse_held(conn, "org", org.id, "suspend")  # no new invitation while suspended
     expire(conn, org.id)
-    member_handles = {m["handle"] for m in orgs.members(conn, org.id)}
-    if handle in member_handles:
+    # A member's current handle or alias (§6.26): resolved to the person, whatever their state.
+    named = handles.human_id_of(conn, handle)
+    if named is not None and orgs.role_of(conn, org.id, named) is not None:
         raise invalid({"handle": "member"})
     if any(row.handle == handle for row in _open(conn, org.id)):
         raise invalid({"handle": "invited"})
@@ -178,7 +185,7 @@ def _check_rate(conn: Connection, org_id: str) -> None:
     """At most `PER_DAY` invitations per organisation in 24 hours, counted from the rows,
     so a restart forgets nothing; `Retry-After` is when the oldest of them leaves."""
     since = clock.now() - timedelta(hours=24)
-    times = list(
+    newest_first = list(
         conn.execute(
             select(t.org_invitation.c.created_at)
             .where(t.org_invitation.c.org_id == org_id, t.org_invitation.c.created_at > since)
@@ -186,57 +193,35 @@ def _check_rate(conn: Connection, org_id: str) -> None:
             .limit(PER_DAY)
         ).scalars()
     )
-    if len(times) >= PER_DAY:
-        wait = times[-1] + timedelta(hours=24) - clock.now()
-        raise rate_limited(max(1, int(wait.total_seconds()) + 1))
+    ratelimit.refuse_if_full(newest_first[::-1], PER_DAY, timedelta(hours=24), clock.now())
 
 
 def _file_request(
     conn: Connection, org: Any, invitation_id: str, actor_id: str, human_id: str, role: str
 ) -> str:
     """The personal consent request to the invited human: no project, the organisation, the
-    inviter as `asked_by_human`."""
-    from maity_hub.notifications import records
+    inviter as `asked_by_human`; no `changed_via`, as it was always stored."""
+    from maity_hub.routes.requests import file_human_to_human
 
-    request_id = new_id("request")
     inviter = conn.execute(select(t.human.c.handle).where(t.human.c.id == actor_id)).scalar_one()
-    # On one line, whatever was stored before the rule (§1.7.1).
-    title = f"Join {plain_line(org.display_name)} ({org.handle}) as {role}"[: t.TITLE]
-    conn.execute(
-        insert(t.request).values(
-            {
-                "id": request_id,
-                "project_id": None,
-                "org_id": org.id,
-                "class": "consent",
-                "title": title,
-                "summary": (
-                    f"{inviter} invites you to join the organisation {org.handle} as {role}. "
-                    "You become a member only if you say go."
-                ),
-                "options": [],
-                "priority": "normal",
-                "to_kind": "human",
-                "to_human": human_id,
-                "personal": True,
-                "proposal": {
-                    "kind": KIND,
-                    "invitation_id": invitation_id,
-                    "org_id": org.id,
-                    "to": human_id,
-                    "role": role,
-                },
-                "asked_by": None,
-                "asked_by_human": actor_id,
-                "while_open": "wait",
-                "status": "open",
-                "created_at": clock.now(),
-            }
-        )
+    row = file_human_to_human(
+        conn,
+        human_id,
+        # On one line, whatever was stored before the rule (§1.7.1).
+        f"Join {plain_line(org.display_name)} ({org.handle}) as {role}",
+        f"{inviter} invites you to join the organisation {org.handle} as {role}. "
+        "You become a member only if you say go.",
+        {
+            "kind": KIND,
+            "invitation_id": invitation_id,
+            "org_id": org.id,
+            "to": human_id,
+            "role": role,
+        },
+        asked_by_human=actor_id,
+        org_id=org.id,
     )
-    row = conn.execute(select(t.request).where(t.request.c.id == request_id)).one()
-    records.personal_request(conn, row)
-    return request_id
+    return str(row.id)
 
 
 def revoke(conn: Connection, org: Any, actor_role: str, invitation_id: str) -> None:
@@ -409,16 +394,12 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         close(conn, other, "superseded")
 
 
-def _the_invitee(conn: Connection, request: Any, mine: Any) -> str | None:
-    """Only the invited human answers."""
-    proposal = proposals.of(request) or {}
-    return None if getattr(mine.row, "human_id", None) == proposal.get("to") else "not_the_invitee"
-
-
 proposals.register(
     KIND,
     settle,
-    proposals.Answerer(refusal="the invited human answers an invitation", predicate=_the_invitee),
+    proposals.Answerer(
+        refusal="the invited human answers an invitation", predicate=proposals.the_invitee
+    ),
 )
 
 

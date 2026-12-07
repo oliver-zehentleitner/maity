@@ -26,7 +26,7 @@ window.Maity = window.Maity || {};
   // `naming`: the call names agents (creating the chat, adding one), so a 404 is about an
   // agent the caller does not own; on every other call it is the chat (or the message) gone.
   function said(err, naming) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     const why = fields && (fields.participants || fields.member_id || fields.attachments);
     if (why && Object.hasOwn(REFUSED, why)) return { message: REFUSED[why] };
     if (err.code === "conversation_closed") return { message: M.t("cross.refused.closed") };
@@ -195,8 +195,7 @@ window.Maity = window.Maity || {};
         const at = all.findIndex((m) => m.seq === msg.seq);
         if (at >= 0) all[at] = fresh;
         redraw();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("group.redact.done")));
+        status.ok(M.t("group.redact.done"));
       } catch (err) {
         status.fail(M.t("group.redact.failed"), said(err));
       }
@@ -338,8 +337,7 @@ window.Maity = window.Maity || {};
         }
         if (after) { after(); return; }
         await refreshView();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, done));
+        status.ok(done);
         status.el.focus();
       };
       const name = h("input", { id: "cross-rename", maxlength: "200", autocomplete: "off" });

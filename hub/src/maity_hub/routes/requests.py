@@ -58,7 +58,14 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.notifications import records
 from maity_hub.replies import replies
 from maity_hub.scopes import tokens_of
-from maity_hub.views import deleted, deleted_person, principal_id, shape_deleted, ts
+from maity_hub.views import (
+    deleted,
+    deleted_person,
+    handles_of,
+    principal_id,
+    shape_deleted,
+    ts,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter(route_class=ProjectRoute)
@@ -1864,12 +1871,7 @@ def _asker_handles(conn: Connection, rows: list[Any]) -> dict[str, str]:
         .where(t.membership.c.id.in_(ids))
     ):
         found[member_id] = handle or ""
-    inviters: dict[str, str] = {}
-    if humans:
-        for human_id, handle in conn.execute(
-            select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(humans))
-        ):
-            inviters[human_id] = handle or ""
+    inviters = handles_of(conn, humans)
     return {
         r.id: (
             found.get(r.asked_by, "")
@@ -3201,33 +3203,17 @@ def file_to_human_outside(
     """A consent request to a human in person, asked by a human who is no member of the
     project (`asked_by_human`): an agent's owner setting its boss across owners (§6.2). It
     carries the project, and no event reaches the asker or anyone else outside it."""
-    proposals.check_kind(proposal)
-    request_id = new_id("request")
-    conn.execute(
-        insert(t.request).values(
-            {
-                "id": request_id,
-                "project_id": project_id,
-                "class": "consent",
-                "title": title_text[: t.TITLE],  # a project name alone may fill it
-                "summary": summary,
-                "options": [],
-                "priority": "normal",
-                "to_kind": "human",
-                "to_human": human_id,
-                "personal": True,
-                "proposal": proposal,
-                "asked_by": None,
-                "asked_by_human": caller.human_id,
-                "while_open": "wait",
-                "status": "open",
-                "changed_via": caller.via,
-                "created_at": clock.now(),
-            }
-        )
+    row = file_human_to_human(
+        conn,
+        human_id,
+        title_text,
+        summary,
+        proposal,
+        asked_by_human=caller.human_id,
+        project_id=project_id,
+        via=caller.via,
     )
-    row = _row(conn, request_id)
-    records.personal_request(conn, row)
+    request_id = str(row.id)
     emit(
         conn,
         project_id,
@@ -3238,6 +3224,53 @@ def file_to_human_outside(
         subject=("request", request_id),
     )
     return request_id
+
+
+def file_human_to_human(
+    conn: Connection,
+    human_id: str,
+    title_text: str,
+    summary: str,
+    proposal: dict[str, Any],
+    *,
+    asked_by_human: str | None,
+    project_id: str | None = None,
+    org_id: str | None = None,
+    via: str | None = None,
+) -> Any:
+    """A personal consent request from one human to another in person, asked by no member
+    (`asked_by_human`), with its notification record; returns the row and emits nothing.
+    `file_to_human_outside` carries a project and emits into its log; an organisation's
+    invitation (§6.26) carries no project, only `org_id`, and has no log to emit into."""
+    proposals.check_kind(proposal)
+    request_id = new_id("request")
+    conn.execute(
+        insert(t.request).values(
+            {
+                "id": request_id,
+                "project_id": project_id,
+                "org_id": org_id,
+                "class": "consent",
+                "title": title_text[: t.TITLE],  # a project name alone may fill it
+                "summary": summary,
+                "options": [],
+                "priority": "normal",
+                "to_kind": "human",
+                "to_human": human_id,
+                "personal": True,
+                "proposal": proposal,
+                "asked_by": None,
+                "asked_by_human": asked_by_human,
+                "while_open": "wait",
+                "status": "open",
+                "changed_via": via,
+                "created_at": clock.now(),
+            }
+        )
+    )
+    row = _row(conn, request_id)
+    records.personal_request(conn, row)
+    return row
 
 
 def file_org_consent(
@@ -3639,11 +3672,18 @@ def file_hub_notice(
     *,
     task_id: str | None = None,
     claim_notice: dict[str, Any] | None = None,
+    proposal: dict[str, Any] | None = None,
+    consent: bool = False,
 ) -> str:
     """A notice the hub files to the owner of agent profile `agent_id` on the agent's
     behalf (`filed_by: hub`, §7): class `info`, one option `seen`, `asked_by` the agent's
     member with no instance. Its events reach the owner only, and only when a member. The
-    notice of an outsider's claim request carries the card and `claim_notice` (§6.5)."""
+    notice of an outsider's claim request carries the card and `claim_notice` (§6.5); the
+    notice of a soul change its texts as a `proposal` of its own kind (§19.1).
+    `consent`: a `consent` request instead, answered `go` or `no`, whose `proposal` its
+    answer settles (a briefing layer of another owner's agent, §6.28)."""
+    if proposal is not None:
+        proposals.check_kind(proposal)
     owner = conn.execute(
         select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
     ).scalar_one()
@@ -3653,10 +3693,10 @@ def file_hub_notice(
             {
                 "id": request_id,
                 "project_id": project_id,
-                "class": "info",
+                "class": "consent" if consent else "info",
                 "title": title_text[: t.TITLE],
                 "summary": summary,
-                "options": SEEN,
+                "options": [] if consent else SEEN,
                 "priority": "normal",
                 "to_kind": "profile_owner",
                 "to_profile": agent_id,
@@ -3667,6 +3707,7 @@ def file_hub_notice(
                 "asked_session_id": None,
                 "task_id": task_id,
                 "claim_notice": claim_notice,
+                "proposal": proposal,
                 "while_open": "wait",
                 "status": "open",
                 "created_at": clock.now(),
@@ -3684,6 +3725,22 @@ def file_hub_notice(
         subject=("request", request_id),
     )
     return request_id
+
+
+def update_hub_notice(
+    conn: Connection, request_id: str, title_text: str, summary: str, proposal: dict[str, Any]
+) -> bool:
+    """Rewrite a hub notice that is still open in place (§19.1: a further soul version before
+    the owner has seen the notice): its title, summary and proposal. No event and no record:
+    the owner was told once and reads the current state when they open it. False when it is
+    no longer open (seen or withdrawn since it was read); the caller then files a new one."""
+    proposals.check_kind(proposal)
+    done = conn.execute(
+        update(t.request)
+        .where(t.request.c.id == request_id, t.request.c.status == "open")
+        .values(title=title_text[: t.TITLE], summary=summary, proposal=proposal)
+    ).rowcount
+    return bool(done == 1)
 
 
 def file_lapse(

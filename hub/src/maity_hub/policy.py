@@ -260,13 +260,9 @@ def own_agents_shown(conn: Any, value: Any) -> Any:
     ids = list(value.get(OWNERS_OF) or [])
     if not ids:
         return {OWNERS_OF: []}
-    from sqlalchemy import select
+    from maity_hub.views import handles_of  # views imports this module
 
-    from maity_hub import tables as t
-
-    found = dict(
-        conn.execute(select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(ids))).all()
-    )
+    found = handles_of(conn, ids)
     return {OWNERS_OF: [found[i] for i in ids if i in found]}
 
 

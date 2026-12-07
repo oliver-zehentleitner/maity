@@ -10,6 +10,7 @@ import fakehub
 import pytest
 
 from maity import cli, hub, state
+from maity import session as maity_session
 
 P = "/api/v1/projects/oliver/maity"
 CARD = {"id": "tsk-4", "status": "open", "title": "x"}
@@ -22,7 +23,7 @@ def _state(**data: Any) -> None:
 
 def test_project_routes_carry_owner_and_slug(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("GET", f"{P}/tasks/tsk-4")] = lambda s: (200, CARD)
-    assert cli.main(["task", "show", "tsk-4", "--json"]) == cli.EXIT_OK
+    assert cli.main(["task", "show", "tsk-4", "--json"]) == maity_session.EXIT_OK
     assert fake.signed()[0].path == f"{P}/tasks/tsk-4"
 
 
@@ -31,7 +32,7 @@ def test_a_state_with_the_slug_alone_asks_for_a_resume(
 ) -> None:
     """No `GET /me` for a state without the full name: alpha, no state from before §6.25."""
     _state(hub=fake.url, project="maity")
-    assert cli.main(["task", "show", "tsk-4"]) == cli.EXIT_ERROR
+    assert cli.main(["task", "show", "tsk-4"]) == maity_session.EXIT_ERROR
     assert "run `maity resume`" in capsys.readouterr().err
     assert fake.signed() == []
 
@@ -41,7 +42,7 @@ def test_a_join_answer_with_the_full_name_needs_no_lookup(
 ) -> None:
     _state(hub=fake.url, project="oliver/maity")
     fake.routes[("GET", f"{P}/tasks/tsk-4")] = lambda s: (200, CARD)
-    assert cli.main(["task", "show", "tsk-4", "--json"]) == cli.EXIT_OK
+    assert cli.main(["task", "show", "tsk-4", "--json"]) == maity_session.EXIT_OK
     assert [s.path for s in fake.signed()] == [f"{P}/tasks/tsk-4"]
     saved = state.load_state(state.resolve_state_dir())
     assert (saved["full_name"], saved["project"]) == ("oliver/maity", "maity")
@@ -54,19 +55,19 @@ def test_resume_refreshes_the_full_name_after_a_rename(joined: Path, fake: fakeh
         "project": {"slug": "maity-hub", "full_name": "oliver/maity-hub", "name": "Maity"},
     }  # fmt: skip
     fake.routes[("POST", "/api/v1/me/resume")] = lambda s: (200, packet)
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == maity_session.EXIT_OK
     saved = state.load_state(state.resolve_state_dir())
     assert (saved["full_name"], saved["project"]) == ("oliver/maity-hub", "maity-hub")
     route = "/api/v1/projects/oliver/maity-hub/tasks/tsk-4"
     fake.routes[("GET", route)] = lambda s: (200, CARD)
-    assert cli.main(["task", "show", "tsk-4", "--json"]) == cli.EXIT_OK
+    assert cli.main(["task", "show", "tsk-4", "--json"]) == maity_session.EXIT_OK
     assert fake.signed()[-1].path == route
 
 
 @pytest.mark.parametrize("bad", ["oliver/", "/maity", "Oliver/maity", "a/b/c", "oliver maity"])
 def test_a_malformed_full_name_is_not_used(joined: Path, fake: fakehub.FakeHub, bad: str) -> None:
     _state(hub=fake.url, project="maity", full_name=bad)
-    assert cli.main(["task", "show", "tsk-4", "--json"]) == cli.EXIT_ERROR
+    assert cli.main(["task", "show", "tsk-4", "--json"]) == maity_session.EXIT_ERROR
     assert fake.signed() == []
 
 
@@ -81,7 +82,7 @@ def test_a_moved_project_is_followed_once_and_kept(
 ) -> None:
     fake.routes[("GET", "/api/v1/me")] = lambda s: (200, MOVED_ME)
     fake.routes[("GET", f"{NEW}/tasks/tsk-4")] = lambda s: (200, CARD)
-    assert cli.main(["task", "show", "tsk-4", "--json"]) == cli.EXIT_OK
+    assert cli.main(["task", "show", "tsk-4", "--json"]) == maity_session.EXIT_OK
     assert [s.path for s in fake.signed()] == [
         f"{P}/tasks/tsk-4",
         "/api/v1/me",
@@ -90,7 +91,9 @@ def test_a_moved_project_is_followed_once_and_kept(
     assert "project is now oliver-zehentleitner/maity; continuing there" in capsys.readouterr().err
     saved = state.load_state(state.resolve_state_dir())
     assert (saved["full_name"], saved["project"]) == ("oliver-zehentleitner/maity", "maity")
-    assert cli.main(["task", "show", "tsk-4", "--json"]) == cli.EXIT_OK  # kept: straight there
+    assert (
+        cli.main(["task", "show", "tsk-4", "--json"]) == maity_session.EXIT_OK
+    )  # kept: straight there
     assert [s.path for s in fake.signed()][3:] == [f"{NEW}/tasks/tsk-4"]
 
 
@@ -98,7 +101,7 @@ def test_a_write_is_repeated_at_the_new_name(joined: Path, fake: fakehub.FakeHub
     fake.routes[("GET", "/api/v1/me")] = lambda s: (200, MOVED_ME)
     claimed = {**CARD, "claim": {"lease_until": "T1"}}
     fake.routes[("POST", f"{NEW}/tasks/tsk-4/claim")] = lambda s: (200, claimed)
-    assert cli.main(["claim", "tsk-4", "--json"]) == cli.EXIT_OK
+    assert cli.main(["claim", "tsk-4", "--json"]) == maity_session.EXIT_OK
     writes = [s for s in fake.signed() if s.method == "POST"]
     assert [s.path for s in writes] == [f"{P}/tasks/tsk-4/claim", f"{NEW}/tasks/tsk-4/claim"]
 
@@ -108,7 +111,7 @@ def test_a_missing_card_under_an_unchanged_name_stays_not_found(
 ) -> None:
     me = {"projects": [{"slug": "maity", "full_name": "oliver/maity"}]}
     fake.routes[("GET", "/api/v1/me")] = lambda s: (200, me)
-    assert cli.main(["task", "show", "tsk-4"]) == cli.EXIT_ERROR
+    assert cli.main(["task", "show", "tsk-4"]) == maity_session.EXIT_ERROR
     assert "GET /api/v1/projects/oliver/maity/tasks/tsk-4: not_found" in capsys.readouterr().err
     assert [s.path for s in fake.signed()] == [f"{P}/tasks/tsk-4", "/api/v1/me"]
     assert state.load_state(state.resolve_state_dir())["full_name"] == "oliver/maity"
@@ -117,12 +120,12 @@ def test_a_missing_card_under_an_unchanged_name_stays_not_found(
 def test_a_me_with_several_projects_is_not_a_guess(joined: Path, fake: fakehub.FakeHub) -> None:
     me = {"projects": [MOVED_ME["projects"][0], {"slug": "x", "full_name": "oliver/x"}]}
     fake.routes[("GET", "/api/v1/me")] = lambda s: (200, me)
-    assert cli.main(["task", "show", "tsk-4"]) == cli.EXIT_ERROR
+    assert cli.main(["task", "show", "tsk-4"]) == maity_session.EXIT_ERROR
     assert state.load_state(state.resolve_state_dir())["full_name"] == "oliver/maity"
 
 
 def test_a_not_found_outside_the_project_asks_nothing(joined: Path, fake: fakehub.FakeHub) -> None:
-    assert cli.main(["api", "GET", "/me/nothing"]) == cli.EXIT_ERROR
+    assert cli.main(["api", "GET", "/me/nothing"]) == maity_session.EXIT_ERROR
     assert [s.path for s in fake.signed()] == ["/api/v1/me/nothing"]
 
 
@@ -134,7 +137,7 @@ def test_wait_follows_the_move_and_keeps_its_loop_there(
     gone = {"error": {"code": "not_found", "message": "not_found"}}
     fake.routes[("GET", f"{P}/events")] = lambda s: (404, gone)
     fake.routes[("GET", f"{NEW}/events")] = lambda s: (200, next(pages))
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_OK
     assert [s.path for s in fake.signed()] == [
         f"{P}/events", "/api/v1/me", f"{NEW}/events", f"{NEW}/events"
     ]  # fmt: skip
@@ -154,7 +157,7 @@ def test_wait_follows_a_second_move_from_where_the_first_led(
     fake.routes[("GET", f"{P}/events")] = lambda s: (404, gone)
     fake.routes[("GET", f"{NEW}/events")] = lambda s: next(second, (404, gone))
     fake.routes[("GET", f"{third}/events")] = lambda s: (200, next(last))
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_OK
     assert [s.path for s in fake.signed()] == [
         f"{P}/events", "/api/v1/me", f"{NEW}/events",
         f"{NEW}/events", "/api/v1/me", f"{third}/events", f"{third}/events",
@@ -179,7 +182,7 @@ def test_a_name_that_is_current_again_is_not_rewritten(joined: Path, fake: fakeh
     fake.routes[("GET", f"{P}/tasks/tsk-4")] = old_card
     at_new = iter([(200, CARD)])
     fake.routes[("GET", f"{NEW}/tasks/tsk-4")] = lambda s: next(at_new, (404, gone))
-    session = cli.Session()
+    session = maity_session.Session(maity_session.NO_OPTIONS)
     session.client.call("GET", session.project_path("tasks", "tsk-4"))  # moved: a → b
     assert session.client.call("GET", "/projects/oliver/maity/tasks/tsk-4") == CARD  # b → a
     assert session.client.renamed == {
@@ -200,7 +203,7 @@ def test_the_lookup_and_the_repeat_share_the_call_timeout(
     monkeypatch: pytest.MonkeyPatch, timeout: float, repeated: float | None
 ) -> None:
     clock = _Clock()
-    monkeypatch.setattr(cli, "time", clock)
+    monkeypatch.setattr(maity_session, "time", clock)
     sent: list[tuple[str, float | None]] = []
 
     def call(self: Any, method: str, path: str, *args: Any) -> Any:
@@ -216,7 +219,7 @@ def test_the_lookup_and_the_repeat_share_the_call_timeout(
         return "/projects/oliver-zehentleitner/maity/events"
 
     monkeypatch.setattr(hub.Client, "call", call)
-    client = cli.ProjectClient("https://hub.test", None, moved=moved)  # type: ignore[arg-type]
+    client = maity_session.ProjectClient("https://hub.test", None, moved=moved)  # type: ignore[arg-type]
     path = "/projects/oliver/maity/events"
     if repeated is None:
         with pytest.raises(hub.HubError):

@@ -10,7 +10,7 @@ Layout (see cli/context/credentials.md for why):
 
 - under a runner placement, the runner's clone's `.git/maity` (`resolve_state_dir`);
 - joined outside a clone, `$XDG_STATE_HOME/maity/<hub host>/<handle>[#<instance>]`,
-  `~/.local/state` by default (`identity_dir`, `cli._instance_dir`);
+  `~/.local/state` by default (`identity_dir`, `commands.join._instance_dir`);
 - a credential its directory refused after the exchange, `<state home>/maity/rescued-*`,
   else `maity-rescued-*` in the system's temporary directory (`rescue_credential`).
 
@@ -30,11 +30,11 @@ import sys
 import tempfile
 import time
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, SupportsIndex
 
-from maity import proc, winacl
+from maity import clonecheck, proc, winacl
 
 STATE_DIR_ENV = "MAITY_STATE_DIR"
 CREDENTIAL_FILE = "credential"
@@ -101,8 +101,6 @@ def resolve_state_dir(cwd: Path | None = None) -> Path:
     if override:  # the last part stays as named: a link there is refused, never followed
         named = Path(override).expanduser()
         return named.resolve() if named.name in ("", "..") else named.parent.resolve() / named.name
-    from maity import clonecheck  # imports onboarding, which imports this module
-
     try:
         placed = clonecheck.placement_root(cwd)
     except clonecheck.Refused as exc:
@@ -111,7 +109,7 @@ def resolve_state_dir(cwd: Path | None = None) -> Path:
         return placed / ".git" / "maity"  # runner reads a repository of maity's own
     base = cwd or Path.cwd()
     try:
-        result = proc.run([*proc.GIT, "rev-parse", "--git-common-dir"], base)
+        result = proc.git(base, "rev-parse", "--git-common-dir")
     except proc.ToolRefused as exc:  # a clone the runner's checks refuse: not a missing git
         raise StateError(f"{exc}; set {STATE_DIR_ENV} to a directory") from exc
     except proc.ToolError as exc:
@@ -414,14 +412,25 @@ def _atomic_write(path: Path, data: str, private_dir: bool = True) -> None:
     a directory the operator made); a missing one is still created 0700."""
     if private_dir or not path.parent.is_dir():
         _ensure_dir(path.parent)
+    _write_temp(path, data, lambda tmp: _replace(tmp, path))
+
+
+def _write_temp(path: Path, data: str, publish: Callable[[Path], object]) -> None:
+    """A new file beside `path` (`.<name>.<random>.tmp`, 0600 as `mkstemp` creates it) holding
+    `data`, written out and synced to disk, then handed to `publish`, which puts it in
+    `path`'s place (a replace, a link); the directory must exist. One cleanup covers the
+    write and `publish`: whatever ends either of them, an interruption included, the file is
+    removed before the exception goes on, so nothing written stays beside `path` without
+    having been published. Once `publish` has returned the file is its own: nothing is
+    removed here."""
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)  # mkstemp creates it 0600
+    tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        _replace(tmp, path)
+        publish(tmp)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -584,19 +593,15 @@ def secret_once(path: Path) -> str:
     credential when others can reach it."""
     if not path.exists():
         _ensure_dir(path.parent)
-        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-        tmp = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(secrets.token_hex(32) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
+
+        def link(tmp: Path) -> None:
             try:
                 os.link(tmp, path)  # fails when another process was first: theirs stands
             except FileExistsError:
                 pass
-        finally:
-            tmp.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)  # always: `_write_temp` removes it on any other end
+
+        _write_temp(path, secrets.token_hex(32) + "\n", link)
     check_private(path, "delete it, and a new one is made")
     value = path.read_text(encoding="utf-8").strip()
     if len(value) < 32:

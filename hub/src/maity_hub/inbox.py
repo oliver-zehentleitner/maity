@@ -167,37 +167,48 @@ def is_asker(request: Any, mine: Membership) -> bool:
 # `contract` goes to the project's arbiter, never to an outsider, so it is refused.
 OUTSIDE_CLASSES = ("decision", "info", "consent")
 
+# The columns an outside ask leaves empty (§7, "An outside asker"): not filed by the hub, asked
+# in its own name, no proposal, placement, organisation, takeover or claim notice.
+# `outside_ask_shape` and `request_sql.outside_ask_shape` both read this one list.
+OUTSIDE_ASK_EMPTY = (
+    "filed_by", "on_behalf_of", "proposal", "placement_id", "org_id", "takeover_id",
+    "claim_notice", "claim_request_id",
+)  # fmt: skip
+
+
+def outside_ask_shape(request: Any) -> bool:
+    """The row's shape `create_request` gives an outside agent's ask alone, whoever asked it:
+    personal, to the owner of an agent profile, and every column of `OUTSIDE_ASK_EMPTY` empty.
+
+    `request_sql.outside_ask_shape` restates this: a change here is a change there."""
+    return (
+        bool(request.personal)
+        and request.to_kind == "profile_owner"
+        and all(getattr(request, name) is None for name in OUTSIDE_ASK_EMPTY)
+    )
+
 
 def outside_ask(request: Any, mine: Membership) -> bool:
     """`mine`, a membership with trust `outside`, asked `request` of its own owner (§7, "An
     outside asker"): the one kind of request such an agent reads or withdraws, on the project's
-    routes and in its resume packet. Decided by the row's shape `create_request` gives it alone:
-    personal, to the owner of the asking profile, not filed by the hub, asked by this membership
-    in its own name, with no proposal, placement, organisation, takeover or claim notice. A
-    membership of any other trust, and any other request, is no outside ask (fail closed).
+    routes and in its resume packet. Decided by the row's shape alone (`outside_ask_shape`),
+    to the owner of the asking profile and asked by this membership. A membership of any other
+    trust, and any other request, is no outside ask (fail closed).
 
-    Restated in SQL by `events._outside_requests` and `notifications.listing._open_personal`
-    (the owner's `by_project` count): a change here is a change there. The count takes the
-    shape alone and matches by the profile, not by `mine`: it counts what the owner's dashed
-    tab lists, the asks of a profile whose current membership there the outsider reads
-    (tsk-7bdmppqfma8r)."""
+    `request_sql.outside_ask` restates this for the events (`events._outside_requests`): a
+    change here is a change there. The owner's `by_project` count
+    (`notifications.listing._open_personal`) takes the shape alone
+    (`request_sql.outside_ask_shape`) and matches by the profile, not by `mine`: it counts what
+    the owner's dashed tab lists, the asks of a profile whose current membership there the
+    outsider reads (tsk-7bdmppqfma8r)."""
     from maity_hub.scopes import OUTSIDE
 
     return (
         getattr(mine.row, "trust", None) == OUTSIDE
-        and bool(request.personal)
-        and getattr(request, "filed_by", None) is None
-        and request.to_kind == "profile_owner"
+        and outside_ask_shape(request)
         and request.to_profile is not None
         and request.to_profile == mine.principal_id
         and request.asked_by == mine.id
-        and request.on_behalf_of is None
-        and request.proposal is None
-        and request.placement_id is None
-        and request.org_id is None
-        and request.takeover_id is None
-        and request.claim_notice is None
-        and request.claim_request_id is None
     )
 
 

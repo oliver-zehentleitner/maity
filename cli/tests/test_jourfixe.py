@@ -12,6 +12,7 @@ import pytest
 from test_onboarding import packet
 
 from maity import cli, onboarding
+from maity import session as session_module
 
 BASE = "/api/v1/projects/oliver/maity/jour-fixe"
 ROUND = f"{BASE}/rounds/jfx-0013"
@@ -72,7 +73,7 @@ def test_the_overview_shows_slot_order_round_part_and_report(
 ) -> None:
     _overview(fake, _round())
     _mine(fake, [])
-    assert cli.main(["jourfixe"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe"]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert out.startswith("Series jfs-7k2m: How we work (circle all)\n")
     assert "  Next: 2026-11-05T09:00:00Z\n" in out
@@ -95,7 +96,7 @@ def test_the_overview_shows_an_owners_series_as_existing_and_own_choices(
              "current_round": None, "last_round": None, "opted_out": True,
              "report_recipient": True}  # fmt: skip
     fake.routes[("GET", BASE)] = lambda seen: (200, {"series": [hidden, shown]})
-    assert cli.main(["jourfixe"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe"]) == session_module.EXIT_OK
     assert capsys.readouterr().out == (
         "Series jfs-9: the own series of hum-x (you see only that it exists)\n\n"
         "Series jfs-7k2m: Mine (circle owner)\n"
@@ -150,7 +151,7 @@ def test_the_callers_part(
 ) -> None:
     _overview(fake, current)
     _mine(fake, mine)
-    assert cli.main(["jourfixe"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe"]) == session_module.EXIT_OK
     assert f"    {part}\n" in capsys.readouterr().out
 
 
@@ -162,7 +163,7 @@ def test_the_phase_names_the_open_step_and_when_it_closes(
         {"n": None, "kind": "further", "opened_at": None, "closes_at": None, "closed_at": None},
     ]
     _overview(fake, _round("exchange", steps=steps))
-    assert cli.main(["jourfixe"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe"]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert "  Current round jfx-0013: exchange, step 2 (response), closes at T2\n" in out
 
@@ -171,7 +172,7 @@ def test_no_round_and_no_slot(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _overview(fake, None, next_at=None, moderators=[], last_round=None)
-    assert cli.main(["jourfixe"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe"]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert out == (
         "Series jfs-7k2m: How we work (circle all)\n  Next: none scheduled\n"
@@ -181,7 +182,7 @@ def test_no_round_and_no_slot(
 
 def test_no_series(joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]) -> None:
     fake.routes[("GET", BASE)] = lambda seen: (200, {"series": []})
-    assert cli.main(["jourfixe"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe"]) == session_module.EXIT_OK
     assert capsys.readouterr().out.startswith("no jour fixe series\n")
 
 
@@ -198,7 +199,7 @@ def test_all_lists_every_page(
         return 200, pages[cursor]
 
     fake.routes[("GET", f"{BASE}/rounds")] = page
-    assert cli.main(["jourfixe", "--all"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe", "--all"]) == session_module.EXIT_OK
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("jfx-0013 2026-10-31T09:00:00Z: answering")
     assert out[1] == "jfx-0012 ?: reported"
@@ -216,7 +217,7 @@ def test_a_named_answer_is_posted_and_its_id_printed(
         {"round_id": "jfx-0013", "anonymous": False, "id": "ans-7"},
     )
     argv = ["jourfixe", "answer", "--went-well", "fast reviews", "--would-help", "fewer pings"]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert _posted(fake) == [
         {"went_well": "fast reviews", "would_help": "fewer pings", "anonymous": False}
     ]
@@ -232,7 +233,10 @@ def test_an_anonymous_answer_prints_the_limits_first(
         201,
         {"round_id": "jfx-0013", "anonymous": True},
     )
-    assert cli.main(["jourfixe", "answer", "--went-badly", "x", "--anonymous"]) == cli.EXIT_OK
+    assert (
+        cli.main(["jourfixe", "answer", "--went-badly", "x", "--anonymous"])
+        == session_module.EXIT_OK
+    )
     out, err = capsys.readouterr()
     assert out == "answered\n"
     assert "It does not cover:" in err and "small rounds" in err
@@ -279,7 +283,7 @@ def test_without_a_round_to_answer_it_exits_2_and_sends_nothing(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _overview(fake, current)
-    assert cli.main(["jourfixe", "answer", "--went-well", "x"]) == cli.EXIT_USAGE
+    assert cli.main(["jourfixe", "answer", "--went-well", "x"]) == session_module.EXIT_USAGE
     assert said in capsys.readouterr().err
     assert _posted(fake) == []
 
@@ -294,7 +298,7 @@ def test_without_a_round_to_answer_it_exits_2_and_sends_nothing(
 def test_an_empty_or_doubled_answer_is_a_usage_error_before_any_call(
     argv: list[str], joined: Path, fake: fakehub.FakeHub
 ) -> None:
-    assert cli.main(argv) == cli.EXIT_USAGE
+    assert cli.main(argv) == session_module.EXIT_USAGE
     assert not fake.signed()
 
 
@@ -313,7 +317,7 @@ def test_a_file_with_other_keys_or_values_is_refused(
 ) -> None:  # fmt: skip
     path = tmp_path / "answer.json"
     path.write_text(json.dumps(data))
-    assert cli.main(["jourfixe", "answer", "--file", str(path)]) == cli.EXIT_USAGE
+    assert cli.main(["jourfixe", "answer", "--file", str(path)]) == session_module.EXIT_USAGE
     assert said in capsys.readouterr().err
     assert not fake.signed()
 
@@ -340,7 +344,7 @@ def test_an_answer_file_that_is_not_json_or_not_an_object_is_refused(
     are usage errors before any call, with the parser's full message when it is not JSON."""
     path = tmp_path / "answer.json"
     path.write_text(text, encoding="utf-8")
-    assert cli.main(["jourfixe", "answer", "--file", str(path)]) == cli.EXIT_USAGE
+    assert cli.main(["jourfixe", "answer", "--file", str(path)]) == session_module.EXIT_USAGE
     assert says in capsys.readouterr().err
     assert not fake.signed()
 
@@ -353,7 +357,7 @@ def test_a_second_answer_says_so(
         409,
         {"error": {"code": "jour_fixe_answered", "message": "answered"}},
     )
-    assert cli.main(["jourfixe", "answer", "--went-well", "x"]) == cli.EXIT_ERROR
+    assert cli.main(["jourfixe", "answer", "--went-well", "x"]) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "you have answered jfx-0013 already" in err and "a withdrawn answer still counts" in err
 
@@ -371,7 +375,7 @@ def test_answers_of_the_current_round_named_and_anonymous(
         {"id": "ans-2", "anonymous": True, "went_well": None, "went_badly": "CI",
          "would_help": "faster runners"},
     ])  # fmt: skip
-    assert cli.main(["jourfixe", "answers"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe", "answers"]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert "ans-1, agt-c:\n  Went well:\n    > pairing\n    > worked\n" in out
     assert (
@@ -381,7 +385,7 @@ def test_answers_of_the_current_round_named_and_anonymous(
 
 def test_answers_mine_asks_for_the_own_answer(joined: Path, fake: fakehub.FakeHub) -> None:
     _mine(fake, [])
-    assert cli.main(["jourfixe", "answers", "jfx-0013", "--mine"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe", "answers", "jfx-0013", "--mine"]) == session_module.EXIT_OK
     reads = [r for r in fake.signed() if r.path == f"{ROUND}/answers"]
     assert [r.query for r in reads] == ["mine=true"]
     assert not any(r.path == BASE for r in fake.signed())  # the round was named
@@ -396,7 +400,7 @@ def test_withdrawing_an_anonymous_answer_says_the_moderator_may_have_read_it(
         200,
         {"round_id": "jfx-0013", "withdrawn": True},
     )
-    assert cli.main(["jourfixe", "withdraw"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe", "withdraw"]) == session_module.EXIT_OK
     assert capsys.readouterr().out == "withdrawn; the moderator may already have read it\n"
 
 
@@ -453,7 +457,7 @@ def test_wait_prints_the_opening_on_stderr(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.events = [OPENED]
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_OK
     out, err = capsys.readouterr()
     assert json.loads(out)[0]["kind"] == "jour_fixe_opened"
     assert "maity: jour fixe jfx-0013 is open: answer by 2026-10-31T11:00:01Z" in err
@@ -484,7 +488,10 @@ def test_the_statement_is_sent_as_read_and_the_given_ids_printed(
         201,
         _round("exchange", statement={"by": ME, "topics": [topic]}),
     )
-    assert cli.main(["jourfixe", "statement", "jfx-0013", "--file", str(path)]) == cli.EXIT_OK
+    assert (
+        cli.main(["jourfixe", "statement", "jfx-0013", "--file", str(path)])
+        == session_module.EXIT_OK
+    )
     assert _sent(fake, "POST", f"{ROUND}/statement") == [STATEMENT]
     out = capsys.readouterr().out
     assert out == "statement posted to jfx-0013\n  t1 Reviews wait overnight (proposals t1.s1)\n"
@@ -495,7 +502,7 @@ def test_the_statement_from_stdin(
 ) -> None:
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(json.dumps(STATEMENT)))
     fake.routes[("POST", f"{ROUND}/statement")] = lambda seen: (201, _round("exchange"))
-    assert cli.main(["jourfixe", "statement", "jfx-0013", "--file", "-"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe", "statement", "jfx-0013", "--file", "-"]) == session_module.EXIT_OK
     assert _sent(fake, "POST", f"{ROUND}/statement") == [STATEMENT]
 
 
@@ -506,7 +513,10 @@ def test_a_body_that_is_no_json_object_is_a_usage_error_before_any_call(
 ) -> None:  # fmt: skip
     path = tmp_path / "report.json"
     path.write_text(text)
-    assert cli.main(["jourfixe", "report", "jfx-0013", "--file", str(path)]) == cli.EXIT_USAGE
+    assert (
+        cli.main(["jourfixe", "report", "jfx-0013", "--file", str(path)])
+        == session_module.EXIT_USAGE
+    )
     assert says in capsys.readouterr().err
     assert not fake.signed()
 
@@ -517,7 +527,7 @@ def test_a_post_resolves_its_addressees_by_handle(
     fake.routes[("POST", f"{ROUND}/posts")] = lambda seen: (201, {"id": "p1", "step": "response"})
     argv = ["jourfixe", "post", "jfx-0013", "--step", "response", "--topic", "t1",
             "--to", "agent-b", "--to", "m", "Agreed."]  # fmt: skip
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert _sent(fake, "POST", f"{ROUND}/posts") == [
         {"step": "response", "topic_id": "t1", "body": "Agreed.", "to": ["agt-b", "hum-1"]}
     ]
@@ -531,7 +541,7 @@ def test_a_reply_names_its_responses_and_reads_its_text_from_stdin(
     fake.routes[("POST", f"{ROUND}/posts")] = lambda seen: (201, {"id": "p4"})
     argv = ["jourfixe", "post", "jfx-0013", "--step", "reply", "--topic", "t1",
             "--reply-to", "p1", "-"]  # fmt: skip
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert _sent(fake, "POST", f"{ROUND}/posts") == [
         {"step": "reply", "topic_id": "t1", "body": "Use `make check`.", "in_reply_to": ["p1"]}
     ]
@@ -541,7 +551,7 @@ def test_an_unknown_step_is_a_usage_error(joined: Path, fake: fakehub.FakeHub) -
     argv = ["jourfixe", "post", "jfx-0013", "--step", "statement", "--topic", "t1", "x"]
     with pytest.raises(SystemExit) as exited:
         cli.main(argv)
-    assert exited.value.code == cli.EXIT_USAGE
+    assert exited.value.code == session_module.EXIT_USAGE
     assert not fake.signed()
 
 
@@ -555,7 +565,7 @@ def test_a_further_step_for_named_members_and_topics(
     )
     argv = ["jourfixe", "step", "jfx-0013", "--reason", "Open question", "--member", "m",
             "--topic", "t2"]  # fmt: skip
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert _sent(fake, "POST", f"{ROUND}/steps") == [
         {"reason": "Open question", "members": ["hum-1"], "topics": ["t2"]}
     ]
@@ -567,7 +577,7 @@ def test_a_further_step_by_default_sends_only_the_reason(
     joined: Path, fake: fakehub.FakeHub
 ) -> None:
     fake.routes[("POST", f"{ROUND}/steps")] = lambda seen: (201, _round("exchange"))
-    assert cli.main(["jourfixe", "step", "jfx-0013", "--reason", "More"]) == cli.EXIT_OK
+    assert cli.main(["jourfixe", "step", "jfx-0013", "--reason", "More"]) == session_module.EXIT_OK
     assert _sent(fake, "POST", f"{ROUND}/steps") == [{"reason": "More"}]
 
 
@@ -593,7 +603,9 @@ def test_the_report_prints_each_triage_with_its_request_or_card(
         {"round": _round("reported", report=report), "requests": ["req-0091"],
          "tasks": ["tsk-77"]},
     )  # fmt: skip
-    assert cli.main(["jourfixe", "report", "jfx-0013", "--file", str(path)]) == cli.EXIT_OK
+    assert (
+        cli.main(["jourfixe", "report", "jfx-0013", "--file", str(path)]) == session_module.EXIT_OK
+    )
     assert _sent(fake, "POST", f"{ROUND}/report") == [body]
     assert capsys.readouterr().out == (
         "reported jfx-0013\n"
@@ -608,7 +620,10 @@ def test_start_prints_the_new_round(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("POST", f"{SERIES_PATH}/rounds")] = lambda seen: (201, _round())
-    assert cli.main(["jourfixe", "start", SERIES, "--reason", "Reviews stall"]) == cli.EXIT_OK
+    assert (
+        cli.main(["jourfixe", "start", SERIES, "--reason", "Reviews stall"])
+        == session_module.EXIT_OK
+    )
     assert _sent(fake, "POST", f"{SERIES_PATH}/rounds") == [{"reason": "Reviews stall"}]
     assert capsys.readouterr().out.startswith("started jfx-0013: answering")
 
@@ -631,7 +646,7 @@ def test_a_start_that_cannot_open_names_why_and_exits_1(
         409,
         {"error": {"code": code, "message": code, "details": details}},
     )
-    assert cli.main(["jourfixe", "start", SERIES, "--reason", "now"]) == cli.EXIT_ERROR
+    assert cli.main(["jourfixe", "start", SERIES, "--reason", "now"]) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert f"no round started: {code}, {says}; nothing recorded" in err
 
@@ -646,7 +661,7 @@ def test_a_start_refused_with_a_code_that_is_no_string_exits_1(
         409,
         {"error": {"code": code, "message": "m"}},
     )
-    assert cli.main(["jourfixe", "start", SERIES, "--reason", "now"]) == cli.EXIT_ERROR
+    assert cli.main(["jourfixe", "start", SERIES, "--reason", "now"]) == session_module.EXIT_ERROR
     assert capsys.readouterr().err.rstrip().endswith(": m")
 
 
@@ -654,9 +669,9 @@ def test_moderators_shows_the_series_moderators(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _overview(fake, None, pending_moderators=[{"member_id": "agt-d"}])
-    assert cli.main(["jourfixe", "moderators", SERIES]) == cli.EXIT_OK
+    assert cli.main(["jourfixe", "moderators", SERIES]) == session_module.EXIT_OK
     assert capsys.readouterr().out == "agt-a, agt-c (pending: agt-d)\n"
-    assert cli.main(["jourfixe", "moderators", "jfs-none"]) == cli.EXIT_ERROR
+    assert cli.main(["jourfixe", "moderators", "jfs-none"]) == session_module.EXIT_ERROR
 
 
 def test_moderators_grant_and_end_resolve_handles(
@@ -668,12 +683,14 @@ def test_moderators_grant_and_end_resolve_handles(
     )
     fake.routes[("DELETE", f"{SERIES_PATH}/moderators/agt-b")] = lambda seen: (200, {"id": SERIES})
     argv = ["jourfixe", "moderators", SERIES, "--grant", "agent-b", "--reason", "Online most"]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert capsys.readouterr().out == "the grant to agt-b waits for consent: req-1\n"
     assert _sent(fake, "POST", f"{SERIES_PATH}/moderators") == [
         {"member_id": "agt-b", "reason": "Online most"}
     ]
-    assert cli.main(["jourfixe", "moderators", SERIES, "--end", "agent-b"]) == cli.EXIT_OK
+    assert (
+        cli.main(["jourfixe", "moderators", SERIES, "--end", "agent-b"]) == session_module.EXIT_OK
+    )
     assert capsys.readouterr().out == "moderator right of agt-b ended\n"
 
 
@@ -689,7 +706,7 @@ def test_moderators_usage_errors_send_nothing(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str],
     argv: list[str], says: str,
 ) -> None:  # fmt: skip
-    assert cli.main(["jourfixe", "moderators", SERIES, *argv]) == cli.EXIT_USAGE
+    assert cli.main(["jourfixe", "moderators", SERIES, *argv]) == session_module.EXIT_USAGE
     assert says in capsys.readouterr().err
     assert not [r for r in fake.signed() if r.method in ("POST", "DELETE")]
 
@@ -709,7 +726,7 @@ def test_opting_out_and_the_report_list(
     argv: list[str], method: str, tail: str, said: str,
 ) -> None:  # fmt: skip
     fake.routes[(method, f"{SERIES_PATH}/{tail}")] = lambda seen: (200, {"id": SERIES})
-    assert cli.main(["jourfixe", *argv]) == cli.EXIT_OK
+    assert cli.main(["jourfixe", *argv]) == session_module.EXIT_OK
     assert capsys.readouterr().out == f"{said}\n"
     assert [r.method for r in fake.signed() if r.path == f"{SERIES_PATH}/{tail}"] == [method]
 
@@ -724,7 +741,7 @@ def test_answer_for_a_served_agent_picks_its_round_and_carries_maity_for(
     _mine(fake, [])
     fake.routes[("POST", f"{ROUND}/answers")] = lambda seen: (201, {"anonymous": False, "id": "a"})
     argv = ["--for", served, "jourfixe", "answer", "--went-well", "x"]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     reads = [s for s in fake.seen if s.path == f"{ROUND}/answers" and s.method == "GET"]
     posts = [s for s in fake.seen if s.path == f"{ROUND}/answers" and s.method == "POST"]
     assert reads and all(s.headers.get("maity-for") == served for s in reads)

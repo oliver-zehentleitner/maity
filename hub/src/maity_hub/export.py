@@ -12,7 +12,9 @@ its verifier, a join or enrollment token, a code hash, a nonce, a second factor'
 or recovery code. What the document shows is picked field by field; where a row is read
 whole for the hub's own read rules (`inbox.may_read`), only named fields leave it.
 
-Not in this hub yet, so not in the export: handle aliases (§6.24).
+The account carries its handle aliases (§6.24), oldest first, retired ones included; an
+agent profile's are not in §2.9's list and stay out. Daily usage totals (§15.15) come once
+§15.15 exists: this hub keeps no usage yet.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from maity_hub import (
     contacts,
     cross_chats,
     group_chats,
+    handles,
     inbox,
     maintenance,
     namespace,
@@ -54,7 +57,7 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
     mine = _memberships(conn, human_id)
     my_ids = {row.id for row in mine}
     readers = _readers(conn, mine)
-    answered = _answers(conn, human_id, my_ids)
+    answered = _answers(conn, human_id, mine)
     project_ids = {row.project_id for row in mine} | {row.project_id for row in answered}
     names = namespace.full_names(conn, project_ids)
     agents = _agent_profiles(conn, human_id)
@@ -88,6 +91,7 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         # A project or request is named in these two only where the account is a member of
         # that project now (`readers`, its active memberships); elsewhere the kind alone.
         "preferences_versions": _preferences_versions(conn, human_id, set(readers)),  # §19.4
+        "briefing_versions": _briefing_versions(conn, human_id),  # §6.28, the account's texts
         "memberships": [_membership_view(row, names, member_ids) for row in mine],
         "account_records": _account_records(conn, human_id, readers),  # §18.1
         # What they issued: metadata and their own note or briefing, never a token, code or
@@ -256,6 +260,8 @@ def _account(conn: Connection, human: Any) -> dict[str, Any]:
     return {
         "id": human.id,
         "handle": human.handle,
+        # Every earlier handle the account gave up, oldest first; a retired one too (§6.24).
+        "aliases": handles.aliases(conn, [human.id], include_retired=True)[human.id],
         "display_name": human.display_name,
         **avatars.state(conn, human.id),
         "account_status": human.account_status,
@@ -269,6 +275,7 @@ def _account(conn: Connection, human: Any) -> dict[str, Any]:
             else None
         ),
         "experiment_notice_understood_at": ts(human.experiment_notice_understood_at),  # §5.1
+        "discuss_first": human.discuss_first,  # §19.4, the person's switch
         "limit": (
             {
                 "until": ts(human.limit_until),
@@ -609,6 +616,8 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "password_changed": _DEVICE,
     "forge_access_changed": ("forge", "source", "change", "login"),
     "email_address_changed": ("masked", "removed"),
+    # Which mail path was turned back on, and from where (notifications/preferences.py).
+    "mail_path_enabled": ("path", *_DEVICE),
     "mail_disabled": ("address",),
     "registration_approved": ("human",),
     "personal_request_created": _PERSONAL_REQUEST,
@@ -845,6 +854,7 @@ _MEMBERSHIP_COLUMNS = (
     t.membership.c.reports_to,
     t.membership.c.areas,
     t.membership.c.own_settings,
+    t.membership.c.discuss_first,
     t.membership.c.joined_at,
     t.membership.c.removed_at,
 )
@@ -888,9 +898,27 @@ def _membership_view(row: Any, names: dict[str, str], member_ids: dict[int, str]
                 "minutes": ((row.own_settings or {}).get("not_listening") or {}).get("minutes")
             }
         },
+        # An agent membership's "discuss first" override, set by its owner (§19.4); null for a
+        # human's membership and where it follows the preference.
+        "discuss_first": row.discuss_first,
         "joined_at": ts(row.joined_at),
         "left_at": ts(row.removed_at),
     }
+
+
+def _briefing_versions(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """Every version of the account's own briefing texts (§6.28), the current ones included,
+    by path and oldest first; a removal as `markdown` null. A project's texts the person wrote
+    are the project's, not the account's."""
+    c = t.briefing_text_version.c
+    rows = conn.execute(
+        select(c.path, c.version, c.markdown, c.at)
+        .where(c.scope == "account", c.scope_id == human_id)
+        .order_by(c.path, c.version)
+    ).all()
+    return [
+        {"text": r.path, "version": r.version, "markdown": r.markdown, "at": ts(r.at)} for r in rows
+    ]
 
 
 def _agent_profiles(conn: Connection, human_id: str) -> Sequence[Any]:
@@ -901,6 +929,7 @@ def _agent_profiles(conn: Connection, human_id: str) -> Sequence[Any]:
             t.agent_profile.c.display_name,
             t.agent_profile.c.git_name,
             t.agent_profile.c.git_email,
+            t.agent_profile.c.project_texts,
             t.agent_profile.c.created_at,
             t.agent_profile.c.deleted_at,
         )
@@ -978,6 +1007,7 @@ def _agent_views(
                 "handle": agent.handle,
                 "display_name": agent.display_name,
                 "git_identity": git_identity(agent),
+                "project_texts": agent.project_texts,  # §6.3, the owner's choice
                 "created_at": ts(agent.created_at),
                 "deleted_at": ts(agent.deleted_at),
                 "soul": (
@@ -1156,7 +1186,7 @@ def _requests_asked(
             )
         ).all()
     rows.sort(key=lambda r: (r.created_at, r.id))
-    withdrawn_by_me = _withdrawn_by(conn, [r.id for r in rows if r.withdrawn_at], my_ids)
+    withdrawn_by_me = _withdrawn_by(conn, [r for r in rows if r.withdrawn_at], my_ids)
     titles.load_cards(row.task_id for row in rows)
     return [
         {
@@ -1181,29 +1211,51 @@ def _requests_asked(
     ]
 
 
-def _withdrawn_by(conn: Connection, request_ids: list[str], my_ids: set[int]) -> set[str]:
-    """The requests among `request_ids` whose withdrawal was the caller's own."""
+def _by_project(pairs: Iterable[tuple[str, Any]]) -> dict[str, list[Any]]:
+    grouped: dict[str, list[Any]] = {}
+    for project_id, value in pairs:
+        grouped.setdefault(project_id, []).append(value)
+    return grouped
+
+
+def _withdrawn_by(conn: Connection, requests: list[Any], my_ids: set[int]) -> set[str]:
+    """The requests among `requests` (rows with `id` and `project_id`) whose withdrawal was
+    the caller's own. A request's `request_withdrawn` is written in the request's project with
+    the request as its subject, so each query names both and runs on `ix_event_subject`
+    (`project_id, subject_type, subject_id`), never over every project's log."""
     found: set[str] = set()
-    for chunk in chunks(request_ids):
-        found |= set(
-            conn.execute(
-                select(t.event.c.subject_id).where(
-                    t.event.c.kind == "request_withdrawn",
-                    t.event.c.subject_id.in_(chunk),
-                    t.event.c.actor_membership.in_(my_ids),
-                )
-            ).scalars()
-        )
+    for project_id, ids in sorted(_by_project((r.project_id, r.id) for r in requests).items()):
+        for chunk in chunks(ids):
+            found |= set(
+                conn.execute(
+                    select(t.event.c.subject_id).where(
+                        t.event.c.project_id == project_id,
+                        t.event.c.subject_type == "request",
+                        t.event.c.subject_id.in_(chunk),
+                        t.event.c.kind == "request_withdrawn",
+                        t.event.c.actor_membership.in_(my_ids),
+                    )
+                ).scalars()
+            )
     return found
 
 
-def _answers(conn: Connection, human_id: str, my_ids: set[int]) -> list[Any]:
+def _answers(conn: Connection, human_id: str, mine: Sequence[Any]) -> list[Any]:
     """Every request the human answered: through a membership, and the personal ones
-    (cross-owner consents, takeovers, an agent's outage) they answered without one."""
+    (cross-owner consents, takeovers, an agent's outage) they answered without one.
+
+    A membership answers only in its own project (`answered_by` is the answerer's membership
+    in the request's project), so the first query runs project by project on
+    `ix_request_project_status` with that project's memberships, not over every request."""
     found: dict[str, Any] = {}
-    for chunk in chunks(my_ids):
-        for row in conn.execute(select(t.request).where(t.request.c.answered_by.in_(chunk))).all():
-            found[row.id] = row
+    for project_id, ids in sorted(_by_project((row.project_id, row.id) for row in mine).items()):
+        for chunk in chunks(ids):
+            for row in conn.execute(
+                select(t.request).where(
+                    t.request.c.project_id == project_id, t.request.c.answered_by.in_(chunk)
+                )
+            ).all():
+                found[row.id] = row
     personal = conn.execute(
         select(t.request).where(
             t.request.c.to_human == human_id,
@@ -1376,6 +1428,7 @@ def _card_notes(
                 t.card_note.c.created_at,
                 t.card_note.c.redacted,
                 t.card_note.c.redaction,
+                t.card_note.c.edited,
                 t.card.c.project_id,
             )
             .join(t.card, t.card.c.id == t.card_note.c.card_id)
@@ -1383,6 +1436,7 @@ def _card_notes(
         ).all()
     rows.sort(key=lambda r: (r.created_at, r.id))
     titles.load_cards(row.card_id for row in rows)
+    editors = principal_ids(conn, [r.edited["by"] for r in rows if _edit_mark(r.edited)])
     out = []
     for row in rows:
         item: dict[str, Any] = {
@@ -1391,6 +1445,7 @@ def _card_notes(
             "created_at": ts(row.created_at),
             "card": titles.card(row.card_id),
             "state": row.state,
+            "edited": _edited(row.edited, my_ids, editors),
         }
         if row.redacted:
             item.update(redacted=True, redaction=_redaction(row.redaction, titles.human_id))
@@ -1398,6 +1453,25 @@ def _card_notes(
             item.update(body=row.body, redacted=False)
         out.append(item)
     return out
+
+
+def _edit_mark(mark: Any) -> bool:
+    by = mark.get("by") if isinstance(mark, dict) else None
+    return isinstance(by, int) and not isinstance(by, bool)  # a membership row id
+
+
+def _edited(mark: Any, my_ids: set[int], editors: dict[int, str]) -> dict[str, Any] | None:
+    """A note's edit mark (§6.16) as the export shows it: when and by whom, and the reason
+    only when the caller made the edit; another member's edit of the caller's note carries
+    that member's words (§2.9). `null` for a note never edited, or redacted since."""
+    if not _edit_mark(mark):
+        return None
+    own = mark["by"] in my_ids
+    return {
+        "at": mark.get("at"),
+        "by": editors.get(mark["by"]),
+        "reason": mark.get("reason") if own else None,
+    }
 
 
 def _restricted_texts(

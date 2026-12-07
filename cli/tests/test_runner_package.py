@@ -17,6 +17,7 @@ from maity_runner import cli as runner_cli
 
 import maity
 from maity import cli
+from maity import parser as parser_module
 from maity.runner import internal
 
 CLI = Path(__file__).resolve().parents[1]
@@ -100,7 +101,7 @@ def test_every_runner_command_has_its_moved_line_in_maity() -> None:
     other handler for any of them."""
     commands = _choices(runner_cli.build_parser())
     assert commands == set(internal.MOVED)
-    runner = cli.build_parser()
+    runner = parser_module.build_parser()
     sub = next(a for a in runner._actions if isinstance(a, argparse._SubParsersAction)).choices[
         "runner"
     ]

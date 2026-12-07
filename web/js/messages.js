@@ -154,8 +154,7 @@ window.Maity = window.Maity || {};
         return;
       }
       removed(x.seq);
-      status.done();
-      append(status.el, h("span", { class: "ok" }, M.t("messages.remove.done")));
+      status.ok(M.t("messages.remove.done"));
       status.el.focus();
     }
 

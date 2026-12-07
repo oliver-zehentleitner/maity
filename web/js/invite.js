@@ -258,7 +258,7 @@ window.Maity = window.Maity || {};
         if (note.value.trim()) body.note = note.value.trim();
         if (viaJoin && !body.handle) body.via = viaJoin.checked ? "join" : "public";
         // The hub counts the note in UTF-8 bytes (§3.4, 1 KiB), not characters.
-        if (body.note && encodeURIComponent(body.note).replace(/%[0-9A-F]{2}/g, "x").length > 1024) {
+        if (body.note && M.fmt.utf8Length(body.note) > 1024) {
           status.fail(M.t("invite.not_created"), { message: M.t("invite.note.too_long") });
           note.focus();
           return;
@@ -307,9 +307,9 @@ window.Maity = window.Maity || {};
         const id = i ? "invite-url-" + String(x.id).replace(/[^a-z0-9]+/gi, "-") : "invite-url";
         const url = h("input", { id, readonly: true, value: x.url });
         url.value = x.url;
-        const copy = h("button", { type: "button", onclick: async () => {
-          try { await navigator.clipboard.writeText(x.url); copy.textContent = M.t("invite.copied"); } catch (err) { url.select(); copy.textContent = M.t("invite.copy_failed"); }
-        } }, M.t("invite.copy"));
+        // A failed copy selects the link, so it can be copied by hand: only this Copy has a field to select.
+        const copy = M.dom.copyButton(() => x.url, {
+          label: M.t("invite.copy"), done: () => M.t("invite.copied"), failed: () => M.t("invite.copy_failed"), onFail: () => url.select() });
         const title = h("h3", { tabindex: "-1" }, M.t("invite.created"));
         if (!first) first = title;
         return h("div", { class: "invite-link", "data-invitation": x.id }, title,
@@ -367,8 +367,7 @@ window.Maity = window.Maity || {};
                 status.fail(M.t("invite.not_revoked"), err);
                 return;
               }
-              status.done();
-              append(status.el, h("span", { class: "ok" }, M.t("invite.revoked")));
+              status.ok(M.t("invite.revoked"));
               if (o.changed) o.changed(x.id);
               await list();
               status.el.focus();

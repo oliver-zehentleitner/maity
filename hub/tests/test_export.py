@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock
+from maity_hub import clock, events, handles
 from maity_hub import tables as t
 from maity_hub.notifications.address import row_of
 from maity_hub.routes import me
@@ -104,6 +104,7 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "restricted_texts",
         "cross_chats",
         "preferences_versions",
+        "briefing_versions",  # §6.28: the account's own briefing texts, every version
         "account_records",
         "invitations",
         "join_links",
@@ -224,6 +225,52 @@ def test_a_review_result_is_exported_with_its_review(
     [first, second] = export(colleague).json()["messages"]
     assert first["type"] == "review_result" and first["review"] == review
     assert second["type"] == "notice" and second["review"] is None
+
+
+def test_an_edited_note_carries_its_mark_and_the_reason_only_where_the_caller_edited(
+    owner: flow.Human, colleague: flow.Human
+) -> None:
+    """§2.9 and §6.16: a note the caller edited shows `edited` with their own reason; one an
+    admin edited shows when and by whom, never the admin's reason; an unedited one `null`."""
+    theirs = card(owner, "Owner's card")
+    own = note(colleague, theirs["id"], "First words")
+    other = note(colleague, theirs["id"], "Second words")
+    plain = note(colleague, theirs["id"], "Never touched")
+    path = f"{PROJECT}/tasks/{theirs['id']}/notes"
+    mine = colleague.patch(
+        f"{path}/{own['id']}", {"body": "Better words", "base_version": 1, "reason": "typo"}
+    )
+    assert mine.status_code == 200, mine.text
+    theirs_edit = owner.patch(
+        f"{path}/{other['id']}",
+        {"body": "Tidied", "base_version": 1, "reason": "The admin's own words"},
+    )
+    assert theirs_edit.status_code == 200, theirs_edit.text
+
+    response = export(colleague)
+    notes = {n["id"]: n for n in response.json()["card_notes"]}
+    assert notes[own["id"]]["body"] == "Better words"
+    edited = notes[own["id"]]["edited"]
+    assert (edited["by"], edited["reason"]) == (colleague.id, "typo") and edited["at"]
+    edited = notes[other["id"]]["edited"]
+    assert (edited["by"], edited["reason"]) == (owner.id, None) and edited["at"]
+    assert notes[plain["id"]]["edited"] is None
+    assert "The admin's own words" not in response.text
+
+
+@pytest.mark.parametrize("by", [True, False, None, "7", 7.0])
+def test_an_edit_mark_whose_editor_is_no_row_id_reads_as_not_edited(by: Any) -> None:
+    """The mark's `by` is a membership row id (§6.16); a JSON `true`, `false`, a string or a
+    float is none, so the note reads as not edited rather than naming row 1 or 0."""
+    from maity_hub import export as exporting
+
+    mark = {"by": by, "at": "2026-12-07T00:00:00Z", "reason": "x"}
+    assert exporting._edited(mark, {1, 7}, {1: "hum-one", 7: "hum-seven"}) is None
+    assert exporting._edited({**mark, "by": 7}, {7}, {7: "hum-seven"}) == {
+        "at": "2026-12-07T00:00:00Z",
+        "by": "hum-seven",
+        "reason": "x",
+    }
 
 
 def test_redacted_stays_redacted(owner: flow.Human, colleague: flow.Human) -> None:
@@ -427,6 +474,120 @@ def test_the_public_profile_fields_are_in_the_export_public_stats_among_them(
         {},
         "private",
     )
+
+
+def test_the_account_carries_its_aliases_oldest_first_a_retired_one_too(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.9 names the aliases in the account (§6.24): every handle the person gave up, oldest
+    first. An account never retires its own aliases (only a deleted profile's are, §6.3), but
+    the export reads them retired ones included, so a row kept for the record is shown too."""
+    ann = flow.human(make_client, migrated, "ann")
+    assert export(ann).json()["account"]["aliases"] == []
+    for handle in ("ann-two", "ann-three"):
+        renamed = ann.patch("/me", {"handle": handle})
+        assert renamed.status_code == 200, renamed.text
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.handle_alias).values(
+                human_id=ann.id,
+                scope=handles.HUMANS,
+                handle="ann-retired",
+                created_at=clock.now(),
+                live=None,
+            )
+        )
+    account = export(ann).json()["account"]
+    assert account["handle"] == "ann-three"
+    assert account["aliases"] == ["ann", "ann-two", "ann-retired"]
+    # Another person's aliases are not the caller's.
+    other = flow.human(make_client, migrated, "bob")
+    assert export(other).json()["account"]["aliases"] == []
+
+
+def test_a_withdrawal_reason_is_the_callers_where_they_withdrew_it(
+    owner: flow.Human, colleague: flow.Human, migrated: Engine
+) -> None:
+    """A withdrawal reason is shown only when the caller withdrew the request (§2.9), told by
+    the request's own `request_withdrawn` in its project: an event of another project, or one
+    whose subject is not a request, never decides it."""
+    mine = created(colleague.post(f"{PROJECT}/requests", {"class": "decision", "title": "Mine"}))
+    theirs = created(
+        colleague.post(f"{PROJECT}/requests", {"class": "decision", "title": "Pulled"})
+    )
+    pulled = colleague.post(f"{PROJECT}/requests/{mine['id']}/withdraw", {"reason": "My reason"})
+    assert pulled.status_code == 200, pulled.text
+    other = flow.project(owner, "other")
+    elsewhere = factory.membership(migrated, other["id"], "member", human_id=colleague.id)
+    with events.transaction(migrated) as conn:
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == theirs["id"])
+            .values(status="withdrawn", withdrawn_at=clock.now(), withdraw_reason="An admin's word")
+        )
+        project_id = conn.execute(
+            select(t.request.c.project_id).where(t.request.c.id == theirs["id"])
+        ).scalar_one()
+        here = conn.execute(
+            select(t.membership.c.id).where(
+                t.membership.c.project_id == project_id,
+                t.membership.c.human_id == colleague.id,
+            )
+        ).scalar_one()
+        # The colleague's own events naming that request's id, but in another project, and
+        # with another subject type in its own project: neither is its withdrawal.
+        events.emit(
+            conn,
+            other["id"],
+            "request_withdrawn",
+            [],
+            {},
+            actor=events.Actor(membership_id=elsewhere),
+            subject=("request", theirs["id"]),
+        )
+        events.emit(
+            conn,
+            project_id,
+            "request_withdrawn",
+            [],
+            {},
+            actor=events.Actor(membership_id=here),
+            subject=("task", theirs["id"]),
+        )
+    asked = {r["id"]: r for r in export(colleague).json()["requests_asked"]}
+    assert asked[mine["id"]]["withdraw_reason"] == "My reason"
+    assert asked[theirs["id"]]["withdrawn_at"] and asked[theirs["id"]]["withdraw_reason"] is None
+
+
+def test_the_answers_are_those_of_the_callers_memberships_in_their_projects(
+    owner: flow.Human, colleague: flow.Human, migrated: Engine
+) -> None:
+    """`answers_given` holds what a membership of the caller answered in that membership's
+    project; a row naming the membership in a project it is not in is not their answer."""
+    asked = created(colleague.post(f"{PROJECT}/requests", {"class": "decision", "title": "Ok?"}))
+    done = owner.post(f"{PROJECT}/requests/{asked['id']}/answer", {"text": "Yes"})
+    assert done.status_code == 200, done.text
+    # A project of the colleague's, which the owner is no member of.
+    other = flow.project(colleague, "other")
+    forged = created(
+        colleague.post("/projects/colleague/other/requests", {"class": "decision", "title": "No"})
+    )
+    with migrated.begin() as conn:
+        answerer = conn.execute(
+            select(t.request.c.answered_by).where(t.request.c.id == asked["id"])
+        ).scalar_one()
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == forged["id"], t.request.c.project_id == other["id"])
+            .values(
+                status="answered",
+                answered_by=answerer,
+                answered_at=clock.now(),
+                answer={"text": "Not theirs", "by": None},
+            )
+        )
+    given = export(owner).json()["answers_given"]
+    assert [(a["id"], a["text"]) for a in given] == [(asked["id"], "Yes")]
 
 
 def put(who: flow.Human, path: str, body: dict[str, Any]) -> None:

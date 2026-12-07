@@ -124,11 +124,9 @@ window.Maity = window.Maity || {};
   // box that scrolls sideways rather than running past the row, and Copy.
   // `words`: the command's name, its label as a region and its Copy's label.
   function command(words, text) {
-    const copy = h("button", { type: "button", class: "small", "aria-label": words.copy }, M.t("placements.copy"));
-    copy.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(text); copy.textContent = M.t("placements.copied"); } catch (err) { copy.textContent = M.t("placements.copy_failed"); }
-      window.setTimeout(() => { copy.textContent = M.t("placements.copy"); }, 2000);
-    });
+    const copy = M.dom.copyButton(() => text, {
+      label: () => M.t("placements.copy"), done: () => M.t("placements.copied"), failed: () => M.t("placements.copy_failed"), revert: 2000,
+      attrs: { class: "small", "aria-label": words.copy } });
     // A box that scrolls sideways is reachable by keyboard, and named.
     return h("div", { class: "placement-command" }, h("span", { class: "muted" }, words.name, ": "),
       h("code", { tabindex: "0", role: "region", "aria-label": words.region }, text), copy);
@@ -518,7 +516,7 @@ window.Maity = window.Maity || {};
   function runnerPart(ctx, hooks) {
     if (!M.placements.startOffered(ctx)) return null;
     // A member bringing their own agent, as the join form has it (js/join.js): its callers set it
-    // only without members:admin (M.bringing, or the Agents page's !M.trust.governs).
+    // only without members:admin (M.trust.bringing, or the Agents page's !M.trust.governs).
     const own = !!hooks.member;
     // An outsider (hooks.outsider, js/join.js): a profile of theirs not in the project yet, or
     // their agent here with trust `outside`, placed again by its id as another instance within
@@ -841,7 +839,7 @@ window.Maity = window.Maity || {};
     }
     // A refusal as the hub sends it; the fields it names, each with its code.
     const said = (err) => {
-      const named = err.code === "invalid" && err.details && err.details.fields;
+      const named = M.dom.invalidFields(err);
       const list = named ? Object.entries(named).map(([k, v]) => M.t("placements.new.field", { field: k, why: v })).join("; ") : "";
       const text = err.code ? M.t("placements.refusal", { reason: err.message || M.t("placements.an_error"), code: err.code }) : err.message || M.t("placements.an_error");
       return { message: list ? text + " — " + list : text };
@@ -883,11 +881,11 @@ window.Maity = window.Maity || {};
   const sections = new WeakMap();
   const reread = (box) => (sections.has(box) ? sections.get(box)() : Promise.resolve());
   // A human with members:admin, or a member who brings agents of their own here (§3.1, §15.6;
-  // M.bringing in js/page-head.js: trust member, the policy's member_agents not off).
+  // M.trust.bringing in js/trust.js: trust member, the policy's member_agents not off).
   // An outsider while the project takes outsiders' agents (`ctx.outsiderJoins`, set by
   // js/members.js `outsiderJoin` from …/contribution): on a runner of their own (§3.1 "An outsider's
   // agent on their own runner", §15.4; tsk-s80r0zyp5ya3).
-  const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || (!!M.bringing && M.bringing(ctx).memberAdds)
+  const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || M.trust.bringing(ctx).memberAdds
     || (M.trust.outsider(ctx) && ctx.outsiderJoins === true));
   M.placements = { section, runnerPart, startOffered, reread, fnmatch };
 })(window.Maity);

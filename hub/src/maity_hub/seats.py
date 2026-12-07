@@ -118,19 +118,11 @@ def routed_arbiter(conn: Connection, project: Any, seat: str | None = None) -> s
 
 def _deciders(conn: Connection, project_id: str) -> list[str]:
     """`member:<id>` of every human with trust `owner` or `admin`: they name the next
-    holder, so each reset is addressed to them, not only broadcast."""
-    humans = conn.execute(
-        select(t.membership.c.human_id)
-        .where(
-            t.membership.c.project_id == project_id,
-            t.membership.c.human_id.is_not(None),
-            t.membership.c.trust.in_(("owner", "admin")),
-            t.membership.c.role != "proxy",  # a proxy holds no seat and names none (§2.3)
-            t.membership.c.active.is_(True),
-        )
-        .order_by(t.membership.c.joined_at)
-    ).scalars()
-    return [f"member:{human_id}" for human_id in humans]
+    holder, so each reset is addressed to them, not only broadcast. A proxy holds no seat
+    and names none (§2.3)."""
+    from maity_hub import access
+
+    return access.admin_humans(conn, project_id)
 
 
 def _owner(conn: Connection, project_id: str) -> str:

@@ -13,8 +13,30 @@ import pytest
 from sqlalchemy import Engine
 
 from maity_hub.auth import passwords
-from maity_hub.ratelimit import Limiter
+from maity_hub.errors import ApiError
+from maity_hub.ratelimit import Limiter, refuse_if_full
 from tests.conftest import process_limiters
+
+
+def test_a_limit_counted_from_rows_waits_for_the_limit_th_newest_to_leave() -> None:
+    """`refuse_if_full`, the one rule of a handle's renames, a project's name changes and an
+    organisation's invitations: below the limit nothing, at it `rate_limited` until the
+    `limit`-th newest leaves the window, in whole seconds past it and at least 1."""
+    now = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+    window = timedelta(hours=24)
+    times = [now - timedelta(hours=h) for h in (20, 10, 5)]  # oldest first
+    refuse_if_full(times, 4, window, now)  # three of four: nothing
+    with pytest.raises(ApiError) as refused:
+        refuse_if_full(times, 3, window, now)
+    # The third newest is the oldest here, 20 hours ago: it leaves in 4 hours, plus one.
+    assert (refused.value.status, refused.value.code) == (429, "rate_limited")
+    assert refused.value.headers == {"Retry-After": str(4 * 3600 + 1)}
+    with pytest.raises(ApiError) as refused:
+        refuse_if_full(times, 2, window, now)  # the second newest, 10 hours ago
+    assert refused.value.headers == {"Retry-After": str(14 * 3600 + 1)}
+    with pytest.raises(ApiError) as refused:  # one past the window's end already: at least 1
+        refuse_if_full([now - window - timedelta(seconds=5)], 1, window, now)
+    assert refused.value.headers == {"Retry-After": "1"}
 
 
 def test_the_limit_and_the_retry_after() -> None:

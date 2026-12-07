@@ -13,6 +13,7 @@ import pytest
 from test_onboarding import packet
 
 from maity import cli, onboarding
+from maity import session as session_module
 
 CHATS = "/api/v1/projects/oliver/maity/conversations"
 
@@ -98,7 +99,7 @@ def test_wait_names_unread_chats_on_a_timeout(
 ) -> None:
     items = [_chat("cnv-1", 4, 1), _chat("cnv-2", 2), _chat("agt-b", 0, kind="direct")]
     fake.routes[("GET", CHATS)] = lambda seen: (200, {"items": items, "next_cursor": None})
-    assert cli.main(["wait", "--timeout", "4"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "4"]) == session_module.EXIT_TIMEOUT
     err = capsys.readouterr().err
     assert "maity: unread chats: 6 in 2 chats (1 mentions): maity chats\n" in err
 
@@ -106,7 +107,7 @@ def test_wait_names_unread_chats_on_a_timeout(
 def test_the_timeout_read_renews_no_lease(joined: Path, fake: fakehub.FakeHub) -> None:
     """The read is part of waiting, so it carries `renew=false` (§9.3, §2.4)."""
     fake.routes[("GET", CHATS)] = lambda seen: (200, {"items": [], "next_cursor": None})
-    assert cli.main(["wait", "--timeout", "4"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "4"]) == session_module.EXIT_TIMEOUT
     [read] = [s for s in fake.seen if (s.method, s.path) == ("GET", CHATS)]
     assert parse_qsl(read.query) == [("limit", "50"), ("renew", "false")]
 
@@ -116,7 +117,7 @@ def test_past_the_first_page_the_counts_are_a_floor(
 ) -> None:
     page = {"items": [_chat("cnv-1", 2)], "next_cursor": "c2"}
     fake.routes[("GET", CHATS)] = lambda seen: (200, page)
-    assert cli.main(["wait", "--timeout", "4"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "4"]) == session_module.EXIT_TIMEOUT
     err = capsys.readouterr().err
     line = "maity: unread chats: at least 2 in at least 1 chats (at least 0 mentions): maity chats"
     assert line + "\n" in err
@@ -126,7 +127,7 @@ def test_wait_says_nothing_without_unread_chats(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("GET", CHATS)] = lambda seen: (200, {"items": [_chat("cnv-1", 0)]})
-    assert cli.main(["wait", "--timeout", "4"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "4"]) == session_module.EXIT_TIMEOUT
     assert "unread chats" not in capsys.readouterr().err
 
 
@@ -142,7 +143,7 @@ def test_the_note_stays_within_the_timeout_when_the_hub_stops_answering(
     fake.routes[("GET", CHATS)] = hang
     started = time.monotonic()
     try:
-        assert cli.main(["wait", "--timeout", "4"]) == cli.EXIT_TIMEOUT
+        assert cli.main(["wait", "--timeout", "4"]) == session_module.EXIT_TIMEOUT
     finally:
         release.set()
     assert time.monotonic() - started < 5

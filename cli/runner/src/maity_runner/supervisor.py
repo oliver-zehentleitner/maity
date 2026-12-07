@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, hub, onboarding, state
+from maity import __version__, clonecheck, hub, state, textsafe
 from maity.runner import limitread, loop, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
@@ -1085,7 +1085,7 @@ class Supervisor:
         good = [p for p in placements if valid(p)]
         if len(good) != len(placements):
             ids = [
-                onboarding.inline(p.get("id") if isinstance(p, dict) else p)
+                textsafe.inline(p.get("id") if isinstance(p, dict) else p)
                 for p in placements
                 if not valid(p)
             ]
@@ -1348,7 +1348,7 @@ class Supervisor:
                         )
                     except scratchop.OnTheWay as exc:  # a link, a foreign-owned or wrong-shaped
                         self.log(f"{p['id']}: scratch left on {target.name}: "  # name; logged once
-                                 f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                                 f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
                         continue
                     except (OSError, subprocess.SubprocessError) as exc:
                         self.log(f"{p['id']}: scratch not removed on {target.name}: {exc}")
@@ -1401,7 +1401,7 @@ class Supervisor:
             except scratchop.OnTheWay:
                 layout = "holder"
             except (OSError, subprocess.SubprocessError) as exc:
-                layout, cause = "unknown", onboarding.inline(str(exc))[:200]
+                layout, cause = "unknown", textsafe.inline(str(exc))[:200]
         with self.lock:
             first = layout == "unknown" and target.name not in self.layout_unknown
             if layout == "unknown":
@@ -1465,7 +1465,7 @@ class Supervisor:
             return True
         except scratchop.OnTheWay as exc:
             self.log(f"{p['id']}: TMPDIR left on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             return True
         except (OSError, subprocess.SubprocessError) as exc:
             self.log(f"{p['id']}: TMPDIR not removed on {target.name}: {exc}")
@@ -1490,10 +1490,10 @@ class Supervisor:
             return True
         except scratchop.OnTheWay as exc:  # a holder that is a link or another user's: left
             self.log(f"{p['id']}: password file left on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
         except (OSError, subprocess.SubprocessError) as exc:
             self.log(f"{p['id']}: password file not removed on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             return False
         return True
 
@@ -1605,7 +1605,7 @@ class Supervisor:
         if up:
             self.log(f"target {target.name}: reachable")
         else:
-            self.log(f"target {target.name}: unreachable ({onboarding.inline(why)[:200]})")
+            self.log(f"target {target.name}: unreachable ({textsafe.inline(why)[:200]})")
         self._advertise(None, now, force=True)
 
     # --- one placement ---------------------------------------------------------------------
@@ -2715,7 +2715,7 @@ class Supervisor:
             # RuntimeError: a link loop above the skills directory, on Python before 3.13.
             # ValueError too (a decoding error, the review of #2089): the skill is never what
             # fails a start, so it is never counted as a crash.
-            self.log(f"{p['id']}: no Keep the Why skill: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no Keep the Why skill: {textsafe.inline(str(exc))[:200]}")
             return None
 
     def _venvs(
@@ -2737,7 +2737,7 @@ class Supervisor:
         try:
             git_dir = venvs.fetch(self.cfg.venvs_dir, p["id"], repository, branch)
         except (venvs.Unavailable, OSError) as exc:
-            self.log(f"{p['id']}: no dev venvs: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no dev venvs: {textsafe.inline(str(exc))[:200]}")
             return ()
         built = []
         for sub in local.clone_venvs:
@@ -2745,7 +2745,7 @@ class Supervisor:
                 lock = venvs.lock_of(git_dir, sub)
                 venv = venvs.build(self.cfg.venvs_dir, p["id"], sub, lock, place.repo).resolve()
             except (venvs.Unavailable, OSError, ValueError) as exc:
-                self.log(f"{p['id']}: no dev venv for {sub}: {onboarding.inline(str(exc))[:200]}")
+                self.log(f"{p['id']}: no dev venv for {sub}: {textsafe.inline(str(exc))[:200]}")
                 continue
             if not venvs.link(place.repo, sub, venv):
                 self.log(f"{p['id']}: dev venv for {sub} built; {sub}/.venv in the clone is "
@@ -2876,7 +2876,7 @@ class Supervisor:
             scratch.tmp_make_parent(parent, target.as_user)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
             self.log(f"the shared /tmp scratch parent was not pre-created on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
 
     def _tmp_scratch_parent(self, target: Target, harness: config.Harness) -> Path | None:
         """The agy per-user `/tmp` scratch parent to hide from this placement's sandbox, or None.
@@ -2929,7 +2929,7 @@ class Supervisor:
             raise workspace.Refused(
                 "harness_refused",
                 why=f"the scratch holder on {target.name} is not usable: "
-                f"{onboarding.inline(str(exc))[:200]}",
+                f"{textsafe.inline(str(exc))[:200]}",
             ) from None
         path = workspace.scratch_of(target.workspaces, p["project_id"], p["id"], target.host,
                                     former=former)  # fmt: skip
@@ -2941,7 +2941,7 @@ class Supervisor:
             self.log(f"{p['id']}: no scratch: a directory on the way to {path} is a link")
             return None
         except (OSError, subprocess.SubprocessError) as exc:  # a host's maity without it, too
-            self.log(f"{p['id']}: no scratch on {target.name}: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no scratch on {target.name}: {textsafe.inline(str(exc))[:200]}")
             return None
         return path
 
@@ -3005,7 +3005,7 @@ class Supervisor:
             target.as_user.pg("make", root, holder)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
             self.log(f"no test cluster password holder on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             return None
         return holder
 
@@ -3017,7 +3017,7 @@ class Supervisor:
         try:
             made = target.as_user.pg("make", holder.parent, leaf)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
-            self.log(f"{p['id']}: no MAITY_PG_DIR: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no MAITY_PG_DIR: {textsafe.inline(str(exc))[:200]}")
             return None
         if made.get("pg_pass") is not True:
             self.log(f"{p['id']}: no MAITY_PG_DIR: its password file is not one the runner made")
@@ -3044,7 +3044,7 @@ class Supervisor:
         try:
             uid = target.as_user.uid()
         except OSError as exc:
-            self.log(f"{p['id']}: no {what} on {target.name}: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no {what} on {target.name}: {textsafe.inline(str(exc))[:200]}")
             return None
         self._remove_stale(p, target, uid)
         with self.lock:
@@ -3054,7 +3054,7 @@ class Supervisor:
                 scratch.tmp_remove(workspace.tmp_scratch_of(uid, old), target.as_user)
             except (OSError, subprocess.SubprocessError) as exc:  # OnTheWay included
                 self.log(f"{p['id']}: previous {what} leaf not removed on {target.name}: "
-                         f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                         f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
                 if not isinstance(exc, scratchop.OnTheWay):  # a link or a foreign one: left
                     with self.lock:  # kept on record, tried again at the next start or close
                         kept = self.scratch_stale.setdefault(p["id"], [])
@@ -3079,7 +3079,7 @@ class Supervisor:
             scratch.tmp_make(path, target.as_user)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
             # The name stays recorded; the next start removes or replaces it, so it is not orphaned.
-            self.log(f"{p['id']}: no {what} on {target.name}: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no {what} on {target.name}: {textsafe.inline(str(exc))[:200]}")
             return None
         return path
 
@@ -3105,7 +3105,7 @@ class Supervisor:
                 continue  # not a leaf name the runner makes: nothing to remove
             except scratchop.OnTheWay as exc:
                 self.log(f"{p['id']}: earlier leaf left on {target.name}: "
-                         f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                         f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             except (OSError, subprocess.SubprocessError) as exc:
                 self.log(f"{p['id']}: earlier leaf not removed on {target.name}: {exc}")
                 left.append(leaf)

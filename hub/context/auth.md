@@ -575,6 +575,52 @@ own first. A committed claim would also make a deadlock's retry find its own non
 PostgreSQL, which needs the request identity 05c462cb gives only the process's window.
 
 
+## "End my other sessions" reads its candidates once, holds their rows, and ends them by their public id
+
+**Id:** 78dddeda-1d28-4349-b73a-333c5a29ab89
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-3bbsg1esb6nv and the review of its pull request, 2026-12-06; `docs/api.md` §2.6.5, §2.8.2, §2.8.5
+**Revisit when:** something other than `sessions.complete_sign_in` rewrites a session's `id_hash`, completion takes a lock of the human's, or a second step's own life becomes part of `live_session_clause`
+
+`POST /auth/sessions/end-others` (`end_other_sessions` in `routes/auth.py`) ends the caller's other
+sessions, the ones that still owe the second factor or the enrolment included: they are in no session
+list, and whoever holds one holds a first factor of the account. It reads the others in one statement,
+finished or not, live by `live_session_clause`, with a row lock (`FOR UPDATE`, ordered by `public_id`),
+decides `sessions.refusal` on the held rows, and ends them by `public_id`.
+
+**Reason:** a second step that completes (`sessions.complete_sign_in`) gives the session a new
+`id_hash`, the table's key, and holds nothing but its own row's lock while it does. Two reads under
+READ COMMITTED (the session list, then the unfinished sign-ins) leave a session that completes between
+them in neither, and an end by the hash that was read matches nothing once the hash has changed, so an
+eligible session stayed live. The row lock is the one thing this call and a completion share: a
+completion that committed first is ended as the session it became, a later one waits and finds the
+session ended. `public_id` never changes. Only live rows are read, so a sign-in that already expired
+keeps `expired` as its end.
+
+The other completion, a parked enrolment that completes in place once the policy no longer asks
+(`sessions.complete_in_place`, run by the gate on the row authentication read), is conditional on
+`ended_at IS NULL` as `complete_sign_in` is: without it a session ended in between became a recorded
+sign-in and its call was served. A call that finds its session ended there is refused
+`unauthenticated`, as authentication refuses an ended session.
+
+The lock itself is shown only by a two-writer test that runs on PostgreSQL and MariaDB (SQLite ignores
+`FOR UPDATE`); the end by `public_id` and the expired rows are tested on every database. Chosen while
+building, not confirmed by a maintainer.
+
+**Rejected alternatives:**
+- One `UPDATE` that restates who may end which session in SQL: a second copy of `sessions.refusal`,
+  and the end's other effects (waits, device codes, records) need the rows anyway.
+- The human's row or the account lock as the serialiser: a completion takes neither before it writes
+  its session, so it would have to change, and it would add an order of human before session.
+- Ending by the hash under the row lock: right on a server database, but it keeps the stale-key
+  pattern and cannot be shown on SQLite.
+
+**Known and left:** a session that signs in after the read is no candidate and stays; a second-step
+session past its step life (5 or 15 minutes) but inside its session life is still live by the shared
+condition and is ended as `end_others`.
+
 ## A sign-in's confirmation is stored on its session, carried over from the read marks once
 
 **Id:** f5611a2e-9219-4e5e-a816-5700da32a47c
@@ -1545,3 +1591,58 @@ the caller against the stored resource's own project (`may_see`).
   setting described above. Found by the review of #2409.
 - Reading the row by its id alone, without the name: the same one statement, but a name that
   no longer means that project would still act on it.
+
+## A pending account's session is never in good standing: the code follows the contract, and every reader is handed the account's status
+
+**Id:** 895b4357-e9aa-4451-b7b5-fddd607afce8
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`
+**See:** auth.md#a-pending-account-is-confined-in-one-place-and-registration-waits-for-the-operators-account — 3018018e-1537-40d7-afef-661e68fdad90 — as of 2026-12-06
+**Revisit when:** a way of signing in other than the password comes to work for a pending account (the sign-in link by mail §2.7.5 names is refused for one today), a call that needs good standing is added to `deps.PENDING_MAY`, or an account can go from `active` back to `pending`
+
+The contract said from the start that a session of an account that waits for approval is
+never in good standing, however it was made (§2.7.5, an exception to §2.6.5's password
+rule). The code did not: `sessions.good_standing` looked at the session alone, so the
+password of the registration put a pending account's sessions in good standing. Since
+2026-12-06 `good_standing` takes the account's status as a required keyword argument
+(`account_status`) and answers false for `pending`; `sessions.view`, `sessions.refusal`,
+`routes.auth.confirm`, `routes.auth.end_other_sessions`, `listing.mark` and
+`listing.refusal` pass it on. A route takes the
+status from `caller.account_status_of`: what authentication read with the session on this
+call, else the account's row. Nothing is stored with a session, so an approval holds from
+the account's next call on. The check itself is "not `active`" rather than "is `pending`":
+the two statuses are all there are today, and a status added later then fails closed, with
+no good standing until the rule names it (a reviewer's observation on the pull request,
+decided by the project's lead on 2026-12-07).
+
+**Confirmed (the maintainer's decision, 2026-12-06):** the code follows the contract, §2.7.5
+stays as it is, and the change only narrows.
+
+**Inferred (this implementation's reasons, nobody asked for them):**
+
+- *A required keyword rather than a second function or a column on the row.* A caller that
+  forgets the status is a type error (`mypy` found the four test files that called the old
+  signature), where a default or an attribute read from whatever row was passed would have
+  answered as before, silently, for the forgotten reader.
+- *Every reader narrowed, not only the ones a pending session reaches.* The confinement
+  (`deps._confine_pending`, the entry cited above) already refuses a pending account every
+  call that needs good standing except ending a session, with `account_pending`. The checks
+  behind it (confirming a sign-in, a held address change, a mail path, an address-change
+  alert, restricted text, an invitation, the second factor's proof without a password)
+  answer `not_in_good_standing` for a pending account as well, so a call added to
+  `PENDING_MAY` later does not bring good standing with it.
+- *What "only narrows" rests on.* The target of an end is not in good standing either
+  while the account waits, so by §2.6.5 a pending session that is an hour old ends any
+  other. That is wider than before only for a pending session not made by password ending
+  one that was, and no such session exists: the sign-in link is refused for an account that
+  is not `active` (`email_sign_in._eligible`), a device code by the confinement, and no
+  account goes back to `pending`. What a pending account loses is ending an older session
+  from one younger than an hour (`session_too_new`; `end-others` leaves them). Signing out,
+  ending a newer session and the password change, which ends every other session without
+  asking for good standing, are as they were.
+
+**Rejected alternative:** changing §2.7.5 to say what the code did (a pending account's
+password session is in good standing). Rejected by the maintainer's decision above; the
+reason given was that the contract stays and the code implements it.

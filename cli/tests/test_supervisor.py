@@ -869,7 +869,7 @@ class Pickups(Reports):
         return super().call(method, path, body=body)
 
 
-PICKUP = {"join_url": "https://hub.example/j/tok", "code": "AAAA-BBBB-CCCC", "pickup": 1}
+PICKUP = {"join_url": "https://hub.example/join/tok", "code": "AAAA-BBBB-CCCC", "pickup": 1}
 NEW = {"id": None, "handle": "agent-3", "member": False, "credential_expected": False}
 
 
@@ -1007,7 +1007,7 @@ def test_serve_logs_each_new_state_of_a_placement_once(
     assert logs.index(warning) < logs.index(failed)
     lines = [line for line in logs if line.startswith("plc-0003: ") and line != warning]
     assert lines == ["plc-0003: starting (generation 1)", failed]
-    assert not any("AAAA-BBBB-CCCC" in line or "/j/tok" in line for line in logs)
+    assert not any("AAAA-BBBB-CCCC" in line or "/join/tok" in line for line in logs)
 
 
 def _not_allowed(why: str) -> hub.HubError:
@@ -1086,7 +1086,7 @@ def test_a_refused_exchange_logs_one_warning_with_its_code(
     sup.update([placement(agent=NEW)])
     settle(sup)
     assert [x for x in logs if "warning:" in x] == [f"plc-0003: warning: {line}"]
-    assert not any("AAAA-BBBB-CCCC" in x or "/j/tok" in x for x in logs)
+    assert not any("AAAA-BBBB-CCCC" in x or "/join/tok" in x for x in logs)
 
 
 def test_a_failed_clone_logs_why_and_reports_only_the_code(
@@ -1495,11 +1495,11 @@ def test_run_join_keeps_url_and_code_off_the_command_line(
     monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
     monkeypatch.setenv("MAITY_STATE_DIR", "/elsewhere")
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/j/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, "code_invalid"
     )  # fmt: skip
     assert not any("SECRET-TOKEN" in a or "CODE-1234" in a for a in seen["argv"])
-    assert seen["input"] == "https://h/j/SECRET-TOKEN\nCODE-1234\n"
+    assert seen["input"] == "https://h/join/SECRET-TOKEN\nCODE-1234\n"
     assert seen["env"]["MAITY_STATE_DIR"] == str(place.credential.parent)
     assert re.fullmatch(r"[0-9a-f]{32}", seen["env"]["MAITY_ERROR_LINE"])
     assert "--no-resume" in seen["argv"] and "--join-file" in seen["argv"]
@@ -1515,12 +1515,12 @@ FORGED = "0" * 32  # a nonce that is not the call's own
         ("maity: join: forbidden: no\n  reason: member_join_limit\n"
          "maity-error {n}: forbidden member_join_limit\n", "member_join_limit"),
         ("maity: join: forbidden: refused\nmaity-error {n}: forbidden\n", "forbidden"),
-        ("maity: cannot reach https://h/j/SECRET-TOKEN: timed out\nmaity-error {n}: network\n",
+        ("maity: cannot reach https://h/join/SECRET-TOKEN: timed out\nmaity-error {n}: network\n",
          "network"),
         ("maity: join: odd: x\nmaity-error {n}: -\n", None),
         # Only the last line, only in its exact form, and only with this call's own nonce.
         ("Traceback (most recent call last):\n", None),
-        ("Traceback (most recent call last):\nValueError: cannot reach https://h/j/join: "
+        ("Traceback (most recent call last):\nValueError: cannot reach https://h/join/join: "
          "dummysecret:\n", None),
         ("maity: join: forbidden: refused\n  reason: dummysecret\n", None),
         ("maity-error {n}: instance_quota\nTraceback (most recent call last):\n", None),
@@ -1542,7 +1542,7 @@ def test_run_join_reports_the_hubs_code_from_the_error_line(
 
     monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/j/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, detail
     )  # fmt: skip
 
@@ -1553,9 +1553,8 @@ def test_run_join_against_a_hub(tmp_path: Path, fake: Any) -> None:
     clone = tmp_path / "clone"
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
-    assert supervisor.run_join(place, f"{fake.url}/j/{fakehub.TOKEN}", fakehub.CODE, tmp_path) == (
-        True, None
-    )  # fmt: skip
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
+    assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (True, None)
     assert place.credential.read_text() == fakehub.CREDENTIAL
     assert state.load_state(place.credential.parent)["member_id"] == "agt-b"
     exchange = [s for s in fake.seen if s.method == "POST"][0]
@@ -3366,7 +3365,7 @@ def test_run_join_reads_the_real_clis_error_line(
     clone = tmp_path / "clone"
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (False, detail)
     fake.join_error = None
     assert supervisor.run_join(place, url, "WRONG-CODE-0000", tmp_path) == (False, "code_invalid")
@@ -3383,7 +3382,7 @@ def test_run_join_imports_nothing_from_the_clone(tmp_path: Path, fake: Any) -> N
     place = workspace.Workspace(clone, "maity", "clone")
     runner_dir = tmp_path / "state"
     runner_dir.mkdir()
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert supervisor.run_join(place, url, fakehub.CODE, runner_dir) == (True, None)
     assert not marker.exists()
 
@@ -3603,6 +3602,22 @@ def test_a_configured_old_name_still_matches_through_the_aliases(world: Any) -> 
     sup.update([placement(n=4, project="oz/other", project_aliases=[])])
     settle(sup)
     assert ("failed", "project_refused", None) in states(reports)
+
+
+def test_placements_of_an_owner_with_a_long_handle_stay_in_the_list(world: Any) -> None:
+    """The hub's operator command once made accounts with a handle of up to 63 characters
+    (until hub commit cfeb2b8f), and the hub names their projects, and a project's earlier
+    names, by it: neither loses a placement (review round 1 of tsk-78pg4qz00d6t)."""
+    sup, *_ = world
+    owner = "o" * 40
+    sup.update(
+        [
+            placement(n=3, project=f"{owner}/maity"),
+            placement(n=4, project_aliases=[f"{owner}/maity"]),
+            placement(n=5, project=f"{'o' * 64}/maity"),
+        ]
+    )
+    assert [p["id"] for p in sup.desired] == ["plc-0003", "plc-0004"]
 
 
 @pytest.mark.parametrize(

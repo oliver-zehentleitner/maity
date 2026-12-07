@@ -11,13 +11,17 @@ permissions:
 jobs:
   ktw-lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
     strategy:
       fail-fast: false
       matrix:
         # the root and every child project: a family link is checked on both ends
         path: [".", "hub", "cli", "web"]
     steps:
+      # The linter, a third-party action, reads the workspace: no token is left in .git/config for it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Pinned with the skill: the tag's version is .keep-the-why's context-schema (tools/ktw_pin.py)
       - uses: oliver-zehentleitner/keep-the-why@1af21fcc16a52e2971083ffb96d92b0f1f008399 # lint-v0.20.3.1
         with:

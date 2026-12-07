@@ -350,7 +350,14 @@ def _human_session(sign_in_complete: bool = True, standing: bool = True) -> Call
         confirmed_at=None,
         second_factor=None,
     )
-    return Caller(kind="human", via="cookie", human_id="h-1", human_session="s-1", session_row=row)
+    return Caller(
+        kind="human",
+        via="cookie",
+        human_id="h-1",
+        human_session="s-1",
+        session_row=row,
+        account_status="active",  # as authentication reads it with the session
+    )
 
 
 def _gate_passes(

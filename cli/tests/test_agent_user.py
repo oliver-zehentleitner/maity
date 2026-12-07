@@ -193,7 +193,7 @@ def test_the_join_runs_as_the_agents_user(tmp_path: Path, monkeypatch: pytest.Mo
     from maity_runner import workspace
 
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/j/T", "C", tmp_path, AsUser("maity-agent")) == (
+    assert supervisor.run_join(place, "https://h/join/T", "C", tmp_path, AsUser("maity-agent")) == (
         True, None
     )  # fmt: skip
     argv = seen["argv"]

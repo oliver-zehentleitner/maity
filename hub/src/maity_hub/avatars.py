@@ -32,10 +32,10 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from sqlalchemy import Connection, Engine, delete, insert, select, update
+from sqlalchemy import Connection, Engine, Select, delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import avatar_decode, avatar_generated, clock, images, motifs
+from maity_hub import avatar_decode, avatar_generated, clock, image_tools, motifs
 from maity_hub import tables as t
 from maity_hub.avatar_decode import NO_PRIVS, REFUSED
 from maity_hub.config import Settings
@@ -47,21 +47,21 @@ log = logging.getLogger(__name__)
 
 # The first with an image wins: `forge` for a human, `motif` and `generated` for an agent.
 SOURCES = ("uploaded", "forge", "motif", "generated")
-HEADERS = {**images.HEADERS, "Cache-Control": "private, no-cache"}
+HEADERS = image_tools.NO_CACHE_HEADERS
 # A request whose `v` is the stored image's digest, the one its `avatar_url` carries (§6.10):
 # that address only ever names this picture, so the reader's browser keeps it for good.
 # `private`: the answer went to a caller `may_read` let through, never to a shared cache.
-VERSIONED_HEADERS = {**images.HEADERS, "Cache-Control": "private, max-age=31536000, immutable"}
+VERSIONED_HEADERS = {**image_tools.HEADERS, "Cache-Control": "private, max-age=31536000, immutable"}
 # A picture a public page shows (§6.10): the URL is versioned, so a browser keeps it a day; a
 # shared cache keeps it no longer than a public page (§16.9), so it leaves a proxy within a
 # minute once it stops being public.
-PUBLIC_HEADERS = {**images.HEADERS, "Cache-Control": "public, max-age=86400, s-maxage=60"}
+PUBLIC_HEADERS = {**image_tools.HEADERS, "Cache-Control": "public, max-age=86400, s-maxage=60"}
 # The stored image served in place of a smaller size while the decoder is refused (`at_size`),
 # at a member's address and at a public one alike: no cache keeps it as that size, a browser
 # asks again each time (its `ETag` is the stored image's, so that costs no bytes), and the
 # scaled size takes its place once the decoder runs again. `private`: no shared cache stores
 # the stand-in at all.
-STAND_IN_HEADERS = {**images.HEADERS, "Cache-Control": "private, no-cache"}
+STAND_IN_HEADERS = image_tools.NO_CACHE_HEADERS
 STORED_SIDE = 256  # the stored image's side at most (§6.10, Upload)
 SIZES = (*avatar_decode.SIZES, STORED_SIDE)  # what `?s=` may ask for
 # At most 10 changes an hour for one avatar, whichever credential (or owner) makes them.
@@ -154,10 +154,10 @@ def decode(
     `no_new_privs` itself (`avatar_decode`) and, refused it, reads no image and exits with
     `NO_PRIVS`: an ERROR here for each such call, and the process's `decoder_refused` is set.
     The exit code alone tells it; what the child wrote decides nothing."""
+    seconds = max(1, math.ceil(settings.avatar_decode_seconds))
     slots = _slots_for(settings.avatar_decodes)
     if not slots.acquire(blocking=False, holder=holder):
-        raise rate_limited(max(1, math.ceil(settings.avatar_decode_seconds)))
-    seconds = max(1, math.ceil(settings.avatar_decode_seconds))
+        raise rate_limited(seconds)
     command = [
         sys.executable,
         "-I",
@@ -402,12 +402,6 @@ def state(conn: Connection, owner_id: str) -> dict[str, str | None]:
     return _state(owner_id, _rows(conn, [owner_id]).get(owner_id))
 
 
-def current(conn: Connection, owner_id: str) -> tuple[bytes, str] | None:
-    """The stored image that applies, and its `ETag`."""
-    found = stored(conn, owner_id)
-    return None if found is None else (found[0], found[1])
-
-
 def stored(conn: Connection, owner_id: str) -> tuple[bytes, str, str] | None:
     """The stored image that applies, its `ETag` and its source."""
     row = _rows(conn, [owner_id]).get(owner_id)
@@ -435,7 +429,7 @@ def store_generated(conn: Connection, agent_id: str) -> None:
             owner_id=agent_id,
             source="generated",
             data=png,
-            etag=images.etag(png),
+            etag=image_tools.etag(png),
             updated_at=clock.now(),
         )
     )
@@ -462,7 +456,7 @@ def keep_size(
     """Keep a size made from the image whose `ETag` is `base_etag`, while that image is still
     the stored one: a size of a replaced picture is never kept. Two requests that made the
     same size keep one of them. Its `ETag`."""
-    tag = images.etag(png)
+    tag = image_tools.etag(png)
     still = conn.execute(
         select(t.avatar_image.c.etag).where(
             t.avatar_image.c.owner_id == owner_id, t.avatar_image.c.source == source
@@ -500,7 +494,7 @@ def side_of(png: bytes) -> int:
 
 def is_public(conn: Connection, hub: Settings, owner_id: str) -> bool:
     """§6.10, A public picture: a human's while the hub serves their page and their
-    `public_profile` is on; an agent's while its owner's served agents page lists it, which
+    `public_profile` is on; an agent's while its owner's served page lists it, which
     every agent with a page of its own is (§16.9). An organisation's never."""
     from maity_hub import public_people
 
@@ -600,16 +594,24 @@ def lock_owner(conn: Connection, owner_id: str) -> None:
 
 
 def drop_sizes(conn: Connection, owner_id: str, source: str | None = None) -> None:
-    """The kept sizes go with the image they were made from (§6.10, Sizes)."""
+    """The kept sizes go with the image they were made from (§6.10, Sizes); with no
+    `source`, those of every source."""
     where = t.avatar_size.c.owner_id == owner_id
     if source is not None:
         where = where & (t.avatar_size.c.source == source)
     conn.execute(delete(t.avatar_size).where(where))
 
 
+def remove_all(conn: Connection, owner_id: str) -> None:
+    """Every stored image of the owner, whatever its source, and every size kept of them:
+    for a deleted account (§2.9)."""
+    conn.execute(delete(t.avatar_image).where(t.avatar_image.c.owner_id == owner_id))
+    drop_sizes(conn, owner_id)
+
+
 def store_upload(conn: Connection, owner_id: str, png: bytes) -> None:
     drop_sizes(conn, owner_id, "uploaded")
-    values = {"data": png, "etag": images.etag(png), "updated_at": clock.now()}
+    values = {"data": png, "etag": image_tools.etag(png), "updated_at": clock.now()}
     key = (t.avatar_image.c.owner_id == owner_id) & (t.avatar_image.c.source == "uploaded")
     if conn.execute(update(t.avatar_image).where(key).values(**values)).rowcount == 0:
         conn.execute(insert(t.avatar_image).values(owner_id=owner_id, source="uploaded", **values))
@@ -663,11 +665,8 @@ def announce(conn: Connection, owner_id: str, before: dict[str, str | None], cal
     if after == before:  # the same bytes give the same URL: nothing changed
         return
     _touch_page(conn, owner_id)
-    column = t.membership.c.agent_id if owner_id.startswith("agt-") else t.membership.c.human_id
     memberships = conn.execute(
-        select(t.membership.c.id, t.membership.c.project_id).where(
-            column == owner_id, t.membership.c.active.is_(True)
-        )
+        _active_memberships(owner_id, t.membership.c.id, t.membership.c.project_id)
     ).all()
     # A moderation reset passes its actor (`{kind: moderation, report_id}`, §8.2) as is.
     from_moderation = isinstance(caller, Actor)
@@ -687,7 +686,7 @@ def announce(conn: Connection, owner_id: str, before: dict[str, str | None], cal
 def _touch_page(conn: Connection, owner_id: str) -> None:
     """The picture is an input of the pages that show it (§16.9): the person's page and the
     pages of their agents (each names its owner with the picture), or the agent's page and its
-    owner's agents page; and the page of each public project with the member in its team and
+    owner's page; and the page of each public project with the member in its team and
     `online`, with its Team and Organisation tabs (`public_projects.pages_with_picture`). Rendered
     again at once, so a stored page names the current public address and never the old one,
     which answers `not_found` from now on."""
@@ -810,36 +809,24 @@ def _reads_org(conn: Connection, human_id: str, org_id: str) -> bool:
     )
 
 
-def _projects_of(conn: Connection, member_id: str) -> set[str]:
+def _active_memberships(member_id: str, *columns: Any) -> Select[Any]:
+    """`columns` of the member's active memberships: an agent profile's or a human's."""
     column = t.membership.c.agent_id if member_id.startswith("agt-") else t.membership.c.human_id
-    return set(
-        conn.execute(
-            select(t.membership.c.project_id).where(
-                column == member_id, t.membership.c.active.is_(True)
-            )
-        ).scalars()
-    )
+    return select(*columns).where(column == member_id, t.membership.c.active.is_(True))
 
 
-class Reencoded:
+def _projects_of(conn: Connection, member_id: str) -> set[str]:
+    return set(conn.execute(_active_memberships(member_id, t.membership.c.project_id)).scalars())
+
+
+class Reencoded(NamedTuple):
     """An attachment's image as the hub stores it (docs/api.md §8.7): the bytes, their
     type, and the size the stored file's own header states."""
 
-    __slots__ = ("data", "height", "type", "width")
-
-    def __init__(self, data: bytes, type_: str, width: int, height: int) -> None:
-        self.data = data
-        self.type = type_
-        self.width = width
-        self.height = height
-
-
-STORED_TYPE = {
-    "image/png": "image/png",
-    "image/gif": "image/png",  # a GIF keeps its first frame, as a PNG
-    "image/jpeg": "image/jpeg",
-    "image/webp": "image/webp",
-}
+    data: bytes
+    type: str
+    width: int
+    height: int
 
 
 def decode_attachment(
@@ -850,7 +837,7 @@ def decode_attachment(
     an image that is not accepted, `rate_limited` when every slot is taken or `holder`
     holds its share."""
     stored = decode(settings, data, content_type, "attachment", holder=holder)
-    kind = STORED_TYPE[content_type]
+    kind = image_tools.STORED[content_type].type
     try:
         width, height = avatar_decode.dimensions(stored, kind)
     except avatar_decode.Refused:

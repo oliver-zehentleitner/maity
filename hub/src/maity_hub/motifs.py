@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity_hub import avatar_decode, images
+from maity_hub import avatar_decode, image_tools
 
 log = logging.getLogger(__name__)
 
@@ -131,7 +131,7 @@ def _read(folder: Path) -> MotifSet:
             raise Refused(f"{where}: {why}") from None
         if len(source) > SOURCE_BYTES:
             raise Refused(f"{where}: {len(source)} bytes, over {SOURCE_BYTES}")
-        if images.sniff(source) != "image/png":
+        if image_tools.sniff(source) != "image/png":
             raise Refused(f"{where}: not a PNG")
         try:
             if avatar_decode.dimensions(source, "image/png") != (SOURCE_SIDE, SOURCE_SIDE):
@@ -140,12 +140,12 @@ def _read(folder: Path) -> MotifSet:
             sizes = {}
             for side in avatar_decode.SIZES:
                 small = avatar_decode.process_size(stored, side)
-                sizes[side] = (small, images.etag(small))
+                sizes[side] = (small, image_tools.etag(small))
         except Refused:
             raise
         except Exception as why:  # a refusal, or whatever a broken file makes Pillow raise
             raise Refused(f"{where}: the decoder refused it ({why!r})") from None
-        read.append(Motif(name, theme, label, alt, stored, images.etag(stored), sizes))
+        read.append(Motif(name, theme, label, alt, stored, image_tools.etag(stored), sizes))
     themes = list(dict.fromkeys(m.theme for m in read))  # in the order of their first motif
     ordered = sorted(read, key=lambda m: themes.index(m.theme))  # stable: the set's order
     return MotifSet(str(manifest.get("version", "")), tuple(ordered))

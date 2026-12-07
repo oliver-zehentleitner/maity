@@ -23,7 +23,6 @@ plain, the way `AsUser.read` reads every file on the agents' side (limitread).
 from __future__ import annotations
 
 import configparser
-import re
 import subprocess
 import threading
 import time
@@ -32,6 +31,9 @@ from pathlib import Path
 from typing import Any
 
 from maity import clonecheck, proc, redact, state
+
+# A project as the hub names it since the namespace (§6.25): `<owner>/<slug>`.
+from maity.names import FULL_NAME as FULL_NAME
 from maity.runner import folder
 from maity.runner.folder import REPO as REPO
 from maity.runner.folder import Folder as Folder
@@ -45,8 +47,6 @@ from maity.runner.scratchop import TOKEN as TOKEN
 from . import config
 from .asuser import RUNNER, AsUser
 
-# A project as the hub names it since the namespace (§6.25): `<owner>/<slug>`.
-FULL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$")
 RECORDS = "workspaces.json"
 CLONE_TIMEOUT = 600.0
 STALE_LOCK = 600.0

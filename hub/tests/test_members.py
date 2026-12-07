@@ -89,6 +89,7 @@ def test_the_member_view_has_the_contract_shape(
         "credentials",
         "shared_environment",  # likewise (§5.3)
         "owner_preferences",  # likewise (§19.4)
+        "discuss_first",  # likewise: the owner's override, null follows the preference (§19.4)
         "takes_over",  # agents only, in every reader's view (§3.1)
         "handover",
         "subagents",  # agents only: the owner's instruction, never its words (§6.2)
@@ -364,6 +365,7 @@ def test_profiles_belong_to_their_human(
         "owner_id",
         "git_identity",
         "allowed_projects",
+        "project_texts",  # how another owner's project texts reach it (§6.3)
         "memberships",
         "created_at",
         "deleted_at",  # null until its owner deletes it (§6.3)

@@ -13,10 +13,15 @@ portal's task copies it), and so does every thread or task the request hands wor
 (`run_in_threadpool`, `anyio.to_thread`, `asyncio.create_task`, the async engine's greenlet).
 The app's background workers run on threads started before the block, with no such context, so
 a tick of theirs during the call is not counted (tsk-dbnh1nhcjrc4; `hub/context/tests.md`).
-A test that starts its own threads in the call hands each a `contextvars.copy_context()`."""
+A test that starts its own threads in the call hands each a `contextvars.copy_context()`.
+
+A `PRAGMA` is not counted (`counts`): SQLite's `query_only` comes and goes with the pooled
+connection a call gets, not with what the call reads. Only a count compared with the hub's
+own (`pragmas=True`) takes it in."""
 
 from __future__ import annotations
 
+import tracemalloc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -61,23 +66,50 @@ def listening(
         _measured.reset(entered)
 
 
+def counts(statement: str) -> bool:
+    """Whether a statement counts: every one but a `PRAGMA`. SQLite's `PRAGMA query_only` is
+    switched on a pooled connection whose last use was a write (`db.read_transaction`), so
+    which connection the pool hands out decides it, not the call: seen with a minute between
+    the two counts of `…/overview` (`tests/list_rows.py`). PostgreSQL and MariaDB send none."""
+    return not statement.lstrip().upper().startswith("PRAGMA")
+
+
 def _counting(
     engine: Engine, count: Callable[..., None], call: Any, async_engines: bool = True
-) -> None:
+) -> Any:
     with listening(engine, count, async_engines):
-        call()
+        return call()
 
 
-def count_statements(engine: Engine, call: Any, async_engines: bool = True) -> int:
-    """The statements `call` sends; without `async_engines` only those on `engine` itself
-    (not the authentication's, whose presence write comes once a minute, `seen.SEEN_EVERY`)."""
+def count_answer(
+    engine: Engine, call: Any, async_engines: bool = True, pragmas: bool = False
+) -> tuple[int, Any]:
+    """The statements `call` sends (`counts`), and what it returns. Without `async_engines` only
+    those on `engine` itself (not the authentication's, whose presence write comes once a
+    minute, `seen.SEEN_EVERY`). With `pragmas` a `PRAGMA` counts too: for a test that compares
+    the count with the hub's own, which counts every statement (`Server-Timing`)."""
     seen = [0]
 
-    def counted(*_: Any) -> None:
-        seen[0] += 1
+    def counted(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        if pragmas or counts(statement):
+            seen[0] += 1
 
-    _counting(engine, counted, call, async_engines)
-    return seen[0]
+    returned = _counting(engine, counted, call, async_engines)
+    return seen[0], returned
+
+
+def count_statements(
+    engine: Engine, call: Any, async_engines: bool = True, pragmas: bool = False
+) -> int:
+    """The statements `call` sends, as `count_answer` counts them."""
+    return count_answer(engine, call, async_engines, pragmas)[0]
+
+
+def count_ok(engine: Engine, call: Any, async_engines: bool = True) -> int:
+    """The statements of `call`, a request that must answer 200."""
+    seen, answer = count_answer(engine, call, async_engines)
+    assert answer.status_code == 200, answer.text
+    return seen
 
 
 def count_executions(engine: Engine, call: Any) -> int:
@@ -88,9 +120,23 @@ def count_executions(engine: Engine, call: Any) -> int:
     seen = [0]
 
     def counted(
-        conn: Any, cursor: Any, statement: Any, parameters: Any, context: Any, many: bool
+        conn: Any, cursor: Any, statement: str, parameters: Any, context: Any, many: bool
     ) -> None:
-        seen[0] += len(parameters) if many else 1
+        if counts(statement):
+            seen[0] += len(parameters) if many else 1
 
     _counting(engine, counted, call)
     return seen[0]
+
+
+def peak_kib(call: Callable[[], Any]) -> int:
+    """The peak of Python memory, in KiB, that `call` allocates; it must answer 200 (the load
+    tests print it)."""
+    tracemalloc.start()
+    try:
+        response = call()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert response.status_code == 200, response.text
+    return peak // 1024

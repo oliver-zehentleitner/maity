@@ -50,6 +50,8 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
     ),
     "/claim-requests": PAGE,  # §6.5 "What waits for a confirmer", oldest first
     "/me": ("### 5.1 `GET /me`", {"member", "projects", "maintenance", "server_time"}),
+    # §6.28: the texts that are set, nested by path; `global` only once it is written.
+    "/me/briefings": ('{ "global": { "markdown": "Write to me in German.', {"roles", "guides"}),
     "/bootstrap": ("### 5.4 `GET /bootstrap`", {"maintenance", "session", "me"}),
     "/me/chat-access": ("| `GET /me/chat-access` | human |", {"allow", "deny"}),
     "/me/chat-access/history": PAGE,  # §9.6 "History": newest first, paged (§1.4)
@@ -64,6 +66,11 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
             "rules_version", "created_at", "public_page", "public_about",
         },
     ),  # fmt: skip
+    # §6.28: as the account's, `project` in place of `global`, only once it is written.
+    "/projects/{}/{}/briefings": (
+        '{ "project": { "markdown": "Report to @lead when you arrive',
+        {"roles", "guides"},
+    ),
     "/projects/{}/{}/claim-requests": PAGE,  # §6.5 "What waits for a confirmer"
     "/projects/{}/{}/contribution": (
         "What is built so far answers `{agent_owners, outside_roles,",
@@ -139,6 +146,7 @@ PENDING = {
     "/languages",
     "/legal",
     "/maintenance",
+    "/me/briefings/versions",  # takes `text`, which this test's call does not name
     "/me/broadcasts",
     "/me/conversations",
     "/me/cross-chats",
@@ -152,6 +160,7 @@ PENDING = {
     "/me/preferences/versions",
     "/me/reports",
     "/me/soul",
+    "/me/soul/versions",
     "/orgs",
     "/orgs/{}",
     "/orgs/{}/members",
@@ -162,6 +171,7 @@ PENDING = {
     "/projects/{}/{}/attachments/{}",
     "/projects/{}/{}/attachments/{}/content",
     "/projects/{}/{}/banner",
+    "/projects/{}/{}/briefings/versions",  # takes `text`, which this test's call does not name
     "/projects/{}/{}/contract",
     "/projects/{}/{}/conversations",
     "/projects/{}/{}/conversations/{}",

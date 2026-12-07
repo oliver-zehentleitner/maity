@@ -416,7 +416,7 @@ window.Maity = window.Maity || {};
   // The hub's refusals of a release edit (docs/api.md §6.7), in words.
   function editError(err) {
     if (err.code === "invalid_transition") return { message: M.t("board.release.closed_record") };
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields) {
       return { message: Object.keys(fields).map((k) => {
         const why = String(fields[k]);
@@ -769,6 +769,36 @@ window.Maity = window.Maity || {};
       }
       return { paged, newest };
     };
+    // The answers of several list reads as one set of cards, by id: the lists in the order given,
+    // each one's cards as it answered them, and a card that more than one of them answers kept as
+    // the first has it (smoke: "board: the whole read merges the open groups, …"). A Map, so that
+    // the read again of the changed cards replaces a card in its place.
+    const mergeById = (lists) => {
+      const cards = new Map();
+      lists.forEach((r) => r.items.forEach((t) => { if (!cards.has(t.id)) cards.set(t.id, t); }));
+      return cards;
+    };
+    const asError = (err) => (err instanceof Error ? err : new Error(String(err)));
+    // The open groups' reads (groupReads, in LIST_GROUPS' order) once the first draw is made from their
+    // first pages (pages; null where there is no first draw, and a failing group then fails the
+    // whole read, as before). With pages, a group failing from here on fails alone: it answers its
+    // first page, and openFailed notes it, each failed group's statuses with that group's own error
+    // (statuses) and the first error that came (err). parts: the reads to await; failed():
+    // openFailed as it stands now; taken(answers): what the awaited parts answered, as
+    // { cards, openFailed }. taken awaits nothing itself: its caller awaits the parts, so that a
+    // failed read is handed on in the same turn as when this stood in readList.
+    const openGroupReads = (groupReads, pages) => {
+      let openFailed = null;
+      const parts = groupReads.map((read, i) => (pages
+        ? read.catch((err) => {
+          const e = asError(err);
+          if (!openFailed) openFailed = { statuses: new Map(), err: e };
+          LIST_GROUPS[i].split(",").forEach((s) => openFailed.statuses.set(s, e));
+          return { items: pages[i].items, next_cursor: null };
+        })
+        : read));
+      return { parts, failed: () => openFailed, taken: (answers) => ({ cards: [...mergeById(answers).values()], openFailed }) };
+    };
     // shown(cards), where given, is called once the four open groups have answered, with their cards,
     // before the closed columns' pages (tsk-a5pxwgkgr73e): on the maintainer's project those were
     // 783 cards in four pages one after the other, about 0.9 s after the other groups had answered.
@@ -794,46 +824,31 @@ window.Maity = window.Maity || {};
       groups.forEach((read) => read.catch(() => {}));
       let pages = null;
       if (shown) {
-        const open = new Map();
         // A group's first page, or the whole group where that comes first; a group failing before
         // its first page fails the read here, before any draw, as before.
         pages = await Promise.all(firsts.map((first, i) => Promise.race([first, groups[i].then((r) => ({ items: r.items, more: false }))])));
-        pages.forEach((page) => page.items.forEach((t) => { if (!open.has(t.id)) open.set(t.id, t); }));
+        const open = mergeById(pages);
         const partial = new Set();
         pages.forEach((page, i) => { if (page.more) LIST_GROUPS[i].split(",").forEach((s) => partial.add(s)); });
         shown([...open.values()], partial);
       }
-      const asError = (err) => (err instanceof Error ? err : new Error(String(err)));
-      // openFailed: each failed group's statuses with that group's own error (statuses), and the
-      // first error that came (err).
-      let openFailed = null;
-      const openParts = groups.slice(0, LIST_GROUPS.length).map((read, i) => (pages
-        ? read.catch((err) => {
-          const e = asError(err);
-          if (!openFailed) openFailed = { statuses: new Map(), err: e };
-          LIST_GROUPS[i].split(",").forEach((s) => openFailed.statuses.set(s, e));
-          return { items: pages[i].items, next_cursor: null };
-        })
-        : read));
+      const openReads = openGroupReads(groups.slice(0, LIST_GROUPS.length), pages);
       // A read that failed after the first draw still hands over the open groups' cards it read
       // (open: their cards and openFailed), so that no open column is left at its first page with
       // a count; the closed columns say the failure, as before (tsk-ywf14h6qd6kq).
       const withOpen = async (err, extra) => {
         const e = Object.assign(asError(err), extra);
         if (!pages) return e;
-        const open = new Map();
-        (await Promise.all(openParts)).forEach((r) => r.items.forEach((t) => { if (!open.has(t.id)) open.set(t.id, t); }));
-        e.open = { cards: [...open.values()], openFailed };
+        e.open = openReads.taken(await Promise.all(openReads.parts));
         return e;
       };
       let parts;
       try {
-        parts = await Promise.all(openParts.concat(groups.slice(LIST_GROUPS.length)));
+        parts = await Promise.all(openReads.parts.concat(groups.slice(LIST_GROUPS.length)));
       } catch (err) {
         throw await withOpen(err, {});
       }
-      const cards = new Map();
-      parts.forEach((r) => r.items.forEach((t) => { if (!cards.has(t.id)) cards.set(t.id, t); }));
+      const cards = mergeById(parts);
       const next = {};
       CLOSED_GROUPS.forEach((s, i) => { next[s] = parts[LIST_GROUPS.length + i].next_cursor || null; });
       // The groups have answered; a failure from here on is the read again of the cards changed
@@ -842,7 +857,7 @@ window.Maity = window.Maity || {};
         let from = began;
         for (let pass = 0; pass < RECONCILE_PASSES; pass++) {
           const { paged, newest } = await recentPass(cards, from);
-          if (!paged) return { cards: [...cards.values()], next, openFailed };
+          if (!paged) return { cards: [...cards.values()], next, openFailed: openReads.failed() };
           from = newest;
         }
         // The one list of the whole window holds every closed card in it: no page is left to read,
@@ -856,19 +871,22 @@ window.Maity = window.Maity || {};
     // the whole read is in (closedPending), or why it failed (closedError). Each read has a number
     // (reads); an answer is drawn only when no later read's has been (applied), so a slow first read
     // never replaces a reload's cards, and a failed reload leaves the first read to fill the columns.
-    let closedPending = true;
-    let closedError = null;
-    // The open columns whose later pages are still read, their count kept back as a closed column's
-    // is; and those whose later page failed, their first page kept and the failure said in its own
-    // line above the columns (openStatus) and in the column (tsk-ywf14h6qd6kq, A1711).
-    let openPartial = new Set();
-    let openFailed = null;
+    // openPartial: the open columns whose later pages are still read, their count kept back as a
+    // closed column's is; openFailed: those whose later page failed, their first page kept and the
+    // failure said in its own line above the columns (openStatus) and in the column
+    // (tsk-ywf14h6qd6kq, A1711).
+    const columnState = { closedPending: true, closedError: null, openPartial: new Set(), openFailed: null };
+    // A read that is in, or has failed: nothing is read any more. closedError: why it failed (null:
+    // it is in); openFailed: what it says of its open groups (null: none failed).
+    const readSettled = (closedError, openFailed) => {
+      Object.assign(columnState, { closedPending: false, closedError, openPartial: new Set(), openFailed });
+    };
     let reads = 1;
     let applied = 0;
     const apply = (read) => { if (read < applied) return false; applied = read; return true; };
     let openShown;
     const openRead = new Promise((resolve) => { openShown = resolve; });
-    const firstRead = readList((open, partial) => { openPartial = partial || new Set(); openShown(open); });
+    const firstRead = readList((open, partial) => { columnState.openPartial = partial || new Set(); openShown(open); });
     firstRead.catch(() => {});
     let items = await Promise.race([openRead, firstRead.then((r) => r.cards)]);
     if (boardLeft) return;
@@ -930,10 +948,7 @@ window.Maity = window.Maity || {};
       if (!apply(read)) return;
       boardItems = fresh.cards;
       closedNext = fresh.next;
-      closedPending = false;
-      closedError = null;
-      openPartial = new Set();
-      openFailed = null;
+      readSettled(null, null);
       sayClosed();
       sayOpen();
       items = boardItems;
@@ -977,8 +992,7 @@ window.Maity = window.Maity || {};
         status.fail((reason) => M.t("board.could_not_refresh", { done, reason }), err);
         return true;
       }
-      status.done();
-      append(status.el, h("span", { class: "ok" }, done));
+      status.ok(done);
       return true;
     }
 
@@ -1148,13 +1162,13 @@ window.Maity = window.Maity || {};
       },
       h("h3", { class: "column-head" }, label, closedWaiting(s) || openWaiting(s) ? null : h("span", { class: "count" }, String(cards.length))),
       closedWaiting(s) && !cards.length
-        ? h("p", { class: closedError ? "send-status failed closed-read" : "muted closed-read" }, closedWords())
+        ? h("p", { class: columnState.closedError ? "send-status failed closed-read" : "muted closed-read" }, closedWords())
         : cards.length ? shownOf(s, cards).drawn.map((c) => card(ctx, c, byId, manage)) : h("p", { class: "muted" }, "—"),
       openIncomplete(s)
-        ? h("p", { class: "send-status failed open-read" }, openMoreFailed(openFailed.statuses.get(s)))
+        ? h("p", { class: "send-status failed open-read" }, openMoreFailed(columnState.openFailed.statuses.get(s)))
         : null,
       moreButton(s, cards));
-      if ((closedWaiting(s) && !closedError) || (openWaiting(s) && !openIncomplete(s))) col.setAttribute("aria-busy", "true");
+      if ((closedWaiting(s) && !columnState.closedError) || (openWaiting(s) && !openIncomplete(s))) col.setAttribute("aria-busy", "true");
       cardsOf.set(col, cards);
       return col;
     }
@@ -1269,7 +1283,7 @@ window.Maity = window.Maity || {};
         // closed column from its first page with as many cards as it held, and the page asked for is
         // read with the fresh cursor; the button stays disabled meanwhile. A reload started meanwhile
         // already reads them so.
-        const refused = err && err.code === "invalid" && err.details && err.details.fields && err.details.fields.cursor;
+        const refused = (M.dom.invalidFields(err) || {}).cursor;
         if (refused && !again && read === reads && closedNext[s] === cursor) {
           const restore = keepFocus(focusOnMore(s, button));
           try {
@@ -1323,21 +1337,24 @@ window.Maity = window.Maity || {};
     }
 
     // A closed column while the closed group is still read, or failed: a hub search lists its own cards.
-    const closedWaiting = (s) => (closedPending || !!closedError) && !hubResults && (s === "done" || s === "cancelled");
+    const closedWaiting = (s) => (columnState.closedPending || !!columnState.closedError) && !hubResults && (s === "done" || s === "cancelled");
     // An open column whose later pages are still read, or failed: no count, as for a closed column
     // still read; a failed one keeps its first page and says so (tsk-ywf14h6qd6kq). A hub search
     // lists its own cards.
-    const openIncomplete = (s) => !hubResults && !!openFailed && openFailed.statuses.has(s);
-    const openWaiting = (s) => !hubResults && (openPartial.has(s) || openIncomplete(s));
-    const closedWords = () => (closedError
-      ? (closedError.recheck
-        ? M.t("board.closed.recheck_failed", { reason: closedError.message || String(closedError) })
-        : M.t("board.closed.failed", { reason: closedError.message || String(closedError) }))
-      : M.t("board.closed.loading"));
+    const openIncomplete = (s) => !hubResults && !!columnState.openFailed && columnState.openFailed.statuses.has(s);
+    const openWaiting = (s) => !hubResults && (columnState.openPartial.has(s) || openIncomplete(s));
+    const closedWords = () => {
+      const { closedError } = columnState;
+      return (closedError
+        ? (closedError.recheck
+          ? M.t("board.closed.recheck_failed", { reason: closedError.message || String(closedError) })
+          : M.t("board.closed.failed", { reason: closedError.message || String(closedError) }))
+        : M.t("board.closed.loading"));
+    };
     // What the closed read is doing, said once for a screen reader: the columns are drawn anew, so
     // the live region stands outside them and keeps its place from pending to done or failed.
     const closedStatus = h("p", { class: "visually-hidden", role: "status", "aria-live": "polite" });
-    const sayClosed = () => { closedStatus.textContent = closedPending || closedError ? closedWords() : ""; };
+    const sayClosed = () => { closedStatus.textContent = columnState.closedPending || columnState.closedError ? closedWords() : ""; };
     // A later open page that failed (openFailed), each column with its group's own reason; the line
     // above the columns names the first that came. That line is the background read's own, shown
     // under every column filter: the status line stays the reader's actions', so a refusal said
@@ -1347,6 +1364,7 @@ window.Maity = window.Maity || {};
     const openMoreFailed = (err) => M.t("board.open.more_failed", { reason: err.message || String(err) });
     const openStatus = h("p", { class: "open-read-status", role: "status" });
     const sayOpen = () => {
+      const { openFailed } = columnState;
       openStatus.textContent = openFailed ? openMoreFailed(openFailed.err) : "";
       openStatus.className = openFailed ? "send-status failed open-read-status" : "open-read-status";
       openStatus.hidden = !openFailed;
@@ -1562,7 +1580,7 @@ window.Maity = window.Maity || {};
       columns = {};
       COLUMNS.forEach(([s]) => { columns[s] = standing.filter((t) => t.status === s).sort(E.byOrder); });
       clear(intro);
-      if (!items.length && !searchInput.value && !closedPending && !closedError) {
+      if (!items.length && !searchInput.value && !columnState.closedPending && !columnState.closedError) {
         append(intro, h("p", { class: "first-hint" }, M.t("board.empty")));
       } else if (!visible.length && !(closedWaiting("done") && inGroup(filter.column, "done"))) {
         // No verdict while the closed cards the filter would show are still unknown.
@@ -1702,8 +1720,7 @@ window.Maity = window.Maity || {};
         clear(formBox);
         newButton.setAttribute("aria-expanded", "false");
         const done = M.t("board.created", { id: created.id, status: statusWord(created.status) });
-        status.done();
-        append(status.el, h("span", { class: "ok" }, done));
+        status.ok(done);
         try {
           await reload("move:" + created.id);
         } catch (err) {
@@ -1745,9 +1762,8 @@ window.Maity = window.Maity || {};
       const menuBack = openMenuSpot();
       boardItems = all.cards;
       closedNext = all.next;
-      closedPending = false;
-      openPartial = new Set();
-      openFailed = all.openFailed || null;
+      // closedError was null here already: only this read's failure, the branch below, sets it.
+      readSettled(null, all.openFailed || null);
       sayClosed();
       sayOpen();
       if (!hubResults) items = boardItems;
@@ -1768,13 +1784,12 @@ window.Maity = window.Maity || {};
       if (boardLeft || applied > 1) return;
       const back = focusSpot();
       const menuBack = openMenuSpot();
-      closedPending = false;
-      closedError = err;
-      openPartial = new Set();
+      // openFailed was null here already where the failure carries none: only the first read, this
+      // branch or the one above, sets one.
+      readSettled(err, (err && err.open && err.open.openFailed) || null);
       // The open groups' cards it read, every page or a failed group's first: the closed columns
       // say the failure and stay empty, as before.
       if (err && err.open) {
-        openFailed = err.open.openFailed || null;
         boardItems = err.open.cards;
         if (!hubResults) items = boardItems;
       }

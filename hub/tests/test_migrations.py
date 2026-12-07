@@ -1440,7 +1440,7 @@ def test_avatar_size_draws_every_agents_generated_picture(engine: Engine) -> Non
     showing. The downgrade takes the generated pictures and the new table and column again."""
     from sqlalchemy import insert, inspect, select, update
 
-    from maity_hub import avatar_generated, avatars, clock, images
+    from maity_hub import avatar_generated, avatars, clock, image_tools
     from maity_hub import tables as t
     from tests import factory
 
@@ -1462,7 +1462,7 @@ def test_avatar_size_draws_every_agents_generated_picture(engine: Engine) -> Non
                 owner_id=ids[0],
                 source="uploaded",
                 data=uploaded,
-                etag=images.etag(uploaded),
+                etag=image_tools.etag(uploaded),
                 updated_at=clock.now(),
             )
         )
@@ -3157,3 +3157,254 @@ def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_req
     assert [tuple(r) for r in stored()] == [tuple(r) for r in after]
     migrate(engine, revision)  # a second run: no event rewritten, no second notice
     assert [tuple(r) for r in stored()] == [tuple(r) for r in after]
+
+
+def test_briefing_texts_copy_the_onboarding_briefing_and_stored_guides_and_keep_them(
+    engine: Engine,
+) -> None:
+    """§6.28: the revision copies each project's onboarding briefing into its `project` text,
+    with the setting's version, writer and time, and each project role's stored guide into
+    `guides.role.<name>`, its writer found by the stored handle; both stay where they were. The
+    new columns read their defaults on old rows. The downgrade drops the tables and columns and
+    leaves the setting and the guides, and the upgrade copies them again."""
+    from sqlalchemy import inspect, select, update
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261206104504_briefing_texts"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+    assert "briefing_text" not in inspect(engine).get_table_names()
+    owner = factory.human(engine, "o")
+    plain = factory.project(engine, "plain")
+    project_id = factory.project(engine, "alpha")
+    onboarding = {
+        "briefing": "Start with the README.",
+        "check_in_with": "coordinator",
+        "version": 3,
+        "by": {"id": owner, "handle": "o", "kind": "human"},
+        "updated_at": "2026-11-02T08:00:00Z",
+    }
+    roles = [
+        {"name": "legal", "base": "reviewer", "description": "", "guide": "You check.",
+         "guide_by": "o"},
+        {"name": "bare", "base": "coder", "description": "", "guide": "", "guide_by": None},
+        {"name": "lost", "base": "writer", "description": "", "guide": "Gone.",
+         "guide_by": "nobody"},
+        # A former handle of the author still finds them (§6.24).
+        {"name": "renamed", "base": "writer", "description": "", "guide": "Old name.",
+         "guide_by": "old-o"},
+        # A project role that kept a built-in role's name: its path would be the built-in
+        # role's, so it is not copied and keeps reading its stored guide.
+        {"name": "marketing", "base": "writer", "description": "", "guide": "Kept.",
+         "guide_by": "o"},
+    ]  # fmt: skip
+    flagged = factory.project(engine, "beta")  # a version that is a JSON boolean
+    with engine.begin() as conn:
+        row = conn.execute(select(t.project.c.settings).where(t.project.c.id == project_id))
+        settings = {**(row.scalar_one() or {}), "onboarding": onboarding}
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == project_id)
+            .values(settings=settings, roles=roles)
+        )
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == flagged)
+            .values(settings={"onboarding": {"briefing": "Beta.", "version": True}})
+        )
+        conn.execute(
+            t.handle_alias.insert().values(
+                human_id=owner, scope="human", handle="old-o", created_at=clock.now()
+            )
+        )
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        with engine.connect() as conn:
+            texts = {
+                (r.scope_id, r.path): r
+                for r in conn.execute(select(t.briefing_text).order_by(t.briefing_text.c.path))
+            }
+            versions = conn.execute(select(t.briefing_text_version)).all()
+            kept = conn.execute(
+                select(t.project.c.settings, t.project.c.roles).where(t.project.c.id == project_id)
+            ).one()
+            human = conn.execute(select(t.human.c.discuss_first).where(t.human.c.id == owner))
+            assert human.scalar_one() is False
+        assert set(texts) == {
+            (project_id, "project"),
+            (project_id, "guides.role.legal"),
+            (project_id, "guides.role.lost"),
+            (project_id, "guides.role.renamed"),
+            (flagged, "project"),
+        }
+        assert texts[(project_id, "guides.role.renamed")].by_id == owner
+        assert texts[(flagged, "project")].version == 1  # `true` is no version
+        assert all(scope_id != plain for scope_id, _ in texts)
+        text = texts[(project_id, "project")]
+        assert (text.scope, text.markdown, text.version) == ("project", onboarding["briefing"], 3)
+        assert (text.by_kind, text.by_id) == ("human", owner)
+        assert text.updated_at.isoformat().startswith("2026-11-02T08:00:00")
+        legal = texts[(project_id, "guides.role.legal")]
+        assert (legal.markdown, legal.version, legal.by_kind, legal.by_id) == (
+            "You check.", 1, "human", owner
+        )  # fmt: skip
+        lost = texts[(project_id, "guides.role.lost")]
+        assert (lost.by_kind, lost.by_id) == ("unknown", None)
+        assert len(versions) == 5
+        assert kept.settings["onboarding"] == onboarding and kept.roles == roles  # left in place
+        downgrade(engine, _before(engine, rev))
+        tables = inspect(engine).get_table_names()
+        assert not {"briefing_text", "briefing_text_version", "briefing_hold"} & set(tables)
+        for table in ("human", "membership"):
+            assert "discuss_first" not in {c["name"] for c in inspect(engine).get_columns(table)}
+        profile = {c["name"] for c in inspect(engine).get_columns("agent_profile")}
+        assert "project_texts" not in profile
+    migrate(engine)
+
+
+def test_avatar_size_source_takes_only_avatar_images_sources_and_the_upgrade_stops_on_another(
+    engine: Engine,
+) -> None:
+    """§6.10: `avatar_size.source` is checked as `avatar_image.source` is. A row the hub never
+    writes (here `motif`) stops the upgrade with its count and value and changes nothing; once
+    it is gone the upgrade adds the check, which then refuses such a row, and the downgrade
+    drops it again."""
+    from sqlalchemy import delete, insert, select
+
+    from maity_hub import tables as t
+    from tests.test_schema import CHECK_FAILED  # MariaDB: OperationalError 4025
+
+    rev = "20261207005429_avatar_size_sourc"
+    before = _before(engine, rev)
+    migrate(engine)
+    downgrade(engine, before)
+
+    def size(source: str, owner: str) -> Insert:
+        return insert(t.avatar_size).values(
+            owner_id=owner, source=source, size=64, base_etag="b", data=b"png", etag="e"
+        )
+
+    with engine.begin() as conn:
+        conn.execute(size("uploaded", "hum-kept"))
+        conn.execute(size("motif", "hum-odd"))
+        conn.execute(size("motif", "agt-odd"))
+    with pytest.raises(RuntimeError, match=r"2 row\(s\) whose source .*: 'motif'\. The hub"):
+        migrate(engine, rev)
+    assert current_revision(engine) == before
+    with engine.begin() as conn:
+        conn.execute(delete(t.avatar_size).where(t.avatar_size.c.source == "motif"))
+    migrate(engine, rev)
+    with engine.connect() as conn:
+        kept = conn.execute(select(t.avatar_size.c.owner_id, t.avatar_size.c.source)).all()
+    assert [tuple(r) for r in kept] == [("hum-kept", "uploaded")]
+    for source in ("forge", "generated"):
+        with engine.begin() as conn:
+            conn.execute(size(source, f"hum-{source}"))
+    # The constraint's name in the error, so that no other failure passes for it.
+    with pytest.raises(CHECK_FAILED, match="ck_avatar_size_source"), engine.begin() as conn:
+        conn.execute(size("motif", "hum-odd"))
+    downgrade(engine, before)
+    with engine.begin() as conn:  # the check is gone with the downgrade
+        conn.execute(size("motif", "hum-odd"))
+        conn.execute(delete(t.avatar_size).where(t.avatar_size.c.source == "motif"))
+    migrate(engine)
+    assert current_revision(engine) == head_revision(engine)
+
+
+def test_a_pictures_source_is_checked_exactly_and_the_upgrade_stops_on_a_padded_one(
+    engine: Engine,
+) -> None:
+    """§6.10: `avatar_image.source` and `avatar_size.source` are checked exactly on every
+    engine. MariaDB's binary collation pads, so its old check took `'forge '` for `forge`: there
+    such rows stop the upgrade, each value with its own count and the exact `forge` rows not
+    named, and nothing changes. PostgreSQL and SQLite refuse the padded value with the old check
+    already, so their checks pass without the fix as well; only the MariaDB jobs show the old
+    check letting it through. (SQLite stores the rows with its check switched off, so that the
+    upgrade's refusal runs there too.) After the upgrade a padded source and `motif` are refused
+    by name on every engine, the three sources still pass, and the downgrade brings the old
+    check back."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import delete, insert, select
+
+    from maity_hub import tables as t
+    from tests.test_schema import CHECK_FAILED  # MariaDB: OperationalError 4025
+
+    rev = "20261207025158_avatar_source_exa"
+    before = _before(engine, rev)
+    migrate(engine)
+    downgrade(engine, before)
+    pads = engine.dialect.name in ("mariadb", "mysql")
+    now = datetime(2026, 12, 7, tzinfo=UTC)
+
+    def image(source: str, owner: str) -> Insert:
+        return insert(t.avatar_image).values(
+            owner_id=owner, source=source, data=b"png", etag="e", updated_at=now
+        )
+
+    def size(source: str, owner: str) -> Insert:
+        return insert(t.avatar_size).values(
+            owner_id=owner, source=source, size=64, base_etag="b", data=b"png", etag="e"
+        )
+
+    checks = ((image, "ck_avatar_image_source"), (size, "ck_avatar_size_source"))
+
+    def drop(*owners: str) -> None:
+        # By owner: on MariaDB `source = 'forge '` matches `forge` as well.
+        with engine.begin() as conn:
+            for table in (t.avatar_image, t.avatar_size):
+                conn.execute(delete(table).where(table.c.owner_id.in_(owners)))
+
+    with engine.begin() as conn:
+        conn.execute(image("forge", "hum-exact"))
+        conn.execute(size("forge", "hum-exact"))
+    if not pads:  # PostgreSQL and SQLite compare exactly already
+        for build, name in checks:
+            with pytest.raises(CHECK_FAILED, match=name), engine.begin() as conn:
+                conn.execute(build("forge ", "hum-padded"))
+    sqlite = engine.dialect.name == "sqlite"
+    if pads or sqlite:  # MariaDB's old check lets them in; SQLite can be told to skip it
+        with engine.begin() as conn:
+            if sqlite:  # only to run the upgrade's refusal on SQLite as well
+                conn.exec_driver_sql("PRAGMA ignore_check_constraints = ON")
+            conn.execute(image("forge ", "hum-padded"))
+            conn.execute(size("forge ", "hum-padded"))
+            conn.execute(size("generated  ", "agt-padded"))
+            if sqlite:
+                conn.exec_driver_sql("PRAGMA ignore_check_constraints = OFF")
+        stopped = (
+            r"avatar_image holds 1 row\(s\): 'forge ' \(1\); avatar_size holds 2 row\(s\):"
+            r" 'forge ' \(1\), 'generated  ' \(1\)\. The hub writes none"
+        )
+        with pytest.raises(RuntimeError, match=stopped):
+            migrate(engine, rev)
+        assert current_revision(engine) == before
+        drop("hum-padded", "agt-padded")
+    migrate(engine, rev)
+    with engine.connect() as conn:
+        for table in (t.avatar_image, t.avatar_size):
+            kept = conn.execute(select(table.c.owner_id, table.c.source)).all()
+            assert [tuple(r) for r in kept] == [("hum-exact", "forge")]
+    # The constraint's name in the error, so that no other failure passes for it.
+    for build, name in checks:
+        for source in ("forge ", "generated  ", "motif"):
+            with pytest.raises(CHECK_FAILED, match=name), engine.begin() as conn:
+                conn.execute(build(source, "hum-padded"))
+        with engine.begin() as conn:
+            for source in ("uploaded", "generated"):
+                conn.execute(build(source, f"hum-{source}"))
+    downgrade(engine, before)
+    if pads:  # the old, padding check again
+        for build, _ in checks:
+            with engine.begin() as conn:
+                conn.execute(build("forge ", "hum-padded"))
+    for build, name in checks:
+        with pytest.raises(CHECK_FAILED, match=name), engine.begin() as conn:
+            conn.execute(build("motif", "hum-odd"))
+    drop("hum-padded", "hum-exact", "hum-uploaded", "hum-generated")
+    migrate(engine)
+    assert current_revision(engine) == head_revision(engine)

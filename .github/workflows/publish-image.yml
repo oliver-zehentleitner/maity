@@ -34,29 +34,19 @@ concurrency:
 
 jobs:
   # On a v* tag, the release's standard before anything is built: ci-ok of the
-  # push to main for the tagged commit, hub-mariadb on the same hub files.
+  # push to main for the tagged commit, hub-mariadb on the same hub files
+  # (release-gate.yml, the one gate of the three release workflows).
   gate:
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    runs-on: ubuntu-latest
-    # ci takes about an hour, hub-mariadb about 40 minutes and may queue behind
-    # another run: the wait covers a tag pushed right after its merge.
-    timeout-minutes: 240
+    uses: ./.github/workflows/release-gate.yml
     permissions:
       actions: read # the runs of ci and hub-mariadb
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # the commits hub-mariadb tested (their hub files), and the ancestry release_gate.py reads
-          persist-credentials: false
-
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: python tools/release_gate.py --sha "$GITHUB_SHA" --mariadb --upgrade-page --wait-minutes 230
+    with:
+      hub: true
+      # ci takes about an hour, hub-mariadb about 40 minutes and may queue behind
+      # another run: the wait covers a tag pushed right after its merge.
+      timeout-minutes: 240
 
   image:
     needs: gate
@@ -66,6 +56,9 @@ jobs:
       needs.gate.result == 'success' &&
       github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
+    # Two builds without a cache (the check's and the push's, with SBOM and provenance) where
+    # ci's hub-image job makes one in its 30: the push must not be cut off part-way.
+    timeout-minutes: 60
     environment: ghcr
     permissions:
       contents: read
@@ -166,6 +159,7 @@ jobs:
   sign:
     needs: image
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
     environment: ghcr
     permissions:
       packages: write # the signature is stored next to the image

@@ -474,7 +474,11 @@ first (so a first read's one-time write is not row cost), then 3 rows and 27 mor
 showing exactly 27 more rows, the statements on the sync engine the same both times. SQLite's
 `PRAGMA query_only`, which `db.read_transaction` switches on a pooled connection whose last use
 was a write, is not counted: which connection the pool hands out decides it, not the rows
-(seen with a minute between the two counts). A seed must reach the code that runs per row:
+(seen with a minute between the two counts). Since 2026-12-07 (tsk-nx6k6yph7ep3) that rule is
+`tests/statements.counts`, and every counter of the cost tests (`count_statements`,
+`count_executions`, the load tests' counts) applies it, not only this one. Only
+`test_server_timing` counts a `PRAGMA` (`pragmas=True`): it compares with the hub's own count in
+`Server-Timing`, which sees the same `PRAGMA`, so nothing there depends on the pool. A seed must reach the code that runs per row:
 an enrollment with an empty `attach` reads no project names, so that test attaches one. And
 its first 3 rows must already hold every kind the 30 hold: a view reads each kind once, so a
 kind that comes only with the 27 adds a statement that is no row cost. The overview's reports

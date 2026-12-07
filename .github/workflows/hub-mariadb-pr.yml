@@ -27,6 +27,7 @@ on:
       - "hub/src/maity_hub/auth/sign_in_settings.py"
       - "hub/src/maity_hub/auth/single_use.py"
       - "hub/src/maity_hub/avatars.py"
+      - "hub/src/maity_hub/briefing_firewall.py"
       - "hub/src/maity_hub/briefings.py"
       - "hub/src/maity_hub/chat_access.py"
       - "hub/src/maity_hub/chat_gate.py"
@@ -93,6 +94,7 @@ on:
       - "hub/tests/test_rekey.py"
       - "hub/tests/test_runner_revoke.py"
       - "hub/tests/test_second_factor_daily.py"
+      - "hub/tests/test_sessions.py"
       - "hub/tests/test_settings_race.py"
       - "hub/tests/test_subtasks.py"
       # MariaDB's left-to-right UPDATE SET: the claim release and its tests (review A3105)

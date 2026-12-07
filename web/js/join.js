@@ -666,18 +666,9 @@ window.Maity = window.Maity || {};
         offer("join", M.t("join.platform.join")),
         offer("posix", M.t("join.platform.posix")),
         offer("windows", M.t("join.platform.windows")));
-      const copy = h("button", {
-        type: "button",
-        onclick: async () => {
-          try {
-            // The instruction first, a blank line, then the line (§3.1): one message.
-            await navigator.clipboard.writeText(j.instruction ? j.instruction + "\n\n" + j.paste_lines[platform] : j.paste_lines[platform]);
-            copy.textContent = M.t("join.copy.done");
-          } catch (err) {
-            copy.textContent = M.t("join.copy.failed");
-          }
-        },
-      }, M.t("join.copy.label"));
+      // The instruction first, a blank line, then the line (§3.1): one message.
+      const copy = M.dom.copyButton(() => (j.instruction ? j.instruction + "\n\n" + j.paste_lines[platform] : j.paste_lines[platform]), {
+        label: M.t("join.copy.label"), done: () => M.t("join.copy.done"), failed: () => M.t("join.copy.failed") });
       const again = h("button", { type: "button", onclick: () => { showForm(); agentSelect.focus(); } }, M.t("join.line.again"));
       append(clear(body), h("div", { class: "join-result" },
         h("p", null, h("strong", null, M.t("join.line.paste", { time: formatTime(j.expires_at) }))),
@@ -756,7 +747,7 @@ window.Maity = window.Maity || {};
           if (bossSaid) append(status.el, " ", h("span", { class: "flag join-reports-said" }, bossWaits ? bossSaid : M.t("join.reports.kept", { said: bossSaid })));
         };
         say();
-        const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+        const fields = M.dom.invalidFields(err) || {};
         if (fields.handle === "taken" && agent.handle) { refused.add(agent.handle); checkHandle(); handle.focus(); }
         // Join fields for a profile the list on screen took for one not here yet: the members
         // are read again, the button held until then.
@@ -944,7 +935,7 @@ window.Maity = window.Maity || {};
           // Closed meanwhile: its refusal is not the newer form's to say.
           if (mine !== submission) return;
           if (err.code === "cancelled") { status.done(); sayBoss(); return; }
-          const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+          const fields = M.dom.invalidFields(err) || {};
           const why = fields.handle;
           const d = err.details || {};
           const takeover = ["takes_over", "handover"].find((f) => Object.hasOwn(TAKEOVER_REFUSALS, f + ":" + fields[f]));

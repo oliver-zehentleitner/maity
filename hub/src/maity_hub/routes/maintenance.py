@@ -60,11 +60,15 @@ def put_window(request: Request, caller: HumanCaller, body: WindowBody) -> JSONR
     text = body.text.strip()
     with events.transaction(engine_of(request)) as conn:
         _admin(conn, caller)
-        row = maintenance.current(conn)
-        errors = maintenance.check({"from": body.from_, "until": body.until, "text": text}, row)
+        # One time and one read of the window for the check and the write: a running window
+        # that ends between two reads would pass the check as running and be written as new.
+        now = clock.now()
+        row = maintenance.current(conn, now)
+        fields = {"from": body.from_, "until": body.until, "text": text}
+        errors = maintenance.check(fields, row, now)
         if errors:
             raise invalid(errors)
-        saved = maintenance.put(conn, body.from_, body.until, text, caller.principal_id)
+        saved = maintenance.put(conn, row, body.from_, body.until, text, caller.principal_id, now)
         return JSONResponse({"window": maintenance.view(saved, admin=True)})
 
 

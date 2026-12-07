@@ -12,6 +12,8 @@ import fakehub
 import pytest
 
 from maity import cli, state
+from maity import session as session_module
+from maity.commands import wait as wait_module
 
 
 def _stored(joined: Path, **values: str) -> None:
@@ -22,13 +24,13 @@ def test_an_own_change_of_model_is_one_line_before_the_packet(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _stored(joined, model="opus")
-    assert cli.main(["resume", "--model", "sonnet"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--model", "sonnet"]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert out.startswith("Model changed: opus -> sonnet, your lead is told.\n")
     assert fake.signed()[-1].json()["model"] == "sonnet"
     assert state.load_state(joined)["model"] == "sonnet"
     # the next resume runs the same model: nothing to say
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
     assert "Model changed" not in capsys.readouterr().out
 
 
@@ -36,14 +38,14 @@ def test_no_line_without_a_change_a_previous_model_or_in_json(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _stored(joined, model="opus")
-    assert cli.main(["resume", "--model", "opus"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--model", "opus"]) == session_module.EXIT_OK
     assert "Model changed" not in capsys.readouterr().out
-    assert cli.main(["resume", "--model", "sonnet", "--json"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--model", "sonnet", "--json"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out)["session"]  # the output stays JSON
     data = state.load_state(joined)
     data.pop("model", None)
     state.save_state(joined, data)  # no model known before: the first one is no change
-    assert cli.main(["resume", "--model", "haiku"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--model", "haiku"]) == session_module.EXIT_OK
     assert "Model changed" not in capsys.readouterr().out
 
 
@@ -60,14 +62,16 @@ def test_a_model_change_event_is_read_as_words() -> None:
             "session_id": "ses-1",
         },
     }
-    assert cli._event_line(event) == ("#41 session_model_changed agt-w: Claude Code/opus -> Codex")
+    assert wait_module._event_line(event) == (
+        "#41 session_model_changed agt-w: Claude Code/opus -> Codex"
+    )
     bare = {**event, "payload": {"from": None, "to": {}}}
-    assert cli._event_line(bare) == "#41 session_model_changed agt-w: ? -> ?"
+    assert wait_module._event_line(bare) == "#41 session_model_changed agt-w: ? -> ?"
 
 
 def test_the_standing_of_an_author_is_in_the_line() -> None:
     def line(**actor: object) -> str:
-        return cli._event_line({"seq": 7, "kind": "message", "actor": actor})
+        return wait_module._event_line({"seq": 7, "kind": "message", "actor": actor})
 
     assert line(trust="guest", cross_owner=True) == "#7 message (guest, other owner)"
     assert line(trust="member", cross_owner=False) == "#7 message"
@@ -91,15 +95,17 @@ def test_an_unread_nudge_names_the_chat_and_the_command() -> None:
         "subject": {"type": "conversation", "id": "cnv-7"},
         "payload": payload,
     }
-    assert cli._event_line(event) == (
+    assert wait_module._event_line(event) == (
         '#90 chat_unread: 3 unread in "Release go/no-go": maity chat cnv-7'
     )
     untitled = {**event, "payload": {**payload, "conversation": {"id": "cnv-7"}}}
-    assert cli._event_line(untitled) == "#90 chat_unread: 3 unread in cnv-7: maity chat cnv-7"
+    assert (
+        wait_module._event_line(untitled) == "#90 chat_unread: 3 unread in cnv-7: maity chat cnv-7"
+    )
     # A title is the humans' text: an escape sequence cannot reach the terminal through it
-    # (`onboarding.inline` escapes control, bidi and tag characters; a tab it keeps, by design).
+    # (`textsafe.inline` escapes control, bidi and tag characters; a tab it keeps, by design).
     hostile = {
         **event,
         "payload": {**payload, "conversation": {"id": "cnv-7", "title": "a\x1b[2Jb"}},
     }
-    assert "\x1b" not in cli._event_line(hostile)
+    assert "\x1b" not in wait_module._event_line(hostile)

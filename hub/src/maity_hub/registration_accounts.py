@@ -13,7 +13,6 @@ the hourly cap).
 from __future__ import annotations
 
 import logging
-import re
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -25,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 from maity_hub import (
     campaigns,
+    catalog,
     clock,
     handle_register,
     handles,
@@ -41,14 +41,13 @@ from maity_hub.admin import instance_admin_id
 from maity_hub.auth import passwords, sessions
 from maity_hub.ids import new_id
 from maity_hub.mail.text import quoted
-from maity_hub.models import HANDLE_PATTERN
 from maity_hub.notifications import records
-from maity_hub.plain_text import plain_name
+from maity_hub.plain_text import display_name_ok
+from maity_hub.text_language import text_language
 
 WRONG_PASSWORDS_BEFORE_VOID = 5  # §2.7.3
 PENDING_ACCOUNT_FOR = timedelta(days=30)  # undecided, then deleted (§2.7.5)
 BLOCK_FOR = timedelta(days=30)  # after a rejection or an expiry (§16.4)
-DISPLAY_NAME_MAX = 64
 REASON_MAX = 1024
 PENDING_PAGE = "/account/pending"
 # A `registration_lock` key no address can be (it has no `@`): the instance-wide budget.
@@ -56,7 +55,6 @@ BUDGET_LOCK = "*new-accounts-per-hour*"
 # The tables with a `human_id` that a removed pending account leaves alone: its decision
 # stays with the registration, and a pending account holds no membership.
 KEPT_FOR_THE_RECORD = ("account_registration", "membership")
-_HANDLE = re.compile(HANDLE_PATTERN)
 log = logging.getLogger(__name__)
 
 
@@ -115,16 +113,14 @@ def _blocked(conn: Connection, normalized: str, now: Any) -> bool:
 def check_names(conn: Connection, handle: str, display_name: str) -> dict[str, str]:
     """§2.7.4: the handle's syntax and uniqueness among humans, the display name."""
     errors: dict[str, str] = {}
-    if not _HANDLE.fullmatch(handle):
+    if not handles.FORMAT.fullmatch(handle):
         errors["handle"] = "invalid"
-    elif paths.handle_reserved(handle) or handles.held_for_instance(conn, handle):
-        # a first segment of the hub or the dashboard (§16.11), or held for the operator's
-        # token (§11.4)
-        errors["handle"] = "reserved"
-    elif handles.holder(conn, handles.HUMANS, handle) is not None:
-        # a human's or an organisation's handle, or a human's alias (§6.24, §6.26)
-        errors["handle"] = "taken"
-    if not 1 <= len(display_name) <= DISPLAY_NAME_MAX or not plain_name(display_name):
+    # `reserved`: a first segment of the hub or the dashboard (§16.11), or held for the
+    # operator's token (§11.4); `taken`: a human's or an organisation's handle, or a human's
+    # alias (§6.24, §6.26).
+    elif refused := handles.refusal(conn, None, handle):
+        errors["handle"] = refused
+    if not display_name_ok(display_name):
         errors["display_name"] = "invalid"
     return errors
 
@@ -196,7 +192,7 @@ def complete(
     terms = resolved.value("terms")
     if terms is not None and terms_seen != terms["version"]:
         return Completion("terms_changed")  # nothing created, no acceptance (§2.7.2)
-    if _HANDLE.fullmatch(handle):
+    if handles.FORMAT.fullmatch(handle):
         handles.lock(conn, handles.HUMANS, handle)  # a rename to it waits for this account (§6.24)
     errors = check_names(conn, handle, display_name)
     if terms is not None and not terms_accepted:
@@ -371,14 +367,14 @@ def approve(conn: Connection, row: Any, by: str, hub: Any) -> None:
     # account record is no notification (§18.1).
     records.write(conn, row.human_id, "registration_approved", {"human": row.human_id, "by": by})
     if row.address:
+        words = catalog.section("registration_mail", text_language(conn, row.human_id))
         _mail(
             conn,
             hub,
             row.address,
             row.human_id,
-            "[Maity] Your Maity account is approved",
-            f"Your Maity account on {hub.public_url} is approved.\n\n"
-            f"Sign in: {hub.public_url}/login\n",
+            words["approved_subject"],
+            words["approved"].format(url=hub.public_url, login=f"{hub.public_url}/login"),
         )
 
 
@@ -394,6 +390,8 @@ def remove(
     a rejection (`by`, `reason`) or an expiry (§2.7.5). The row keeps the decision and
     the reason, no longer the address or where the request came from."""
     now = clock.now()
+    # The language of the mail below (§6.2), read while the account and its settings exist.
+    language = text_language(conn, row.human_id)
     # What the account itself has made, whatever the table: its sessions, records, devices,
     # its settings row (which holds the address's claim), the mail waiting for it and the
     # state of the notification mail. A pending account holds no project or membership.
@@ -416,28 +414,25 @@ def remove(
         )
     )
     if row.address:  # the address was read before the row forgot it
-        _mail(conn, hub, row.address, None, *_ending(status, reason, hub.public_url))
+        _mail(conn, hub, row.address, None, *_ending(status, reason, hub.public_url, language))
 
 
-def _ending(status: str, reason: str | None, public_url: str) -> tuple[str, str]:
+def _ending(status: str, reason: str | None, public_url: str, language: str) -> tuple[str, str]:
     """Subject and body of the mail that tells the person their pending account is gone
-    (§2.7.5): the operator's `reason` on a rejection, as plain text (§18.5); "was not
-    approved in time" on an expiry. Neither says more about the instance than its address."""
+    (§2.7.5), in `language`: the operator's `reason` on a rejection, as plain text (§18.5);
+    "was not approved in time" on an expiry. Neither says more about the instance than its
+    address."""
+    words = catalog.section("registration_mail", language)
     if status == "rejected":
         # The operator's words, defanged: the hub's own address is the only link (§18.5).
-        why = f"The operator gave this reason: {quoted(reason)}\n\n" if reason else ""
-        return (
-            "[Maity] Your Maity account was not approved",
-            f"Your request for a Maity account on {public_url} was not approved, and the "
-            f"account was deleted.\n\n{why}"
-            "This address cannot register there again for 30 days.\n",
+        # Each a whole text of the catalog, with the reason and without: none is built from pieces.
+        body = (
+            words["rejected"].format(url=public_url, reason=quoted(reason))
+            if reason
+            else words["rejected_no_reason"].format(url=public_url)
         )
-    return (
-        "[Maity] Your Maity account was not approved in time",
-        f"Your request for a Maity account on {public_url} was not approved in time, and "
-        "the account was deleted after 30 days.\n\n"
-        "This address cannot register there again for 30 days.\n",
-    )
+        return words["rejected_subject"], body
+    return words["expired_subject"], words["expired"].format(url=public_url)
 
 
 def _mail(

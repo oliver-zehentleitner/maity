@@ -695,7 +695,7 @@ hub has to keep.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the card's scope (tsk-enpbgadqgmbr: "a command or documented step that copies the existing files from the volume into the bucket, idempotent"), the coordinator's request of 2026-11-03 for a one-off copy that checks the digest, the operator's question of 2026-11-03 whether the hub would read through instead, the reviews of #1282 on 2026-11-03 (an overwritten object, an unreadable folder, deleted attachments copied back, what the check after a put compares, a deletion while the hub still serves from the volume); `attachment_store.copy_local_to_s3`, `cli._copy_to_s3`
+**Source:** the card's scope (tsk-enpbgadqgmbr: "a command or documented step that copies the existing files from the volume into the bucket, idempotent"), the coordinator's request of 2026-11-03 for a one-off copy that checks the digest, the operator's question of 2026-11-03 whether the hub would read through instead, the reviews of #1282 on 2026-11-03 (an overwritten object, an unreadable folder, deleted attachments copied back, what the check after a put compares, a deletion while the hub still serves from the volume); the lead's decision on tsk-8axntrksjmwx (2026-12-06: the copy enforces the upload's cap and stays, since self-hosted hubs may still move from a volume to a bucket); `attachment_store.copy_local_to_s3`, `cli._copy_to_s3`
 **Revisit when:** a deployment's volume is too large to copy while the hub serves, or a second migration (between buckets) is needed
 **See:** replicas.md#attachments-move-to-s3-compatible-object-storage — a70d7269-a0a9-45aa-94c5-54715f112c10 — as of 2026-11-03
 
@@ -727,7 +727,10 @@ the last run left it: one more run with `--apply` cleans it, or the bucket's pre
 upload past its 24 hours that the sweep has not removed yet still has its row and is copied;
 once the hub's sweep has expired the row, the object has no row and goes like any other. After each put one HEAD
 compares the size and the metadata the put wrote, not the bytes: reading every object back would
-double the traffic. Each file is read whole, at most `FILE_CAP` like an upload. A folder no
+double the traffic. Each file is read whole, at most the cap an upload has (`ATTACHMENT_CAP`,
+10 MiB): its size is checked on the open file before a byte is read, and a larger file, or one
+that grows past the cap while it is read, is not copied but counted as failed and named in the
+log by its key; no upload could have stored it, and once in the bucket the hub would serve it. A folder no
 project has (`lost+found` on an ext4 volume) is left alone before its keys are read, as the sweep
 does, and named in the log: counted as failed, it ended every clean run with exit 1. A project's
 folder or a file the pod cannot read counts as failed, and the copy goes on.
@@ -757,6 +760,8 @@ bucket is what the hub serves.
   path two removals; the copy's own clean-up reaches the same state at each run.
 - **Comparing by the ETag:** it is an MD5 of the bytes only for a single-part upload without
   server-side encryption by a managed key, which not every bucket guarantees.
+- **Removing the copy once production serves from the bucket:** self-hosted hubs
+  may still move from a volume to a bucket, and the copy is their way there (2026-12-06).
 
 ## Connections: a per-pod pool sized to the database, PgBouncer only in session mode until prepared statements are off
 

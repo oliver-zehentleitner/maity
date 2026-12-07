@@ -13,7 +13,16 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, events, invitation_mail, invitations, registration, registration_mail
+from maity_hub import (
+    access,
+    clock,
+    events,
+    invitation_mail,
+    invitations,
+    registration,
+    registration_mail,
+    seats,
+)
 from maity_hub import tables as t
 from maity_hub.auth import email_links
 from maity_hub.auth.caller import SESSION_COOKIE, session_id_hash
@@ -114,6 +123,32 @@ def kinds(engine: Engine) -> list[Any]:
                 select(t.event).where(t.event.c.kind.in_(invitations.KINDS)).order_by(t.event.c.seq)
             )
         )
+
+
+def test_the_admin_team_humans_hear_of_an_invitation_and_of_a_seat(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """`access.admin_humans`: every active human with trust `owner` or `admin`, never a
+    proxy, in the order they joined; the audience of an invitation and of a seat's reset."""
+    pid = project_id(migrated)
+    admin = factory.human(migrated, "an-admin")
+    proxy = factory.human(migrated, "a-proxy")
+    plain = factory.human(migrated, "a-member")
+    gone = factory.human(migrated, "gone-admin")
+    factory.membership(migrated, pid, "coder", trust="admin", human_id=admin)
+    factory.membership(migrated, pid, "proxy", trust="admin", human_id=proxy)
+    factory.membership(migrated, pid, "coder", trust="member", human_id=plain)
+    factory.membership(migrated, pid, "coder", trust="admin", human_id=gone)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.human_id == gone).values(active=None)
+        )
+    expected = [f"member:{owner.id}", f"member:{admin}"]
+    with migrated.connect() as conn:
+        assert access.admin_humans(conn, pid) == expected
+        also = invitations.audience(conn, pid, f"member:{admin}", f"member:{plain}")
+        assert also == [*expected, f"member:{plain}"]
+        assert seats._deciders(conn, pid) == expected
 
 
 # --- issue, list, revoke ----------------------------------------------------------------

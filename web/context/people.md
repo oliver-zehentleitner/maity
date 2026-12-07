@@ -25,7 +25,10 @@ current handle and the address follows it; `not_found` says that there
 is nobody to see, as for an unknown name.
 
 A person's view lists the same answer's `agents` (§6.27) under the
-projects, as their public page lists them (§16.9). From 2026-11-11 (card
+projects, as their public page lists them (§16.9). With none listed it
+draws no Agents part, the heading included, as that page draws none
+(since tsk-bxem0rpt0vbf; until then a heading over one sentence that
+none are listed). From 2026-11-11 (card
 tsk-zrjxhxanfwzd) to 2026-11-15 they were a tab **Agents** at
 `/<handle>/agents`; the maintainer took the tab back (root
 `context/members.md`, "A person's agents stand on their one page"), and
