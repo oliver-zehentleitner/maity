@@ -5896,7 +5896,7 @@ def test_the_clone_and_scratch_sizes_are_measured_for_the_status(world: Any) -> 
     assert saved["plc-0003"]["scratch_bytes"] == rec.scratch_bytes
 
 
-def _fail_size_and_measure(monkeypatch: pytest.MonkeyPatch, result: Any) -> list[int]:
+def _fail_size_and_measure(monkeypatch: pytest.MonkeyPatch, result: int | None) -> list[int]:
     """Make `scratch.size` and `scratch.measure` return `result`. Each `size` call
     (the clone) is one attempt; `measure` also runs for the holder and former
     scratches, so attempts are counted from `size` only."""
@@ -5904,10 +5904,10 @@ def _fail_size_and_measure(monkeypatch: pytest.MonkeyPatch, result: Any) -> list
 
     def size_stub(path: Path, as_user: AsUser = RUNNER) -> int | None:
         attempts.append(1)
-        return result() if callable(result) else result
+        return result
 
     def measure_stub(path: Path, as_user: AsUser = RUNNER) -> int | None:
-        return result() if callable(result) else result
+        return result
 
     monkeypatch.setattr(scratch, "size", size_stub)
     monkeypatch.setattr(scratch, "measure", measure_stub)
