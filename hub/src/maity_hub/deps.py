@@ -253,6 +253,11 @@ PENDING_MAY = Calls(
     ("GET", "/auth/sessions"),
     ("POST", "/auth/sessions/end-others"),
     ("POST", "/auth/password"),
+    # Finishing its second factor (§2.8.2): where the mail is the second factor every
+    # sign-in owes that step, a pending account's too, and so does its password change
+    # (§2.8.4). The verify makes the restricted session, nothing more.
+    ("POST", "/auth/second-factor/verify"),
+    ("POST", "/auth/second-factor/email"),
     # Its own session by id; `:path` keeps the check it has always been, anything below
     # `/auth/sessions/` (no other DELETE route is there).
     ("DELETE", "/auth/sessions/{public_id:path}"),

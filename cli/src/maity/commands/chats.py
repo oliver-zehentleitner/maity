@@ -25,6 +25,7 @@ from maity.commands.common import (
     _placement_clone,
     _post_with,
     _wait_cursor,
+    _whole,
 )
 from maity.session import (
     EXIT_ERROR,
@@ -111,10 +112,7 @@ def _read_on(session: Session, conversation: str, after: int) -> list[dict[str, 
         after = last
 
 
-def _chat_limit(value: str) -> int:
-    if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= CHAT_PAGE_MAX:
-        raise argparse.ArgumentTypeError(f"--limit is 1 to {CHAT_PAGE_MAX}, not {value!r}")
-    return int(value)
+_chat_limit = _whole(1, CHAT_PAGE_MAX, "_chat_limit")
 
 
 def _unread_direct(

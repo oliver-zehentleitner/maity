@@ -94,6 +94,22 @@ def humans_only(message: str) -> ApiError:
     return ApiError(403, "forbidden", message, {"reason": "humans_only"})
 
 
+def runner_owner_only(message: str) -> ApiError:
+    """A call only the runner's side makes (§15.6): `message` says which, a placement or the
+    answer to a placement's consent request."""
+    return ApiError(403, "forbidden", message, {"reason": "runner_owner_only"})
+
+
+def action_needs_owner() -> ApiError:
+    """A proxy's call, for anyone but a human with trust `owner` acting directly (§2.3, §7)."""
+    return ApiError(
+        403,
+        "forbidden",
+        "only a human with trust owner answers a proxy's call, directly",
+        {"reason": "action_needs_owner"},
+    )
+
+
 def not_found() -> ApiError:
     return ApiError(404, "not_found", "no such resource")
 
