@@ -39,3 +39,61 @@ and then deletes it show the agents it covered (#1970, A1340).
   `chat_access`: `forget_agent` and `forget_human` are reached from the
   profile and account deletions far away; a context variable reset in
   `finally` reaches them without changing those signatures.
+
+## The history trims once per owner at the end of a write, before its COMMIT
+
+**Id:** f2f40e30-53b2-46cd-9718-2fafcbe6de97
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-0erk8std8nsb (audit round 3), our analysis nte-a65je8pr7cew and the lead's go of 2026-12-07 (seq 290828): an explicit end-of-write trim in the same transaction, once per owner touched, no post-commit hook, no sampling
+**Revisit when:** `KEPT` stops being a plain cap on the newest items (a cap by age, or per kind), `n` stops growing with every insert, or the writes of the lists get one shared transaction helper that could hold the flush
+**See:** https://github.com/oliver-zehentleitner/maity — 4b65c2c2-b020-484f-b430-ab0cdd707c6b — as of 2026-12-07
+
+`_write` used to call `_trim` after every item, and each trim scans the
+owner's items with `ORDER BY n DESC OFFSET KEPT-1`. A write that touches
+many entries paid that scan per item: a deny narrowing up to
+`MAX_ENTRIES` allows, an expiry pass of N entries, an answer with k
+ticked agents (k created and one answer), an account's deletion across
+other owners. Now an item only notes its owner in `conn.info`, and the
+outermost `flushing` on the connection trims each noted owner once when
+the write is done, still inside its transaction. The entry points of the
+writes (`chat_access.create_allow`, `patch_allow`, `create_deny`,
+`delete_entry`, `forget_human`, `forget_agent`, `chat_gate.owner_yes`
+and `lapse`, `chat_request.settle`) carry `@flushes`, and `one_write`
+opens a `flushing` itself; nested ones trim only at the outermost.
+
+**Reason:** `n` is unique and grows with each insert, and only the
+write itself adds items for its owners while it holds the owner's row
+(`chat_access._lock`), so the newest `KEPT` at the end are exactly the
+items a trim after each one would have left: the same rows go, in one
+scan per owner instead of one per item. Trimming before COMMIT keeps
+the cap a property of every committed state: under READ COMMITTED
+(db.py) and SQLite's serialized writes no reader sees more than `KEPT`
+items of an owner. To make the trim hard to forget, `_write` refuses an
+item outside a `flushing` (RuntimeError): a new write path without
+`@flushes` fails at its first item in any test that reaches it, rather
+than silently growing the history. `conn.info` and not a `ContextVar`,
+like `chat_request.deferred`: the pending owners belong to the
+transaction on that connection, not to the task.
+
+**Rejected alternatives:**
+- A post-commit hook (`after_commit` / an on-commit trim): a reader
+  between the COMMIT and the trim sees more than `KEPT` items, and a
+  failure of the trim is no longer part of the write; the lead ruled it
+  out.
+- Trimming only on some writes (sampling, every n-th item): the cap
+  would hold only roughly, and the export (§2.9) would carry more than
+  the contract says.
+- A trim inside SQLAlchemy's `commit` event: the writes open their
+  transactions in many places (`engine.begin()`, `events.transaction`),
+  and running statements from inside the commit event is fragile; the
+  explicit flush at the entry points plus the refusal in `_write` is
+  as hard to forget and visible in the code.
+
+**Unchanged:** `forget_agent`, `forget_human` and an account's
+deletion write items for other owners without taking those owners'
+`_lock`, so a concurrent write of such an owner may interleave its
+items with theirs. That race predates this change and is not widened by
+it (each transaction still trims its owners before its own COMMIT);
+fixing it is not part of this card.
