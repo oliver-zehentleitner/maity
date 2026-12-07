@@ -15,6 +15,7 @@ import fakehub
 import pytest
 
 from maity import cli, hub, state
+from maity import session as session_module
 
 
 def test_ids_from_the_join_exchange_s_headers_are_validated(
@@ -32,7 +33,7 @@ def test_ids_from_the_join_exchange_s_headers_are_validated(
     code = cli.main(line)
     captured = capsys.readouterr()
     out = captured.out + captured.err
-    assert code == cli.EXIT_OK, out
+    assert code == session_module.EXIT_OK, out
     directory = state.resolve_state_dir()
     saved = state.load_state(directory)
     assert (saved["credential_id"], saved["member_id"], saved["project"]) == (None, None, None)
@@ -158,7 +159,7 @@ def test_the_hub_help_in_a_charset_that_cannot_decode_is_a_clean_error(
     the one error line, not a traceback."""
     monkeypatch.setenv("MAITY_STATE_DIR", str(tmp_path / "no-state"))  # before a join
     fake.help_type = f"text/plain; charset={charset}"
-    assert cli.main(["help", "--hub", fake.url]) != cli.EXIT_OK
+    assert cli.main(["help", "--hub", fake.url]) != session_module.EXIT_OK
     captured = capsys.readouterr()
     assert f"names an unknown charset ({charset})" in captured.err
     assert "Traceback" not in captured.out + captured.err
@@ -174,7 +175,7 @@ def test_a_text_answer_in_a_charset_that_cannot_decode_is_a_clean_error(
         b"x",
         {"Content-Type": f"text/markdown; charset={charset}"},
     )
-    assert cli.main(["api", "GET", "/projects/oliver/maity/rules"]) != cli.EXIT_OK
+    assert cli.main(["api", "GET", "/projects/oliver/maity/rules"]) != session_module.EXIT_OK
     captured = capsys.readouterr()
     assert f"names an unknown charset ({charset})" in captured.err
     assert "Traceback" not in captured.out + captured.err

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib
 import importlib.util
 import json
 import os
@@ -21,6 +22,7 @@ from typing import Any
 import pytest
 
 from maity import cli
+from maity import parser as parser_module
 
 CLI = Path(__file__).resolve().parents[1]
 SRC = CLI / "src"
@@ -133,16 +135,19 @@ def parsers(
 
 def test_every_command_routes_to_its_handler_where_the_split_put_it() -> None:
     routed: dict[str, Any] = {}
-    for _, parser in parsers(cli.build_parser()):
+    for _, parser in parsers(parser_module.build_parser()):
         handler = parser.get_default("handler")
         name = getattr(handler, "__name__", "")
         if name.startswith("cmd_") and not handler.__module__.startswith("maity.runner"):
             routed[name] = handler  # the runner's agents'-side ops are maity.runner's own
     assert sorted(routed) == sorted(HANDLERS)
     for name, handler in routed.items():
+        home = HOMES.get(name, "maity.cli")
+        assert handler.__module__ == home, name
+        assert getattr(importlib.import_module(home), name) is handler, name
         # TEXT_ARGS and the handler sets in cli.py compare handlers by identity.
-        assert getattr(cli, name) is handler, name
-        assert handler.__module__ == HOMES.get(name, "maity.cli"), name
+        if name in vars(cli):
+            assert getattr(cli, name) is handler, name
 
 
 def _shown(value: Any) -> Any:
@@ -177,7 +182,7 @@ def _action(action: argparse.Action) -> dict[str, Any]:
 
 def structure() -> dict[str, Any]:
     pages: dict[str, Any] = {}
-    for path, parser in parsers(cli.build_parser()):
+    for path, parser in parsers(parser_module.build_parser()):
         handler = parser.get_default("handler")
         pages[" ".join(("maity", *path))] = {
             "prog": parser.prog,
@@ -320,8 +325,14 @@ def test_a_monkeypatch_on_the_client_reaches_the_code_it_patches() -> None:
 @pytest.mark.parametrize(
     ("line", "finding"),
     [
-        # A re-export: cli.py binds ProjectClient only to hand it on, no code there reads it.
+        # A name cli.py no longer re-exports (tsk-h0jr5438j96c): it lives in maity.session or a
+        # command module, and a patch on maity.cli would reach nothing.
         ('monkeypatch.setattr("maity.cli.ProjectClient", object)', "reads a ProjectClient"),
+        ('monkeypatch.setattr(cli, "cmd_wait", print)', "reads a cmd_wait"),
+        ('monkeypatch.setattr(cli, "_event_line", print)', "reads a _event_line"),
+        # Exported for maity_runner, but no code in cli.py reads it: patching it there tests
+        # nothing either.
+        ('monkeypatch.setattr(cli, "VersionAction", object)', "reads a VersionAction"),
         ('monkeypatch.setattr(cli, "ProjectClient", object)', "reads a ProjectClient"),
         ('monkeypatch.setattr(maity.cli, "ProjectClient", object)', "reads a ProjectClient"),
         ('monkeypatch.setattr("maity.cli.no_such_name", 1, raising=False)', "passes raising"),

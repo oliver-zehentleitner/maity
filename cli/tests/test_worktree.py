@@ -412,6 +412,7 @@ def test_worktree_prune_cli_is_refused_for_a_placed_agent(
     cli.main's gate (worktree-prune is not in IN_SESSION), for any value of MAITY_PLACEMENT,
     empty included, before the handler runs."""
     from maity import cli
+    from maity import session as session_module
 
     assert "worktree-prune" not in commands.IN_SESSION
     pruned: list[str] = []
@@ -422,7 +423,10 @@ def test_worktree_prune_cli_is_refused_for_a_placed_agent(
 
     monkeypatch.setattr(worktree, "prune_orphans", prune)
     monkeypatch.setenv(clonecheck.PLACEMENT_ENV, value)
-    assert cli.main(["runner", "worktree-prune", "--repo", "/some/clone"]) == cli.EXIT_REFUSED
+    assert (
+        cli.main(["runner", "worktree-prune", "--repo", "/some/clone"])
+        == session_module.EXIT_REFUSED
+    )
     assert "does not run for a placed agent" in capsys.readouterr().err
     assert pruned == []
 

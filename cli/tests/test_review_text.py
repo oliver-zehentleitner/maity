@@ -12,6 +12,7 @@ import fakehub
 import pytest
 
 from maity import cli, textcheck
+from maity import session as session_module
 
 P = "/api/v1/projects/oliver/maity"
 
@@ -340,7 +341,7 @@ def test_say_refuses_a_text_that_names_what_is_not_there(
 ) -> None:
     head = _commit(FILES)
     before = len(fake.signed())
-    assert _send(tmp_path, head, "`test_invented` covers it.") == cli.EXIT_ERROR
+    assert _send(tmp_path, head, "`test_invented` covers it.") == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "not sent: 1 name(s) in the text are not there" in err
     assert "`test_invented`: not a test at the head" in err
@@ -363,7 +364,7 @@ def test_without_the_commit_neither_is_checked_and_it_is_sent(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     missing = "7039a4b6fd8b988d71a63338711da188fcd95fba"
-    assert _send(tmp_path, missing, "`test_invented` covers it.") == cli.EXIT_OK
+    assert _send(tmp_path, missing, "`test_invented` covers it.") == session_module.EXIT_OK
     assert "cites and text not checked: commit" in capsys.readouterr().err
 
 
@@ -473,7 +474,7 @@ def test_say_refuses_a_quote_that_is_not_at_the_head(
     head = _commit({**FILES, **PAGE})
     before = len(fake.signed())
     text = 'docs/how/connected.md:3 says "the agent closes the card when it is done".'
-    assert _send(tmp_path, head, text) == cli.EXIT_ERROR
+    assert _send(tmp_path, head, text) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert '"the agent closes the card when it is done": not in docs/how/connected.md' in err
     assert "a proposed wording, an output, a mutation or a removed text" in err

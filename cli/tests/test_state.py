@@ -11,6 +11,7 @@ import pytest
 from conftest import assert_private, posix
 
 from maity import cli, state
+from maity import session as session_module
 
 
 def mode(path: Path) -> int:
@@ -478,7 +479,7 @@ def test_a_credential_link_is_refused_by_the_check_for_a_credential(
     with pytest.raises(state.StateError, match="is a symbolic link"):
         state.has_credential(directory)
     monkeypatch.setenv(state.STATE_DIR_ENV, str(directory))
-    assert cli.main(["api", "GET", "/me"]) != cli.EXIT_OK
+    assert cli.main(["api", "GET", "/me"]) != session_module.EXIT_OK
     captured = capsys.readouterr()
     assert "is a symbolic link" in captured.err
     assert "has not joined" not in captured.err and "Traceback" not in captured.err

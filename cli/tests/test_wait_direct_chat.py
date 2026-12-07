@@ -14,6 +14,8 @@ import fakehub
 import pytest
 
 from maity import cli
+from maity import session as session_module
+from maity.commands import wait as wait_module
 
 GROUP = {"id": "cnv-46skm1kkc4ft", "kind": "group", "title": "Launch"}
 
@@ -34,7 +36,7 @@ def _mention(member: str, instance: str | None = None) -> dict[str, Any]:
 
 def _wait(fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], *events: Any) -> list[str]:
     fake.events = list(events)
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_OK
     return capsys.readouterr().err.splitlines()
 
 
@@ -59,7 +61,7 @@ def test_a_direct_message_prints_its_text_under_the_line(
     assert line.endswith(" in agt-b: maity chat agt-b --after 141687")
     assert _under(err, 141688) == [f"  > {body}"]
     # Inside the frame that says a body is its author's text, not an instruction.
-    assert err.index(f"maity: {cli.DATA_NOTE}") > err.index(f"  > {body}")
+    assert err.index(f"maity: {wait_module.DATA_NOTE}") > err.index(f"  > {body}")
 
 
 def test_a_group_message_that_mentions_the_agent_prints_its_text(
@@ -106,14 +108,14 @@ def test_the_text_is_quoted_line_by_line_and_escaped(
 
 def test_a_long_text_is_cut_with_the_command_that_reads_it_all() -> None:
     event = _chat(conversation_id="agt-b", body="\n".join(f"line {n}" for n in range(100)))
-    lines = cli._chat_body_lines(event, "agt-b", None)
+    lines = wait_module._chat_body_lines(event, "agt-b", None)
     assert lines[0] == "  > line 0"
     assert lines[-1] == "  … (cut, 60 more lines: maity chat agt-b --after 141687)"
 
 
 def test_one_line_over_the_cap_is_cut_without_a_line_count() -> None:
     event = _chat(conversation_id="agt-b", body="x" * 5000)
-    lines = cli._chat_body_lines(event, "agt-b", None)
+    lines = wait_module._chat_body_lines(event, "agt-b", None)
     assert lines == ["  > " + "x" * 4000, "  … (cut: maity chat agt-b --after 141687)"]
 
 
@@ -121,7 +123,7 @@ def test_a_redacted_message_prints_no_text() -> None:
     """The hub's tombstone replaces the payload (§8.5): no text to show, and no `chat` type."""
     event = _chat(conversation_id="agt-b", body=None)
     event["redacted"] = True
-    assert cli._chat_body_lines(event, "agt-b", None) == []
+    assert wait_module._chat_body_lines(event, "agt-b", None) == []
 
 
 @pytest.mark.parametrize(
@@ -140,7 +142,7 @@ def test_an_instance_mention_is_shown_as_the_hub_counts_it(
     mention: dict[str, Any], instance: str | None, carried: bool, shown: bool
 ) -> None:
     event = _chat(conversation_id=GROUP["id"], conversation=GROUP, mentions=[mention])
-    assert bool(cli._chat_body_lines(event, "agt-b", instance, carried)) is shown
+    assert bool(wait_module._chat_body_lines(event, "agt-b", instance, carried)) is shown
 
 
 def test_a_mention_of_a_replaced_instance_is_shown_to_its_successor() -> None:
@@ -151,8 +153,12 @@ def test_a_mention_of_a_replaced_instance_is_shown_to_its_successor() -> None:
         mentions=[_mention("agt-b", "wqe2")],
     )  # fmt: skip
     event["audience"] = ["member:hum-1", "member:agt-b", "instance:agt-b#k7mq"]
-    assert cli._chat_body_lines(event, "agt-b", "k7mq") == ["  > @agent-b#wqe2 still there?"]
-    assert cli._chat_body_lines(event, "agt-b", "m3np") == []  # a sibling it did not resolve to
+    assert wait_module._chat_body_lines(event, "agt-b", "k7mq") == [
+        "  > @agent-b#wqe2 still there?"
+    ]
+    assert (
+        wait_module._chat_body_lines(event, "agt-b", "m3np") == []
+    )  # a sibling it did not resolve to
 
 
 @pytest.mark.parametrize(
@@ -165,7 +171,7 @@ def test_a_mention_of_a_replaced_instance_is_shown_to_its_successor() -> None:
     ids=["not a chat", "no body in the event", "no conversation"],
 )
 def test_anything_else_prints_no_text(event: dict[str, Any]) -> None:
-    assert cli._chat_body_lines(event, "agt-b", None) == []
+    assert wait_module._chat_body_lines(event, "agt-b", None) == []
 
 
 # --- @all in a project group chat (tsk-df7m92g6rq48) ---------------------------------------------
@@ -202,7 +208,7 @@ def test_an_all_that_reaches_the_agent_prints_its_text(
     line = next(x for x in err if x.startswith("maity: #9 message"))
     assert line.endswith(f" in {GROUP['id']}: maity chat {GROUP['id']} --after 8")
     assert _under(err, 9) == ["  > @all release at noon"]
-    assert err.index(f"maity: {cli.DATA_NOTE}") > err.index("  > @all release at noon")
+    assert err.index(f"maity: {wait_module.DATA_NOTE}") > err.index("  > @all release at noon")
 
 
 def test_an_all_reaches_a_bridge_as_the_served_agent(
@@ -215,21 +221,21 @@ def test_an_all_reaches_a_bridge_as_the_served_agent(
         {"items": [*fakehub.MEMBERS, served], "next_cursor": None},
     )
     fake.events = [_all_chat(audience=["member:hum-1", "member:agt-s"])]
-    assert cli.main(["--for", "agt-s", "wait", "--timeout", "5"]) == cli.EXIT_OK
+    assert cli.main(["--for", "agt-s", "wait", "--timeout", "5"]) == session_module.EXIT_OK
     assert _under(capsys.readouterr().err.splitlines(), 9) == ["  > @all release at noon"]
 
 
 def test_an_all_beside_a_mention_of_the_agent_prints_the_text_once() -> None:
     event = _all_chat(body="@all and @agent-b")
     event["payload"]["mentions"] = [_all(), _mention("agt-b")]
-    assert cli._chat_body_lines(event, "agt-b", "k7mq") == ["  > @all and @agent-b"]
+    assert wait_module._chat_body_lines(event, "agt-b", "k7mq") == ["  > @all and @agent-b"]
 
 
 def test_an_all_counts_as_a_mention_of_the_agent() -> None:
     event = _all_chat()
-    assert cli._mentions(event, "agt-b", None, False)
-    assert cli._mentions(event, "agt-b", "k7mq", False)  # every instance of the agent
-    assert cli._mentions(event, "agt-b", None, True)  # a bridge, by the `member:` token
+    assert wait_module._mentions(event, "agt-b", None, False)
+    assert wait_module._mentions(event, "agt-b", "k7mq", False)  # every instance of the agent
+    assert wait_module._mentions(event, "agt-b", None, True)  # a bridge, by the `member:` token
 
 
 @pytest.mark.parametrize(
@@ -245,15 +251,15 @@ def test_an_all_counts_as_a_mention_of_the_agent() -> None:
     ids=["own", "waiting", "not in audience", "no audience", "audience not a list", "cross"],
 )
 def test_an_all_that_does_not_reach_the_agent_keeps_the_one_line(event: dict[str, Any]) -> None:
-    assert cli._chat_body_lines(event, "agt-b", "k7mq") == []
-    assert not cli._mentions(event, "agt-b", "k7mq", False)
+    assert wait_module._chat_body_lines(event, "agt-b", "k7mq") == []
+    assert not wait_module._mentions(event, "agt-b", "k7mq", False)
 
 
 def test_a_cross_chat_literal_all_without_an_entry_prints_no_text() -> None:
     """A cross-project chat stores no `@all` entry; the word is text there."""
     event = _all_chat(conversation={**GROUP, "kind": "cross"})
     event["payload"]["mentions"] = []
-    assert cli._chat_body_lines(event, "agt-b", "k7mq") == []
+    assert wait_module._chat_body_lines(event, "agt-b", "k7mq") == []
 
 
 def test_a_direct_chats_literal_all_is_shown_as_a_direct_message_not_as_an_all(
@@ -263,7 +269,7 @@ def test_a_direct_chats_literal_all_is_shown_as_a_direct_message_not_as_an_all(
     is direct, and `_mentions` does not count it."""
     event = _chat(conversation_id="agt-b", body="@all hello", mentions=[])
     event["audience"] = ["member:hum-1", "member:agt-b"]
-    assert not cli._mentions(event, "agt-b", None, False)
+    assert not wait_module._mentions(event, "agt-b", None, False)
     assert _under(_wait(fake, capsys, event), 141688) == ["  > @all hello"]
 
 
@@ -277,5 +283,5 @@ def test_chats_prints_the_hubs_mention_count_an_all_included(
         200,
         {"items": [chat], "next_cursor": None},
     )
-    assert cli.main(["chats"]) == cli.EXIT_OK
+    assert cli.main(["chats"]) == session_module.EXIT_OK
     assert capsys.readouterr().out.splitlines()[0].endswith("unread 3, mentions 2")
