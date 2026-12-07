@@ -4268,6 +4268,48 @@ non-directory in that place, and anything else, is left.
   new cap): the runner's log would then show agent-written names in two
   forms; the workspace refusal's form was already there and capped.
 
+## What a killed git leaves in `.git` is removed at placement start, and placed sessions run no background gc
+
+**Id:** e65dc7c0-4e22-4fbc-b032-7e0fad11c8f6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced
+**See:** runner.md#a-placements-leftover-subagent-worktree-is-removed-not-tolerated-and-only-when-it-is-the-clones-own — a01035af-a4c1-4ab7-83a7-91670439fa50 — as of 2026-12-07
+**Revisit when:** a harness keeps a session's background processes alive past its commands, the runner starts running git in an existing clone, another leftover name is seen, or loose objects in placed clones approach the clone check's entry limit
+
+Two parts. Every session's git gets `gc.auto=0` through its environment
+(`GIT_CONFIG_*`, with the other session settings), so a commit or merge
+starts no background gc. The clone's `.git/config` and the user's own git
+configuration are not changed. On a placement start, after the clone is
+known to be this agent's own and before the session is spawned, the
+runner removes only `.git/gc.pid` (any regular file) and an empty
+`HEAD.lock`, `index.lock`, `packed-refs.lock` or `ORIG_HEAD.lock`, each
+read with lstat and unlinked through `.git`'s own descriptor. Each removal
+gets one log line with path, size and mtime; anything matched but kept is
+named too. Never `config.lock`, never a lock with content, a link or any
+other name. The clone check is unchanged and still refuses all of them.
+
+**Reason:** a background gc outlives the command that started it. When the
+session's sandbox ends, the gc is killed mid-run, and its `gc.pid` and an
+empty lock stay. The agent cannot remove them, and a `HEAD.lock` stops the
+session's own git, so leaving the check to tolerate them would not help.
+At a placement start no session of that placement runs (the start task is
+reached only without one), so no git of the session can hold these files,
+and the decision needs neither git nor a pid. Removing by name, type and
+size alone keeps the step narrow, in the shape of the worktree prune.
+
+**Rejected alternatives:**
+- Checking whether gc.pid's process is still alive: the pid is from the
+  sandbox's pid namespace (seen as `12`), so on the host it names some
+  other process.
+- Tolerating the leftovers in the clone check: maity's own git would work,
+  but the session's commit and checkout would still fail on `HEAD.lock`.
+- A command the agent runs to remove them: it would need a sandbox
+  exception for the unlink; kept for later, if this is not enough.
+- `gc.autoDetach=false` instead of `gc.auto=0`: a foreground gc can still
+  be killed when the command ends, and makes some commits slow.
+
 ## maity takes the clone's `.git` only as the directory the runner recorded
 
 **Id:** e44249f8-15d0-4104-8940-5ff48decd412

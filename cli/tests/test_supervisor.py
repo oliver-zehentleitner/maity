@@ -1267,6 +1267,81 @@ def test_a_stale_worktree_registration_without_its_working_tree_is_cleared_on_st
     assert not admin.exists()
 
 
+def test_a_killed_gits_leftovers_are_removed_on_start_and_logged(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gc killed with the last session left `gc.pid` and an empty `HEAD.lock`: the start
+    removes both before the clone check (which would refuse `HEAD.lock`), logs each with its
+    size and mtime, keeps a lock with content and names it, and the session starts
+    (gitleftovers, tsk-t21af5gdhsnz)."""
+    sup, backend, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    git = place.repo / ".git"
+    (git / "gc.pid").write_text("12 agents03")
+    (git / "HEAD.lock").write_bytes(b"")
+    (git / "index.lock").write_text("busy")  # content: kept (and a plain clone's file anyway)
+    os.utime(git / "gc.pid", (1_700_000_000, 1_700_000_000))
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert sup.records["plc-0003"].reason is None
+    assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
+    assert not (git / "gc.pid").exists() and not (git / "HEAD.lock").exists()
+    assert (git / "index.lock").read_text() == "busy"
+    when = supervisor.stamp(1_700_000_000)
+    assert f"plc-0003: removed .git/gc.pid left by a killed git (size 11, mtime {when})" in logs
+    assert any(
+        line.startswith("plc-0003: removed .git/HEAD.lock left by a killed git (size 0, mtime ")
+        for line in logs
+    )
+    assert "plc-0003: kept .git/index.lock: not empty (4 bytes)" in logs
+
+
+def test_leftovers_are_not_touched_while_the_placement_has_a_live_session(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live session is adopted, never started: the start task does not run, so nothing in
+    its `.git` is removed while its git may be holding a lock."""
+    sup, backend, reports, _, _ = world
+    place = recorded(sup.cfg)
+    (place.repo / ".git" / "gc.pid").write_text("12 agents03")
+    (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
+    called: list[Any] = []
+    monkeypatch.setattr(AsUser, "git_leftovers", lambda self, repo: called.append(repo))
+    backend.live["maity_maity_agent-3"] = tmux.Session(
+        "maity_maity_agent-3", False, None, 99, "plc-0003", 1
+    )
+    sup.update([placement()])
+    sup.tick()
+    assert states(reports) == [("running", "adopted", None)]
+    assert backend.started == [] and called == []
+    assert (place.repo / ".git" / "gc.pid").exists()
+    assert (place.repo / ".git" / "HEAD.lock").exists()
+
+
+def test_a_failed_leftover_clearing_is_logged_and_the_start_goes_on_to_the_check(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ssh host's older `maity` has no `git-leftovers` op: the start logs it and goes on,
+    and the clone check names what is left."""
+    sup, backend, reports, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
+
+    def fails(self: Any, repo: Any) -> Any:
+        raise OSError("git leftovers failed: invalid choice")
+
+    monkeypatch.setattr(AsUser, "git_leftovers", fails)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert "plc-0003: git leftovers not cleared: git leftovers failed: invalid choice" in logs
+    assert sup.records["plc-0003"].detail == "not_a_plain_clone"
+    assert not backend.started
+
+
 def test_a_foreign_workspace_with_a_leftover_is_refused_before_pruning(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

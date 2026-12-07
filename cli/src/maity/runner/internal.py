@@ -20,7 +20,19 @@ from pathlib import Path
 from typing import Any
 
 from .. import clonecheck
-from . import codexd, limitread, logcap, loop, plaincall, scratchop, skillop, stub, trust, worktree
+from . import (
+    codexd,
+    gitleftovers,
+    limitread,
+    logcap,
+    loop,
+    plaincall,
+    scratchop,
+    skillop,
+    stub,
+    trust,
+    worktree,
+)
 
 # The agents' files on an ssh host, under the remote user's home (maity_runner.targets).
 AGENT_FILES = ".maity-runner"
@@ -146,6 +158,17 @@ def cmd_worktree_prune(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_git_leftovers(args: argparse.Namespace) -> int:
+    """The supervisor's removal of what a killed git left in a clone's `.git` (gc.pid, an
+    empty HEAD/index/packed-refs/ORIG_HEAD lock), run on the agents' side on placement start
+    before the session is spawned (gitleftovers.clear, AsUser.git_leftovers). Internal, the
+    supervisor's own: refused for a placed agent (not in IN_SESSION), and needs `--repo`."""
+    if not args.repo:
+        raise Refused("`maity runner git-leftovers` needs --repo to name the clone")
+    print(json.dumps(gitleftovers.clear(args.repo)))
+    return 0
+
+
 def _moved(args: argparse.Namespace) -> int:
     raise Moved(args.runner_command)
 
@@ -203,6 +226,12 @@ def add_parser(sub: Any, fmt: type[argparse.HelpFormatter]) -> None:
     r = rsub.add_parser("worktree-prune")
     r.add_argument("--repo", help=argparse.SUPPRESS)  # supervisor only: the clone to prune
     r.set_defaults(handler=cmd_worktree_prune)
+    # The supervisor's removal of what a killed git left in the clone's `.git` on placement
+    # start, before the session is spawned (gitleftovers): gc.pid and empty locks only, by
+    # file operations. An ssh host runs it through its own `maity`; an older one answers 2.
+    r = rsub.add_parser("git-leftovers")
+    r.add_argument("--repo", help=argparse.SUPPRESS)  # supervisor only: the clone
+    r.set_defaults(handler=cmd_git_leftovers)
     # What a pane's output goes through on an ssh host, holding its log to
     # limits.log_keep_bytes (logcap).
     r = rsub.add_parser("logcap")

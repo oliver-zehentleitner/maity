@@ -2279,6 +2279,36 @@ class Supervisor:
         task.start()
         return 1
 
+    def _clear_git_leftovers(
+        self, p: dict[str, Any], place: workspace.Workspace, owner: str, as_user: Any
+    ) -> None:
+        """What a killed git left in this agent's own clone's `.git` (gitleftovers): removed
+        here, in the start task, which runs only when the placement has no session (`_launch`
+        is reached with none), so no git of the session can hold one of these files. This
+        agent's own clone only (`workspace.owned` refuses another's before anything is
+        touched). One log line per removal: path, size, mtime. A failure leaves the files and
+        the start goes on; the clone check then names what is left."""
+        if not as_user.exists(place.repo / ".git", "-d"):
+            return
+        workspace.owned(self.cfg, place, owner, p["id"])
+        try:
+            found = as_user.git_leftovers(place.repo)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self.log(f"{p['id']}: git leftovers not cleared: {exc}")
+            return
+        for item in found.get("removed") or []:
+            if not isinstance(item, dict):
+                continue
+            mtime = item.get("mtime")
+            when = stamp(mtime) if isinstance(mtime, int) else "unknown"
+            self.log(
+                f"{p['id']}: removed {item.get('path')} left by a killed git "
+                f"(size {item.get('size')}, mtime {when})"
+            )
+        kept = [k for k in found.get("kept") or [] if isinstance(k, dict)]
+        for item in kept:
+            self.log(f"{p['id']}: kept {item.get('path')}: {item.get('why')}")
+
     def _start(
         self,
         p: dict[str, Any],
@@ -2334,6 +2364,7 @@ class Supervisor:
                         self.log(f"{p['id']}: left worktree(s) the prune did not remove: {where}")
                         self.note(p["id"], f"left {len(pruned['left'])} worktree(s) the prune "
                                   "did not remove: <path>", log=False)  # fmt: skip
+            self._clear_git_leftovers(p, place, owner, as_user)
             workspace.prepare(
                 self.cfg, place, p["workspace"].get("repository") or "", owner, p["id"],
                 p["workspace"].get("branch"), as_user,
