@@ -3745,7 +3745,9 @@ own pending status.
   /auth/logout`; its own sessions (`GET /auth/sessions`, `DELETE
   /auth/sessions/{id}`, `POST /auth/sessions/end-others`, under the
   rules §2.6.5 sets for sessions not in good standing); `POST
-  /auth/password`. `GET /auth/methods` stays what it is for everyone:
+  /auth/password`. A pending session may also finish its second factor:
+  `POST /auth/second-factor/verify` and `POST /auth/second-factor/email`
+  (§2.8.2). `GET /auth/methods` stays what it is for everyone:
   it never depends on an account.
 - **Everything else** is `forbidden` with `details.reason:
   account_pending`, before any side effect: no project, no agent

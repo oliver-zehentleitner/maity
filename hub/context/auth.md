@@ -1607,7 +1607,7 @@ the caller against the stored resource's own project (`may_see`).
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`
+**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`; the owner's decision on a request of card tsk-darqt21f0fpc (finding 3), 2026-12-07, for the update at the end
 **See:** auth.md#a-pending-account-is-confined-in-one-place-and-registration-waits-for-the-operators-account — 3018018e-1537-40d7-afef-661e68fdad90 — as of 2026-12-06
 **Revisit when:** a way of signing in other than the password comes to work for a pending account (the sign-in link by mail §2.7.5 names is refused for one today), a call that needs good standing is added to `deps.PENDING_MAY`, or an account can go from `active` back to `pending`
 
@@ -1655,3 +1655,23 @@ stays as it is, and the change only narrows.
 **Rejected alternative:** changing §2.7.5 to say what the code did (a pending account's
 password session is in good standing). Rejected by the maintainer's decision above; the
 reason given was that the contract stays and the code implements it.
+
+**Updated 2026-12-07 (tsk-darqt21f0fpc, finding 3; the owner's decision on a request of that
+card, 2026-12-07):** `deps.PENDING_MAY` gained `POST /auth/second-factor/verify` and `POST
+/auth/second-factor/email`, and §2.7.5 names them under "What it may do", so this entry's
+"Revisit when" was read again. Why: where the mail is the second factor (§2.8.8) every new
+session of every human owes that step, a pending account's too, and the confinement refused
+both calls. A pending person who signed in again could then not finish and was locked out
+until the approval, and the password change §2.7.5 allows asked for a step-up that could not
+be given. What was decided above holds unchanged. Neither call needs good standing, and
+neither gives any: the verify makes the restricted session the first factor would have made
+(§2.8.2), the mail factor gives no good standing to any account, and `good_standing` still
+answers false for every session of an account that is not `active`. The session keeps the
+first factor's method, so "no such session exists" above still holds.
+`hub/tests/test_pending_good_standing.py` ("the mailed code", "the mailed link", "the mail
+sent again", "the step-up by mail") and the two entries in `hub/tests/test_permitted_calls.py`
+pin it. Alternatives named in the finding and not chosen: letting a session through the
+pending confinement only while it owes its second step (the password change's step-up would
+have stayed refused), and asking no second factor of a pending account (it would take a case
+out of §2.8.8's rule for every human). Why the owner chose this one over them beyond that:
+unknown.

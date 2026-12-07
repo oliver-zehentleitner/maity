@@ -15,6 +15,7 @@ from maity.commands.common import (
     _more_line,
     _printable_cursor,
     _text,
+    _whole,
     cli_time,
 )
 from maity.session import (
@@ -70,14 +71,7 @@ def cmd_ticker(args: argparse.Namespace) -> int:
 TICKER_LIMIT = 50
 
 
-def _ticker_limit(value: str) -> int:
-    try:
-        number = int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"{value!r} is not a number") from None
-    if not 1 <= number <= 200:
-        raise argparse.ArgumentTypeError("1 to 200")
-    return number
+_ticker_limit = _whole(1, 200, "_ticker_limit")
 
 
 def cmd_ticker_post(args: argparse.Namespace) -> int:

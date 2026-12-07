@@ -74,7 +74,7 @@ from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_foun
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.frame import frame_inputs
 from maity_hub.ids import new_id
-from maity_hub.member_agents import agents_held
+from maity_hub.member_agents import agents_held, open_joins
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.plain_text import plain_line
@@ -414,17 +414,6 @@ def _refuse_rate(*waits: int) -> None:
         raise rate_limited(wait)
 
 
-def _open_joins() -> tuple[Any, ...]:
-    """The joins still to be used: neither used, burned, revoked nor expired."""
-    j = t.join_link.c
-    return (
-        j.used_at.is_(None),
-        j.burned_at.is_(None),
-        j.revoked_at.is_(None),
-        j.expires_at > clock.now(),
-    )
-
-
 def _refuse_open_joins(conn: Connection, project: Any, human_id: str, agent_id: str) -> None:
     """An outsider's open joins in the project stay within `member_agents_max` in effect plus
     `OUTSIDER_OPEN_JOINS_EXTRA`, and those for one agent within
@@ -440,7 +429,7 @@ def _refuse_open_joins(conn: Connection, project: Any, human_id: str, agent_id: 
         .select_from(t.join_link)
         .where(j.project_id == project.id, j.placement_id.is_(None))
     )
-    held = conn.execute(count.where(j.created_by == human_id, *_open_joins())).scalar_one()
+    held = conn.execute(count.where(j.created_by == human_id, *open_joins())).scalar_one()
     held += _pending_placements(conn, project.id, t.placement.c.created_by == human_id)
     member_limit = member_agents_limit(conn, project)
     most = member_limit.limit + OUTSIDER_OPEN_JOINS_EXTRA
@@ -448,7 +437,7 @@ def _refuse_open_joins(conn: Connection, project: Any, human_id: str, agent_id: 
         raise _open_joins_max(
             most, held, member_limit.source, {"scope": "member", "member": human_id}
         )
-    for_agent = conn.execute(count.where(j.agent_id == agent_id, *_open_joins())).scalar_one()
+    for_agent = conn.execute(count.where(j.agent_id == agent_id, *open_joins())).scalar_one()
     for_agent += _pending_placements(
         conn,
         project.id,
@@ -1149,9 +1138,9 @@ def list_joins(slug: str, request: Request, caller: HumanCaller) -> JSONResponse
         if isinstance(mine, outsiders.Outsider):
             # An outsider's own: every open one and the newest others, a bound, not a page
             # (§3.1); its open joins are few (`_refuse_open_joins`).
-            still = conn.execute(newest.where(*_open_joins())).all()
+            still = conn.execute(newest.where(*open_joins())).all()
             others = conn.execute(
-                newest.where(not_(and_(*_open_joins()))).limit(OUTSIDER_JOINS_LISTED)
+                newest.where(not_(and_(*open_joins()))).limit(OUTSIDER_JOINS_LISTED)
             ).all()
             rows = sorted([*still, *others], key=lambda r: (r.created_at, r.id), reverse=True)
         else:
@@ -1562,10 +1551,7 @@ async def exchange(token: str, body: Exchange, request: Request) -> Response:
                 .where(
                     t.join_link.c.id == row.id,
                     t.join_link.c.failed_attempts < WRONG_CODES_BEFORE_BURN,
-                    t.join_link.c.used_at.is_(None),
-                    t.join_link.c.burned_at.is_(None),
-                    t.join_link.c.revoked_at.is_(None),
-                    t.join_link.c.expires_at > now,
+                    *open_joins(now),
                 )
                 .values(failed_attempts=t.join_link.c.failed_attempts + 1)
             ).rowcount
