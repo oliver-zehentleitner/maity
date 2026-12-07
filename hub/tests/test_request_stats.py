@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
 import threading
 import time
+from collections.abc import MutableMapping
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -478,3 +481,110 @@ def test_a_404_and_a_validation_error_add_nothing_to_their_line(
         assert client.get("/api/v1/no/such/route").status_code == 404
     assert all("error=" not in line for line in access_lines(caplog) if " 404 " in line)
     assert request_stats.WINDOW.take().refusals.keys() <= {(401, "unauthenticated", "-", "-")}
+
+
+def _noted_refusal(
+    status: int, code: str, details: dict[str, object]
+) -> tuple[tuple[str, str, str] | None, bytes]:
+    """The log tokens `_refusal_of` would write for this 4xx envelope, and the body the
+    client is sent: `_noting_refusal` must leave the answer unchanged."""
+    body = json.dumps({"error": {"code": code, "message": "refused", "details": details}}).encode()
+    state: dict[str, Any] = {}
+    sent: list[MutableMapping[str, Any]] = []
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        sent.append(message)
+
+    wrapped = middleware._noting_refusal(send, state)
+
+    async def run() -> None:
+        await wrapped(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"maity-error", code.encode()),
+                    (b"content-type", b"application/json"),
+                ],
+            }
+        )
+        await wrapped({"type": "http.response.body", "body": body, "more_body": False})
+
+    asyncio.run(run())
+    assert sent[1]["body"] == body
+    return middleware._refusal_of({"state": state}, status), body
+
+
+def test_a_human_revocation_reason_stays_in_the_answer_and_is_a_placeholder() -> None:
+    """A human writes the revocation reason freely. Both 401 `credential_revoked` paths
+    (an agent's or member's credential via the caller, and a runner credential via the
+    caller or the runner long-poll) return that text in the answer and log `reason=?`."""
+    from maity_hub.auth.caller import _refuse_revoked
+    from maity_hub.errors import ApiError
+
+    human = "leaked_key_prod"  # token-shaped: the old regex would have logged it
+    try:
+        _refuse_revoked(SimpleNamespace(revoked_at=1, revoked_reason=human, is_latest=False))
+    except ApiError as error:
+        assert error.status == 401 and error.code == "credential_revoked"
+        assert error.details["reason"] == human
+        agent = error
+    else:
+        raise AssertionError("the revoked credential must raise")
+    agent_tokens, agent_body = _noted_refusal(agent.status, agent.code, agent.details)
+    assert json.loads(agent_body)["error"]["details"]["reason"] == human
+    assert agent_tokens == ("credential_revoked", "?", "")
+    assert "leaked_key_prod" not in middleware._refusal_text(agent_tokens)
+
+    # The runner long-poll's 401 (`routes/runner.py`): the same envelope, no `stop`.
+    runner_tokens, runner_body = _noted_refusal(401, "credential_revoked", {"reason": "fired-bob"})
+    assert json.loads(runner_body)["error"]["details"]["reason"] == "fired-bob"
+    assert runner_tokens == ("credential_revoked", "?", "")
+    assert "fired-bob" not in middleware._refusal_text(runner_tokens)
+
+    # A reason the hub itself wrote still reaches both log forms.
+    trusted_tokens, _ = _noted_refusal(401, "credential_revoked", {"reason": "runner_removed"})
+    assert trusted_tokens == ("credential_revoked", "runner_removed", "")
+    assert middleware._refusal_text(trusted_tokens) == (
+        " error=credential_revoked reason=runner_removed"
+    )
+    window = request_stats.Window()
+    window.record(401, 1, "GET", "/a", trusted_tokens)
+    window.record(401, 1, "GET", "/a", agent_tokens)
+    assert window.take().refusals == {
+        (401, "credential_revoked", "runner_removed", "-"): 1,
+        (401, "credential_revoked", "?", "-"): 1,
+    }
+
+
+def test_many_human_revocation_reasons_count_as_one_stats_key() -> None:
+    """Distinct token-shaped notes would each take a slot and push a real refusal into
+    `error=other`; the placeholder keeps them under one key."""
+    window = request_stats.Window()
+    notes = ["fired-bob", "leaked_key_prod", "compromised:alice", "192.168.1.50"] + [
+        f"note_{n}" for n in range(request_stats.REFUSAL_KEYS)
+    ]
+    for note in notes:
+        tokens, body = _noted_refusal(401, "credential_revoked", {"reason": note})
+        assert json.loads(body)["error"]["details"]["reason"] == note
+        assert tokens == ("credential_revoked", "?", "")
+        window.record(401, 1, "GET", "/me", tokens)
+    window.record(401, 1, "GET", "/me", ("signature_invalid", "", ""))
+    assert window.take().refusals == {
+        (401, "credential_revoked", "?", "-"): len(notes),
+        (401, "signature_invalid", "-", "-"): 1,
+    }
+    filled = request_stats.Window()
+    for _ in notes:
+        filled.record(401, 1, "GET", "/me", ("credential_revoked", "?", ""))
+    filled.record(401, 1, "GET", "/me", ("signature_invalid", "", ""))
+    stats, *rest = request_stats.lines(filled, _engine(), 60, request_stats.LoadWindow())
+    assert f" refused_401={len(notes) + 1} " in stats
+    assert (
+        f"stats_refused window=60s status=401 error=credential_revoked reason=? "
+        f"scope=- requests={len(notes)}"
+    ) in rest
+    joined = "\n".join(rest)
+    assert "reason=leaked_key_prod" not in joined
+    assert "reason=fired-bob" not in joined
+    assert all("error=other" not in line for line in rest)
