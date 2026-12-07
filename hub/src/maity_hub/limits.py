@@ -90,12 +90,17 @@ CHECKS = {name: _checker(name) for name in NAMES}
 store.register(*(store.Setting(f"limits.{name}", CHECKS[name], DEFAULTS[name]) for name in NAMES))
 
 
-def resolve(conn: Connection, hub: Settings) -> dict[str, tuple[Any, str]]:
+def resolve(conn: Connection, hub: Settings | None) -> dict[str, tuple[Any, str]]:
+    """(value, source) of every cap. `hub` None: the environment sets none of them, for a
+    caller that has looked at the environment's value itself (`read_limits.instance_value`)."""
     stored = store.stored(conn, "limits")
-    return {name: store.effective(f"limits.{name}", getattr(hub, name), stored) for name in NAMES}
+    return {
+        name: store.effective(f"limits.{name}", None if hub is None else getattr(hub, name), stored)
+        for name in NAMES
+    }
 
 
-def of(conn: Connection, hub: Settings, name: str) -> int | None:
+def of(conn: Connection, hub: Settings | None, name: str) -> int | None:
     """The cap in force, None for `unlimited`."""
     return cap_of(resolve(conn, hub)[name][0])
 

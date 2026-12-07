@@ -1098,7 +1098,8 @@ empty placeholders Claude Code's sandbox leaves in a clone are in
 
 What stays in `maity` is the runner's agents' side: the internal
 `maity runner loop`, `stub`, `logcap`, `plaincall`, `limitread`,
-`scratchop`, `skillop`, `trust`, `codexd` and `worktree-prune`, which
+`scratchop`, `skillop`, `trust`, `codexd`, `worktree-prune` and
+`git-leftovers`, which
 the runner starts as the agents' user, in a session or on an ssh host
 through that host's own `maity`. They are not listed in `maity --help`,
 and an ssh host needs only `maity`. `runner` is taken only as the first

@@ -21,7 +21,14 @@ from typing import Any
 
 from sqlalchemy import Connection, func, insert, select, update
 
-from maity_hub import agent_owners, chat_gate, chat_meat_proxy, chat_request, clock
+from maity_hub import (
+    agent_owners,
+    chat_access_history,
+    chat_gate,
+    chat_meat_proxy,
+    chat_request,
+    clock,
+)
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor, emit, lock_project, newest_seq
@@ -548,10 +555,13 @@ def create(
     if not hub_thread:
         for agent_id in agents:
             chat_gate.refuse_denied(conn, conversation, current, agent_id)
-        for agent_id in agents:
-            if agent_owners.require_owner(conn, agent_id) == creator.human_id:
-                chat_gate.owner_yes(conn, conversation, current, agent_id)
-                said_yes = True
+        # One write of the creator's lists however many of their agents it admits: the
+        # history trims the owner once at its end (tsk-0erk8std8nsb, hub/context/chat-access.md).
+        with chat_access_history.flushing(conn):
+            for agent_id in agents:
+                if agent_owners.require_owner(conn, agent_id) == creator.human_id:
+                    chat_gate.owner_yes(conn, conversation, current, agent_id)
+                    said_yes = True
     _, denied = chat_gate.settle(conn, conversation, by, fresh=[r.id for r in members.values()])
     _announce(conn, conversation, "conversation_created", {}, [], actor)
     for membership_id in denied:  # a round's circle: an agent its owner says no to leaves
