@@ -14,7 +14,7 @@ export PIP_CACHE_DIR ?= $(MAITY_SCRATCH)/pip-cache
 endif
 
 .PHONY: dev install format check lint typecheck test revision rechain lock lock-upgrade lock-check \
-	tools-env release-build release-check
+	tools-env _tools-env-guard release-build release-check
 
 # hub/.venv with the tested set, made inside make, so a sandbox that allows `make` but
 # not a bare `python3 -m venv` can set it up (as cli's `make dev`). Wheels only, as in
@@ -99,10 +99,22 @@ lock-check:
 # without the hub's pins, so it never shares an environment with them. The one way it is
 # installed, in CI too (ci.yml's lock checks, audit.yml): `make tools-env TOOLS_ENV=<dir>`, then
 # `make lock-check UV=<dir>/bin/uv` or `<dir>/bin/pip-audit`. Wheels only and nothing resolved,
-# as in release-build; --clear empties an environment left from an earlier run.
+# as in release-build; --clear empties an environment left from an earlier run. --clear deletes
+# whatever the directory holds, so _tools-env-guard first refuses a TOOLS_ENV that exists, is not
+# empty and is not a virtual environment (no pyvenv.cfg): a workspace or output directory named
+# by mistake is left as it is (tools/test_tools_env.py). A new or empty directory, or an
+# environment from an earlier run, goes on.
 TOOLS_ENV ?= $(CURDIR)/.tools-env
 
-tools-env:
+_tools-env-guard:
+	@if [ -e "$(TOOLS_ENV)" ] && [ ! -f "$(TOOLS_ENV)/pyvenv.cfg" ] \
+		&& [ -n "$$(ls -A "$(TOOLS_ENV)" 2>/dev/null)" ]; then \
+		echo "tools-env: $(TOOLS_ENV) is not empty and not a virtual environment (no pyvenv.cfg);" \
+			"refusing to clear it. Name a new or empty directory, or an earlier tools environment." >&2; \
+		exit 1; \
+	fi
+
+tools-env: _tools-env-guard
 	"$(PYTHON)" -m venv --clear "$(TOOLS_ENV)"
 	"$(TOOLS_ENV)/bin/python" -m pip install --quiet --require-hashes --no-deps --only-binary :all: \
 		-r requirements/tools.txt

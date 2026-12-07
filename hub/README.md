@@ -505,7 +505,10 @@ make lock-check     # what CI runs: fails when the files do not follow pyproject
 The locking needs uv, in the pinned version: `make tools-env` installs
 `requirements/tools.txt` into an environment of its own, `.tools-env`
 (`TOOLS_ENV=<dir>` names another), as CI does; then
-`make lock UV=.tools-env/bin/uv`.
+`make lock UV=.tools-env/bin/uv`. It empties and refills the environment
+on every run, so it refuses a directory that is not empty and holds no
+environment (no `pyvenv.cfg`) and leaves it as it is: name a new or empty
+directory, or one an earlier run made.
 
 To bump: run `make lock-upgrade`, commit the five `.txt` files, and let CI
 prove the new set on SQLite, PostgreSQL, MariaDB, the wheel and the image

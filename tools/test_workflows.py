@@ -8,7 +8,7 @@
   pushes or fetches with it: the one that pushes (ktw-vendor.yml) names the token on its push.
 
 Read line by line, standard library only, on the files' own layout: jobs at two spaces under
-`jobs:`, their keys at four, a step's keys below its `- `.
+`jobs:`, their keys at four, a step's keys on its `- ` line and below it, in any order.
 """
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
 
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(#.*)?$")
-CHECKOUT = re.compile(r"^(\s*)- uses: actions/checkout@")
+ITEM = re.compile(r"^(\s*)- (\S.*)$")
+CHECKOUT = re.compile(r"""^uses:\s*["']?actions/checkout@""")
 
 
 def jobs(text: str) -> dict[str, list[str]]:
@@ -43,21 +44,29 @@ def jobs(text: str) -> dict[str, list[str]]:
 
 
 def checkout_steps(text: str) -> list[tuple[int, list[str]]]:
-    """Each checkout step's line number and the lines of its body (deeper than its `- `)."""
+    """Each checkout step's line number and its lines: the `- ` line's key and the body below it.
+
+    A step is any list item; it is a checkout when one of its own keys, in whatever order (a
+    `name:` before it, say), is `uses: actions/checkout@...`. Its own keys are the one on the `- `
+    line and those at the column that key starts in; a deeper `uses:` (in `with:`) is not one.
+    """
     lines = text.splitlines()
     steps = []
     for number, line in enumerate(lines):
-        match = CHECKOUT.match(line)
+        match = ITEM.match(line)
         if not match:
             continue
         indent = len(match.group(1))
-        body = []
+        key_column = indent + 2
+        body = [" " * key_column + match.group(2)]
         for following in lines[number + 1 :]:
             stripped = following.strip()
             if stripped and len(following) - len(following.lstrip()) <= indent:
                 break
             body.append(following)
-        steps.append((number + 1, body))
+        own_keys = [entry for entry in body if len(entry) - len(entry.lstrip()) == key_column]
+        if any(CHECKOUT.match(entry.strip()) for entry in own_keys):
+            steps.append((number + 1, body))
     return steps
 
 
@@ -106,6 +115,15 @@ class Workflows(unittest.TestCase):
         self.assertGreaterEqual(len(checkout_steps(text)), 15)
         gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
         self.assertEqual(list(jobs(gate)), ["gate"])
+        # Every `uses: actions/checkout@` in the tree, whatever key comes first in its step, is a
+        # step the reader finds (33 when this was written).
+        mentioned = found = 0
+        for path in WORKFLOWS:
+            text = path.read_text(encoding="utf-8")
+            mentioned += len(re.findall(r"""(?m)^[ -]*uses:\s*["']?actions/checkout@""", text))
+            found += len(checkout_steps(text))
+        self.assertEqual(found, mentioned)
+        self.assertGreaterEqual(found, 33)
 
     def test_a_job_without_a_timeout_is_found(self):
         text = "on: push\njobs:\n  a:\n    runs-on: x\n    timeout-minutes: 5\n  b:\n    runs-on: x\n    steps: []\n"
@@ -132,6 +150,24 @@ class Workflows(unittest.TestCase):
             "          fetch-depth: 0\n          persist-credentials: false  # the token is given to the push only\n"
         )
         self.assertEqual(checkout_problems("w.yml", dropped), [])
+
+    def test_a_named_checkout_is_read_whatever_its_key_order(self):
+        named = "    steps:\n      - name: Check out\n        uses: actions/checkout@abc # v1\n      - run: make\n"
+        self.assertEqual(checkout_problems("w.yml", named), ["w.yml:2: a checkout without persist-credentials: false"])
+        with_first = (
+            "      - with:\n          fetch-depth: 0\n        name: Check out\n"
+            "        uses: 'actions/checkout@abc'\n      - run: make\n"
+        )
+        self.assertEqual(checkout_problems("w.yml", with_first), ["w.yml:1: a checkout without persist-credentials: false"])
+        dropped = (
+            "      - name: Check out\n        uses: actions/checkout@abc\n"
+            "        with:\n          persist-credentials: false\n      - run: make\n"
+        )
+        self.assertEqual(checkout_problems("w.yml", dropped), [])
+        self.assertEqual(len(checkout_steps(dropped)), 1)
+        # Not a checkout: another action, or the name only mentioning one.
+        other = "      - name: uses actions/checkout@abc\n        uses: actions/setup-python@abc\n"
+        self.assertEqual(checkout_steps(other), [])
 
 
 if __name__ == "__main__":
