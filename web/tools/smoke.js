@@ -7751,7 +7751,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const said = (call) => Promise.resolve().then(call).then(() => "ok",
       (e) => e.code + (e.details && (e.details.scope || e.details.reason) ? ":" + (e.details.scope || e.details.reason) : ""));
     const WHO = { owner: ["owner", "coder", "human"], proxy: ["admin", "proxy", "human"], adminAgent: ["admin", "coder", "agent"],
-      opsAgent: ["member", "ops", "agent"], guest: ["guest", "coder", "human"], auditor: ["member", "auditor", "human"] };
+      opsAgent: ["member", "ops", "agent"], opsOutside: ["outside", "ops", "agent"], guest: ["guest", "coder", "human"], auditor: ["member", "auditor", "human"] };
     const as = async (who, call) => {
       [sMe.trust, sMe.role, sf["me.json"].member.kind] = WHO[who];
       try { return await said(call); } finally { sMe.trust = sWas.trust; sMe.role = sWas.role; sf["me.json"].member.kind = sWas.kind; }
@@ -7764,6 +7764,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const merge = () => A.post(P + "/ticker", { type: "merge", text: "x" });
     await probe("a ticker post", "proxy", merge, "forbidden:ticker:post");
     await probe("a ticker post (refused at its type, past the scope)", "opsAgent", merge, "invalid");
+    await probe("a ticker post (refused at its type, past the scope)", "opsOutside", merge, "invalid");
     await probe("a ticker post (refused at its type, past the scope)", "owner", merge, "invalid");
     // project:admin on the project's PATCH (projects._authorise_patch), a human's.
     await probe("PATCH links", "proxy", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
@@ -7836,11 +7837,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await probe("another owner's agent's briefings", "proxy", () => A.get(P + "/members/agt-b/briefings"), "not_found");
       await probe("another owner's agent's briefings", "owner", () => A.get(P + "/members/agt-b/briefings"), "ok");
       await probe("ending another owner's bridge", "proxy", () => A.del(P + "/members/agt-b/bridges/brg-scope"), "forbidden:members:admin");
+      // A placement of that agent on the caller's own runner (plc-0001 on rnr-0002): members:admin and the
+      // runner (placements._has_right), no longer the agent's owner.
+      const steer = () => A.patch(P + "/placements/plc-0001", { desired: "bogus" });
+      await probe("steering a placement on one's own runner", "proxy", steer, "forbidden");
+      await probe("steering a placement on one's own runner (refused at desired)", "owner", steer, "invalid");
     } finally {
       [agtB.owner_id, agtC.owner_id] = owners;
       agtB.bridges = bridgesWas[0]; agtC.bridging_for = bridgesWas[1];
       if (agtB.bridges === undefined) delete agtB.bridges;
       if (agtC.bridging_for === undefined) delete agtC.bridging_for;
+    }
+    // A group chat the caller is in but did not create (cnv-0007, its creator set to agt-a for the probe):
+    // managed by a human participant with members:admin (conversations._manager).
+    const chat = sf["maity/group-chats.json"]["cnv-0007"];
+    const creatorWas = chat.view.created_by;
+    chat.view.created_by = "agt-a";
+    try {
+      const addNobody = () => A.post(P + "/conversations/cnv-0007/participants", { member_id: "hum-scope-none" });
+      await probe("managing a group chat one did not create", "proxy", addNobody, "forbidden:members:admin");
+      await probe("managing a group chat one did not create (refused at the member)", "owner", addNobody, "invalid");
+    } finally {
+      chat.view.created_by = creatorWas;
     }
     // events:admin, a human's: a history entry, a note and a project message.
     const history = sf["maity/task-history.json"] || {};
