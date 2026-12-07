@@ -10,7 +10,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -495,7 +495,7 @@ def test_a_404_and_a_validation_error_add_nothing_to_their_line(
 
 
 def _noted_refusal(
-    status: int, code: str, details: dict[str, object], log_reason: str | None = None
+    status: int, code: str, details: Mapping[str, object], log_reason: str | None = None
 ) -> tuple[tuple[str, str, str] | None, bytes]:
     """The log tokens `_refusal_of` would write for this 4xx envelope, and the body the
     client is sent: `_noting_refusal` must leave the answer unchanged. `log_reason` is what
@@ -635,9 +635,7 @@ def test_a_revocation_by_a_human_logs_a_placeholder_whatever_the_reason_is_spell
     """The caller's 401 (`auth.caller._refuse_revoked`), by bearer and by signature."""
     person = factory.human(migrated, "revoker")
     _revoked_agent(migrated, agent, person, "leaked_in_payload")
-    headers = (
-        bearer(agent) if how == "bearer" else signed(agent, "GET", "/api/v1/me")
-    )
+    headers = bearer(agent) if how == "bearer" else signed(agent, "GET", "/api/v1/me")
     with caplog.at_level(logging.INFO, logger=ACCESS):
         refused = make_client().get("/api/v1/me", headers=headers)
     assert refused.status_code == 401 and refused.headers["Maity-Error"] == "credential_revoked"
@@ -658,9 +656,7 @@ def test_a_revocation_by_the_hub_logs_its_reason_and_counts_it_apart(
     """A leak's revocation has no `revoked_by`: its reason is the hub's, in the log and the
     stats line, apart from the placeholder of a person's."""
     _revoked_agent(migrated, agent, None, "leaked_in_payload")
-    headers = (
-        bearer(agent) if how == "bearer" else signed(agent, "GET", "/api/v1/me")
-    )
+    headers = bearer(agent) if how == "bearer" else signed(agent, "GET", "/api/v1/me")
     with caplog.at_level(logging.INFO, logger=ACCESS):
         refused = make_client().get("/api/v1/me", headers=headers)
     assert refused.status_code == 401
@@ -673,15 +669,16 @@ def test_a_revocation_by_the_hub_logs_its_reason_and_counts_it_apart(
 
 
 def test_a_removed_runner_logs_its_own_reason(
-    make_client: ClientFactory, owner: flow.Human, migrated: Engine, caplog: pytest.LogCaptureFixture
+    make_client: ClientFactory,
+    owner: flow.Human,
+    migrated: Engine,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """`runner_removed` is the hub's word in the caller's 401, whatever is stored."""
     runner = paired(make_client, owner)
     with migrated.begin() as conn:
         conn.execute(
-            update(t.runner)
-            .where(t.runner.c.id == runner.id)
-            .values(removed_at=clock.now())
+            update(t.runner).where(t.runner.c.id == runner.id).values(removed_at=clock.now())
         )
     with caplog.at_level(logging.INFO, logger=ACCESS):
         refused = call(make_client(), runner, "GET", "/api/v1/runner/events")
