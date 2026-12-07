@@ -4743,8 +4743,9 @@ window.Maity = window.Maity || {};
         fail(403, "forbidden", "a project is renamed by a human owner", path, { reason: "humans_only" });
       }
       const pol = body.policy && typeof body.policy === "object" ? body.policy : {};
-      const whoKind = fixtureAs ? asWho().kind : me().member.kind;
-      const humanOwner = whoKind === "human" && (fixtureAs ? asWho().trust : trustIn(m[1])) === "owner";
+      // The signed-in member is the caller of these checks. The ?as= member (asWho) keeps only the reach
+      // it had before on this route: the restricted-access set and the move to launch.
+      const whoKind = me().member.kind;
       // projects._refuse_for_agents (routes/projects.py:1857-1876): humans_only for what no agent
       // changes, whatever its role, before any other check.
       if (whoKind !== "human" && ("slug" in body || "rules_markdown" in body || body.state === "archived"
@@ -4755,13 +4756,17 @@ window.Maity = window.Maity || {};
       // projects._authorise_patch (:1896-1909): an admin-team agent's onboarding sent alone (§2.3 ʰ);
       // else the absence is the human owner's, and every field but absence and reason needs
       // project:admin, a human's (HUMAN_ONLY): policy, memory, public_page, settings, links ….
-      const coordinates = whoKind === "agent" && governing(fixtureAs ? asWho() : mineIn(m[1]))
+      const coordinates = whoKind === "agent" && governing(mineIn(m[1]))
         && Object.keys(body).length === 1 && Object.keys(sets).length === 1 && "onboarding" in sets;
       if (!coordinates) {
-        if ("absence" in body && !humanOwner) fail(403, "forbidden", "the absence is set by the owner only", path);
-        if (Object.keys(body).some((k) => k !== "absence" && k !== "reason") && !scopeIn(m[1], "project:admin", fixtureAs ? asWho() : null)) {
+        if ("absence" in body && !(whoKind === "human" && trustIn(m[1]) === "owner")) fail(403, "forbidden", "the absence is set by the owner only", path);
+        if (Object.keys(body).some((k) => k !== "absence" && k !== "reason") && !scopeIn(m[1], "project:admin")) {
           fail(403, "forbidden", "the role lacks the scope", path, { scope: "project:admin" });
         }
+      }
+      if ("restricted_access" in sets) {
+        if (asWho().kind !== "human") fail(403, "forbidden", "a human's change", path, { reason: "humans_only" });
+        if (!scopeIn(m[1], "project:admin", fixtureAs ? asWho() : null)) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
       }
       // §6.1 outside_claims agent or direct, the stored value too, and own_agents are a human owner's alone:
       // the hub refuses them (owner_only) before it reads the reason or any value (:1911-1928).
@@ -4769,7 +4774,8 @@ window.Maity = window.Maity || {};
         fail(403, "forbidden", "only an owner sets " + ("own_agents" in pol ? "own_agents" : "agent or direct"), path, { reason: "owner_only" });
       }
       // §6.1: moving to launch is a human owner's go (:1930-1932).
-      if ("state" in body && body.state === "launch" && p.state !== "launch" && !humanOwner) fail(403, "forbidden", "moving to launch is the owner's go", path);
+      if ("state" in body && body.state === "launch" && p.state !== "launch"
+        && !(asWho().kind === "human" && (fixtureAs ? asWho().trust : trustIn(m[1])) === "owner")) fail(403, "forbidden", "moving to launch is the owner's go", path);
       // The public page is the namespace owner's (_namespace_owner_only, :1294-1295): the fixture's
       // signed-in human owns its namespaces, so nothing more is checked here.
       // §6.25: a rename; the old full name an alias.

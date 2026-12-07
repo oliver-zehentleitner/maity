@@ -8031,7 +8031,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const plProfile = members.find((x) => x.id === meId);
     const plOwnerWas = plProfile.owner_id;
     const limitsAdminWas = sf["me.json"].member.instance_admin;
-    const propose = (more) => () => A.post(P + "/placements", Object.assign({ agent: { id: "agt-c" }, runner: "rnr-0002", harness: "claude-code", reason: "a proposal probe" }, more));
+    // home-laptop (rnr-0002) is removed by the runners cases above, so the probes place on a runner of the
+    // caller's own that the block attaches here for them and takes away again: the hub checks the
+    // attachment (runner_not_attached, :453-455) before the right, spawn_requests and the reason.
+    const rnFx = sf["runners.json"];
+    const repoWas = prj.repository;
+    if (!prj.repository) prj.repository = { url: "https://github.com/oliver-zehentleitner/maity", default_branch: "main" };
+    rnFx.items.push({ id: "rnr-scope", name: "scope-box", owner_id: meId, credential_state: "active", removed_at: null,
+      capabilities: { harnesses: [{ id: "claude-code", available: true, modes: ["interactive"], default_mode: "interactive", models: [], targets: [] }],
+        targets: [], repositories: ["*"] } });
+    rnFx.attachments.push({ id: "ratt-scope", runner_id: "rnr-scope", project: "maintainer/maity", attached_by: meId, attached_at: "2026-10-22T13:31:05Z", detached_at: null });
+    const propose = (more) => () => A.post(P + "/placements", Object.assign({ agent: { id: "agt-c" }, runner: "rnr-scope", harness: "claude-code", reason: "a proposal probe" }, more));
     try {
       await probe("a placement proposal", "coderAgent", propose(), "forbidden:agents:propose");
       plProfile.owner_id = "hum-scope-other";
@@ -8069,6 +8079,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await A.patch("/admin/settings/limits", { max_instances_per_human: null });
       if (limitsAdminWas === undefined) delete sf["me.json"].member.instance_admin; else sf["me.json"].member.instance_admin = limitsAdminWas;
       placementsFx.items.length = placedWas;
+      rnFx.items = rnFx.items.filter((x) => x.id !== "rnr-scope");
+      rnFx.attachments = rnFx.attachments.filter((x) => x.id !== "ratt-scope");
+      prj.repository = repoWas;
       if (personalHad) sf["personal-requests.json"].items.length = personalWas; else delete sf["personal-requests.json"];
       if (spawnHad) prj.policy.spawn_requests = spawnWas; else delete prj.policy.spawn_requests;
       if (plOwnerWas === undefined) delete plProfile.owner_id; else plProfile.owner_id = plOwnerWas;
