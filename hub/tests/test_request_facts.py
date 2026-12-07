@@ -243,6 +243,7 @@ def test_a_credential_in_the_query_is_answered_and_revoked_before_a_missing_raw_
     assert (status, headers[b"maity-error"]) == (400, b"credential_in_payload")
     assert headers[b"cache-control"] == b"no-store"
     assert headers[b"x-content-type-options"] == b"nosniff"
+    assert b"maity-web-version" not in headers  # no path as sent to tell it by (§1.1)
     with migrated.connect() as conn:
         reason = conn.execute(
             select(t.credential.c.revoked_reason).where(t.credential.c.id == agent.credential_id)
