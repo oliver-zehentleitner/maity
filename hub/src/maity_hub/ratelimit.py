@@ -14,6 +14,7 @@ import threading
 import time
 from collections import OrderedDict, deque
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import TracebackType
 
@@ -210,9 +211,7 @@ class Limiter:
             return 0 if log.total + 1 <= self.limit else self._log_wait(log, 1)
         if self._shared():
             window = shared_counts.read(self.name, key, self.window)
-            one_more = shared_counts.Window(  # as if one more attempt were taken now
-                window.current + 1, window.previous, window.elapsed, window.start
-            )
+            one_more = replace(window, current=window.current + 1)  # as if one more were taken
             if shared_counts.fits(one_more, self.limit):  # what `hit` would let through
                 return 0
             return self._wait(one_more, 1)

@@ -188,27 +188,34 @@ def test_a_late_release_frees_no_later_attempt(monkeypatch: pytest.MonkeyPatch) 
     assert wait >= 1 and mark is None
 
 
-# --- the window's edge: what fits exactly is let through --------------------------------------
+# --- the window's edge: an exact fit passes, every excess is refused --------------------------
 
-# 20 s into a minute: 1 - 20/60 is a hair over 2/3 in binary, so 60 of the previous minute and
-# 20 of this one came out at 60.00000000000001, over a limit of 60 they fit exactly.
-EDGE_ELAPSED = timedelta(seconds=20).total_seconds() / 60  # as `shared_counts._window` reads it
+MINUTE = 60_000_000  # ticks (µs)
+DAY = 86_400_000_000
+START = datetime(2026, 12, 7, tzinfo=UTC)
+
+
+def _window(current: int, previous: int, elapsed: int, length: int) -> Any:
+    from maity_hub import shared_counts
+
+    return shared_counts.Window(current, previous, START, elapsed, length)
 
 
 class _Counts:
-    """`shared_counts` in memory, frozen `EDGE_ELAPSED` into a window whose previous one holds
-    `previous`: what the database would answer, without one."""
+    """`shared_counts` in memory, frozen `elapsed` ticks into a window of `length` ticks whose
+    previous one holds `previous`: what the database would answer, without one. By default 20 s
+    into a minute after 60, where 1 - 20/60 is a hair over 2/3 in binary: a float compare put 20
+    more at 60.00000000000001 of 60, which fit exactly."""
 
-    def __init__(self, previous: int) -> None:
+    def __init__(self, previous: int = 60, elapsed: int = 20_000_000, length: int = MINUTE) -> None:
         self.current = 0
         self.previous = previous
+        self.elapsed = elapsed
+        self.length = length
         self.shut_until = 0.0
 
     def window(self) -> Any:
-        from maity_hub import shared_counts
-
-        start = datetime(2026, 12, 7, 0, 1, tzinfo=UTC)
-        return shared_counts.Window(self.current, self.previous, EDGE_ELAPSED, start)
+        return _window(self.current, self.previous, self.elapsed, self.length)
 
     def add(self, bucket: str, key: str, seconds: float, count: int = 1) -> Any:
         self.current += count
@@ -231,7 +238,7 @@ class _Counts:
 def edge(monkeypatch: pytest.MonkeyPatch) -> _Counts:
     from maity_hub import shared_counts
 
-    counts = _Counts(previous=60)
+    counts = _Counts()
     monkeypatch.setattr(shared_counts, "active", lambda: True)
     for name in ("add", "subtract", "read", "set_until", "until"):
         monkeypatch.setattr(shared_counts, name, getattr(counts, name))
@@ -241,11 +248,42 @@ def edge(monkeypatch: pytest.MonkeyPatch) -> _Counts:
 def test_the_shared_rule_lets_an_exact_fit_through_at_any_moment() -> None:
     from maity_hub import shared_counts
 
-    start = datetime(2026, 12, 7, 0, 1, tzinfo=UTC)
-    exact = shared_counts.Window(20, 60, EDGE_ELAPSED, start)
+    exact = _window(20, 60, 20_000_000, MINUTE)
     assert exact.estimate() > 60  # the float's last digit
     assert shared_counts.fits(exact, 60)
-    assert not shared_counts.fits(shared_counts.Window(21, 60, EDGE_ELAPSED, start), 60)
+    assert not shared_counts.fits(_window(21, 60, 20_000_000, MINUTE), 60)
+    # On a day too: 3 before, two thirds in, 1 of them still weighs, so 2 more fit 3 exactly.
+    assert shared_counts.fits(_window(2, 3, DAY * 2 // 3, DAY), 3)
+    assert not shared_counts.fits(_window(3, 3, DAY * 2 // 3, DAY), 3)
+
+
+def test_the_shared_rule_refuses_an_excess_however_small() -> None:
+    """The review's witness: a limit of 1 on a day (`single_use`'s), 1 now and 1 before, one
+    tick before the window ends. The estimate is (D + 1) / D, over 1 by 1/D, about 1.2e-11; a
+    float band of 1e-9 let it through."""
+    from maity_hub import shared_counts
+
+    assert not shared_counts.fits(_window(1, 1, DAY - 1, DAY), 1)
+    assert shared_counts.fits(_window(1, 0, DAY - 1, DAY), 1)  # nothing before: it fits
+    assert not shared_counts.fits(_window(1, 1, MINUTE - 1, MINUTE), 1)  # and on a minute
+
+
+def test_a_shared_limit_refuses_an_excess_on_a_long_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A day-long limit over `EXACT_UP_TO`: 1 before, 29 now, one tick before the day ends. The
+    30th makes 30 + 1/D of 30, refused by `hit` and `blocked` alike; the 29th fit."""
+    from maity_hub import shared_counts
+
+    counts = _Counts(previous=1, elapsed=DAY - 1, length=DAY)
+    monkeypatch.setattr(shared_counts, "active", lambda: True)
+    for name in ("add", "subtract", "read"):
+        monkeypatch.setattr(shared_counts, name, getattr(counts, name))
+    limiter = Limiter(30, 86400, name="test.edge.day")
+    assert not limiter.exact
+    for n in range(29):
+        assert limiter.hit("ada") == 0, n
+    assert limiter.blocked("ada") > 0
+    assert limiter.hit("ada") > 0
+    assert counts.current == 29  # the refusal was given back
 
 
 def test_a_shared_limit_lets_through_what_fits_exactly_at_the_edge(edge: _Counts) -> None:
@@ -389,8 +427,8 @@ def test_blocked_answers_as_hit_would_with_a_weighted_previous_window(
 def test_an_exact_fit_at_the_edge_passes_across_replicas(
     shared: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """60 in one minute, then 20 s into the next 20 more fit a limit of 60 exactly
-    (`EDGE_ELAPSED`), and the 21st does not."""
+    """60 in one minute, then 20 s into the next 20 more fit a limit of 60 exactly, and the
+    21st does not (`_Counts`, in the database)."""
     now = _frozen_shared_clock(monkeypatch, datetime(2026, 12, 7, 0, 0, 30, tzinfo=UTC))
     limiter = Limiter(60, 60, name="test.edge.shared")  # over `EXACT_UP_TO`: the estimate
     for n in range(60):

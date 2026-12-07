@@ -20,12 +20,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import math
 import secrets
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from sqlalchemy import Connection
 
@@ -69,8 +67,11 @@ class ReadCounter:
         until one more would fit, and the read is not counted. `paid` is the request's own: the
         keys it was counted for, kept across its transaction's runs, so a request run again is
         not counted twice, also when other reads of the same key run meanwhile."""
-        index = math.floor(now / self.seconds)
-        elapsed = (now - index * self.seconds) / self.seconds
+        # In whole ticks (µs), as the shared counts compare: no float rounds a moment across an
+        # edge or a read that fits exactly over the limit.
+        moment, length = shared_counts.ticks(now), shared_counts.ticks(self.seconds)
+        index = moment // length
+        elapsed = moment - index * length
         with self._lock:
             self._forget(index)
             if key in paid:
@@ -85,13 +86,15 @@ class ReadCounter:
                 count.current = 0
                 count.window = index
             self._counts.move_to_end(key)
-            start = datetime.fromtimestamp(index * self.seconds, UTC)
-            one_more = Window(count.current + 1, count.previous, elapsed, start)
+            start = shared_counts.UNTIL_WINDOW + shared_counts.TICK * (index * length)
+            one_more = Window(count.current + 1, count.previous, start, elapsed, length)
             if shared_counts.fits(one_more, limit):
                 count.current += 1
                 paid.add(key)
                 return 0
-            return estimate_wait(count.current + 1, count.previous, elapsed, 1, limit, self.seconds)
+            return estimate_wait(
+                one_more.current, one_more.previous, one_more.elapsed, 1, limit, self.seconds
+            )
 
     def _forget(self, index: int) -> None:
         """Drop up to `FORGET_PER_CALL` keys from the front whose counts no longer reach into
