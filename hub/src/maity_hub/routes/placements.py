@@ -38,7 +38,14 @@ from maity_hub import tables as t
 from maity_hub.access import Membership, OutsideOwner, member_row, membership, outside_owner
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of
-from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import (
+    ApiError,
+    forbidden,
+    humans_only,
+    invalid,
+    not_found,
+    runner_owner_only,
+)
 from maity_hub.models import HANDLE_PATTERN, Effort, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES, REASON_STATES
@@ -919,12 +926,7 @@ def _owner_stops(conn: Connection, placement: Any, actor: events.Actor, by: str)
 
 
 def _runner_owner_only() -> ApiError:
-    return ApiError(
-        403,
-        "forbidden",
-        "only the runner's owner places agents on it",
-        {"reason": "runner_owner_only"},
-    )
+    return runner_owner_only("only the runner's owner places agents on it")
 
 
 def _file(

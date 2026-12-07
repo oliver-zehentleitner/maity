@@ -364,11 +364,13 @@ one missed would leave a go acting on authority that is gone.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-v8tv4jgzseq9 (the security team's route-by-route pass, round 3: "forwarding a request refuses whoever may not answer it, same rule as answering"); `docs/api.md` §2.3, §7
+**Source:** card tsk-v8tv4jgzseq9 (the security team's route-by-route pass, round 3: "forwarding a request refuses whoever may not answer it, same rule as answering"); `docs/api.md` §2.3, §7; re-checked 2026-12-07 on card tsk-tj0w7gexsq3b (an audit's proposal to share the checks), against the code and by tests that send one caller and request to both routes
 
 `POST …/requests/{id}/forward` held the request by `_holds` (the member it was forwarded to, or the one `to` named before the first forward) and by the target's rules, but never asked whether the forwarder may answer it. A holder lowered to guest, or one a proxy's call, a placement's consent request or a `humans_only` request shuts out, kept the right to hand the request on. `_refuse_unless_answerer` now runs after `_holds` with the answer's own checks, in its order and with its refusals: an unknown proposal kind, a proxy's call (`action_needs_owner`), `humans_only`, a placement's consent request (`runner_owner_only`), the kind's own rule, `inbox.may_answer`, whose `forbidden` names the scope (`requests:answer`, or the one the kind asks for), and last the asker's own request (`self_answer`, 409, as `answer` refuses it). `claim` already ran the kind's rule and the admin and `humans_only` checks on its own.
 
 The last check is not redundant with `_holds`: a role in `to` (or a role the asker or the member filed for holds) makes the asker the original addressee, so a holder test says nothing about holder != asker; the review of the first version found the forward reachable that way (A2826).
+
+Revisited on 2026-12-07 (card tsk-tj0w7gexsq3b) and it still holds: the seven checks are the same calls in the same order on both routes, but the routes differ in what runs around them (the relayed owner, which only an answer carries) and in where the holder test sits (before the first check on a forward, after the fourth on an answer), so sharing the checks in one helper was looked at again and declined. The refusal builders are shared instead (`errors.runner_owner_only`, `errors.action_needs_owner`), and `tests/test_request_answerer_checks.py` holds the two copies to each other, check by check and in their order.
 
 **Reason:** a forward is an answer's cousin: it moves the request to someone who then answers on the addressee's behalf. Whoever may not answer should not decide who does, and a demotion must end that at once, as it ends the answer.
 
