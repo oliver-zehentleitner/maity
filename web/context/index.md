@@ -64,7 +64,7 @@ Why the Maity dashboard (`web/`) is built the way it is. Family-wide decisions a
 ## N
 
 ## O
-- [organisations.md](organisations.md) — organisations under #/account/orgs, not #/orgs; a suspended organisation's handle and page locked in the form; the organisation's handle in the address read as a typed one; the fixture hub's reserved handles a copy of the hub's; the fixture hub serves an organisation's page by its switch, the real hub now from its store; New project offers an organisation as owner only where the hub takes it and the human may create there; a transfer into an organisation moves at once only for its owner
+- [organisations.md](organisations.md) — organisations under #/account/orgs, not #/orgs; a suspended organisation's handle and page locked in the form; the organisation's handle in the address read as a typed one; the fixture hub's reserved handles a copy of the hub's; the fixture hub serves an organisation's page by its switch and no moderation hold, the real hub now from its store; New project offers an organisation as owner only where the hub takes it and the human may create there; a transfer into an organisation moves at once only for its owner
 - [overview.md](overview.md) — the overview leads with what needs the reader, its badge shown there and changed in Settings; the Overview in three tabs, Summary, Swarm and Project, the organisation a tab of the Team page; the swarm statistics the Overview's Swarm tab, read on their own, no project tab, no public page
 
 ## P

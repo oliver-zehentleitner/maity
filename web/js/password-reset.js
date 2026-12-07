@@ -7,14 +7,8 @@ window.Maity = window.Maity || {};
 
 (function (M) {
   const { h, append, clear } = M.dom;
-  const PASSWORD_MIN = 12;
+  const { PASSWORD_MIN } = M.dom;
   const PAGE = "/sign-in/reset";
-
-  // The bar of a page without a project, as /register has it: the lockup and the theme.
-  function bar(header) {
-    append(clear(header), h("div", { class: "bar" }, M.brandTitle ? M.brandTitle(undefined, "div") : null,
-      M.api.source === "fixtures" ? h("span", { class: "source" }, M.t("header.fixtures")) : null, M.themeMenu ? M.themeMenu() : null));
-  }
 
   // The hub's refusals of the three calls in words. code_invalid never says which reason applies
   // (§2.10), and neither does the page.
@@ -94,12 +88,13 @@ window.Maity = window.Maity || {};
     const fresh = tokenFromAddress();
     if (fresh) held = { token: fresh, done: false };
     const token = held ? held.token : null;
-    bar(header);
+    // The bar of a page without a project, as /register has it: the lockup and the theme.
+    M.authPages.bar(header);
     document.title = M.t("reset.title") + " · Maity";
     const box = h("article", { class: "reset-page" });
-    const legal = M.legal ? M.legal.links() : null;
+    const legal = M.legal.links();
     append(clear(main), M.authPages.door(null, [box, legal]));
-    M.siteChrome.enter(PAGE, () => { if (legal) legal.remove(); });
+    M.siteChrome.enter(PAGE, () => { legal.remove(); });
     const status = M.statusLine();
     const heading = h("h1", { tabindex: "-1" }, M.t("reset.title"));
     append(box, heading, status.el);

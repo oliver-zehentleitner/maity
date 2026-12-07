@@ -142,5 +142,13 @@ window.Maity = window.Maity || {};
       h("section", { class: "door-form" }, h("div", null, content)));
   }
 
-  M.authPages = { editor, pitch, door, PAGES, shapeOk };
+  // The bar of /register and /sign-in/reset, pages without a project: the lockup and the theme
+  // (js/app.js), and the fixtures' mark. It stands where the frame (js/site-chrome.js) cannot be
+  // read; the page's h1 is its form's heading, so the lockup is no heading here.
+  function bar(header) {
+    append(clear(header), h("div", { class: "bar" }, M.brandTitle(undefined, "div"),
+      M.api.source === "fixtures" ? h("span", { class: "source" }, M.t("header.fixtures")) : null, M.themeMenu()));
+  }
+
+  M.authPages = { editor, pitch, door, bar, PAGES, shapeOk };
 })(window.Maity);

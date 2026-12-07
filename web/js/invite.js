@@ -12,10 +12,10 @@ window.Maity = window.Maity || {};
   const { h, append, clear, formatTime } = M.dom;
 
   // The bar of a page without a project: the lockup and the theme.
-  function bar(header, extra) {
-    append(clear(header), h("div", { class: "bar" }, M.brandTitle ? M.brandTitle() : null,
-      M.api.source === "fixtures" ? h("span", { class: "source" }, M.t("header.fixtures")) : null, extra || null,
-      M.themeMenu ? M.themeMenu() : null));
+  function bar(header) {
+    append(clear(header), h("div", { class: "bar" }, M.brandTitle(),
+      M.api.source === "fixtures" ? h("span", { class: "source" }, M.t("header.fixtures")) : null,
+      M.themeMenu()));
   }
 
   // The project's logo only from this hub's own path (the hub names it with its public URL).
