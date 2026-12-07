@@ -91,7 +91,7 @@ def _resume(session: Session, args: argparse.Namespace, first: bool = False) -> 
         and isinstance(name_for_board, str)
         and FULL_NAME.fullmatch(name_for_board) is not None
         and onboarding.is_admin(packet)
-        and not textsafe.get(packet, "membership", "briefing")
+        and not onboarding.has_briefing(textsafe.obj(packet.get("membership")))
         and not textsafe.get(packet, "membership", "paused")
         and not textsafe.get(packet, "membership", "isolated")  # the board would answer `isolated`
         and not packet.get("claims")

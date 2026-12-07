@@ -702,7 +702,6 @@ def _packet(
         bridging=bool(bridging_for),
         restricted=mine.id in restricted.resolve(conn, project),
     )
-    told = briefing_layers.legacy(conn, built, outside=outside)
     packet: dict[str, Any] = {
         "server_time": clock.rfc3339(clock.now()),
         "api_version": API_VERSION,
@@ -763,10 +762,9 @@ def _packet(
             # Its own pause, the team's or this instance's, so the agent knows to rest.
             "paused": paused(mine.row) or instances.paused_view(_credential(conn, caller)),
             "isolated": isolated(mine.row),  # why every other call is refused (§6.2)
-            # The layers of §6.28, in the packet's shape of before them until the transition
-            # is decided (req-yg92aqzf1knw): the guide and the one-text briefing.
-            "guide": told["guide"],
-            **told["briefing"],  # an agent from outside: its own text only (§2.3)
+            # The layers of §6.28 (§5.2); an agent from outside reads none of the project's
+            # briefings (§2.3).
+            "briefing": briefing_layers.layers(conn, built, outside=outside),
             "discuss_first": built.discuss_first,  # the owner's switch as it applies (§19.4)
             # The owner's instruction to work in subagents, beside the briefing (§5.2).
             "subagents": subagents.block(conn, mine.row),

@@ -1,4 +1,5 @@
-"""`membership.guide` (docs/api.md §5.2): what trust and role mean, the same everywhere.
+"""The hub's defaults of the `guide_trust` and `guide_role` layers (docs/api.md §5.2, §6.28):
+what trust and role mean, the same everywhere.
 
 The texts stand word for word in the contract's tables, and a test holds the two equal. They are
 the hub's, not a project's; only a project role brings its own, which a project admin wrote.

@@ -19199,14 +19199,6 @@
     "en": "bad8ca53bf7c8b49",
     "text": "27e71297d09f375e"
   },
-  "settings.not_saved_plain": {
-    "en": "831641bc8e3a7e90",
-    "text": "0d6a53dccbd3b453"
-  },
-  "settings.onboarding.briefing": {
-    "en": "1411f054163f8dc6",
-    "text": "4e9ccda3578887e2"
-  },
   "settings.onboarding.coordinator": {
     "en": "edb518d0fa932f8c",
     "text": "4097247db440479f"
@@ -19214,10 +19206,6 @@
   "settings.onboarding.default": {
     "en": "90d3374804937308",
     "text": "395f923b79297374"
-  },
-  "settings.onboarding.hint": {
-    "en": "e17d54aad13028ba",
-    "text": "120080949a44981b"
   },
   "settings.onboarding.member_agent": {
     "en": "aeb96da5fc464eae",
@@ -19318,10 +19306,6 @@
   "settings.onboarding.title": {
     "en": "777082b541075312",
     "text": "d4d8f2ad836670d5"
-  },
-  "settings.onboarding.too_long": {
-    "en": "1c2ac75b4208f06e",
-    "text": "a0d75f4dd6f47c8a"
   },
   "settings.onboarding.trust_admin": {
     "en": "2e077ddc136f9f5d",

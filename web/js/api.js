@@ -4641,7 +4641,8 @@ window.Maity = window.Maity || {};
       if (body.settings && "onboarding" in body.settings) {
         if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path);
         const value = body.settings.onboarding || { check_in_with: "coordinator" };
-        if (value.briefing && [...value.briefing].length > BRIEFING_CHARS) fail(400, "invalid", "Briefing too long", path);
+        // §6.1: the project's briefing moved to its `project` text (§6.28).
+        if ("briefing" in value) fail(400, "invalid", "the request does not validate", path, { fields: { "settings.onboarding.briefing": "moved" } });
         const old = (p.settings || {}).onboarding || {};
         p.settings = Object.assign({}, p.settings, { onboarding: Object.assign({}, value, {
           version: (old.version || 0) + 1, by: me().member, updated_at: nowIso(),

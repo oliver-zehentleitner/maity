@@ -1,8 +1,9 @@
 """The briefing an agent receives, assembled from its layers (docs/api.md §6.28, §5.2).
 
-One function, `assemble`, decides every layer: the resume packet, the view of §19.3.1 and the
-firewall's comparison of before and after a change (`briefing_firewall`) all read it, so they
-cannot say two things. The layers, in the order the agent receives them:
+One function, `assemble`, decides every layer: the resume packet's `membership.briefing`, the
+view of §19.3.1 (both rendered by `layers`) and the firewall's comparison of before and after a
+change (`briefing_firewall`) all read it, so they cannot say two things. The layers, in the
+order the agent receives them:
 
 - `guide_trust`: the project's text for the trust, the project owner's account text, the hub's;
 - `guide_role`: the project's text for the role; for a built-in role then the owner's account
@@ -17,10 +18,8 @@ The project owner is the namespace's human; an organisation's project has no acc
 layer of another owner's agent under `consent_per_change` that waits for its owner's go keeps
 the version it had (`briefing_hold`), with the waiting one as `pending_version`.
 
-Until the packet carries the layers (the transition of req-yg92aqzf1knw), `legacy` gives the
-packet's `membership.guide` and one-text `membership.briefing` from the same assembly: the guide
-from the two guide layers, the briefing from the `agent` layer's own text, else the `project`
-layer, as they meant before.
+The packet carries the layers themselves since the maintainer allowed the break during the beta
+(req-yg92aqzf1knw): no `membership.guide` and no one-text briefing any more.
 """
 
 from __future__ import annotations
@@ -57,9 +56,10 @@ DISCUSS_FIRST = (
     "Before you start a new undertaking or commission one, discuss it with {owner} and wait for "
     "their answer. Day-to-day work goes on as usual: reviews, merges, findings on existing cards."
 )
-# The onboarding setting's `by` for a text the hub wrote (`onboarding.HUB_WRITER`), as the
-# one-text briefing showed it.
-HUB_WRITER = {"id": "hub", "handle": "hub", "kind": "hub"}
+# What an agent with trust `outside` does not get (§2.3, "What it reads"): the project owner's
+# global text, the role's and the project's briefing, none of which it may read; its guides,
+# its own owner's global text and its own text it gets, as every agent does.
+OUTSIDE_HIDDEN = ("owner_global", "role", "project")
 
 
 @dataclass(frozen=True)
@@ -74,9 +74,6 @@ class Source:
     by_id: str | None = None
     version: int | None = None
     updated_at: datetime | None = None
-    # A project role's guide stored before the guides moved names its writer by handle only
-    # (`project.roles[].guide_by`): the one-text guide showed it, the layers cannot name it.
-    stored_handle: str | None = None
 
     @property
     def key(self) -> tuple[Any, ...]:
@@ -248,7 +245,6 @@ def with_sentences(
                 was.by_id,
                 was.version,
                 was.updated_at,
-                was.stored_handle,
             )
             if was is not None
             else Source("hub", text)
@@ -293,10 +289,9 @@ def _role_guide(ctx: Context, role: str, base: str | None) -> Source | None:
         return _stored(ot.get(key)) or _hub(guide.ROLE.get(role))
     if (shared_name or key not in pt) and custom.get("guide"):
         # Copied by the backfill; a role whose guide was stored after it, as a test or an old
-        # pod may write, still reads its own text until one is written here.
-        return Source(
-            "project", custom["guide"], None, "unknown", None, None, None, custom.get("guide_by")
-        )
+        # pod may write, still reads its own text until one is written here. Its writer was
+        # stored by handle only (`project.roles[].guide_by`), which a layer's `by` cannot name.
+        return Source("project", custom["guide"], None, "unknown", None, None, None)
     based_on = custom.get("base") or base or ""
     return _stored(pt.get(f"guides.role.{based_on}")) or (
         _stored(ot.get(f"guides.role.{based_on}")) or _hub(guide.ROLE.get(based_on))
@@ -447,13 +442,22 @@ def _by(source: Source, writers: dict[str, dict[str, Any]]) -> dict[str, Any] | 
     return writers.get(source.by_id) if source.by_id else None
 
 
-def layers(conn: Connection, built: Assembled, *, view: bool = False) -> dict[str, Any]:
+def layers(
+    conn: Connection, built: Assembled, *, view: bool = False, outside: bool = False
+) -> dict[str, Any]:
     """`membership.briefing` as layers (§5.2): `notice` and `layers`, each `{layer, scope,
-    markdown, by, version, updated_at}`, `pending_version` on a held one. `view` (§19.3.1) also
-    shows a held layer that had no text, with `markdown` and `version` null."""
-    writers = _writers(conn, list(built.sources.values()))
+    markdown, by, version, updated_at}`, `pending_version` on a layer whose newer version waits
+    for the owner's go. `view` (§19.3.1) also shows a held layer that had no text, with
+    `markdown` and `version` null, and `pending_version` only while a version waits (after a
+    `no` nothing does). An agent with trust `outside` (`outside`, §2.3) reads none of the
+    project's briefings, so `owner_global`, `role` and `project` are left out for it, in the
+    packet and in the view alike."""
+    hidden = OUTSIDE_HIDDEN if outside else ()
+    writers = _writers(conn, [s for layer, s in built.sources.items() if layer not in hidden])
     items: list[dict[str, Any]] = []
     for layer in ORDER:
+        if layer in hidden:
+            continue
         if layer == "agent" and built.discuss_first and built.discuss_first["on"]:
             items.append(
                 {
@@ -476,7 +480,11 @@ def layers(conn: Connection, built: Assembled, *, view: bool = False) -> dict[st
                         "by": None,
                         "version": None,
                         "updated_at": None,
-                        "pending_version": built.pending.get(layer),
+                        **(
+                            {"pending_version": built.pending[layer]}
+                            if layer in built.pending
+                            else {}
+                        ),
                     }
                 )
             continue
@@ -494,44 +502,18 @@ def layers(conn: Connection, built: Assembled, *, view: bool = False) -> dict[st
     return {"notice": NOTICE, "layers": items}
 
 
-def legacy(conn: Connection, built: Assembled, *, outside: bool = False) -> dict[str, Any]:
-    """The packet's fields of before the layers, from the same assembly (req-yg92aqzf1knw):
-    `guide` `{trust, role, guide_by}` from the two guide layers, `guide_by` the handle of a
-    human's text; and `briefing` with `briefing_source`, `briefing_by`, `briefing_version`
-    from the membership's own text, else the project's briefing. An agent from outside
-    (`outside`, trust `outside`, §2.3) gets its own text only, never the project's: the rule
-    of the packet, which the view of §19.3.1 applies too, so neither shows its owner more."""
-    sources = built.sources
-    trust, role = sources.get("guide_trust"), sources.get("guide_role")
-    shown = [s for s in (role, sources.get("agent"), sources.get("project")) if s is not None]
-    writers = _writers(conn, shown)
-    guide_by = None
-    if role is not None and role.scope in (ACCOUNT, PROJECT):
-        writer = _by(role, writers)
-        guide_by = writer.get("handle") if writer else role.stored_handle
-    out: dict[str, Any] = {
-        "guide": {
-            "trust": trust.markdown if trust is not None else None,
-            "role": role.markdown if role is not None else None,
-            "guide_by": guide_by,
-        }
+def hide_foreign_global(shown: dict[str, Any]) -> dict[str, Any]:
+    """The view of §19.3.1 for a caller who is not the agent's owner: `own_owner_global`, that
+    owner's own account text, as its outline (`by`, `version`, `updated_at`) without the
+    `markdown`; every other layer is one such a caller reads anyway."""
+    return {
+        **shown,
+        "layers": [
+            (
+                {k: v for k, v in item.items() if k != "markdown"}
+                if item["layer"] == "own_owner_global"
+                else item
+            )
+            for item in shown["layers"]
+        ],
     }
-    own, common = sources.get("agent"), sources.get("project")
-    if own is not None:
-        out["briefing"] = {
-            "briefing": own.markdown,
-            "briefing_source": "membership",
-            "briefing_by": writers.get(own.by_id) if own.by_id else None,
-            "briefing_version": own.version,
-        }
-    elif common is not None and not outside:
-        by = HUB_WRITER if common.by_kind == "hub" else _by(common, writers)
-        out["briefing"] = {
-            "briefing": common.markdown,
-            "briefing_source": "project",
-            "briefing_by": by,
-            "briefing_version": common.version,
-        }
-    else:
-        out["briefing"] = {"briefing": None, "briefing_source": None}
-    return out

@@ -26067,18 +26067,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const onboardingWrites = [];
   win.Maity.api.patch = (path, body) => { onboardingWrites.push([path, body]); return onboardingPatch(path, body); };
   await go("#/maintainer/maity/board"); await projectSettings("members");
-  expect(!!byId("onboarding-briefing") && byId("onboarding-target").querySelectorAll("option").some((o) => o.attrs.value === "coordinator" && "selected" in o.attrs), "onboarding: default coordinator is editable");
-  byId("onboarding-briefing").value = "Report here: **welcome**";
+  expect(!byId("onboarding-briefing") && byId("onboarding-target").querySelectorAll("option").some((o) => o.attrs.value === "coordinator" && "selected" in o.attrs), "onboarding: default coordinator is editable, and no briefing field (moved, §6.1)");
   byId("onboarding-target").value = "role:reviewer";
   main.querySelector("form.project-onboarding").dispatch("submit"); await tick(); await tick();
-  expect(JSON.stringify(onboardingWrites[0]) === JSON.stringify(["/projects/maintainer/maity", { settings: { onboarding: { briefing: "Report here: **welcome**", check_in_with: "role:reviewer" } } }]), "onboarding: only briefing and target are written");
+  expect(JSON.stringify(onboardingWrites[0]) === JSON.stringify(["/projects/maintainer/maity", { settings: { onboarding: { check_in_with: "role:reviewer" } } }]), "onboarding: only the target is written");
   expect(text(main).includes("Version 1") && text(main).includes("Onboarding saved."), "onboarding: saved version and status appear");
-  byId("onboarding-briefing").value = "😀".repeat(16385);
-  main.querySelector("form.project-onboarding").dispatch("submit"); await tick();
-  expect(onboardingWrites.length === 1 && text(main).includes("16,384"), "onboarding: Unicode character cap prevents oversized write");
-  byId("onboarding-briefing").value = ""; byId("onboarding-target").value = "";
+  byId("onboarding-target").value = "";
   main.querySelector("form.project-onboarding").dispatch("submit"); await tick(); await tick();
-  expect(JSON.stringify(onboardingWrites[1][1]) === JSON.stringify({ settings: { onboarding: {} } }), "onboarding: empty object disables check-in and clears default text");
+  expect(JSON.stringify(onboardingWrites[1][1]) === JSON.stringify({ settings: { onboarding: {} } }), "onboarding: empty object disables check-in");
+  let movedAnswer = null;
+  try { await win.Maity.api.patch("/projects/maintainer/maity", { settings: { onboarding: { briefing: "x" } } }); } catch (err) { movedAnswer = err; }
+  expect(!!movedAnswer && JSON.stringify(movedAnswer.details && movedAnswer.details.fields) === JSON.stringify({ "settings.onboarding.briefing": "moved" }), "onboarding: the fake hub refuses a briefing as moved, as the hub does");
   win.Maity.api.get = (path) => onboardingGet(path).then((v) => path === "/projects/maintainer/maity/members"
     ? { ...v, items: v.items.map((m) => ({ ...m, briefing: m.kind === "agent" ? "Own instructions" : null })) } : v);
   await go("#/maintainer/maity/team");

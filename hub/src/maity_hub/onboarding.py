@@ -11,12 +11,14 @@ from maity_hub import availability, clock, namespace, project_roles
 from maity_hub import tables as t
 from maity_hub.errors import invalid
 from maity_hub.mentions import global_name
-from maity_hub.models import Strict, markdown
+from maity_hub.models import Strict
 from maity_hub.scopes import in_admin_team, token_known, tokens_of
 
 
 class OnboardingIn(Strict):
-    briefing: str | None = markdown(default=None)
+    # Taken only to be refused as `moved` (§6.1, §6.28): the project's briefing is its
+    # `project` text since the layers, and a setting that named it is refused whole.
+    briefing: Any = None
     check_in_with: str | None = Field(default=None, min_length=1, max_length=200)
     # A read/edited/sent-back object is accepted. Only the hub writes these facts.
     version: Any = None
@@ -24,12 +26,19 @@ class OnboardingIn(Strict):
     updated_at: Any = None
 
     def content(self) -> dict[str, Any]:
-        return self.model_dump(include={"briefing", "check_in_with"}, exclude_none=True)
+        return self.model_dump(include={"check_in_with"}, exclude_none=True)
+
+
+# A briefing stored in the setting before it moved to the `project` text (§6.28) is no part of
+# the setting any more: never shown, so a read sent back is never refused as `moved`.
+MOVED = "briefing"
 
 
 def settings(project: Any) -> dict[str, Any]:
     value = (project.settings or {}).get("onboarding")
-    return dict(value) if isinstance(value, dict) else {"check_in_with": "coordinator"}
+    if not isinstance(value, dict):
+        return {"check_in_with": "coordinator"}
+    return {k: v for k, v in value.items() if k != MOVED}
 
 
 def members(conn: Connection, project_id: str) -> list[Any]:
@@ -137,25 +146,20 @@ def replace_setting(
     by: dict[str, Any] | None = None,
 ) -> tuple[bool, dict[str, Any] | None, dict[str, Any] | None]:
     """Return changed, stored value and text-free event value; caller holds project lock.
-    The writer is the acting member, or `by` for a human who is none (§6.3's cascade)."""
+    The writer is the acting member, or `by` for a human who is none (§6.3's cascade).
+    A `briefing` in the body is refused as `moved` (§6.1): the project's briefing is written
+    with `PATCH …/briefings` (§6.28). A briefing stored in the setting before is no part of
+    what is compared, and a change of the setting drops it (`seed_onboarding` made it the
+    `project` text first where none was)."""
+    if body is not None and MOVED in body.model_fields_set:
+        raise invalid({"settings.onboarding.briefing": "moved"})
     old = (project.settings or {}).get("onboarding")
     content = body.content() if body is not None else None
     old_content = (
-        {k: v for k, v in old.items() if k in {"briefing", "check_in_with"}}
-        if isinstance(old, dict)
-        else None
+        {k: v for k, v in old.items() if k == "check_in_with"} if isinstance(old, dict) else None
     )
     if content == old_content:
         return False, old, None
-    briefing = (content or {}).get("briefing")
-    if briefing is not None and briefing != (old_content or {}).get("briefing"):
-        from maity_hub import briefing_texts
-
-        if not briefing_texts.is_plain(briefing):
-            # The project's briefing text (§6.28), checked as every briefing text is, before
-            # the setting or the text is written. A briefing stored before the rule and left as
-            # it is stays, so a later change of the check-in alone is not refused.
-            raise invalid({"settings.onboarding.briefing": "control_character"})
     if body is not None:
         validate(conn, project, body)
     if by is None:
@@ -262,14 +266,16 @@ def observe(
 
 
 def member_removed(conn: Connection, project_id: str, removed: str, actor: Any) -> None:
-    """A named seat returns to coordinator; keep briefing and all other settings."""
+    """A named seat returns to coordinator; keep all other settings."""
+    from maity_hub.briefing_texts import seed_onboarding
     from maity_hub.events import emit, lock_project
 
     project = lock_project(conn, project_id)
     current = (project.settings or {}).get("onboarding")
     if not isinstance(current, dict) or current.get("check_in_with") != removed:
         return
-    body = OnboardingIn(briefing=current.get("briefing"), check_in_with="coordinator")
+    seed_onboarding(conn, project)  # a briefing still in the setting, before it is dropped
+    body = OnboardingIn(check_in_with="coordinator")
     by = None
     if actor.membership_id is None and actor.human_id is None:
         # The hub's own removal (`Actor(None)`): an account deleted, an organisation's owners

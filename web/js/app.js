@@ -931,7 +931,8 @@ window.Maity = window.Maity || {};
   function onboardingForm(ctx) {
     const current = ctx.project.settings.onboarding || { check_in_with: "coordinator" };
     const status = statusLine();
-    const briefing = h("textarea", { id: "onboarding-briefing", rows: "6", "aria-describedby": "onboarding-hint" }, current.briefing || "");
+    // The project's briefing is no part of this setting since the layers (docs/api.md §6.1,
+    // §6.28): the hub refuses it here as `moved`, and it is written with PATCH …/briefings.
     const choices = [{ value: "", label: M.t("settings.onboarding.no_check_in") }, { value: "coordinator", label: M.t("settings.onboarding.coordinator") }]
       // §6.1: trust:owner, trust:admin or a role; never a guest (§2.3).
       .concat([{ value: "trust:owner", label: M.t("settings.onboarding.trust_owner") }, { value: "trust:admin", label: M.t("settings.onboarding.trust_admin") }])
@@ -950,11 +951,7 @@ window.Maity = window.Maity || {};
     const metadata = h("p", { class: "muted onboarding-metadata" }, facts(current));
     return h("form", { class: "inline-form project-onboarding", onsubmit: async (e) => {
       e.preventDefault();
-      if ([...briefing.value].length > 16 * 1024) {
-        status.fail(M.t("settings.not_saved_plain"), { message: M.t("settings.onboarding.too_long") }); briefing.focus(); return;
-      }
       const onboarding = {};
-      if (briefing.value) onboarding.briefing = briefing.value;
       if (target.value) onboarding.check_in_with = target.value;
       button.disabled = true; status.busy(M.t("settings.saving"));
       try {
@@ -968,8 +965,6 @@ window.Maity = window.Maity || {};
       finally { button.disabled = false; }
     } },
     h("h2", { class: "panel-title" }, M.t("settings.onboarding.title")), metadata,
-    h("label", { for: "onboarding-briefing" }, M.t("settings.onboarding.briefing")), briefing,
-    h("p", { class: "hint", id: "onboarding-hint" }, M.t("settings.onboarding.hint")),
     h("label", { for: "onboarding-target" }, M.t("settings.onboarding.target")), target,
     h("p", { class: "hint" }, M.t("settings.onboarding.target_hint")), button, status.el);
   }

@@ -33,8 +33,10 @@ def test_default_checkin_and_no_briefing(owner: flow.Human, make_client: ClientF
     packet = agent.resume().json()
     assert list(packet)[:4] == ["server_time", "api_version", "hub_version", "memory"]
     assert list(packet).index("onboarding") > list(packet).index("memory")
-    assert packet["membership"]["briefing"] is None
-    assert packet["membership"]["briefing_source"] is None
+    # No briefing written: the hub's guides alone (§6.28).
+    layers = [item["layer"] for item in packet["membership"]["briefing"]["layers"]]
+    assert layers == ["guide_trust", "guide_role"]
+    assert "briefing_source" not in packet["membership"] and "guide" not in packet["membership"]
     assert packet["onboarding"]["check_in_with"]["member_id"] == owner.id
     assert packet["onboarding"]["check_in_with"]["kind"] == "human"
     assert "before taking any work" in packet["onboarding"]["instruction"]
@@ -75,8 +77,7 @@ def test_metadata_versions_reset_and_no_text_in_events(owner: flow.Human, migrat
     first = put(
         owner,
         {
-            "briefing": "private instructions",
-            "check_in_with": "coordinator",
+            "check_in_with": "role:reviewer",
             "version": "ignore",
             "by": ["ignore"],
             "updated_at": False,
@@ -89,7 +90,10 @@ def test_metadata_versions_reset_and_no_text_in_events(owner: flow.Human, migrat
     assert ob["updated_at"].endswith("Z")
     assert put(owner, ob).json()["settings"]["onboarding"] == ob
     assert put(owner, None).json()["settings"]["onboarding"] == {"check_in_with": "coordinator"}
-    assert put(owner, {"briefing": "next"}).json()["settings"]["onboarding"]["version"] == 3
+    assert (
+        put(owner, {"check_in_with": "trust:admin"}).json()["settings"]["onboarding"]["version"]
+        == 3
+    )
     assert owner.get("/projects/maintainer/maity").json()["rules_version"] == before
     with migrated.connect() as conn:
         events = (
@@ -109,7 +113,7 @@ def test_admin_agent_can_only_patch_onboarding(
 ) -> None:
     agent = flow.agent(make_client, owner, role="admin")
     result = agent.patch(
-        "/projects/maintainer/maity", {"settings": {"onboarding": {"briefing": "team startup"}}}
+        "/projects/maintainer/maity", {"settings": {"onboarding": {"check_in_with": "trust:owner"}}}
     )
     assert result.status_code == 200
     assert result.json()["settings"]["onboarding"]["by"]["id"] == agent.id
@@ -133,8 +137,8 @@ def test_admin_agent_can_only_patch_onboarding(
         == 403
     )
     assert (
-        owner.get("/projects/maintainer/maity").json()["settings"]["onboarding"]["briefing"]
-        == "team startup"
+        owner.get("/projects/maintainer/maity").json()["settings"]["onboarding"]["check_in_with"]
+        == "trust:owner"
     )
     assert (
         agent.patch("/projects/maintainer/maity", {"settings": {"onboarding": None}}).status_code
@@ -152,16 +156,60 @@ def test_project_briefing_is_live_and_never_copied(
 ) -> None:
     fallback = flow.agent(make_client, owner)
     own = flow.agent(make_client, owner, briefing="my own job")
-    put(owner, {"briefing": "first"})
+    assert flow.project_text(owner, "first").status_code == 200
     membership = fallback.resume().json()["membership"]
-    assert membership["briefing"] == "first" and membership["briefing_source"] == "project"
-    assert membership["briefing_version"] == 1 and membership["briefing_by"]["id"] == owner.id
+    project = flow.layer(membership, "project")
+    assert project is not None and project["markdown"] == "first"
+    assert project["scope"] == "project" and project["version"] == 1
+    assert project["by"]["id"] == owner.id and flow.layer(membership, "agent") is None
     assert owner.get(f"/projects/maintainer/maity/members/{fallback.id}").json()["briefing"] is None
-    assert own.resume().json()["membership"]["briefing"] == "my own job"
-    assert own.resume().json()["membership"]["briefing_source"] == "membership"
-    put(owner, {"briefing": "second"})
-    assert fallback.resume().json()["membership"]["briefing"] == "second"
-    assert own.resume().json()["membership"]["briefing"] == "my own job"
+    # Its own text no longer hides the project's: both are layers, its own the later (§6.28).
+    mine = own.resume().json()["membership"]
+    assert flow.text_of(mine, "agent") == "my own job" and flow.text_of(mine, "project") == "first"
+    assert [i["layer"] for i in mine["briefing"]["layers"]][-2:] == ["project", "agent"]
+    flow.project_text(owner, "second")
+    assert flow.text_of(fallback.resume().json()["membership"], "project") == "second"
+    assert flow.text_of(own.resume().json()["membership"], "agent") == "my own job"
+
+
+def test_a_briefing_in_the_setting_is_refused_as_moved(owner: flow.Human, migrated: Engine) -> None:
+    """§6.1: the project's briefing is its `project` text (§6.28); the setting refuses it, with
+    any value, and writes nothing of that `PATCH`."""
+    for value in ("Read AGENTS.md.", None, ""):
+        refused = put(owner, {"briefing": value, "check_in_with": "trust:admin"})
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["error"]["details"]["fields"] == {
+            "settings.onboarding.briefing": "moved"
+        }
+    shown = owner.get("/projects/maintainer/maity").json()["settings"]["onboarding"]
+    assert shown == {"check_in_with": "coordinator"}  # nothing of the refused writes
+    assert "project" not in owner.get("/projects/maintainer/maity/briefings").json()
+
+
+def test_a_briefing_stored_before_the_move_is_never_shown_and_becomes_the_project_text(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A setting an older pod wrote with a briefing (§6.28): `GET` shows none, so a read sent
+    back is not refused; the agent still gets it as its `project` layer; a change of the setting
+    makes it the `project` text first and drops it from the setting."""
+    with migrated.begin() as conn:
+        conn.execute(
+            t.project.update().values(
+                settings={"onboarding": {"briefing": "Left here.", "check_in_with": "coordinator"}}
+            )
+        )
+    read = owner.get("/projects/maintainer/maity").json()["settings"]["onboarding"]
+    assert read == {"check_in_with": "coordinator"}
+    agent = flow.agent(make_client, owner)
+    assert flow.text_of(agent.resume().json()["membership"], "project") == "Left here."
+    assert put(owner, read).status_code == 200  # sent back unchanged: nothing to write
+    assert put(owner, {"check_in_with": "trust:owner"}).status_code == 200
+    with migrated.connect() as conn:
+        stored = conn.execute(select(t.project.c.settings)).scalar_one()["onboarding"]
+    assert "briefing" not in stored
+    text = owner.get("/projects/maintainer/maity/briefings").json()["project"]
+    assert text["markdown"] == "Left here."
+    assert flow.text_of(agent.resume().json()["membership"], "project") == "Left here."
 
 
 @pytest.mark.parametrize("token", ["agt-not-a-member", "hum-not-a-member", "role:nonsense"])
@@ -247,15 +295,25 @@ def test_claim_marks_work_started_even_after_release(
 
 
 def test_removal_resets_named_target_without_losing_briefing(
-    owner: flow.Human, make_client: ClientFactory
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     target = flow.agent(make_client, owner)
     member = flow.agent(make_client, owner)
-    put(owner, {"briefing": "keep me", "check_in_with": target.id})
+    put(owner, {"check_in_with": target.id})
+    with migrated.begin() as conn:  # a briefing an older pod left in the setting (§6.28)
+        settings = conn.execute(select(t.project.c.settings)).scalar_one()
+        onboarding_value = {**settings["onboarding"], "briefing": "keep me"}
+        conn.execute(
+            t.project.update().values(settings={**settings, "onboarding": onboarding_value})
+        )
     assert owner.delete(f"/projects/maintainer/maity/members/{target.id}").status_code == 200
     setting = owner.get("/projects/maintainer/maity").json()["settings"]["onboarding"]
-    assert setting["briefing"] == "keep me" and setting["check_in_with"] == "coordinator"
+    assert "briefing" not in setting and setting["check_in_with"] == "coordinator"
     assert setting["version"] == 2
+    # Made the project's text before the setting dropped it.
+    assert owner.get("/projects/maintainer/maity/briefings").json()["project"]["markdown"] == (
+        "keep me"
+    )
     assert member.resume().json()["onboarding"]["check_in_with"]["member_id"] == owner.id
 
 
@@ -295,9 +353,9 @@ def test_group_chat_does_not_count_but_target_instance_does(
 
 
 def test_settings_validation_and_whole_object_replacement(owner: flow.Human) -> None:
-    assert put(owner, {"briefing": "x" * 16385}).status_code == 400
-    assert put(owner, {"briefing": "valid", "check_in_with": "coordinator"}).status_code == 200
-    setting = put(owner, {"briefing": "replacement"}).json()["settings"]["onboarding"]
+    assert put(owner, {"check_in_with": "x" * 201}).status_code == 400
+    assert put(owner, {"check_in_with": "trust:admin"}).status_code == 200
+    setting = put(owner, {}).json()["settings"]["onboarding"]
     assert "check_in_with" not in setting and setting["version"] == 2
     assert put(owner, {"unexpected": True}).status_code == 400
 
@@ -326,7 +384,7 @@ def test_onboarding_merge_and_version_use_the_locked_row(
         return events.lock_project(conn, project_id)
 
     monkeypatch.setattr(projects, "lock_project", changed_since_membership)
-    settings = put(owner, {"briefing": "mine"}).json()["settings"]
+    settings = put(owner, {"check_in_with": "trust:admin"}).json()["settings"]
     assert settings["onboarding"]["version"] == 8
     assert settings["release_checklist"] == ["keep concurrent"]
 
