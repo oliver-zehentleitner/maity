@@ -208,8 +208,11 @@ def state(conn: Connection, hub: Settings, row: Any) -> str:
             return "ended"
         if must_enrol(conn, hub, row.human_id, current=current):
             return "enrolment"
-        # The policy no longer asks and no factor exists: the sign-in completes as it is.
-        sessions.complete_in_place(conn, row)
+        # The policy no longer asks and no factor exists: the sign-in completes as it is,
+        # unless the session was ended since `row` was read: then the call is an ended
+        # session's, refused as authentication refuses one.
+        if not sessions.complete_in_place(conn, row):
+            raise unauthenticated("the session has ended or expired")
         return "full"
     return "enrolment" if must_enrol(conn, hub, row.human_id, current=current) else "full"
 
