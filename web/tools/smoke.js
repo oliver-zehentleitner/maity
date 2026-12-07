@@ -26892,6 +26892,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       SI.check({ format: "maity-site/1", landing: Object.assign({}, siNow.landing, bad) }, siNow)));
     expect(siKinds.every((r) => r.parts && r.parts.landing.state === "refused"),
       "site: a landing footer, enabled, default language, variants or campaigns of the wrong kind (or an empty language) refuses the part " + JSON.stringify(siKinds.map((r) => r.parts && r.parts.landing.state)));
+    // The fixture hub checks default_language as the hub does (hub/src/maity_hub/landing.py check, tsk-808exssdj9wt):
+    // a string tag of the page languages, else `default_language: invalid`, in a save and in a preview; and an enabled
+    // page without a page in its default language is `pages.<tag>: required`, never default_language_missing.
+    const dlFields = (call) => call.then(() => null, (e) => e.details && e.details.fields);
+    const dlBad = await Promise.all([7, "", "xx", "EN", null].map((tag) => dlFields(win.Maity.api.patch("/admin/settings/landing", { default_language: tag }))));
+    expect(dlBad.every((f) => f && f.default_language === "invalid"),
+      "landing: a default language of another kind, empty or no page language is invalid at its field " + JSON.stringify(dlBad));
+    const dlPrevBad = await dlFields(win.Maity.api.post("/admin/settings/landing/preview", { default_language: "xx" }));
+    expect(dlPrevBad && dlPrevBad.default_language === "invalid", "landing: a preview checks the default language the same way " + JSON.stringify(dlPrevBad));
+    const dlNow = await win.Maity.api.get("/admin/settings/landing");
+    const dlFree = ["ko", "nl", "it", "pt", "es", "fr", "ja", "zh-Hans"].find((t) => !Object.hasOwn(dlNow.pages || {}, t));
+    const dlMissing = await dlFields(win.Maity.api.patch("/admin/settings/landing", { enabled: true, default_language: dlFree }));
+    expect(dlMissing && dlMissing["pages." + dlFree] === "required" && !("default_language" in dlMissing),
+      "landing: an enabled page whose default language has no page is refused at pages.<tag>: required, as the hub " + JSON.stringify([dlFree, dlMissing]));
+    const dlPrevMissing = await dlFields(win.Maity.api.post("/admin/settings/landing/preview", { default_language: dlFree }));
+    expect(dlPrevMissing && dlPrevMissing["pages." + dlFree] === "required",
+      "landing: a preview without a page in its default language is refused the same way, checked as an enabled page " + JSON.stringify(dlPrevMissing));
+    const dlAfter = await win.Maity.api.get("/admin/settings/landing");
+    expect(JSON.stringify(dlAfter) === JSON.stringify(dlNow), "landing: the refused saves and previews changed nothing");
     // Registration all from the environment: the export leaves the part out, and imports again.
     const siNoReg = SI.bundleOf(Object.assign({}, siNow, { registration: {} }));
     const siNoRegCheck = await SI.check(JSON.parse(JSON.stringify(siNoReg)), siNow);
@@ -27601,6 +27620,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "profile: a failed read after the deletion shows under its words");
   win.Maity.api.getAll = pdGetAll;
   win.Maity.api.del = pdDel;
+
+  // The fixture hub's reserved words are the hub's (tsk-808exssdj9wt): a handle is never one of paths.py RESERVED_FIRST,
+  // a slug never one of namespace.py ROUTE_WORDS or paths.py PROJECT_VIEWS (namespace.app_words), each refused at its
+  // field as `reserved` (orgs.py, projects.py create_project). The other fields are refused on purpose, so nothing is made.
+  const rwFields = (call) => call.then(() => null, (e) => e.details && e.details.fields);
+  const rwHandles = await Promise.all(["api", "assets", "badge", "explore", "for", "health", "impressum", "imprint", "inbox", "mail", "privacy", "terms"]
+    .map((handle) => rwFields(win.Maity.api.post("/orgs", { handle, display_name: "" }))));
+  expect(rwHandles.every((f) => f && f.handle === "reserved" && f.display_name === "length"),
+    "reserved words: the hub's first segments are reserved organisation handles " + JSON.stringify(rwHandles));
+  const rwShort = await Promise.all(["p", "s"].map((handle) => rwFields(win.Maity.api.post("/orgs", { handle, display_name: "" }))));
+  expect(rwShort.every((f) => f && f.handle === "format"), "reserved words: p and s are no reserved words; one letter is a format refusal " + JSON.stringify(rwShort));
+  const rwSlugs = await Promise.all(["board", "briefings", "chat", "contract", "contribution", "inbox", "limits", "me", "message", "organisation",
+    "outsiders", "overview", "repository", "roles", "settings", "team", "why"].map((slug) => rwFields(win.Maity.api.post("/projects", { slug, name: "" }))));
+  expect(rwSlugs.every((f) => f && f.slug === "reserved" && f.name === "string_too_short"),
+    "reserved words: the hub's route words and project views are reserved slugs " + JSON.stringify(rwSlugs));
+  const rwFree = await Promise.all(["contracts", "group-chats", "releases"].map((slug) => rwFields(win.Maity.api.post("/projects", { slug, name: "" }))));
+  expect(rwFree.every((f) => f && !("slug" in f) && f.name === "string_too_short"),
+    "reserved words: contracts, group-chats and releases are no route words of the hub and free as slugs " + JSON.stringify(rwFree));
 
   // §6.26 at the end of fixture mode (it adds a project): out of an organisation into one's own namespace, at once.
   await win.Maity.api.post("/orgs", { handle: "selfco", display_name: "Self Co" });
