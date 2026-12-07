@@ -15,6 +15,7 @@ check:
 	$(PYTHON) tools/test_e2e_steps.py
 	$(PYTHON) tools/test_i18n_check.py
 	$(PYTHON) tools/test_step_up_check.py
+	$(PYTHON) tools/test_hub_lists_check.py
 	$(PYTHON) tools/test_vendor_ktw.py
 	$(PYTHON) tools/test_ci_paths.py
 
