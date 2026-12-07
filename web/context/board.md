@@ -249,8 +249,9 @@ the dashboard's word for this act is the same in all ten languages' catalogs.
 
 **Rejected alternatives:**
 - Patching the entry in place from the hub's answer: the answer already
-  carries the reason for this reader, but the list also changes for the other
-  entries a redaction reaches, and one read says it all.
+  carries the reason for this reader, but one reread shows the tombstone
+  exactly as the hub stores it and keeps the other rows as they are, each
+  removable on its own.
 - A `base_version` as for notes: the contract has none for a history entry,
   which is never edited.
 - Showing Remove to every reader and letting the hub refuse: a button that
