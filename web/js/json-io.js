@@ -46,9 +46,11 @@ window.Maity = window.Maity || {};
       io.ok(opts.exported ? opts.exported() : M.t("jsonio.exported"));
       area.focus();
     };
+    // Said in the status line, a failure with the browser's reason: not a button that renames itself.
     const copy = async () => {
-      try { await navigator.clipboard.writeText(area.value); io.ok(M.t("jsonio.copied")); }
-      catch (err) { io.fail(M.t("jsonio.copy_failed"), err); }
+      const failed = await M.dom.copy(area.value);
+      if (failed) io.fail(M.t("jsonio.copy_failed"), failed);
+      else io.ok(M.t("jsonio.copied"));
     };
     async function loadIt() {
       let data;

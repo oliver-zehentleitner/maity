@@ -8600,6 +8600,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(plRow("plc-0001")).includes("Session: tmux -S /var/lib/maity-runner/tmux.sock attach") && text(plRow("plc-0001")).includes("Logs: maity-runner logs plc-0001")
     && plRow("plc-0001").querySelectorAll(".placement-command").length === 2 && plRow("plc-0001").querySelectorAll(".placement-command button").every((b) => b.textContent === "Copy")
     && !text(plRow("plc-0002")).includes("Session:"), "placements: the runner's owner sees how to look at it, each command in its box with Copy");
+  // A command's Copy through the one helper (tsk-tpm9f3ct6nnz, #43: M.dom.copyButton, each place its own words and
+  // ways): Copied, or its own words when the browser refuses the clipboard, and Copy again after two seconds either
+  // way. The case waits out the two seconds once, on the real clock: no timer of the page is touched.
+  {
+    const cpNav = ctx.navigator;
+    const cpButton = plRow("plc-0001").querySelector(".placement-command button");
+    const cpCommand = cpButton.parentNode.querySelector("code").textContent;
+    ctx.copied = null;
+    cpButton.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpDone = [ctx.copied === cpCommand, cpButton.textContent];
+    ctx.navigator = { clipboard: { writeText: () => Promise.reject(new Error("denied")) } };
+    cpButton.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpFailed = cpButton.textContent;
+    ctx.navigator = cpNav;
+    await new Promise((r) => setTimeout(r, 2100));
+    expect(JSON.stringify(cpDone) === JSON.stringify([true, "Copied"]) && cpFailed === "Copy failed: select the text" && cpButton.textContent === "Copy",
+      "placements: a command's Copy says Copied, or its own words when the copy is refused, and reads Copy again after two seconds " + JSON.stringify([cpDone, cpFailed, cpButton.textContent]));
+  }
   expect(plRow("plc-0003").querySelector(".placement-state").classList.contains("pill-bad") && plRow("plc-0004").querySelector(".placement-consent").classList.contains("pill-warn"),
     "placements: the state is a pill, a failure red, a consent waiting amber");
   // Why the runner acted (§15.7 `reported.finding`, tsk-q96rs34sf581): the cause in words, when it was
@@ -18914,6 +18932,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && /^https:\/\/join\.example\.org\/i\/fx\d{20}$/.test(byId("invite-url").value) && text(ivBox().querySelector(".invite-issued")).includes("This link is shown only now")
     && btn(ivBox(), "Copy") && ivItems().length === 5 && ivItems()[0].endsWith(":open") && text(ivBox().querySelectorAll("li.invite-item")[0]).includes("via join.example.org"),
     "invite: created via the join host, the link shown once with Copy, the list grows and says which link went out");
+  // The link's Copy when the browser refuses the clipboard (tsk-tpm9f3ct6nnz, #43: one helper, M.dom.copyButton, each
+  // place its own words and ways): it says its own words, selects the link's field, and keeps saying so; a copy
+  // that works says Copied and selects nothing.
+  {
+    const cpNav = ctx.navigator;
+    const cpUrl = byId("invite-url");
+    let cpSelected = 0;
+    cpUrl.select = () => { cpSelected += 1; };
+    const cpLink = btn(ivBox(), "Copy");
+    ctx.navigator = { clipboard: { writeText: () => Promise.reject(new Error("denied")) } };
+    cpLink.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpFailed = [cpLink.textContent, cpSelected];
+    ctx.navigator = cpNav;
+    ctx.copied = null;
+    cpLink.click(); for (let k = 0; k < 3; k++) await tick();
+    expect(JSON.stringify(cpFailed) === JSON.stringify(["Copy failed: select the link", 1]) && cpLink.textContent === "Copied" && cpSelected === 1 && ctx.copied === cpUrl.value,
+      "invite: a refused copy of the link says so in its own words and selects the field, with no way back by itself; a copy that works says Copied " + JSON.stringify(cpFailed));
+  }
   // Off: the link on this hub's own address.
   byId("invite-via-join").checked = false;
   ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();

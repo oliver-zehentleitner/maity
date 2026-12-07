@@ -17,3 +17,7 @@
   admin editors use (`M.jsonIo.part`), with its own words for Export and
   its ten rows kept. Thirteen `landing.json.*` catalog keys that repeated
   their `jsonio.*` twins word for word in all ten languages are gone.
+- web: every Copy button writes to the clipboard through one helper
+  (`M.dom.copy`, `M.dom.copyButton`). Each keeps its own words, its
+  return to "Copy" after two seconds where it had one, and the
+  invitation link still selects itself when the copy fails.

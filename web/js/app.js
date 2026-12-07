@@ -1835,17 +1835,8 @@ window.Maity = window.Maity || {};
     const origin = raw && raw !== "null" ? raw : "https://<hub>";
     const url = origin + "/badge/" + M.api.projectPath(ctx.slug) + ".svg";
     const snippet = "[![maity](" + url + ")](" + origin + projectLink(ctx.slug, "overview") + ")";
-    const copy = h("button", {
-      type: "button",
-      onclick: async () => {
-        try {
-          await navigator.clipboard.writeText(snippet);
-          copy.textContent = M.t("settings.badge.copied");
-        } catch (err) {
-          copy.textContent = M.t("settings.badge.copy_failed");
-        }
-      },
-    }, M.t("settings.badge.copy"));
+    const copy = M.dom.copyButton(() => snippet, {
+      label: M.t("settings.badge.copy"), done: () => M.t("settings.badge.copied"), failed: () => M.t("settings.badge.copy_failed") });
     return h("form", {
       class: "inline-form badge-form",
       onsubmit: (e) => {

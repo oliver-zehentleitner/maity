@@ -357,7 +357,42 @@ window.Maity = window.Maity || {};
     };
   }
 
+  // The clipboard, one way for every Copy (tsk-tpm9f3ct6nnz, web/context/rendering.md). copy(text)
+  // never rejects: null once the text is on the clipboard, else the browser's error (a page without
+  // navigator.clipboard included), for a place that says the reason (js/json-io.js). The bare
+  // `navigator`, read at the click: the smoke test's clipboard is the context's, not window's.
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return null;
+    } catch (err) {
+      return err || new Error(String(err));
+    }
+  }
+  // A button that copies textOf() and then says so in its own text. Each place keeps its words and
+  // its ways through opts, since they differ and a clean-up changes none of them:
+  //   label, done, failed   the button's words before, after a copy and after a failed one; each
+  //                         a text, or a function read when it is shown
+  //   attrs                 the button's other attributes (class, aria-label, data-key)
+  //   revert                milliseconds after which the label stands again; none unless given
+  //   onFail(button)        what else a failed copy does, before its words (the invitation link
+  //                         selects its field)
+  // A textOf() that throws is a failed copy, as it was where the text was built inside the try.
+  function copyButton(textOf, opts) {
+    const o = opts || {};
+    const words = (w) => (typeof w === "function" ? w() : w);
+    const button = h("button", Object.assign({ type: "button" }, o.attrs), words(o.label));
+    button.addEventListener("click", async () => {
+      let failed;
+      try { failed = await copy(textOf()); } catch (err) { failed = err || new Error(String(err)); }
+      if (failed && o.onFail) o.onFail(button);
+      button.textContent = failed ? words(o.failed) : words(o.done);
+      if (o.revert) window.setTimeout(() => { button.textContent = words(o.label); }, o.revert);
+    });
+    return button;
+  }
+
   // The member helpers (memberRef, handleOf, mentionSpans, …) are js/member-ref.js's and the
   // contract's words js/words.js's; each adds its names to M.dom as it loads (web/context/rendering.md).
-  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter, invalidFields, field };
+  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter, invalidFields, field, copy, copyButton };
 })(window.Maity);
