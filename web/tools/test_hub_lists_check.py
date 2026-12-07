@@ -131,5 +131,33 @@ got = run(edit_hub=("paths", "RESERVED_FIRST = frozenset(", "RESERVED_GONE = fro
 expect(len(got) == 1 and "paths.py:1: no module-level `RESERVED_FIRST = ...`" in got[0],
        "RESERVED_FIRST missing: a finding in paths.py naming it", got)
 
+roles, _, problems = check._js_builtin_roles(
+    "const BUILTIN_ROLES = [\n"
+    "  { name: \"a\", scopes: [\"x\"] },\n"
+    "  { name: \"a\", scopes: [\"y\"] },\n"
+    "  { name: \"r&d.2 \\u00e9\", scopes: [] },\n"
+    "];\n")
+expect(roles.get("a") == {"x"} and [(at, t) for at, t in problems] == [(3, "role a listed twice")],
+       "built-in roles: a role listed twice is a finding, the first kept, never read over", (roles, problems))
+expect("r&d.2 u00e9" in roles,
+       "built-in roles: a name of any characters is read, none skipped for its character class", sorted(roles))
+
+# MAINTENANCE_OPEN: the whole regex held to its shape.
+MAIL = 'r"|/mail/sign-in/[^/]+"'
+got = run(edit_hub=("middleware", MAIL, 'r"|/mail/sign-in/[^/]+|/api/v1/admin/users"'))
+expect(len(got) == 1 and "middleware.py:142: MAINTENANCE_OPEN is not" in got[0] and "nothing after the mail sign-in branch" in got[0],
+       "an alternative appended after the mail sign-in branch is a finding at the declaration", got)
+got = run(edit_hub=("middleware", MAIL, 'r"|/api/v1/admin/users|/mail/sign-in/[^/]+"'))
+expect(len(got) == 1 and "middleware.py:142: MAINTENANCE_OPEN is not" in got[0],
+       "an alternative put between the API group and the mail branch closes the group early: a finding", got)
+got = run(edit_hub=("middleware", "maintenance|bootstrap|admin", "maintenance|admin"))
+expect(len(got) == 1 and "middleware.py:142: MAINTENANCE_OPEN lets no `bootstrap` through" in got[0],
+       "bootstrap missing from the hub's alternatives is a finding, not stripped from nothing", got)
+got = run(edit_hub=("middleware", "maintenance|bootstrap|admin", "maintenance|bootstrap|users|admin"))
+expect(len(got) == 1 and got[0].startswith("js/api.js:") and "MAINTENANCE_OPEN is (" in got[0],
+       "an API alternative the fixture lacks is a difference", got)
+expect(check._top_level_alternatives("a|b(c|d)|e") == ["a", "b(c|d)", "e"] and check._top_level_alternatives("a)|b") is None
+       and check._top_level_alternatives("(a") is None, "alternatives split outside nested groups only")
+
 print("all ok" if not failures else "%d failure(s)" % failures)
 sys.exit(1 if failures else 0)

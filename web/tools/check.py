@@ -2042,6 +2042,31 @@ def _excluded_roles(node):
     return out if isinstance(out, list) else None
 
 
+def _top_level_alternatives(group):
+    """The `|`-separated alternatives of a regular expression group's body, split only outside
+    nested parentheses; None when a parenthesis closes the group early or stays open (the
+    prefix's group would then end before the suffix, so the text is not one group)."""
+    parts, depth, start = [], 0, 0
+    for i, c in enumerate(group):
+        if c == "\\":
+            continue
+        if i and group[i - 1] == "\\":
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif c == "|" and depth == 0:
+            parts.append(group[start:i])
+            start = i + 1
+    if depth:
+        return None
+    parts.append(group[start:])
+    return parts
+
+
 def _line_at(src, offset):
     return src.count("\n", 0, offset) + 1
 
@@ -2168,8 +2193,12 @@ def _js_builtin_roles(src):
                 i = k.end()
                 continue
             items, i, bad = _js_array(src, k.end())
-            roles[name] = set(items)
-            problems += [(_line_at(src, off), text) for off, text in bad]
+            if name in roles:
+                # A second object of the same role: reported, never read over the first.
+                problems.append((_line_at(src, k.start()), "role %s listed twice" % name))
+            else:
+                roles[name] = set(items)
+            problems += [(_line_at(src, off), "unsupported element `%s`" % text) for off, text in bad]
             name = None
             continue
         depth += {"[": 1, "]": -1}.get(src[i], 0)
@@ -2248,7 +2277,7 @@ def check_hub_lists():
                 compare(api, api_src, "AGENT_ROLES", agent_roles, "hub/src/maity_hub/admin_agents.py AGENT_ROLES")
         listed, line, problems = _js_builtin_roles(api_src)
         for at, text in problems:
-            finding(api, at, "BUILTIN_ROLES: unsupported element `%s`: write each name and scope as a string literal" % text)
+            finding(api, at, "BUILTIN_ROLES: %s: write each role once, its name and scopes as string literals" % text)
         if listed is None:
             finding(api, 1, "no `const BUILTIN_ROLES = [...]` to compare with hub/src/maity_hub/scopes.py _ROLE_SCOPES")
         elif not problems:
@@ -2261,17 +2290,29 @@ def check_hub_lists():
     # The paths a running window lets through. The fixture answers GET /bootstrap before its
     # window check (js/api.js), and /mail/sign-in/{token} is a page, no API route it serves: the
     # two named exceptions; everything else is the hub's alternatives under /api/v1/.
+    # The whole regex is held to that shape: its prefix and the mail page's branch exactly at its
+    # end, so an alternative added after that branch is a finding, never cut off unread; and
+    # `bootstrap` must be one of the API alternatives before it is taken out.
+    prefix, suffix = "/api/v1/(", ")|/mail/sign-in/[^/]+"
     opened = hub["middleware"].get("MAINTENANCE_OPEN")
+    at = opened.lineno if opened is not None else 1
     hub_regex = _hub_value(opened.args[0], {}) if opened is not None and getattr(opened, "args", None) else None
     fixture = re.search(r"const MAINTENANCE_OPEN = /\^\\/\((.*)\)\$/;", api_src)
-    if not isinstance(hub_regex, str) or not hub_regex.startswith("/api/v1/(") or ")|/mail/sign-in/" not in hub_regex:
-        finding(HUB_SRC_FILES["middleware"], opened.lineno if opened is not None else 1,
-                "MAINTENANCE_OPEN no longer reads as re.compile(r\"/api/v1/(...)|/mail/sign-in/...\"): "
-                "update tools/check.py check_hub_lists")
+    shaped = isinstance(hub_regex, str) and hub_regex.startswith(prefix) and hub_regex.endswith(suffix)
+    inner = hub_regex[len(prefix):-len(suffix)] if shaped else ""
+    top = _top_level_alternatives(inner) if shaped else None
+    if top is None:
+        finding(HUB_SRC_FILES["middleware"], at,
+                "MAINTENANCE_OPEN is not re.compile(r\"%s...%s\") with nothing after the mail sign-in branch, "
+                "the form tools/check.py check_hub_lists compares" % (prefix, suffix))
+    elif "bootstrap" not in top:
+        finding(HUB_SRC_FILES["middleware"], at,
+                "MAINTENANCE_OPEN lets no `bootstrap` through among its /api/v1/ alternatives, the exception "
+                "tools/check.py check_hub_lists takes out: compare it by hand and update the check")
     elif not fixture:
         finding(api, 1, "no `const MAINTENANCE_OPEN = /^\\/(...)$/;` to compare with the hub's middleware")
     else:
-        want = hub_regex[len("/api/v1/("):hub_regex.index(")|/mail/sign-in/")].replace("bootstrap|", "", 1)
+        want = "|".join(alt for alt in top if alt != "bootstrap")
         have = fixture.group(1).replace("\\/", "/")
         if have != want:
             finding(api, api_src.count("\n", 0, fixture.start()) + 1,
