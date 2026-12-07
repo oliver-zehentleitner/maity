@@ -35,7 +35,6 @@ from __future__ import annotations
 import errno
 import os
 import stat
-from pathlib import PurePosixPath
 from typing import Any
 
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
@@ -98,14 +97,18 @@ def clear(under: str, repo: str) -> dict[str, Any]:
 
 
 def _names(under: str, repo: str) -> list[str]:
-    """The components from `under` down to `repo`, each a plain name."""
-    try:
-        parts = PurePosixPath(repo).relative_to(PurePosixPath(under)).parts
-    except ValueError:
-        raise Skipped("outside_root") from None
+    """The components from `under` down to `repo`, each a plain name, read from `repo` as it
+    is spelled: PurePosixPath would drop a `.` component and a trailing slash before they
+    could be seen, so the text below the root is split as it came, and an empty, `.` or `..`
+    component skips the cleanup (`outside_root`)."""
+    root = under.rstrip("/") or "/"
+    prefix = root if root == "/" else f"{root}/"
+    if not repo.startswith(prefix):
+        raise Skipped("outside_root")
+    parts = repo[len(prefix) :].split("/")
     if not parts or any(part in ("", ".", "..") for part in parts):
         raise Skipped("outside_root")
-    return list(parts)
+    return parts
 
 
 def _open_git(under: str, repo: str) -> int:

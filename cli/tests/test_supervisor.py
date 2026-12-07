@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -1340,6 +1341,75 @@ def test_a_failed_leftover_clearing_is_logged_and_the_start_goes_on_to_the_check
     assert "plc-0003: git leftovers not cleared: git leftovers failed: invalid choice" in logs
     assert sup.records["plc-0003"].detail == "not_a_plain_clone"
     assert not backend.started
+
+
+@pytest.mark.parametrize("given", ["link", "relative"])
+def test_a_workspaces_root_through_a_link_or_relative_still_clears_the_leftovers(
+    world: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, given: str
+) -> None:
+    """A local target's clone path is built from the resolved root (workspace.locate), so the
+    root the cleanup is anchored at is resolved as well: a configured root through a link, or
+    a relative one, still reaches the clone instead of reading it as outside the root."""
+    sup, _, _, _, logs = world
+    assert sup.cfg.local is not None
+    real = sup.cfg.local.workspaces
+    place = new_clone(sup.cfg)
+    (place.repo / ".git" / "gc.pid").write_text("1 host")
+    (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
+    if given == "link":
+        root = tmp_path / "ws-link"
+        root.symlink_to(real, target_is_directory=True)
+    else:
+        monkeypatch.chdir(real.parent)
+        root = Path(real.name)
+    target = SimpleNamespace(as_user=RUNNER, workspaces=root, host="")
+    sup._clear_git_leftovers(placement(agent=NEW), place, "agent-3", target)
+    assert not (place.repo / ".git" / "gc.pid").exists()
+    assert not (place.repo / ".git" / "HEAD.lock").exists()
+    assert not any("skipped" in line for line in logs), logs
+
+
+def test_a_failing_existence_probe_is_logged_and_the_start_goes_on(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The probe for the clone's `.git` runs on the agents' side as well (sudo, ssh): when it
+    raises, the cleanup logs one line and the start goes on to the workspace preparation."""
+    sup, backend, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    real = AsUser.exists
+    failed: list[Path] = []
+
+    def exists(self: Any, path: Path, kind: str = "-e") -> bool:
+        # The cleanup's probe is the first for `.git` as a directory; later steps of the
+        # start ask again and get the real answer.
+        if path == place.repo / ".git" and kind == "-d" and not failed:
+            failed.append(path)
+            raise OSError("probe failed\n\x1b[2Jforged")
+        return real(self, path, kind)
+
+    monkeypatch.setattr(AsUser, "exists", exists)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert "plc-0003: git leftovers not cleared: probe failed\\n\\x1b[2Jforged" in logs
+    assert sup.records["plc-0003"].reason is None
+    assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
+
+
+def test_a_forged_answer_cannot_flood_the_log(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most as many lines as there are allowed names, whatever length the list has."""
+    sup, _, _, _, logs = world
+    place = new_clone(sup.cfg)
+    many = [{"path": ".git/gc.pid", "size": 1, "mtime": 1}] * 100
+    monkeypatch.setattr(
+        AsUser, "git_leftovers", lambda self, under, repo: {"removed": many, "kept": many}
+    )
+    assert sup.cfg.local is not None
+    target = SimpleNamespace(as_user=RUNNER, workspaces=sup.cfg.local.workspaces, host="")
+    sup._clear_git_leftovers(placement(agent=NEW), place, "agent-3", target)
+    assert len([line for line in logs if "removed .git/gc.pid" in line]) == 5
+    assert len([line for line in logs if "kept .git/gc.pid" in line]) == 5
 
 
 @pytest.mark.parametrize(

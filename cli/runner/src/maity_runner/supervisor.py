@@ -313,9 +313,12 @@ def _when(mtime: Any) -> str:
         return "unknown"
 
 
-def _entries(value: Any) -> list[dict[str, Any]]:
-    """The dicts in a list from the agents' side; nothing for any other value."""
-    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+def _entries(value: Any, most: int) -> list[dict[str, Any]]:
+    """The dicts in a list from the agents' side, at most `most` of them (a forged answer
+    cannot flood the log); nothing for any other value."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)][:most]
 
 
 def _known(value: Any, known: tuple[str, ...], other: str) -> str:
@@ -2330,11 +2333,22 @@ class Supervisor:
         and an mtime only as ints, a reason only as one of the fixed codes; an error's text is
         cleaned with `textsafe.inline` and cut to 200 characters."""
         as_user = target.as_user
-        if not as_user.exists(place.repo / ".git", "-d"):
+        try:  # the probe runs on the agents' side too (sudo, ssh): its failure is no refusal
+            present = as_user.exists(place.repo / ".git", "-d")
+        except Exception as exc:  # noqa: BLE001 - a cleanup never fails the start
+            self.log(f"{p['id']}: git leftovers not cleared: {_shown(exc)}")
             return
+        if not present:
+            return
+        # Mandatory before anything is removed, and a refusal of the start when the clone is
+        # another's, as for the worktree prune: not caught here.
         workspace.owned(self.cfg, place, owner, p["id"])
+        # The clone's path is built from the resolved root on a local target
+        # (workspace.locate), so the root is resolved too, as every local caller here does: a
+        # root through a link or a relative one would otherwise put the clone "outside" it.
+        root = Path(target.workspaces) if target.host else Path(target.workspaces).resolve()
         try:
-            found = as_user.git_leftovers(Path(target.workspaces), place.repo)
+            found = as_user.git_leftovers(root, place.repo)
             if not isinstance(found, dict):
                 self.log(f"{p['id']}: git leftovers not cleared: no answer")
                 return
@@ -2342,13 +2356,13 @@ class Supervisor:
                 why = _known(found["skipped"], gitleftovers.SKIPPED, "unexpected")
                 self.log(f"{p['id']}: git leftovers skipped: {why}")
                 return
-            for item in _entries(found.get("removed")):
+            for item in _entries(found.get("removed"), len(gitleftovers.NAMES)):
                 path = _known(item.get("path"), gitleftovers.PATHS, "an unexpected path")
                 self.log(
                     f"{p['id']}: removed {path} left by a killed git "
                     f"(size {_shown_size(item.get('size'))}, mtime {_when(item.get('mtime'))})"
                 )
-            for item in _entries(found.get("kept")):
+            for item in _entries(found.get("kept"), len(gitleftovers.NAMES)):
                 path = _known(item.get("path"), gitleftovers.PATHS, "an unexpected path")
                 why = _known(item.get("why"), gitleftovers.KEPT, "unexpected")
                 given = item.get("size")

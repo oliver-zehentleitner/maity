@@ -114,7 +114,19 @@ def test_a_link_or_gap_anywhere_on_the_way_skips_the_cleanup(
     assert (real / ".git" / "gc.pid").exists()
 
 
-@pytest.mark.parametrize("repo", ["/elsewhere/clone", "{under}", "{under}/../ws/proj/clone"])
+@pytest.mark.parametrize(
+    "repo",
+    [
+        "/elsewhere/clone",
+        "{under}",
+        "{under}/../ws/proj/clone",
+        "{under}/./proj/clone",  # a single dot, which PurePosixPath would drop
+        "{under}/proj/./clone",
+        "{under}/proj//clone",
+        "{under}/proj/clone/",
+        "{under}2/proj/clone",  # a sibling whose name only starts like the root
+    ],
+)
 def test_a_path_outside_the_root_or_with_dots_is_skipped(tmp_path: Path, repo: str) -> None:
     under = tmp_path / "ws"
     clone(under)
@@ -123,15 +135,15 @@ def test_a_path_outside_the_root_or_with_dots_is_skipped(tmp_path: Path, repo: s
 
 
 def test_a_trailing_slash_does_not_follow_a_link(tmp_path: Path) -> None:
-    """A trailing slash makes the kernel resolve a final link before O_NOFOLLOW applies; the
-    path is taken apart into names here, so a link as the clone is still refused."""
+    """A trailing slash would make the kernel resolve a final link before O_NOFOLLOW applies;
+    the path is split as spelled, so its empty last component skips the cleanup."""
     under = tmp_path / "ws"
     real = clone(tmp_path / "real", "repo")
     (real / ".git" / "gc.pid").write_text("1 host")
     (under / "proj").mkdir(parents=True)
     (under / "proj" / "clone").symlink_to(real)
     answer = gitleftovers.clear(str(under), str(under / "proj" / "clone") + "/")
-    assert answer["skipped"] == "link_on_the_way"
+    assert answer["skipped"] == "outside_root"
     assert (real / ".git" / "gc.pid").exists()
 
 
