@@ -31,6 +31,7 @@ from starlette.staticfiles import NotModifiedResponse
 from starlette.types import Receive, Scope, Send
 
 from maity_hub import compression, paths, public_pages, render
+from maity_hub.auth.caller import raw_path_of
 from maity_hub.errors import error_response
 from maity_hub.frame import Frame, frame_sheets
 
@@ -501,10 +502,9 @@ class ShellRoute(BaseRoute):
     async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
         response: Response | None
         if scope["method"] in ("GET", "HEAD"):
-            # Split as sent, an encoded slash in its segment. A server without `raw_path` (uvicorn
-            # always sends it) falls back to the decoded path, where `%2F` would split.
-            raw = scope.get("raw_path")
-            sent = raw.decode("latin-1") if raw else scope.get("path", "")
+            # Split as sent, an encoded slash in its segment. A request without `raw_path` never
+            # gets here: the middleware refuses it (`caller.raw_path_of`).
+            sent = raw_path_of(scope).decode("latin-1")
             if paths.never_a_page(sent):
                 # No page has such an address, whatever exists: `404`, the shell as the body, so
                 # that the dashboard still draws its "not found" (§16.11).

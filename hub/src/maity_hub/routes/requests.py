@@ -49,7 +49,16 @@ from maity_hub.auth.caller import Caller
 from maity_hub.cards import CLOSED
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
-from maity_hub.errors import ApiError, envelope, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import (
+    ApiError,
+    action_needs_owner,
+    envelope,
+    forbidden,
+    humans_only,
+    invalid,
+    not_found,
+    runner_owner_only,
+)
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import triage as jour_fixe_triage
@@ -2194,6 +2203,10 @@ def _refuse_by_kind(conn: Connection, row: Any, who: Any) -> None:
         raise ApiError(403, "forbidden", "this request is not theirs to answer", {"reason": reason})
 
 
+# The text of `runner_owner_only` on an answer and on a forward (§15.6), one for both.
+_CONSENT_IS_THE_RUNNER_OWNERS = "only the runner's owner answers a placement's consent request"
+
+
 def _refuse_unless_answerer(conn: Connection, row: Any, mine: Membership) -> None:
     """Whoever forwards a request may answer it (§2.3, §7): the checks of `answer` that
     concern the one answering, in its order, refused with its reasons (the asker's own
@@ -2203,22 +2216,12 @@ def _refuse_unless_answerer(conn: Connection, row: Any, mine: Membership) -> Non
     the forward would hand on what the holder could not do itself."""
     proposals.require_known(row)
     if inbox.needs_the_owner(row, mine):
-        raise ApiError(
-            403,
-            "forbidden",
-            "only a human with trust owner answers a proxy's call, directly",
-            {"reason": "action_needs_owner"},
-        )
+        raise action_needs_owner()
     refusal = inbox.needs_a_human(row, mine)
     if refusal is not None:
         raise humans_only(refusal)
     if inbox.not_the_runner_owner(conn, row, mine):
-        raise ApiError(
-            403,
-            "forbidden",
-            "only the runner's owner answers a placement's consent request",
-            {"reason": "runner_owner_only"},
-        )
+        raise runner_owner_only(_CONSENT_IS_THE_RUNNER_OWNERS)
     _refuse_by_kind(conn, row, mine)
     if not inbox.may_answer(conn, row, mine):
         raise forbidden(inbox.answer_scope(row))
@@ -2314,23 +2317,13 @@ def answer(
         _refuse_unless_open(row)
         proposals.require_known(row)
         if inbox.needs_the_owner(row, mine):
-            raise ApiError(
-                403,
-                "forbidden",
-                "only a human with trust owner answers a proxy's call, directly",
-                {"reason": "action_needs_owner"},
-            )
+            raise action_needs_owner()
         relayed = _relayed_owner(conn, mine, body)
         refusal = inbox.needs_a_human(row, mine)
         if refusal is not None:
             raise humans_only(refusal)
         if inbox.not_the_runner_owner(conn, row, mine):
-            raise ApiError(
-                403,
-                "forbidden",
-                "only the runner's owner answers a placement's consent request",
-                {"reason": "runner_owner_only"},
-            )
+            raise runner_owner_only(_CONSENT_IS_THE_RUNNER_OWNERS)
         if inbox.forwarded(row) and row.holder_member != mine.id:
             raise _not_holder()  # once forwarded, only its holder answers (§7)
         _refuse_by_kind(conn, row, mine)

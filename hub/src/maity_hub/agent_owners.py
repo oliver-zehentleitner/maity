@@ -12,12 +12,14 @@ owner's agent may not hold, falling back to `coder` where the list allows it (`f
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import Connection, select
 
 from maity_hub import isolation, policy, project_roles, public_projects
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.errors import invalid
 from maity_hub.events import Actor
 from maity_hub.scopes import OUTSIDE
@@ -50,11 +52,54 @@ def effective(conn: Connection, project: Any) -> str:
     return "anyone" if public_projects.served(conn, project) else "members"
 
 
-def owner_of(conn: Connection, row: Any) -> str:
+# --- who owns an agent ------------------------------------------------------------------------
+#
+# The one reader of `agent_profile.owner_id` (tsk-k99tjt34dzhd). A profile keeps its row and its
+# owner when it is deleted, and no membership is asked: an outsider's agent answers its outside
+# owner. The four differ only in what an id that names no profile, or no agent at all, gives;
+# each caller keeps the answer it had (hub/context/foreign-agent.md 2caafd17).
+
+
+def owner_of(conn: Connection, agent_id: str | None) -> str | None:
+    """The human who owns the agent profile `agent_id`, deleted or not; None for None or an id
+    that names no profile."""
+    if agent_id is None:
+        return None
     owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
+        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
+    ).scalar()
+    return None if owner is None else str(owner)
+
+
+def owners_of(conn: Connection, agent_ids: Iterable[str]) -> dict[str, str]:
+    """`owner_of` for many agents in one read per `chunks.CHUNK` ids: agent id → owner, an id
+    that names no profile left out."""
+    found: dict[str, str] = {}
+    for part in chunks(agent_ids):
+        rows = conn.execute(
+            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
+                t.agent_profile.c.id.in_(part)
+            )
+        )
+        found.update({str(row.id): str(row.owner_id) for row in rows if row.owner_id is not None})
+    return found
+
+
+def require_owner(conn: Connection, agent_id: str | None) -> str:
+    """`owner_of` for a caller that has no answer without an owner: an id that names no
+    profile, None included, raises `NoResultFound`."""
+    owner = conn.execute(
+        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
     ).scalar_one()
     return str(owner)
+
+
+def human_behind(conn: Connection, row: Any) -> str | None:
+    """The human behind a membership row: an agent's profile owner (`owner_of`), a human
+    itself. "For a human boss, that human" (docs/api.md §6.2, "Across owners")."""
+    if row.agent_id is None:
+        return str(row.human_id)
+    return owner_of(conn, row.agent_id)
 
 
 def owner_is_member(conn: Connection, project_id: str, owner_id: str) -> bool:
@@ -77,7 +122,7 @@ def is_outside(conn: Connection, project: Any, row: Any) -> bool:
     return (
         row.agent_id is not None
         and row.active is not None
-        and not owner_is_member(conn, project.id, owner_of(conn, row))
+        and not owner_is_member(conn, project.id, require_owner(conn, row.agent_id))
     )
 
 
@@ -357,7 +402,7 @@ def check_outside_boss(conn: Connection, row: Any, principal_id: str) -> None:
     membership the lookup finds."""
     if row.trust != OUTSIDE or row.agent_id is None:
         return
-    if principal_id != owner_of(conn, row):
+    if principal_id != require_owner(conn, row.agent_id):
         from maity_hub.routes.joins import member_join_limit  # the join's error, one definition
 
         raise member_join_limit("reports_to")
@@ -368,7 +413,7 @@ def _owner_membership(conn: Connection, row: Any) -> int | None:
     found = conn.execute(
         select(t.membership.c.id).where(
             t.membership.c.project_id == row.project_id,
-            t.membership.c.human_id == owner_of(conn, row),
+            t.membership.c.human_id == require_owner(conn, row.agent_id),
             t.membership.c.active.is_(True),
         )
     ).scalar()

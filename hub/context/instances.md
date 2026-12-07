@@ -708,3 +708,33 @@ mention itself across several projects (`not_attached`) is not built yet.
   contract's error table already names `invalid` `not_a_member` for an agent's unattached
   `project`, and the caller learns nothing it does not already know, since the list is its own
   attachments.
+
+## A credential's latest session is read in one place, the digest's tie-break for the instance view too
+
+**Id:** 1e8535be-60d7-4e7e-b7cb-4c3e229bba6b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's go on the card tsk-n7tzvfgxpx60 (2026-12-07), after the findings note on the two reads; audit R5 batch 1, fix 7; docs/api.md §5.3, §6.17
+**See:** notifications.md#the-digest-request-stores-the-lines-it-shows-and-is-refiled-when-they-change-seen-keeps-one-row-per-human-and-instance — 284b887f-71d9-4de1-9b66-c7a06e4cb1a2 — as of 2026-12-07
+**Revisit when:** the instance view or the digest should prefer an open session over a later start (a hub clock that steps back), or a resume's `previous` session moves onto the same read
+
+The instance view takes the `harness` and `model` of an instance with no open session from its
+credential's latest session, read through `instances.latest_sessions_select`, the read the
+not-listening digest uses as well: the latest `started_at` per credential along
+`ix_agent_session_credential_started`, joined back, and on an equal start the live session, then
+the later `last_seen_at`, then the id. Until 2026-12-07 the instance view read every session of the
+credential newest first and broke a tie by the id alone, so on two sessions started in the same
+microsecond it could show another session than the digest counted from; it now shows the one seen
+later.
+
+**Reason:** one rule for "the latest session" in both places, and a read whose rows do not grow
+with the history of ended sessions. The tie-break by the id alone depended on random ids; the
+later `last_seen_at` is the session that was in use.
+
+**Rejected alternatives:**
+- Keep the id tie-break in the instance view: two answers to the same question, differing only in
+  a case nobody would test for.
+- Prefer an open session outright in the shared read: a behaviour change for the digest, which then
+  never reports `session_ended` for an open session that started before an ended one; that only
+  happens after a hub clock steps back, and was left as it is.

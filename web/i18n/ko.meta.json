@@ -2611,6 +2611,50 @@
     "en": "1753270b3ec4c5bb",
     "text": "f6106c83359afb43"
   },
+  "cardpanel.history.remove": {
+    "en": "9469a102f04ea196",
+    "text": "35cad38798cf8007"
+  },
+  "cardpanel.history.remove.ask": {
+    "en": "fa3bb067f2dde916",
+    "text": "948c2eda8b58ace0"
+  },
+  "cardpanel.history.remove.busy": {
+    "en": "e58493ed3baaf9ae",
+    "text": "bdba21b4126cd37a"
+  },
+  "cardpanel.history.remove.failed": {
+    "en": "5d15ffc78d58b477",
+    "text": "58c4d8cd3ce55224"
+  },
+  "cardpanel.history.remove.label_of": {
+    "en": "6ee02006f50553f8",
+    "text": "9086ee45aade3cd1"
+  },
+  "cardpanel.history.remove.label_of_created": {
+    "en": "7a0489c541611e26",
+    "text": "01d2135f09cf9844"
+  },
+  "cardpanel.history.remove.reason_needed": {
+    "en": "1d937c18de727f82",
+    "text": "cbc574428cf4bb50"
+  },
+  "cardpanel.history.removed": {
+    "en": "8b51c05e28a7f542",
+    "text": "931bdc0a3aa066cf"
+  },
+  "cardpanel.history.removed.unsaid": {
+    "en": "bd4e04e54dedac48",
+    "text": "32a11f8492f1e0db"
+  },
+  "cardpanel.history.removed_by": {
+    "en": "166c09fb2dc96f08",
+    "text": "62443049e2346f6a"
+  },
+  "cardpanel.history.removed_by.unsaid": {
+    "en": "dd051e704406c812",
+    "text": "daa4e269f5d30ee6"
+  },
   "cardpanel.history.what_changed": {
     "en": "8d9f1b5654e83a85",
     "text": "c548883646633279"
@@ -11112,8 +11156,8 @@
     "text": "8852b58e06b9d9d1"
   },
   "members.edit.areas.hint": {
-    "en": "bd1186e9f857655d",
-    "text": "6aa8376e7f3198b6"
+    "en": "36a2c8a115542548",
+    "text": "a770c73aa1eb5e80"
   },
   "members.edit.areas.placeholder": {
     "en": "d5ea4b5b05ab2b5b",
