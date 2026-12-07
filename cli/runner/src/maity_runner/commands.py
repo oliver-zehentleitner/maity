@@ -902,7 +902,7 @@ def _check_agy_settings(report: Report, as_user: AsUser, where: str) -> None:
 def _check_agy_workspaces(report: Report, root: Path, as_user: AsUser, where: str = "") -> None:
     """The runner refuses an antigravity start in a workspace folder inside a git work tree
     (§15.3): a `.git` in the workspaces root or above it refuses every one of them."""
-    start = root.resolve() if as_user.here else root
+    start = workspace.agents_root(root, not as_user.here)
     for directory in (start, *start.parents):
         git = directory / ".git"
         try:
@@ -935,7 +935,7 @@ def _check_codex_home(report: Report, cfg: config.Config, as_user: AsUser = RUNN
             "under the hidden state directory and Codex could run no command"
         )
         return
-    workspaces = cfg.local.workspaces.resolve() if as_user.here else cfg.local.workspaces
+    workspaces = workspace.agents_root(cfg.local.workspaces, not as_user.here)
     state_dir = cfg.state_dir.resolve() if as_user.here else cfg.state_dir
     if workspaces == state_dir or state_dir in workspaces.parents:
         report.error(
@@ -968,7 +968,7 @@ def _check_claude_root(
     if "claude-code" not in cfg.harnesses or cfg.local is None:
         return
     here = as_user.here
-    root = cfg.local.workspaces.resolve() if here else cfg.local.workspaces
+    root = workspace.agents_root(cfg.local.workspaces, not here)
     try:
         home: Path | None = config.home_of(as_user.user) if as_user.user else Path.home()
     except (OSError, KeyError):
