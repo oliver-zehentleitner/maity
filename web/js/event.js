@@ -16,8 +16,8 @@ window.Maity = window.Maity || {};
   const { h, append, formatTime } = M.dom;
 
   // The path's number as the hub parses it (§8.9): `0` or digits without a leading zero, at
-  // most 2⁶³ − 1. Anything else is never sent; the page says what it says for a 404.
-  const SEQ_MAX = BigInt("9223372036854775807");
+  // most 2⁶³ − 1 (js/ids.js has the bound). Anything else is never sent; the page says what it says for a 404.
+  const { SEQ_MAX } = M.ids;
   const seqOf = (raw) => (typeof raw === "string" && /^(0|[1-9][0-9]{0,18})$/.test(raw) && BigInt(raw) <= SEQ_MAX ? raw : null);
 
   // Where the event lives (§8.9 "The answer"): its conversation when the hub names one for
@@ -79,6 +79,4 @@ window.Maity = window.Maity || {};
     if (place && M.route.isRoute(place)) { M.route.go(place + "#seq-" + seq, { replace: true }); return; }
     append(root, heading, h("p", { class: "muted" }, M.t("event.here")), drawn(ctx, e));
   };
-
-  M.event = { placeOf, seqOf };
 })(window.Maity);

@@ -129,7 +129,7 @@ window.Maity = window.Maity || {};
   const NO_ROUTE_FIRST = ["components", "health", "imprint"];
   // The deepest route, /<owner>/<slug>/team/<id>/sessions/<instance>; below Why there is no bound.
   const DEEPEST = 6;
-  const HANDLE = /^[a-z0-9][a-z0-9-]{1,30}$/; // §6.24
+  const HANDLE = M.dom.NAME_RULES.handle.test; // §6.24, the one pattern of js/dom.js
   function neverAPage(parts) {
     if (!parts.length) return false;
     const first = parts[0];

@@ -147,5 +147,7 @@ window.Maity = window.Maity || {};
   // Card row): the same markup as link() gives it, so a full one wraps the same way.
   const plain = (text) => h("span", { class: refClass(String(text)) }, refText(String(text)));
 
-  M.ids = { link, refs, only, where, ref, plain, forgeBase };
+  // SEQ_MAX: the one bound of an event's number, js/event.js reads it. forgeBase is read outside
+  // this file only by tools/smoke.js ("ids: the repository read as the hub reads it").
+  M.ids = { link, refs, only, where, ref, plain, forgeBase, SEQ_MAX };
 })(window.Maity);

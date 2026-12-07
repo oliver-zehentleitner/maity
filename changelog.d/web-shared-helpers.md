@@ -4,3 +4,12 @@
   character (half of an emoji, as a paste can leave it) no longer makes
   Create or Send do nothing without a word. The form counts the text's
   size as before, sends it, and shows the hub's answer.
+
+### Changed
+
+- web: internal clean-up with nothing new on screen. A text's size in
+  bytes comes from one helper, `M.fmt.utf8Length`. A handle's pattern is
+  written once (`M.dom.NAME_RULES`), and so is the highest event number
+  (`M.ids.SEQ_MAX`). Exports nothing read are gone: `M.event`,
+  `M.handles.FORMAT`, `M.handles.refusal`, `M.attachments.said` and
+  `M.preferences.utf8Length`.
