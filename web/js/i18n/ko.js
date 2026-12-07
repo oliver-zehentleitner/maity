@@ -2406,6 +2406,7 @@ window.MAITY_I18N["ko"] = {
   "landing.item.tile.add": "타일 추가",
   "landing.json.confirm_all": "편집기의 초안 전체를 가져온 초안으로 바꿀까요? 저장을 누르기 전에는 아무것도 저장되지 않아요.",
   "landing.json.confirm_page": "편집기의 {lang} 페이지를 가져온 페이지로 바꿀까요? 저장을 누르기 전에는 아무것도 저장되지 않아요.",
+  "landing.json.enabled_kind": "enabled는 true 또는 false여야 함",
   "landing.json.export": "초안 내보내기",
   "landing.json.exported": "초안이 위 필드에 JSON으로 들어 있어요.",
   "landing.json.hint": "랜딩 페이지용으로 허브가 받는 본문(enabled, default_language, pages, footer) 또는 한 언어의 페이지(title, description, sections)를 붙여 넣거나 선택하세요. 가져오면 편집기의 초안이 바뀌고 허브가 확인해요. 저장을 누르기 전에는 아무것도 저장되지 않아요.",

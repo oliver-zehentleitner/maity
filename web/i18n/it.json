@@ -2424,6 +2424,7 @@
   "landing.item.tile.add": "Aggiungi riquadro",
   "landing.json.confirm_all": "Sostituire l'intera bozza nell'editor con quella importata? Non viene salvato nulla finché non premi Salva.",
   "landing.json.confirm_page": "Sostituire la pagina in {lang} nell'editor con quella importata? Non viene salvato nulla finché non premi Salva.",
+  "landing.json.enabled_kind": "enabled deve essere true o false",
   "landing.json.export": "Esporta la bozza",
   "landing.json.exported": "La bozza è nel campo qui sopra, come JSON.",
   "landing.json.hint": "Incolla o scegli il corpo che l'hub accetta per la pagina di presentazione (enabled, default_language, pages, footer), oppure la pagina di una lingua (title, description, sections). L'importazione sostituisce la bozza nell'editor e la fa verificare dall'hub; non viene salvato nulla finché non premi Salva.",

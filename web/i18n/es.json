@@ -2424,6 +2424,7 @@
   "landing.item.tile.add": "Añadir mosaico",
   "landing.json.confirm_all": "¿Sustituir todo el borrador del editor por el importado? No se guarda nada hasta que pulses Guardar.",
   "landing.json.confirm_page": "¿Sustituir la página {lang} del editor por la importada? No se guarda nada hasta que pulses Guardar.",
+  "landing.json.enabled_kind": "enabled debe ser true o false",
   "landing.json.export": "Exportar el borrador",
   "landing.json.exported": "El borrador está en el campo de arriba, como JSON.",
   "landing.json.hint": "Pega o elige el cuerpo que acepta el hub para la página de inicio (enabled, default_language, pages, footer), o la página de un idioma (title, description, sections). Importar sustituye el borrador del editor y deja que el hub lo compruebe; no se guarda nada hasta que pulses Guardar.",

@@ -2424,6 +2424,7 @@
   "landing.item.tile.add": "Tegel toevoegen",
   "landing.json.confirm_all": "Het hele concept in de editor vervangen door het geïmporteerde? Er wordt niets opgeslagen totdat je op Opslaan drukt.",
   "landing.json.confirm_page": "De pagina {lang} in de editor vervangen door de geïmporteerde? Er wordt niets opgeslagen totdat je op Opslaan drukt.",
+  "landing.json.enabled_kind": "enabled moet true of false zijn",
   "landing.json.export": "Het concept exporteren",
   "landing.json.exported": "Het concept staat in het veld hierboven, als JSON.",
   "landing.json.hint": "Plak of kies de body die de hub voor de landingspagina accepteert (enabled, default_language, pages, footer), of de pagina van één taal (title, description, sections). Importeren vervangt het concept in de editor en laat de hub het controleren; er wordt niets opgeslagen totdat je op Opslaan drukt.",

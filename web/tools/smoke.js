@@ -26666,6 +26666,32 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await jsLoad();
     expect(byId("lp-footer-operator").value === "Maintainer, Austria" && byId("lp-pages-en-title").value === "V3" && text(main).includes("checked by the hub"),
       "landing JSON: a body without a footer keeps the editor's footer and is checked as accepted");
+    // An enabled that is neither true nor false (tsk-6yr82sew83fg) refuses the file before the question and before any call;
+    // the draft, off here, stays as it was.
+    {
+      const ekPosts = pvPosts.length, ekPatches = lePatches.length;
+      const ekFile = (enabled) => JSON.stringify({ enabled, default_language: "en", pages: { en: { title: "From the file", description: "No footer here", sections: [] } } });
+      for (const enabled of ["false", "no", 0, 1, null]) {
+        jsAsked = null;
+        win.confirm = (q) => { jsAsked = q; return true; };
+        byId("lp-json").value = ekFile(enabled);
+        await jsLoad();
+        expect(text(js()).includes("Not loaded: enabled must be true or false") && jsAsked === null && pvPosts.length === ekPosts && lePatches.length === ekPatches
+          && byId("lp-pages-en-title").value === "V3" && !byId("lp-enabled").checked,
+          "landing JSON: an enabled that is not true or false refuses the file, nothing asked, checked or loaded " + JSON.stringify(enabled));
+      }
+      // true and false load as they are, and a body without the key keeps the editor's value, on or off.
+      const ekKeep = JSON.stringify({ default_language: "en", pages: jsNoFooter.pages });
+      for (const [file, on, what] of [[JSON.stringify(Object.assign({}, jsNoFooter, { enabled: true })), true, "true switches the page on"], [ekKeep, true, "no enabled keeps it on"],
+        [JSON.stringify(jsNoFooter), false, "false switches the page off"], [ekKeep, false, "no enabled keeps it off"]]) {
+        jsAsked = null;
+        byId("lp-json").value = file;
+        await jsLoad();
+        expect(jsAsked && jsAsked.startsWith("Replace the whole draft in the editor") && byId("lp-enabled").checked === on && byId("lp-pages-en-title").value === "V3"
+          && text(main).includes("checked by the hub") && lePatches.length === ekPatches, "landing JSON: " + what + ", nothing saved");
+      }
+      win.confirm = () => true;
+    }
     // A part of the wrong kind (sections no list): the hub names it, the draft stays, nothing breaks.
     byId("lp-json").value = JSON.stringify({ default_language: "en", pages: { en: { title: "Broken", description: "x", sections: 5 } } });
     await jsLoad();

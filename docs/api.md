@@ -71,6 +71,7 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   page (`/`, without path or query), except an address of two or more
   segments whose first is neither a reserved word (§16.11) nor `i` or `r`, `/<owner>/<slug>…`,
   which is a `302` to the same path on the public URL, without the query.
+  `HEAD` on those same paths answers as `GET` does (the same status and `Location`, no body).
   Any other method is `not_found`.
   The join itself is never redirected: the CLI follows no redirects and
   the curl recipe (§3.3) has no `-L`. An invitation is redirected because

@@ -2424,6 +2424,7 @@
   "landing.item.tile.add": "Ajouter une tuile",
   "landing.json.confirm_all": "Remplacer tout le brouillon de l'éditeur par celui importé ? Rien n'est enregistré tant que vous n'appuyez pas sur Enregistrer.",
   "landing.json.confirm_page": "Remplacer la page {lang} de l'éditeur par celle importée ? Rien n'est enregistré tant que vous n'appuyez pas sur Enregistrer.",
+  "landing.json.enabled_kind": "enabled doit être true ou false",
   "landing.json.export": "Exporter le brouillon",
   "landing.json.exported": "Le brouillon se trouve dans le champ ci-dessus, en JSON.",
   "landing.json.hint": "Collez ou choisissez le corps que le hub accepte pour la page d'accueil (enabled, default_language, pages, footer), ou la page d'une langue (title, description, sections). L'importation remplace le brouillon de l'éditeur et le fait vérifier par le hub ; rien n'est enregistré tant que vous n'appuyez pas sur Enregistrer.",
