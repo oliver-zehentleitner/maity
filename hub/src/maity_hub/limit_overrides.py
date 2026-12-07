@@ -26,7 +26,15 @@ UNLIMITED = ceilings.UNLIMITED
 # The lowest value of each of the four (§6.31): a project may hold no placement and let no
 # member bring an agent, but a claim limit and an instance limit start at 1.
 LOWEST = {"max_placements": 0, "member_agents_max": 0, "max_open_claims": 1, "max_instances": 1}
-ACCOUNT_VALUES = ("max_agents_per_human", "max_orgs_per_human", "max_projects_per_owner")
+# `max_instances_per_human` is the instance's value for this human, apart from the account
+# override of `max_instances` above, which lifts the ceiling of each membership's own value:
+# neither raises the other (§16.5.1).
+ACCOUNT_VALUES = (
+    "max_agents_per_human",
+    limits.INSTANCES_PER_HUMAN,
+    "max_orgs_per_human",
+    "max_projects_per_owner",
+)
 # The four values up to the hub's bound, the storage and account values in the instance's own
 # ranges (`limits.RANGES`).
 RANGES: dict[str, tuple[int, int]] = {

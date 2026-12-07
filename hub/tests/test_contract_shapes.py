@@ -41,7 +41,8 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
         "### 16.5.1 Limits per project and per account",
         {
             "max_placements", "member_agents_max", "max_open_claims", "max_instances",
-            "max_agents_per_human", "max_orgs_per_human", "max_projects_per_owner",
+            "max_agents_per_human", "max_instances_per_human", "max_orgs_per_human",
+            "max_projects_per_owner",
         },
     ),  # fmt: skip
     "/admin/instance": (

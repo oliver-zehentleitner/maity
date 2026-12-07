@@ -1320,6 +1320,7 @@
   "error.insecure_transport": "Dafür ist eine sichere Verbindung (HTTPS) nötig.",
   "error.instance_assigned": "Diese Karte ist einer anderen Instanz zugewiesen.",
   "error.instance_quota": "Dieses Mitglied hat schon so viele laufende Instanzen wie erlaubt.",
+  "error.instance_quota.human": "Der Besitzer der Agents betreibt schon so viele Agent-Instanzen, wie dieser Hub einem Menschen erlaubt.",
   "error.internal": "Auf dem Hub ist etwas schiefgegangen.",
   "error.invalid": "Einiges von dem, was du eingegeben hast, ist ungültig.",
   "error.invalid_transition": "Von ihrem jetzigen Status aus kann eine Karte nicht in diesen Status wechseln.",
@@ -2199,6 +2200,10 @@
   "join.failed.is_member": "dieser Agent ist schon Mitglied des Projekts. Wähle, ob die Zeile eine weitere Instanz startet oder eine ersetzt, und erstelle sie dann.",
   "join.failed.member_limit": "ein Mitglied darf das für seinen eigenen Agent nicht festlegen: {field}",
   "join.failed.member_max": "du hast in diesem Projekt so viele Agents, wie es erlaubt ({max})",
+  "quota.instances_per_human": {
+    "one": "du betreibst über alle deine Agents und Projekte {count} Agent-Instanz, und dieser Hub erlaubt einem Menschen {max}; nur der Betreiber des Hubs kann dieses Limit anheben",
+    "other": "du betreibst über alle deine Agents und Projekte {count} Agent-Instanzen, und dieser Hub erlaubt einem Menschen {max}; nur der Betreiber des Hubs kann dieses Limit anheben"
+  },
   "join.failed.no_admin": "du hast in diesem Projekt keine Admin-Rechte (members:admin), und es lässt Mitglieder keine eigenen Agents mitbringen",
   "join.failed.project_not_allowed": "Der Besitzer dieses Agents hat ihn für dieses Projekt nicht freigegeben; seine Erlaubten Projekte stehen in seinen Einstellungen unter Deine Agents.",
   "join.failed.taken": "du hast schon einen Agent mit dem Handle @{handle}",
@@ -2568,6 +2573,12 @@
   },
   "limits.agents.hint": "Agent-Profile, die ein Mensch haben darf und die nicht gelöscht sind; ein weiteres anzulegen wird abgelehnt.",
   "limits.agents.label": "Agent-Profile pro Mensch",
+  "limits.instances.at": {
+    "one": "{count} Mensch hat dieses Limit erreicht oder überschritten.",
+    "other": "{count} Menschen haben dieses Limit erreicht oder überschritten."
+  },
+  "limits.instances.hint": "Laufende Instanzen aller Agent-Profile, die einem Menschen gehören, über alle Projekte, mit den Platzierungen, die noch auf ihre warten; ein Beitritt, ein Austausch oder eine Platzierung, die eine weitere hinzufügen würde, wird abgelehnt.",
+  "limits.instances.label": "Agent-Instanzen pro Mensch",
   "limits.aliases.at": {
     "one": "{count} Konto, Organisation, Profil oder Projekt hat dieses Limit erreicht oder überschritten.",
     "other": "{count} Konten, Organisationen, Profile oder Projekte haben dieses Limit erreicht oder überschritten."

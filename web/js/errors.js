@@ -58,7 +58,9 @@ window.Maity = window.Maity || {};
     idempotency_mismatch: () => M.tOwn("error.idempotency_mismatch"),
     insecure_transport: () => M.tOwn("error.insecure_transport"),
     instance_assigned: () => M.tOwn("error.instance_assigned"),
-    instance_quota: () => M.tOwn("error.instance_quota"),
+    // The owner's limit across all their agents and projects (§6.31 "The owner's instances"),
+    // not the membership's: `details.scope` tells them apart.
+    instance_quota: (d) => (d && d.scope === "human" ? M.tOwn("error.instance_quota.human") : M.tOwn("error.instance_quota")),
     internal: () => M.tOwn("error.internal"),
     invalid: () => M.tOwn("error.invalid"),
     invalid_transition: () => M.tOwn("error.invalid_transition"),
@@ -136,7 +138,7 @@ window.Maity = window.Maity || {};
       // A refusal whose reason has no words yet keeps the reason, in brackets, rather than
       // the bare "no rights".
       || (code === "forbidden" && reason && M.tOwn("error.forbidden.reason", { reason }))
-      || (Object.hasOwn(CODES, code || "") && CODES[code]());
+      || (Object.hasOwn(CODES, code || "") && CODES[code](details));
     return said || message;
   };
 

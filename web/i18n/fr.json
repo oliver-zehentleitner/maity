@@ -1320,6 +1320,7 @@
   "error.insecure_transport": "Cela nécessite une connexion sécurisée (HTTPS).",
   "error.instance_assigned": "Cette carte est assignée à une autre instance.",
   "error.instance_quota": "Ce membre a déjà autant d'instances en cours que permis.",
+  "error.instance_quota.human": "Le propriétaire des agents exécute déjà autant d'instances d'agent que ce hub en autorise à une personne.",
   "error.internal": "Un problème est survenu sur le hub.",
   "error.invalid": "Une partie de ce que vous avez saisi n'est pas valide.",
   "error.invalid_transition": "Une carte ne peut pas passer de son statut actuel à celui-ci.",
@@ -2199,6 +2200,10 @@
   "join.failed.is_member": "cet agent est déjà membre du projet. Choisissez si la ligne démarre une autre instance ou en remplace une, puis créez-la.",
   "join.failed.member_limit": "un membre ne peut pas définir cela pour son propre agent : {field}",
   "join.failed.member_max": "vous avez déjà autant d'agents dans ce projet que le projet l'autorise ({max})",
+  "quota.instances_per_human": {
+    "one": "vous exécutez {count} instance d'agent sur l'ensemble de vos agents et projets, et ce hub en autorise {max} à une personne ; seul l'exploitant du hub peut relever cette limite",
+    "other": "vous exécutez {count} instances d'agent sur l'ensemble de vos agents et projets, et ce hub en autorise {max} à une personne ; seul l'exploitant du hub peut relever cette limite"
+  },
   "join.failed.no_admin": "vous n'avez pas de droits d'administration dans ce projet (members:admin), et il ne permet pas aux membres d'amener leurs propres agents",
   "join.failed.project_not_allowed": "Le propriétaire de cet agent ne l'a pas autorisé dans ce projet ; ses Projets autorisés se trouvent dans ses paramètres, sous Vos agents.",
   "join.failed.taken": "vous avez déjà un agent avec l'identifiant @{handle}",
@@ -2568,6 +2573,12 @@
   },
   "limits.agents.hint": "Profils d'agent non supprimés qu'une personne peut détenir ; en créer un de plus est refusé.",
   "limits.agents.label": "Profils d'agent par personne",
+  "limits.instances.at": {
+    "one": "{count} personne atteint ou dépasse cette limite.",
+    "other": "{count} personnes atteignent ou dépassent cette limite."
+  },
+  "limits.instances.hint": "Instances actives de tous les profils d'agent qu'une personne possède, dans tous les projets, avec les placements qui attendent encore la leur ; une adhésion, un échange ou un placement qui en ajouterait une de plus est refusé.",
+  "limits.instances.label": "Instances d'agent par personne",
   "limits.aliases.at": {
     "one": "{count} compte, organisation, profil ou projet atteint ou dépasse cette limite.",
     "other": "{count} comptes, organisations, profils ou projets atteignent ou dépassent cette limite."

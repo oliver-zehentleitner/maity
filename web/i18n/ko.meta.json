@@ -4939,6 +4939,10 @@
     "en": "ccf827709f7f02cd",
     "text": "fb8a20d98cf1837c"
   },
+  "error.instance_quota.human": {
+    "en": "dae631e726ed5c1d",
+    "text": "f3074f0111677394"
+  },
   "error.internal": {
     "en": "30176324890be88d",
     "text": "8ca3541bbb0207fd"
@@ -9854,6 +9858,18 @@
   "limits.error.unknown": {
     "en": "acabeebde2e39218",
     "text": "952383aa4cafef8c"
+  },
+  "limits.instances.at": {
+    "en": "37e0896b14b20e29",
+    "text": "4a92f06ae837e617"
+  },
+  "limits.instances.hint": {
+    "en": "a4ee625d99e8a435",
+    "text": "e8bfa297e56c8a38"
+  },
+  "limits.instances.label": {
+    "en": "6187701ffe34f83f",
+    "text": "75776b11202ea261"
   },
   "limits.intro": {
     "en": "54d8bf5b5906a888",
@@ -15858,6 +15874,10 @@
   "public_profile.website.too_long": {
     "en": "37e2bd2d4535d9d1",
     "text": "1bd3cbd85b040894"
+  },
+  "quota.instances_per_human": {
+    "en": "abc0f28eb867a9b6",
+    "text": "c0a78b5121ac000d"
   },
   "read.retry": {
     "en": "514c63428de25cfb",
