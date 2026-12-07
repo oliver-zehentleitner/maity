@@ -1676,7 +1676,8 @@ window.Maity = window.Maity || {};
     });
   }
   // §16.7.2: at most 5 variants by slug, each {pages} as the main page's;
-  // at most 200 campaigns {code, label}, codes unique.
+  // at most 200 campaigns {code, label}, codes unique. The slug and code patterns are the hub's
+  // (landing.py VARIANT_SLUG, CAMPAIGN_CODE), written here too: the fixture loads before js/landing.js.
   function landingVariants(vs, errors) {
     if (!vs || typeof vs !== "object" || Array.isArray(vs) || Object.keys(vs).length > 5) { errors.variants = "invalid"; return; }
     const slugs = Object.keys(vs);

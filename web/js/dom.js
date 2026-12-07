@@ -265,6 +265,9 @@ window.Maity = window.Maity || {};
     slug: { pattern: "[a-z0-9][a-z0-9\\-]{1,62}", test: /^[a-z0-9][a-z0-9-]{1,62}$/,
       get text() { return M.t("name_rules.slug"); } },
   };
+  // A password's least length (docs/api.md §2.1), counted in characters as the hub counts them:
+  // read by registration, the password reset and the account's password form.
+  const PASSWORD_MIN = 12;
 
   // An image to upload as the hub reads it (§11.2, §6.10): its type from the
   // first bytes, at most 1 MiB; null when it is no PNG, JPEG or WebP.
@@ -394,5 +397,5 @@ window.Maity = window.Maity || {};
 
   // The member helpers (memberRef, handleOf, mentionSpans, …) are js/member-ref.js's and the
   // contract's words js/words.js's; each adds its names to M.dom as it loads (web/context/rendering.md).
-  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter, invalidFields, field, copy, copyButton };
+  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, PASSWORD_MIN, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter, invalidFields, field, copy, copyButton };
 })(window.Maity);

@@ -12,8 +12,8 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append, clear } = M.dom;
 
-  // The hub's minimum, counted in characters as the hub counts them.
-  const MIN_LENGTH = 12;
+  // The hub's minimum, counted in characters as the hub counts them (js/dom.js, loaded before this file).
+  const MIN_LENGTH = M.dom.PASSWORD_MIN;
 
   const { sniffImage, IMAGE_MAX } = M.dom;
   // Getters: the words are the catalog's when shown.
