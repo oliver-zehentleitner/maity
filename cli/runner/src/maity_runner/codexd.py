@@ -79,8 +79,8 @@ def check_home(as_user: AsUser, root: Path, parts: Sequence[str], timeout: float
 def stop_codex_daemon(
     as_user: AsUser,
     binary: str,
-    home: Path,
-    root: Path,
+    home: Path | str,
+    root: Path | str,
     agents_home: Path,
     agent_path: str,
     log: Callable[[str], None],
@@ -102,6 +102,7 @@ def stop_codex_daemon(
     if parts is None:
         log(f"the codex-home is not below its root; no Codex app-server daemon stopped, {then}")
         return
+    root, home = Path(root), Path(home)
     began = time.monotonic()
     try:
         kind = check_home(as_user, root, parts, CHECK_TIMEOUT)

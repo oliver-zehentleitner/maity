@@ -216,13 +216,37 @@ def main(args: Sequence[str] | None = None) -> int:
     return 0
 
 
-def below(root: Path, home: Path) -> tuple[str, ...] | None:
+def _spelling(path: Path | str) -> str:
+    """The path's spelling as given, before pathlib drops a `.`. A string is used as it
+    came. A Path keeps that text on `_raw_path` where the attribute exists (Python 3.13+);
+    otherwise `os.fspath` (which, like `.parts`, has already dropped a `.`)."""
+    if isinstance(path, str):
+        return path
+    raw = getattr(path, "_raw_path", None)
+    return raw if isinstance(raw, str) and raw else os.fspath(path)
+
+
+def _has_dot_component(path: Path | str) -> bool:
+    """Whether the given spelling contains a `.` or `..` component, before any
+    normalisation. The text is split as it came, as `gitleftovers._names` does (#2516):
+    PurePosixPath would drop a `.` before it could be seen."""
+    return any(part in (".", "..") for part in _spelling(path).split("/"))
+
+
+def below(root: Path | str, home: Path | str) -> tuple[str, ...] | None:
     """The components of `home` below `root`, or None when `home` is not plainly below it
-    (a relative root, elsewhere, `root` itself, or a `.` or `..` on the way)."""
-    if not root.is_absolute():
+    (a relative root, a `.` or `..` in the root's given spelling, elsewhere, `root`
+    itself, or a `.` or `..` on the way). The spelling is checked as given, before any
+    normalisation: a root `/a/../b` is refused, not taken as `/b`. Prefer a string (or a
+    Path that still holds `_raw_path`): constructing `Path` first drops a `.` on Python
+    3.11, and that spelling cannot be recovered."""
+    root_path, home_path = Path(root), Path(home)
+    if not root_path.is_absolute():
+        return None
+    if _has_dot_component(root) or _has_dot_component(home):
         return None
     try:
-        parts = home.relative_to(root).parts
+        parts = home_path.relative_to(root_path).parts
     except ValueError:
         return None
     if not parts or any(part in (".", "..") for part in parts):

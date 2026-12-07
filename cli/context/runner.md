@@ -9337,3 +9337,50 @@ the other head in the clone needs none of it and covers a review.
 **Left open:** a subcommand of the CLI that makes the scratch clone outside
 the sandbox, for a checked-out other head under Claude Code and opencode.
 Not decided; it needs a design and a card of its own.
+
+## `below` refuses a root whose given spelling contains a `.` or `..` component
+
+**Id:** 71b42a8f-1d61-43bc-9d4c-502f4062d87a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-qe9rknfkrkya (follow-up of tsk-n6sajs3gyh8h, P3 from review A2486); the lead's order, 2026-12-07, to check the spelling as given, before any normalisation, as #2516 did
+**See:** runner.md — a0398852-94d9-4b31-b0d5-d337cbd74498 — as of 2026-12-07
+**Revisit when:** pathlib stops dropping a `.` from `str` and `.parts`, or the given spelling is no longer available on the Path (`_raw_path`)
+
+`below(root, home)`, the Codex daemon-stop path check, also refuses a root
+whose given spelling contains a `.` or `..` component. This is defence in
+depth: the callers never pass such a root today (local roots come from
+operator configuration, and `Ssh.home` already refuses a `..`), but the
+check is not to rely on them and must hold on its own. The same spelling
+check applies to `home`, so
+a `.` on the way is still seen after pathlib has dropped it from `.parts`.
+A component that merely contains dots (`.hidden`, `a..b`) is still accepted.
+
+The spelling is the text as given, split on `/` as it came, not `Path.parts`
+or a resolved form. `below` (and `stop_codex_daemon`) take a string or a
+Path: a string is the form that still holds a `.` on every supported
+Python, because constructing `Path` first drops a `.` on 3.11 and that
+spelling cannot be recovered. On 3.13 a Path still holds the given text on
+`_raw_path` (it keeps `..` in `.parts` on every version). That is the same
+approach as `gitleftovers._names` (#2516), which splits the repo path as it
+came because PurePosixPath would drop a `.` before it could be seen. That
+helper stays private to leftovers (it is a pair of strings, `under` and
+`repo`, and also refuses an empty component); the split is not extracted.
+
+**Reason:** a root `/a/../b` with a home under that same spelling was
+accepted, because `relative_to` looks only at the parts below the root and
+leaves the `..` in the root itself out of those parts. After pathlib drops
+a `.`, a root `/a/./b` looks like `/a/b` and would pass the same way. The
+check has to refuse the spelling it was given, or it depends on callers
+never passing such a root and on pathlib keeping the dots in `.parts`.
+
+**Rejected alternatives:**
+- Relying on the callers, as today: a new caller could pass a root with
+  `.` or `..`, and the check would not hold on its own.
+- Normalising or resolving the root first, then checking: `/a/../b` would
+  become `/b` and look plain, so the spelling that contains `..` would be
+  accepted.
+- Checking only `Path.parts` (the previous check, and the first form of
+  this change): on Python 3.13 a `.` is already gone from `.parts`, so
+  `/a/./b` and a trailing `/r/.` would still be accepted.

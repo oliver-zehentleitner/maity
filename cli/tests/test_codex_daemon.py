@@ -367,6 +367,45 @@ def test_a_relative_root_is_not_probed_or_stopped(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "root_tail",
+    [".", "..", "a/./b", "a/../b", "./r", "../r", "r/.", "r/.."],
+)
+def test_a_root_whose_spelling_has_a_dot_component_is_not_probed_or_stopped(
+    tmp_path: Path, root_tail: str
+) -> None:
+    """`below` also refuses a root whose given spelling contains a `.` or `..` component,
+    checked before any normalisation, so `/a/../b` with a home under that same spelling is
+    not taken as `/b`. Leading and trailing components included. The paths are built from
+    the string as given: pathlib would drop a `.` from `.parts` before `below` could see it."""
+    # Strings, not Path(...): pathlib drops a `.` from a Path on Python 3.11, and
+    # that spelling cannot be recovered.
+    root, home = f"{tmp_path}/{root_tail}", f"{tmp_path}/{root_tail}/h"
+    assert agents_codexd.below(root, home) is None
+    agents = AgentsSide()
+    logs: list[str] = []
+    codexd.stop_codex_daemon(cast(Any, agents), str(tmp_path / "codex"), home, root,
+                             tmp_path, "/usr/bin", logs.append)  # fmt: skip
+    assert agents.runs == []
+    assert logs == ["the codex-home is not below its root; no Codex app-server daemon stopped, "
+                    "the start goes on"]  # fmt: skip
+
+
+@pytest.mark.parametrize("name", [".hidden", "a..b"])
+def test_a_root_whose_name_contains_dots_is_still_below(tmp_path: Path, name: str) -> None:
+    """A component that merely contains dots (`.hidden`, `a..b`) is not `.` or `..`, so a
+    home plainly below such a root is still accepted."""
+    root = tmp_path / name
+    home = root / "h"
+    assert agents_codexd.below(root, home) == ("h",)
+    agents = AgentsSide()
+    logs = stop(agents, root, home)
+    assert agents.runs and all(is_check(argv, root, "h") or argv[0] != "sh"
+                               for argv, _ in agents.runs)  # fmt: skip
+    assert logs != ["the codex-home is not below its root; no Codex app-server daemon stopped, "
+                    "the start goes on"]  # fmt: skip
+
+
+@pytest.mark.parametrize(
     "kind",
     ["dir", "link", "parent-link", "other", "parent-other", "absent", "root-link",
      "root-other", "root-absent"],
