@@ -1536,6 +1536,31 @@ def test_an_ambiguous_mention_names_the_long_forms(
     assert "\x1b" not in err and "Not A Handle" not in err and "@a/b" not in err
 
 
+def test_an_ambiguous_mention_names_a_person_and_a_long_form_as_written(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A person among the members a name could mean is named by the bare handle, and a long
+    form that found several is shown as it was written (§8.6; tsk-dkz7s83cd16z)."""
+    details = {
+        "fields": {"body": "ambiguous_mention"},
+        "mentions": {
+            "maintainer": ["anna/maintainer", "big-boss"],
+            "old-eve/agent-b": ["eve/agent-b", "eve/agent-b-2"],
+        },
+    }
+    fake.routes[("POST", "/api/v1/projects/oliver/maity/events")] = lambda s: (
+        400, {"error": {"code": "invalid", "message": "use the global name", "details": details}}
+    )  # fmt: skip
+    argv = ["say", "all", "ask @maintainer and @old-eve/agent-b", "--type", "notice"]
+    assert cli.main(argv) == cli.EXIT_ERROR
+    assert capsys.readouterr().err.splitlines()[-4:] == [
+        "  body: ambiguous_mention",
+        "  @maintainer could mean: @anna/maintainer, @big-boss",
+        "  @old-eve/agent-b could mean: @eve/agent-b, @eve/agent-b-2",
+        "  write the long form @owner/handle for an agent, the handle shown here for a person",
+    ]
+
+
 @pytest.mark.parametrize("mentions", ["missing", [], "eve/agent-b", {"agent-b": "eve/agent-b"}])
 def test_an_ambiguous_mention_without_usable_names_shows_the_field_alone(
     mentions: Any, joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]

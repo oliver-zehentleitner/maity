@@ -1316,3 +1316,58 @@ def test_placed_git_keeps_the_proxy_variables_and_no_trust_root() -> None:
     assert {name: kept.get(name) for name in proxies} == proxies  # userinfo as set
     assert not set(planted) & set(kept)
     assert kept["HOME"] == "/home/agent"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the worktree prune is POSIX only (worktree.supported), and a path without a drive "
+    "is not absolute on Windows, so parse_gitdir takes no line there",
+)
+def test_parse_gitdir_is_the_public_name_of_the_gitdir_rule() -> None:
+    """The line as git writes it, forward slashes and one newline; never built from a `Path`,
+    whose text has the platform's separator."""
+    tree = "/srv/clone/.claude/worktrees/agent-1"
+    assert clonecheck.parse_gitdir(f"{tree}/.git\n".encode()) == Path(tree)
+    assert clonecheck.parse_gitdir(f"{tree}/.git".encode()) == Path(tree)
+
+
+def test_parse_gitdir_refuses_what_is_no_plain_gitdir_line() -> None:
+    tree = "/srv/clone/.claude/worktrees/agent-1"
+    for raw in (
+        b"",
+        b"relative/.git\n",
+        f"{tree}/gitdir\n".encode(),  # the basename is not `.git`
+        b"/srv/clone/x/../.claude/worktrees/agent-1/.git\n",
+        f"{tree}/./.git\n".encode(),
+        f"{tree}/.git\n/second/.git\n".encode(),
+        f"{tree}/.git\0".encode(),
+        b"/" + b"a" * clonecheck.GITDIR_MAX + b"/.git\n",
+    ):
+        assert clonecheck.parse_gitdir(raw) is None, raw[:60]
+
+
+def test_the_worktree_prune_reads_the_gitdir_rule_by_its_public_names() -> None:
+    """`maity.runner.worktree` reads a registration with `parse_gitdir`, `GITDIR_MAX` and
+    `under_claude_worktrees`: public names, and no private one beside them (tsk-78pg4qz00d6t)."""
+    for gone in ("_parse_gitdir", "_under_claude_worktrees", "_GITDIR_MAX"):
+        assert not hasattr(clonecheck, gone)
+    assert callable(clonecheck.parse_gitdir)
+    root = Path("/srv/clone")
+    tree = root / ".claude" / "worktrees" / "agent-1"
+    assert clonecheck.GITDIR_MAX == 4096
+    assert clonecheck.under_claude_worktrees(root, tree)
+    for elsewhere in (
+        root / ".claude" / "worktrees",
+        tree / "deeper",
+        root / ".claude" / "other" / "agent-1",
+        root / "worktrees" / "agent-1",
+        Path("/srv/other/.claude/worktrees/agent-1"),
+    ):
+        assert not clonecheck.under_claude_worktrees(root, elsewhere), elsewhere
+
+
+def test_the_worktree_prune_calls_no_private_name_of_the_clone_check() -> None:
+    from maity.runner import worktree
+
+    source = Path(worktree.__file__).read_text(encoding="utf-8")
+    assert re.findall(r"clonecheck\._\w+", source) == []

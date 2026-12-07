@@ -205,22 +205,23 @@ class S3Store:
         except Exception as error:
             raise self._fail("store a blob", error) from None
 
-    def digest(self, key: str) -> str | None:
-        """The SHA-256 the hub wrote with the object, or None when it is gone or was written
-        without one (by another tool)."""
-        found = self.stat(key)
-        return found[1] if found else None
-
-    def stat(self, key: str) -> tuple[int, str | None] | None:
-        """The object's size and the SHA-256 the hub wrote with it (None when another tool wrote
-        it), or None when it is gone; one HEAD."""
+    def _head(self, key: str) -> dict[str, Any] | None:
+        """The store's answer to one HEAD of the object, or None when it is gone."""
         name = self._object(key)
         try:
-            answer = self.client.head_object(Bucket=self.bucket, Key=name)
+            answer: dict[str, Any] = self.client.head_object(Bucket=self.bucket, Key=name)
         except Exception as error:
             if _code(error) in _MISSING:
                 return None
             raise self._fail("look at a blob", error) from None
+        return answer
+
+    def stat(self, key: str) -> tuple[int, str | None] | None:
+        """The object's size and the SHA-256 the hub wrote with it (None when another tool wrote
+        it), or None when it is gone; one HEAD."""
+        answer = self._head(key)
+        if answer is None:
+            return None
         found = answer.get("Metadata", {}).get(SHA256)
         return int(answer.get("ContentLength", -1)), (str(found) if found else None)
 
@@ -272,13 +273,9 @@ class S3Store:
         return found
 
     def age(self, key: str, now: float) -> float | None:
-        name = self._object(key)
-        try:
-            answer = self.client.head_object(Bucket=self.bucket, Key=name)
-        except Exception as error:
-            if _code(error) in _MISSING:
-                return None
-            raise self._fail("look at a blob", error) from None
+        answer = self._head(key)
+        if answer is None:
+            return None
         written = float(answer["LastModified"].timestamp())
         # Both times from the store's clock: the answer's `Date` against the object's
         # LastModified, so the hub's clock may differ from the store's by any amount
@@ -367,16 +364,21 @@ def optional_store(settings: Settings) -> BlobStore | None:
     return LocalStore(settings.attachment_dir) if settings.attachment_dir is not None else None
 
 
+def not_configured() -> ApiError:
+    """`attachments_not_configured` (409): the operator has set neither
+    `MAITY_ATTACHMENT_STORE=s3` nor a `MAITY_ATTACHMENT_DIR`."""
+    return ApiError(
+        409,
+        "attachments_not_configured",
+        "this hub has no attachment store: the operator sets MAITY_ATTACHMENT_DIR",
+    )
+
+
 def store_of(settings: Settings) -> BlobStore:
-    """The configured store, or `attachments_not_configured` (409) when the operator has
-    set neither `MAITY_ATTACHMENT_STORE=s3` nor a `MAITY_ATTACHMENT_DIR`."""
+    """The configured store, or `not_configured`."""
     store = optional_store(settings)
     if store is None:
-        raise ApiError(
-            409,
-            "attachments_not_configured",
-            "this hub has no attachment store: the operator sets MAITY_ATTACHMENT_DIR",
-        )
+        raise not_configured()
     return store
 
 

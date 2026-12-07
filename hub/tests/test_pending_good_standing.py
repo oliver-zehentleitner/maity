@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, select, update
 
 from maity_hub import clock, deps, invitations, registration, registration_mail
 from maity_hub import tables as t
@@ -34,6 +34,7 @@ from tests.test_registration import PASSWORD
 from tests.test_registration_accounts import ADMIN, pending_account
 from tests.test_restricted_text import _card, _set
 from tests.test_restricted_text import get as restricted_get
+from tests.test_sessions import owing_the_second_step
 
 ADDRESS = "ada@example.com"
 SETTINGS = "/me/notification-settings"
@@ -173,6 +174,28 @@ def test_end_others_from_a_young_pending_session_leaves_the_older_ones(
     assert answer.status_code == 200, answer.text
     assert sorted(s["id"] for s in answer.json()["items"]) == sorted([older_id, younger_id])
     assert older.get("/auth/session").status_code == 200
+
+
+def test_end_others_from_a_young_pending_session_holds_an_unfinished_sign_in_to_the_same_rule(
+    admin: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A sign-in by password that still owes its second step (an instance with the mail as
+    second factor asks one of a pending account too) is one of the others. No session of a
+    pending account is in good standing, the unfinished ones begun with the password
+    included, so only the hour decides: the caller ends the one begun after it and leaves
+    the one begun before it."""
+    _, younger, _, younger_id, human_id = waiting(make_client, migrated)
+    aged(migrated, younger_id, timedelta(minutes=30))
+    _, before = plant(make_client, migrated, human_id, "password", 120)
+    _, after = plant(make_client, migrated, human_id, "password", 5)
+    owing_the_second_step(migrated, before, after)
+    assert younger.post("/auth/sessions/end-others").status_code == 200
+    c = t.human_session.c
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(c.public_id, c.ended_by).where(c.sign_in_complete.is_(False))
+        ).all()
+    assert {row.public_id: row.ended_by for row in rows} == {before: None, after: "end_others"}
 
 
 # Every other call that needs good standing, with what a body for it looks like. A pending

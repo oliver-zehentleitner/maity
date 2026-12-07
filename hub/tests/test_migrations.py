@@ -1440,7 +1440,7 @@ def test_avatar_size_draws_every_agents_generated_picture(engine: Engine) -> Non
     showing. The downgrade takes the generated pictures and the new table and column again."""
     from sqlalchemy import insert, inspect, select, update
 
-    from maity_hub import avatar_generated, avatars, clock, images
+    from maity_hub import avatar_generated, avatars, clock, image_tools
     from maity_hub import tables as t
     from tests import factory
 
@@ -1462,7 +1462,7 @@ def test_avatar_size_draws_every_agents_generated_picture(engine: Engine) -> Non
                 owner_id=ids[0],
                 source="uploaded",
                 data=uploaded,
-                etag=images.etag(uploaded),
+                etag=image_tools.etag(uploaded),
                 updated_at=clock.now(),
             )
         )

@@ -21,7 +21,7 @@ from email.message import Message
 from typing import Any
 
 from maity import __version__, onboarding, sign
-from maity.names import FULL_NAME, NAME, NAME_TEXT
+from maity.names import GLOBAL_NAME, OWNER, OWNER_TEXT, SLUG_TEXT
 from maity.stamp import parse_stamp
 from maity.state import Secret
 
@@ -480,7 +480,7 @@ def _error_from(exc: urllib.error.HTTPError, what: str, end: float | None = None
         text += _ambiguous(details.get("mentions"))
     for key, label in (("reason", "reason"), ("scope", "needs")):
         value = details.get(key)  # a code, never a value echoed back (`_field_reasons`)
-        if isinstance(value, str) and _TOKEN.match(value):
+        if isinstance(value, str) and _TOKEN.fullmatch(value):
             text += f"\n  {label}: {value}"
     # The one place a hub answer becomes a HubError: a `code` that is no string (a proxy's
     # `409`, `[]`, `{}`) is shown in the text but kept as no code, so every reader of
@@ -493,26 +493,46 @@ def _error_from(exc: urllib.error.HTTPError, what: str, end: float | None = None
     return err
 
 
+# A code of the hub's (a reason, a scope) or a field's name; the whole string (`fullmatch`):
+# with `match`, the `$` also took one that ends in a newline.
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
 
 
 def _ambiguous(mentions: Any) -> str:
-    """`details.mentions` of an `ambiguous_mention` refusal (§8.6), short handle → the global
-    names it could mean, as one line each and the way out. Only handle- and name-shaped
-    strings are printed, like `_field_reasons`. Team names only (`FULL_NAME`): the list holds
-    global names, never an instance's `…#id` (§8.6), although a mention itself may carry one."""
+    """`details.mentions` of an `ambiguous_mention` refusal (§8.6), the name as written → the
+    members it could mean, as one line each, in the hub's order, and the way out. The name as
+    written is a short handle or, for a long form that found several, `owner/handle`; a
+    member it could mean is an agent's current global name or a person's current handle, who
+    has no long form. Only strings of these two shapes are printed, like `_field_reasons`;
+    never an instance's `…#id` (§8.6), although a mention itself may carry one. The whole
+    string each time (`fullmatch`): one that ends in a newline is not printed."""
     if not isinstance(mentions, dict):
         return ""
     lines = []
-    for handle, names in mentions.items():
-        if not (isinstance(handle, str) and NAME.match(handle) and isinstance(names, list)):
+    person = False
+    for written, names in mentions.items():
+        if not (isinstance(written, str) and _member_name(written) and isinstance(names, list)):
             continue
-        shown = [f"@{n}" for n in names if isinstance(n, str) and FULL_NAME.match(n)]
+        shown = [n for n in names if isinstance(n, str) and _member_name(n)]
         if shown:
-            lines.append(f"\n  @{handle} could mean: {', '.join(shown)}")
-    if lines:
+            person = person or any("/" not in n for n in shown)
+            lines.append(f"\n  @{written} could mean: {', '.join(f'@{n}' for n in shown)}")
+    if person:
+        lines.append(
+            "\n  write the long form @owner/handle for an agent, the handle shown here for a person"
+        )
+    elif lines:
         lines.append("\n  write the long form @owner/handle for the member you mean")
     return "".join(lines)
+
+
+def _member_name(value: str) -> bool:
+    """A bare handle or an agent's global name `owner/handle`, the whole string. A bare handle
+    may be a person's, so it takes a person's bound as read (`OWNER`, 2 to 63 characters); in
+    a global name the owner part has that bound and the agent's handle the hub's 2 to 31.
+    The same check for a key and for a value: this is display only, and the hub cannot send
+    the other combinations (a person under a long form)."""
+    return bool(OWNER.fullmatch(value) or GLOBAL_NAME.fullmatch(value))
 
 
 def _field_reasons(fields: Any) -> str:
@@ -526,8 +546,8 @@ def _field_reasons(fields: Any) -> str:
         return ""
     lines = []
     for name, reason in fields.items():
-        name = name if _TOKEN.match(str(name)) else "(field)"
-        if not (isinstance(reason, str) and _TOKEN.match(reason)):
+        name = name if _TOKEN.fullmatch(str(name)) else "(field)"
+        if not (isinstance(reason, str) and _TOKEN.fullmatch(reason)):
             reason = "(reason not shown)"
         lines.append(f"\n  {name}: {reason}")
     return "".join(lines)
@@ -693,7 +713,8 @@ def _exchange(
 # id's exact form: a value of any other shape is dropped (None), never an error, since the
 # single-use code is spent by then and the credential must be kept (tsk-ax5wn8f3mjfs).
 HEADER_ID = re.compile(r"[a-z]{2,8}-[0-9a-z][0-9a-z-]{0,63}", re.ASCII)
-HEADER_PROJECT = re.compile(rf"{NAME_TEXT}(?:/{NAME_TEXT})?", re.ASCII)
+# A project's full name `<owner>/<slug>` (§6.25), which the hub sends, or a slug alone.
+HEADER_PROJECT = re.compile(rf"(?:{OWNER_TEXT}/)?{SLUG_TEXT}", re.ASCII)
 
 
 def _header_id(facts: Message, name: str) -> str | None:

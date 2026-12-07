@@ -29,6 +29,7 @@ from typing import Any
 from sqlalchemy import Connection, delete, func, insert, select, update
 
 from maity_hub import (
+    avatars,
     chat_access,
     chat_access_history,
     clock,
@@ -585,9 +586,14 @@ def _ids(conn: Connection, query: Any) -> list[str]:
 
 
 def _withdraw_personal(conn: Connection, human_id: str) -> None:
-    """Its open personal requests are withdrawn (§7). Open cross-owner `reports_to`
-    consents (§6.2) do not exist in this hub yet: nothing files them, so there is
-    nothing to withdraw."""
+    """Its open personal requests are withdrawn (§7), the last ones of the account.
+
+    An open cross-owner `reports_to` pair (§6.2, `cross_owner`) is withdrawn before this,
+    whichever side the account is on: the deletion removes every membership of the account
+    and of its agents (`delete_profile`, `_leave_projects`, both through `apply_remove`), and
+    removing the subordinate or the boss of a pair withdraws both of its requests
+    (`cross_owner.withdraw_for_member`, reason `member_removed`). The loop below catches any
+    other request still open to the account."""
     from maity_hub import org_invitations
     from maity_hub.routes.requests import close_request
 
@@ -630,13 +636,19 @@ def _return_held(conn: Connection, human_id: str) -> None:
 
 
 def _held(human_id: str) -> Any:
-    """The open requests one of the human's memberships, or one of their agents', holds."""
+    """The open requests one of the human's memberships, or one of their agents', holds.
+
+    A holder is always a member of the request's project (a forward or a claim names one
+    there), so the requests are looked for in those memberships' projects first, on
+    `ix_request_project_status`, not over every request."""
     agents = select(t.agent_profile.c.id).where(t.agent_profile.c.owner_id == human_id)
-    mine = select(t.membership.c.id).where(
-        (t.membership.c.human_id == human_id) | t.membership.c.agent_id.in_(agents)
-    )
+    theirs = (t.membership.c.human_id == human_id) | t.membership.c.agent_id.in_(agents)
+    mine = select(t.membership.c.id).where(theirs)
+    projects = select(t.membership.c.project_id).where(theirs)
     return select(t.request.c.id).where(
-        t.request.c.holder_member.in_(mine), t.request.c.status == "open"
+        t.request.c.project_id.in_(projects),
+        t.request.c.status == "open",
+        t.request.c.holder_member.in_(mine),
     )
 
 
@@ -795,8 +807,7 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
     for table in (t.briefing_hold, t.briefing_text_version, t.briefing_text):
         # A hold that kept one of them goes too: the version it named is gone.
         conn.execute(delete(table).where(table.c.scope == "account", table.c.scope_id == human_id))
-    conn.execute(delete(t.avatar_image).where(t.avatar_image.c.owner_id == human_id))
-    conn.execute(delete(t.avatar_size).where(t.avatar_size.c.owner_id == human_id))
+    avatars.remove_all(conn, human_id)
     conn.execute(
         update(t.account_registration)
         .where(t.account_registration.c.human_id == human_id)

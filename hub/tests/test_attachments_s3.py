@@ -570,9 +570,9 @@ def test_a_blob_without_the_hubs_digest_is_copied_again(
     source.put("prj-1/att-1", b"one")
     raw(config).put_object(Bucket=config.bucket, Key="prj-1/att-1", Body=b"one")  # no metadata
     target = S3Store(config)
-    assert target.digest("prj-1/att-1") is None and target.digest("prj-1/nope") is None
+    assert target.stat("prj-1/att-1") == (3, None) and target.stat("prj-1/nope") is None
     assert attachment_store.copy_local_to_s3(source, target, apply=True)["copied"] == 1
-    assert target.digest("prj-1/att-1") == hashlib.sha256(b"one").hexdigest()
+    assert target.stat("prj-1/att-1") == (3, hashlib.sha256(b"one").hexdigest())
 
 
 def test_the_copy_skips_a_file_whose_attachment_is_deleted_or_unknown(

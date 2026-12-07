@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import avatar_generated, avatars, clock, images
+from maity_hub import avatar_generated, avatars, clock, image_tools
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
@@ -802,4 +802,4 @@ def test_a_listing_costs_its_page_not_every_request(
 
 def generated(agent_id: str) -> str:
     """The `avatar_url` of an agent's generated picture (§6.10)."""
-    return avatars.url_of(agent_id, images.etag(avatar_generated.draw(agent_id)))
+    return avatars.url_of(agent_id, image_tools.etag(avatar_generated.draw(agent_id)))

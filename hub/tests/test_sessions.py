@@ -15,7 +15,8 @@ from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.auth.caller import SESSION_COOKIE, session_id_hash
 from maity_hub.db import migrate
-from tests import factory, flow
+from maity_hub.routes import auth as auth_routes
+from tests import concurrency, factory, flow
 from tests.conftest import ClientFactory
 from tests.test_mentions import agent_named
 
@@ -607,6 +608,145 @@ def test_end_others_from_a_weak_session_spares_the_strong_ones(
     live = {i["id"] for i in weak.post("/auth/sessions/end-others", {}).json()["items"]}
     assert strong.get("/auth/session").json()["session_id"] in live
     assert other_weak not in live
+
+
+def test_end_others_holds_an_unfinished_sign_in_to_the_same_rule(
+    make_client: ClientFactory, migrated: Engine, human: str
+) -> None:
+    """A session that still owes its second step is one of the others (§2.6.5), and "Who may
+    end which session" holds for it as for a listed one: a caller not in good standing ends
+    the one begun by mail, never the one begun with the password."""
+    _, by_password = plant(make_client, migrated, human, "password", 5)
+    _, by_mail = plant(make_client, migrated, human, "email_link", 5)
+    weak, _ = plant(make_client, migrated, human, "device_code", 300)
+    c = t.human_session.c
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.human_session)
+            .where(c.public_id.in_([by_password, by_mail]))
+            .values(state="second_factor", sign_in_complete=False)
+        )
+    assert weak.post("/auth/sessions/end-others", {}).status_code == 200
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(c.public_id, c.ended_by).where(c.sign_in_complete.is_(False))
+        ).all()
+    ended = {row.public_id: row.ended_by for row in rows}
+    assert ended == {by_password: None, by_mail: "end_others"}
+
+
+def owing_the_second_step(engine: Engine, *public_ids: str, **values: Any) -> None:
+    """Turn planted sessions into sign-ins that still owe their second step."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.human_session)
+            .where(t.human_session.c.public_id.in_(public_ids))
+            .values(state="second_factor", sign_in_complete=False, **values)
+        )
+
+
+def session_row(engine: Engine, public_id: str) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(t.human_session).where(t.human_session.c.public_id == public_id)
+        ).one()
+
+
+def test_end_others_leaves_an_expired_unfinished_sign_in_its_own_end(
+    make_client: ClientFactory, migrated: Engine, human: str
+) -> None:
+    """An unfinished sign-in past its expiry or its idle time ended then, as a listed session
+    does (`live_session_clause`): "End my other sessions" writes no later end over it. The
+    live one beside them ends."""
+    me = sign_in(make_client)
+    _, aged = plant(make_client, migrated, human, "email_link", 5)
+    _, idle = plant(make_client, migrated, human, "email_code", 5)
+    _, live = plant(make_client, migrated, human, "device_code", 5)
+    owing_the_second_step(migrated, live)
+    owing_the_second_step(migrated, aged, expires_at=clock.now() - timedelta(minutes=1))
+    owing_the_second_step(migrated, idle, last_seen_at=clock.now() - timedelta(days=15))
+    assert me.post("/auth/sessions/end-others", {}).status_code == 200
+    now = clock.now()
+    found = {}
+    for public_id in (aged, idle, live):
+        row = session_row(migrated, public_id)
+        end = sessions.ended(row, now)
+        found[public_id] = (row.ended_by, end[1] if end else None)
+    assert found == {
+        aged: (None, "expired"),
+        idle: (None, "expired"),
+        live: ("end_others", "end_others"),
+    }
+
+
+def test_end_others_ends_a_sign_in_that_completed_after_it_was_read(
+    make_client: ClientFactory,
+    migrated: Engine,
+    human: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second step completes between the read of the others and the write of their end,
+    which gives the session a new cookie hash (§2.8.2). The end goes by the session's public
+    id, so the session ends all the same and its new cookie opens nothing. On a server
+    database the read holds the row and no completion gets in between (the race test below);
+    here the completion runs in the call's own transaction."""
+    me = sign_in(make_client)
+    _, owing = plant(make_client, migrated, human, "email_link", 5)
+    owing_the_second_step(migrated, owing)
+    before = session_row(migrated, owing).id_hash
+    real = sessions.end_where
+    cookies: list[str] = []
+
+    def complete_then_end(conn: sa.Connection, which: Any, by: str) -> None:
+        if by == "end_others" and not cookies:
+            row = conn.execute(
+                select(t.human_session).where(t.human_session.c.public_id == owing)
+            ).one()
+            cookies.append(sessions.complete_sign_in(conn, row, "totp")[0])
+        real(conn, which, by)
+
+    monkeypatch.setattr(sessions, "end_where", complete_then_end)
+    answer = me.post("/auth/sessions/end-others", {})
+    monkeypatch.setattr(sessions, "end_where", real)
+    assert answer.status_code == 200, answer.text
+    assert [item["current"] for item in answer.json()["items"]] == [True]
+    row = session_row(migrated, owing)
+    assert len(cookies) == 1 and row.id_hash == session_id_hash(cookies[0]) != before
+    assert (row.sign_in_complete, row.ended_by) == (True, "end_others")
+    late = make_client()
+    late.cookies.set(SESSION_COOKIE, cookies[0])
+    assert late.get("/api/v1/auth/session").status_code == 401
+
+
+def test_end_others_waits_for_a_completing_second_step_and_ends_that_session(
+    make_client: ClientFactory, migrated: Engine, human: str
+) -> None:
+    """Two writers: a second step has completed in a transaction that is still open (the
+    session's row is held, its cookie hash is new). "End my other sessions" waits for it at
+    its one read of the others, takes the session as it stands after the commit, and ends it:
+    the completed sign-in does not outlive the call."""
+    _, owing = plant(make_client, migrated, human, "email_link", 5)
+    plant(make_client, migrated, human, "password", 300)  # the caller
+    current = session_id_hash("planted-password-300")
+    owing_the_second_step(migrated, owing)
+    with concurrency.race(migrated) as race:
+        row = race.first.execute(
+            select(t.human_session).where(t.human_session.c.public_id == owing)
+        ).one()
+        cookie, _ = sessions.complete_sign_in(race.first, row, "totp")
+        ending = race.run(
+            race.second,
+            lambda: auth_routes.end_other_sessions(
+                race.second, human, current, account_status="active"
+            ),
+        )
+        assert concurrency.waiting(ending)
+        race.first.commit()
+        concurrency.finished(ending)
+        race.second.commit()
+    row = session_row(migrated, owing)
+    assert row.id_hash == session_id_hash(cookie)
+    assert (row.sign_in_complete, row.ended_by) == (True, "end_others")
 
 
 def test_the_approval_chain_skips_what_the_caller_may_not_end(

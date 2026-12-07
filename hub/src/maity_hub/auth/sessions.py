@@ -347,18 +347,27 @@ def _signed_in(conn: Connection, human_id: str, public_id: str, now: datetime) -
     records.session_created(conn, human_id, data)
 
 
-def complete_in_place(conn: Connection, row: Any) -> None:
+def complete_in_place(conn: Connection, row: Any) -> bool:
     """A session held at enrolment whose reason went away completes its sign-in as it
-    is, without a new cookie: it never gave a second factor to rotate for."""
+    is, without a new cookie: it never gave a second factor to rotate for.
+
+    Conditional on the row still owing the step and not ended, as `complete_sign_in` is:
+    `row` is what authentication read, and the session may have been ended since ("End my
+    other sessions", a password change). False when it was: an ended session completes
+    nothing and is no sign-in. True when the sign-in is complete, by this call or by another
+    call of the session that came first."""
+    c = t.human_session.c
     done = conn.execute(
         update(t.human_session)
-        .where(
-            t.human_session.c.id_hash == row.id_hash, t.human_session.c.sign_in_complete.is_(False)
-        )
+        .where(c.id_hash == row.id_hash, c.sign_in_complete.is_(False), c.ended_at.is_(None))
         .values(state="full", sign_in_complete=True)
     )
     if done.rowcount == 1:
         _signed_in(conn, row.human_id, row.public_id, clock.now())
+        return True
+    # Read after the update, so it is the row as the update found it (READ COMMITTED).
+    found = conn.execute(select(c.ended_at).where(c.id_hash == row.id_hash)).first()
+    return found is not None and found.ended_at is None
 
 
 def complete_sign_in(conn: Connection, row: Any, second_factor: str | None) -> tuple[str, str]:

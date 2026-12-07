@@ -15,7 +15,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection
 
-from maity_hub import access, forge, http_cache, idempotency, images
+from maity_hub import access, forge, http_cache, idempotency, image_tools, images
 from maity_hub.access import membership
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of
 from maity_hub.errors import ApiError, invalid, not_found
@@ -25,7 +25,7 @@ router = APIRouter(route_class=ProjectRoute)
 
 
 def _image_response(image: images.Image, request: Request) -> Response:
-    headers = {**images.HEADERS, "ETag": image.etag}
+    headers = {**image_tools.HEADERS, "ETag": image.etag}
     if http_cache.not_modified(request, image.etag):
         return Response(status_code=304, headers=headers)
     return Response(content=image.data, media_type=image.content_type, headers=headers)
@@ -68,14 +68,14 @@ def _get(kind: str) -> Callable[..., Response]:
 def _put(kind: str) -> Callable[..., JSONResponse]:
     def put_image(slug: str, request: Request, caller: HumanCaller) -> JSONResponse:
         data: bytes = request.scope["state"].get("body", b"")
-        declared = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        declared = image_tools.declared_type(request.headers.get("content-type"))
 
         def action(conn: Connection) -> idempotency.Outcome:
             mine = membership(conn, caller, slug)
             mine.require("project:admin")
-            if len(data) > images.CAP:
+            if len(data) > image_tools.CAP:
                 raise invalid({"body": "too_large"}, "the image is over 1 MiB")
-            sniffed = images.sniff(data)
+            sniffed = image_tools.sniff(data)
             if sniffed is None or declared != sniffed:
                 raise invalid({"body": "unsupported_type"}, "PNG, JPEG or WebP only")
             state = images.upload(
