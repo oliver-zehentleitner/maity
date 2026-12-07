@@ -5881,14 +5881,34 @@ def test_a_closed_placements_password_file_goes_with_it(world: Any) -> None:
     assert not (holder / "plc-0003").exists() and holder.is_dir()
 
 
-def test_the_clone_and_scratch_sizes_are_measured_for_the_status(world: Any) -> None:
+def test_the_clone_and_scratch_sizes_are_measured_for_the_status(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first measure is read once the start task is done, not after a join with a time limit.
+    The start task writes in the clone while it runs, and `du` over a tree that changes under it
+    can fail; the tick that starts the task also measures, so on a slow runner the first measure
+    could fail, or land while the clone and scratch were still being made, and the record kept
+    no size until `SIZE_EVERY` later (main CI run 45146363157)."""
     sup, _, _, clock, _ = world
     recorded(sup.cfg)
+    real_size = scratch.size
+    first: list[int] = []  # the start tasks still running when the first measure began
+
+    def size_after_the_start(path: Path, as_user: AsUser = RUNNER) -> int | None:
+        if not first:
+            tasks = list(sup.tasks.values())
+            for task in tasks:
+                task.join(60)  # the start task's end is the event; a hung one fails below
+            first.append(sum(task.is_alive() for task in tasks))
+        return real_size(path, as_user)
+
+    monkeypatch.setattr(scratch, "size", size_after_the_start)
     sup.update([placement()])
     settle(sup)
+    assert first == [0]  # the first measure ran, with no start task left
     (scratch_of(sup) / "evidence.txt").write_bytes(b"y" * 3000)
     rec = sup.records["plc-0003"]
-    assert rec.clone_bytes is not None  # the scratch may be made after this first measure
+    assert rec.clone_bytes is not None
     clock.now += supervisor.SIZE_EVERY
     sup.tick()
     assert rec.scratch_bytes is not None and rec.scratch_bytes >= 3000
