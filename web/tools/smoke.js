@@ -24787,6 +24787,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && pvAgents()[1].querySelectorAll(".label-tag").map(text).join() === "Coder,Reviewer" && text(pvAgents()[1]).includes("Model: model-one · Harness: harness-x"),
     "person: the view lists each agent under the projects as the public page does, no tabs: picture at 64 px or a placeholder, a page linked with roles, model and harness, one without only named "
     + JSON.stringify(pvAgents().map(text)));
+  {
+    // Without a listed agent the view draws no Agents part, as the public page does (§16.9, tsk-bxem0rpt0vbf): no heading
+    // and no sentence, whether the hub sends an empty list or none; with agents, the heading and the list.
+    const pvListed = win.Maity.api.get;
+    // The Agents heading, the listed agents, the old empty sentence, and the projects (the view is drawn).
+    const pvPart = () => [pvView().querySelectorAll("h3").map(text).includes("Agents"), pvAgents().length,
+      text(pvView()).includes("No agents are listed here."), pvProjects().length];
+    const pvWithAgents = async (change) => {
+      win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvListed(p).then((x) => change(Object.assign({}, x))) : pvListed(p));
+      await go("#/maintainer/maity/inbox"); await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+      win.Maity.api.get = pvListed;
+    };
+    await pvWithAgents((x) => Object.assign(x, { agents: [] }));
+    const pvEmpty = pvPart();
+    await pvWithAgents((x) => { delete x.agents; return x; });
+    const pvAbsent = pvPart();
+    await pvWithAgents((x) => x);
+    const pvFull = pvPart();
+    expect(pvName() === "Wolfgang" && JSON.stringify(pvEmpty) === JSON.stringify([false, 0, false, 2]) && JSON.stringify(pvAbsent) === JSON.stringify([false, 0, false, 2])
+      && JSON.stringify(pvFull) === JSON.stringify([true, 2, false, 2]),
+      "person: without a listed agent no Agents heading and no empty sentence, as the public page; with agents the heading and the list "
+      + JSON.stringify([pvEmpty, pvAbsent, pvFull]));
+  }
   // /<handle>/agents names nothing, signed in too: the dashboard's not found, nothing read, no redirect.
   for (const at of ["wolfgang", "wolf", "oz-team"]) {
     const pvBefore = pvAsked.length;
