@@ -89,9 +89,10 @@ jobs:
                 *:.github/workflows/ci.yml) hit=true ;;
                 hub:hub/*|hub:docs/join-page.md) hit=true ;;
                 image:hub/*|image:docs/join-page.md|image:deploy/Dockerfile*) hit=true ;;
-                join:hub/*|join:cli/*|join:docs/join-page.md) hit=true ;;
+                # .github/actions/: the install steps join-smoke, join-windows and web-e2e share
+                join:hub/*|join:cli/*|join:docs/join-page.md|join:.github/actions/*) hit=true ;;
                 web:web/*|web:hub/src/maity_hub/words/*|web:hub/words-meta/*|web:hub/src/maity_hub/landing_assets/*|web:docs/api.md) hit=true ;;
-                e2e:web/*|e2e:hub/*|e2e:cli/*|e2e:docs/join-page.md) hit=true ;;
+                e2e:web/*|e2e:hub/*|e2e:cli/*|e2e:docs/join-page.md|e2e:.github/actions/*) hit=true ;;
                 cli:cli/*|cli:docs/runners.md) hit=true ;;
                 helm:deploy/*) hit=true ;;
                 # capabilities.py: hub/tests/test_runner_confinement.py checks the hub against it
@@ -257,24 +258,16 @@ jobs:
           make -C hub tools-env TOOLS_ENV="$RUNNER_TEMP/tools"
           make -C web lock-check UV="$RUNNER_TEMP/tools/bin/uv"
       # The hub from its hashed locks and Playwright from e2e.txt, compiled with the hub's
-      # runtime pins as constraints so the three files agree; the hub editable without build
-      # isolation, on hatchling from build.txt.
-      - run: >-
-          pip install --require-hashes -r hub/requirements/runtime.txt
-          -r hub/requirements/build.txt -r web/requirements/e2e.txt
-      - run: pip install --no-deps --no-build-isolation -e hub
-      # The CLI in an environment of its own, from its hashed release lock, whose setuptools
-      # is the CLI's build backend pin; editable without build isolation, so nothing is
-      # resolved unpinned. Only its `maity` and `maity-runner` go on PATH: the environment's own
-      # python and pip would otherwise come before the hub's.
-      - run: |
-          python -m venv "$RUNNER_TEMP/cli"
-          "$RUNNER_TEMP/cli/bin/pip" install --quiet --require-hashes -r cli/requirements/release.txt
-          "$RUNNER_TEMP/cli/bin/pip" install --quiet --no-deps --no-build-isolation -e cli -e cli/runner
-          mkdir "$RUNNER_TEMP/cli-path"
-          ln -s "$RUNNER_TEMP/cli/bin/maity" "$RUNNER_TEMP/cli-path/maity"
-          ln -s "$RUNNER_TEMP/cli/bin/maity-runner" "$RUNNER_TEMP/cli-path/maity-runner"
-          echo "$RUNNER_TEMP/cli-path" >> "$GITHUB_PATH"
+      # runtime pins as constraints so the three files agree, in one pip call.
+      - name: Install the hub from its hashed locks, with Playwright
+        uses: ./.github/actions/install-hub-locked
+        with:
+          extra-requirements: web/requirements/e2e.txt
+      # The CLI and the runner in an environment of its own; `maity` and `maity-runner` on PATH.
+      - name: Install the CLI and the runner in an environment of their own
+        uses: ./.github/actions/install-cli-isolated
+        with:
+          runner: "true"
       # The Runners view's starter configurations, as the page writes them,
       # through the runner's own `maity-runner check` (Python 3.11+).
       - run: python web/tools/starter_configs.py
@@ -489,19 +482,11 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      - run: pip install --require-hashes -r hub/requirements/runtime.txt -r hub/requirements/build.txt
-      - run: pip install --no-deps --no-build-isolation -e hub
-      # The CLI in an environment of its own, from its hashed release lock, whose setuptools
-      # is the CLI's build backend pin; editable without build isolation, so nothing is
-      # resolved unpinned. Only its `maity` goes on PATH: the environment's own python and
-      # pip would otherwise come before the hub's.
-      - run: |
-          python -m venv "$RUNNER_TEMP/cli"
-          "$RUNNER_TEMP/cli/bin/pip" install --quiet --require-hashes -r cli/requirements/release.txt
-          "$RUNNER_TEMP/cli/bin/pip" install --quiet --no-deps --no-build-isolation -e cli
-          mkdir "$RUNNER_TEMP/cli-path"
-          ln -s "$RUNNER_TEMP/cli/bin/maity" "$RUNNER_TEMP/cli-path/maity"
-          echo "$RUNNER_TEMP/cli-path" >> "$GITHUB_PATH"
+      - name: Install the hub from its hashed locks
+        uses: ./.github/actions/install-hub-locked
+      # The CLI alone in an environment of its own; only `maity` on PATH.
+      - name: Install the CLI in an environment of its own
+        uses: ./.github/actions/install-cli-isolated
       - run: hub/scripts/smoke_join.sh
 
   hub-postgresql:
@@ -638,10 +623,10 @@ jobs:
           python-version: "3.12"
       # A virtual environment outside the PATH: the script expects `maity` missing.
       - run: python -m venv "$env:RUNNER_TEMP\hub-venv"
-      - run: >-
-          & "$env:RUNNER_TEMP\hub-venv\Scripts\python" -m pip install --require-hashes
-          -r hub/requirements/runtime.txt -r hub/requirements/build.txt
-      - run: '& "$env:RUNNER_TEMP\hub-venv\Scripts\python" -m pip install --no-deps --no-build-isolation -e hub'
+      - name: Install the hub from its hashed locks
+        uses: ./.github/actions/install-hub-locked
+        with:
+          python: ${{ runner.temp }}\hub-venv\Scripts\python
       - run: '& "$env:RUNNER_TEMP\hub-venv\Scripts\python" hub/scripts/smoke_join_windows.py'
 
   # The one check to require: green when every suite either passed or was not

@@ -134,7 +134,7 @@ def test_a_membership_made_again_drops_its_earlier_place(
     ids = _ids(owner)
     assert owner.patch("/me", {"start_tabs": [ids["alpha"], ids["beta"]]}).status_code == 200
     with migrated.begin() as conn:
-        start_tabs.append(conn, owner.id, ids["alpha"])
+        start_tabs.membership_made(conn, owner.id, ids["alpha"])
     assert _tabs(owner) == [ids["beta"], ids["alpha"]]
 
 

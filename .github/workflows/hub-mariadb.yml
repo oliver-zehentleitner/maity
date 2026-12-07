@@ -119,6 +119,10 @@ jobs:
   hub-mariadb:
     needs: decide
     if: needs.decide.outputs.run == 'true'
+    # ci.yml's expression without its `github.event_name == 'push'` term, on purpose: that term keeps pull requests
+    # off the machines (only what runs on main goes there, context/process.md 2f1a3417). This workflow has no
+    # pull_request or push trigger; the clock and ci's start test the head of main, and decide refuses a hand
+    # start's commit outside main. The pull request run is hub-mariadb-pr.yml, hosted only.
     runs-on: ${{ (vars.HUB_RUNNER_LABEL != '' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' maria ')) && fromJSON(format('["self-hosted","{0}-maria"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}
     # A hang fails after 90 minutes instead of GitHub's 6 hours (context/process.md, the entry on job timeouts).
     timeout-minutes: 90
@@ -156,6 +160,10 @@ jobs:
   hub-mariadb-11-8:
     needs: decide
     if: needs.decide.outputs.run == 'true'
+    # Written out beside hub-mariadb on purpose, not through an anchor or a matrix: the strict reader of
+    # tools/test_mariadb_workflow.py refuses anchors, tools/test_mariadb_pr_workflow.py fails a matrix on 11.8
+    # (hub-mariadb-pr.yml copies this file job by job), and tools/release_gate.py finds both jobs by name.
+    # runs-on is hub-mariadb's expression, without the push term for the same reason (above).
     runs-on: ${{ (vars.HUB_RUNNER_LABEL != '' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' maria ')) && fromJSON(format('["self-hosted","{0}-maria"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}
     timeout-minutes: 30
     services:

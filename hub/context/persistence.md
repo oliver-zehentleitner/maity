@@ -232,6 +232,65 @@ and it would name a project that is private now. Rejected: a `star` table (human
 project, position) — it would let the database count and filter stars, which no server
 query needs, at the cost of a multi-row rewrite on every `PATCH` and a join on every poll.
 
+**2026-12-07 (card tsk-eenx7q9thxyz):** the start tabs and the stars are written by one
+call where a membership is made, which a project's creation makes too; the entry below
+has it.
+
+## A human's new membership writes both lists of tabs in one hook, and both `PATCH /me` checks read one membership rule
+
+**Id:** 56689313-4949-4352-926b-a747e658d0cd
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-eenx7q9thxyz (clean-up audit, round 4), 2026-12-07
+**See:** persistence.md#nested-values-as-json-columns-tables-only-where-the-server-queries-or-constrains — c0e833f1-b49c-48e8-94ad-3bc436ba1cf0 — as of 2026-12-07
+
+Chosen while building the card, not confirmed by a maintainer; behaviour was to stay as
+it was.
+
+Wherever a human's membership is made (`invitations.admit`, `org_projects.keep_owner`,
+the project creation in `routes/projects.py`), one call, `start_tabs.membership_made`,
+locks the human's row once and writes `start_tabs` and `starred` in at most one `UPDATE`.
+Before, each list had a helper of its own (`start_tabs.append`, `stars.drop`), called
+back to back, each with its own `SELECT … FOR UPDATE` of the same row and its own write.
+What is stored is the same: a set `start_tabs` is written with the project at its end
+even when it was there already, `null` stays `null`, a star is dropped and the last one
+leaves `[]`, and nothing is written when no list is set and the project is no star.
+
+The project creation goes through the same call, although the entry above says it needs
+no hook for the stars: that still holds (the id is made in the same transaction, and a
+star is stored only for a project that is public, so nobody can hold it), and the star
+half of the call finds nothing there. It is called anyway so that a place that makes a
+membership has one thing to call and none has to know which of the two lists applies.
+
+Who is a member now is one function for both lists, `start_tabs.memberships`: an active
+membership (`active IS TRUE`), as `access` reads it and as the lead ruled for the stars
+(entry above). The start tabs' check read `removed_at IS NULL` before. The two agree for
+every row the hub writes: a membership is inserted active with no `removed_at`, the one
+write that ends one (`apply_remove` in `routes/members.py`, the only write of either
+column, which leaving, a removal, an organisation owner's release and the account
+deletion go through) sets `active` to NULL and `removed_at` in the same `UPDATE`, nothing
+sets either back (a person who joins again gets a new row), and a CHECK keeps `active` from being
+false. So the start tabs' answer does not change. `GET /me`'s own project list still
+reads `removed_at IS NULL`; it is not part of this.
+
+**Reason:** two locks of one row in a row cost a statement and say nothing, and the
+pairing was a convention each maker had to remember; two spellings of "is a member"
+beside each other invite the question whether they differ, which they do not.
+
+**Rejected alternatives:**
+- A module of its own for the hook and the reader: `stars` and `start_tabs` would both
+  import it and it would hold ten lines; `start_tabs` imports nothing of the hub but the
+  tables, so `stars` can import it without a cycle.
+- The hook in `stars`: the start tabs came first and `stars` loads the public pages'
+  modules for its reads, which a membership maker does not need.
+- `removed_at IS NULL` as the one rule: it would move the stars off the rule recorded
+  for them, for no difference in any row.
+- Leaving the project creation with a start-tabs-only call: it keeps the convention the
+  card set out to remove.
+- Skipping the write when a set `start_tabs` already ends with the project: fewer
+  writes, but not what the code did, and the card was to change no behaviour.
+
 ## Timestamps: aware UTC in Python, naive UTC with microseconds in the database
 
 **Id:** f6041871-9416-4565-b3dc-c5af45c4528b

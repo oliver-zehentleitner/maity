@@ -10,6 +10,7 @@ import fakehub
 import pytest
 
 from maity import cli, hub, state
+from maity import session as maity_session
 
 P = "/api/v1/projects/oliver/maity"
 CARD = {"id": "tsk-4", "status": "open", "title": "x"}
@@ -200,7 +201,7 @@ def test_the_lookup_and_the_repeat_share_the_call_timeout(
     monkeypatch: pytest.MonkeyPatch, timeout: float, repeated: float | None
 ) -> None:
     clock = _Clock()
-    monkeypatch.setattr(cli, "time", clock)
+    monkeypatch.setattr(maity_session, "time", clock)
     sent: list[tuple[str, float | None]] = []
 
     def call(self: Any, method: str, path: str, *args: Any) -> Any:

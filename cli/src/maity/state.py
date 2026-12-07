@@ -10,7 +10,7 @@ Layout (see cli/context/credentials.md for why):
 
 - under a runner placement, the runner's clone's `.git/maity` (`resolve_state_dir`);
 - joined outside a clone, `$XDG_STATE_HOME/maity/<hub host>/<handle>[#<instance>]`,
-  `~/.local/state` by default (`identity_dir`, `cli._instance_dir`);
+  `~/.local/state` by default (`identity_dir`, `commands.join._instance_dir`);
 - a credential its directory refused after the exchange, `<state home>/maity/rescued-*`,
   else `maity-rescued-*` in the system's temporary directory (`rescue_credential`).
 

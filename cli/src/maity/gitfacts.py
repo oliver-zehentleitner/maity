@@ -34,8 +34,8 @@ class PullRequest:
     head: str
     state: str
     url: str
-    # Shown before a report is sent, and searched for the card id (cli.py `_belongs`); the body
-    # only where gh read it, the probe's answer has none.
+    # Shown before a report is sent, and searched for the card id (`_belongs` in
+    # commands/report.py); the body only where gh read it, the probe's answer has none.
     title: str = ""
     body: str = ""
 

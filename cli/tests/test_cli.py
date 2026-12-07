@@ -17,6 +17,7 @@ import pytest
 from conftest import assert_private, fake_gh, fake_maity, git, posix
 
 from maity import cli, clonecheck, hub, pointer, proc, state
+from maity.commands import join as join_module
 
 COMMANDS = ("join", "resume", "wait", "report", "ask", "api", "help")
 
@@ -1433,7 +1434,7 @@ def test_a_resume_that_fails_after_printing_keeps_its_text_before_the_closing_li
         print("partial resume text")
         raise hub.HubError("reset", status=None)
 
-    monkeypatch.setattr(cli, "_resume", resume)
+    monkeypatch.setattr(join_module, "_resume", resume)
     monkeypatch.setattr(sys, "stdout", Buffered())
     monkeypatch.setattr(sys, "stderr", Unbuffered())
     assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 1

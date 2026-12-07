@@ -6,6 +6,11 @@
 - A checkout without `persist-credentials: false` leaves the job's token in .git/config for
   every later step, the pull request's code and third-party actions included. No job here
   pushes or fetches with it: the one that pushes (ktw-vendor.yml) names the token on its push.
+  The local composite actions in .github/actions/ are read for checkouts too: a checkout inside one
+  would otherwise escape this check. They have no jobs and so no timeout of their own; the calling
+  job's timeout covers their steps.
+- Every local action a workflow names (`uses: ./.github/actions/<name>`) exists, so a renamed or
+  removed action fails here and not first in the job.
 
 Read line by line, standard library only, on the files' own layout: jobs at two spaces under
 `jobs:`, their keys at four, a step's keys on its `- ` line and below it, in any order.
@@ -19,6 +24,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = sorted({*(ROOT / ".github/workflows").glob("*.yml"), *(ROOT / ".github/workflows").glob("*.yaml")})
+ACTIONS = sorted({*(ROOT / ".github/actions").glob("*/action.yml"), *(ROOT / ".github/actions").glob("*/action.yaml")})
+LOCAL_ACTION = re.compile(r"""(?m)^[ -]*uses:\s*["']?\./\.github/actions/([^\s"'#]+?)["']?\s*(?:#.*)?$""")
 
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(#.*)?$")
 ITEM = re.compile(r"^(\s*)- (\S.*)$")
@@ -103,9 +110,34 @@ class Workflows(unittest.TestCase):
 
     def test_every_checkout_leaves_no_token(self):
         problems = []
-        for path in WORKFLOWS:
-            problems += checkout_problems(path.name, path.read_text(encoding="utf-8"))
+        for path in WORKFLOWS + ACTIONS:
+            problems += checkout_problems(path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8"))
         self.assertEqual(problems, [])
+
+    def test_the_composite_actions_are_found(self):
+        names = {path.parent.name for path in ACTIONS}
+        self.assertTrue({"install-cli-isolated", "install-hub-locked"} <= names, names)
+
+    def test_every_local_action_a_workflow_names_exists(self):
+        named = set()
+        for path in WORKFLOWS + ACTIONS:
+            named |= {(path.name, name) for name in LOCAL_ACTION.findall(path.read_text(encoding="utf-8"))}
+        # Counter-check: the reader finds both actions ci.yml calls (four calls of two actions when this was written).
+        self.assertGreaterEqual(len([1 for file, _ in named if file == "ci.yml"]), 2)
+        missing = sorted(
+            f"{file}: ./.github/actions/{name}"
+            for file, name in named
+            if not any((ROOT / ".github/actions" / name / action).is_file() for action in ("action.yml", "action.yaml"))
+        )
+        self.assertEqual(missing, [])
+
+    def test_a_checkout_in_a_composite_action_is_found(self):
+        action = (
+            "runs:\n  using: composite\n  steps:\n"
+            "    - uses: actions/checkout@abc\n      with:\n        ref: main\n"
+            "    - shell: bash\n      run: make\n"
+        )
+        self.assertEqual(checkout_problems("action.yml", action), ["action.yml:4: a checkout without persist-credentials: false"])
 
     def test_the_readers_see_every_job_and_checkout(self):
         # Counter-check: the readers must find what they check, or an empty result passes.
@@ -118,7 +150,7 @@ class Workflows(unittest.TestCase):
         # Every `uses: actions/checkout@` in the tree, whatever key comes first in its step, is a
         # step the reader finds (33 when this was written).
         mentioned = found = 0
-        for path in WORKFLOWS:
+        for path in WORKFLOWS + ACTIONS:
             text = path.read_text(encoding="utf-8")
             mentioned += len(re.findall(r"""(?m)^[ -]*uses:\s*["']?actions/checkout@""", text))
             found += len(checkout_steps(text))

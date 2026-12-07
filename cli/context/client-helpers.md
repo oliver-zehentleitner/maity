@@ -7,7 +7,8 @@
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-sgaz43qazfzx (the lead's order); the clean-up audit, card tsk-hgnbapyw7hnh, area 13
-**Revisit when:** `cli.py` is split into modules (the structure card), or the hub's paging contract changes
+**Revisit when:** the hub's paging contract changes
+**Updated:** 2026-12-07, revisited at the split of `cli.py` (04f088dd-e001-4cbf-8c80-7572bc4a8c81): each helper is still one, moved unchanged: `_all_pages` and `_members` to `maity.session`, `_printable_cursor`, `_more_line` and `_json_file` to `maity.commands.common`, `_linked_prs` to `maity.commands.report`, `_round_path` to `maity.commands.jourfixe`; the decision holds
 
 `cli.py` had the same few lines in several places. Each is now one function: `_all_pages` (fetch
 every page of a list, used by the conversations, memory, takeover, card, note and jour fixe
@@ -80,7 +81,8 @@ the card names no place.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the lead's order on card tsk-kg27jk3305bn (item 4), 2026-12-06; the clean-up audit, card tsk-hgnbapyw7hnh, area 13, finding 4
-**Revisit when:** a cleaning or dict helper needs something from another maity module, or `cli.py` is split into modules (the card's item 14)
+**Revisit when:** a cleaning or dict helper needs something from another maity module
+**Updated:** 2026-12-07, revisited at the split of `cli.py` (04f088dd-e001-4cbf-8c80-7572bc4a8c81): the split's modules call the helpers in `maity.textsafe` as `cli.py` did; the decision holds
 **See:** client-helpers.md#the-dict-helpers-get-and-obj-live-in-onboarding-and-clipy-calls-them-there — 515f27a7-79fa-4946-90a5-8747fa14aee1 — as of 2026-12-07
 
 `dangerous`, `clean`, `inline`, `quote`, `get` and `obj` moved unchanged from `onboarding`
@@ -206,3 +208,40 @@ value.
 - The handle's bound for `TOKEN` as well: the hub issues clone names of one character and of
   up to 63 (`CLONE_PATTERN`), and a project's id is not a handle, so the runner would refuse
   real placements.
+
+## `cli.py` is split into `session`, `commands.<group>` and `parser`, and stays the module that re-exports them
+
+**Id:** 04f088dd-e001-4cbf-8c80-7572bc4a8c81
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-kg27jk3305bn, item 14 (the clean-up audit, card tsk-hgnbapyw7hnh, area 13, finding 14); the plan approved by the lead (seq 289060, go 289062); PR #2481
+**Revisit when:** a command group needs another group's code, or nothing outside cli.py reads the re-exported private names any more
+
+The 7384 lines of `cli.py` were moved, unchanged, into `maity/session.py` (exit codes, the
+errors a command raises, `_err`, `_print_json`, `Session`, `Options` and the member,
+conversation and paging reads `Session` itself needs), `maity/commands/common.py` (what two or
+more command groups use), one `maity/commands/<group>.py` per command group, and
+`maity/parser.py` (`build_parser` and its flag helpers). `cli.py` keeps `main`, `_main`, the
+text loading and the error rendering. The modules are layered: session < commands.common <
+commands.<group> < parser < cli; a group never imports another group, cli or parser.
+
+**Reason:** one module of 7384 lines, 1277 of them one function, conflicted with every open
+change to the CLI. `cli.py` stays a module, not a package, and keeps importing every name
+the tests and `maity_runner` read from it (listed in its `__all__`): the entry point
+`maity.cli:main`, `python -m maity` and `from maity import cli` in the separately released
+`maity_runner` (`VersionAction`, `_utf8_streams`, `_explain`, the exit codes) keep working
+unchanged. A test that patches a name for code in a moved module patches that module;
+`tests/test_cli_split.py` fails a patch on a name its module does not read itself, which
+would reach no caller. `tools/split_check.py` (`make split-check BASE=<commit>`) proves a move
+byte for byte and the help of every command unchanged.
+
+**Rejected alternatives:**
+- A package `maity/cli/`: `cli.__file__` would point into the package (a test resolves the
+  source tree from it), and the entry point would rest on the package's `__init__`.
+- Updating the tests to import every name from its new module: about 1900 references
+  change, and a reviewer of the move would also have to review those.
+- The `name as name` import form for the re-exports: ruff's isort splits it into one
+  three-line statement per name; `__all__` gives mypy the same.
+- One `add_parsers` per command module: the closure `add` and the formatter become
+  parameters, which is no longer a verbatim move; left for a later card.

@@ -23,6 +23,7 @@ import pytest
 from test_onboarding import packet
 
 from maity import cli, hub, onboarding, pointer, state
+from maity.commands import join as join_module
 
 P = "/api/v1/projects/oliver/maity"
 
@@ -949,7 +950,7 @@ def test_a_join_marks_its_state_with_the_credential_it_exchanged_not_the_file_fo
         state.write_credential(directory, state.Secret(NEWER))  # takes no lock
         keep(directory, *args, **kwargs)
 
-    monkeypatch.setattr(cli, "_keep_state", swapped)
+    monkeypatch.setattr(join_module, "_keep_state", swapped)
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
     assert cli.main(line) == cli.EXIT_OK
     directory = outside / state.host_dir(fake.url.removeprefix("http://")) / "agent-b"
