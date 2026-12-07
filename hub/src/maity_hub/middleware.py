@@ -229,6 +229,16 @@ class HubMiddleware:
             await self._leaked(in_query, scope, receive, send)
             return
 
+        try:
+            caller.raw_path_of(scope)
+        except ApiError as error:
+            # A server that passes no request path as sent: no request is served from the decoded
+            # one (§2.2, `caller.raw_path_of`). The body is not read.
+            log.error("refused %s: %s", scope.get("method"), error.message)
+            await error_response(error.status, error.code, error.message)(scope, receive, send)
+            _access(scope, error.status)
+            return
+
         if await self._maintenance_refused(scope, receive, send, path):
             return
 
@@ -350,25 +360,13 @@ class HubMiddleware:
     async def _precheck(self, scope: Scope) -> Response | None:
         """The refusal for a caller whom no body could authenticate (`caller.precheck`), or
         None. When the database cannot answer, None: the call fails as any other does."""
-        request = Request(scope)
-        facts = caller.RequestFacts(
-            method=scope.get("method", ""),
-            raw_path=scope.get("raw_path") or scope.get("path", "").encode(),
-            path=scope.get("path", ""),
-            raw_query=scope.get("query_string", b""),
-            headers={k.lower(): v for k, v in request.headers.items()},
-            cookies=dict(request.cookies),
-            body=b"",
-            origin=scope["state"]["origin"],
-            allow_plain_http=self.settings.allow_plain_http,
-            cli_install=self.settings.cli_install,
-        )
-
-        def run() -> None:
-            with self.engine.begin() as conn:
-                caller.precheck(conn, facts)
-
         try:
+            facts = caller.RequestFacts.from_scope(scope, self.settings)  # no body read yet
+
+            def run() -> None:
+                with self.engine.begin() as conn:
+                    caller.precheck(conn, facts)
+
             await run_in_threadpool(retrying, run)
         except ApiError as error:
             return error_response(

@@ -793,7 +793,10 @@ hub stores, so the hub verifies signatures and bearer presentations from
 one stored verifier and never holds the secret. The hub canonicalises
 over the raw request target it received (the ASGI `raw_path` and query
 string, before any normalisation); the CLI sends paths as it built them
-and never relies on a proxy to rewrite them. Signatures are compared in
+and never relies on a proxy to rewrite them. A server that passes no raw
+request path (an empty or missing ASGI `raw_path`) has every request
+refused with `500 internal`, the message naming that cause; the hub never
+falls back to the decoded path. Signatures are compared in
 constant time.
 
 For the signed path the verifier is the signing key. Sealing it at rest
