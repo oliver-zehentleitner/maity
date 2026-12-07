@@ -284,3 +284,37 @@ but every name one ever read stays: an older runner beside a newer maity must no
   the union over the tags counts, not today's reader alone.
 - Treating every attribute of `maity.cli` as released: no document names a module attribute as
   an interface, and the lead ruled it out.
+
+## A whole-number option takes ASCII digits only, through one type with one message
+
+**Id:** 2ef506e0-5e0d-47b2-85e7-ed4563c23bf0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-6b2rbjaxjn52 (audit round 4, duplication); the measurement of every option's accepted inputs and error text on that card and the lead's go on it, 2026-12-07, which chose the rule, the message form and folding `chat --after`/`--before` in
+**Revisit when:** an option needs a sign, a non-decimal form or another unit (seconds as `90s`, say), or argparse's own int handling changes what it prints
+
+Every whole-number option goes through `commands.common._whole(low, high, name)`: the value
+must be ASCII digits only (leading zeros allowed) and within `low` to `high`, or `low` and up
+when `high` is None. Every refusal reads `<low> to <high>, not '<value>'` (or `>= <low>, not
+'<value>'`) after argparse's `argument <option>:`. The users are `chat --limit`, `messages
+--limit`, `ticker --limit`, `placement stop --grace`, `uuid -n` and the seq options
+(`messages --after`/`--before`, `chat --after`/`--before`, `say --in-reply-to`). Each module
+keeps its type under its old name (`_chat_limit`, `_ticker_limit`, `_grace`, `_uuid_count`,
+`_seq_arg`), which `name` sets as the function's `__name__`, so the parser golden, which
+records a type's name, stays as it was.
+
+**Reason:** the five types written by hand parsed differently: two took ASCII digits only,
+three went through `int()`, which also takes surrounding whitespace, a `+`, `_` between digits
+and other scripts' decimal digits, and the error texts came in four forms, one of them
+argparse's generic `invalid _grace value`, which names a private function. A count, a number
+of seconds and a seq are typed by a person or a script as plain digits; the wider set only
+lets a mistyped or pasted value through as a different number (`1_0` as 10).
+
+**Rejected alternatives:**
+- `int()`-based acceptance for all, the rule of three of the five: it keeps taking values that
+  no one means as a count, and its refusals come only from the range check.
+- One rule but each option's old message: four forms for one rule, and `--grace` would keep
+  argparse's generic text.
+- Leaving `chat --after`/`--before` on plain `int`: a negative or padded seq means nothing
+  there, and `messages --after` already refused it.
