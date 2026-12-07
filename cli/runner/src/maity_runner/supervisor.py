@@ -1447,7 +1447,7 @@ class Supervisor:
           failure, a timeout, a path the runner cannot look at), or the holder op on an
           existing holder failed otherwise. Logged once per target with its cause, so an
           operator sees why a closed placement stays uncleared."""
-        root = target.workspaces if target.host else target.workspaces.resolve()
+        root = workspace.agents_root(target.workspaces, target.host)
         holder = workspace.scratch_holder_of(root, target.host)
         layout, cause = "holder", ""
         for path, name_only in ((root, False), (holder, True)):
@@ -1547,7 +1547,7 @@ class Supervisor:
         sweep tries again. The password itself is never logged."""
         if not workspace.SCRATCH_ID.fullmatch(p["id"]):
             return True
-        root = target.workspaces if target.host else target.workspaces.resolve()
+        root = workspace.agents_root(target.workspaces, target.host)
         leaf = root / scratchop.PG_HOLDER / p["id"]
         try:
             target.as_user.pg("remove", root, leaf)
@@ -2395,7 +2395,7 @@ class Supervisor:
         # The clone's path is built from the resolved root on a local target
         # (workspace.locate), so the root is resolved too, as every local caller here does: a
         # root through a link or a relative one would otherwise put the clone "outside" it.
-        root = Path(target.workspaces) if target.host else Path(target.workspaces).resolve()
+        root = workspace.agents_root(Path(target.workspaces), target.host)
         try:
             found = as_user.git_leftovers(root, place.repo)
             if not isinstance(found, dict):
@@ -2787,7 +2787,7 @@ class Supervisor:
                 if h
             ),
             private=private,
-            workspaces=target.workspaces.resolve() if target.as_user.here else target.workspaces,
+            workspaces=workspace.agents_root(target.workspaces, not target.as_user.here),
             as_user=target.as_user,
             agent_path=target.agent_path,
             agents_home=target.agents_home,
@@ -3060,7 +3060,7 @@ class Supervisor:
         # per-project layout and its per-project denies. A holder that cannot be made for any
         # other reason refuses the start too: without it the session would start with no holder
         # deny, so a later scratch would not be hidden from it (the security leg's P3, A2047).
-        root = target.workspaces if target.host else target.workspaces.resolve()
+        root = workspace.agents_root(target.workspaces, target.host)
         former = False
         try:
             holder = workspace.scratch_holder_of(root, target.host)
@@ -3141,7 +3141,7 @@ class Supervisor:
         root, made 0700 before any settings of this start are written, so its path exists when
         a sandbox is told to deny it; None when it cannot be made (the log says why), and then
         no session of this start gets a test cluster."""
-        root = target.workspaces if target.host else target.workspaces.resolve()
+        root = workspace.agents_root(target.workspaces, target.host)
         holder = root / scratchop.PG_HOLDER
         try:
             target.as_user.pg("make", root, holder)
@@ -3729,7 +3729,7 @@ def other_credentials(workspaces: Path, clone: Path, as_user: AsUser) -> list[Pa
     where it lies, as the agents' side resolves it; one inside the workspaces root is named
     below `workspaces` as given (resolved here), the form the clone's own path and the
     root's deny have."""
-    root = workspaces.resolve() if as_user.here else workspaces
+    root = workspace.agents_root(workspaces, not as_user.here)
     refused = workspace.Refused("harness_refused")
     if as_user.direct:
         found: list[Path] = []
@@ -3778,7 +3778,7 @@ def other_scratches(
     listing that cannot be completed refuses the start (`workspace.Refused`): an unreadable
     directory could hide one, and the sandbox would start without its deny; so does a holder
     that is a link or no directory."""
-    root = workspaces if host else workspaces.resolve()
+    root = workspace.agents_root(workspaces, host)
     refused = workspace.Refused("harness_refused")
     own_holder = own.parent if own is not None and own.parent.name == workspace.SCRATCH else None
     own_project = (own.parent if own is not None and own_holder is None
