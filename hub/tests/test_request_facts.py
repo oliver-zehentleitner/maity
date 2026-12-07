@@ -10,10 +10,11 @@ from dataclasses import fields
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from starlette.requests import Request
 
 from maity_hub import deps, middleware
+from maity_hub import tables as t
 from maity_hub.auth import caller
 from maity_hub.auth.caller import NO_RAW_PATH, RequestFacts
 from maity_hub.config import Settings
@@ -22,6 +23,8 @@ from maity_hub.net import Origin
 from tests import flow
 from tests.conftest import ClientFactory
 
+# A string of the credential format that names no credential (tests/test_query_credential_first).
+DUMMY = b"mty1.crd-dummy.abc_DEF-9"
 # The fields that are per request object, not taken from the scope.
 PER_OBJECT = {"request", "reads_paid", "nonces_spent"}
 ORIGIN = Origin(address="203.0.113.7", scheme="https")
@@ -186,6 +189,76 @@ def test_the_hub_refuses_every_request_without_a_raw_path(
     flow.drive(make_client(), scope, receive, send)
     start = sent[0]
     assert start["status"] == 500
-    assert dict(start["headers"])[b"maity-error"] == b"internal"
+    headers = dict(start["headers"])
+    assert headers[b"maity-error"] == b"internal"
     body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
     assert method == "HEAD" or NO_RAW_PATH.encode() in body
+    # The headers every answer carries (§1.1, §1.2, §2.5), none of which needs the path; no
+    # `Maity-Web-Version`, since without the path as sent there is none to tell it by.
+    assert headers[b"cache-control"] == b"no-store"
+    assert headers[b"x-content-type-options"] == b"nosniff"
+    assert headers[b"strict-transport-security"].startswith(b"max-age=")
+    assert b"maity-server-time" in headers
+    assert b"maity-web-version" not in headers
+
+
+def _driven(
+    client: Any, path: str, raw_path: bytes | None, query: bytes
+) -> tuple[int, dict[bytes, bytes]]:
+    """A GET driven at the hub itself, its body never read: the status and the headers."""
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, object]:
+        raise AssertionError("the body was read")
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope: dict[str, Any] = {
+        "type": "http", "http_version": "1.1", "method": "GET", "scheme": "https",
+        "path": path, "root_path": "", "query_string": query,
+        "server": ("hub.example", 443), "client": ("203.0.113.7", 1),
+        "headers": [(b"host", b"hub.example")],
+    }  # fmt: skip
+    if raw_path is not None:
+        scope["raw_path"] = raw_path
+    flow.drive(client, scope, receive, send)
+    return sent[0]["status"], dict(sent[0]["headers"])
+
+
+@pytest.mark.parametrize("raw_path", [None, b""], ids=["missing", "empty"])
+def test_a_credential_in_the_query_is_answered_and_revoked_before_a_missing_raw_path(
+    make_client: ClientFactory, migrated: Engine, raw_path: bytes | None
+) -> None:
+    """The query check answers first (docs/api.md §2.2), raw path or not: the `400
+    credential_in_payload` and the revocation, not the `500`."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, "maity")
+    agent = flow.agent(make_client, owner)
+    status, headers = _driven(
+        make_client(), "/api/v1/me", raw_path, f"x={agent.credential}".encode()
+    )
+    assert (status, headers[b"maity-error"]) == (400, b"credential_in_payload")
+    assert headers[b"cache-control"] == b"no-store"
+    assert headers[b"x-content-type-options"] == b"nosniff"
+    with migrated.connect() as conn:
+        reason = conn.execute(
+            select(t.credential.c.revoked_reason).where(t.credential.c.id == agent.credential_id)
+        ).scalar_one()
+    assert reason == "leaked_in_payload"
+
+
+def test_a_refusal_before_the_path_is_read_keeps_the_web_version_of_an_api_path(
+    make_client: ClientFactory,
+) -> None:
+    """`Maity-Web-Version` is on every answer under `/api/v1/` (§1.1): the query's refusal,
+    answered before the decoded path is read, takes it from the path as sent, the same value
+    as any other API answer."""
+    client = make_client()
+    usual = client.get("/api/v1/health").headers.get("maity-web-version")
+    status, headers = _driven(client, "/api/v1/health", b"/api/v1/health", b"x=" + DUMMY)
+    assert (status, headers[b"maity-error"]) == (400, b"credential_in_payload")
+    assert usual is not None  # the test hub serves a dashboard
+    assert headers.get(b"maity-web-version") == usual.encode()
+    status, headers = _driven(client, "/landing", b"/landing", b"x=" + DUMMY)
+    assert status == 400 and b"maity-web-version" not in headers

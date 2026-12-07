@@ -576,8 +576,9 @@ PostgreSQL, which needs the request identity 05c462cb gives only the process's w
 
 **Updated 2026-12-07 (tsk-epffstkdjc91, the lead's go):** the canonical string's reliance on the
 server now includes the raw path itself: a server that passes no ASGI `raw_path`, or an empty one,
-has every request refused with `500 internal` naming the cause (`caller.raw_path_of`, checked in
-the middleware and again in `RequestFacts.from_scope`), never served from the decoded path, where
+has every request that passes the query's credential check refused with `500 internal` naming the
+cause (`caller.raw_path_of`, checked in the middleware right after that check and before the
+decoded path is read, and again in `RequestFacts.from_scope`), never served from the decoded path, where
 `%2F` would be a slash and `/api/v1/m%65` would be `/me` for the signature and the isolation gate.
 uvicorn always passes it, so nothing changed there; the two decoded fallbacks of the pre-check and
 `deps.facts_of` are gone with the one builder.
