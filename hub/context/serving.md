@@ -429,7 +429,7 @@ nothing from the request, for the reasons of the entry above.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-5d8hdtqhje26, from tsk-7jhpzrvsnzm3 (2026-11-06): a project owner's joins were refused 30 times and ops could not tell which check refused them, because the line said only `403`; which answers get the tail was decided by the lead on the card's plan, 2026-11-08; review of PR #2511 and the lead's fix order on card tsk-j9dca058zqyk, 2026-12-07
-**Revisit when:** the hub gets structured (JSON) logs or a log stack that indexes fields, or a new 4xx `details.reason` is added and must be listed with the hub's own codes
+**Revisit when:** the hub gets structured (JSON) logs or a log stack that indexes fields, or a `reason` or `scope` that is not a code token turns up as `?` in the log
 **See:** serving.md#the-request-log-carries-ms-and-the-routes-pattern-and-one-stats-line-a-minute-says-how-loaded-the-hub-is — 8c9025ea-d9d4-449e-a343-ecd802ddbdfd — as of 2026-11-08
 
 A 403, and any other 4xx whose `details` carry a `reason` or a `scope`, ends its request log line
@@ -437,17 +437,22 @@ in `error=<code>` with `reason=<r>` and `scope=<s>` where present (docs/api.md �
 validation error with neither adds nothing. (A 401 and a 429 always carry their code too, since
 ac982a83-b818-42bc-b8be-2785389f3b98.) `middleware._noting_refusal` reads the code from the
 answer's `Maity-Error` header and peeks at the envelope as it passes, at most 16 KiB and only
-when the answer is not compressed. Every message goes on unchanged. Only a reason code the hub
-itself emits is written in `reason=`; `error=` and `scope=` stay a code token (lowercase letters,
-digits, `_ . : -`, up to 64 characters); anything else is `?`.
+when the answer is not compressed. Every message goes on unchanged. `error=`, `scope=` and
+`reason=` stay a code token (lowercase letters, digits, `_ . : -`, up to 64 characters); anything
+else is `?`. The exception is a `credential_revoked` reason: it may be a revoking human's text, so
+it is logged only when the emitter vouched that the hub revoked (`ApiError.log_reason`, carried in
+the request's state, never in the body), else `?`.
 
 Changed on 2026-12-07: a human-written credential revocation reason can look like a code token, so
-the token pattern alone was not enough; `reason=` is now only a code from the hub's own set.
+the token pattern alone was not enough. Who revoked decides, never how the reason is spelled: both
+401 emitters (`auth.caller._refuse_revoked`, `routes.runner._refuse_revoked`) read `revoked_by`
+with the reason, from the row they already select, and vouch for it only where it is null.
 
 **Reason:** the line had to tell the refusing checks apart without carrying anything from the
 request. A reason and a scope are the hub's own codes, but a credential's revocation reason is
-text a human writes freely and is returned in the 401, so only the hub's own reason codes are
-logged. Reading the answer covers every way a refusal is made: a raised `ApiError`, an envelope a
+text a human writes freely and is returned in the 401, so it is logged only when the hub itself
+revoked, as the emitter knows from `revoked_by` (the rule of `auth.revocation.revoke` and
+`placements.undone_by_anyone`: the reason alone decides nothing). Reading the answer covers every way a refusal is made: a raised `ApiError`, an envelope a
 route returns itself, and the middleware's own refusals. Limiting the tail to 403 and to 4xx that
 name a reason keeps the log as quiet as before for the common 404 and 400.
 
@@ -467,14 +472,15 @@ name a reason keeps the log as quiet as before for the common 404 and 400.
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-j9dca058zqyk, the owner's decision of 2026-12-05 (req-9nefnrjmvmcf): unattended anomaly monitoring, step 1; the lead confirmed the scope on the card, 2026-12-07; review of PR #2511 and the lead's fix order on the same card, 2026-12-07
-**Revisit when:** the cluster gets a metrics stack or a log stack that indexes fields (the lines are then the fallback), or a watcher needs a status other than 401, 403 and 429, or `stats_refused` often hits `REFUSAL_LINES`, or a new 4xx `details.reason` is added and must be listed with the hub's own codes
+**Revisit when:** the cluster gets a metrics stack or a log stack that indexes fields (the lines are then the fallback), or a watcher needs a status other than 401, 403 and 429, or `stats_refused` often hits `REFUSAL_LINES`, or another refusal code starts to carry a person's text in `details.reason`
 **See:** serving.md#a-refused-call-names-its-code-and-its-reason-or-scope-in-the-request-log-read-from-the-answer-itself — af4976fc-5ed8-4d31-bcb3-b0e71c6fa14d — as of 2026-12-07
 
 A 401, a 403 and a 429 always end their request log line in `error=<code>` (`unauthenticated`,
 `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_revoked`, `forbidden`,
 `rate_limited`, …), with `reason=<r>` and `scope=<s>` where the answer's details name a reason
-the hub itself emits or a scope; a human-written credential revocation reason (from either 401
-path: the caller, or the runner long-poll) stays in the 401 body and is logged as `?`. Before,
+the hub writes or a scope; a credential revocation reason (from either 401 path: the caller, or
+the runner long-poll) stays in the 401 body and is logged only where the hub revoked
+(`revoked_by` null), else as `?`. Before,
 a 401 or a 429 without a reason or scope showed only its status. Any other 4xx keeps the narrower
 rule of af4976fc. A 401, 403 or 429 for which no `Maity-Error` code was seen logs `error=?`.
 `middleware._refusal_of` builds the three tokens once, and the request log line and the window's
@@ -515,6 +521,12 @@ up and logs `route=-`).
   logged, and many distinct notes in one window would fill the 128-key map and push genuine
   refusals into `error=other`. Changing the 401 body was rejected: the revoked caller still
   needs the full reason.
+- An allowlist of the hub's reason codes (a spelling check): a human who revokes can write any
+  of them (`leaked_in_payload`, `suspended`) as the reason, which then looks like the hub's own
+  alarm in the log and fills 123 of the 128 keys; and a list of every code goes stale, masking
+  real reasons such as `member_agents_max`. Provenance (`revoked_by`) is what the hub already
+  trusts. Only `credential_revoked` carries a person's text in `details.reason`, so no other code
+  is held back.
 
 ## The `stats` line says how late the event loop runs and how many worker threads are busy, from a tick on the loop
 

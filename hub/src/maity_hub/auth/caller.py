@@ -43,7 +43,7 @@ from maity_hub.auth import credentials, nonces, verifiers
 from maity_hub.auth.permitted import Calls
 from maity_hub.cards import open_claims
 from maity_hub.config import DEFAULT_CLI_INSTALL
-from maity_hub.errors import ApiError, unauthenticated
+from maity_hub.errors import ApiError, hub_revoked_reason, unauthenticated
 from maity_hub.events import Actor
 from maity_hub.net import Origin
 from maity_hub.seen import SEEN_EVERY, latest_call
@@ -714,6 +714,7 @@ def _credential(conn: Connection, credential_id: str, epoch: bool = False) -> An
             t.credential.c.id,
             t.credential.c.verifier,
             t.credential.c.revoked_at,
+            t.credential.c.revoked_by,
             t.credential.c.revoked_reason,
             t.credential.c.revoke_due_at,
             t.credential.c.revoke_due_by,
@@ -753,6 +754,8 @@ def _refuse_revoked(row: Any) -> None:
             "credential_revoked",
             "this credential was revoked",
             {"reason": row.revoked_reason, **told},
+            # Logged only where the hub revoked, never a person's text (`hub_revoked_reason`).
+            log_reason=hub_revoked_reason(row.revoked_by, row.revoked_reason),
         )
     if getattr(row, "runner_removed_at", None) is not None:
         # Removing a runner revokes its credential in the same transaction; this holds
@@ -762,6 +765,7 @@ def _refuse_revoked(row: Any) -> None:
             "credential_revoked",
             "this runner was removed",
             {"reason": "runner_removed", **told},
+            log_reason="runner_removed",  # the hub's own word, not a stored one
         )
     if runner_revoke.due(row):  # its grace after a runner's stop has passed (§15.3)
         raise runner_revoke.RevocationDue(row.id, row.revoke_due_by)
@@ -1124,6 +1128,7 @@ def _runner_credential(conn: Connection, credential_id: str) -> Any:
             t.runner_credential.c.id,
             t.runner_credential.c.verifier,
             t.runner_credential.c.revoked_at,
+            t.runner_credential.c.revoked_by,
             t.runner_credential.c.revoked_reason,
             t.runner_credential.c.runner_id,
             t.runner_credential.c.stopped,

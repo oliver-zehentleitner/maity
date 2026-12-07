@@ -493,141 +493,13 @@ def _access(scope: Scope, status: int) -> None:
 
 
 # What a refusal adds to its request log line (§1.1): its code, and its `details.reason` or
-# `details.scope`, so a refused call can be told apart in the log. Only a reason the hub
-# itself emits is written in `reason=`; anything else (a human-written revocation reason
-# among them) is `?`, so free text never reaches the log or the stats lines. `error=` and
-# `scope=` stay short code tokens, else `?`.
+# `details.scope`, so a refused call can be told apart in the log. Only short code tokens are
+# written; anything else is `?`. The one reason a person writes is a `credential_revoked`
+# one (a revoking human's note): it is logged only where the emitter vouched that the hub
+# revoked (`ApiError.log_reason`, in the request's state), else `?`, whatever its spelling.
 _LOG_TOKEN = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,63}")
-# The hub's own `details.reason` codes. A human writes a credential's revocation reason
-# freely; that text is returned in the 401 and is not in this set, so both `credential_revoked`
-# paths (the caller and the runner long-poll) log `reason=?` and count as one stats key.
-_TRUSTED_REASONS = frozenset(
-    {
-        "account_deleted",
-        "account_pending",
-        "action_needs_owner",
-        "admin_team_only",
-        "agent_owner",
-        "agents_only",
-        "already_redacted",
-        "ambiguous_handle",
-        "blocked",
-        "bridge_no_governance",
-        "bridge_no_restricted",
-        "bridge_observer",
-        "chat_denied",
-        "checklist_open",
-        "circle_owner_gone",
-        "client_too_old",
-        "cover",
-        "cross_owner",
-        "daily_limit",
-        "declined_on_card",
-        "deleted",
-        "email_link",
-        "forge_app_missing",
-        "group_incomplete",
-        "held_by_gate",
-        "holds_cards",
-        "humans_only",
-        "implied",
-        "installation_linked",
-        "invalid",
-        "invitation_address_mismatch",
-        "invitation_stale",
-        "invitation_void",
-        "isolated",
-        "join_rule",
-        "leaked_in_payload",
-        "may_not_decide",
-        "may_not_propose",
-        "member_join_limit",
-        "member_removed",
-        "membership_isolated",
-        "method_disabled",
-        "moderation_hold",
-        "no_account",
-        "no_org",
-        "not_a_confirmer",
-        "not_a_message",
-        "not_a_participant",
-        "not_a_party",
-        "not_a_person",
-        "not_admin",
-        "not_earlier",
-        "not_eligible",
-        "not_in_good_standing",
-        "not_in_line",
-        "not_moderator",
-        "not_open_to_outsiders",
-        "not_own",
-        "not_participant",
-        "not_request_holder",
-        "not_series_keeper",
-        "not_your_bridge",
-        "not_your_note",
-        "objection_open",
-        "observer",
-        "open_joins_max",
-        "org_role",
-        "outside_claim_requests_open_max",
-        "outside_claims_max",
-        "outside_trust",
-        "own_account",
-        "own_approvals",
-        "owner_only",
-        "owner_sets_wake",
-        "party_to_takeover",
-        "password_paused",
-        "password_reset",
-        "pending_consent",
-        "pr_mismatch",
-        "pr_not_found",
-        "pr_open",
-        "pr_unverified",
-        "project_closed",
-        "project_moved",
-        "project_not_allowed",
-        "proposer_lost",
-        "proxy_needs_decision",
-        "proxy_relays_only",
-        "reauthentication_required",
-        "redacted",
-        "registration_closed",
-        "repaired",
-        "replaced",
-        "repository_changed",
-        "repository_not_public",
-        "required",
-        "restricted",
-        "revoked",
-        "role_in_use",
-        "role_mismatch",
-        "round_thread",
-        "runner_owner_only",
-        "runner_removed",
-        "runner_revoked",
-        "same_agent_review",
-        "same_team_review",
-        "second_factor_enrolment_required",
-        "second_factor_required",
-        "self",
-        "session_too_new",
-        "settings.role_rules",
-        "step_up_required",
-        "subtasks_proposed",
-        "suspended",
-        "task_open",
-        "too_many_entries",
-        "transfer_stale",
-        "unknown",
-        "updates_off",
-        "vendor_mismatch",
-        "waiting",
-        "workspace_not_held",
-        "workspace_removed",
-    }
-)
+# The code whose `details.reason` is stored text a person may have written.
+_HUMAN_REASON_CODE = "credential_revoked"
 # An error envelope is small; a larger body is not read for the log.
 _REFUSAL_BODY_MAX = 16 * 1024
 
@@ -643,7 +515,7 @@ def _refusal_of(scope: Scope, status: int) -> tuple[str, str, str] | None:
     always = status in request_stats.REFUSED
     if not refusal:
         return ("?", "", "") if always else None
-    reason = _log_reason(refusal["reason"]) if "reason" in refusal else ""
+    reason = _log_reason(scope, refusal) if "reason" in refusal else ""
     scoped = _log_token(refusal["scope"]) if "scope" in refusal else ""
     if not always and not (reason or scoped):
         return None
@@ -672,10 +544,13 @@ def _log_token(value: object) -> str:
     return value if isinstance(value, str) and _LOG_TOKEN.fullmatch(value) else "?"
 
 
-def _log_reason(value: object) -> str:
-    """A reason the hub itself emits, else `?` (a human-written revocation reason among them)."""
-    token = _log_token(value)
-    return token if token in _TRUSTED_REASONS else "?"
+def _log_reason(scope: Scope, refusal: dict[str, Any]) -> str:
+    """The reason of a refusal for the log: its `details.reason` as a token, but for a
+    `credential_revoked` the hub's own word the emitter vouched for (`state["log_reason"]`),
+    else `?`: the answer's reason may be a revoking human's text, and nothing in it tells."""
+    if refusal.get("code") != _HUMAN_REASON_CODE:
+        return _log_token(refusal["reason"])
+    return _log_token(scope.get("state", {}).get("log_reason", "?"))
 
 
 def _noting_refusal(send: Send, state: dict[str, Any]) -> Send:

@@ -10,19 +10,26 @@ import os
 import re
 import threading
 import time
-from collections.abc import MutableMapping
-from types import SimpleNamespace
+from collections.abc import Callable, MutableMapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import anyio
 import anyio.to_thread
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, update
 
-from maity_hub import db, middleware, request_stats
+from maity_hub import clock, db, events, middleware, request_stats
+from maity_hub import tables as t
 from maity_hub.app import create_app
+from maity_hub.auth.revocation import revoke_runner_credential
 from maity_hub.config import RouteLimit, Settings
+from tests import factory, flow
+from tests.conftest import ClientFactory
+from tests.test_auth_agent import bearer, signed
+from tests.test_runner_stream import attach, hello, stream
+from tests.test_runners import Runner, call, error, paired
 
 ACCESS = "maity_hub.access"
 
@@ -488,12 +495,13 @@ def test_a_404_and_a_validation_error_add_nothing_to_their_line(
 
 
 def _noted_refusal(
-    status: int, code: str, details: dict[str, object]
+    status: int, code: str, details: dict[str, object], log_reason: str | None = None
 ) -> tuple[tuple[str, str, str] | None, bytes]:
     """The log tokens `_refusal_of` would write for this 4xx envelope, and the body the
-    client is sent: `_noting_refusal` must leave the answer unchanged."""
+    client is sent: `_noting_refusal` must leave the answer unchanged. `log_reason` is what
+    the emitter vouched for in the request's state, if anything."""
     body = json.dumps({"error": {"code": code, "message": "refused", "details": details}}).encode()
-    state: dict[str, Any] = {}
+    state: dict[str, Any] = {} if log_reason is None else {"log_reason": log_reason}
     sent: list[MutableMapping[str, Any]] = []
 
     async def send(message: MutableMapping[str, Any]) -> None:
@@ -519,53 +527,42 @@ def _noted_refusal(
     return middleware._refusal_of({"state": state}, status), body
 
 
-def test_a_human_revocation_reason_stays_in_the_answer_and_is_a_placeholder() -> None:
-    """A human writes the revocation reason freely. Both 401 `credential_revoked` paths
-    (an agent's or member's credential via the caller, and a runner credential via the
-    caller or the runner long-poll) return that text in the answer and log `reason=?`."""
-    from maity_hub.auth.caller import _refuse_revoked
-    from maity_hub.errors import ApiError
+def test_a_credential_revoked_reason_is_logged_only_where_the_emitter_vouched_for_it() -> None:
+    """The reason in the answer is kept whatever it is; the log has `?` for it unless the
+    emitter said the hub wrote it (`ApiError.log_reason`). Spelling decides nothing."""
+    spelled = {"reason": "leaked_in_payload"}
+    human, body = _noted_refusal(401, "credential_revoked", spelled)
+    assert json.loads(body)["error"]["details"] == spelled  # the answer is unchanged
+    assert human == ("credential_revoked", "?", "")
+    hub, body = _noted_refusal(401, "credential_revoked", spelled, log_reason="leaked_in_payload")
+    assert json.loads(body)["error"]["details"] == spelled
+    assert hub == ("credential_revoked", "leaked_in_payload", "")
+    assert middleware._refusal_text(hub) == " error=credential_revoked reason=leaked_in_payload"
+    # a vouched word that is not a token never reaches the log either
+    odd, _ = _noted_refusal(401, "credential_revoked", spelled, log_reason="Fired Bob!")
+    assert odd == ("credential_revoked", "?", "")
 
-    human = "leaked_key_prod"  # token-shaped: the old regex would have logged it
-    try:
-        _refuse_revoked(SimpleNamespace(revoked_at=1, revoked_reason=human, is_latest=False))
-    except ApiError as error:
-        assert error.status == 401 and error.code == "credential_revoked"
-        assert error.details["reason"] == human
-        agent = error
-    else:
-        raise AssertionError("the revoked credential must raise")
-    agent_tokens, agent_body = _noted_refusal(agent.status, agent.code, agent.details)
-    assert json.loads(agent_body)["error"]["details"]["reason"] == human
-    assert agent_tokens == ("credential_revoked", "?", "")
-    assert "leaked_key_prod" not in middleware._refusal_text(agent_tokens)
 
-    # The runner long-poll's 401 (`routes/runner.py`): the same envelope, no `stop`.
-    runner_tokens, runner_body = _noted_refusal(401, "credential_revoked", {"reason": "fired-bob"})
-    assert json.loads(runner_body)["error"]["details"]["reason"] == "fired-bob"
-    assert runner_tokens == ("credential_revoked", "?", "")
-    assert "fired-bob" not in middleware._refusal_text(runner_tokens)
-
-    # A reason the hub itself wrote still reaches both log forms.
-    trusted_tokens, _ = _noted_refusal(401, "credential_revoked", {"reason": "runner_removed"})
-    assert trusted_tokens == ("credential_revoked", "runner_removed", "")
-    assert middleware._refusal_text(trusted_tokens) == (
-        " error=credential_revoked reason=runner_removed"
-    )
-    window = request_stats.Window()
-    window.record(401, 1, "GET", "/a", trusted_tokens)
-    window.record(401, 1, "GET", "/a", agent_tokens)
-    assert window.take().refusals == {
-        (401, "credential_revoked", "runner_removed", "-"): 1,
-        (401, "credential_revoked", "?", "-"): 1,
-    }
+def test_the_reasons_of_every_other_refusal_are_logged_as_the_hub_wrote_them() -> None:
+    """Only a revocation carries a person's text in `details.reason`: the other codes' reasons
+    are the hub's own words, so no list of them is kept to be out of date."""
+    for status, code, reason in (
+        (403, "forbidden", "member_agents_max"),
+        (409, "conflict", "not_public"),
+        (409, "probe_not_configured", "installation_suspended"),
+        (403, "forbidden", "leaked_in_payload"),
+    ):
+        tokens, _ = _noted_refusal(status, code, {"reason": reason})
+        assert tokens == (code, reason, "")
+    tokens, _ = _noted_refusal(403, "forbidden", {"reason": "Some Text, with spaces"})
+    assert tokens == ("forbidden", "?", "")
 
 
 def test_many_human_revocation_reasons_count_as_one_stats_key() -> None:
-    """Distinct token-shaped notes would each take a slot and push a real refusal into
-    `error=other`; the placeholder keeps them under one key."""
+    """Distinct notes, hub spellings among them, would each take a slot and push a real
+    refusal into `error=other`; the placeholder keeps them under one key."""
     window = request_stats.Window()
-    notes = ["fired-bob", "leaked_key_prod", "compromised:alice", "192.168.1.50"] + [
+    notes = ["fired-bob", "leaked_in_payload", "suspended", "compromised:alice"] + [
         f"note_{n}" for n in range(request_stats.REFUSAL_KEYS)
     ]
     for note in notes:
@@ -592,6 +589,154 @@ def test_many_human_revocation_reasons_count_as_one_stats_key() -> None:
         "stats_refused window=60s status=401 error=signature_invalid reason=- scope=- requests=1"
     ) in rest
     joined = "\n".join(rest)
-    assert "reason=leaked_key_prod" not in joined
-    assert "reason=fired-bob" not in joined
+    assert "reason=leaked_in_payload" not in joined and "reason=fired-bob" not in joined
     assert all("error=other" not in line for line in rest)
+
+
+# --- who revoked decides what the log shows: through the real emitters -----------------------
+
+
+@pytest.fixture
+def agent(migrated: Engine) -> factory.Agent:
+    project_id = factory.project(migrated, "maity")
+    owner = factory.human(migrated, "maintainer")
+    factory.membership(migrated, project_id, human_id=owner)
+    return factory.agent(migrated, project_id, owner)
+
+
+@pytest.fixture
+def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
+    human = flow.human(make_client, migrated)
+    flow.project(human, repository={"url": "https://github.com/oliver-zehentleitner/maity"})
+    return human
+
+
+def _revoked_agent(engine: Engine, agent: factory.Agent, by: str | None, reason: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.credential)
+            .where(t.credential.c.id == agent.credential_id)
+            .values(revoked_at=clock.now(), revoked_by=by, revoked_reason=reason)
+        )
+
+
+def _revoked_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [line for line in access_lines(caplog) if " 401 " in line]
+
+
+@pytest.mark.parametrize("how", ["bearer", "signed"])
+def test_a_revocation_by_a_human_logs_a_placeholder_whatever_the_reason_is_spelled(
+    make_client: ClientFactory,
+    migrated: Engine,
+    agent: factory.Agent,
+    caplog: pytest.LogCaptureFixture,
+    how: str,
+) -> None:
+    """The caller's 401 (`auth.caller._refuse_revoked`), by bearer and by signature."""
+    person = factory.human(migrated, "revoker")
+    _revoked_agent(migrated, agent, person, "leaked_in_payload")
+    headers = (
+        bearer(agent) if how == "bearer" else signed(agent, "GET", "/api/v1/me")
+    )
+    with caplog.at_level(logging.INFO, logger=ACCESS):
+        refused = make_client().get("/api/v1/me", headers=headers)
+    assert refused.status_code == 401 and refused.headers["Maity-Error"] == "credential_revoked"
+    assert refused.json()["error"]["details"] == {"reason": "leaked_in_payload"}  # unchanged
+    (line,) = _revoked_lines(caplog)
+    assert line.endswith(" error=credential_revoked reason=?")
+    assert request_stats.WINDOW.take().refusals == {(401, "credential_revoked", "?", "-"): 1}
+
+
+@pytest.mark.parametrize("how", ["bearer", "signed"])
+def test_a_revocation_by_the_hub_logs_its_reason_and_counts_it_apart(
+    make_client: ClientFactory,
+    migrated: Engine,
+    agent: factory.Agent,
+    caplog: pytest.LogCaptureFixture,
+    how: str,
+) -> None:
+    """A leak's revocation has no `revoked_by`: its reason is the hub's, in the log and the
+    stats line, apart from the placeholder of a person's."""
+    _revoked_agent(migrated, agent, None, "leaked_in_payload")
+    headers = (
+        bearer(agent) if how == "bearer" else signed(agent, "GET", "/api/v1/me")
+    )
+    with caplog.at_level(logging.INFO, logger=ACCESS):
+        refused = make_client().get("/api/v1/me", headers=headers)
+    assert refused.status_code == 401
+    assert refused.json()["error"]["details"] == {"reason": "leaked_in_payload"}
+    (line,) = _revoked_lines(caplog)
+    assert line.endswith(" error=credential_revoked reason=leaked_in_payload")
+    assert request_stats.WINDOW.take().refusals == {
+        (401, "credential_revoked", "leaked_in_payload", "-"): 1
+    }
+
+
+def test_a_removed_runner_logs_its_own_reason(
+    make_client: ClientFactory, owner: flow.Human, migrated: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`runner_removed` is the hub's word in the caller's 401, whatever is stored."""
+    runner = paired(make_client, owner)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.runner)
+            .where(t.runner.c.id == runner.id)
+            .values(removed_at=clock.now())
+        )
+    with caplog.at_level(logging.INFO, logger=ACCESS):
+        refused = call(make_client(), runner, "GET", "/api/v1/runner/events")
+    assert refused.status_code == 401 and error(refused) == "credential_revoked"
+    (line,) = _revoked_lines(caplog)
+    assert line.endswith(" error=credential_revoked reason=runner_removed")
+
+
+def _long_poll_ended_by(
+    make_client: ClientFactory,
+    owner: flow.Human,
+    revoke: Callable[[Runner], None],
+    caplog: pytest.LogCaptureFixture,
+) -> Any:
+    """A runner's open long-poll, ended by `revoke`: the 401 of `routes.runner._refuse_revoked`."""
+    runner = paired(make_client, owner)
+    client = make_client()
+    attach(owner, runner)
+    cursor = hello(client, runner).json()["cursor"]
+    with caplog.at_level(logging.INFO, logger=ACCESS), ThreadPoolExecutor(max_workers=1) as pool:
+        waiting = pool.submit(stream, client, runner, f"after={cursor}&wait=20")
+        time.sleep(0.5)
+        revoke(runner)
+        ended = waiting.result(timeout=10)
+    assert (ended.status_code, error(ended)) == (401, "credential_revoked")
+    return ended
+
+
+def test_a_long_poll_ended_by_a_human_revocation_logs_a_placeholder(
+    make_client: ClientFactory, owner: flow.Human, caplog: pytest.LogCaptureFixture
+) -> None:
+    def revoke(runner: Runner) -> None:
+        owner.post(f"/runners/{runner.id}/revoke", {"reason": "leaked_in_payload"})
+
+    ended = _long_poll_ended_by(make_client, owner, revoke, caplog)
+    assert ended.json()["error"]["details"] == {"reason": "leaked_in_payload"}  # unchanged
+    (line,) = _revoked_lines(caplog)
+    assert line.endswith(" error=credential_revoked reason=?")
+    assert request_stats.WINDOW.take().refusals == {(401, "credential_revoked", "?", "-"): 1}
+
+
+def test_a_long_poll_ended_by_a_hub_revocation_logs_its_reason(
+    make_client: ClientFactory,
+    owner: flow.Human,
+    migrated: Engine,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def revoke(runner: Runner) -> None:
+        with events.transaction(migrated) as conn:
+            assert revoke_runner_credential(conn, runner.credential_id, "leaked_in_payload", None)
+
+    ended = _long_poll_ended_by(make_client, owner, revoke, caplog)
+    assert ended.json()["error"]["details"] == {"reason": "leaked_in_payload"}
+    (line,) = _revoked_lines(caplog)
+    assert line.endswith(" error=credential_revoked reason=leaked_in_payload")
+    assert request_stats.WINDOW.take().refusals == {
+        (401, "credential_revoked", "leaked_in_payload", "-"): 1
+    }

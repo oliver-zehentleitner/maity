@@ -10,6 +10,7 @@
   `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_revoked`, `rate_limited`),
   with `reason=` and `scope=` where the answer names them, as a 403's already did; never a
   credential, a body or a nonce.
-- hub: a human-written credential revocation reason stays in the 401 body and is logged as
-  `?` in the request log and in `stats_refused`, so many distinct notes count as one key;
-  only the hub's own reason codes appear in `reason=`.
+- hub: a credential revocation reason stays in the 401 body, but the request log and
+  `stats_refused` show it only where the hub itself revoked (a leak, a suspension, a runner's
+  pickups: no `revoked_by`); a revocation by a person logs `reason=?` whatever the text is, so
+  many distinct notes count as one key and none can pass for a hub alarm.
