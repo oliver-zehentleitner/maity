@@ -2920,7 +2920,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "members.credentials.reading": "正在读取凭据…",
   "members.deleting": "正在删除",
   "members.edit.areas": "区域",
-  "members.edit.areas.hint": "此成员负责的仓库路径，逗号分隔；区域内的卡片会交给范围最窄的负责者。",
+  "members.edit.areas.hint": "此成员负责的仓库路径，逗号分隔；区域内的卡片会交给范围最窄的负责者，前提是其为智能体；负责者是人时，卡片保持未分配。",
   "members.edit.areas.placeholder": "hub/、docs/",
   "members.edit.boss_gone": "你所选的 {name} 已不再是成员；“汇报给”已恢复为原来的设置。",
   "members.edit.capabilities": "能力",
