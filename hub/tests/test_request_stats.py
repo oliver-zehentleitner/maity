@@ -479,7 +479,11 @@ def test_a_404_and_a_validation_error_add_nothing_to_their_line(
     with caplog.at_level(logging.INFO, logger=ACCESS):
         assert client.get("/api/v1/projects/someone/nothing-here").status_code in (401, 404)
         assert client.get("/api/v1/no/such/route").status_code == 404
-    assert all("error=" not in line for line in access_lines(caplog) if " 404 " in line)
+        invalid = client.post("/api/v1/auth/login", json={"email": "", "password": "x"})
+        assert invalid.status_code == 400 and invalid.headers["Maity-Error"] == "invalid"
+    assert all(
+        "error=" not in line for line in access_lines(caplog) if " 404 " in line or " 400 " in line
+    )
     assert request_stats.WINDOW.take().refusals.keys() <= {(401, "unauthenticated", "-", "-")}
 
 
@@ -583,6 +587,9 @@ def test_many_human_revocation_reasons_count_as_one_stats_key() -> None:
     assert (
         f"stats_refused window=60s status=401 error=credential_revoked reason=? "
         f"scope=- requests={len(notes)}"
+    ) in rest
+    assert (
+        "stats_refused window=60s status=401 error=signature_invalid reason=- scope=- requests=1"
     ) in rest
     joined = "\n".join(rest)
     assert "reason=leaked_key_prod" not in joined
