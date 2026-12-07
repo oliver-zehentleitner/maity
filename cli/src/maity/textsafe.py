@@ -11,8 +11,8 @@ messages, forge and git output. Before any of it reaches the terminal it goes th
 `get` and `obj` read a JSON value without trusting its shape.
 
 A leaf module: it imports nothing from maity, so every other module can import it at the top
-(clonecheck, which proc and state import, among them). Not `show`: `cli.py` has local names
-`show` that would hide a module of that name.
+(clonecheck, which proc and state import, among them). Not `show`: the command modules (once
+`cli.py`) have local names `show` that would hide a module of that name.
 """
 
 from __future__ import annotations

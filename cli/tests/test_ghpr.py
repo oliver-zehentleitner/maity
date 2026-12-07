@@ -27,6 +27,7 @@ from maity_runner import supervisor
 from maity_runner.asuser import AsUser
 
 from maity import cli, clonecheck, ghpr, hub, inclone, state
+from maity.commands import report
 
 REPOSITORY = "github.com/oliver-zehentleitner/maity"
 BRANCH = "agent-g/the-change"
@@ -1460,7 +1461,7 @@ def lead(placed: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         ROLE_READS.append("read")
         return "manager"
 
-    monkeypatch.setattr(cli, "_hub_role", manager)
+    monkeypatch.setattr(report, "_hub_role", manager)
     reads = tmp_path / "reads"
     reads.mkdir()
     (reads / "queue.json").write_text(json.dumps(queue_answer()))
@@ -1986,7 +1987,7 @@ def test_a_member_the_hub_does_not_name_a_manager_is_refused(
     lead: dict[str, Any], role: str | None, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:  # fmt: skip
-    monkeypatch.setattr(cli, "_hub_role", lambda *_: role)
+    monkeypatch.setattr(report, "_hub_role", lambda *_: role)
     err = refused(["gh", "pr", "ready", "2045"], capsys)
     assert "manager or built on it" in err and ran(lead) is None
 
@@ -1997,7 +1998,7 @@ def test_a_hub_that_does_not_answer_refuses(
     def down(*_: Any) -> str:
         raise ghpr.Refused("the hub did not say this member's role: unreachable")
 
-    monkeypatch.setattr(cli, "_hub_role", down)
+    monkeypatch.setattr(report, "_hub_role", down)
     err = refused(["gh", "pr", "merge", "2045", "--match-head-commit", SHA, "--subject", "s",
                    "--body", "b"], capsys)  # fmt: skip
     assert "unreachable" in err and ran(lead) is None
@@ -2051,7 +2052,7 @@ def test_create_and_view_need_no_lead_record_and_no_role(
     def no_read(*_: Any) -> str:
         raise AssertionError("create and view read no role")
 
-    monkeypatch.setattr(cli, "_hub_role", no_read)
+    monkeypatch.setattr(report, "_hub_role", no_read)
     assert cli.main(["gh", "pr", "view", "7"]) == 0
     # tsk-m7vpf3b3zfss: `pr list` reads no more than `pr view`, so it is not a lead command.
     assert ("pr", "list") not in ghpr.LEAD_COMMANDS

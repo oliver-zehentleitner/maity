@@ -16,6 +16,8 @@ import pytest
 from conftest import git, posix
 
 from maity import cli, state
+from maity.commands import placements as placements_module
+from maity.commands import wait
 from maity.runner import scratchop
 
 P = "/api/v1/projects/oliver/maity"
@@ -1302,7 +1304,7 @@ def test_an_empty_effort_is_refused_before_any_session(monkeypatch: pytest.Monke
     def no_session(*_: object) -> None:
         pytest.fail("a session was made before the empty --effort was refused")
 
-    monkeypatch.setattr(cli, "Session", no_session)
+    monkeypatch.setattr(placements_module, "Session", no_session)
     args = argparse.Namespace(effort="", agent="agent-f", runner="rnr-0002", tool="codex",
                               reason="r", mode=None, model=None, target=None, clone=None,
                               branch=None, options=cli.NO_OPTIONS)  # fmt: skip
@@ -1594,7 +1596,7 @@ def test_wait_saves_the_cursor_only_after_printing(
     def stopped(_data: Any) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(cli, "_print_json", stopped)
+    monkeypatch.setattr(wait, "_print_json", stopped)
     assert cli.main(["wait", "--timeout", "5"]) == 130  # stopped before anything was printed
     assert state.load_state(joined).get("cursor") == before
 
