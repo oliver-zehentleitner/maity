@@ -6,7 +6,8 @@
   answer settles the placement (approved on go, closed on no or withdrawal), and removing it or the
   runner owner's stop withdraws the request. A placement also meets the owner's
   `max_instances_per_human`, and stopping, restarting or removing one follows the hub's rules for the
-  runner's owner, the agent's owner and a proposer.
+  runner's owner, the agent's owner and a proposer; a start or restart needs an open project and a live
+  runner, and a closed placement is answered as it is to a repeated stop or removal.
 - web: the fixture hub's project PATCH needs `project:admin` for every field but `absence` and
   `reason` (policy, memory and the public page included); the absence is the human owner's, and an
   agent is refused what only a human changes (`humans_only`) before any other check.

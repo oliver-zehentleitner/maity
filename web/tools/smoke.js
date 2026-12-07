@@ -8140,6 +8140,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(listedTo === "unlisted|listed", "fixture hub scopes: another's placement is listed to a proposer, not to an agent without agents:propose " + listedTo);
       await probe("restarting a placement whose proposal is open", "opsAgent", () => A.post(P + "/placements/plc-0004/restart", {}), "approval_pending");
       await probe("restarting a placement whose proposal is open with a rejoin and no revocation", "opsAgent", () => A.post(P + "/placements/plc-0004/restart", { rejoin: true }), "invalid");
+      // A start needs an open project, then a live runner (_require_open, _require_live, :1077-1078, :1159-1160),
+      // checked before anything is written.
+      const plc1 = placementsFx.items.find((x) => x.id === "plc-0001");
+      const box2 = rnFx.items.find((x) => x.id === "rnr-0002");
+      const plc1Was = [plc1.generation, plc1.desired];
+      const box2Was = [box2.credential_state, box2.removed_at];
+      const stateWas = prj.state;
+      prj.state = "archived";
+      await probe("restarting a placement in an archived project", "owner", () => A.post(P + "/placements/plc-0001/restart", {}), "project_closed");
+      prj.state = stateWas;
+      box2.credential_state = "revoked";
+      await probe("restarting a placement on a revoked runner", "owner", () => A.post(P + "/placements/plc-0001/restart", {}), "runner_revoked");
+      await probe("starting a placement on a revoked runner", "owner", () => A.patch(P + "/placements/plc-0001", { desired: "running" }), "runner_revoked");
+      [box2.credential_state, box2.removed_at] = box2Was;
+      expect(plc1.generation === plc1Was[0] && plc1.desired === plc1Was[1], "fixture hub scopes: a refused start or restart leaves the placement as it was " + plc1.generation + " " + plc1.desired);
+      // A closed placement (_placement finds it): a repeated removal or stop answers it as it is, a restart is
+      // invalid_transition (_remove :1240, :1031-1033, _transition :299-306).
+      placementsFx.items.length = placedWas;
+      const gone = await as("opsAgent", () => propose()().then((x) => { throw { code: x.id }; }));
+      await as("owner", () => A.del(P + "/placements/" + gone));
+      const goneFx = placementsFx.items.find((x) => x.id === gone);
+      const goneAt = goneFx && goneFx.closed_at;
+      await probe("removing a closed placement again", "owner", () => A.del(P + "/placements/" + gone), "ok");
+      await probe("stopping a closed placement", "owner", () => A.patch(P + "/placements/" + gone, { desired: "stopped" }), "ok");
+      await probe("restarting a closed placement", "owner", () => A.post(P + "/placements/" + gone + "/restart", {}), "invalid_transition");
+      expect(!!goneFx && !goneFx.active && goneFx.closed_at === goneAt && goneFx.closed_reason === "removed",
+        "fixture hub scopes: a closed placement stays as it closed through a repeated removal and stop " + JSON.stringify(goneFx && [goneFx.active, goneFx.closed_reason]));
+      placementsFx.items.length = placedWas;
       // max_instances_per_human at 1: the owner's count holds plc-0004, which waits for its first pickup.
       sf["me.json"].member.instance_admin = true;
       await A.patch("/admin/settings/limits", { max_instances_per_human: 1 });
@@ -9124,6 +9152,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(plPatches.length === 1 && plPatches[0][0] === "/projects/maintainer/maity/placements/plc-0001" && JSON.stringify(plPatches[0][1]) === JSON.stringify({ desired: "stopped" })
     && plFacts("plc-0001").includes("Wantedstopped") && btn(plRow("plc-0001"), "Start"),
     "placements: Stop is one PATCH of desired, unconfirmed; the row reads again");
+  // home-laptop was removed by the runners cases above; a restart needs a live runner (_require_live), so it
+  // is live again for the restarts here and removed again after them.
+  const plBoxFx = win.Maity.api.fixturesLive()["runners.json"].items.find((x) => x.id === "rnr-0002");
+  const plBoxWas = [plBoxFx.credential_state, plBoxFx.removed_at];
+  plBoxFx.credential_state = "active"; plBoxFx.removed_at = null;
   btn(plRow("plc-0001"), "Restart").click(); await tick();
   expect(!plPosts.length && text(plRow("plc-0001")).includes("Restart Agent B? Its session ends and starts again.") && btn(plRow("plc-0001"), "Yes, restart"),
     "placements: Restart asks once more first");
@@ -9149,6 +9182,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(plPosts.length === 3 && plPosts[2][0] === "/projects/maintainer/maity/placements/plc-0001/restart" && JSON.stringify(plPosts[2][1]) === JSON.stringify({ fresh_session: true })
     && plFacts("plc-0001").includes("Waiting for the runner to act on generation 6") && plFacts("plc-0001").includes("generation 6 · a fresh session"),
     "placements: a confirmed reset is one restart with fresh_session; the row says its generation starts fresh");
+  [plBoxFx.credential_state, plBoxFx.removed_at] = plBoxWas;
   win.Maity.api.patch = (p, b) => (p.includes("/placements/") ? Promise.reject(new win.Maity.api.ApiError("the project is closed", 409, p, "project_closed")) : plPatch(p, b));
   btn(plRow("plc-0001"), "Stop").click(); for (let k = 0; k < 4; k++) await tick();
   expect(text(plBox().querySelector(".send-status")) === "Not stopped: the project is closed (project_closed)", "placements: a refusal is the hub's message and code");

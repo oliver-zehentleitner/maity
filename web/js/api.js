@@ -301,7 +301,9 @@ window.Maity = window.Maity || {};
     const who = me().member;
     const human = who.kind === "human";
     const proposer = !human && scopeIn(slug, "agents:propose");  // _proposer
-    const p = placementsOf(slug).find((x) => x.id === id && x.active);
+    // A closed placement is found too (_placement): a repeated stop or removal answers it as it is, a start
+    // or a restart is invalid_transition (_transition, :299-306).
+    const p = placementsOf(slug).find((x) => x.id === id);
     if (!p || !(human || proposer || p.agent.id === who.id)) fail(404, "not_found", "Not found", path);
     const runner = runnersFile().items.find((r) => r.id === p.runner.id);
     const admin = human && scopeIn(slug, "members:admin");
@@ -315,6 +317,7 @@ window.Maity = window.Maity || {};
     if (starts && !(runner && callersHuman(slug) === runner.owner_id)) {
       fail(403, "forbidden", "only the runner's owner places agents on it", path, { reason: "runner_owner_only" });
     }
+    if (starts && !p.active) fail(409, "invalid_transition", "the placement is closed", path, { from: "closed", to: null });
     return p;
   }
   // A placement's open consent request (pl.open_request_id), and its withdrawal (pl.withdraw_open_request):
@@ -4470,6 +4473,7 @@ window.Maity = window.Maity || {};
       // PlacementPatch validates desired before the route (:94); the fixture changes desired only.
       if (!["running", "stopped"].includes(body.desired)) fail(400, "invalid", "desired is running or stopped", path, { fields: { desired: "unknown" } });
       const p = placementFor(m[1], m[2], path, "patch", body);
+      if (!p.active) return p;  // a stop is never refused: closed, it is answered as it is (:1031-1033)
       // The runner's owner stopping a proposal nobody approved turns it down (_owner_stops, :924-935; with
       // the right, :1046-1050): its request withdrawn, the placement closed at once.
       const runner = runnersFile().items.find((r) => r.id === p.runner.id);
@@ -4479,6 +4483,8 @@ window.Maity = window.Maity || {};
         return p;
       }
       if (body.desired === "running" && project(m[1], path).state === "archived") fail(409, "project_closed", "the project is closed", path);
+      // _require_live (:1078): a start needs the runner's live credential.
+      if (body.desired === "running" && !(runner && !runner.removed_at && runner.credential_state === "active")) fail(409, "runner_revoked", "the runner has no live credential", path);
       p.desired = body.desired;
       p.updated_by = me().member.id; p.updated_at = nowIso();
       return p;
@@ -4486,6 +4492,7 @@ window.Maity = window.Maity || {};
     // The placement routes' DELETE (§15.6): it closes at once here, as no runner reports.
     ["DELETE", /^\/projects\/([^/]+)\/placements\/([^/]+)$/, (m, body, path) => {
       const p = placementFor(m[1], m[2], path, "delete");
+      if (!p.active) return p;  // _remove (:1240-1241): a closed placement is answered as it is
       // _remove (:1243-1255): its open consent request is withdrawn with it.
       withdrawPlacementRequest(p);
       closePlacement(p, "removed");
@@ -4504,6 +4511,10 @@ window.Maity = window.Maity || {};
         && (runnersFile().items.find((r) => r.id === p.runner.id) || {}).owner_id === me().member.id)) {
         fail(409, "approval_pending", "a consent request for this placement is open", path, { request: open.id });
       }
+      // _require_open, then _require_live (:1159-1160), before anything is written.
+      if (project(m[1], path).state === "archived") fail(409, "project_closed", "the project is closed", path);
+      const box = runnersFile().items.find((r) => r.id === p.runner.id);
+      if (!(box && !box.removed_at && box.credential_state === "active")) fail(409, "runner_revoked", "the runner has no live credential", path);
       p.generation += 1; p.desired = "running"; p.rejoin = !!body.rejoin; p.fresh_session = !!body.fresh_session; p.reported_current = false;
       p.updated_by = me().member.id; p.updated_at = nowIso();
       return p;
