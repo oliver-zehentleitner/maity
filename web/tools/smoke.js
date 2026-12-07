@@ -11211,6 +11211,68 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(cpButtons(cpClosed, "nte-a")) === JSON.stringify(["Remove"]) && JSON.stringify(cpButtons(cpClosed, "nte-b")) === JSON.stringify(["Remove"]),
     "note edit: a closed project takes no edit, a removal still");
   win.Maity.api.getAll = cpOthersAll;
+  // A history entry removed (§6.15, §8.5; tsk-jcbgpje9fzc5): Remove under every entry not removed yet,
+  // for a human with events:admin alone; a reason asked for (again when empty), the tombstone in place
+  // and focused, no button under it; a failure said, the entry left as it was.
+  const hrPath = "/projects/maintainer/maity/tasks/tsk-0001/history/";
+  const hrRows = () => cpPanel().querySelectorAll(".card-history-list li");
+  const hrRow = (id) => hrRows().find((li) => li.getAttribute("data-history") === id);
+  const hrPosts = [], hrPostWas = win.Maity.api.post;
+  win.Maity.api.post = (p, b) => { if (p.includes("/history/")) hrPosts.push([p, b]); return hrPostWas(p, b); };
+  expect(hrRows().length === 3 && hrRows().every((li) => li.querySelectorAll("button.history-remove").length === 1 && text(li.querySelector("button.history-remove")) === "Remove")
+    && /^Remove the change of the label by @maintainer from .+ for everyone$/.test(hrRow("hst-0212").querySelector("button").getAttribute("aria-label"))
+    && /^Remove the entry of the card's creation by @agent-a from .+ for everyone$/.test(hrRows()[2].querySelector("button").getAttribute("aria-label")),
+    "history remove: an admin sees Remove under every entry, each named by who and when " + JSON.stringify(hrRows().map((li) => text(li))));
+  const hrPrompt = win.prompt, hrAsks = [];
+  win.prompt = () => null;
+  hrRow("hst-0212").querySelector("button.history-remove").click(); for (let k = 0; k < 4; k++) await tick();
+  expect(!hrPosts.length && !hrRow("hst-0212").querySelector(".history-removed"), "history remove: cancelled, nothing sent");
+  win.prompt = (q) => { hrAsks.push(q); return hrAsks.length === 1 ? "  " : "pasted a token"; };
+  hrRow("hst-0212").querySelector("button.history-remove").focus(); hrRow("hst-0212").querySelector("button.history-remove").click(); for (let k = 0; k < 8; k++) await tick();
+  expect(hrAsks.length === 2 && hrAsks[1].startsWith("A reason is needed to remove an entry")
+    && JSON.stringify(hrPosts) === JSON.stringify([[hrPath + "hst-0212/redact", { reason: "pasted a token" }]])
+    && text(hrRow("hst-0212")).includes("changed the label (removed)") && text(hrRow("hst-0212")).includes("Removed by Maintainer: pasted a token")
+    && !text(hrRow("hst-0212")).includes("fix") && !hrRow("hst-0212").querySelector("button, details, pre")
+    && document.activeElement === hrRow("hst-0212").querySelector(".history-removed")
+    && hrRows().filter((li) => li.querySelector("button.history-remove")).length === 2 && !text(hrRow("hst-0212")).includes("[object"),
+    "history remove: asked for a reason, the tombstone in place with who and why, no button under it, the focus on it " + text(hrRow("hst-0212")));
+  // The creation entry too (its fields are the values the event carries).
+  const hrCreated = hrRows().find((li) => text(li).includes("created the card")).getAttribute("data-history");
+  win.prompt = () => "customer data";
+  hrRow(hrCreated).querySelector("button.history-remove").click(); for (let k = 0; k < 8; k++) await tick();
+  expect(text(hrRow(hrCreated)).includes("created the card") && text(hrRow(hrCreated)).includes("Removed by Maintainer: customer data") && !hrRow(hrCreated).querySelector("button"),
+    "history remove: the creation entry is removed the same way " + text(hrRow(hrCreated)));
+  // A refusal says why and leaves the entry with its button.
+  const hrLeft = hrRows().find((li) => li.querySelector("button.history-remove"));
+  win.Maity.api.post = (p, b) => (p.includes("/history/") ? Promise.reject(Object.assign(new Error("events:admin needed"), { code: "forbidden" })) : hrPostWas(p, b));
+  win.prompt = () => "no right";
+  hrLeft.querySelector("button.history-remove").click(); for (let k = 0; k < 6; k++) await tick();
+  expect(text(cpPanel().querySelector(".card-history")).includes("Not removed: events:admin needed") && hrRows().find((li) => li.querySelector("button.history-remove"))
+    && !hrRows().find((li) => text(li).includes("no right")), "history remove: a refusal is said with its reason, the entry stays");
+  win.Maity.api.post = hrPostWas; win.prompt = hrPrompt;
+  // Who sees Remove: a member without events:admin, an agent (the hub answers humans_only) and an
+  // outsider see none; a closed project's admin still does (a removal is never refused for it). The
+  // tombstone reads without a reason for a reader the hub gives none.
+  const hrMark = { redacted: true, reason: null, by: "hum-maintainer", at: "2026-10-21T12:00:00Z" };
+  const hrList = [
+    { id: "hst-1", at: "2026-10-21T13:00:00Z", actor: { member_id: "hum-x", handle: "x", kind: "human" }, field: "title", before: "a", after: "b", diff: null },
+    { id: "hst-2", at: "2026-10-21T12:00:00Z", actor: { member_id: "hum-x", handle: "x", kind: "human" }, field: "body", before: hrMark, after: hrMark, diff: hrMark, redacted: true }];
+  const hrGetWas = win.Maity.api.get;
+  win.Maity.api.get = (p, ...r) => (p.endsWith("/history") ? Promise.resolve({ items: hrList, next_cursor: null }) : hrGetWas(p, ...r));
+  const hrReader = async (state, canAdmin, kind, outsider) => {
+    const panel = win.Maity.cardPanel.render({ base: "/projects/maintainer/maity", slug: "maity", project: { state }, link: () => "#", canAdmin, outsider,
+      me: { id: "hum-x", kind }, members: [], memberById: {} }, { id: "tsk-0001", title: "Notes", links: [] }, win.Maity.dom.h("article"), () => {});
+    for (let k = 0; k < 4; k++) await tick();
+    return panel.el.querySelectorAll(".card-history-list li");
+  };
+  const hrMember = await hrReader("build", false, "human"), hrAgent = await hrReader("build", true, "agent"), hrClosed = await hrReader("archived", true, "human"), hrOutside = await hrReader("build", true, "human", true);
+  expect(hrMember.length === 2 && !hrMember[0].querySelector("button") && !hrMember[1].querySelector("button")
+    && text(hrMember[1]).includes("changed the description (removed)") && text(hrMember[1]).includes("Removed by hum-maintainer. · ") && !text(hrMember[1]).includes("null"),
+    "history remove: a member without events:admin sees no button, the tombstone without a reason " + text(hrMember[1]));
+  expect(!hrAgent[0].querySelector("button") && !hrAgent[1].querySelector("button"), "history remove: an agent is not offered Remove");
+  expect(!hrOutside[0].querySelector("button") && !hrOutside[1].querySelector("button"), "history remove: an outsider is not offered Remove");
+  expect(hrClosed[0].querySelectorAll("button.history-remove").length === 1 && !hrClosed[1].querySelector("button"), "history remove: a closed project's admin still removes, a tombstone has no button");
+  win.Maity.api.get = hrGetWas;
   // Escape closes, as Close does: the board again, the card marked, its title focused.
   cpPanel().dispatch("keydown", { key: "Escape" }); for (let k = 0; k < 4; k++) await tick(); await new Promise((r) => setTimeout(r, 5));
   expect(win.location.hash === "#/maintainer/maity/board" && !cpPanel() && cpCard().classList.contains("wanted") && document.activeElement === cpCard().querySelector("a.card-open"),

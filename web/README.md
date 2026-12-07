@@ -479,7 +479,7 @@ too.
    `base_version`, and on `conflict` nothing changes: Edit shows the note as
    it is now above the writer's own text and saves again on that version,
    Remove lists the note as it is now (§6.16), and the history (`GET …/tasks/{id}/history`, newest first,
-   a title's or description's change as its diff). **Watch** in the bar
+   a title's or description's change as its diff; for a human with `events:admin` **Remove** under every entry not removed yet, which asks a reason and posts `…/history/{history_id}/redact` (§6.15), then reads the list again and shows the tombstone, no button for a member without the scope, an agent or an outsider). **Watch** in the bar
    (`PUT` or `DELETE …/tasks/{id}/watch`) marks the card **Watching** on the
    board; while it is on, **Updates** lists the card's `update` messages from
    the newest 100 of the project. A watch that comes with a dependency stays,
