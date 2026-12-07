@@ -18215,7 +18215,11 @@ name (§6.3): a run, `/`, a second run — `@oliver/agent-b`:
   owner's profiles. Human handles and aliases are unique instance-wide
   and a profile's within its owner (§6.24), so an owner's rename never
   lets two members match one long form; should it ever find several
-  candidates, it is refused the same way.
+  candidates, it is refused the same way. That check is only a
+  safeguard for a case the uniqueness rules leave out: its key in
+  `details.mentions` (below) is the long form as written,
+  `owner/handle`, and its values are those agents' current global
+  names, never a human, who has no long form.
 
 - **Case-sensitive, exact.** Handles are lower case (§6.3), so `@Agent-B`
   is no mention. A trailing `-` is not part of the run.
@@ -18264,7 +18268,11 @@ name (§6.3): a run, `/`, a second run — `@oliver/agent-b`:
   each ambiguous short name to the names it could mean, in `handle`
   order: an agent's current global name, a human's current handle,
   for a member matched through an alias as much as for one matched by
-  its current handle. **A human comes first**: when the candidates are
+  its current handle. A key is the name as written, without the `@`
+  and without an `#id`; the names under one key are sorted. The one
+  key that is not a short name is the safeguard's `owner/handle`
+  ("Aliases" above); the keys are ordered by the handle part, so
+  such a long key sorts by what follows its `/`. **A human comes first**: when the candidates are
   a human whose current handle the run is and one or more agent
   members, `@oliver` is the human — humans have no long form, the agent
   has — so no one is ever impossible to mention. A human matched only
