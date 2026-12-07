@@ -319,8 +319,10 @@ def presented_hash(value: str | None) -> str | None:
 def live_session_row(conn: Connection, value: str | None) -> Any:
     """The `human_session` row a presented cookie value names while it is not ended and
     `session_alive` now, or None. It reads only the session: whether its human's account is
-    deleted is for the caller to ask (`has_live_session` does, `email_sign_in._anonymous`
-    does not)."""
+    deleted is for the caller to ask (`has_live_session` does). `email_sign_in._anonymous`
+    does not use it: it asks the same of the row, but only after it gave the connection back,
+    as it did before the helper, and it returns before any connection when the value names no
+    session (`presented_hash`)."""
     id_hash = presented_hash(value)
     if id_hash is None:
         return None

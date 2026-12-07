@@ -1698,15 +1698,24 @@ and `_cookie`, `has_live_session`, `routes.auth.end_presented`, `email_sign_in._
 `access._session_human` all take it. A new reader of a presented value takes its hash there,
 not from `session_id_hash`.
 
-`auth.caller.live_session_row(conn, value)` is the live-row lookup the two callers that read
-only the session share: the `human_session` row of a value that is not ended and
-`session_alive`, else `None`. The places answer differently and kept their answers; the helper
-is cut so that none of them changes:
+`auth.caller.live_session_row(conn, value)` is the live-row lookup `has_live_session` takes:
+the `human_session` row of a value that is not ended and `session_alive`, else `None`. The
+places answer differently and kept their answers; the helper is cut so that none of them
+changes:
 
 - It does not look at the account. `has_live_session` asks whether the human is deleted after
-  it; `email_sign_in._anonymous` does not and holds a call with a session of a deleted account
-  to its CSRF token, as before. Putting the deletion into the helper would have let that call
-  through without a token.
+  it. `email_sign_in._anonymous` does not ask that and holds a call with a session of a deleted
+  account to its CSRF token, as before.
+- `email_sign_in._anonymous` does not use it (review of #2530, Codex 293506 and Google 293520;
+  the lead's order 293521). It runs before the IP limit of three public sign-in calls
+  (`POST /auth/email-code`, `POST /auth/password-reset/check` and `/complete`). Handing it the
+  helper meant connecting first and asking the helper after, so every cookieless, empty or
+  non-ASCII request took a pool connection (with `pool_pre_ping`) before that limit, and the
+  expiry was judged while the connection was held. It now takes `presented_hash` and returns
+  before any connection when that is `None`; for a value that names a session it reads the row,
+  gives the connection back and then judges `ended_at` and `session_alive`, the order it had
+  before this change. Two tests pin it: the connections `_anonymous` takes, and the order of
+  the connection's return and the clock read.
 - `end_presented` does not use it. A login ends the session its browser presents even when it
   has expired but was never ended (the record says it ended by `logout`); a live-row lookup
   there would leave that row open. It takes only the hash.
@@ -1721,6 +1730,11 @@ decides who a caller is; one function is where that is read and tested once.
 account check: the flag would have moved the deleted-account question into a shared function
 whose whole point is that its answer does not depend on the caller. Not chosen for
 `end_presented` for the reason above.
+
+An empty cookie in `_cookie` and `access._session_human` is an intended improvement, not a
+restored read (the lead's ruling, 293521): `presented_hash` is `None` for it, so both refuse
+before their joined query, one statement fewer with the same refusal.
+`hub/tests/test_presented_session.py` pins that statement count.
 
 `hub/tests/test_presented_session.py` pins each place's answer for a live, ended, expired and
 deleted-account session and for an unknown, non-ASCII, empty and absent value.

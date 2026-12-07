@@ -6,18 +6,24 @@ not all answer alike: that is pinned here, so a change of the shared reader show
 
 from __future__ import annotations
 
+import re
+import sys
 from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, event, select, update
 
 from maity_hub import access, clock
 from maity_hub import tables as t
 from maity_hub.auth import caller as caller_module
+from maity_hub.auth.caller import RequestFacts
+from maity_hub.errors import ApiError
+from maity_hub.net import Origin
 from maity_hub.routes import auth as auth_routes
 from tests import factory
 from tests.conftest import ClientFactory
+from tests.statements import listening
 from tests.test_email_sign_in import setup as email_setup
 
 # Raw bytes, since the client encodes a str header as ASCII; Starlette reads the cookie header
@@ -203,3 +209,155 @@ def test_a_mail_sign_in_refuses_a_wrong_csrf_token_only_of_a_live_session(
         assert response.json()["error"]["code"] == "csrf_mismatch"
         right: Any = {"Cookie": held.header(case), "x-csrf-token": held.csrf}
         assert client.post("/api/v1/auth/email-link", json=body, headers=right).status_code == 202
+
+
+# A standalone SELECT, by the first table after FROM (as `tests/test_auth_statements.py`).
+_FROM = re.compile(r"^\s*SELECT\b.*?\bFROM\s+(\w+)", re.IGNORECASE | re.DOTALL)
+
+# The three public sign-in calls whose `_anonymous` runs before the IP limit (`LOGIN_BY_ADDRESS`,
+# `_page_limit`): `POST /auth/email-code`, `POST /auth/password-reset/check` and `/complete`.
+ANONYMOUS_CALLS: list[tuple[str, dict[str, Any]]] = [
+    ("/api/v1/auth/email-code", {"code": "123456"}),
+    ("/api/v1/auth/password-reset/check", {"token": "x"}),
+    ("/api/v1/auth/password-reset/complete", {"token": "x", "new": "a new password"}),
+]
+ANONYMOUS_IDS = [path for path, _ in ANONYMOUS_CALLS]
+
+
+def _in_anonymous() -> bool:
+    frame: Any = sys._getframe()
+    while frame is not None:
+        if frame.f_code.co_name == "_anonymous":
+            return True
+        frame = frame.f_back
+    return False
+
+
+def checkouts_in_anonymous(call: Any) -> int:
+    """The connections `call` takes from any pool while `email_sign_in._anonymous` runs: a
+    pool `checkout` whose stack holds `_anonymous`. The call's own later reads are not
+    counted, and neither is the app's background work."""
+    seen = [0]
+
+    def checkout(*_: Any) -> None:
+        if _in_anonymous():
+            seen[0] += 1
+
+    event.listen(Engine, "checkout", checkout)
+    try:
+        call()
+    finally:
+        event.remove(Engine, "checkout", checkout)
+    return seen[0]
+
+
+@pytest.mark.parametrize("path,body", ANONYMOUS_CALLS, ids=ANONYMOUS_IDS)
+@pytest.mark.parametrize("case", ["absent", "empty", "non-ascii", "unknown"])
+def test_a_public_sign_in_call_takes_no_connection_for_a_value_that_names_no_session(
+    make_client: ClientFactory, path: str, body: dict[str, Any], case: str
+) -> None:
+    """`email_sign_in._anonymous` asks `presented_hash` before it connects: an absent, empty or
+    non-ASCII cookie names no session, so the call takes no connection before its IP limit.
+    An unknown ASCII value does take one, to look the session up."""
+    client = make_client()
+    cookie = {
+        "absent": None,
+        "empty": b"maity_session=",
+        "non-ascii": b"maity_session=" + NON_ASCII_HEADER,
+        "unknown": b"maity_session=no-such-session",
+    }[case]
+    headers: Any = {} if cookie is None else {"Cookie": cookie}
+    answers: list[Any] = []
+
+    def call() -> None:
+        answers.append(client.post(path, json=body, headers=headers))
+
+    taken = checkouts_in_anonymous(call)
+    assert answers[0].status_code != 500, answers[0].text
+    assert taken == (1 if case == "unknown" else 0)
+
+
+@pytest.mark.parametrize("path,body", ANONYMOUS_CALLS, ids=ANONYMOUS_IDS)
+@pytest.mark.parametrize("case", ["live", "expired"])
+def test_the_session_is_judged_alive_after_the_connection_is_back(
+    make_client: ClientFactory, migrated: Engine, path: str, body: dict[str, Any], case: str
+) -> None:
+    """`email_sign_in._anonymous` reads the session's row, gives the connection back, and only
+    then reads the clock for `session_alive`, as before the shared reader."""
+    client, _ = email_setup(make_client, migrated)
+    held = present(make_client, migrated, case, client)
+    log: list[str] = []
+    real_now = clock.now
+
+    def now() -> Any:
+        if _in_anonymous():
+            log.append("clock")
+        return real_now()
+
+    def checkin(*_: Any) -> None:
+        if _in_anonymous():
+            log.append("release")
+
+    wrong: Any = {"Cookie": held.header(case), "x-csrf-token": "wrong"}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(clock, "now", now)
+        event.listen(Engine, "checkin", checkin)
+        try:
+            response = client.post(path, json=body, headers=wrong)
+        finally:
+            event.remove(Engine, "checkin", checkin)
+    if case == "live":
+        assert response.json()["error"]["code"] == "csrf_mismatch", response.text
+    assert "clock" in log and "release" in log, log
+    assert log.index("release") < log.index("clock"), log
+
+
+def cookie_facts(value: str | None) -> RequestFacts:
+    """The facts of a `GET /me` that presents `value` as its `maity_session` cookie."""
+    cookies = {} if value is None else {caller_module.SESSION_COOKIE: value}
+    return RequestFacts(
+        method="GET",
+        raw_path=b"/api/v1/me",
+        path="/api/v1/me",
+        raw_query=b"",
+        headers={},
+        cookies=cookies,
+        body=b"",
+        origin=Origin("203.0.113.7", "https"),
+        allow_plain_http=False,
+    )
+
+
+def test_an_empty_cookie_is_refused_without_a_statement(migrated: Engine) -> None:
+    """`caller._cookie` and `access._session_human` take `presented_hash`, which is `None` for
+    an empty value, and refuse before their joined query: one statement fewer than before the
+    shared reader, with the same refusal. This pins that as deliberate. An unknown non-empty
+    value still reads its session once."""
+    with migrated.connect() as conn:
+
+        def reads(call: Any) -> tuple[int, Any]:
+            seen = [0]
+
+            def count(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+                found = _FROM.match(statement)
+                if found and found.group(1) == "human_session":
+                    seen[0] += 1
+
+            with listening(migrated, count):
+                answer = call()
+            return seen[0], answer
+
+        def cookie_call(value: str) -> Any:
+            try:
+                caller_module.authenticate(conn, cookie_facts(value))
+            except ApiError as error:
+                return error.status
+            return 200
+
+        empty_cookie, refused = reads(lambda: cookie_call(""))
+        unknown_cookie, _ = reads(lambda: cookie_call("no-such-session"))
+        empty_gate = reads(lambda: access._session_human(conn, ""))[0]
+        unknown_gate = reads(lambda: access._session_human(conn, "no-such-session"))[0]
+    assert refused == 401
+    assert (empty_cookie, unknown_cookie) == (0, 1)
+    assert (empty_gate, unknown_gate) == (0, 1)
