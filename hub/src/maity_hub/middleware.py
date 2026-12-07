@@ -491,7 +491,10 @@ def _access(scope: Scope, status: int) -> None:
     ms = round((time.monotonic() - began) * 1000) if began is not None else 0
     route = request_stats.route_of(scope)
     held = scope.get("state", {}).get("held", False)  # set by `deps.wait_of`
-    request_stats.WINDOW.record(status, ms, str(scope.get("method")), "" if held else route)
+    refusal = _refusal_of(scope, status)
+    request_stats.WINDOW.record(
+        status, ms, str(scope.get("method")), "" if held else route, refusal
+    )
     access.info(
         "%s %s %s ms=%d route=%s%s",
         scope.get("method"),
@@ -499,34 +502,69 @@ def _access(scope: Scope, status: int) -> None:
         status,
         ms,
         route,
-        _refusal_tail(scope, status),
+        _refusal_text(refusal),
     )
 
 
 # What a refusal adds to its request log line (§1.1): its code, and its `details.reason` or
 # `details.scope`, so a refused call can be told apart in the log. Only short code tokens are
-# written; anything else is `?`, so a reason that carries text never reaches the log.
+# written; anything else is `?`. The one reason a person writes is a `credential_revoked`
+# one (a revoking human's note): it is logged only where the emitter vouched that the hub
+# revoked (`ApiError.log_reason`, in the request's state), else `?`, whatever its spelling.
 _LOG_TOKEN = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,63}")
+# The code whose `details.reason` is stored text a person may have written.
+_HUMAN_REASON_CODE = "credential_revoked"
 # An error envelope is small; a larger body is not read for the log.
 _REFUSAL_BODY_MAX = 16 * 1024
 
 
-def _refusal_tail(scope: Scope, status: int) -> str:
-    """` error=<code>` with ` reason=<r>` and ` scope=<s>` for a 403, and for another 4xx that
-    names a reason or a scope; "" for anything else."""
+def _refusal_of(scope: Scope, status: int) -> tuple[str, str, str] | None:
+    """The code, reason and scope of a refused call as log tokens (`""` for a reason or scope
+    the answer does not name), or None for an answer that adds nothing to its log line: a 401,
+    403 or 429 always names its code (`?` when no code was seen), any other 4xx only when it
+    names a reason or a scope, and no other status anything."""
     if not 400 <= status < 500:
-        return ""
+        return None
     refusal = scope.get("state", {}).get("refusal")
+    always = status in request_stats.REFUSED
     if not refusal:
+        return ("?", "", "") if always else None
+    reason = _log_reason(scope, refusal) if "reason" in refusal else ""
+    scoped = _log_token(refusal["scope"]) if "scope" in refusal else ""
+    if not always and not (reason or scoped):
+        return None
+    return _log_token(refusal["code"]), reason, scoped
+
+
+def _refusal_tail(scope: Scope, status: int) -> str:
+    """The tail of a refused call's request log line (`_refusal_of`, `_refusal_text`)."""
+    return _refusal_text(_refusal_of(scope, status))
+
+
+def _refusal_text(refusal: tuple[str, str, str] | None) -> str:
+    """` error=<code>` with ` reason=<r>` and ` scope=<s>` where the answer names them; "" for
+    no refusal."""
+    if refusal is None:
         return ""
-    named = [f" {key}={_log_token(refusal[key])}" for key in ("reason", "scope") if key in refusal]
-    if status != 403 and not named:
-        return ""
-    return f" error={_log_token(refusal['code'])}" + "".join(named)
+    code, reason, scope = refusal
+    return (
+        f" error={code}"
+        + (f" reason={reason}" if reason else "")
+        + (f" scope={scope}" if scope else "")
+    )
 
 
 def _log_token(value: object) -> str:
     return value if isinstance(value, str) and _LOG_TOKEN.fullmatch(value) else "?"
+
+
+def _log_reason(scope: Scope, refusal: dict[str, Any]) -> str:
+    """The reason of a refusal for the log: its `details.reason` as a token, but for a
+    `credential_revoked` the hub's own word the emitter vouched for (`state["log_reason"]`),
+    else `?`: the answer's reason may be a revoking human's text, and nothing in it tells."""
+    if refusal.get("code") != _HUMAN_REASON_CODE:
+        return _log_token(refusal["reason"])
+    return _log_token(scope.get("state", {}).get("log_reason", "?"))
 
 
 def _noting_refusal(send: Send, state: dict[str, Any]) -> Send:

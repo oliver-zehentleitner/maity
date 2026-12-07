@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
 import time
 from typing import Any
 
 import pytest
 from sqlalchemy import Connection, Engine, event, func, select, update
+from starlette.concurrency import run_in_threadpool
 
 from maity_hub import claim_requests, wakeups
 from maity_hub import tables as t
@@ -62,6 +62,7 @@ def test_an_idle_held_bell_answers_its_deadline_from_its_last_look(
     migrated: Engine,
     one_look: None,
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Idle, the deadline answer costs no derivation: the opening answer and one look. Woken by
     an item, the wait derives its answer at once, as before. The difference between the two is
@@ -71,11 +72,25 @@ def test_an_idle_held_bell_answers_its_deadline_from_its_last_look(
     bell(owner, after=start, wait=1)  # the presence write of the sign-in is behind
     idle = _held(caplog, lambda: bell(owner, after=start, wait=1))
 
-    asking = threading.Timer(0.3, _ask, (agent,))
+    # The item is asked once the held request has registered and the opening answer is read,
+    # and the ask has committed before the wait's deadline starts: the wait's own step (`opened`,
+    # which on PostgreSQL announces the wait) is where the request stops until the ask is done,
+    # not a timer that guesses where in the wait one second the ask lands.
+    real_opened = wakeups.opened
+    asking: list[bool] = [False]
+
+    async def opened_then_asked(*args: Any, **kwargs: Any) -> Any:
+        closed = await real_opened(*args, **kwargs)
+        if asking[0]:
+            asking[0] = False
+            await run_in_threadpool(_ask, agent)
+        return closed
+
+    monkeypatch.setattr(wakeups, "opened", opened_then_asked)
     answers: list[dict[str, Any]] = []
-    asking.start()
+    asking[0] = True
     woken = _held(caplog, lambda: answers.append(bell(owner, after=start, wait=1)))
-    asking.join()
+    assert asking == [False], "the held wait never reached its registration"
     assert [i["kind"] for i in answers[0]["items"]] == ["inbox"]
     print(f"\nbell sql: idle deadline={idle} woken={woken}")  # noqa: T201
     assert idle < woken
