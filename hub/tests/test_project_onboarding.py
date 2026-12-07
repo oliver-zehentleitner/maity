@@ -296,6 +296,60 @@ def test_the_setting_keeps_a_copy_of_the_project_text_on_every_write_path(
     step(lambda: put(owner, {"check_in_with": "trust:admin"}))
 
 
+def old_patch(engine: Engine, body: dict[str, Any], by: str) -> None:
+    """A whole 0.1.4 `PATCH` of `settings.onboarding` with `body`, as c7a638b9 runs it
+    (`onboarding.replace_setting`, then `routes/briefings.from_onboarding`): the setting is
+    replaced with the fields sent (`briefing`, `check_in_with`), and when that changed it, the
+    setting's `briefing` (or a removal, for none or an empty one) is written as the next
+    `project` text."""
+    from maity_hub import briefing_texts
+
+    with hub_events.transaction(engine) as conn:
+        row = conn.execute(select(t.project)).one()
+        settings = dict(row.settings or {})
+        old = settings.get("onboarding")
+        content = {k: body[k] for k in ("briefing", "check_in_with") if body.get(k) is not None}
+        old_content = (
+            {k: v for k, v in old.items() if k in ("briefing", "check_in_with")}
+            if isinstance(old, dict)
+            else None
+        )
+        if content == old_content:
+            return
+        version = row.onboarding_version + 1
+        settings["onboarding"] = {**content, "version": version}
+        conn.execute(t.project.update().values(settings=settings, onboarding_version=version))
+        markdown = settings["onboarding"].get("briefing")
+        briefing_texts.write(conn, "project", row.id, "project", markdown or None, ("human", by))
+
+
+def test_a_whole_old_request_keeps_the_briefing_only_when_it_sends_it(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """The limited guarantee of the copy (docs/upgrade/0.1.5.md, "The way back"; hub/context/
+    briefings.md 6488d96d): a 0.1.4 hub after a rollback shows the copy as the setting's
+    briefing, and a change that sends it back, as 0.1.4's dashboard does, keeps the text; a
+    change that sends the setting without a briefing removes it, as 0.1.4 always did; the text
+    stays a version, and the upgrade page's step sets it again."""
+    assert flow.project_text(owner, "Kept.").status_code == 200
+    assert put(owner, {"check_in_with": "trust:admin"}).status_code == 200
+    shown_by_old = stored_onboarding(migrated)  # what a 0.1.4 GET returns: the stored value
+    assert shown_by_old["briefing"] == "Kept."
+    old_patch(migrated, {**shown_by_old, "check_in_with": "trust:owner"}, owner.id)
+    assert canonical(migrated) == "Kept."  # sent back with the change: kept
+    old_patch(migrated, {"check_in_with": "coordinator"}, owner.id)  # no briefing in the body
+    assert canonical(migrated) is None  # removed, as 0.1.4's replace always did
+    # The upgrade page's restore step: the newest version before the removal, set again.
+    versions = owner.get(
+        "/projects/maintainer/maity/briefings/versions", params={"text": "project"}
+    ).json()["items"]
+    assert versions[0]["markdown"] is None
+    text = next(item["markdown"] for item in versions if item["markdown"] is not None)
+    assert flow.project_text(owner, text).status_code == 200
+    assert canonical(migrated) == "Kept."
+    assert_mirrored(migrated)
+
+
 def onboarding_state(engine: Engine) -> tuple[int, int]:
     """The setting's version and how many `project_updated` events announced it."""
     with engine.connect() as conn:

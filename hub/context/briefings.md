@@ -175,10 +175,10 @@ first") reach them.
 **Id:** 6488d96d-1f5d-4c9b-9470-a033caaacece
 **Type:** decision
 **Type:** workaround
-**Status:** needs-review
+**Status:** active
 **Evidence:** confirmed
-**Source:** review finding on PR #2512 (second review leg, round 1: a 0.1.4 writer cleared the project briefing after a check-in-only edit, reproduced on a SQLite archive of the base); the lead's decision on the proposal, 2026-12-07 (card tsk-dm49920zkhdq)
-**Verification:** contradicted — review round 2 of #2512 ran the c7a638b9 route against the copy: a check-in-only `PATCH` sent without a briefing still removed the `project` text, because 0.1.4 replaces the setting from the request first (see "Limit" below)
+**Source:** review findings on PR #2512 (round 1: a 0.1.4 writer cleared the project briefing after a check-in-only edit; round 2: with the copy, a whole 0.1.4 request without a briefing still removes it; both reproduced on SQLite against the c7a638b9 route); the lead's decisions of 2026-12-07 on the two proposals (card tsk-dm49920zkhdq)
+**Verification:** corroborated — the limited guarantee below is what the round 2 reproduction showed and what the test of the whole 0.1.4 request in `hub/tests/test_project_onboarding.py` holds
 **Revisit when:** 0.1.6 drops the mirror
 **See:** briefings.md#the-packet-carries-the-layers-and-the-onboarding-setting-refuses-the-briefing-a-break-within-v1-without-a-transition — 53eaada3-8f9e-4884-9d8a-31a4106bb60c — as of 2026-12-07
 
@@ -192,31 +192,31 @@ copy. It is written silently: no version of the setting, no event. A project wit
 that gets a text gets `{"check_in_with": "coordinator"}` with the copy, which reads as the
 default on both versions.
 
-**Reason:** a 0.1.4 hub writes the setting's `briefing` (or a removal, for none or an empty
-one) as the next `project` text after any change of the onboarding setting, its check-in alone
-included (`routes/briefings.from_onboarding` at c7a638b9). Without the copy, after a rollback,
-or while 0.1.4 and 0.1.5 pods run side by side in a rolling deploy, an edit of the check-in on
-the old hub removed or overwrote the briefing the new one had written. With the copy equal,
-that write is a no-op (`briefing_texts.write` changes nothing for the same text, nor for a
-removal of a removed text). The mirror goes in 0.1.6, when no supported version reads the
-setting's briefing any more.
+**Reason:** a 0.1.4 `PATCH` of the onboarding setting replaces the setting with the fields it
+sends and then writes the setting's `briefing` (or a removal, for none or an empty one) as the
+next `project` text (`onboarding.replace_setting` and `routes/briefings.from_onboarding` at
+c7a638b9). Without the copy, a 0.1.4 hub after a rollback shows an empty briefing in its
+dashboard's onboarding form, and the next save there removes the briefing 0.1.5 had written.
+With the copy, 0.1.4 shows that briefing in the setting, so its dashboard, which sends the
+form's briefing back, and any client that sends back the setting it read keep it.
 
-**Limit (review round 2 of #2512):** the copy does not cover a whole 0.1.4 request. A 0.1.4
-`PATCH` first replaces the setting with the fields it sends and only then copies the setting's
-`briefing` back, so a change that sends the check-in without a briefing still removes the
-`project` text (`onboarding.replace_setting` and `routes/briefings.from_onboarding` at
-c7a638b9), as it always did on 0.1.4. What the copy does give: 0.1.4 shows the briefing in
-the setting again, so its dashboard, which sends the textarea back, and any client that sends
-back what it read keep it. Clients written for 0.1.5 send no briefing. No step on the 0.1.5
-side changes what a 0.1.4 instance does with such a request; the upgrade page names the rule
-for the time a 0.1.4 hub takes writes, and the removed text stays a version to restore. How to
-say the guarantee is open with the lead.
+**What it does not cover (round 2, the lead's ruling):** a 0.1.4 request that sends the
+setting without a briefing still removes the `project` text: that is 0.1.4's documented "the
+object replaces the previous one", and no step on the 0.1.5 side changes what a 0.1.4
+instance does with a request. Clients written for 0.1.5 send no briefing. So the guarantee is
+only: the upgrade uses the full stop of `deploy/scripts/helm-upgrade.sh`, so 0.1.4 and 0.1.5
+never write side by side; after a rollback, onboarding changes go through the 0.1.4 dashboard
+or carry the briefing, and open tabs are reloaded; a removed text stays a version, and
+`docs/upgrade/0.1.5.md` has the step that sets it again. An earlier version of this entry
+claimed the copy also covered a rolling deploy and every check-in change on 0.1.4; the round 2
+reproduction showed that was too much. The mirror goes in 0.1.6, when no supported version
+reads the setting's briefing any more.
 
-**Rejected alternative:** a reconcile step on the upgrade page only: copy every project's
-text into the setting by SQL before a downgrade, and change no check-in until then. It cannot
-cover a rolling deploy, where both versions write at once and there is no moment to act in; it
-needs JSON SQL that differs between PostgreSQL, MariaDB and SQLite; and 0.1.4 offers no API to
-restore the copy (re-saving the same `project` text there is a no-op that copies nothing).
+**Rejected alternative:** no copy and a reconcile step on the upgrade page only: copy every
+project's text into the setting by SQL before a downgrade, and change no check-in until then.
+It needs JSON SQL that differs between PostgreSQL, MariaDB and SQLite, relies on the operator
+running it before 0.1.4 takes a write, and 0.1.4 offers no API to restore the copy (re-saving
+the same `project` text there is a no-op that copies nothing).
 
 ## An agent with trust `outside` gets no project briefing layer
 
