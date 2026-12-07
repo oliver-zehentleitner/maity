@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 
-from maity_hub import clock, errors, forge, forge_access, probe
+from maity_hub import clock, errors, forge, probe
 from maity_hub.access import membership
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, engine_of, reader_of
@@ -46,14 +46,13 @@ def read_probe(
         commit = commit.lower()
     wanted = [("pr", str(pr) if pr else None), ("branch", branch), ("tag", tag)]
     wanted.append(("commit", commit))
-    admin = mine.may("project:admin")
-    confirmer = forge_access.is_confirmer(caller, project)
+    confirmer = errors.is_confirmer(caller, project)
 
     def refusal(reason: str, kind: str, ref: str) -> ApiError:
         """§11.4 by reader; `probe_unavailable` carries `details.last` as every one here does."""
         unanswered = confirmer and reason == errors.ORG_UNANSWERED
         details = _last(engine, project, kind, ref) if unanswered else None
-        return errors.forge_refusal(reason, admin=admin, confirmer=confirmer, details=details)
+        return errors.forge_refusal_for(caller, mine, reason, details=details)
 
     fg = reader_of(request).for_project(project.id)
     first_kind, first_ref = next((k, r) for k, r in wanted if r is not None)
@@ -73,8 +72,7 @@ def read_probe(
         except forge.ForgeUnavailableError as error:
             # Its visibility unread: no observation, `details.last` neither, as none read through
             # the link may be answered once it serves nothing.
-            retry = {"retry_at": clock.rfc3339(error.retry_at)} if error.retry_at else None
-            raise ApiError(503, "probe_unavailable", "the forge did not answer", retry) from None
+            raise errors.probe_unavailable(error.retry_at) from None
     shown: dict[str, Any] = {"pr": None, "branch": None, "tag": None, "commit": None}
     observations: list[probe.Observation | probe.CommitObservation] = []
     for kind, ref in wanted:
@@ -93,13 +91,10 @@ def read_probe(
         except forge.NotCoveredError as error:
             raise refusal(error.reason, kind, ref) from None
         except forge.ForgeUnavailableError as error:
-            details = _last(engine, project, kind, ref)
-            # A spent budget says when the forge is read again (§11.4).
-            if error.retry_at is not None:
-                details["retry_at"] = clock.rfc3339(error.retry_at)
-            raise ApiError(
-                503, "probe_unavailable", "the forge did not answer", details or None
-            ) from None
+            # The last observation, and while the budget is spent when the forge is read again
+            # (§11.4).
+            last = _last(engine, project, kind, ref)
+            raise errors.probe_unavailable(error.retry_at, last) from None
         observations.append(observation)
         if isinstance(observation, probe.CommitObservation):
             shown[kind] = observation.shown()

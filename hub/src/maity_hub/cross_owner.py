@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import namespace, proposals
+from maity_hub import agent_owners, namespace, proposals
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -31,28 +31,18 @@ KIND = "cross_owner_reports_to"
 HUB_REASONS = ("superseded", "member_removed", "owner_not_member")
 
 
-def owner_of(conn: Connection, row: Any) -> str | None:
-    """The human behind a member: an agent's profile owner, a human itself."""
-    if row.agent_id is None:
-        return str(row.human_id)
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
-    return None if owner is None else str(owner)
-
-
 def same_side(conn: Connection, member: Any, boss: Any) -> bool:
     """Whether `boss` is of `member`'s own owner, so that what the hub routes to a member's
-    boss reaches it (§6.2, "What the edge does"; §8.4): its owner (`owner_of`) is the owner of
+    boss reaches it (§6.2, "What the edge does"; §8.4): its owner (`human_behind`) is the owner of
     the agent it leads. An owner that cannot be resolved on either side counts as another
     owner. A human's own `reports_to` is never of another owner (§6.2, "Across owners"), so a
     human's boss whose owner resolves is on its side."""
-    side = owner_of(conn, boss)
+    side = agent_owners.human_behind(conn, boss)
     if side is None:
         return False
     if member.agent_id is None:
         return True
-    return owner_of(conn, member) == side
+    return agent_owners.human_behind(conn, member) == side
 
 
 def notice_boss(conn: Connection, member: Any) -> str | None:
@@ -78,8 +68,8 @@ def owners(conn: Connection, target: Any, boss: Any) -> tuple[str, str] | None:
     that owner (§6.2)."""
     if target.agent_id is None:
         return None
-    subordinate = owner_of(conn, target)
-    side = owner_of(conn, boss)
+    subordinate = agent_owners.human_behind(conn, target)
+    side = agent_owners.human_behind(conn, boss)
     if subordinate is None or side is None or subordinate == side:
         return None
     return subordinate, side
@@ -150,9 +140,11 @@ def join_waits(conn: Connection, row: Any) -> bool:
     if boss is None:
         return False
     owner = (
-        owner_of(conn, new_agent(row.agent_id)) if row.agent_id is not None else str(row.created_by)
+        agent_owners.human_behind(conn, new_agent(row.agent_id))
+        if row.agent_id is not None
+        else str(row.created_by)
     )
-    side = owner_of(conn, boss)
+    side = agent_owners.human_behind(conn, boss)
     return owner is not None and side is not None and owner != side
 
 
@@ -368,7 +360,7 @@ def may_withdraw(conn: Connection, row: Any, mine: Membership) -> bool | None:
     proposal = row.proposal or {}
     named = [proposal["target"], proposal["boss"]]
     sides = conn.execute(select(t.membership).where(t.membership.c.id.in_(named))).all()
-    owners = {owner_of(conn, side) for side in sides}
+    owners = {agent_owners.human_behind(conn, side) for side in sides}
     return True if mine.principal_id in owners or mine.principal_id == row.to_human else None
 
 

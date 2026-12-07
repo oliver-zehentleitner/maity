@@ -18,7 +18,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
-from urllib.parse import unquote_to_bytes
+from urllib.parse import unquote, unquote_to_bytes
 
 from sqlalchemy import Engine
 from sqlalchemy.exc import InterfaceError, OperationalError
@@ -171,6 +171,50 @@ class HubMiddleware:
         # Decided before anything is logged: the log masks every path there (§1.1).
         on_join_host = join_host.is_join_host(scope, self.settings)
         scope["state"]["on_join_host"] = on_join_host
+        # HSTS only on an answer that went out over TLS (§2.5): a plain-HTTP hub at home never
+        # tells a browser to insist on a TLS it does not have.
+        hsts = (
+            f"max-age={self.settings.hsts_max_age}".encode()
+            if origin.tls and self.settings.hsts_max_age
+            else None
+        )
+
+        async def refusing() -> Send:
+            """The `send` of a refusal answered before the decoded path is read: every header
+            of §1.1 that needs no path (`Maity-Server-Time`, `no-store`, `nosniff`, HSTS), and
+            `Maity-Web-Version` when the raw path, decoded as the server decodes it into `path`,
+            is under `/api/v1/` (`_header_path`); without a raw path there is none to tell it
+            by. Only this header is chosen from it: nothing is signed or routed by it."""
+            raw = scope.get("raw_path")
+            sent = _header_path(raw) if isinstance(raw, bytes) and raw else None
+            web = None if sent is None else await self._web_version(scope, sent, on_join_host)
+            return _noting_refusal(_with_headers(send, hsts=hsts, web=web), scope["state"])
+
+        raw_query: bytes = scope.get("query_string", b"")
+        # The query is matched raw and percent-decoded (§2.2): `mty1%2E…` too. It needs no
+        # body and no path, so it answers before every other answer here (a missing raw path,
+        # a maintenance window, a route limit, the forge webhook, an unknown path, a body over
+        # its cap): a credential leaked in the query is revoked whoever sends it, wherever to.
+        # The body is not read.
+        in_query = credentials.find_all(raw_query) + credentials.find_all(
+            unquote_to_bytes(raw_query)
+        )
+        if in_query:
+            await self._leaked(in_query, scope, receive, await refusing())
+            return
+
+        try:
+            caller.raw_path_of(scope)
+        except ApiError as error:
+            # A server that passes no request path as sent: no request is served from the decoded
+            # one (§2.2, `caller.raw_path_of`), which is read only after this. The body is not read.
+            log.error("refused %s: %s", scope.get("method"), error.message)
+            await error_response(error.status, error.code, error.message)(
+                scope, receive, await refusing()
+            )
+            _access(scope, error.status)
+            return
+
         path = scope.get("path", "")
         public: bytes | None = None
         if on_join_host and scope.get("method") in ("GET", "HEAD") and path == join_host.ICON_PATH:
@@ -190,44 +234,10 @@ class HubMiddleware:
                 # A public page may be cached; only the stored page's answer asks for it, the
                 # app shell of the same address stays `no-cache` (§16.9).
                 public = b"public, max-age=60"
-        # HSTS only on an answer that went out over TLS (§2.5): a plain-HTTP hub at home never
-        # tells a browser to insist on a TLS it does not have.
-        hsts = (
-            f"max-age={self.settings.hsts_max_age}".encode()
-            if origin.tls and self.settings.hsts_max_age
-            else None
-        )
-        # Every API answer (§1.1); on the join host only the exchange, which answers as
-        # `POST /api/v1/join/{token}` does, never the redirects and `404`s there.
-        if (
-            join_host.TOKEN_PATH.match(path) is not None and scope.get("method") == "POST"
-            if on_join_host
-            else path.startswith("/api/v1/")
-        ):
-            kept = shell.kept_web_version(self.settings.web_dir)
-            # The walk over the files reads the disk: off the event loop.
-            web = (
-                await run_in_threadpool(shell.web_version, self.settings.web_dir)
-                if kept is shell.STALE
-                else kept if isinstance(kept, str) else None
-            )
-        else:
-            web = None
+        web = await self._web_version(scope, path, on_join_host)
         send = _noting_refusal(
             _with_headers(send, public=public, hsts=hsts, web=web), scope["state"]
         )
-
-        raw_query: bytes = scope.get("query_string", b"")
-        # The query is matched raw and percent-decoded (§2.2): `mty1%2E…` too. It needs no
-        # body, so it answers before every other answer here (a maintenance window, a route
-        # limit, the forge webhook, an unknown path, a body over its cap): a credential leaked
-        # in the query is revoked whoever sends it, wherever to. The body is not read.
-        in_query = credentials.find_all(raw_query) + credentials.find_all(
-            unquote_to_bytes(raw_query)
-        )
-        if in_query:
-            await self._leaked(in_query, scope, receive, send)
-            return
 
         if await self._maintenance_refused(scope, receive, send, path):
             return
@@ -347,28 +357,32 @@ class HubMiddleware:
         finally:
             _access(scope, status)
 
+    async def _web_version(self, scope: Scope, path: str, on_join_host: bool) -> str | None:
+        """The `Maity-Web-Version` of an answer to `path` (§1.1): every API answer; on the join
+        host only the exchange, which answers as `POST /api/v1/join/{token}` does, never the
+        redirects and `404`s there. None for any other path, or a hub without a dashboard."""
+        if not (
+            join_host.TOKEN_PATH.match(path) is not None and scope.get("method") == "POST"
+            if on_join_host
+            else path.startswith("/api/v1/")
+        ):
+            return None
+        kept = shell.kept_web_version(self.settings.web_dir)
+        if kept is shell.STALE:
+            # The walk over the files reads the disk: off the event loop.
+            return await run_in_threadpool(shell.web_version, self.settings.web_dir)
+        return kept if isinstance(kept, str) else None
+
     async def _precheck(self, scope: Scope) -> Response | None:
         """The refusal for a caller whom no body could authenticate (`caller.precheck`), or
         None. When the database cannot answer, None: the call fails as any other does."""
-        request = Request(scope)
-        facts = caller.RequestFacts(
-            method=scope.get("method", ""),
-            raw_path=scope.get("raw_path") or scope.get("path", "").encode(),
-            path=scope.get("path", ""),
-            raw_query=scope.get("query_string", b""),
-            headers={k.lower(): v for k, v in request.headers.items()},
-            cookies=dict(request.cookies),
-            body=b"",
-            origin=scope["state"]["origin"],
-            allow_plain_http=self.settings.allow_plain_http,
-            cli_install=self.settings.cli_install,
-        )
-
-        def run() -> None:
-            with self.engine.begin() as conn:
-                caller.precheck(conn, facts)
-
         try:
+            facts = caller.RequestFacts.from_scope(scope, self.settings)  # no body read yet
+
+            def run() -> None:
+                with self.engine.begin() as conn:
+                    caller.precheck(conn, facts)
+
             await run_in_threadpool(retrying, run)
         except ApiError as error:
             return error_response(
@@ -618,6 +632,15 @@ def _content_length(scope: Scope) -> int | None:
             except ValueError:
                 return None
     return None
+
+
+def _header_path(raw_path: bytes) -> str:
+    """`raw_path` decoded as uvicorn decodes it into `scope["path"]` (`unquote` of the ASCII
+    text, `protocols/http/h11_impl.py` and `httptools_impl.py`), so an early refusal chooses
+    `Maity-Web-Version` on the same path an ordinary answer does: `/%61pi/v1/…` is under
+    `/api/v1/`. A byte outside ASCII, which uvicorn never passes, is read as Latin-1 instead of
+    failing; `unquote` replaces what is not UTF-8. For that header only."""
+    return unquote(raw_path.decode("latin-1"))
 
 
 def _unrouted(scope: Scope) -> bool:

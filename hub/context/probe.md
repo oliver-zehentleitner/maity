@@ -442,7 +442,14 @@ How the owner check of §11.4 is built (`forge_links.py`, `forge_access.py`):
 - The reasons such a link gives (`errors.ORG_*`) are the hub's own and
   never reach an answer as they are: every reader answers them through
   `errors.forge_refusal`, which knows who is the human in
-  `confirmed_by` (that human themselves, never their agent).
+  `confirmed_by` (that human themselves, never their agent); each route
+  calls it as `errors.forge_refusal_for`, with `views` and the probe's
+  `details.last` as arguments (tsk-dkppa5fzgcec). The operator's-token
+  visibility check after such a link (`require_covered`) is mapped
+  separately by the probe and by §11.3, on purpose: they answer
+  differently (`views`, `_spent`'s message, `ktw_unavailable` for a
+  visibility without `retry_at`, and when they ask at all), so one shared
+  mapping would change one route's answer.
 - The source choice is kept no longer than the link's check: until 10
   minutes after its success while it serves, until its next check is
   due while it does not, besides the usual 10 minutes and key.

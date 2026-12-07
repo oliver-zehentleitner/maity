@@ -188,7 +188,12 @@ segment of a join-host path (above), as `…`. The server's default access log i
   when, and only when, a file of the dashboard changes (its `index.html`
   or a file it loads under `/assets/`; the landing page's own files,
   §16.7, are not part of it), so a hub release that changes no such file
-  keeps the value. A hub that serves no dashboard sends none. The app
+  keeps the value. A hub that serves no dashboard sends none. The one
+  exception is a request whose server passed no raw request path (§2.2),
+  whichever answer it gets: the query check's `400
+  credential_in_payload` (§2.2) or the `500 internal`. Neither carries
+  it, since with no path as sent the hub does not tell whether the
+  request is under `/api/v1/`. The app
   shell carries the same value (§16.11). The dashboard compares the two
   for equality only: an answer with another value tells an open page
   that a newer dashboard has been deployed, and the page offers a
@@ -809,7 +814,12 @@ hub stores, so the hub verifies signatures and bearer presentations from
 one stored verifier and never holds the secret. The hub canonicalises
 over the raw request target it received (the ASGI `raw_path` and query
 string, before any normalisation); the CLI sends paths as it built them
-and never relies on a proxy to rewrite them. Signatures are compared in
+and never relies on a proxy to rewrite them. A server that passes no raw
+request path (an empty or missing ASGI `raw_path`) has every request that
+passes the query check (§2.2, "The hub refuses any request body or query
+string": that check still answers first, and revokes as there) refused
+with `500 internal`, the message naming that cause; the hub never falls
+back to the decoded path. Signatures are compared in
 constant time.
 
 For the signed path the verifier is the signing key. Sealing it at rest

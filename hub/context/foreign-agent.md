@@ -149,3 +149,40 @@ decided so: it is the owner of that very agent who agrees to exactly the values 
   who also holds `members:admin` asks the agent's owner even for a member of its reach; only a `line:lead`
   caller without `members:admin` changes another owner's agent in its reach at once. Rejected: checking the
   reach for an admin caller too; the admin and the line paths stay apart as in §2.3.
+
+## An agent's owner is read in one place, and each caller keeps the answer it had for a human row or an unknown id
+
+**Id:** 2caafd17-c1b8-401c-b45d-bcd51559cbd8
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-k99tjt34dzhd (audit round 6, duplication), its findings notes, and the lead's go of 2026-12-07 on them
+**Revisit when:** a card sets out to give the readers one answer for an unknown agent id or a human row, with its own reasoning
+
+`agent_owners` holds the one reader of `agent_profile.owner_id`, in four forms. They are the
+same for an agent (its profile owner, deleted profile included, membership not asked, so an
+outsider's agent answers its outside owner) and differ only where the callers had differed:
+- `owner_of(conn, agent_id)` gives None for None or an unknown id.
+- `owners_of` is the same for many ids in one read.
+- `require_owner` raises `NoResultFound` for an unknown id or None.
+- `human_behind(conn, row)` is a human row's own human, and an agent's `owner_of`. This is the
+  contract's "for a human boss, that human" (docs/api.md §6.2, "Across owners"), where "humans have no
+  owner".
+
+Three public `owner_of` functions and several inline reads gave a human row three answers
+(raise, itself, None) and an unknown id two (raise, None). Every caller now calls the form that
+gives the answer it gave before, the unreachable ones included: the raising sites
+(`agent_owners.is_outside` and the outside-boss checks, `group_chats`, `preferences`) call
+`require_owner`; `claim_requests` and `memory` call `owner_of`, which keeps None for a human
+row; the old `cross_owner.owner_of` callers call `human_behind`.
+
+**Reason:** the lead's ruling: a deduplication changes no answer, not even one no caller reaches
+today. A later card that wants one answer decides that with its own reasoning.
+
+**Rejected alternatives:**
+- One reader with None everywhere. The raising sites would decide instead of failing; for
+  `is_outside`, None reads as "outside", which isolates the agent.
+- `human_behind` for `claim_requests` and `memory` too. A human row would answer itself instead
+  of None; that is unreachable today, but it is a different answer.
+- Keeping `cross_owner.owner_of` as an alias of `human_behind`. The lead preferred moving its
+  call sites.
