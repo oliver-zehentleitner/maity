@@ -14,6 +14,7 @@ import fakehub
 import pytest
 
 from maity import cli, hub, state
+from maity import session as session_module
 
 EVENTS = ("GET", "/api/v1/projects/oliver/maity/events")
 NONCE_REUSED = (
@@ -41,14 +42,14 @@ def test_wait_reads_on_after_a_redelivered_long_poll(
         return 200, {"items": [{"seq": 18, "kind": "message"}], "cursor": 18}
 
     fake.routes[EVENTS] = response
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60"]) == session_module.EXIT_OK
     assert [e["seq"] for e in json.loads(capsys.readouterr().out)] == [18]
     assert len(nonces) == 2 and nonces[0] != nonces[1]  # signed again, with a new nonce
 
 
 def test_a_get_is_sent_again_only_once(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[EVENTS] = lambda seen: NONCE_REUSED
-    session = cli.Session(cli.NO_OPTIONS)
+    session = session_module.Session(session_module.NO_OPTIONS)
     with pytest.raises(hub.HubError) as raised:
         session.client.call("GET", session.project_path("events"), timeout=5)
     assert raised.value.code == "nonce_reused"
@@ -69,7 +70,7 @@ def test_only_a_401_nonce_reused_sends_a_get_again(
 ) -> None:
     error = {"error": {"code": code, "message": "refused", "details": {}}}
     fake.routes[EVENTS] = lambda seen: (status, error)
-    session = cli.Session(cli.NO_OPTIONS)
+    session = session_module.Session(session_module.NO_OPTIONS)
     with pytest.raises(hub.HubError) as raised:
         session.client.call("GET", session.project_path("events"), timeout=5)
     assert (raised.value.status, raised.value.code) == (status, code)
@@ -82,7 +83,7 @@ def test_a_write_is_not_sent_again(
     fake.routes[("POST", "/api/v1/projects/oliver/maity/requests")] = lambda seen: NONCE_REUSED
     args = ["ask", "Merge #12?", "--to", "human", "--class", "decision"]
     args += ["--option", "yes", "--option", "no"]
-    assert cli.main(args) != cli.EXIT_OK
+    assert cli.main(args) != session_module.EXIT_OK
     assert "nonce_reused" in capsys.readouterr().err
     assert len([s for s in fake.signed() if s.path.endswith("/requests")]) == 1
 
@@ -91,7 +92,7 @@ def test_the_repeat_gets_only_what_is_left_of_the_timeout(
     joined: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake.routes[EVENTS] = lambda seen: NONCE_REUSED
-    session = cli.Session(cli.NO_OPTIONS)
+    session = session_module.Session(session_module.NO_OPTIONS)
     real = time.monotonic
 
     def clock() -> float:  # once the first attempt reached the hub, its 5 seconds are gone

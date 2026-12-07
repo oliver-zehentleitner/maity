@@ -12,7 +12,9 @@ from typing import Any
 import pytest
 from maity_runner import config, supervisor, workspace
 
-from maity import cli, hub, names, onboarding, state
+from maity import hub, names, onboarding, state
+from maity import session as session_module
+from maity.commands import join as join_module
 from maity.runner import scratchop
 
 REPO = Path(names.__file__).resolve().parents[3]
@@ -416,8 +418,8 @@ def test_what_is_no_project_header(value: str) -> None:
     assert not hub.HEADER_PROJECT.fullmatch(value)
 
 
-# `cli._PAGE_HANDLE`: the join page's row names the agent's handle, 2 to 31 characters: the
-# profile's own, or the one the exchange is about to create.
+# `commands.join._PAGE_HANDLE`: the join page's row names the agent's handle, 2 to 31
+# characters: the profile's own, or the one the exchange is about to create.
 
 
 @pytest.mark.parametrize(
@@ -429,7 +431,7 @@ def test_the_join_page_s_handle_row_takes_a_handle_of_two_to_31_characters(
     handle: str, found: bool
 ) -> None:
     page = f"| Field | Value |\n| Your handle | `{handle}` |\n| Project | `x` |\n"
-    match = cli._PAGE_HANDLE.search(page)
+    match = join_module._PAGE_HANDLE.search(page)
     assert (match is not None) is found
     if match:
         assert match.group(1) == handle
@@ -445,18 +447,18 @@ def test_a_join_page_whose_handle_is_too_long_leaves_the_refusal_as_it_was(
         page = f"| Your handle | `{handle}` |\n"
         monkeypatch.setattr(hub, "get_text", lambda _target, page=page: page)
         if derived:
-            directory = cli._identity_dir("https://hub.example/join/x", "t", outside)
+            directory = join_module._identity_dir("https://hub.example/join/x", "t", outside)
             assert directory.name == handle
         else:
             with pytest.raises(state.StateError) as refused:
-                cli._identity_dir("https://hub.example/join/x", "t", outside)
+                join_module._identity_dir("https://hub.example/join/x", "t", outside)
             assert refused.value is outside
 
 
-# `cli.Session.project`: the full name kept in state.
+# `session.Session.project`: the full name kept in state.
 
 
-class _Session(cli.Session):
+class _Session(session_module.Session):
     def __init__(self, data: dict[str, Any]) -> None:
         self.data = data
         self.saved = 0

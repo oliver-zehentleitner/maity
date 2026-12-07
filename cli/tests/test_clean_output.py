@@ -22,6 +22,8 @@ import pytest
 from conftest import posix
 
 from maity import cli, ghpr, hub, pointer
+from maity import session as session_module
+from maity.commands import common as common_module
 
 EVIL = "a\x1b[2J\x1b[31mb\x1b]52;c;aGk=\x07c\x1b]0;title\x07d\x9b31me\x07f"
 RAW = ("\x1b", "\x07", "\x9b")
@@ -66,7 +68,7 @@ def test_a_refusal_from_maity_api_reaches_stderr_cleaned(
 ) -> None:
     error = {"code": "conflict", "message": EVIL, "details": {}}
     fake.routes[("GET", "/api/v1/projects/oliver/maity/x")] = lambda s: (409, {"error": error})
-    assert cli.main(["api", "GET", "/projects/oliver/maity/x"]) != cli.EXIT_OK
+    assert cli.main(["api", "GET", "/projects/oliver/maity/x"]) != session_module.EXIT_OK
     out = output(capsys)
     assert_clean(out)
     assert "a\\x1b[2J\\x1b[31mb" in out
@@ -79,7 +81,7 @@ def test_maity_api_prints_a_text_answer_cleaned(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("GET", "/api/v1/projects/oliver/maity/rules")] = lambda s: (200, EVIL + "\nl2\n")
-    assert cli.main(["api", "GET", "/projects/oliver/maity/rules"]) == cli.EXIT_OK
+    assert cli.main(["api", "GET", "/projects/oliver/maity/rules"]) == session_module.EXIT_OK
     captured = capsys.readouterr()
     assert_clean(captured.out + captured.err)
     assert captured.out.endswith("f\nl2\n")
@@ -93,7 +95,7 @@ def test_maity_help_prints_the_hub_help_cleaned(
 ) -> None:
     monkeypatch.setenv("MAITY_STATE_DIR", str(tmp_path / "no-state"))  # before a join
     fake.help_text = "# Maity help\n" + EVIL + "\n"
-    assert cli.main(["help", "--hub", fake.url]) == cli.EXIT_OK
+    assert cli.main(["help", "--hub", fake.url]) == session_module.EXIT_OK
     captured = capsys.readouterr()
     assert_clean(captured.out + captured.err)
     assert captured.out.startswith("# Maity help\na\\x1b[2J")
@@ -113,7 +115,7 @@ def test_join_prints_the_exchange_headers_cleaned(
 
     monkeypatch.setattr(hub, "exchange", exchange)
     url = f"{fake.url}/join/{fakehub.TOKEN}"
-    assert cli.main(["join", url, "--code", fakehub.CODE, "--no-resume"]) == cli.EXIT_OK
+    assert cli.main(["join", url, "--code", fakehub.CODE, "--no-resume"]) == session_module.EXIT_OK
     out = output(capsys)
     assert_clean(out)
     assert "joined a\\x1b[2J" in out
@@ -143,7 +145,7 @@ def test_runner_pair_prints_the_exchange_headers_cleaned(
     url = f"{fake.url}/r/{fakehub.PAIR_TOKEN}"
     from maity_runner import cli as runner_cli
 
-    assert runner_cli.main(["pair", url, "--code", fakehub.PAIR_CODE]) == cli.EXIT_OK
+    assert runner_cli.main(["pair", url, "--code", fakehub.PAIR_CODE]) == session_module.EXIT_OK
     out = output(capsys)
     assert_clean(out)
     assert "paired as runner a\\x1b[2J" in out and "\\x07f, sample" in out
@@ -226,7 +228,7 @@ def test_join_pointer_with_a_linked_agents_md_writes_nothing_and_prints_the_bloc
     url = f"{fake.url}/join/{fakehub.TOKEN}"
     code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
     err = capsys.readouterr().err
-    assert code == cli.EXIT_OK, err
+    assert code == session_module.EXIT_OK, err
     assert outside.read_text() == "keep me\n"
     assert "not written" in err and "symbolic link" in err
     assert pointer.BLOCK in err
@@ -250,7 +252,7 @@ def test_a_kept_upload_after_a_5xx_is_named_cleaned(
     fake.routes[("POST", f"{P}/events")] = lambda s: (
         504, {"error": {"code": "gateway", "message": "g", "details": {}}})  # fmt: skip
     argv = ["say", "all", "x", "--type", "notice", "--attach", str(tmp_path / "a.txt")]
-    assert cli.main(argv) == cli.EXIT_ERROR
+    assert cli.main(argv) == session_module.EXIT_ERROR
     out = output(capsys)
     assert_clean(out)
     assert "its attachments: a\\x1b[2J" in out
@@ -265,7 +267,7 @@ def test_an_upload_still_pending_after_a_refusal_is_named_cleaned(
         422, {"error": {"code": "invalid", "message": "i", "details": {}}})  # fmt: skip
     # no DELETE route for that id: the fake hub answers 404, so the upload stays pending
     argv = ["say", "all", "x", "--type", "notice", "--attach", str(tmp_path / "a.txt")]
-    assert cli.main(argv) == cli.EXIT_ERROR
+    assert cli.main(argv) == session_module.EXIT_ERROR
     out = output(capsys)
     assert_clean(out)
     assert "still pending (they expire after 24 hours): a\\x1b[2J" in out
@@ -281,7 +283,9 @@ def test_a_post_that_fails_otherwise_names_its_uploads_cleaned(
         raise RuntimeError("connection dropped")
 
     with pytest.raises(RuntimeError):
-        cli._post_with(cli.Session(cli.NO_OPTIONS), [str(tmp_path / "a.txt")], post)
+        common_module._post_with(
+            session_module.Session(session_module.NO_OPTIONS), [str(tmp_path / "a.txt")], post
+        )
     out = output(capsys)
     assert_clean(out)
     assert "its attachments: a\\x1b[2J" in out
@@ -343,7 +347,7 @@ def test_join_pointer_prints_the_block_when_opening_the_file_fails(
     url = f"{fake.url}/join/{fakehub.TOKEN}"
     code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
     err = capsys.readouterr().err
-    assert code == cli.EXIT_OK, err
+    assert code == session_module.EXIT_OK, err
     assert "not written" in err and "Permission denied" in err and pointer.BLOCK in err
     assert err.count(pointer.PROJECT_CHANNEL) == 1  # the block's own, not again after it
 
@@ -379,7 +383,7 @@ def test_release_show_prints_the_summary_and_checklist_cleaned(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("GET", f"{P}/tasks/rel-1")] = lambda s: (200, EVIL_RELEASE)
-    assert cli.main(["release", "show", "rel-1"]) == cli.EXIT_OK
+    assert cli.main(["release", "show", "rel-1"]) == session_module.EXIT_OK
     captured = capsys.readouterr()
     assert_clean(captured.out + captured.err)
     lines = captured.out.splitlines()
@@ -399,7 +403,7 @@ def test_release_show_json_keeps_the_hub_data(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("GET", f"{P}/tasks/rel-1")] = lambda s: (200, EVIL_RELEASE)
-    assert cli.main(["release", "show", "rel-1", "--json"]) == cli.EXIT_OK
+    assert cli.main(["release", "show", "rel-1", "--json"]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert_clean(out)  # `_print_json` escapes, and the JSON reads back as sent
     assert json.loads(out)["release"]["checklist"][0]["text"] == EVIL + "\nfake line"
@@ -410,7 +414,7 @@ def test_release_list_prints_each_summary_line_cleaned(
 ) -> None:
     card = {**EVIL_RELEASE, "id": EVIL, "status": EVIL}
     fake.routes[("GET", f"{P}/tasks")] = lambda s: (200, {"items": [card], "next_cursor": None})
-    assert cli.main(["release", "list"]) == cli.EXIT_OK
+    assert cli.main(["release", "list"]) == session_module.EXIT_OK
     captured = capsys.readouterr()
     assert_clean(captured.out + captured.err)
     assert captured.out.startswith("a\\x1b[2J")
@@ -423,7 +427,7 @@ def test_release_tick_names_the_card_cleaned(
     fake.routes[("GET", f"{P}/tasks")] = lambda s: (200, {"items": [card], "next_cursor": None})
     fake.routes[("POST", f"{P}/tasks/{hub.segment(EVIL)}/checklist/chk-1")] = lambda s: (
         200, card)  # fmt: skip
-    assert cli.main(["release", "tick", "chk-1"]) == cli.EXIT_OK
+    assert cli.main(["release", "tick", "chk-1"]) == session_module.EXIT_OK
     captured = capsys.readouterr()
     assert_clean(captured.out + captured.err)
     assert captured.out.startswith("ticked chk-1 on a\\x1b[2J")
@@ -454,14 +458,14 @@ def test_status_lines_show_hub_fields_cleaned(
     shown: str,
 ) -> None:
     fake.routes[(route[0], P + route[1])] = lambda s: (200, answer)
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     captured = capsys.readouterr()
     assert_clean(captured.out + captured.err)
     assert captured.out.startswith(shown) and captured.out.count("\n") == 1
 
 
 def test_err_shows_escapes_and_keeps_its_own_lines(capsys: pytest.CaptureFixture[str]) -> None:
-    cli._err("first " + EVIL + "\nsecond")
+    session_module._err("first " + EVIL + "\nsecond")
     err = capsys.readouterr().err
     assert_clean(err)
     assert (
@@ -489,7 +493,7 @@ def test_join_pointer_refuses_claude_md_when_looking_it_up_fails(
     url = f"{fake.url}/join/{fakehub.TOKEN}"
     code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
     err = capsys.readouterr().err
-    assert code == cli.EXIT_OK, err
+    assert code == session_module.EXIT_OK, err
     assert "wrote the Maity pointer block into" in err  # AGENTS.md is still written
     assert "not written" in err and "CLAUDE.md could not be written (Permission denied)" in err
     assert pointer.BLOCK in err

@@ -15,6 +15,7 @@ import pytest
 from conftest import git
 
 from maity import __version__, cli, proc, versioninfo
+from maity import parser as parser_module
 
 
 @pytest.fixture
@@ -196,7 +197,7 @@ def test_version_discovery_runs_only_when_version_is_requested(
         return "maity test (build test)"
 
     monkeypatch.setattr(versioninfo, "version_text", render)
-    cli.build_parser()
+    parser_module.build_parser()
     assert calls == []
     with pytest.raises(SystemExit) as exited:
         cli.main(["--version"])

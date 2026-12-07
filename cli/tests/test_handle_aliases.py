@@ -11,6 +11,7 @@ import fakehub
 import pytest
 
 from maity import cli, onboarding
+from maity import session as session_module
 
 P = "/api/v1/projects/oliver/maity"
 MEMBERS: list[dict[str, Any]] = [
@@ -45,20 +46,20 @@ MEMBERS: list[dict[str, Any]] = [
     ],
 )
 def test_resolve_member(which: str, member: str) -> None:
-    assert cli.resolve_member(MEMBERS, which) == member
+    assert session_module.resolve_member(MEMBERS, which) == member
 
 
 @pytest.mark.parametrize("which", ["agent-b", "builder"])
 def test_several_candidates_are_refused_with_their_names(which: str) -> None:
-    with pytest.raises(cli.CommandError) as exc:
-        cli.resolve_member(MEMBERS, which)
+    with pytest.raises(session_module.CommandError) as exc:
+        session_module.resolve_member(MEMBERS, which)
     assert "could mean anna/" in str(exc.value)
 
 
 def test_an_unknown_name_is_refused_or_passed_on() -> None:
-    with pytest.raises(cli.CommandError):
-        cli.resolve_member(MEMBERS, "nobody")
-    assert cli.resolve_member(MEMBERS, "nobody", strict=False) == "nobody"
+    with pytest.raises(session_module.CommandError):
+        session_module.resolve_member(MEMBERS, "nobody")
+    assert session_module.resolve_member(MEMBERS, "nobody", strict=False) == "nobody"
 
 
 @pytest.fixture
@@ -70,9 +71,9 @@ def test_say_to_a_former_handle_and_an_instance(
     joined: Path, fake: fakehub.FakeHub, members: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("POST", f"{P}/events")] = lambda s: (201, {"seq": 7})
-    assert cli.main(["say", "agent-a", "hi", "--type", "notice"]) == cli.EXIT_OK
+    assert cli.main(["say", "agent-a", "hi", "--type", "notice"]) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["to"] == "agt-a"
-    assert cli.main(["say", "lead#wqe2", "hi", "--type", "notice"]) == cli.EXIT_OK
+    assert cli.main(["say", "lead#wqe2", "hi", "--type", "notice"]) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["to"] == "agt-a#wqe2"
     assert "sent notice to agt-a#wqe2" in capsys.readouterr().out
 
@@ -81,15 +82,15 @@ def test_say_to_your_humans_handle_is_the_chat(
     joined: Path, fake: fakehub.FakeHub, members: None
 ) -> None:
     fake.routes[("POST", f"{P}/conversations/agt-b/messages")] = lambda s: (201, {"seq": 9})
-    assert cli.main(["resume"]) == cli.EXIT_OK  # the owner is hum-1
-    assert cli.main(["say", "oz", "done"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK  # the owner is hum-1
+    assert cli.main(["say", "oz", "done"]) == session_module.EXIT_OK
     assert fake.signed()[-1].path == f"{P}/conversations/agt-b/messages"
 
 
 def test_say_to_an_ambiguous_handle_sends_nothing(
     joined: Path, fake: fakehub.FakeHub, members: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["say", "agent-b", "hi", "--type", "notice"]) == cli.EXIT_ERROR
+    assert cli.main(["say", "agent-b", "hi", "--type", "notice"]) == session_module.EXIT_ERROR
     assert "agent-b could mean anna/agent-b, oliver/agent-b" in capsys.readouterr().err
     assert [s.method for s in fake.signed()] == ["GET"]
 
@@ -97,15 +98,15 @@ def test_say_to_an_ambiguous_handle_sends_nothing(
 def test_tokens_are_not_looked_up(joined: Path, fake: fakehub.FakeHub, members: None) -> None:
     fake.routes[("POST", f"{P}/events")] = lambda s: (201, {"seq": 7})
     for to in ("all", "role:reviewer", "trust:admin"):
-        assert cli.main(["say", to, "hi", "--type", "notice"]) == cli.EXIT_OK
+        assert cli.main(["say", to, "hi", "--type", "notice"]) == session_module.EXIT_OK
     assert [s.method for s in fake.signed()] == ["POST"] * 3
 
 
 def test_ask_to_a_handle(joined: Path, fake: fakehub.FakeHub, members: None) -> None:
     fake.routes[("POST", f"{P}/requests")] = lambda s: (201, {"id": "req-1"})
-    assert cli.main(["ask", "Go?", "--to", "anna", "--class", "info"]) == cli.EXIT_OK
+    assert cli.main(["ask", "Go?", "--to", "anna", "--class", "info"]) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["to"] == "hum-2"
-    assert cli.main(["ask", "Go?", "--to", "owner", "--class", "info"]) == cli.EXIT_OK
+    assert cli.main(["ask", "Go?", "--to", "owner", "--class", "info"]) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["to"] == "owner"
 
 
@@ -113,7 +114,7 @@ def test_takeover_to_a_former_handle(joined: Path, fake: fakehub.FakeHub, member
     fake.routes[("GET", f"{P}/tasks/tsk-4")] = lambda s: (200, {"id": "tsk-4"})
     fake.routes[("POST", f"{P}/tasks/tsk-4/takeover")] = lambda s: (201, {"id": "tko-1"})
     argv = ["takeover", "tsk-4", "--reason", "silent", "--to", "agent-a#k7mq", "--json"]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["to"] == "agt-a#k7mq"
 
 
@@ -121,7 +122,10 @@ def test_answer_on_behalf_of_a_former_handle(
     joined: Path, fake: fakehub.FakeHub, members: None
 ) -> None:
     fake.routes[("POST", f"{P}/requests/req-1/answer")] = lambda s: (200, {"status": "answered"})
-    assert cli.main(["answer", "req-1", "--text", "yes", "--on-behalf-of", "oz"]) == cli.EXIT_OK
+    assert (
+        cli.main(["answer", "req-1", "--text", "yes", "--on-behalf-of", "oz"])
+        == session_module.EXIT_OK
+    )
     assert fake.signed()[-1].json()["on_behalf_of"] == "hum-1"
 
 
@@ -129,7 +133,7 @@ def test_placement_by_a_former_handle(joined: Path, fake: fakehub.FakeHub, membe
     placement = {"id": "plc-3", "agent": {"id": "agt-a", "handle": "lead"}}
     fake.routes[("GET", f"{P}/placements")] = lambda s: (200, {"items": [placement]})
     fake.routes[("POST", f"{P}/placements/plc-3/restart")] = lambda s: (200, placement)
-    assert cli.main(["placement", "restart", "agent-a"]) == cli.EXIT_OK
+    assert cli.main(["placement", "restart", "agent-a"]) == session_module.EXIT_OK
     assert fake.signed()[-1].path == f"{P}/placements/plc-3/restart"
 
 
@@ -157,7 +161,7 @@ def test_say_takes_the_message_before_or_after_the_options(
     joined: Path, fake: fakehub.FakeHub, argv: list[str]
 ) -> None:
     fake.routes[("POST", f"{P}/events")] = lambda s: (201, {"seq": 7})
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     sent = fake.signed()[-1].json()
     assert (sent["to"], sent["body"]) == ("agt-a", "hi there")
 
@@ -174,7 +178,7 @@ def test_say_takes_the_message_before_or_after_the_options(
 def test_anything_else_left_over_is_still_an_error(joined: Path, argv: list[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         cli.main(argv)
-    assert exc.value.code == cli.EXIT_USAGE
+    assert exc.value.code == session_module.EXIT_USAGE
 
 
 def test_placement_resolves_the_member_list_before_the_placements(
@@ -184,19 +188,19 @@ def test_placement_resolves_the_member_list_before_the_placements(
     # placement of agt-y, which carries no handle "oliver" anyway, is never picked by it.
     placed = {"id": "plc-9", "agent": {"id": "agt-y", "handle": "anna-bot"}}
     fake.routes[("GET", f"{P}/placements")] = lambda s: (200, {"items": [placed]})
-    assert cli.main(["placement", "stop", "oliver"]) == cli.EXIT_ERROR
+    assert cli.main(["placement", "stop", "oliver"]) == session_module.EXIT_ERROR
     assert "no single active placement for oliver (hum-1)" in capsys.readouterr().err
     # Two members named agent-b, only one of them placed: refused, never the placed one.
     placed = {"id": "plc-8", "agent": {"id": "agt-b", "handle": "agent-b"}}
     fake.routes[("GET", f"{P}/placements")] = lambda s: (200, {"items": [placed]})
-    assert cli.main(["placement", "stop", "agent-b"]) == cli.EXIT_ERROR
+    assert cli.main(["placement", "stop", "agent-b"]) == session_module.EXIT_ERROR
     assert "agent-b could mean anna/agent-b, oliver/agent-b" in capsys.readouterr().err
     # A current handle in a placement does not beat another member's alias: "builder" is
     # agt-x's and agt-z's alias, so a placement whose agent is now called "builder" is not
     # picked silently.
     placed = {"id": "plc-7", "agent": {"id": "agt-x", "handle": "builder"}}
     fake.routes[("GET", f"{P}/placements")] = lambda s: (200, {"items": [placed]})
-    assert cli.main(["placement", "restart", "builder"]) == cli.EXIT_ERROR
+    assert cli.main(["placement", "restart", "builder"]) == session_module.EXIT_ERROR
     assert [s.method for s in fake.signed()].count("POST") == 0
     assert [s.method for s in fake.signed()].count("PATCH") == 0
 
@@ -210,10 +214,10 @@ def test_an_agent_with_several_placements_is_named_with_its_instance(
         {"id": "plc-2", "instance": "k7mq", "agent": {"id": "agt-y", "handle": "anna-bot"}},
     ]
     fake.routes[("GET", f"{P}/placements")] = lambda s: (200, {"items": two})
-    assert cli.main(["placement", "stop", "agt-y"]) == cli.EXIT_ERROR
+    assert cli.main(["placement", "stop", "agt-y"]) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "runs on more than one placement" in err and "plc-1" in err and "plc-2" in err
     assert [s.method for s in fake.signed()].count("PATCH") == 0
     fake.routes[("PATCH", f"{P}/placements/plc-2")] = lambda s: (200, two[1])
-    assert cli.main(["placement", "stop", "agt-y#k7mq"]) == cli.EXIT_OK
+    assert cli.main(["placement", "stop", "agt-y#k7mq"]) == session_module.EXIT_OK
     assert fake.signed()[-1].method == "PATCH" and fake.signed()[-1].path.endswith("plc-2")

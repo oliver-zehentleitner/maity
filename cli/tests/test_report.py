@@ -14,6 +14,7 @@ import pytest
 from conftest import fake_gh, git, posix
 
 from maity import cli, gitfacts, proc
+from maity import session as session_module
 
 # Absolute: the fixtures' PATH holds git alone.
 TOOLS = {"sh": shutil.which("sh") or "/bin/sh", "touch": shutil.which("touch") or "/usr/bin/touch"}
@@ -298,7 +299,7 @@ def test_report_command_refuses_with_exit_4(
     joined: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_gh(bin_dir, pr_json("f" * 40, number=7))
-    assert cli.main(["report", "--task", "T-1", "--summary", "s"]) == cli.EXIT_REFUSED
+    assert cli.main(["report", "--task", "T-1", "--summary", "s"]) == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "report refused" in err and "#7" in err
 
@@ -406,7 +407,7 @@ def test_report_checks_the_join_before_asking_git_and_gh(
     clone: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_gh(bin_dir, "", exit_code=1, stderr="must not be called")
-    assert cli.main(["report", "--task", "T", "--summary", "s"]) == cli.EXIT_ERROR
+    assert cli.main(["report", "--task", "T", "--summary", "s"]) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "maity join" in err and "must not be called" not in err
 
