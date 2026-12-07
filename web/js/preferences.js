@@ -16,14 +16,7 @@ window.Maity = window.Maity || {};
   const VERSIONS_PAGE = 20;
 
   // The cap is in bytes of UTF-8 (§1.7), not in characters.
-  function utf8Length(text) {
-    let n = 0;
-    for (const ch of text) {
-      const c = ch.codePointAt(0);
-      n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-    }
-    return n;
-  }
+  const { utf8Length } = M.fmt;
   // KiB with one decimal at most, in the reader's locale.
   const kib = (n) => M.fmt.number(n / 1024, { maximumFractionDigits: 1 });
   // "1.5 of 8 KiB", and over the cap the same with what it means.
@@ -419,5 +412,5 @@ window.Maity = window.Maity || {};
       status.el);
   }
 
-  M.preferences = { section, review, outcome, ownerToggle, isProposal, diffLines, utf8Length };
+  M.preferences = { section, review, outcome, ownerToggle, isProposal, diffLines };
 })(window.Maity);

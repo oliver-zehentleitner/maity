@@ -27015,7 +27015,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const pfM = win.Maity.preferences;
   expect(JSON.stringify(pfM.diffLines("a\nb\nc", "a\nc\nd").map((d) => d.op + d.text)) === JSON.stringify(["samea", "delb", "samec", "addd"]),
     "preferences: the diff keeps the common lines and marks the removed and the added ones");
-  expect(pfM.utf8Length("aä€😀") === 1 + 2 + 3 + 4, "preferences: the 8 KiB cap counts UTF-8 bytes");
+  // The one byte count of the views (M.fmt.utf8Length, tsk-tpm9f3ct6nnz): a lone surrogate, high or low, counts 3 as
+  // the hub counts it, and nothing throws.
+  const u8 = win.Maity.fmt.utf8Length;
+  expect(u8("aä€😀") === 1 + 2 + 3 + 4, "preferences: the 8 KiB cap counts UTF-8 bytes");
+  expect(u8("") === 0 && u8("plain ASCII") === 11 && u8("€") === 3 && u8("😀") === 4 && u8("\ud800") === 3 && u8("\udc00") === 3 && u8("a\ud800b") === 5
+    && u8("\ud83d") === 3 && u8("\ude00\ud83d") === 6, "byte count: ASCII 1, a euro sign 3, an emoji 4, a lone surrogate 3, in any place");
   // Near the cap a text holds thousands of lines: the diff stays bounded and says so.
   const pfMany = pfM.diffLines("x\n".repeat(4094), "y\n".repeat(4094));
   expect(pfMany.coarse && pfMany.length === 8189 && pfMany.filter((d) => d.op === "del").length === 4094,

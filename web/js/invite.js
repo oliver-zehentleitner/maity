@@ -258,7 +258,7 @@ window.Maity = window.Maity || {};
         if (note.value.trim()) body.note = note.value.trim();
         if (viaJoin && !body.handle) body.via = viaJoin.checked ? "join" : "public";
         // The hub counts the note in UTF-8 bytes (§3.4, 1 KiB), not characters.
-        if (body.note && encodeURIComponent(body.note).replace(/%[0-9A-F]{2}/g, "x").length > 1024) {
+        if (body.note && M.fmt.utf8Length(body.note) > 1024) {
           status.fail(M.t("invite.not_created"), { message: M.t("invite.note.too_long") });
           note.focus();
           return;
