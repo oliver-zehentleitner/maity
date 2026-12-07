@@ -153,7 +153,8 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   401 ms=3 route=/api/v1/me error=signature_invalid`. Only a code token
   (lowercase letters, digits, `_ . : -`, at most 64 characters) is written;
   any other value is `?`, and nothing else of the answer's details reaches
-  the line. Once a minute the hub also logs one `stats` line (`requests=`,
+  the line. A 429 names no scope; `route=` tells the limit (a limit by route
+  answers before any route is looked up and logs `route=-`). Once a minute the hub also logs one `stats` line (`requests=`,
   `5xx=`, `max_ms=`, the pools, the event loop and the worker threads, then
   `refused_401=`, `refused_403=` and `refused_429=`, the number of those
   answers in the last 60 seconds, and `pid=` last) and, after it, up to ten
