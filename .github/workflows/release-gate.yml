@@ -1,0 +1,55 @@
+name: release-gate
+
+# The release gate, one job for the three tag workflows that publish: release-hub.yml (`check`),
+# publish-image.yml (`gate`) and release-cli.yml (`check`) call it with `uses:`, and the job that
+# publishes in each `needs` it, so a gate that fails, or is skipped, publishes nothing. It runs no
+# tests: tools/release_gate.py lets the tagged commit through only when ci already passed on it
+# (ci-ok of the push to main), and for the hub's package and image (`hub: true`) also hub-mariadb
+# on the same hub files and the version's upgrade page; it waits while those runs are still going
+# (context/process.md, the entry on a release tag trusting ci's result). Only a caller starts it:
+# it has no trigger of its own. Read-only: each caller's job grants `actions: read` and
+# `contents: read`, and this job asks for no more.
+on:
+  workflow_call:
+    inputs:
+      hub:
+        description: "the hub's release (package or image): hub-mariadb on the same hub files and the upgrade page too"
+        type: boolean
+        required: true
+      timeout-minutes:
+        description: "the job's limit; the gate waits 10 minutes less, the rest is for a last look and its retries"
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      actions: read # the runs of ci and hub-mariadb
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The hub's gate reads the commits hub-mariadb tested (their hub files) and their ancestry:
+          # the full history, since a shallow one stops the gate. The CLI's needs the tagged commit
+          # alone. Strings: the number 0 counts as false in an expression and would give 1.
+          fetch-depth: ${{ inputs.hub && '0' || '1' }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUB: ${{ inputs.hub }}
+          MINUTES: ${{ inputs.timeout-minutes }}
+        run: |
+          set -euo pipefail
+          hub=()
+          if [ "$HUB" = true ]; then hub=(--mariadb --upgrade-page); fi
+          python tools/release_gate.py --sha "$GITHUB_SHA" "${hub[@]}" --wait-minutes "$((MINUTES - 10))"

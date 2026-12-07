@@ -384,6 +384,12 @@ ref), as the review proposed. It is narrower, but every future unique
 text column would have to remember the variant, and one forgotten column
 would bring the inconsistency back.
 
+**2026-12-07, one exception (the review of #2479):** `utf8mb4_bin` pads, so trailing spaces
+do not count in `=`, `IN`, `GROUP BY` or a unique key on MariaDB and MySQL: `'a '` equals
+`'a'` there and not on the other two engines. Where a CHECK must be exact it adds a length
+test (persistence.md#on-mariadb-a-text-value-set-check-adds-a-length-test-against-the-padding-collation,
+51da8edb-916f-430b-a0d4-e5eccf004bfc).
+
 ## File SQLite runs in WAL mode with a five-second busy timeout
 
 **Id:** 0d122efc-ffd8-4c2e-9115-9ea8ce24579e
@@ -1341,6 +1347,63 @@ the named rows and runs the upgrade again.
   changes data silently, and it would also hide a writer the code review missed.
 - Letting the `ALTER` fail on its own: the error names the constraint, not the rows or values,
   and on SQLite it surfaces from the batch copy of the table.
+
+**2026-12-07, the exact source check (tsk-6qag6a57cqmv):** the same refusal now guards
+`avatar_image`, whose rows are not a cache, which is this entry's `Revisit when`. The lead's
+order for that card was again a preflight that refuses and never rewrites, for both tables. The
+way out there is to correct the row (only a trailing space can get past the old check, and the
+primary key keeps a padded source from sitting beside its exact twin on MariaDB) or to delete
+it; the message says so. The values are read one row each and counted in Python, since a
+`GROUP BY` on MariaDB merges `'forge '` with `'forge'`
+(persistence.md#on-mariadb-a-text-value-set-check-adds-a-length-test-against-the-padding-collation,
+51da8edb-916f-430b-a0d4-e5eccf004bfc).
+
+## On MariaDB a text value-set CHECK adds a length test against the padding collation
+
+**Id:** 51da8edb-916f-430b-a0d4-e5eccf004bfc
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the review of #2479 (the finding: `utf8mb4_bin` pads); card tsk-6qag6a57cqmv and the lead's order for it, 2026-12-07; `migrations/versions/20261207025158_avatar_source_exa.py`
+**Revisit when:** the hub's MySQL-family tables move to a NO PAD collation, or a writer of one of the other value-set columns takes a value it has not compared exactly in Python
+**See:** persistence.md#on-mysql-and-mariadb-every-table-is-utf8mb4-with-the-binary-collation — ae5662be-59b8-4f99-a4cc-665ce4aedc6a — as of 2026-12-07
+**See:** persistence.md#value-sets-are-checked-by-the-api-the-schema-constrains-only-invariants — 7322ba9d-27f6-4642-83f4-12a1139012f2 — as of 2026-12-07
+
+`utf8mb4_bin` is a PAD SPACE collation on MariaDB (and MySQL): `=`, `IN` and `GROUP BY` ignore
+trailing spaces, so `CHECK (source IN ('forge', ...))` takes `'forge '`. PostgreSQL's `VARCHAR`
+and SQLite compare exactly. The two picture-source checks (`ck_avatar_image_source`,
+`ck_avatar_size_source`, one expression `tables.AVATAR_SOURCE`) are now
+`source IN (...) AND LENGTH(source) = LENGTH(RTRIM(source))`: `LENGTH` counts the trailing
+spaces on all three engines and `RTRIM` drops them, so only the padding's blind spot is closed
+and nothing changes on the other two.
+
+The other `col IN (...)` checks on text columns keep their form: `handle_register.kind`,
+`org.public_page`, `org_member.role`, `org_invitation.role`, `chat_verdict.value`,
+`chat_access.kind`, `chat_access_agent.side`, `chat_access_history.kind`, `attachment.kind`,
+`project_image.kind`, `project_image.source`. So do the shape checks that compare a text column
+with `=` (`request.to_shape`, `request.personal_shape`, `request.scope_known`,
+`membership.org_keep_shape`, `memory_entry.store_shape`, `project_image.upload_has_data`).
+
+**Reason:** every writer of those columns passes a constant or a value it compared exactly in
+Python (`orgs.ROLES`, `orgs.PUBLIC_PAGE`, the verdict body's `Literal`, ...), so no padded value
+reaches them, as none reaches the avatar columns. The avatar pair is changed because the review
+found it where an upgrade had just counted with `=`, and the two checks are one rule that must
+stay one expression. Changing the rest would rebuild ten more tables on SQLite (most with
+foreign keys) and copy them on MariaDB for no value the hub can write, against this file's rule
+that value sets are the API's to check. The shape checks tie columns together; the value of
+`to_kind` or `store` is not what they guard.
+
+**Rejected alternatives:**
+- `source NOT LIKE '% '`: the same effect, but a `%` in DDL text is escaped differently per
+  driver (the format-style drivers read it as a placeholder character), a pitfall the length
+  test does not have.
+- `BINARY source IN (...)` or `CAST(... AS BINARY)`: MySQL-family syntax, which PostgreSQL and
+  SQLite refuse, and a revision may not carry engine-specific SQL.
+- A NO PAD collation (`utf8mb4_nopad_bin`) on the avatar tables: MySQL has no such name, and a
+  column compared or joined with another table's `utf8mb4_bin` column would mix collations.
+  Changing every table is a decision about all text comparisons, not about two checks.
+- Every value-set check at once: see the reason; it stays open for a card of its own if a
+  writer ever takes outside text.
 
 ## A card is written in one shape by a migration, and no read branch carries the old one
 
