@@ -7,6 +7,8 @@ through, the refused card beside an open one."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -797,10 +799,17 @@ class _Read:
     answered: float = 0.0  # when its answer arrived
 
 
-def _held(who: flow.Human, monkeypatch: pytest.MonkeyPatch) -> _Read:
-    """A held read of `who` in a thread. Only a call with `wait` looks (`listing.look`), and
-    only the looks of `who` count: the first is the opening answer's, the second one to return
-    is the loop's first, which compared the opening stamp."""
+@contextmanager
+def _held(who: flow.Human, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Read]:
+    """A held read of `who` in a thread, for the length of the `with`. Only a call with `wait`
+    looks (`listing.look`), and only the looks of `who` count: the first is the opening
+    answer's, the second one to return is the loop's first, which compared the opening stamp.
+
+    However the block ends, the read is ended and its thread joined before the test's fixtures
+    go (`_ended`), here and nowhere else: a change that raised between `_holds` and
+    `_on_the_change` left a 55-second read alive into the teardown of its hub (review of the
+    pull request to tsk-4f2kqtmx0842). When the block raised, that error is the test's: ending
+    the read then raises nothing of its own."""
     import threading
     import time
 
@@ -825,11 +834,17 @@ def _held(who: flow.Human, monkeypatch: pytest.MonkeyPatch) -> _Read:
         read.answers.append(got)
 
     monkeypatch.setattr(listing, "look", counting)
-    # A daemon: a read that outlived a failed test (`_on_the_change` ends it) holds no exit.
+    # A daemon: a read that outlived even `_ended` holds no exit of the process.
     read.waiter = threading.Thread(target=ask, daemon=True)
     read.started = time.monotonic()
     read.waiter.start()
-    return read
+    try:  # nothing runs between the start and this `try`
+        yield read
+    except BaseException:
+        with suppress(Exception):
+            _ended(read)
+        raise
+    _ended(read)
 
 
 def _holds(read: _Read) -> float:
@@ -843,14 +858,10 @@ def _holds(read: _Read) -> float:
 
     never = f"the held read did not hold within {GUARD} s: no opening answer and first look yet"
     until = read.started + GUARD
-    try:
-        while not read.holds.wait(0.05):
-            assert read.waiter.is_alive() and time.monotonic() < until, never
-        changed = time.monotonic()
-        assert changed < until, never
-    except BaseException:
-        _ended(read)
-        raise
+    while not read.holds.wait(0.05):
+        assert read.waiter.is_alive() and time.monotonic() < until, never
+    changed = time.monotonic()
+    assert changed < until, never
     return changed
 
 
@@ -858,7 +869,8 @@ def _ended(read: _Read) -> None:
     """End a held read that is still waiting, as a stopping hub ends every one: it answers at
     once with what it has (`longpoll.begin_shutdown`), so the thread is gone before the test's
     hub and database are. The fixtures clear `longpoll.stopping` after every test (conftest,
-    `_fresh_process_state`). A read that has answered is joined at once."""
+    `_fresh_process_state`). A read that has answered is joined at once. Called by `_held`
+    alone, when its block ends."""
     from maity_hub import longpoll
 
     if read.waiter.is_alive():
@@ -877,12 +889,9 @@ def _on_the_change(read: _Read, changed: float, bound: float) -> dict[str, Any]:
     tsk-4f2kqtmx0842)."""
     import time
 
-    try:
-        read.waiter.join(timeout=max(0.0, changed + bound - time.monotonic()))
-        late = f"it did not answer on the change: nothing within {bound} s of it"
-        assert read.answers and read.answered - changed < bound, late
-    finally:
-        _ended(read)
+    read.waiter.join(timeout=max(0.0, changed + bound - time.monotonic()))
+    late = f"it did not answer on the change: nothing within {bound} s of it"
+    assert read.answers and read.answered - changed < bound, late
     return read.answers[0]
 
 
@@ -901,15 +910,15 @@ def test_a_held_read_returns_when_a_request_is_filed_or_settled(
     card = _card(owner)
     admin = _human(make_client, migrated, "deputy", "admin")
     request = _requested(agent, card) if settle != "filed" else None
-    read = _held(owner, monkeypatch)
-    start = read.start
-    changed = _holds(read)
-    if request is None:
-        _requested(agent, card)
-    else:
-        done = admin.post(f"{TASKS}/{card}/claim/{settle}", {"request_id": request["id"]})
-        assert done.status_code == 200, done.text
-    got = _on_the_change(read, changed, 8)
+    with _held(owner, monkeypatch) as read:
+        start = read.start
+        changed = _holds(read)
+        if request is None:
+            _requested(agent, card)
+        else:
+            done = admin.post(f"{TASKS}/{card}/claim/{settle}", {"request_id": request["id"]})
+            assert done.status_code == 200, done.text
+        got = _on_the_change(read, changed, 8)
     if request is None:
         assert [i["target"] for i in got["items"]] == [{"type": "task", "id": card}]
         assert (start["counts"]["inbox"], got["counts"]["inbox"]) == (0, 1)
@@ -946,11 +955,11 @@ def _held_through(
     """`(inbox, project inbox)` before a held read, and in its answer once `change` ran: the
     answer is the change's, with no item, within 5 seconds of the change and not from its
     deadline (`_on_the_change`, §18.2)."""
-    read = _held(who, monkeypatch)
-    start = read.start
-    changed = _holds(read)
-    change()
-    got = _on_the_change(read, changed, 5)
+    with _held(who, monkeypatch) as read:
+        start = read.start
+        changed = _holds(read)
+        change()
+        got = _on_the_change(read, changed, 5)
     assert got["items"] == []
 
     def pair(body: dict[str, Any]) -> tuple[int, int]:
