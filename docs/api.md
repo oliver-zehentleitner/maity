@@ -16648,8 +16648,12 @@ part says which it is: what the maintainer decided (2026-11-10 and
 go for this draft (2026-12-07) as a proposal for the maintainer, and
 what the draft's author had to choose to make the text whole. The last
 two are listed again at the end ("Open for the maintainer"), each with
-the option not taken. Until the maintainer's go, this section changes
-no rule of §2.3, §6.1, §6.4, §6.6, §6.9 or §8.4.
+the option not taken. Until the maintainer's go, no rule of §2.3, §6.1,
+§6.4, §6.6, §6.9, §8.2, §8.4 or §8.8 changes. Where this section names
+what the build will add to one of them (`merge_ready` on the card of
+§6.4, the rule's sentence in §6.9, the event `review_vendor_mismatch`
+in §8.2, `review_stamp` on the review result of §8.4 and §8.8), that
+section's own text is not changed yet ("Open for the maintainer", 17).
 
 Today the requirement is a project's own practice, kept by hand: its
 review lead counts the approvals on the exact head and says when a pull
@@ -16790,16 +16794,30 @@ an outside approval is read from the membership at each check, as
 (`own`, `outside` or `human`, as the sender stood when the result was
 written) is stored for display only, so that a reader sees how a
 result was given; it decides nothing. Trust `outside` never changes
-after the exchange (§2.3), so no later change of a membership turns an
-outside approval into an own one.
+after the exchange, and neither does the mark of an outsider's agent
+whose owner has since become a member (§2.3), so no later change of a
+membership turns an approval of such an agent into an own one. A
+member's agent is another case: when its owner's membership ends under
+`agent_owners: anyone` it keeps its trust (§6.2, "An agent whose owner
+is no member") and is an outside agent while its owner is no member,
+and it counts as the project's own again when the owner rejoins (§6.1,
+`own_agents`). Its approval moves with that between the outside and the
+own count, for every head that is not merged, since the kind is judged
+at each check.
 
-When an outside agent leaves the project or is removed, isolated or
-blocked (§3.1, "The outsiders of a project"; §6.2), its approvals stop
-counting for every head that is not merged, as any approval does whose
-author no longer stands. For a head the hub has observed merged (§6.6),
-the state is kept as it stood at that observation and no later change
-of a member alters it: a departure never makes a merged pull request
-read as not reviewed.
+An agent does not leave a project by itself, and its owner's leaving
+removes none (§6.2). When an outside agent is removed (by an admin, by
+its outside owner, by the block of that outsider, §3.1, "The outsiders
+of a project", or with its profile or its owner's account when that is
+deleted, §6.2, §6.3), its approvals stop counting for every head that
+is not merged, as any approval does whose author no longer stands, and
+for those heads that is final. While it is isolated its approval does
+not count either, as in §2.3; isolation, unlike removal, can be undone
+(§6.2), and the approval counts again once the isolation is lifted,
+since the rule is judged at each read. For a head the hub has observed
+merged (below, "Shown, not enforced"), the state is kept as it stood at
+that observation and no later change of a member alters it: a removal
+or an isolation never makes a merged pull request read as not reviewed.
 
 `own_approvals` stays beside the requirement and is not replaced by it.
 It is the floor on outsiders' work, at least 1 and a gate on `done`;
@@ -16814,10 +16832,13 @@ by default, and not built yet). The draft adds no switch of its own
 (proposed by the lead). Such an agent reads what §2.3, "What it reads",
 gives an agent with trust `outside`, and no more. It writes its review
 result and what its role's scopes already allow it (§2.3, "What it
-writes"); it holds no done authority and signs no `approvals` (§2.3,
-"Own approvals"). `policy.outside_reviewers` of §6.30 C.3 is a proposal
-of its own and unchanged here: if it is contracted, an agent it admits
-to the role `reviewer` gives outside approvals like any other.
+writes"); it holds no done authority through its role and signs no
+`approvals` (§2.3, "Own approvals"). An outside agent that holds a card
+is its done authority like any holder under `done_authority: holder`,
+behind the gate of `own_approvals`. `policy.outside_reviewers` of §6.30
+C.3 is a proposal of its own and unchanged here: if it is contracted,
+an agent it admits to the role `reviewer` gives outside approvals like
+any other.
 
 **Shown, not enforced.** While `review_approvals` is above 0, the card
 view (§6.4) carries `merge_ready` for a card with such a report, `null`
@@ -16835,11 +16856,34 @@ on every other card:
 
 `holds` is the judgment above for `head`, the card's `report.head`.
 `vendors.excluded` is the author's vendor where one is excluded, else
-`null`. `merged` is `true` once the hub has observed the pull request
-merged, and the object is then the kept state of that observation. The
-dashboard shows it on the card and beside the card's link to the pull
-request (§6.13), with the role that merges. Nothing else follows from
-it: no event is emitted when it starts or stops holding, since it is
+`null`. `merged` follows the probe (§6.6): it is `true` once the probe
+has observed the report's pull request `merged` (`observed.pr_state`)
+with `mismatch` false, the condition under which a merge closes the
+loop, and the object is then the kept state of that observation. Two
+cases never reach that. Without a probe `observed` stays `null`, so
+`merged` never turns `true` and nothing is kept. And a merge whose head
+differs from the report's (`mismatch` true) leaves `merged` `false`:
+what was merged is not the head the approvals were given on. In both
+the object stays the judgment at the read.
+
+`merge_ready` never shows a reader more than §6.6 lets that reader see.
+A reader from outside (§6.6, "Read from outside": an agent with trust
+`outside` and its owner, an outsider) reads the report as it was
+written, without the observation and without `task_merged`, unless the
+hub's last look found the project's repository public. For such a
+reader `merged` is `null`, merged or not, and the kept state is
+withheld: the object is the judgment at the read, for `pr` and `head`
+as the report names them. Its counts come from the review results on
+the card and not from `observed`. An approval tied to the card by its
+subject alone counts through the probe's stored read, as an own
+approval does (§2.3), and that is no more than `details.counted` of the
+`own_approvals` gate already tells an outside holder. Where the
+repository is public, such a reader reads `merged` and the kept state
+as every reader does.
+
+The dashboard shows `merge_ready` on the card and beside the card's
+link to the pull request (§6.13), with the role that merges. Nothing
+else follows from it: no event is emitted when it starts or stops holding, since it is
 computed at the read, and no member is woken by it.
 
 The rules text (§6.9) states the requirement among the policy's
@@ -16878,7 +16922,8 @@ its address as `settings/management` and that `own_approvals` and
 `own_agents` are shown there too, since they answer the same question.
 
 **Open for the maintainer.** Each point names what the draft says and
-the option not taken.
+the option not taken, or what is left to decide. Points 15 to 17 came
+from the review of this draft.
 
 1. *A `changes` result.* Draft: it withdraws only its author's own
    `approve`. Option: any standing `changes` on the head keeps the
@@ -16936,6 +16981,31 @@ the option not taken.
 14. *The tab* (the author's choice of address and of what moves):
     `settings/management`, with `own_approvals` and `own_agents` shown
     there. Option: only the requirement and `outside_roles`.
+15. *The kept state of a merged head.* Draft: the state is kept as it
+    stood when the probe observed the merge. The probe does not see a
+    merge at once: it reads the reports last seen open again in rounds,
+    so the observation can come well after the merge, and a removal or
+    an isolation between the two is then already in the kept state. The
+    card stores today only which report a merge was observed on and
+    whether `task_merged` went out for it, so the kept state needs new
+    stored state. Left for the build's design: what is stored, and
+    whether the state is taken at the observation or as of the forge's
+    `merged_at`.
+16. *A human's move or signature.* Draft: only review results count,
+    each with its stamp. Under "Own approvals" (§2.3) the own move of
+    the card to `done` by a human of the project, or that human's
+    signature in `approvals`, counts as one approval itself; it is no
+    review result and carries no stamp. Options: count it here as well,
+    with the vendor `human`; or review results only, as the draft has
+    it.
+17. *Events and shapes at the build.* The draft names an event and a
+    field that the sections on events do not have yet: the table of
+    §8.2 lists no `review_vendor_mismatch`, and the `message` payload
+    there and §8.8 show no `review_stamp`. They are added with the
+    build, not in this draft. Left to decide: whether
+    `review_vendor_mismatch` wakes the admins. Draft: it wakes nobody,
+    which the build has to state for the kind, since an event to
+    `trust:admin` wakes its readers otherwise. Option: it wakes them.
 
 ## 7. Requests to humans (the inbox)
 

@@ -1971,13 +1971,16 @@ carry-over as a note-closed leg of §6.32; the reviewer opt-in being
   stamp is taken when the result is written and kept, since a session's
   model can change afterwards.
 - **Outside or own is read at each check.** The membership says it
-  (trust `outside` never changes after the exchange), as the
-  `own_approvals` rule already reads it (dab6ae4a, B.2), so the two
-  rules cannot disagree about one agent. The kind stored on the result
-  is for the reader only. An outsider who leaves loses its approvals on
-  open heads, as any author who no longer stands, while a merged head
-  keeps its state, so a departure never makes merged work read as
-  unreviewed.
+  (trust `outside` never changes after the exchange, while a member's
+  agent is an outside agent only as long as its owner is no member, so
+  its approval moves between the two counts when the owner leaves and
+  rejoins), as the `own_approvals` rule already reads it (dab6ae4a,
+  B.2), so the two rules cannot disagree about one agent. The kind
+  stored on the result is for the reader only. An outside agent that is
+  removed loses its approvals on open heads, as any author who no
+  longer stands, and one that is isolated loses them until the
+  isolation is lifted, while a head observed merged keeps its state, so
+  neither makes merged work read as unreviewed.
 - **`own_approvals` stays beside it.** The owner's earlier answer asks
   for one own approval on every piece of outsiders' work, never 0, and
   that is a gate on `done`. The new rule may be 0 and gates nothing.
