@@ -1142,7 +1142,8 @@ def create_project(body: ProjectCreate, request: Request, caller: HumanCaller) -
         assert key is not None
         owner = int(key[0])
         assert caller.human_id is not None  # a human's call: `HumanCaller`
-        start_tabs.append(conn, caller.human_id, project_id)  # a new project opens last (§5.1)
+        # A new project opens last (§5.1); its id is new, so it is nobody's star yet.
+        start_tabs.membership_made(conn, caller.human_id, project_id)
         if body.policy is not None:
             proposed = _apply_policy(
                 conn,
