@@ -26085,6 +26085,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   try { await win.Maity.api.patch("/projects/maintainer/maity", { settings: { language: otherLanguage, onboarding: { briefing: null } } }); } catch (err) { mixedAnswer = err; }
   const languageAfter = ((await win.Maity.api.get("/projects/maintainer/maity")).settings || {}).language;
   expect(!!mixedAnswer && JSON.stringify(mixedAnswer.details && mixedAnswer.details.fields) === JSON.stringify({ "settings.onboarding.briefing": "moved" }) && languageAfter === languageBefore, "onboarding: a briefing refused as moved leaves the language of the same PATCH unchanged");
+  // Who may set it comes first, as the hub authorises before it reads the setting: a member is 403.
+  const obFx = win.Maity.api.fixturesLive()["me.json"].projects.find((x) => x.slug === "maity");
+  const obTrust = obFx.trust;
+  obFx.trust = "member";
+  let memberAnswer = null;
+  try { await win.Maity.api.patch("/projects/maintainer/maity", { settings: { onboarding: { briefing: "x" } } }); } catch (err) { memberAnswer = err; }
+  obFx.trust = obTrust;
+  expect(!!memberAnswer && memberAnswer.status === 403 && memberAnswer.code === "forbidden", "onboarding: a member sending a briefing is refused 403 before the moved check");
   win.Maity.api.get = (path) => onboardingGet(path).then((v) => path === "/projects/maintainer/maity/members"
     ? { ...v, items: v.items.map((m) => ({ ...m, briefing: m.kind === "agent" ? "Own instructions" : null })) } : v);
   await go("#/maintainer/maity/team");

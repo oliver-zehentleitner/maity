@@ -4562,11 +4562,15 @@ window.Maity = window.Maity || {};
       const p = project(m[1], path);
       // The old boolean alias of memory.provider is no field of the hub (#606).
       if ("keep_the_why" in body) fail(400, "invalid", "the request does not validate", path, { fields: { keep_the_why: "extra_forbidden" } });
-      // §6.1: the project's briefing moved to its `project` text (§6.28). Checked before any
-      // change, so the PATCH fails whole, as the hub's does.
-      const onboardingBody = body.settings && body.settings.onboarding;
-      if (onboardingBody && typeof onboardingBody === "object" && "briefing" in onboardingBody) {
-        fail(400, "invalid", "the request does not validate", path, { fields: { "settings.onboarding.briefing": "moved" } });
+      // §6.1: who may set the onboarding first, then the project's briefing, which moved to its
+      // `project` text (§6.28): both before any change, so the PATCH fails whole, in the hub's
+      // order (routes/projects.py authorises before it reads the setting).
+      if (body.settings && "onboarding" in body.settings) {
+        if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path);
+        const onboardingBody = body.settings.onboarding;
+        if (onboardingBody && typeof onboardingBody === "object" && "briefing" in onboardingBody) {
+          fail(400, "invalid", "the request does not validate", path, { fields: { "settings.onboarding.briefing": "moved" } });
+        }
       }
       // §6.25: a rename, by a human owner; the old full name an alias.
       if ("slug" in body && body.slug !== p.slug) {

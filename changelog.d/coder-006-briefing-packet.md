@@ -36,5 +36,8 @@
   briefing is its `project` text (`PATCH /projects/{owner}/{slug}/briefings`).
   `GET` no longer shows a briefing in the setting, and the setting no longer
   feeds the `project` text. Until 0.1.6 the hub keeps an unread copy of the
-  `project` text in the stored setting, never returned, so a rollback to
-  0.1.4, or a rolling deploy beside it, cannot clear the briefing.
+  `project` text in the stored setting, never returned, so a 0.1.4 hub
+  (after a rollback, or in a rolling deploy) shows that briefing in the
+  setting again and its dashboard keeps it on a change of the check-in; a
+  0.1.4 `PATCH` that sends the setting without a briefing still removes it,
+  as it always did there (docs/upgrade/0.1.5.md).

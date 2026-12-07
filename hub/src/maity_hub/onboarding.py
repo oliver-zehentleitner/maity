@@ -162,7 +162,9 @@ def replace_setting(
     old = (project.settings or {}).get("onboarding")
     content = body.content() if body is not None else None
     old_content = (
-        {k: v for k, v in old.items() if k == "check_in_with"} if isinstance(old, dict) else None
+        {k: v for k, v in old.items() if k == "check_in_with"}
+        if isinstance(old, dict) and not briefing_texts.mirror_only(old)
+        else None  # no key, or the default the copy alone made: a `null` changes nothing
     )
     if content == old_content:
         return False, briefing_texts.mirrored(old, copy), None  # the copy brought up to date

@@ -7817,10 +7817,13 @@ texts copied each such briefing into the project's `project` text, and a
 change of the setting first makes a briefing still stored there the
 `project` text where none exists. Until 0.1.6 the hub keeps a copy of the
 `project` text in the stored setting, written on every change of that
-text or of the setting and never read or returned, so that a 0.1.4 hub
-(after a rollback, or beside this one in a rolling deploy), which copies
-the setting's briefing back into the `project` text after any change of
-the setting, writes the same text; a removed or empty text has no copy.
+text or of the setting and never read or returned; a removed or empty
+text has no copy. A 0.1.4 hub (after a rollback, or beside this one in a
+rolling deploy) shows that copy as the setting's briefing, so its
+dashboard and a client that sends back what it read keep the briefing on
+a change of the check-in there; a 0.1.4 `PATCH` that sends the setting
+without a briefing still removes the `project` text, as on 0.1.4
+(`docs/upgrade/0.1.5.md`, "The way back").
 The maintainer allowed this
 break without a transition during the beta (req-yg92aqzf1knw,
 2026-12-07); until then the setting took the briefing and the hub kept

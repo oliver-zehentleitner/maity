@@ -260,8 +260,10 @@ def assert_mirrored(engine: Engine) -> None:
 def test_the_setting_keeps_a_copy_of_the_project_text_on_every_write_path(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """The copy equals the `project` text after every write: so a 0.1.4 hub that copies the
-    setting back after a check-in change (a rollback, or a rolling deploy) changes nothing."""
+    """The copy equals the `project` text after every write, so 0.1.4's copy-back of a setting
+    that still holds it changes nothing. This replays the copy-back alone: a whole 0.1.4
+    request that sends the setting without a briefing replaces the setting first and still
+    removes the text (docs/upgrade/0.1.5.md, "The way back")."""
     target = flow.agent(make_client, owner)
     assert stored_onboarding(migrated) is None  # no key and no text: nothing to copy
 
@@ -292,6 +294,36 @@ def test_the_setting_keeps_a_copy_of_the_project_text_on_every_write_path(
     step(lambda: owner.patch("/projects/maintainer/maity/briefings", {"project": {"markdown": ""}}))
     assert canonical(migrated) is None  # an empty text is a removal: no copy either
     step(lambda: put(owner, {"check_in_with": "trust:admin"}))
+
+
+def onboarding_state(engine: Engine) -> tuple[int, int]:
+    """The setting's version and how many `project_updated` events announced it."""
+    with engine.connect() as conn:
+        version = conn.execute(select(t.project.c.onboarding_version)).scalar_one()
+        payloads = conn.execute(
+            select(t.event.c.payload).where(t.event.c.kind == "project_updated")
+        ).scalars()
+        announced = sum(1 for p in payloads if "settings.onboarding" in (p or {}).get("fields", {}))
+    return int(version), announced
+
+
+def test_a_reset_to_the_default_beside_the_copy_changes_nothing_twice(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A `null` reset where the setting is the default with the copy alone is no change: no new
+    version, no event; a repeated reset after a real one neither (review round 2 of #2512)."""
+    assert flow.project_text(owner, "The text.").status_code == 200
+    assert stored_onboarding(migrated) == {"check_in_with": "coordinator", "briefing": "The text."}
+    fresh = onboarding_state(migrated)
+    assert put(owner, None).status_code == 200  # a reset on the fresh copy
+    assert onboarding_state(migrated) == fresh
+    assert put(owner, {"check_in_with": "trust:admin"}).status_code == 200
+    assert put(owner, None).status_code == 200  # a real reset: one version, one event
+    after_reset = onboarding_state(migrated)
+    assert after_reset == (fresh[0] + 2, fresh[1] + 2)
+    assert put(owner, None).status_code == 200  # repeated: nothing
+    assert onboarding_state(migrated) == after_reset
+    assert_mirrored(migrated)
 
 
 @pytest.mark.parametrize("token", ["agt-not-a-member", "hum-not-a-member", "role:nonsense"])

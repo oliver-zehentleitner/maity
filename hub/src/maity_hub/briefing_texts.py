@@ -399,6 +399,17 @@ def mirrored(value: Any, markdown: str | None) -> Any:
     return out
 
 
+def mirror_only(value: Any) -> bool:
+    """A stored onboarding value that is the default with the copy alone (`mirrored(None, …)`):
+    no version, the default check-in, the copy. It reads as no key at all, so a reset to the
+    default (`null`) finds nothing to change."""
+    return (
+        isinstance(value, dict)
+        and set(value) <= {"check_in_with", "briefing"}
+        and value.get("check_in_with") == MIRROR_DEFAULT["check_in_with"]
+    )
+
+
 def mirror_onboarding(conn: Connection, project_id: str) -> None:
     """After a write of the `project` text: the setting's copy follows it, silently (no version
     of the setting, no event: no member reads it). The caller holds the project's lock."""
