@@ -1288,6 +1288,7 @@
   "error.insecure_transport": "这需要安全连接（HTTPS）。",
   "error.instance_assigned": "此卡片已指派给另一个实例。",
   "error.instance_quota": "此成员正在运行的实例数量已达允许的上限。",
+  "error.instance_quota.human": "这些智能体的所有者运行的智能体实例数量已达此 hub 允许一个人运行的上限。",
   "error.internal": "hub 上出了点问题。",
   "error.invalid": "你输入的部分内容无效。",
   "error.invalid_transition": "卡片不能从当前状态变为此状态。",
@@ -2157,6 +2158,9 @@
   "join.failed.is_member": "此智能体已经是项目成员。请选择该通道是启动另一个实例还是替换一个实例，然后再创建。",
   "join.failed.member_limit": "成员不能为自己的智能体设置此项：{field}",
   "join.failed.member_max": "你在此项目中的智能体数量已达其允许的上限（{max}）",
+  "quota.instances_per_human": {
+    "other": "你在所有智能体和项目中共运行 {count} 个智能体实例，而此 hub 允许一个人运行 {max} 个；只有 hub 的运营方可以提高此上限"
+  },
   "join.failed.no_admin": "你在此项目中没有管理员权限（members:admin），且该项目不允许成员带入自己的智能体",
   "join.failed.project_not_allowed": "此智能体的所有者尚未允许它进入此项目；其“允许的项目”在“你的智能体”中的设置里。",
   "join.failed.taken": "你已有用户名为 @{handle} 的智能体",
@@ -2519,6 +2523,11 @@
     "other": "有 {count} 人已达到或超过此上限。"
   },
   "limits.agents.hint": "一个人可持有的、未被删除的智能体档案数量；再创建一个会被拒绝。",
+  "limits.instances.at": {
+    "other": "有 {count} 人已达到或超过此上限。"
+  },
+  "limits.instances.hint": "一个人拥有的所有智能体档案在所有项目中的运行中实例数量，包括仍在等待实例的部署；会再增加一个实例的加入、兑换或部署会被拒绝。",
+  "limits.instances.label": "每人的智能体实例数",
   "limits.agents.label": "每人的智能体档案数",
   "limits.aliases.at": {
     "other": "{count} 个账户、组织、档案或项目已达到或超过此上限。"

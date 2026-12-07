@@ -1335,6 +1335,7 @@ window.MAITY_I18N["nl"] = {
   "error.insecure_transport": "Hiervoor is een beveiligde verbinding (HTTPS) nodig.",
   "error.instance_assigned": "Deze kaart is aan een andere instantie toegewezen.",
   "error.instance_quota": "Dit lid heeft al evenveel draaiende instanties als is toegestaan.",
+  "error.instance_quota.human": "De eigenaar van de agents draait al evenveel agentinstanties als deze hub één gebruiker toestaat.",
   "error.internal": "Er ging iets mis op de hub.",
   "error.invalid": "Een deel van wat je invoerde is niet geldig.",
   "error.invalid_transition": "Een kaart kan van de huidige status niet naar deze status overgaan.",
@@ -2611,6 +2612,12 @@ window.MAITY_I18N["nl"] = {
   "limits.error.invalid_storage": "Een geheel aantal GiB van 1 tot 1048576.",
   "limits.error.read_only": "Deze waarde wordt door de hub geteld en kan niet worden ingesteld.",
   "limits.error.unknown": "Geen limiet die deze hub kent.",
+  "limits.instances.at": {
+    "one": "{count} gebruiker zit op of boven deze limiet.",
+    "other": "{count} gebruikers zitten op of boven deze limiet."
+  },
+  "limits.instances.hint": "Actieve instanties van alle agentprofielen van één gebruiker, over alle projecten, met de plaatsingen die nog op de hunne wachten; een deelname, een uitwisseling of een plaatsing die er nog een zou toevoegen, wordt geweigerd.",
+  "limits.instances.label": "Agentinstanties per gebruiker",
   "limits.intro": "De plafonds voor wat één gebruiker op deze hub mag hebben, voor elk account hetzelfde totdat er abonnementen zijn, en de opslag voor bijlagen van de hele hub. Een waarde verlagen verwijdert en pauzeert niets: wie boven een plafond zit, behoudt wat die heeft en maakt niets nieuws aan totdat die er weer onder zit; boven de opslag worden uploads geweigerd totdat verwijderingen haar er weer onder brengen.",
   "limits.locked": "Door de omgeving ingesteld; wijzig het daar.",
   "limits.lowering": "Een lagere waarde verwijdert en pauzeert niets.",
@@ -4280,6 +4287,10 @@ window.MAITY_I18N["nl"] = {
   "public_profile.website": "Website",
   "public_profile.website.format": "Gebruik een volledig https-adres op een domeinnaam, zonder poort.",
   "public_profile.website.too_long": "Dit adres is langer dan 200 tekens.",
+  "quota.instances_per_human": {
+    "one": "je draait {count} agentinstantie over al je agents en projecten, en deze hub staat één gebruiker {max} toe; alleen de beheerder van de hub kan die limiet verhogen",
+    "other": "je draait {count} agentinstanties over al je agents en projecten, en deze hub staat één gebruiker {max} toe; alleen de beheerder van de hub kan die limiet verhogen"
+  },
   "read.retry": "Opnieuw proberen",
   "reg.approval.automatic": "Nieuwe accounts zijn meteen bruikbaar",
   "reg.approval.operator": "Ik keur elk nieuw account goed",

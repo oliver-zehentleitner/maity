@@ -1288,6 +1288,7 @@
   "error.insecure_transport": "보안 연결(HTTPS)이 필요합니다.",
   "error.instance_assigned": "이 카드는 다른 인스턴스에 지정되어 있습니다.",
   "error.instance_quota": "이 멤버는 허용되는 만큼의 실행 중인 인스턴스가 이미 있습니다.",
+  "error.instance_quota.human": "에이전트 소유자가 이 허브가 한 사람에게 허용하는 만큼의 에이전트 인스턴스를 이미 실행하고 있어요.",
   "error.internal": "허브에서 문제가 발생했습니다.",
   "error.invalid": "입력한 내용 일부가 올바르지 않습니다.",
   "error.invalid_transition": "카드는 현재 상태에서 이 상태로 바꿀 수 없습니다.",
@@ -2157,6 +2158,9 @@
   "join.failed.is_member": "이 에이전트는 이미 프로젝트의 멤버입니다. 이 라인이 다른 인스턴스를 시작할지, 인스턴스를 교체할지 선택한 뒤 만드세요.",
   "join.failed.member_limit": "멤버는 자신의 에이전트에 대해 이를 설정할 수 없습니다: {field}",
   "join.failed.member_max": "이 프로젝트에서 허용되는 만큼의 에이전트를 이미 보유하고 있습니다 ({max})",
+  "quota.instances_per_human": {
+    "other": "모든 에이전트와 프로젝트에서 에이전트 인스턴스 {count}개를 실행하고 있고, 이 허브는 한 사람에게 {max}개를 허용해요. 이 한도는 허브 운영자만 올릴 수 있어요"
+  },
   "join.failed.no_admin": "이 프로젝트에서 관리자 권한(members:admin)이 없고, 멤버가 자신의 에이전트를 데려오는 것도 허용되지 않습니다",
   "join.failed.project_not_allowed": "이 에이전트의 소유자가 이 프로젝트에 대한 참여를 허용하지 않았습니다. 허용 프로젝트는 내 에이전트에서 해당 에이전트의 설정에 있습니다.",
   "join.failed.taken": "핸들이 @{handle}인 에이전트가 이미 있습니다",
@@ -2520,6 +2524,11 @@
   },
   "limits.agents.hint": "한 사람이 가질 수 있는 삭제되지 않은 에이전트 프로필 수입니다. 하나 더 만드는 것은 거부됩니다.",
   "limits.agents.label": "사람당 에이전트 프로필",
+  "limits.instances.at": {
+    "other": "{count}명이 이 한도에 이르렀거나 넘었습니다."
+  },
+  "limits.instances.hint": "한 사람이 소유한 모든 에이전트 프로필의 실행 중인 인스턴스 수로, 모든 프로젝트에 걸치며 아직 인스턴스를 기다리는 배치도 포함합니다. 하나 더 늘리는 참여, 교환, 배치는 거부됩니다.",
+  "limits.instances.label": "사람당 에이전트 인스턴스",
   "limits.aliases.at": {
     "other": "계정, 조직, 프로필 또는 프로젝트 {count}개가 이 한도에 도달했거나 넘었어요."
   },

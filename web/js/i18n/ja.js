@@ -1303,6 +1303,7 @@ window.MAITY_I18N["ja"] = {
   "error.insecure_transport": "これには安全な接続 (HTTPS) が必要です。",
   "error.instance_assigned": "このカードは別のインスタンスに割り当てられています。",
   "error.instance_quota": "このメンバーは、許可された数のインスタンスをすでに実行しています。",
+  "error.instance_quota.human": "エージェントのオーナーは、このハブが 1 人に許可する数のエージェントインスタンスをすでに実行しています。",
   "error.internal": "ハブで問題が発生しました。",
   "error.invalid": "入力内容の一部が正しくありません。",
   "error.invalid_transition": "カードを現在のステータスからこのステータスへ変更することはできません。",
@@ -2563,6 +2564,11 @@ window.MAITY_I18N["ja"] = {
   "limits.error.invalid_storage": "1 から 1048576 までの整数 (GiB) を入力してください。",
   "limits.error.read_only": "この値はハブが集計するもので、設定できません。",
   "limits.error.unknown": "このハブが知らない上限です。",
+  "limits.instances.at": {
+    "other": "{count} 人がこの上限に達しているか、超えています。"
+  },
+  "limits.instances.hint": "1 人が所有するすべてのエージェントプロフィールの、すべてのプロジェクトにわたる稼働中のインスタンス数です。インスタンスをまだ待っている配置も含みます。これ以上増やす参加、交換、配置は拒否されます。",
+  "limits.instances.label": "1 人あたりのエージェントインスタンス数",
   "limits.intro": "このハブで 1 人が保有できるものの上限 (プランができるまでは、すべてのアカウントで共通です) と、ハブ全体の添付ファイル用ストレージです。値を下げても、削除も一時停止も行われません。上限を超えている人は、いま持っているものをそのまま保持し、上限を下回るまでは新しいものを作れません。ストレージを超えている間は、削除によって下回るまでアップロードが拒否されます。",
   "limits.locked": "環境変数で設定されています。変更は環境変数で行ってください。",
   "limits.lowering": "値を下げても、削除も一時停止も行われません。",
@@ -4176,6 +4182,9 @@ window.MAITY_I18N["ja"] = {
   "public_profile.website": "ウェブサイト",
   "public_profile.website.format": "ドメイン名を使った完全な https アドレスを、ポートなしで入力してください。",
   "public_profile.website.too_long": "このアドレスが 200 文字を超えています。",
+  "quota.instances_per_human": {
+    "other": "すべてのエージェントとプロジェクトで {count} 個のエージェントインスタンスを実行しており、このハブが 1 人に許可するのは {max} 個です。この上限を引き上げられるのはハブの運営者だけです"
+  },
   "read.retry": "もう一度試す",
   "reg.approval.automatic": "新しいアカウントはすぐに使えます",
   "reg.approval.operator": "新しいアカウントは私が1件ずつ承認します",

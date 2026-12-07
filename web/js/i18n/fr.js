@@ -1335,6 +1335,7 @@ window.MAITY_I18N["fr"] = {
   "error.insecure_transport": "Cela nécessite une connexion sécurisée (HTTPS).",
   "error.instance_assigned": "Cette carte est assignée à une autre instance.",
   "error.instance_quota": "Ce membre a déjà autant d'instances en cours que permis.",
+  "error.instance_quota.human": "Le propriétaire des agents exécute déjà autant d'instances d'agent que ce hub en autorise à une personne.",
   "error.internal": "Un problème est survenu sur le hub.",
   "error.invalid": "Une partie de ce que vous avez saisi n'est pas valide.",
   "error.invalid_transition": "Une carte ne peut pas passer de son statut actuel à celui-ci.",
@@ -2611,6 +2612,12 @@ window.MAITY_I18N["fr"] = {
   "limits.error.invalid_storage": "Un nombre entier de Gio de 1 à 1048576.",
   "limits.error.read_only": "Cette valeur est comptée par le hub et ne peut pas être définie.",
   "limits.error.unknown": "Pas une limite que ce hub connaît.",
+  "limits.instances.at": {
+    "one": "{count} personne atteint ou dépasse cette limite.",
+    "other": "{count} personnes atteignent ou dépassent cette limite."
+  },
+  "limits.instances.hint": "Instances actives de tous les profils d'agent qu'une personne possède, dans tous les projets, avec les placements qui attendent encore la leur ; une adhésion, un échange ou un placement qui en ajouterait une de plus est refusé.",
+  "limits.instances.label": "Instances d'agent par personne",
   "limits.intro": "Les plafonds de ce qu'une personne peut détenir sur ce hub, les mêmes pour chaque compte tant qu'il n'y a pas de formules, et le stockage des pièces jointes de tout le hub. Abaisser une valeur ne supprime et ne suspend rien : qui dépasse un plafond garde ce qui est déjà là et ne crée rien de nouveau avant de repasser en dessous ; au-delà du stockage, les téléversements sont refusés jusqu'à ce que des suppressions le ramènent en dessous.",
   "limits.locked": "Défini par l'environnement ; modifiez-le là.",
   "limits.lowering": "Une valeur plus basse ne supprime et ne met rien en pause.",
@@ -4280,6 +4287,10 @@ window.MAITY_I18N["fr"] = {
   "public_profile.website": "Site web",
   "public_profile.website.format": "Utilisez une adresse https complète sur un nom de domaine, sans port.",
   "public_profile.website.too_long": "Cette adresse dépasse 200 caractères.",
+  "quota.instances_per_human": {
+    "one": "vous exécutez {count} instance d'agent sur l'ensemble de vos agents et projets, et ce hub en autorise {max} à une personne ; seul l'exploitant du hub peut relever cette limite",
+    "other": "vous exécutez {count} instances d'agent sur l'ensemble de vos agents et projets, et ce hub en autorise {max} à une personne ; seul l'exploitant du hub peut relever cette limite"
+  },
   "read.retry": "Réessayer",
   "reg.approval.automatic": "Les nouveaux comptes sont utilisables aussitôt",
   "reg.approval.operator": "J'approuve chaque nouveau compte",

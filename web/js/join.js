@@ -92,6 +92,8 @@ window.Maity = window.Maity || {};
       : d.reason === "member_join_limit" ? { message: M.t("join.failed.member_limit", {
         field: Object.hasOwn(LIMIT_WORDS, d.field) ? LIMIT_WORDS[d.field] : d.field || M.t("join.limit.a_field") }) }
       : d.reason === "member_agents_max" ? { message: M.t("join.failed.member_max", { max: d.max }) }
+      // The owner's instances across all their agents and projects (§6.31): no rulebook raises it.
+      : err.code === "instance_quota" && d.scope === "human" ? { message: M.t("quota.instances_per_human", { count: d.count, max: d.limit }) }
       // No members:admin and the member's way closed (§3.1): say which right is missing.
       : err.code === "forbidden" && !d.reason && d.scope === "members:admin" ? { message: M.t("join.failed.no_admin") }
       : null;
@@ -946,7 +948,8 @@ window.Maity = window.Maity || {};
           // The limit is the agent owner's rulebook, on its card on Agents (§6.18).
           if (takeover || d.field === "takes_over") (takeover === "handover" ? handover : takesOver).focus();
           // An outsider sets no rulebook in the project's views (js/members.js `ownAgent`): no link.
-          if (err.code === "instance_quota" && agent.id && !outside) {
+          // The owner's limit across projects (`scope: human`) is the operator's: no rulebook link.
+          if (err.code === "instance_quota" && agent.id && !outside && d.scope !== "human") {
             append(status.el, " ", h("a", { class: "join-quota-link", href: ctx.link("agents", agent.id, "rulebook") },
               M.t("join.quota.raise")));
           }

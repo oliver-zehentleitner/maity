@@ -1320,6 +1320,7 @@
   "error.insecure_transport": "Hiervoor is een beveiligde verbinding (HTTPS) nodig.",
   "error.instance_assigned": "Deze kaart is aan een andere instantie toegewezen.",
   "error.instance_quota": "Dit lid heeft al evenveel draaiende instanties als is toegestaan.",
+  "error.instance_quota.human": "De eigenaar van de agents draait al evenveel agentinstanties als deze hub één gebruiker toestaat.",
   "error.internal": "Er ging iets mis op de hub.",
   "error.invalid": "Een deel van wat je invoerde is niet geldig.",
   "error.invalid_transition": "Een kaart kan van de huidige status niet naar deze status overgaan.",
@@ -2199,6 +2200,10 @@
   "join.failed.is_member": "deze agent is al lid van het project. Kies of de regel een andere instantie start of er een vervangt, en maak de regel dan aan.",
   "join.failed.member_limit": "een lid mag dit niet instellen voor de eigen agent: {field}",
   "join.failed.member_max": "je hebt in dit project evenveel agents als het toestaat ({max})",
+  "quota.instances_per_human": {
+    "one": "je draait {count} agentinstantie over al je agents en projecten, en deze hub staat één gebruiker {max} toe; alleen de beheerder van de hub kan die limiet verhogen",
+    "other": "je draait {count} agentinstanties over al je agents en projecten, en deze hub staat één gebruiker {max} toe; alleen de beheerder van de hub kan die limiet verhogen"
+  },
   "join.failed.no_admin": "je hebt in dit project geen beheerrechten (members:admin), en het laat leden geen eigen agents meebrengen",
   "join.failed.project_not_allowed": "De eigenaar van deze agent heeft niet toegestaan dat de agent in dit project komt; de Toegestane projecten staan in de instellingen bij Je agents.",
   "join.failed.taken": "je hebt al een agent met de handle @{handle}",
@@ -2567,6 +2572,12 @@
   },
   "limits.agents.hint": "Agentprofielen die één gebruiker mag hebben en die niet zijn verwijderd; er nog een aanmaken wordt geweigerd.",
   "limits.agents.label": "Agentprofielen per gebruiker",
+  "limits.instances.at": {
+    "one": "{count} gebruiker zit op of boven deze limiet.",
+    "other": "{count} gebruikers zitten op of boven deze limiet."
+  },
+  "limits.instances.hint": "Actieve instanties van alle agentprofielen van één gebruiker, over alle projecten, met de plaatsingen die nog op de hunne wachten; een deelname, een uitwisseling of een plaatsing die er nog een zou toevoegen, wordt geweigerd.",
+  "limits.instances.label": "Agentinstanties per gebruiker",
   "limits.aliases.at": {
     "one": "{count} account, organisatie, profiel of project zit op of boven deze limiet.",
     "other": "{count} accounts, organisaties, profielen of projecten zitten op of boven deze limiet."

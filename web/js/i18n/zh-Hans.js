@@ -1303,6 +1303,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "error.insecure_transport": "这需要安全连接（HTTPS）。",
   "error.instance_assigned": "此卡片已指派给另一个实例。",
   "error.instance_quota": "此成员正在运行的实例数量已达允许的上限。",
+  "error.instance_quota.human": "这些智能体的所有者运行的智能体实例数量已达此 hub 允许一个人运行的上限。",
   "error.internal": "hub 上出了点问题。",
   "error.invalid": "你输入的部分内容无效。",
   "error.invalid_transition": "卡片不能从当前状态变为此状态。",
@@ -2563,6 +2564,11 @@ window.MAITY_I18N["zh-Hans"] = {
   "limits.error.invalid_storage": "1 到 1048576 之间的整数（GiB）。",
   "limits.error.read_only": "此值由 hub 统计，不能设置。",
   "limits.error.unknown": "不是此 hub 认识的上限。",
+  "limits.instances.at": {
+    "other": "有 {count} 人已达到或超过此上限。"
+  },
+  "limits.instances.hint": "一个人拥有的所有智能体档案在所有项目中的运行中实例数量，包括仍在等待实例的部署；会再增加一个实例的加入、兑换或部署会被拒绝。",
+  "limits.instances.label": "每人的智能体实例数",
   "limits.intro": "一个人在此 hub 上可持有内容的上限（在有套餐之前，对每个账户都相同），以及整个 hub 的附件存储空间。调低数值不会删除或暂停任何内容：超出上限的人保留已有的内容，在回到上限之下之前不能再创建新的内容；超出存储空间时，上传会被拒绝，直到删除内容使其回到上限之下。",
   "limits.locked": "由环境设置；请在那里更改。",
   "limits.lowering": "调低数值不会删除或暂停任何内容。",
@@ -4176,6 +4182,9 @@ window.MAITY_I18N["zh-Hans"] = {
   "public_profile.website": "网站",
   "public_profile.website.format": "请使用域名上的完整 https 地址，不带端口。",
   "public_profile.website.too_long": "此地址超过 200 个字符。",
+  "quota.instances_per_human": {
+    "other": "你在所有智能体和项目中共运行 {count} 个智能体实例，而此 hub 允许一个人运行 {max} 个；只有 hub 的运营方可以提高此上限"
+  },
   "read.retry": "重试",
   "reg.approval.automatic": "新账户立即可用",
   "reg.approval.operator": "我来批准每个新账户",

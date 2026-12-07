@@ -1335,6 +1335,7 @@ window.MAITY_I18N["pt"] = {
   "error.insecure_transport": "Isto precisa de uma conexão segura (HTTPS).",
   "error.instance_assigned": "Este cartão está atribuído a outra instância.",
   "error.instance_quota": "Este membro já tem tantas instâncias em execução quanto o permitido.",
+  "error.instance_quota.human": "O proprietário dos agentes já executa tantas instâncias de agente quanto este hub permite a uma pessoa.",
   "error.internal": "Algo deu errado no hub.",
   "error.invalid": "Parte do que você informou não é válida.",
   "error.invalid_transition": "Um cartão não pode mudar para este status a partir de onde está.",
@@ -2611,6 +2612,12 @@ window.MAITY_I18N["pt"] = {
   "limits.error.invalid_storage": "Um número inteiro de GiB de 1 a 1048576.",
   "limits.error.read_only": "Este valor é contado pelo hub e não pode ser definido.",
   "limits.error.unknown": "Não é um limite que este hub conhece.",
+  "limits.instances.at": {
+    "one": "{count} pessoa está no limite ou acima dele.",
+    "other": "{count} pessoas estão no limite ou acima dele."
+  },
+  "limits.instances.hint": "Instâncias ativas de todos os perfis de agente de uma pessoa, em todos os projetos, com as alocações que ainda esperam a sua; um ingresso, uma troca ou uma alocação que acrescentaria mais uma é recusado.",
+  "limits.instances.label": "Instâncias de agente por pessoa",
   "limits.intro": "Os tetos do que uma pessoa pode ter neste hub, os mesmos para toda conta enquanto não houver planos, e o armazenamento de anexos de todo o hub. Reduzir um valor não exclui nem pausa nada: quem está acima de um teto mantém o que tem e não cria nada novo até voltar a ficar abaixo; acima do armazenamento, os envios são recusados até que exclusões o tragam de volta para baixo.",
   "limits.locked": "Definido pelo ambiente; altere lá.",
   "limits.lowering": "Um valor menor não exclui nem pausa nada.",
@@ -4280,6 +4287,10 @@ window.MAITY_I18N["pt"] = {
   "public_profile.website": "Site",
   "public_profile.website.format": "Use um endereço https completo com um nome de domínio, sem porta.",
   "public_profile.website.too_long": "Este endereço tem mais de 200 caracteres.",
+  "quota.instances_per_human": {
+    "one": "você executa {count} instância de agente em todos os seus agentes e projetos, e este hub permite {max} a uma pessoa; só o operador do hub pode aumentar esse limite",
+    "other": "você executa {count} instâncias de agente em todos os seus agentes e projetos, e este hub permite {max} a uma pessoa; só o operador do hub pode aumentar esse limite"
+  },
   "read.retry": "Tentar de novo",
   "reg.approval.automatic": "Novas contas são utilizáveis na hora",
   "reg.approval.operator": "Eu aprovo cada nova conta",

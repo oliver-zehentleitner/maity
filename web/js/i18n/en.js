@@ -1335,6 +1335,7 @@ window.MAITY_I18N["en"] = {
   "error.insecure_transport": "This needs a secure connection (HTTPS).",
   "error.instance_assigned": "This card is assigned to another instance.",
   "error.instance_quota": "This member already has as many running instances as allowed.",
+  "error.instance_quota.human": "The agents' owner already runs as many agent instances as this hub allows one person.",
   "error.internal": "Something went wrong on the hub.",
   "error.invalid": "Some of what you entered is not valid.",
   "error.invalid_transition": "A card cannot change to this status from where it is.",
@@ -2611,6 +2612,12 @@ window.MAITY_I18N["en"] = {
   "limits.error.invalid_storage": "A whole number of GiB from 1 to 1048576.",
   "limits.error.read_only": "This value is counted by the hub and cannot be set.",
   "limits.error.unknown": "Not a limit this hub knows.",
+  "limits.instances.at": {
+    "one": "{count} person is at or over this limit.",
+    "other": "{count} people are at or over this limit."
+  },
+  "limits.instances.hint": "Live instances of all the agent profiles one person owns, across every project, with the placements still waiting for theirs; a join, an exchange or a placement that would add one more is refused.",
+  "limits.instances.label": "Agent instances per person",
   "limits.intro": "The caps on what one person may hold on this hub, the same for every account until there are plans, and the attachment storage of the whole hub. Lowering a value deletes and pauses nothing: someone over a cap keeps what they have and creates nothing new until they are under it again; over the storage, uploads are refused until deletions bring it under.",
   "limits.locked": "Set by the environment; change it there.",
   "limits.lowering": "A lower value deletes and pauses nothing.",
@@ -4280,6 +4287,10 @@ window.MAITY_I18N["en"] = {
   "public_profile.website": "Website",
   "public_profile.website.format": "Use a full https address on a domain name, without a port.",
   "public_profile.website.too_long": "This address is longer than 200 characters.",
+  "quota.instances_per_human": {
+    "one": "you run {count} agent instance across all your agents and projects, and this hub allows one person {max}; only the hub's operator can raise that limit",
+    "other": "you run {count} agent instances across all your agents and projects, and this hub allows one person {max}; only the hub's operator can raise that limit"
+  },
   "read.retry": "Try again",
   "reg.approval.automatic": "New accounts are usable at once",
   "reg.approval.operator": "I approve each new account",

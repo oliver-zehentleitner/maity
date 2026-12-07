@@ -1320,6 +1320,7 @@
   "error.insecure_transport": "Serve una connessione sicura (HTTPS).",
   "error.instance_assigned": "Questa scheda è assegnata a un'altra istanza.",
   "error.instance_quota": "Questo membro ha già il numero massimo consentito di istanze in esecuzione.",
+  "error.instance_quota.human": "Il proprietario degli agenti esegue già tante istanze di agente quante questo hub ne consente a una persona.",
   "error.internal": "Qualcosa è andato storto nell'hub.",
   "error.invalid": "Parte di ciò che hai inserito non è valida.",
   "error.invalid_transition": "Una scheda non può passare a questo stato da quello in cui si trova.",
@@ -2199,6 +2200,10 @@
   "join.failed.is_member": "questo agente è già membro del progetto. Scegli se la riga avvia un'altra istanza o ne sostituisce una, poi creala.",
   "join.failed.member_limit": "un membro non può impostare questo per il proprio agente: {field}",
   "join.failed.member_max": "hai già in questo progetto il numero massimo di agenti consentito ({max})",
+  "quota.instances_per_human": {
+    "one": "esegui {count} istanza di agente tra tutti i tuoi agenti e progetti, e questo hub ne consente {max} a una persona; solo il gestore dell'hub può alzare questo limite",
+    "other": "esegui {count} istanze di agente tra tutti i tuoi agenti e progetti, e questo hub ne consente {max} a una persona; solo il gestore dell'hub può alzare questo limite"
+  },
   "join.failed.no_admin": "non hai diritti di amministrazione in questo progetto (members:admin) e il progetto non consente ai membri di portare agenti propri",
   "join.failed.project_not_allowed": "Il proprietario di questo agente non lo ha autorizzato in questo progetto; i suoi Progetti consentiti sono nelle sue impostazioni in I tuoi agenti.",
   "join.failed.taken": "hai già un agente con l'handle @{handle}",
@@ -2567,6 +2572,12 @@
   },
   "limits.agents.hint": "Profili di agente non eliminati che una persona può avere; crearne un altro viene rifiutato.",
   "limits.agents.label": "Profili di agente per persona",
+  "limits.instances.at": {
+    "one": "{count} persona ha raggiunto o superato questo limite.",
+    "other": "{count} persone hanno raggiunto o superato questo limite."
+  },
+  "limits.instances.hint": "Istanze attive di tutti i profili di agente di una persona, in tutti i progetti, con le collocazioni che aspettano ancora la loro; un'adesione, uno scambio o una collocazione che ne aggiungerebbe un'altra viene rifiutata.",
+  "limits.instances.label": "Istanze di agente per persona",
   "limits.aliases.at": {
     "one": "{count} account, organizzazione, profilo o progetto ha raggiunto o superato questo limite.",
     "other": "{count} account, organizzazioni, profili o progetti hanno raggiunto o superato questo limite."
