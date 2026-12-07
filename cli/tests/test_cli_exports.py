@@ -93,9 +93,11 @@ def cli_reads(source: str, where: str, allowed: set[str]) -> list[str]:
     """Every name a test's source reads from `maity.cli` that `maity.cli` neither defines nor
     exports, in each form that reaches the module: `from maity import cli [as x]` and
     `import maity.cli as x` (then `x.<name>`), `from maity.cli import <name> [as y]`, and the
-    full path `maity.cli.<name>` (after `import maity` or `import maity.cli`)."""
+    full path `<package>.cli.<name>`, the package being `maity` (after `import maity` or
+    `import maity.cli`) or an alias of it (`import maity as m`, then `m.cli.<name>`)."""
     tree = ast.parse(source)
     aliases: set[str] = set()
+    packages = {"maity"}
     names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and not node.level:
@@ -108,10 +110,13 @@ def cli_reads(source: str, where: str, allowed: set[str]) -> list[str]:
             for alias in node.names:
                 if alias.name == "maity.cli" and alias.asname:
                     aliases.add(alias.asname)
+                elif alias.name == "maity" and alias.asname:
+                    packages.add(alias.asname)
+    aliases |= {f"{package}.cli" for package in packages}
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             head = _dotted(node.value)
-            if head is not None and (head in aliases or head == "maity.cli"):
+            if head is not None and head in aliases:
                 names.add(node.attr)
     return [
         f"{where}: maity.cli.{name}"
@@ -138,6 +143,7 @@ def test_tests_read_from_maity_cli_only_what_it_defines_or_exports() -> None:
         "from maity.cli import build_parser as make\n",
         "import maity.cli\nmaity.cli.build_parser()\n",
         "import maity\nmaity.cli.build_parser()\n",
+        "import maity as m\nimport maity.cli\nm.cli.build_parser()\n",
     ],
 )
 def test_the_read_check_finds_build_parser_in_every_form(source: str) -> None:
@@ -154,6 +160,7 @@ def test_the_read_check_finds_build_parser_in_every_form(source: str) -> None:
         "import maity.cli as c\nc._explain\n",
         "from maity.cli import main, VersionAction\n",
         "import maity.cli\nmaity.cli.TEXT_ARGS\n",
+        "import maity as m\nimport maity.cli\nm.cli.main\n",
         "from maity.cli import *\n",
         "from maity import session as cli\ncli.Session\n",
         "import maity.session as cli\ncli.Session\n",
