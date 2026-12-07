@@ -7734,6 +7734,180 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(ocOutside) === JSON.stringify(['forbidden:{"reason":"outside_trust"}', 'forbidden:{"reason":"outside_trust"}'])
     && (await win.Maity.api.get("/projects/maintainer/maity/tasks/" + ocCard.id)).title === ocTitle,
     "fixture hub: trust outside naming open_to_outsiders is refused on POST and PATCH, whatever the value, and nothing changes " + JSON.stringify(ocOutside));
+  // The fixture hub's scopes as the hub's scopes._granted gives them (scopeIn, tsk-808exssdj9wt): a proxy
+  // holds its role's scopes and requests:answer, never a governance scope, whatever its trust; members:admin,
+  // project:admin and events:admin stay a human's (HUMAN_ONLY); the ops role posts to the ticker whatever its
+  // trust. Each probe is refused before anything is written, or allowed and then refused at a field, so the
+  // fixture is left as it was; the caller's trust, role and kind are set in me.json and put back.
+  {
+    const sf = win.Maity.api.fixturesLive();
+    const A = win.Maity.api;
+    const P = "/projects/maintainer/maity";
+    const sMe = sf["me.json"].projects.find((x) => x.slug === "maity");
+    const sWas = { trust: sMe.trust, role: sMe.role, kind: sf["me.json"].member.kind };
+    const meId = sf["me.json"].member.id;
+    const prj = sf["maity/project.json"];
+    const members = sf["maity/members.json"].items;
+    const said = (call) => Promise.resolve().then(call).then(() => "ok",
+      (e) => e.code + (e.details && (e.details.scope || e.details.reason) ? ":" + (e.details.scope || e.details.reason) : ""));
+    const WHO = { owner: ["owner", "coder", "human"], proxy: ["admin", "proxy", "human"], adminAgent: ["admin", "coder", "agent"],
+      opsAgent: ["member", "ops", "agent"], guest: ["guest", "coder", "human"], auditor: ["member", "auditor", "human"] };
+    const as = async (who, call) => {
+      [sMe.trust, sMe.role, sf["me.json"].member.kind] = WHO[who];
+      try { return await said(call); } finally { sMe.trust = sWas.trust; sMe.role = sWas.role; sf["me.json"].member.kind = sWas.kind; }
+    };
+    const probe = async (what, who, call, want) => {
+      const got = await as(who, call);
+      expect(got === want, "fixture hub scopes: " + what + " as " + who + " answers " + want + " " + got);
+    };
+    // ticker:post (routes/ticker.post_item): never a proxy; the ops role whatever its trust.
+    const merge = () => A.post(P + "/ticker", { type: "merge", text: "x" });
+    await probe("a ticker post", "proxy", merge, "forbidden:ticker:post");
+    await probe("a ticker post (refused at its type, past the scope)", "opsAgent", merge, "invalid");
+    await probe("a ticker post (refused at its type, past the scope)", "owner", merge, "invalid");
+    // project:admin on the project's PATCH (projects._authorise_patch), a human's.
+    await probe("PATCH links", "proxy", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
+    await probe("PATCH links", "adminAgent", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
+    await probe("PATCH links (refused at the field)", "owner", () => A.patch(P, { links: 5 }), "invalid");
+    await probe("PATCH repository", "proxy", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
+    await probe("PATCH repository", "adminAgent", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
+    await probe("PATCH settings.ticker", "proxy", () => A.patch(P, { settings: { ticker: 5 } }), "forbidden");
+    await probe("PATCH settings.language", "proxy", () => A.patch(P, { settings: { language: "xx" } }), "forbidden");
+    await probe("PATCH settings.restricted_access", "proxy", () => A.patch(P, { settings: { restricted_access: { mode: "bad" } } }), "forbidden:project:admin");
+    const longBriefing = { settings: { onboarding: { briefing: "x".repeat(200000) } } };
+    await probe("PATCH settings.onboarding", "proxy", () => A.patch(P, longBriefing), "forbidden");
+    await probe("PATCH settings.onboarding (refused at the briefing)", "owner", () => A.patch(P, longBriefing), "invalid");
+    await probe("PATCH settings.onboarding beside another field", "adminAgent",
+      () => A.patch(P, { settings: { onboarding: { check_in_with: "coordinator" } }, links: 5 }), "forbidden");
+    // The restricted-access set as served (restricted.reads_members): its members to a human with project:admin.
+    const raHad = prj.settings && "restricted_access" in prj.settings;
+    const raWas = raHad ? prj.settings.restricted_access : undefined;
+    prj.settings = Object.assign({}, prj.settings, { restricted_access: { mode: "nobody_except", members: [] } });
+    try {
+      const seesSet = async (who) => as(who, () => A.get(P).then((x) => { if (!("members" in x.settings.restricted_access)) throw { code: "no_members" }; }));
+      expect(await seesSet("owner") === "ok" && await seesSet("proxy") === "no_members",
+        "fixture hub scopes: the restricted-access set's members go to an owner, not to a proxy with trust admin");
+    } finally {
+      if (raHad) prj.settings.restricted_access = raWas; else delete prj.settings.restricted_access;
+    }
+    // members:admin (invitations, placements, runners, joins, attachments, briefings, bridges), a human's.
+    await probe("the invitations", "proxy", () => A.get(P + "/invitations"), "forbidden:members:admin");
+    await probe("the invitations", "adminAgent", () => A.get(P + "/invitations"), "forbidden:members:admin");
+    await probe("the invitations", "owner", () => A.get(P + "/invitations"), "ok");
+    await probe("an invitation", "proxy", () => A.post(P + "/invitations", { trust: "bogus" }), "forbidden:members:admin");
+    await probe("an invitation (refused at its trust)", "owner", () => A.post(P + "/invitations", { trust: "bogus" }), "invalid");
+    await probe("revoking an invitation", "proxy", () => A.del(P + "/invitations/inv-scope-none"), "forbidden:members:admin");
+    await probe("revoking an invitation", "owner", () => A.del(P + "/invitations/inv-scope-none"), "not_found");
+    await probe("a placement", "proxy", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "forbidden");
+    await probe("a placement (refused at the runner)", "owner", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "runner_not_attached");
+    const enroll = () => A.post("/runners/enrollments", { name: "scope-probe", attach: ["maintainer/maity"] });
+    await probe("a runner enrollment attached here", "proxy", enroll, "forbidden:members:admin");
+    await probe("a runner enrollment attached here", "adminAgent", enroll, "forbidden:members:admin");
+    await probe("a join line", "proxy", () => A.post(P + "/joins", {}), "forbidden:members:admin");
+    await probe("a join line", "adminAgent", () => A.post(P + "/joins", {}), "forbidden:members:admin");
+    const policyWas = prj.policy.member_agents;
+    prj.policy.member_agents = "on";
+    try {
+      await probe("a join line under member_agents on (joins.may_bring: trust member)", "guest", () => A.post(P + "/joins", {}), "forbidden:members:admin");
+    } finally {
+      prj.policy.member_agents = policyWas;
+    }
+    // Another member's pending upload: listed and deleted by a human with members:admin only (attachments._admin_human).
+    const atts = sf["maity/attachments.json"].items;
+    atts.push({ id: "att-scope", name: "scope.log", size: 1, type: "text/plain", kind: "file", sha256: "fixture", width: null, height: null,
+      uploaded_by: "agt-b", uploaded_at: "2026-10-22T10:30:00Z", expires_at: null, message_seq: null, deleted_at: null, deleted_by: null, deleted_reason: null });
+    try {
+      const pending = async (who) => as(who, () => A.get(P + "/attachments").then((x) => { throw { code: String(x.items.length) }; }));
+      const byOwner = Number(await pending("owner"));
+      const byProxy = Number(await pending("proxy"));
+      expect(byOwner === byProxy + 1, "fixture hub scopes: another member's pending upload is listed to an owner, not to a proxy " + byOwner + " " + byProxy);
+      await probe("deleting another member's pending upload", "proxy", () => A.del(P + "/attachments/att-scope"), "not_found");
+    } finally {
+      sf["maity/attachments.json"].items = atts.filter((x) => x.id !== "att-scope");
+    }
+    // An agent of another owner: its briefings and its bridges (members:admin, a human's).
+    const agtB = members.find((x) => x.id === "agt-b");
+    const agtC = members.find((x) => x.id === "agt-c");
+    const owners = [agtB.owner_id, agtC.owner_id];
+    const bridgesWas = [agtB.bridges, agtC.bridging_for];
+    agtB.owner_id = "hum-scope"; agtC.owner_id = "hum-scope";
+    agtB.bridges = (agtB.bridges || []).concat([{ id: "brg-scope", member_id: "agt-c", handle: agtC.handle, purpose: "scope", cross_owner: false }]);
+    try {
+      await probe("another owner's agent's briefings", "proxy", () => A.get(P + "/members/agt-b/briefings"), "not_found");
+      await probe("another owner's agent's briefings", "owner", () => A.get(P + "/members/agt-b/briefings"), "ok");
+      await probe("ending another owner's bridge", "proxy", () => A.del(P + "/members/agt-b/bridges/brg-scope"), "forbidden:members:admin");
+    } finally {
+      [agtB.owner_id, agtC.owner_id] = owners;
+      agtB.bridges = bridgesWas[0]; agtC.bridging_for = bridgesWas[1];
+      if (agtB.bridges === undefined) delete agtB.bridges;
+      if (agtC.bridging_for === undefined) delete agtC.bridging_for;
+    }
+    // events:admin, a human's: a history entry, a note and a project message.
+    const history = sf["maity/task-history.json"] || {};
+    const hCard = Object.keys(history).find((k) => (history[k] || []).some((x) => !x.redacted));
+    const hEntry = hCard && history[hCard].find((x) => !x.redacted);
+    expect(!!hEntry, "fixture hub scopes: the fixture has a history entry to try");
+    if (hEntry) {
+      const redactH = () => A.post(P + "/tasks/" + hCard + "/history/" + hEntry.id + "/redact", {});
+      await probe("redacting a history entry", "proxy", redactH, "forbidden:events:admin");
+      await probe("redacting a history entry (refused at the reason)", "owner", redactH, "invalid");
+    }
+    const notes = sf["maity/task-notes.json"] || {};
+    const nCard = Object.keys(notes).find((k) => (notes[k] || []).some((n) => typeof n.body === "string" && !(n.author && n.author.member_id === meId)));
+    const nNote = nCard && notes[nCard].find((n) => typeof n.body === "string" && !(n.author && n.author.member_id === meId));
+    expect(!!nNote, "fixture hub scopes: the fixture has another member's note to try");
+    if (nNote) {
+      const noteAt = P + "/tasks/" + nCard + "/notes/" + nNote.id;
+      await probe("editing another member's note", "proxy", () => A.patch(noteAt, {}), "forbidden:not_your_note");
+      await probe("editing another member's note (refused at base_version)", "owner", () => A.patch(noteAt, {}), "invalid");
+      await probe("removing a note", "proxy", () => A.post(noteAt + "/redact", {}), "forbidden:events:admin");
+      await probe("removing a note (refused at the reason)", "owner", () => A.post(noteAt + "/redact", {}), "invalid");
+    }
+    const chatSeqs = new Set();
+    [sf["maity/group-chats.json"], sf["maity/conversations.json"]].forEach((f) => Object.values(f || {}).forEach((c) => ((c && c.items) || []).forEach((x) => chatSeqs.add(x.seq))));
+    const logged = (sf["maity/events.json"] || { items: [] }).items.find((e) => !e.redacted && !chatSeqs.has(e.seq));
+    expect(!!logged, "fixture hub scopes: the fixture has a project event to try");
+    if (logged) {
+      const redactE = () => A.post(P + "/events/" + logged.seq + "/redact", {});
+      await probe("redacting a project message", "proxy", redactE, "forbidden:events:admin");
+      await probe("redacting a project message", "adminAgent", redactE, "forbidden:events:admin");
+      await probe("redacting a project message (refused at the reason)", "owner", redactE, "invalid");
+    }
+    // The jour fixe: the answers to the admin team's humans, never a proxy (answers.answer_reader); deciding to the
+    // admin team, agent or human, never a proxy (triage.may_decide). Two rounds of no series, taken out again.
+    const rounds = sf["maity/jour-fixe.json"].rounds;
+    rounds.push({ id: "jfr-scope-read", series_id: null, status: "done", moderator: { member_id: "hum-scope" }, answers: [] },
+      { id: "jfr-scope-decide", series_id: null, status: "reporting", moderator: { member_id: meId }, answers: [], steps: [] });
+    try {
+      const read = () => A.get(P + "/jour-fixe/rounds/jfr-scope-read/answers");
+      await probe("a round's answers", "proxy", read, "not_found");
+      await probe("a round's answers", "owner", read, "ok");
+      const decide = () => A.post(P + "/jour-fixe/rounds/jfr-scope-decide/report",
+        { summary: "x", findings: [], proposals: [{ title: "x", triage: "decided", decision: { outcome: "reject" } }] });
+      await probe("deciding in the report", "proxy", decide, "forbidden:may_not_decide");
+      await probe("deciding in the report", "adminAgent", decide, "ok");
+    } finally {
+      sf["maity/jour-fixe.json"].rounds = rounds.filter((r) => !String(r.id).startsWith("jfr-scope-"));
+    }
+    // tasks:review by a project role on the base reviewer (role_base): the signature it may not give is refused for
+    // its scope, past the editor rule that refuses a member with no done authority.
+    const card = sf["maity/tasks.json"].items.find((t) => t.status === "review" && !t.parent && t.created_by !== meId
+      && !(t.claim && t.claim.holder === meId));
+    expect(!!card, "fixture hub scopes: the fixture has another member's card in review to try");
+    if (card) {
+      const rolesWas = prj.roles;
+      const authorityWas = prj.policy.done_authority;
+      prj.roles = (prj.roles || []).concat([{ name: "auditor", base: "reviewer", description: "x" }]);
+      prj.policy.done_authority = "reviewer_and_tester";
+      try {
+        await probe("the test signature on a card in review", "auditor",
+          () => A.patch(P + "/tasks/" + card.id, { status: "done", approve: "test" }), "forbidden:tasks:test");
+      } finally {
+        if (rolesWas === undefined) delete prj.roles; else prj.roles = rolesWas;
+        prj.policy.done_authority = authorityWas;
+      }
+    }
+  }
   win.Maity.onWrite("/projects/maintainer/maity");
   await projectSettings();
   const ownersGet = win.Maity.api.get;
