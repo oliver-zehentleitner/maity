@@ -145,6 +145,42 @@ def test_no_way_of_signing_in_gives_a_pending_account_good_standing() -> None:
         assert sessions.good_standing(row, account_status="active") is standing, method
 
 
+def test_an_account_status_the_rule_does_not_know_gives_no_good_standing() -> None:
+    """Only `active` is in good standing by §2.6.5's rules: a status added later answers as
+    `pending` does until the rule names it. Neither the actor nor the target of an end is
+    in good standing then, so the answer is the hour's (`session_too_new`), never
+    `not_in_good_standing`, which would say the target is."""
+    unknown = "no-such-status"
+    for method, factor, confirmed in [
+        ("password", None, False),
+        ("register", None, False),
+        ("email_link", None, True),
+        ("device_code", "totp", False),
+        ("device_code", "recovery_code", False),
+        ("email_link", None, False),
+    ]:
+        row = SimpleNamespace(
+            method=method, second_factor=factor, confirmed_at=clock.now() if confirmed else None
+        )
+        assert sessions.good_standing(row, account_status=unknown) is False, method
+    now = clock.now()
+
+    def by_password(name: str, age: timedelta) -> Any:
+        return SimpleNamespace(
+            id_hash=name,
+            method="password",
+            second_factor=None,
+            confirmed_at=None,
+            created_at=now - age,
+        )
+
+    young, old = by_password("young", timedelta(minutes=10)), by_password("old", timedelta(hours=3))
+    assert sessions.refusal(young, old, now, account_status="active") is None
+    assert sessions.refusal(young, old, now, account_status=unknown) == "session_too_new"
+    assert sessions.refusal(old, young, now, account_status=unknown) is None
+    assert sessions.refusal(young, young, now, account_status=unknown) is None  # a logout
+
+
 # --- (2) the calls that need good standing ---------------------------------------------------
 
 # The two a pending session may make at all (§2.7.5 "What it may do"), as the tests below

@@ -83,8 +83,10 @@ def good_standing(row: Any, *, account_status: str) -> bool:
     """§2.6.5: signed in by password, or its sign-in confirmed from another session; and
     since §2.8.2 a sign-in that included the second factor, whatever its first. Never while
     the session's account waits for approval, however the session was made (§2.7.5):
-    `account_status` is that account's, as it is now (`caller.account_status_of`)."""
-    if account_status == "pending":
+    `account_status` is that account's, as it is now (`caller.account_status_of`). Any
+    status other than `active` answers as `pending` does, so one added later gives no good
+    standing until this rule says so."""
+    if account_status != "active":
         return False
     return bool(
         row.method in ("password", "register")  # a registration gave its password too

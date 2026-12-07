@@ -1612,7 +1612,10 @@ password of the registration put a pending account's sessions in good standing. 
 `listing.refusal` pass it on. A route takes the
 status from `caller.account_status_of`: what authentication read with the session on this
 call, else the account's row. Nothing is stored with a session, so an approval holds from
-the account's next call on.
+the account's next call on. The check itself is "not `active`" rather than "is `pending`":
+the two statuses are all there are today, and a status added later then fails closed, with
+no good standing until the rule names it (a reviewer's observation on the pull request,
+decided by the project's lead on 2026-12-07).
 
 **Confirmed (the maintainer's decision, 2026-12-06):** the code follows the contract, §2.7.5
 stays as it is, and the change only narrows.
