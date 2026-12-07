@@ -11,7 +11,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, event, func, select, update
+from sqlalchemy import Connection, Engine, create_engine, func, select, update
 
 from maity_hub import account_deletion, chat_access, chat_access_history, chat_gate, clock, events
 from maity_hub import tables as t
@@ -363,19 +363,61 @@ def test_the_export_carries_the_history_and_the_deletion_takes_it(
 
 
 @contextmanager
-def trims(engine: Engine) -> Iterator[list[str]]:
-    """The trims' scans (`OFFSET KEPT - 1` over an owner's items) run on `engine` within."""
+def trims(_engine: Engine) -> Iterator[list[str]]:
+    """The owners `_trim` is called for within. Counts the code path, not the compiled
+    SQL: MariaDB emits `LIMIT offset, count` with no OFFSET keyword, so a text match
+    on OFFSET counted none on CI's hub-mariadb jobs (#2507)."""
     seen: list[str] = []
+    real = chat_access_history._trim
 
-    def count(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
-        if "chat_access_history" in statement and "OFFSET" in statement.upper():
-            seen.append(statement)
+    def wrapped(conn: Connection, owner: str) -> None:
+        seen.append(owner)
+        real(conn, owner)
 
-    event.listen(engine, "before_cursor_execute", count)
+    chat_access_history._trim = wrapped
     try:
         yield seen
     finally:
-        event.remove(engine, "before_cursor_execute", count)
+        chat_access_history._trim = real
+
+
+def test_the_trim_scan_compiles_without_offset_on_mariadb() -> None:
+    """`_trim` scans with `offset(KEPT-1).limit(1)`. A `mariadb+pymysql` engine, as in
+    CI, compiles that to `LIMIT %(param_1)s, %(param_2)s` and not OFFSET. Counts go
+    through `_trim`, not this text."""
+    h = t.chat_access_history.c
+    scan = select(h.n).where(h.human_id == "x").order_by(h.n.desc()).offset(5).limit(1)
+    mariadb = create_engine("mariadb+pymysql://u:p@127.0.0.1/db")
+    postgres = create_engine("postgresql+psycopg://u:p@127.0.0.1/db")
+    try:
+        sql = str(scan.compile(mariadb))
+        limit = sql.upper().split("LIMIT", 1)[1]
+        assert "," in limit and "OFFSET" not in sql.upper(), sql
+        compiled = str(scan.compile(postgres))
+        assert "OFFSET" in compiled.upper(), compiled
+    finally:
+        mariadb.dispose()
+        postgres.dispose()
+
+
+def test_a_per_item_trim_fails_the_once_assertion(
+    anna: flow.Human, ben: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If each item trimmed as well as the end of the write, `len(seen) == 1` fails
+    on every engine: three items plus the outermost flush are four `_trim` calls."""
+    monkeypatch.setattr(chat_access_history, "KEPT", 10)
+    mine = profile(migrated, anna.id, "anna-a")
+    real_write = chat_access_history._write
+
+    def also_trim(conn: Connection, owner: str, kind: str, entry_id: str | None, data: Any) -> None:
+        real_write(conn, owner, kind, entry_id, data)
+        chat_access_history._trim(conn, owner)
+
+    monkeypatch.setattr(chat_access_history, "_write", also_trim)
+    with trims(migrated) as seen, migrated.begin() as conn, chat_access_history.flushing(conn):
+        for _ in range(3):
+            chat_access.create_allow(conn, anna.id, {"agents": [mine], "owner_id": ben.id})
+    assert len(seen) == 4
 
 
 def test_a_deny_narrowing_n_allows_trims_once(
