@@ -182,8 +182,7 @@ def _view(
         }
     texts, given = preferences.texts(conn, told)
     bridging = bool(bridges.views(conn, [told.id])[told.id]["bridging_for"])
-    # The resume's own assembly (§6.28), so the two cannot drift; the packet's shape of before
-    # the layers until the transition is decided (req-yg92aqzf1knw).
+    # The resume's own assembly and rendering (§6.28), so the two cannot drift.
     built = briefing_layers.assemble(
         conn,
         project,
@@ -191,11 +190,12 @@ def _view(
         bridging=bridging,
         restricted=told.id in restricted.resolve(conn, project),
     )
-    # The target's own rule: an agent from outside gets the project's briefing in no packet,
-    # so the view shows its owner none either (§19.3.1: no right of its own).
-    legacy = briefing_layers.legacy(conn, built, outside=access.reads_from_outside(told))
+    # The target's own rule: an agent from outside gets none of the project's briefings in its
+    # packet, so the view shows its owner none either (§19.3.1: no right of its own).
+    shown = briefing_layers.layers(conn, built, view=True, outside=access.reads_from_outside(told))
     outside = {
-        **legacy["briefing"],
+        # Another owner's agent's own owner's text is that owner's alone (§19.3.1).
+        "briefing": shown if owns else briefing_layers.hide_foreign_global(shown),
         "discuss_first": built.discuss_first,
         "owner_preferences": given if owns else _outline(given),
         # The owner's instruction as the resume packet carries it (§5.2, §19.3.1).
@@ -215,7 +215,6 @@ def _view(
         "membership": {
             "trust": told.trust,
             "role": told.role,
-            "guide": legacy["guide"],
             "isolated": None,
             **outside,
         },

@@ -104,12 +104,13 @@ def test_the_packet_carries_the_guide_and_a_change_shows_on_the_next_resume(
     owner = flow.human(make_client, migrated)
     flow.project(owner)
     agent = flow.agent(make_client, owner, trust="member", role="coder")
-    first = agent.resume().json()["membership"]["guide"]
-    assert first == {
-        "trust": guide.TRUST["member"],
-        "role": guide.ROLE["coder"],
-        "guide_by": None,
-    }
+    first = agent.resume().json()["membership"]
+    # The guides are the `guide_trust` and `guide_role` layers since the layers (§5.2, §6.28).
+    assert (flow.text_of(first, "guide_trust"), flow.text_of(first, "guide_role")) == (
+        guide.TRUST["member"],
+        guide.ROLE["coder"],
+    )
     moved = owner.patch(f"/projects/maintainer/maity/members/{agent.id}", {"role": "reviewer"})
     assert moved.status_code == 200, moved.text
-    assert agent.resume().json()["membership"]["guide"]["role"] == guide.ROLE["reviewer"]
+    after = agent.resume().json()["membership"]
+    assert flow.text_of(after, "guide_role") == guide.ROLE["reviewer"]

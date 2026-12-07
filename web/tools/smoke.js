@@ -26169,18 +26169,32 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const onboardingWrites = [];
   win.Maity.api.patch = (path, body) => { onboardingWrites.push([path, body]); return onboardingPatch(path, body); };
   await go("#/maintainer/maity/board"); await projectSettings("members");
-  expect(!!byId("onboarding-briefing") && byId("onboarding-target").querySelectorAll("option").some((o) => o.attrs.value === "coordinator" && "selected" in o.attrs), "onboarding: default coordinator is editable");
-  byId("onboarding-briefing").value = "Report here: **welcome**";
+  expect(!byId("onboarding-briefing") && byId("onboarding-target").querySelectorAll("option").some((o) => o.attrs.value === "coordinator" && "selected" in o.attrs), "onboarding: default coordinator is editable, and no briefing field (moved, §6.1)");
   byId("onboarding-target").value = "role:reviewer";
   main.querySelector("form.project-onboarding").dispatch("submit"); await tick(); await tick();
-  expect(JSON.stringify(onboardingWrites[0]) === JSON.stringify(["/projects/maintainer/maity", { settings: { onboarding: { briefing: "Report here: **welcome**", check_in_with: "role:reviewer" } } }]), "onboarding: only briefing and target are written");
+  expect(JSON.stringify(onboardingWrites[0]) === JSON.stringify(["/projects/maintainer/maity", { settings: { onboarding: { check_in_with: "role:reviewer" } } }]), "onboarding: only the target is written");
   expect(text(main).includes("Version 1") && text(main).includes("Onboarding saved."), "onboarding: saved version and status appear");
-  byId("onboarding-briefing").value = "😀".repeat(16385);
-  main.querySelector("form.project-onboarding").dispatch("submit"); await tick();
-  expect(onboardingWrites.length === 1 && text(main).includes("16,384"), "onboarding: Unicode character cap prevents oversized write");
-  byId("onboarding-briefing").value = ""; byId("onboarding-target").value = "";
+  byId("onboarding-target").value = "";
   main.querySelector("form.project-onboarding").dispatch("submit"); await tick(); await tick();
-  expect(JSON.stringify(onboardingWrites[1][1]) === JSON.stringify({ settings: { onboarding: {} } }), "onboarding: empty object disables check-in and clears default text");
+  expect(JSON.stringify(onboardingWrites[1][1]) === JSON.stringify({ settings: { onboarding: {} } }), "onboarding: empty object disables check-in");
+  let movedAnswer = null;
+  try { await win.Maity.api.patch("/projects/maintainer/maity", { settings: { onboarding: { briefing: "x" } } }); } catch (err) { movedAnswer = err; }
+  expect(!!movedAnswer && JSON.stringify(movedAnswer.details && movedAnswer.details.fields) === JSON.stringify({ "settings.onboarding.briefing": "moved" }), "onboarding: the fake hub refuses a briefing as moved, as the hub does");
+  // The refusal is whole (§6.1): a language changed in the same PATCH stays as it was.
+  const languageBefore = ((await win.Maity.api.get("/projects/maintainer/maity")).settings || {}).language;
+  const otherLanguage = languageBefore === "de" ? "fr" : "de";
+  let mixedAnswer = null;
+  try { await win.Maity.api.patch("/projects/maintainer/maity", { settings: { language: otherLanguage, onboarding: { briefing: null } } }); } catch (err) { mixedAnswer = err; }
+  const languageAfter = ((await win.Maity.api.get("/projects/maintainer/maity")).settings || {}).language;
+  expect(!!mixedAnswer && JSON.stringify(mixedAnswer.details && mixedAnswer.details.fields) === JSON.stringify({ "settings.onboarding.briefing": "moved" }) && languageAfter === languageBefore, "onboarding: a briefing refused as moved leaves the language of the same PATCH unchanged");
+  // Who may set it comes first, as the hub authorises before it reads the setting: a member is 403.
+  const obFx = win.Maity.api.fixturesLive()["me.json"].projects.find((x) => x.slug === "maity");
+  const obTrust = obFx.trust;
+  obFx.trust = "member";
+  let memberAnswer = null;
+  try { await win.Maity.api.patch("/projects/maintainer/maity", { settings: { onboarding: { briefing: "x" } } }); } catch (err) { memberAnswer = err; }
+  obFx.trust = obTrust;
+  expect(!!memberAnswer && memberAnswer.status === 403 && memberAnswer.code === "forbidden", "onboarding: a member sending a briefing is refused 403 before the moved check");
   win.Maity.api.get = (path) => onboardingGet(path).then((v) => path === "/projects/maintainer/maity/members"
     ? { ...v, items: v.items.map((m) => ({ ...m, briefing: m.kind === "agent" ? "Own instructions" : null })) } : v);
   await go("#/maintainer/maity/team");

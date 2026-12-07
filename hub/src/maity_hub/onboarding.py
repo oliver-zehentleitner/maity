@@ -11,12 +11,14 @@ from maity_hub import availability, clock, namespace, project_roles
 from maity_hub import tables as t
 from maity_hub.errors import invalid
 from maity_hub.mentions import global_name
-from maity_hub.models import Strict, markdown
+from maity_hub.models import Strict
 from maity_hub.scopes import in_admin_team, token_known, tokens_of
 
 
 class OnboardingIn(Strict):
-    briefing: str | None = markdown(default=None)
+    # Taken only to be refused as `moved` (§6.1, §6.28): the project's briefing is its
+    # `project` text since the layers, and a setting that named it is refused whole.
+    briefing: Any = None
     check_in_with: str | None = Field(default=None, min_length=1, max_length=200)
     # A read/edited/sent-back object is accepted. Only the hub writes these facts.
     version: Any = None
@@ -24,12 +26,20 @@ class OnboardingIn(Strict):
     updated_at: Any = None
 
     def content(self) -> dict[str, Any]:
-        return self.model_dump(include={"briefing", "check_in_with"}, exclude_none=True)
+        return self.model_dump(include={"check_in_with"}, exclude_none=True)
+
+
+# The setting's `briefing` is no part of it since the briefing moved to the `project` text
+# (§6.28): what is stored there is the rollback copy (`briefing_texts.mirrored`, until 0.1.6),
+# never shown, so a read sent back is never refused as `moved`.
+MOVED = "briefing"
 
 
 def settings(project: Any) -> dict[str, Any]:
     value = (project.settings or {}).get("onboarding")
-    return dict(value) if isinstance(value, dict) else {"check_in_with": "coordinator"}
+    if not isinstance(value, dict):
+        return {"check_in_with": "coordinator"}
+    return {k: v for k, v in value.items() if k != MOVED}
 
 
 def members(conn: Connection, project_id: str) -> list[Any]:
@@ -137,25 +147,27 @@ def replace_setting(
     by: dict[str, Any] | None = None,
 ) -> tuple[bool, dict[str, Any] | None, dict[str, Any] | None]:
     """Return changed, stored value and text-free event value; caller holds project lock.
-    The writer is the acting member, or `by` for a human who is none (§6.3's cascade)."""
+    The writer is the acting member, or `by` for a human who is none (§6.3's cascade).
+    A `briefing` in the body is refused as `moved` (§6.1): the project's briefing is written
+    with `PATCH …/briefings` (§6.28). A briefing stored in the setting is no part of what is
+    compared: it is the rollback mirror of the `project` text (`briefing_texts.mirrored`, until
+    0.1.6), written into every new value, after a briefing an older pod left there was made
+    the `project` text where none was (`seed_onboarding`)."""
+    if body is not None and MOVED in body.model_fields_set:
+        raise invalid({"settings.onboarding.briefing": "moved"})
+    from maity_hub import briefing_texts
+
+    briefing_texts.seed_onboarding(conn, project)
+    copy = briefing_texts.project_markdown(conn, project.id)
     old = (project.settings or {}).get("onboarding")
     content = body.content() if body is not None else None
     old_content = (
-        {k: v for k, v in old.items() if k in {"briefing", "check_in_with"}}
-        if isinstance(old, dict)
-        else None
+        {k: v for k, v in old.items() if k == "check_in_with"}
+        if isinstance(old, dict) and not briefing_texts.mirror_only(old)
+        else None  # no key, or the default the copy alone made: a `null` changes nothing
     )
     if content == old_content:
-        return False, old, None
-    briefing = (content or {}).get("briefing")
-    if briefing is not None and briefing != (old_content or {}).get("briefing"):
-        from maity_hub import briefing_texts
-
-        if not briefing_texts.is_plain(briefing):
-            # The project's briefing text (§6.28), checked as every briefing text is, before
-            # the setting or the text is written. A briefing stored before the rule and left as
-            # it is stays, so a later change of the check-in alone is not refused.
-            raise invalid({"settings.onboarding.briefing": "control_character"})
+        return False, briefing_texts.mirrored(old, copy), None  # the copy brought up to date
     if body is not None:
         validate(conn, project, body)
     if by is None:
@@ -170,8 +182,9 @@ def replace_setting(
         "updated_at": clock.rfc3339(clock.now()),
     }
     if content is None:
-        return True, None, None
-    stored = {**content, **metadata}
+        # Back to the default; with a `project` text the default value carries its copy.
+        return True, briefing_texts.mirrored(None, copy), None
+    stored = briefing_texts.mirrored({**content, **metadata}, copy)
     return True, stored, {**metadata, "check_in_with": content.get("check_in_with")}
 
 
@@ -262,14 +275,15 @@ def observe(
 
 
 def member_removed(conn: Connection, project_id: str, removed: str, actor: Any) -> None:
-    """A named seat returns to coordinator; keep briefing and all other settings."""
+    """A named seat returns to coordinator; keep all other settings, the rollback copy of the
+    `project` text included (`replace_setting`)."""
     from maity_hub.events import emit, lock_project
 
     project = lock_project(conn, project_id)
     current = (project.settings or {}).get("onboarding")
     if not isinstance(current, dict) or current.get("check_in_with") != removed:
         return
-    body = OnboardingIn(briefing=current.get("briefing"), check_in_with="coordinator")
+    body = OnboardingIn(check_in_with="coordinator")
     by = None
     if actor.membership_id is None and actor.human_id is None:
         # The hub's own removal (`Actor(None)`): an account deleted, an organisation's owners

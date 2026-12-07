@@ -461,8 +461,7 @@ def test_an_agent_in_the_set_is_told_to_keep_the_text_where_it_is(
     def role_guide() -> str:
         response = agent.resume()
         assert response.status_code == 200, response.text
-        found: str = response.json()["membership"]["guide"]["role"] or ""
-        return found
+        return flow.text_of(response.json()["membership"], "guide_role") or ""
 
     assert "restricted text" not in role_guide()
     _set(migrated, "nobody_except", [agent.id])

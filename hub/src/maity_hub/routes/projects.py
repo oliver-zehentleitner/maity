@@ -1308,7 +1308,6 @@ def patch_project(
         bumped = False  # one PATCH moves `rules_version` once (§6.1)
         settings_changed: dict[str, Any] = {}
         restricted_before: set[int] | None = None
-        briefing_before: Any = None  # the firewall's snapshot before an onboarding write (§6.28)
         if "name" in given and body.name is not None and body.name != project.name:
             values["name"] = body.name
             rules_inputs_changed = True
@@ -1376,10 +1375,7 @@ def patch_project(
                 )
                 restricted_before = restricted.resolve(conn, project)
             if "onboarding" in named:
-                from maity_hub.routes import briefings as briefing_routes
-
-                # Before the setting is written: what other owners' agents have now (§6.28).
-                briefing_before = briefing_routes.before_onboarding(conn, project)
+                # Also the rollback copy of the `project` text, until 0.1.6 (§6.1).
                 changed, stored, announcement = onboarding.replace_setting(
                     conn, project, body.settings.onboarding, mine.id
                 )
@@ -1480,12 +1476,6 @@ def patch_project(
                 actor=actor,
                 subject=("project", namespace.full_name(conn, project)),
             )
-        if "settings.onboarding" in settings_changed:
-            # The onboarding's briefing is the project's briefing text too (§6.28), kept equal
-            # while the setting takes it (req-yg92aqzf1knw): a change here is its next version.
-            from maity_hub.routes import briefings as briefing_routes
-
-            briefing_routes.from_onboarding(conn, project, mine, caller, briefing_before)
         if restricted_before is not None and "settings.restricted_access" in settings_changed:
             # A change that widens the set is told to the set (§6.1 "Not encryption", §6.4).
             restricted.entered(

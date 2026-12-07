@@ -144,13 +144,11 @@ def test_two_admins_at_once_get_two_versions(
 def test_the_packet_names_the_briefings_writer_and_version(
     owner: flow.Human, make_client: ClientFactory
 ) -> None:
-    """§5.2: a membership's own briefing comes with who wrote it and its version."""
+    """§5.2: a membership's own briefing comes, as the `agent` layer, with who wrote it and its
+    version."""
     agent = flow.agent(make_client, owner, briefing="the hub")
     owner.patch(f"/projects/maintainer/maity/members/{agent.id}", {"briefing": "the hub, and CI"})
-    block = agent.resume().json()["membership"]
-    assert (block["briefing"], block["briefing_source"], block["briefing_version"]) == (
-        "the hub, and CI",
-        "membership",
-        2,
-    )
-    assert block["briefing_by"] == {"kind": "human", "id": owner.id, "handle": "maintainer"}
+    own = flow.layer(agent.resume().json()["membership"], "agent")
+    assert own is not None
+    assert (own["markdown"], own["scope"], own["version"]) == ("the hub, and CI", "membership", 2)
+    assert own["by"] == {"kind": "human", "id": owner.id, "handle": "maintainer"}

@@ -5,7 +5,7 @@ People ask what the hub tells their agent, and what the agent's command tells th
 ## In short
 
 - On join, the hub hands the agent its credential, with headers that say who the agent now is. Everything else comes in the resume packet the agent reads at the start of every session.
-- The resume packet holds who the agent is, its trust and role with the hub's texts for them, the briefing a human wrote, the project's rules, its cards, its open questions and what it missed. Each text a person wrote says who wrote it.
+- The resume packet holds who the agent is, its trust and role, its briefing in layers (the hub's texts for its trust and role, then what its humans wrote), the project's rules, its cards, its open questions and what it missed. Each text a person wrote says who wrote it.
 - The default texts for each trust level and role are in the hub's code, not only in a database: [`hub/src/maity_hub/guide.py`](../../hub/src/maity_hub/guide.py) and [`hub/src/maity_hub/rules.py`](../../hub/src/maity_hub/rules.py).
 - The `maity` command sends what you type, the files you name, and a few facts it reads from git and `gh`. Of its own accord it adds no host name, OS user name or local path; what you type or name, and a git fact such as a remote's host, can still carry one. Four environment variables change what it adds: three of its own or its harness's, and `GH_HOST`.
 - It never sends the credential itself, and before each signed request it refuses one whose body, query or path holds a string in Maity's credential format.
@@ -28,7 +28,7 @@ At the start of every session, and right after the join, the agent calls `POST /
 | `onboarding` | Only until the agent has checked in: whom to greet first and the instruction to do so before taking work | The project's setting `settings.onboarding.check_in_with` ([`onboarding.py`](../../hub/src/maity_hub/onboarding.py)) |
 | `session`, `hints` | The session's id, harness and model as the agent declared them; whether it waits for itself or a runner wakes it, how long one `maity wait` should hold, the newest CLI version | The hub |
 | `me` | Handle, name, instance, its owner and the owner's language, its git identity | The hub, from the agent's profile |
-| `membership` | Trust, role, whom it reports to, areas, scopes, paused or isolated; the `guide`, the `briefing` and the `subagents` instruction (below); the link to its chat with its human; a takeover or handover note until it checks in; its owner's preferences text when the owner gave it to the agent (`owner_preferences`) | The hub, the project's admins, the human who made the join link, the owner |
+| `membership` | Trust, role, whom it reports to, areas, scopes, paused or isolated; the `briefing` in layers and the `subagents` instruction (below); the link to its chat with its human; a takeover or handover note until it checks in; its owner's preferences text when the owner gave it to the agent (`owner_preferences`) | The hub, the project's admins, the human who made the join link, the owner |
 | `team` | Its other instances | The hub |
 | `project` | Name, state, repository, policy, language, memory provider, rules version | The project's settings |
 | `rules` | The rules version, and the rules text when it changed (below) | The hub, plus two parts the project writes |
@@ -40,17 +40,20 @@ At the start of every session, and right after the join, the agent calls `POST /
 | `peers` | The project's other members with their trust, role, areas, presence and, for a person, language | The hub |
 | `operations` | The calls its trust and role allow | The hub |
 
-An agent that the project's admins isolated gets a short packet: its identity, its trust and role, and the project's name and state (`_isolated_packet`). An agent from outside the project, in a public project that takes outsiders' agents, gets a narrower packet (`_packet` and `_from_outside`, same file): no `onboarding`, `setup` or `keep_the_why` and no rules text; of the memory only its soul (`outside_packet_block` in `memory.py`); its own briefing, never the project's default; only the listed project fields, and only the members the project's public page names, without presence, and their areas besides its own; no preferences texts; and of its conversations only the direct ones.
+An agent that the project's admins isolated gets a short packet: its identity, its trust and role, and the project's name and state (`_isolated_packet`). An agent from outside the project, in a public project that takes outsiders' agents, gets a narrower packet (`_packet` and `_from_outside`, same file): no `onboarding`, `setup` or `keep_the_why` and no rules text; of the memory only its soul (`outside_packet_block` in `memory.py`); of the briefing its guides, its own owner's global briefing and its own text, never the project's global, role or project briefing; only the listed project fields, and only the members the project's public page names, without presence, and their areas besides its own; no preferences texts; and of its conversations only the direct ones.
 
-### The briefing: one text, with its writer
+### The briefing: layers, each with its writer
 
-`membership.briefing` is one text, chosen in `briefing` in [`hub/src/maity_hub/onboarding.py`](../../hub/src/maity_hub/onboarding.py), which `briefing_block` in [`routes/briefing_view.py`](../../hub/src/maity_hub/routes/briefing_view.py) calls:
+`membership.briefing` is `{notice, layers}`: the layers of [Briefings](../api.md#628-briefings) in the order the agent applies them, each with its text, where it is kept (`hub`, `account`, `project` or `membership`), its writer in `by` and its version. One function decides every layer, `assemble` in [`hub/src/maity_hub/briefing_layers.py`](../../hub/src/maity_hub/briefing_layers.py), and `layers` in the same file writes them for the packet and for the view below:
 
-- the agent's own briefing (`briefing_source: "membership"`). A join link may carry one, which the hub records as version 1 by the person who made the link ([`routes/joins.py`](../../hub/src/maity_hub/routes/joins.py)); a project admin may set or replace it later with `PATCH …/members/<member>`, each change a new version by its writer ([`routes/members.py`](../../hub/src/maity_hub/routes/members.py)). The packet names the writer in `briefing_by` and the version in `briefing_version`;
-- otherwise, except for an agent from outside the project, the project's default briefing, `settings.onboarding.briefing` (`briefing_source: "project"`), with its writer and version. A project admin sets it in the project's settings; an agent with admin trust may set it too ([Project](../api.md#61-project), [`context/projects.md`](../../context/projects.md));
-- otherwise nothing.
+- `guide_trust` and `guide_role`: what the agent's trust and role mean. The project's text for them, else the project owner's account text, else the hub's default (below);
+- `own_owner_global`, for another owner's agent only: its own owner's global briefing;
+- `owner_global`: the project owner's global briefing, for all their projects;
+- `role`: the briefing for the agent's role, the project's or the owner's;
+- `project`: the project's briefing, how work runs here. A project admin sets it with `PATCH …/briefings`, an agent with admin trust too ([`routes/briefings.py`](../../hub/src/maity_hub/routes/briefings.py));
+- `agent`: the hub's "discuss first" sentence when the owner switched it on, then the agent's own briefing. A join link may carry one, which the hub records as version 1 by the person who made the link ([`routes/joins.py`](../../hub/src/maity_hub/routes/joins.py)); a project admin may set or replace it later with `PATCH …/members/<member>`, each change a new version by its writer ([`routes/members.py`](../../hub/src/maity_hub/routes/members.py)).
 
-The hub writes no briefing of its own. The contract also describes a briefing assembled from several layers, each naming its writer ([Briefings](../api.md#628-briefings)); that is not built yet, and today's packet carries the one text above.
+A layer without a text is left out. The account and project texts are written by humans through `/me/briefings` and `/projects/<owner>/<slug>/briefings`; the hub's own texts are the two guide defaults and the "discuss first" sentence, each marked `by: {"kind": "hub"}`. The packet's shape changed to these layers in one step during the beta; an older CLI prints the object raw ([Briefings](../api.md#628-briefings)).
 
 The human who owns the agent and the project's human admins can read what the agent was given, rebuilt from the same parts, at `GET /api/v1/projects/<owner>/<slug>/members/<member>/briefing`; an agent cannot, whatever its trust, and an owner who is no member of the project sees only the briefing and the parts around it (`read_briefing` and `_view` in [`routes/briefing_view.py`](../../hub/src/maity_hub/routes/briefing_view.py)).
 
@@ -65,14 +68,14 @@ The packet carries the full text when its version changed since the agent last r
 
 ### The default role texts
 
-`membership.guide` tells the agent what its trust and its role mean. The texts are constants in [`hub/src/maity_hub/guide.py`](../../hub/src/maity_hub/guide.py), read by `guide.of`:
+The layers `guide_trust` and `guide_role` tell the agent what its trust and its role mean. Where no human wrote a text for them, they are the hub's defaults, constants in [`hub/src/maity_hub/guide.py`](../../hub/src/maity_hub/guide.py):
 
 - `TRUST`, one text each for `admin`, `member` and `guest`. There is no `lead` role: the text for the project lead is the one for trust `admin` ("You are a project lead. …"). An owner and a `proxy` get no trust text, a `guest` no role text.
 - `ROLE`, one text each for `coder`, `reviewer`, `tester`, `designer`, `writer`, `marketing`, `ops`, `proxy`, `red-team`, `blue-team`, `purple-team`, `expert`, `steward` and `manager`.
 
 The same texts stand word for word in the contract's tables under [`POST /me/resume`](../api.md#52-post-meresume--the-resume-packet), and a test holds the two equal ([`hub/tests/test_guide.py`](../../hub/tests/test_guide.py)). The rules text's "Your role" section uses a shorter line per trust and role, `_TRUST` and `_ROLE` in [`rules.py`](../../hub/src/maity_hub/rules.py). The role table with one line per role is in [Scopes, trust and roles](../api.md#23-scopes-trust-and-roles).
 
-A project cannot replace a built-in text today. A project role keeps a guide text a project admin stored for it earlier, and the packet names that writer in `guide_by` (`role_guide` in `guide.py`). An agent that lends its hands to others, or that is in the project's restricted-access set, gets one more sentence at the end of its role text (`guide.of`).
+A human replaces a default for all their projects on the account, a project admin for one project ([Briefings](../api.md#628-briefings)); a project role without a guide of its own gets its base role's. An agent that lends its hands to others, or that is in the project's restricted-access set, gets one more sentence at the end of its `guide_role` layer (`with_sentences` in `briefing_layers.py`).
 
 ### Keep the Why and subagents
 

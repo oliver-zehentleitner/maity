@@ -221,8 +221,8 @@ def is_plain(markdown: str) -> bool:
     """The one check every briefing text passes before it is stored, by whichever route: plain
     text of several lines (§1.7.1, line feed and tab kept), as the preferences are. An agent
     reads it, so nothing in it may hide from the human who wrote it or who consents to it; a
-    NUL is no text either. `parse` (the briefing routes) and the onboarding setting
-    (`onboarding.replace_setting`, whose briefing is the `project` text) both ask it."""
+    NUL is no text either. `parse` (the briefing routes) asks it; the onboarding setting takes
+    no briefing since the layers (§6.1, `moved`)."""
     return plain(markdown, keep="\n\t")
 
 
@@ -363,6 +363,69 @@ def seed_onboarding(conn: Connection, project: Any) -> None:
     now = clock.now()
     conn.execute(insert(t.briefing_text).values(updated_at=now, **values))
     conn.execute(insert(t.briefing_text_version).values(at=now, **values))
+
+
+# The rollback mirror, until 0.1.6 (hub/context/briefings.md 6488d96d): the setting's
+# `briefing` is kept equal to the `project` text, never read and never shown
+# (`onboarding.settings` leaves it out; the setting refuses it as `moved`). A 0.1.4 hub, after
+# a rollback or beside this one in a rolling deploy, copies the setting's `briefing` into
+# the `project` text after any change of the setting, its check-in alone included; with the
+# copy equal, that write changes nothing. A removed text (a null version) and an empty one,
+# which `parse` stores as a removal, have no copy: 0.1.4 writes `markdown or None`, a removal
+# of a removed text, which `write` leaves as it is.
+MIRROR_DEFAULT = {"check_in_with": "coordinator"}
+
+
+def project_markdown(conn: Connection, project_id: str) -> str | None:
+    """The `project` text as it applies, None where none is set or it was removed."""
+    c = t.briefing_text.c
+    found: str | None = conn.execute(
+        select(c.markdown).where(c.scope == PROJECT, c.scope_id == project_id, c.path == "project")
+    ).scalar()
+    return found or None
+
+
+def mirrored(value: Any, markdown: str | None) -> Any:
+    """The onboarding setting `value` with its `briefing` copy set to `markdown`, or removed. A
+    project without the key that has a text gets the default setting with the copy: it reads as
+    the default on both versions (`{"check_in_with": "coordinator"}`); when the text goes, that
+    default goes with it (`mirror_only`), so the key is absent again."""
+    if not isinstance(value, dict):
+        if markdown is None:
+            return value
+        value = dict(MIRROR_DEFAULT)
+    elif markdown is None and mirror_only(value):
+        return None  # the default the copy alone made goes with the copy: no key, as before
+    out = {k: v for k, v in value.items() if k != "briefing"}
+    if markdown is not None:
+        out["briefing"] = markdown
+    return out
+
+
+def mirror_only(value: Any) -> bool:
+    """A stored onboarding value that is the default with the copy alone (`mirrored(None, …)`):
+    no version, the default check-in, the copy. It reads as no key at all, so a reset to the
+    default (`null`) finds nothing to change."""
+    return (
+        isinstance(value, dict)
+        and set(value) <= {"check_in_with", "briefing"}
+        and value.get("check_in_with") == MIRROR_DEFAULT["check_in_with"]
+    )
+
+
+def mirror_onboarding(conn: Connection, project_id: str) -> None:
+    """After a write of the `project` text: the setting's copy follows it, silently (no version
+    of the setting, no event: no member reads it). The caller holds the project's lock."""
+    row = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+    settings = dict(row.settings or {})
+    value = mirrored(settings.get("onboarding"), project_markdown(conn, project_id))
+    if value == settings.get("onboarding"):
+        return
+    if value is None:
+        settings.pop("onboarding", None)
+    else:
+        settings["onboarding"] = value
+    conn.execute(update(t.project).where(t.project.c.id == project_id).values(settings=settings))
 
 
 def warnings_of(changed: list[Text]) -> list[dict[str, str]]:

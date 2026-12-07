@@ -4562,6 +4562,16 @@ window.Maity = window.Maity || {};
       const p = project(m[1], path);
       // The old boolean alias of memory.provider is no field of the hub (#606).
       if ("keep_the_why" in body) fail(400, "invalid", "the request does not validate", path, { fields: { keep_the_why: "extra_forbidden" } });
+      // §6.1: who may set the onboarding first, then the project's briefing, which moved to its
+      // `project` text (§6.28): both before any change, so the PATCH fails whole, in the hub's
+      // order (routes/projects.py authorises before it reads the setting).
+      if (body.settings && "onboarding" in body.settings) {
+        if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path);
+        const onboardingBody = body.settings.onboarding;
+        if (onboardingBody && typeof onboardingBody === "object" && "briefing" in onboardingBody) {
+          fail(400, "invalid", "the request does not validate", path, { fields: { "settings.onboarding.briefing": "moved" } });
+        }
+      }
       // §6.25: a rename, by a human owner; the old full name an alias.
       if ("slug" in body && body.slug !== p.slug) {
         if (me().member.kind !== "human" || trustIn(m[1]) !== "owner") fail(403, "forbidden", "a project is renamed by a human owner", path, { reason: "humans_only" });
@@ -4641,7 +4651,6 @@ window.Maity = window.Maity || {};
       if (body.settings && "onboarding" in body.settings) {
         if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path);
         const value = body.settings.onboarding || { check_in_with: "coordinator" };
-        if (value.briefing && [...value.briefing].length > BRIEFING_CHARS) fail(400, "invalid", "Briefing too long", path);
         const old = (p.settings || {}).onboarding || {};
         p.settings = Object.assign({}, p.settings, { onboarding: Object.assign({}, value, {
           version: (old.version || 0) + 1, by: me().member, updated_at: nowIso(),

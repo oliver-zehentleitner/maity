@@ -329,7 +329,9 @@ def test_the_resume_packet_is_read_as_from_outside(team: Team) -> None:
     assert set(packet["project"]) <= PACKET_PROJECT_KEYS
     assert "markdown" not in packet["rules"]
     assert {"setup", "onboarding", "keep_the_why"}.isdisjoint(packet)
-    assert packet["membership"]["briefing_source"] != "project"
+    # None of the project's briefings (§2.3, §6.28): no `owner_global`, `role` or `project` layer.
+    shown = {item["layer"] for item in packet["membership"]["briefing"]["layers"]}
+    assert shown.isdisjoint({"owner_global", "role", "project"})
     for store in ("team", "role", "community"):
         assert packet["memory"][store]["items"] == [], store
     assert packet["requests"]["to_answer"] == [] and packet["ticker"]["items"] == []

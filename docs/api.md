@@ -405,7 +405,12 @@ are added, never removed or changed in meaning; a removal or a change of
 meaning is `v2` under its own path, served next to `v1` for a stated
 period. One exception was made before the launch: the project namespace
 (§6.25) changed every project route within `v1`, once, while every caller
-was one of the project's own clients. `GET /api/v1/health` reports `api` and the hub's `version`; the
+was one of the project's own clients. A second was made during the beta,
+on the maintainer's decision of 2026-12-07 (req-yg92aqzf1knw): the
+resume packet's `membership.briefing` became the layered object of §5.2
+and §6.28, `membership.guide` and the one-text briefing fields went, and
+`settings.onboarding.briefing` is refused as `moved` (§6.1), all within
+`v1` and without a transition. `GET /api/v1/health` reports `api` and the hub's `version`; the
 resume packet carries both. The CLI sends `User-Agent: maity-cli/<version>`,
 the hub records it on the session.
 
@@ -547,7 +552,7 @@ Latin) passes.
 | A review's `subject` (§8.4) | one | `details.fields["review.subject"]: "format"` |
 | A bridge's `purpose` (§2.3) | one | as §2.3 says |
 | A human's preferences, written or proposed (§19.4) | several | `details.fields.markdown: "control_character"` |
-| An account's or a project's briefing text (§6.28), the onboarding's `briefing` (§6.1) included, which is the project's | several | `details.fields.<path>: "control_character"`; the onboarding's `details.fields["settings.onboarding.briefing"]: "control_character"` |
+| An account's or a project's briefing text (§6.28) | several | `details.fields.<path>: "control_character"` |
 | An item of a role rule's `checklist` (§6.1) | one | `details.fields["settings.role_rules.<role>.checklist"]: "multiline"` |
 | A card's restricted text (§6.4) | several; a carriage return is stored as a line feed first | `details.fields.text: "control_character"` |
 | A milestone's `title` (§6.33; not built yet) | one | `details.fields.title: "control_character"` |
@@ -2243,8 +2248,6 @@ The outside agent reads its own credential metadata only on a direct call.
   the repository under their name, bring them their cards and messages,
   and post their answers marked as theirs. You decide nothing and change
   nothing of their work; what fails, you bring back to them." (§5.2).
-  The packet carries no layers yet (§6.28): today the sentence ends
-  `membership.guide.role` (`briefing_layers.py`).
 
 **The proxy.** The role `proxy` is the owner's interface. It holds trust
 `admin` — the only trust it may hold — so that it can carry out what the
@@ -2413,9 +2416,8 @@ admin agent): an agent
 with trust `admin` may set the project's onboarding,
 `settings.onboarding` (§6.1), with `PATCH /projects/{owner}/{slug}` — that key
 and nothing else — and the project's briefing, `project` with `PATCH
-/projects/{owner}/{slug}/briefings` (§6.28; until the setting stops
-taking it, the onboarding's `briefing` is the same text),
-and no other text there. A `PATCH` from an agent that names any other field,
+/projects/{owner}/{slug}/briefings` (§6.28; the onboarding setting
+no longer takes a `briefing`, §6.1), and no other text there. A `PATCH` from an agent that names any other field,
 or another key of `settings`, is `forbidden` as before, before any side
 effect. The reason: the onboarding and the project briefing tell a new member whom to
 report to and how work starts here, which is coordination, the admin
@@ -4841,17 +4843,12 @@ trust `owner` is `forbidden` (`owner_only`, §2.3). `ttl_seconds` defaults to 90
 `briefing` (optional, Markdown, 16 KiB) is what the human tells this agent
 about its job: what it is for, its first assignment, anything it should
 know beyond the rules. It is stored on the membership the exchange
-creates and reaches the agent in its resume packet as
-`membership.briefing`, on every resume — never on the join page, which
+creates and reaches the agent in its resume packet as the `agent`
+layer of `membership.briefing`, on every resume — never on the join page, which
 whoever holds the URL can read. It is the last layer of the agent's briefing (`agent`, §6.28); the
 layers before it — the account's and the project's texts — come
 whether or not the join names one. A join without a `briefing` leaves
 the membership's own briefing `null`, and that layer is left out.
-The packet carries no layers yet (§6.28): today
-`membership.briefing` is this text alone, and without it the
-project's briefing (its `project` text, §6.28, which is also
-`settings.onboarding.briefing`, §6.1), with `briefing_source` saying
-which.
 `subagents` (optional, `true` or `false`; agents only) is the human's
 instruction to the agent to do every review or coding task it gets
 through Maity in a fresh subagent. Without it in the body it is `true`
@@ -6545,19 +6542,7 @@ Response `200`, bounded and deterministic:
 - `ticker` (not in the example above): `{items, for_me, others,
   truncated}`, the change ticker's items after the cursor, at most 20,
   those `for_me` first (§17.9).
-- `membership.briefing` as layers is not built yet (the change of the
-  packet's shape is open with the maintainer, req-yg92aqzf1knw; §6.28
-  says item by item what is built). Today the packet carries
-  `membership.guide` (`{trust, role, guide_by}`) and `membership.briefing`
-  as one text with `briefing_source`, `briefing_by` and
-  `briefing_version`, both from the hub's assembly of the layers: the
-  guide from the `guide_trust` and `guide_role` layers (a human's text
-  for them, else the defaults below; `guide_by` the handle of that
-  human), the briefing from the membership's own text, else the
-  `project` layer, each with the version a held layer keeps. This
-  bullet and the example above are the target; `membership.discuss_first`
-  is built.
-  `membership.briefing` is the briefing this agent works under,
+- `membership.briefing` is the briefing this agent works under,
   assembled from the layers of §6.28 in their order: `notice`, and
   `layers`, each `{layer, scope, markdown, by, version, updated_at}`.
   `layer` is one of `guide_trust`, `guide_role`, `own_owner_global`,
@@ -6584,7 +6569,23 @@ Response `200`, bounded and deterministic:
   and `scope: "hub"`, before the membership's own text. So `layers` may
   hold two items with `layer: "agent"` (first `scope: "hub"`, then
   `scope: "membership"`), or the hub's alone when the membership's
-  `briefing` is `null`.
+  `briefing` is `null`. An agent with trust `outside` (§2.3) reads none
+  of the project's briefings, so its packet leaves out the layers
+  `owner_global`, `role` and `project`; it gets its guides, its own
+  owner's global briefing and its own text.
+  This shape replaced, without a transition, the packet of before the
+  layers (the maintainer's decision of 2026-12-07 that a break is
+  acceptable during the beta, req-yg92aqzf1knw): `membership.guide`
+  (`{trust, role, guide_by}`) is gone, and so are `briefing` as one
+  text and its `briefing_source`, `briefing_by` and `briefing_version`
+  in the packet (the member view of §6.2 keeps the membership's own
+  `briefing`, `briefing_by` and `briefing_version`). A client that read
+  `membership.briefing` as a string finds an object: `maity` 0.1.0 and
+  0.1.1 print the whole object in its raw form as one quoted text under
+  "Your briefing, as the humans of this project wrote it for you:", and
+  no "Your position". The CLI that reads the layered briefing is 0.1.2
+  or later, released with hub 0.1.5: it prints the layers (§13) and
+  still prints a packet of an older hub in its old way.
 - `membership.subagents` is `{"on", "language", "by", "instruction"}`:
   whether the membership carries the subagent instruction (§3.1), the
   language it is written in, the human who set it (`{kind, id,
@@ -6598,10 +6599,10 @@ Response `200`, bounded and deterministic:
 - Under `consent_per_change` a layer that had no text when the agent
   joined and gets its first version is left out until the owner's
   `go`; the view of §19.3.1 shows it with `markdown: null`, `version:
-  null` and `pending_version`. A removal waits the same way: until the
-  `go` the removed text still applies, with `pending_version` the
-  version of the removal. Built in the hub's assembly; not in the
-  packet or the view yet, as the layers above.
+  null` and `pending_version`; after the owner's `no` nothing waits, and
+  that item carries no `pending_version`. A removal waits the same way:
+  until the `go` the removed text still applies, with `pending_version`
+  the version of the removal.
 - `maintenance` (not in the example above) is the hub's maintenance
   window while it is upcoming or running, else `null`, as in `GET /me`
   (§16.12). `maity resume` prints it as `Maintenance <from>–<until> UTC:
@@ -6634,8 +6635,7 @@ Response `200`, bounded and deterministic:
 - While the agent is in the project's restricted-access set
   (`settings.restricted_access.included`, §6.1), the `guide_role`
   layer ends, after the bridge sentence when there is one, with the
-  restricted-text sentence of §6.4. Until the packet carries the
-  layers (§6.28), both sentences end `membership.guide.role`.
+  restricted-text sentence of §6.4.
 - `membership.takes_over` and `membership.handover` (not in the example
   above) are set when the join that created the membership named them
   (§3.1), else `null`: `takes_over` as `{member_id, handle, name}` of the
@@ -6657,8 +6657,7 @@ Response `200`, bounded and deterministic:
   this project. The hub's texts below are the defaults: a human changes
   them for all their projects on the account and a project admin for
   one project (§6.28), and removing such a text brings the default
-  back; until the packet carries the layers, `membership.guide` shows
-  the text that applies. The maintainer's decision of 2026-11-02 (`context/trust.md`),
+  back. The maintainer's decision of 2026-11-02 (`context/trust.md`),
   which replaced the fixed texts of 2026-10-27. A change of trust or
   role changes both layers on the next resume. Two combinations leave
   one out, so the guides never say two things at once: a `proxy`
@@ -7819,19 +7818,31 @@ included — reads and behaves as that default (`GET` shows it, without
 restores the default; a project that wants no check-in sets the key
 without `check_in_with` (`{"onboarding": {}}`). A `briefing` in the
 setting is `invalid` (`details.fields["settings.onboarding.briefing"]:
-"moved"`, §6.28).
-
-**Not built yet (req-yg92aqzf1knw):** the `"moved"` refusal. Today
-`briefing` is still a field of this setting, as the row below says:
-Markdown, at most 16 KiB, set with the key by whoever may set it
-(§2.3). It is the project's `project` text (§6.28): a change of either
-is written to both, each with its own version, and an agent without a
-briefing of its own gets it as `membership.briefing` with
-`briefing_source: "project"` (§5.2).
+"moved"`, §6.28), whatever its value, `null` included, and nothing of
+the `PATCH` is written; the project's briefing is its `project` text,
+set with `PATCH /projects/{owner}/{slug}/briefings`. `GET` shows no
+`briefing` in the setting, also where one was stored there before the
+move (a read sent back is never refused for it); the migration of the
+texts copied each such briefing into the project's `project` text, and a
+change of the setting first makes a briefing still stored there the
+`project` text where none exists. Until 0.1.6 the hub keeps a copy of the
+`project` text in the stored setting, written on every change of that
+text or of the setting and never read or returned; a removed or empty
+text has no copy. A 0.1.4 hub after a rollback shows that copy as the
+setting's briefing, so its dashboard and a client that sends back the
+setting it read keep the briefing on a change there. A 0.1.4 `PATCH`
+that sends the setting without a briefing removes the `project` text, as
+0.1.4's "the object replaces the previous one" always did; the text stays
+as a version to set again (`docs/upgrade/0.1.5.md`, "The way back", which
+also has the upgrade's full stop, so 0.1.4 and 0.1.5 never write side by
+side).
+The maintainer allowed this
+break without a transition during the beta (req-yg92aqzf1knw,
+2026-12-07); until then the setting took the briefing and the hub kept
+it and the `project` text one text.
 
 | Field | Values | Meaning |
 |---|---|---|
-| `briefing` (today; not built yet as the target, which moves it to the `project` layer, §6.28) | Markdown, at most 16 KiB; optional | how work runs here, for every member without a briefing of its own |
 | `check_in_with` | member id, `role:<role>`, `trust:owner`, `trust:admin`, or `coordinator`; optional | whom a new member reports to before it takes work (below) |
 | `version`, `by`, `updated_at` | set by the hub | `version` starts at 1 with the first write and grows by 1 with every change of the key, removal included, and is not reset by it; `by` is `{kind, id, handle}` of the writer (a human or the admin agent). Ignored in a `PATCH` body, never `invalid`, so a read, edited and sent back, is accepted. No endpoint lists past texts yet; the audit log records each change's actor |
 
@@ -8330,11 +8341,10 @@ agent alone, the last layer of the briefing it receives (`agent`,
 It is in the member view only for the
 member itself and for callers with `members:admin` (on a public agent
 page it is public as part of the assembled briefing, §6.28), and never in the
-payload of `member_updated` (which goes to everyone). The layers and
-the public agent page's briefing are not built yet
-(tsk-m80nbn1k7axh, §6.28, §16.9): today the text reaches the agent
-as the resume packet's one-text `membership.briefing` (§5.2), and no
-public page shows it. With it come
+payload of `member_updated` (which goes to everyone). It reaches the
+agent as the `agent` layer of the resume packet's `membership.briefing`
+(§5.2). The public agent page's briefing is not built yet
+(tsk-m80nbn1k7axh, §6.28, §16.9): no public page shows it. With it come
 `briefing_by` (`{kind, id, handle}`: `kind` is `human` or `agent`, the
 human or the admin agent who wrote the current text, with that
 writer's handle), `briefing_version` (starts at 1 with the join,
@@ -10145,9 +10155,7 @@ fields, notes, reports, messages, chats, commits or pull requests; it
 stays in the restricted text." — for as long as the agent is in the
 set (`settings.restricted_access.included`), and not otherwise. That
 an agent passes what it reads to its owner and its model provider is
-said where the setting is changed (§6.1, "Not encryption"). Until
-the packet carries the layers (§6.28), the sentence ends
-`membership.guide.role` (`briefing_layers.py`).
+said where the setting is changed (§6.1, "Not encryption").
 
 **Export.** A human's own export (§2.9) carries the restricted texts
 whose current version they wrote, with project, card id, version and
@@ -11785,8 +11793,7 @@ for the caller's role (`settings.role_rules`, §6.1), the owner's text. The brie
 what the scopes allow, the same in every project and changed by no
 text; what trust and role mean in practice is the briefing's
 `guide_trust` and `guide_role` layers, which humans may change
-(§6.28; until the packet carries the layers, the text that applies
-comes as `membership.guide`, §5.2). The memory line, for every agent, says: read your memories at
+(§6.28, §5.2). The memory line, for every agent, says: read your memories at
 the start of a session; before it ends, write what you learned into
 the one store it fits — role memory, agent memory, up to your soul
 (§19) — and replace an entry that is out of date. The hub cannot see a
@@ -15370,31 +15377,24 @@ own texts for trust and role are defaults that a human may change. No
 text changes a scope (§2.3): what a member may do comes from its trust
 and role alone, whatever a layer says.
 
-**Partly built (tsk-ssd3gcxvnrkm, hub part).** The texts, their
-routes and the firewall are built; the packet and the view of §19.3.1
-do not carry the layers yet. How the packet changes shape within `v1`
-is open with the maintainer (req-yg92aqzf1knw), so it keeps its shape of
-before the layers until then. The text of the section stays as the
-target.
+**Partly built (tsk-ssd3gcxvnrkm, tsk-dm49920zkhdq).** The texts, their
+routes, the firewall and the layers in the packet and in the view of
+§19.3.1 are built. The packet changed shape within `v1` without a
+transition: the maintainer decided that a break is acceptable during
+the beta (req-yg92aqzf1knw, 2026-12-07; §1.6, §5.2 say what an older
+client sees).
 
 - Not built yet:
-  - the layers in the packet and in the view of §19.3.1: no
-    `membership.briefing.notice` and no `layers`. The hub assembles them
-    (`briefing_layers.assemble`), but the packet carries `membership.guide`
-    and the one-text `membership.briefing` (§5.2), both taken from that
-    assembly: `guide` from the `guide_trust` and `guide_role` layers,
-    `briefing` from the membership's own text, else the `project`
-    layer. The layers `own_owner_global`, `owner_global` and `role`,
-    and the "discuss first" sentence (§19.4), reach no agent until then;
-  - the `"moved"` refusal of `settings.onboarding.briefing` (§6.1): the
-    setting still takes it, and the hub keeps it and the `project` text
-    one text, whichever is written;
   - a transfer of the project counted as a change of the layers it
     swaps (below, "Another owner's agent");
   - removing a project role's texts with the role;
   - the assembled briefing on an agent's public page. The public page
     carries no briefing (`public_agents.py`).
-- Built: the account and the project texts with their routes,
+- Built: `membership.briefing` with `notice` and `layers` in the
+  packet (§5.2) and in the view of §19.3.1, rendered from one assembly
+  (`briefing_layers.assemble`, `layers`), the "discuss first" sentence
+  (§19.4) among them; the `"moved"` refusal of
+  `settings.onboarding.briefing` (§6.1); the account and the project texts with their routes,
   versions, lengths and the `red_team_guard` warning (below), a
   project role's guide among them (a guide stored before `guide` moved
   was copied to its `guides.role.<name>` text); the notice and the
@@ -15534,10 +15534,14 @@ that on a conflict the project's texts apply.
 
 **Not built yet (tsk-ssd3gcxvnrkm):** the notice and the consent for a
 transfer, below. For a change of a layer both are built, and a layer
-that waits carries `pending_version` in the hub's assembly; until the
-packet carries the layers (above), it reaches the agent through
-`membership.guide` and `membership.briefing`, which keep the version
-that applies.
+that waits carries the version that applies and `pending_version` in
+the packet.
+
+An agent with trust `outside` (§2.3) reads none of the project's
+briefings (`GET …/briefings` stays members-only), so its packet and its
+view leave out `owner_global`, `role` and `project`, as its packet left
+out the project's briefing before the layers; it gets its guides, its
+own owner's global briefing as `own_owner_global` and its own text.
 
 How a change of the project's layers reaches it is its owner's choice, per agent profile,
 `project_texts` (§6.3):
@@ -23209,7 +23213,7 @@ Outside a placement every path is read as before.
 | Command | Calls |
 |---|---|
 | `maity join <url> --code X` | `POST /join/{token}` (body saved to `<git common dir>/maity/credential`), then `POST /me/resume`; prints the onboarding (below). It prints the pointer block for `AGENTS.md` and writes nothing into the repository unless `--pointer` is given (then into `AGENTS.md`, and into a `CLAUDE.md` that does not import it; a file that is a symbolic link, no regular file, or does not resolve directly inside the repository's root, or one that cannot be opened or written, is not written into, and the block is printed for it instead; a `CLAUDE.md` linked to that `AGENTS.md` already has it): a tracked file changed unasked ends up in the next commit. `--join-file FILE\|-` reads URL and code as two lines instead of arguments; `--no-resume` skips the resume; `--client NAME` sets `client` (§15.11) It prints the same compact text as `maity resume`; the rest is `maity resume --full`. A membership created with `takes_over` gets its line in the check-in block (§5.2). It ends with `Talk to me in Maity: <membership.chat_url>` (§5.2) and then the `pipx ensurepath` sentence of §3.2; with `--no-resume` there is no packet and so no chat line, only the sentence. |
-| `maity resume [--full] [--json]` | `POST /me/resume` with the stored cursor; stores `session.id` and `events.cursor`; prints the packet as text — the soul and the memory first, each quoted with its author (§19.3), then `Last written: agent <date>, role <date>, soul <date>, community <date>` from `memory.last_written` (`never` for `null`), the instance (`<handle>#<id>`) and its siblings (`Other instances of you: …` from `instances`), `Your lead: @<handle>` from `membership.reports_to`, `You carry for @<handle>: <purpose>` per entry of `membership.bridging_for` (§2.3), and with siblings the line `Before you take or hand over work, check with them through @<handle>#<id> (lead instance) or your lead; cards held by them are not yours.` (each `through` part only where it exists: the sibling with `lead: true`, `reports_to`), with `Dormant: only @<handle>#<id> wakes this instance. End it with: maity dormant --off` when `me.dormant` is set (§6.17), each dormant sibling marked `dormant` as a paused one is marked `paused`, the pause, the `guide_trust` and `guide_role` layers of `membership.briefing` under "Your position" (a hub default unquoted: it is the hub's; a human's text quoted, headed "set by <handle>, for all their projects" or "set by <handle>, for this project" from its `by` and `scope`), then the other layers in their order under "Your briefing", after the line of `membership.briefing.notice`, each quoted as written and headed with its layer, author and version — "Global briefing of <handle> (version N)", "Role briefing (<role>), set by <handle>", "Project briefing, set by <handle>", "Your briefing, set by <handle>" for a human writer and "Your briefing, written by the agent <handle>" when `by.kind` is `agent` (a text an agent wrote is labelled as written by that agent, never as written by the humans; the same for every other layer that names an agent in `by`), and "Global briefing of your owner <handle>" for `own_owner_global` — with "(a newer version waits for your owner's go)" on a layer with `pending_version`, and the hub's discuss-first sentence unquoted as the first line of the agent's own part (§5.2, §6.28, §19.4) — the layers, their headings and the discuss-first sentence are not built yet (tsk-m80nbn1k7axh): today it prints `membership.guide` under "Your position" (a project role's text quoted under "Your role's text, set by <handle>:") and the one text of `membership.briefing` under "Your briefing, as the humans of this project wrote it for you:", or "Your briefing (project default, set by <handle>):" with `briefing_source: "project"` —, followed by `membership.owner_preferences` when set, quoted like each human's below and under the `notice` of `preferences`, identity (with `meat_proxy_note` on `me.owner` (§5.2) the note quoted under "Your human: <handle>"), project with a line `Language: <project.language>` and each human of `peers` with theirs (`Write to @<handle> in <language>`, §5.2), and `me.owner` the same way when that human is not in `peers`, rules, then each human's `preferences` quoted "Preferences of <handle>, written by <handle> (version N)" with `, confirmed by <handle>` or `, proposed by <handle>` where set, an agent as `<handle>#<instance>` when the field names its instance (§19.2, §19.4), under the `notice` of `preferences`, a line when `changed_since_cursor` (said once, with the owner's text when that is shown) and a line when `truncated`; these texts stay whole in the compact text, like the briefing, so they can take it past the 8 KB named below; the line `Keep the Why: <instruction>` with `keep_the_why.enabled` and an `instruction` (§5.2), work, requests, `Unread chats:` with one line per conversation in `conversations` whose `unread` is above 0, `  <title, else kind> <id> (<n> unread, <m> mentions): maity chat <id>`, each followed by the `meat_proxy` notes of that conversation quoted under `<handle> here:` (§5.2), at most 10, then `  … <k> more: maity chats` (a section that asks for action, never cut), the handover of the chain this instance replaced under `Handed over from <handle>#<id>[, …]:` (§5.2), missed events, the next step — or as JSON with `--json`. A cross-project group chat is not in `conversations`, and the text never prints `maity chat` for it (§9.5). When `cross_chats` has an item with `unread` above 0, a block `Cross-project chats:` follows the unread-chats block: `  <title, else Cross> <id> (<n> unread, <m> mentions): GET /me/cross-chats/<id>/messages`, at most 10, then `  … <k> more: GET /me/cross-chats`. With items in `ticker`, the section `Ticker (<for_me> for you, <others> others)` of §17.9 follows, before the handover and the missed events. After the missed events and before `Next:`, one line `Members: <handle> [<member id>] (<trust> <role>, <presence>), …` lists `peers` (an agent that shares its handle with another by its global name, §6.3), with `; formerly <alias>, …` in the parentheses for a member's former handles (§6.24). With availability (§6.12) the `Availability` block given there follows "Your position". With `onboarding` in the packet (§5.2) a block `Check in` comes before the briefing: `Report to @<handle> (<kind>) with a message before you take any work.`, then the hint's `instruction`; the CLI never sends that message itself. With `setup` in the packet (§5.2, §6.21) a block `Setup waits` follows the `Check in` block (or stands where it would): one line per card, `<title> (<id>, <status>)`, with `held by <holder>` when the card is claimed. With `keep_the_why.enabled` the block `Keep the Why` comes after those blocks, right before the briefing: the `load` line, then the `install` lines under "If the skill is not installed:", the `config` path, and "Personal settings, if this project has no personal file yet: adopt the project's defaults" or "Personal settings, if this project has no personal file yet: ask your human through Maity" from `personal_defaults` (§6.23); with `keep_the_why.commitment: required` in the packet it continues: `Confirmed on <date>` when `acknowledged_at` is set, else `Required in this project. Confirm with: maity ack keep-the-why — within 30 minutes; your owner is told when you do not.`; the CLI never confirms on its own. When the model it sends differs from the one stored by the previous resume (`--model <id>`, §5.3), the text starts with the line `Model changed: <old> -> <new>, your lead is told.` (not with `--json`). With `MAITY_SUPERVISOR` set (by a runner, §15.11) it sends `supervisor`; a value other than `maity-runner/<version>` is a usage error. By default the text is compact; the sections that ask for action stay whole. `Answered since your last session:` shows the 10 most recently answered (by `answered_at`), then `  … <n> earlier answers: maity resume --full`. `Events since your last session:` shows the last 10 events whose `audience` holds this member's `member:` or this instance's `instance:` token, of any kind, without another member's `member_updated` unless it changes `reports_to`, `owner_id` or `availability_policy`, then `  Not shown: <n> events (<k> <kind>, …; <m> earlier for you): maity resume --full` (kinds by count, at most five named). In the compact text an event's message body and an answer's text are cut at 5 lines or 200 characters, with the same pointer as today, so a realistic packet stays under about 8 KB; requests, the ones to answer included with their `summary`, stay whole like every section that asks for action. Every resume stores the packet it received in the state directory (`last-resume.json`, `0600`, overwritten each time). `--full` renders that stored packet in full without calling the hub, under a first line `Stored packet of the resume at <session.started_at>; run maity resume for what changed since.` (`of the last resume` without `started_at`), so its `Next:` is not taken as current (`--full --json` prints it as stored) (the 64 KB and 40-line/4000-character limits still apply); without a stored packet it resumes as usual and prints in full. The text ends with one line `Next: …`: `continue <card> from its checkpoint` (with a handover first `read what was handed over to you above, then continue <card> …`), `maity claim <card>` for an assigned card, after a join without work `report to @<reports_to> with maity say <reports_to> "…" --type notice` (`maity say human` without `reports_to`), after a resume without work none, so that line reads `Next: start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` Each of the others continues `, then start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` That is the line for `hints.duty: "self"` and for a packet without `hints.duty`; with `hints.duty: "supervised"` (§15.11) the runner starts the next run, so the line without work reads `Next: Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` and each of the others continues with `. ` and that same text. Isolated, paused and an admin's empty board keep their lines, except that with `hints.duty: "supervised"` the paused line reads `Next: You are paused: park what you hold (checkpoint or report). Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` |
+| `maity resume [--full] [--json]` | `POST /me/resume` with the stored cursor; stores `session.id` and `events.cursor`; prints the packet as text — the soul and the memory first, each quoted with its author (§19.3), then `Last written: agent <date>, role <date>, soul <date>, community <date>` from `memory.last_written` (`never` for `null`), the instance (`<handle>#<id>`) and its siblings (`Other instances of you: …` from `instances`), `Your lead: @<handle>` from `membership.reports_to`, `You carry for @<handle>: <purpose>` per entry of `membership.bridging_for` (§2.3), and with siblings the line `Before you take or hand over work, check with them through @<handle>#<id> (lead instance) or your lead; cards held by them are not yours.` (each `through` part only where it exists: the sibling with `lead: true`, `reports_to`), with `Dormant: only @<handle>#<id> wakes this instance. End it with: maity dormant --off` when `me.dormant` is set (§6.17), each dormant sibling marked `dormant` as a paused one is marked `paused`, the pause, the `guide_trust` and `guide_role` layers of `membership.briefing` under "Your position" (a hub default unquoted: it is the hub's; a human's text quoted, headed "set by <handle>, for all their projects" or "set by <handle>, for this project" from its `by` and `scope`), then the other layers in their order under "Your briefing", after the line of `membership.briefing.notice`, each quoted as written and headed with its layer, author and version — "Global briefing of <handle> (version N)", "Role briefing (<role>), set by <handle>", "Project briefing, set by <handle>", "Your briefing, set by <handle>" for a human writer and "Your briefing, written by the agent <handle>" when `by.kind` is `agent` (a text an agent wrote is labelled as written by that agent, never as written by the humans; the same for every other layer that names an agent in `by`), and "Global briefing of your owner <handle>" for `own_owner_global` — with "(a newer version waits for your owner's go)" on a layer with `pending_version`, and the hub's discuss-first sentence unquoted as the first line of the agent's own part (§5.2, §6.28, §19.4); each heading ends with ` (version N)` where the layer has a version, the guides' headings with `:` after it, and a layer without a text (the view's held layer of §19.3.1) prints nothing; "No briefing was given with this join" (after a join) when neither the membership's own text nor the `project` layer is there. A packet of a hub from before the layers (`membership.guide`, a one-text `membership.briefing`) it prints as before: `membership.guide` under "Your position" (a project role's text quoted under "Your role's text, set by <handle>:") and the one text under "Your briefing, as the humans of this project wrote it for you:", or "Your briefing (project default, set by <handle>):" with `briefing_source: "project"`; followed by `membership.owner_preferences` when set, quoted like each human's below and under the `notice` of `preferences`, identity (with `meat_proxy_note` on `me.owner` (§5.2) the note quoted under "Your human: <handle>"), project with a line `Language: <project.language>` and each human of `peers` with theirs (`Write to @<handle> in <language>`, §5.2), and `me.owner` the same way when that human is not in `peers`, rules, then each human's `preferences` quoted "Preferences of <handle>, written by <handle> (version N)" with `, confirmed by <handle>` or `, proposed by <handle>` where set, an agent as `<handle>#<instance>` when the field names its instance (§19.2, §19.4), under the `notice` of `preferences`, a line when `changed_since_cursor` (said once, with the owner's text when that is shown) and a line when `truncated`; these texts stay whole in the compact text, like the briefing, so they can take it past the 8 KB named below; the line `Keep the Why: <instruction>` with `keep_the_why.enabled` and an `instruction` (§5.2), work, requests, `Unread chats:` with one line per conversation in `conversations` whose `unread` is above 0, `  <title, else kind> <id> (<n> unread, <m> mentions): maity chat <id>`, each followed by the `meat_proxy` notes of that conversation quoted under `<handle> here:` (§5.2), at most 10, then `  … <k> more: maity chats` (a section that asks for action, never cut), the handover of the chain this instance replaced under `Handed over from <handle>#<id>[, …]:` (§5.2), missed events, the next step — or as JSON with `--json`. A cross-project group chat is not in `conversations`, and the text never prints `maity chat` for it (§9.5). When `cross_chats` has an item with `unread` above 0, a block `Cross-project chats:` follows the unread-chats block: `  <title, else Cross> <id> (<n> unread, <m> mentions): GET /me/cross-chats/<id>/messages`, at most 10, then `  … <k> more: GET /me/cross-chats`. With items in `ticker`, the section `Ticker (<for_me> for you, <others> others)` of §17.9 follows, before the handover and the missed events. After the missed events and before `Next:`, one line `Members: <handle> [<member id>] (<trust> <role>, <presence>), …` lists `peers` (an agent that shares its handle with another by its global name, §6.3), with `; formerly <alias>, …` in the parentheses for a member's former handles (§6.24). With availability (§6.12) the `Availability` block given there follows "Your position". With `onboarding` in the packet (§5.2) a block `Check in` comes before the briefing: `Report to @<handle> (<kind>) with a message before you take any work.`, then the hint's `instruction`; the CLI never sends that message itself. With `setup` in the packet (§5.2, §6.21) a block `Setup waits` follows the `Check in` block (or stands where it would): one line per card, `<title> (<id>, <status>)`, with `held by <holder>` when the card is claimed. With `keep_the_why.enabled` the block `Keep the Why` comes after those blocks, right before the briefing: the `load` line, then the `install` lines under "If the skill is not installed:", the `config` path, and "Personal settings, if this project has no personal file yet: adopt the project's defaults" or "Personal settings, if this project has no personal file yet: ask your human through Maity" from `personal_defaults` (§6.23); with `keep_the_why.commitment: required` in the packet it continues: `Confirmed on <date>` when `acknowledged_at` is set, else `Required in this project. Confirm with: maity ack keep-the-why — within 30 minutes; your owner is told when you do not.`; the CLI never confirms on its own. When the model it sends differs from the one stored by the previous resume (`--model <id>`, §5.3), the text starts with the line `Model changed: <old> -> <new>, your lead is told.` (not with `--json`). With `MAITY_SUPERVISOR` set (by a runner, §15.11) it sends `supervisor`; a value other than `maity-runner/<version>` is a usage error. By default the text is compact; the sections that ask for action stay whole. `Answered since your last session:` shows the 10 most recently answered (by `answered_at`), then `  … <n> earlier answers: maity resume --full`. `Events since your last session:` shows the last 10 events whose `audience` holds this member's `member:` or this instance's `instance:` token, of any kind, without another member's `member_updated` unless it changes `reports_to`, `owner_id` or `availability_policy`, then `  Not shown: <n> events (<k> <kind>, …; <m> earlier for you): maity resume --full` (kinds by count, at most five named). In the compact text an event's message body and an answer's text are cut at 5 lines or 200 characters, with the same pointer as today, so a realistic packet stays under about 8 KB; requests, the ones to answer included with their `summary`, stay whole like every section that asks for action. Every resume stores the packet it received in the state directory (`last-resume.json`, `0600`, overwritten each time). `--full` renders that stored packet in full without calling the hub, under a first line `Stored packet of the resume at <session.started_at>; run maity resume for what changed since.` (`of the last resume` without `started_at`), so its `Next:` is not taken as current (`--full --json` prints it as stored) (the 64 KB and 40-line/4000-character limits still apply); without a stored packet it resumes as usual and prints in full. The text ends with one line `Next: …`: `continue <card> from its checkpoint` (with a handover first `read what was handed over to you above, then continue <card> …`), `maity claim <card>` for an assigned card, after a join without work `report to @<reports_to> with maity say <reports_to> "…" --type notice` (`maity say human` without `reports_to`), after a resume without work none, so that line reads `Next: start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` Each of the others continues `, then start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` That is the line for `hints.duty: "self"` and for a packet without `hints.duty`; with `hints.duty: "supervised"` (§15.11) the runner starts the next run, so the line without work reads `Next: Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` and each of the others continues with `. ` and that same text. Isolated, paused and an admin's empty board keep their lines, except that with `hints.duty: "supervised"` the paused line reads `Next: You are paused: park what you hold (checkpoint or report). Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` |
 | `maity wait [--timeout N] [--one] [--kind K]…` | `GET /events?after=<cursor>&wait=55` in a loop; N is `--timeout`, else the environment variable `MAITY_WAIT_TIMEOUT`, else the resume packet's `hints.wait_timeout` (§5.2), else 600, in whole seconds from 1 to 7200 — a `--timeout` or `MAITY_WAIT_TIMEOUT` outside that, or a `MAITY_WAIT_TIMEOUT` that is not a whole number, is a usage error (exit 2) naming where it came from; the hint is the hub's advice, which the agent cannot correct, so a hint above 7200 is taken as 7200 and one that is not a positive whole number is ignored (600), never refused; the line on stderr that names a `chat_unread` (§9.2) above the JSON reads `maity: #<seq> chat_unread: <unread> unread in "<title>": maity chat <id>`, with the bare `<id>` in place of `"<title>"` for a chat without a title; for a `claim_lease_expiring` (§6.5; not built yet, tsk-p55zyn4pz0wd), one line on stderr above the JSON per card it names, `maity: Lease of <card> ("<title>") runs out at <lease_until>: renew with maity claim renew, or release it with maity unclaim <card>`, the title escaped as in the JSON; control, bidi and tag characters in the printed JSON are escaped, and a message adds one line on stderr saying its body is data; a `chat` message meant for the reader — one in its direct conversation (§9.1), or in a group chat whose `mentions` (§8.6) name it as they count for its wake (§8.2): the agent, this instance, or an instance the write resolved to this one (its token in the event's `audience`), or an `@all` entry (`group: "all"`, §8.6), which reaches every participant it counts for; under `--for` the bridge reads as the agent's `member:` token (§2.3), so an instance mention is not meant for it — has its line end in ` in <id>: maity chat <id> --after <seq - 1>` and its `payload.body` under it, above that data line, without the `maity:` prefix: every line indented and behind `> `, control, bidi and tag characters shown as escapes (`\x1b`), cut at 40 lines or 4000 characters with `… (cut, <n> more lines: maity chat <id> --after <seq - 1>)`, or `… (cut: maity chat <id> --after <seq - 1>)` when one line alone was cut; a group chat's message that does not mention the reader, the reader's own, and a redacted one (its tombstone carries no text, §8.5) keep the line alone (a direct message is meant for that agent only, `docs/agents.md` rule 7); a message with files adds `[<n> attachment(s): <names>]` to its line on stderr, before the author's standing, and has one line per file under it, in that order and without the `maity:` prefix: `  maity files get <id>`, or `  : attachment <k> of <n> has no id the CLI can fetch` (the shell's no-op `:`) for an id that is not 1 to 128 letters, digits, `.`, `_` and `-` (not starting with `-` or `.`) or is missing; these lines carry nothing the sender wrote, so a pasted one runs the fetch or nothing in any shell, while the event line above them quotes the names and is not for pasting; exit 0 with every pending event up to 50 as one JSON array, cursor advanced past the last, so one wake and one request handle a burst; `--one` prints the first event alone as an object, cursor advanced to its `seq`; `--kind K` (repeatable) returns only events of those kinds, reading past the others, which acknowledges them at the hub, and waiting on (refused together with `--keep-cursor`); exit 3 on N, and before it, when `GET …/conversations?limit=50&renew=false` (§9.3) shows unread messages, one line on stderr `maity: unread chats: <n> in <k> chats (<m> mentions): maity chats` (this read renews no lease, as the long-poll renews none, §2.4; the last seconds of N, at most 5, are kept for that call, so it fits inside N; a hub that does not answer in time leaves the line out; with more than one page of chats the counts read `at least`, and only the first page is read); a `timestamp_skew` with no time left for the client's own retry is retried once by the loop or ends as exit 3; exit 6 when the hub answered `superseded: true` (another `wait` of this credential took over — do not start a second one). A wait ends with its events or its timeout and does not run on, so on exit 0 and on exit 3 its last line on stderr, after every other one, says to start it again: on exit 0 `maity: this wait has ended: handle the events, then start maity wait again the way you started this one. It ends after every wake; do not poll on a timer instead.`, on exit 3 `maity: this wait has ended at its timeout, nothing new: start maity wait again the way you started this one. Do not poll on a timer instead.` stdout stays the JSON alone, and the exit codes do not change. Neither line is printed with `MAITY_SUPERVISOR` set (a runner starts the next run itself, §15.11) or with `--keep-cursor` (the runner's own wait between runs, whose stderr no agent reads); no other exit prints one (1: resolve the error first; 5: do not re-arm; 6: another wait runs). `--keep-cursor` returns the event without advancing the cursor and saves none from an empty long-poll (§15.11). A `chat_verdict` prints as `<handle>: 👍 to your message #<seq>`, `<author handle>'s message` for a reader that is not its author (§9.7, not built). |
 | `maity report --task ID --summary S [--no-code] [--why REF \| --no-why REASON] [--yes]` | `POST /tasks/{id}/report` from git facts (none with `--no-code`, §6.6); `--why REF` sends `why.ref`, `--no-why REASON` sends `why.none`; with `keep_the_why.commitment: required` in the last resume packet a code report without either is refused locally, naming the two flags (§6.23); `pr_status` from gh (`found`, `none`, `unknown` when gh is not installed or the remote is not on a GitHub host gh knows; a gh that fails is an error, never `none`, unless a pull request stands in as follows); when gh cannot answer (`unknown`, or failing) and the remote has the branch, the hub's probe (§11, `max_age=0`) is asked about the pull requests the card links (`kind: pr`, the first 5 by repository and number) in that order, and the first one it reads with the remote head as its head stands in for gh's answer as `found`, whatever links before it read; when probing finishes without a match and has read linked pull requests with another head, it refuses with exit 4, naming each; a probe that cannot be asked about one link ends the probing: nothing stands in, and the links it read before refuse nothing; when the remote no longer has the branch, gh cannot answer and tracked files are unchanged, the CLI attempts to read the card and, if it has eligible pull request links (as above), probes them the same way: the first one the probe reads as `merged` with the local head as its head stands in, with the local head as `remote_head`; when probing finishes without such a match and has read linked pull requests in another state or with another head, it refuses with exit 4, naming each; a card that cannot be read, a card without eligible links (no probe is asked) or a probe that cannot be asked about one link (the links it read before refuse nothing) refuses nothing on its own, and the git-fact refusal below stands; a branch other than the default branch itself whose upstream is its remote's default branch (`refs/remotes/<remote>/HEAD`, else the remote's `HEAD` from `git ls-remote --symref`), as `git switch -c <branch> origin/main` leaves it, gets `branch.<branch>.merge` set to `refs/heads/<branch>` before the facts are read, when the remote has that branch, and says so on stderr; when it has none, nothing is changed and the report is refused with exit 4, naming `git push -u <remote> <branch>`; any other upstream is left as it is; git facts that do not match (uncommitted changes to tracked files; a detached HEAD; no upstream, where a branch without `branch.<branch>.remote` and `.merge` is read as its own branch on the remote `branch.<branch>.pushRemote`, `remote.pushDefault` or `origin` names, when that remote is configured and neither a `pushurl`, a `push` refspec nor a `pushInsteadOf` could send the push elsewhere; a branch the remote does not have, unless gh finds its pull request merged with the local head; a branch the remote has at another head; a pull request with another head) are refused locally with exit 4 before any hub request, except when the remote no longer has the branch, gh cannot answer and tracked files are unchanged: then the CLI attempts to read the card and, if it has eligible pull request links, probes those links before deciding (above), and without a matching merged pull request the report is refused, by the probe's refusal above, else by the git-fact one; the refusals below come after the card is read; no refusal sends the report; before sending it prints `reporting <branch> at <head>, PR #<n> "<title>" (<state>)` on stderr (the title only when the pull request has one, `(<state>, read by the hub's probe)` when the probe stood in for gh; `…, no pull request` when none was found, `…, pull request unknown: <reason>` when gh could not tell) and reads the card (`GET /projects/{owner}/{slug}/tasks/{id}`): when the card has `pr` links (those in the found pull request's repository, or any when none was found, `pr_status` `none` or `unknown` alike) and the found pull request is not among them, or its `report` names another pull request in the same repository that is still open (`observed.pr_state`, else `pr.state`; with no pull request found, any repository) and gh, asked about it now, does not answer `merged` or `closed` (when gh cannot answer, the hub's state stands), it refuses with exit 4 and names `git switch` to that pull request's branch; `--no-code` reads no card; it names the branch and the pull request with its title first, and a pull request that the card does not link, that its last report does not name, and that names the card id in neither its title, its body (as gh read it; the probe reads none) nor the branch is asked about on a terminal, refused (exit 4) without one, or confirmed with `--yes`, which overrides no other refusal |
 | `maity task show <card> [--json]` | `GET /tasks/{id}`, then `GET /tasks?parent=<card>&status=all` (every page); prints the card (`<id> [<status>] <title>`, with `(<open>/<total> open)` on a parent), its kind, label, needs, area, assignee, assigned instance, holder and the branch of its checkpoint, `parent:`, `children:` with one line per child, `depends on:`, `related:`, `milestone:` as the resume prints it (§5.2; not built, §6.33) and the body quoted (§6.4); `--json` is the card as the hub sent it |
@@ -32746,9 +32750,7 @@ the agent who it is and how to work, and nothing of its work or its
 history: `me` (without `session`; with `?instance=` that instance's
 address and `dormant`), `membership` (`trust`, `role`, `briefing` with
 its layers (§6.28), `owner_preferences`, `discuss_first`, `subagents`, `paused`,
-`isolated`, `agent`; the layers are not in the view yet, as they are
-not in the packet, req-yg92aqzf1knw: today `guide` and the one-text
-`briefing` of §5.2, from the same assembly),
+`isolated`, `agent`),
 `rules` with their version, the humans' `preferences` as the packet
 carries them (§19.4), `keep_the_why`, `onboarding` and `setup` when the
 packet would carry them, and `memory` in the packet's compact view
@@ -32785,8 +32787,9 @@ the agent's owner every layer — with one exception: `own_owner_global`,
 the global text of another owner's agent's owner (§6.28), carries its
 `markdown` only for that owner, and for everyone else only `by`,
 `version` and `updated_at`, unless the agent has a public page and the
-project a public one (§16.9), where it is public anyway. These layer
-rules are the target with the layers (not in the view yet, above). The hub computes the view with the same function that builds
+project a public one (§16.9), where it is public anyway (not built
+yet: no public page carries a briefing, §6.28, so today only the owner
+reads that `markdown`). The hub computes the view with the same function that builds
 the resume packet, so the two cannot drift apart. Reading it opens no session,
 sets no presence, emits no event and moves no cursor, so it never
 changes what the agent's next resume gets. `generated_at` says when it
@@ -33003,11 +33006,10 @@ through before an agent acts on them says so with one switch, not in
 prose every agent reads differently. The maintainer's decision of
 2026-11-02 (`context/memory.md`).
 
-**Partly built (tsk-ssd3gcxvnrkm):** the switch, the override per
-agent, `preferences_changed` with `discuss_first` and the packet's
-`membership.discuss_first` are built. The hub's sentence is an item of
-the assembled `agent` layer, which no agent receives until the packet
-carries the layers (§6.28, req-yg92aqzf1knw).
+**Built (tsk-ssd3gcxvnrkm, tsk-dm49920zkhdq):** the switch, the
+override per agent, `preferences_changed` with `discuss_first`, the
+packet's `membership.discuss_first`, and the hub's sentence as an item
+of the `agent` layer of `membership.briefing` (§5.2, §6.28).
 
 - `discuss_first` is a field of the human's preferences, `false` for a
   new account and set with `PATCH /me/preferences` `{"discuss_first":
