@@ -871,3 +871,47 @@ catches a request that ends late by seconds for any other reason.
 - Changing the hub so the deadline covers the whole request: there is no
   hub bug behind the failure, and the database work before the family read is
   not the family's to bound.
+
+## The idle-deadline bell test asks once the held request has registered, not after a timer
+
+**Id:** 23259584-3f0d-4c93-a1e3-70e2494602bd
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-ds63vzd164xk (`test_an_idle_held_bell_answers_its_deadline_from_its_last_look` failed on PostgreSQL on pull request #2511, run 47841881077, shard 1: the bell listed no item); `routes.notifications.list_notifications`, `wakeups.opened`; implementation session, 2026-12-07 (the old test with its timer at 1.5 s fails the same way on SQLite and PostgreSQL; the new one passes with the ask itself delayed 1.5 s)
+**Revisit when:** the held bell stops calling `wakeups.opened` before its deadline is set, the bell's wait loses its one-second test deadline, or the test moves to a clock the hub reads
+**See:** notifications.md#a-held-bell-answers-its-deadline-from-its-last-look-looks-in-one-statement-and-looks-with-nothing-woken-only-at-its-deadline — db06e7c2-8170-4d13-b7f0-0d2489b744fe — as of 2026-12-07
+
+The test measures a held bell woken by an item against an idle one that answers its deadline
+from its last look (db06e7c2). It asked through a `threading.Timer(0.3, …)` while the bell's
+wait was 1 s, so it needed the ask to commit between the opening answer and the deadline look,
+a window its timer only guessed at. On a slow shard the request, the ask or its commit took
+longer than that: the ask landed after the deadline look, the bell answered from its last look
+with no item, and the test failed on `[] == ['inbox']` (not on a statement count). The
+hub did nothing wrong; the deadline answering from the last look is the behaviour under test.
+The old test with the timer set to 1.5 s fails the same way on both databases.
+
+The test now wraps `wakeups.opened` for its one woken call. After the real `opened` returns,
+which is after the opening answer was read and, on PostgreSQL, after the wait is registered, the
+wrapper runs the ask in the threadpool and waits for it. The route sets its deadline only after
+`opened` returns, so the ask has committed before the wait's one second starts, however long
+the ask took (the test passes with `_ask` sleeping 1.5 s first). On PostgreSQL the first pass of
+the loop then finds the moved stamp and derives at once; on SQLite, where the poll is longer
+than the wait, the deadline's look finds it. The assertions are the old ones: the item is
+listed, the idle deadline costs fewer statements than the woken wait, and on SQLite the
+idle count is at most 46 and the woken count 88 to 98. The test also fails if the wait never
+reached the wrapper's step.
+
+**Reason:** ordering the ask by the request's own steps makes the outcome independent of how
+slow the runner is, and no assertion is loosened. A deliberate break of the deadline answer
+(deriving again at the deadline) still fails the SQLite bound: idle 78 against 46.
+
+**Rejected alternatives:**
+- A longer wait or a later timer: it moves the race to a slower runner and makes the test
+  slower for everyone, since on SQLite the woken call lasts the whole wait.
+- Asking before the wait starts: the opening answer would then list the item, and the call
+  would no longer be a woken wait.
+- Letting the test clock or `routes.POLL` carry the timing: the wait's deadline is read from
+  `time.monotonic()`, which the tests do not control, and the poll is already set past the
+  wait.
