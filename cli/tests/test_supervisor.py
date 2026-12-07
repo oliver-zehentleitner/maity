@@ -5170,7 +5170,7 @@ def test_a_former_scratch_is_measured_and_removed_with_its_placement(world: Any)
     settle(sup)
     rec = sup.records["plc-0003"]
     shutil.rmtree(scratch_of(sup))  # as if the placement still ran from before the holder
-    rec.sized_at = None
+    rec.sized_at = rec.size_tried_at = None
     sup._measure([placement()], 1e9)
     assert rec.scratch_bytes is not None and rec.scratch_bytes >= 2000  # the former one counts
     only_former = rec.scratch_bytes
@@ -5178,7 +5178,7 @@ def test_a_former_scratch_is_measured_and_removed_with_its_placement(world: Any)
     # gc keeps both (A2046).
     scratch_of(sup).mkdir()
     (scratch_of(sup) / "evidence").write_bytes(b"h" * 3000)
-    rec.sized_at = None
+    rec.sized_at = rec.size_tried_at = None
     sup._measure([placement()], 1e9)
     assert rec.scratch_bytes is not None and rec.scratch_bytes >= only_former + 3000
     backend.kill("maity_maity_agent-3")
@@ -5932,6 +5932,258 @@ def test_the_clone_and_scratch_sizes_are_measured_for_the_status(
     assert rec.scratch_bytes is not None and rec.scratch_bytes >= 3000
     saved = json.loads((sup.cfg.state_dir / supervisor.ACTUAL_FILE).read_text())
     assert saved["plc-0003"]["scratch_bytes"] == rec.scratch_bytes
+
+
+def _stub_clone_size(
+    monkeypatch: pytest.MonkeyPatch, answer: Callable[[], int | None]
+) -> list[int]:
+    """`scratch.size` (the clone's `du`) answers `answer()`; each call is one attempt, and the
+    returned list has one entry per call. The scratch is measured for real."""
+    attempts: list[int] = []
+
+    def size_stub(path: Path, as_user: AsUser = RUNNER) -> int | None:
+        attempts.append(1)
+        return answer()
+
+    monkeypatch.setattr(scratch, "size", size_stub)
+    return attempts
+
+
+def _count_clone_size(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """`scratch.size` as it is, counted: one entry per `du` of a clone."""
+    real = scratch.size
+    attempts: list[int] = []
+
+    def counted(path: Path, as_user: AsUser = RUNNER) -> int | None:
+        attempts.append(1)
+        return real(path, as_user)
+
+    monkeypatch.setattr(scratch, "size", counted)
+    return attempts
+
+
+def test_a_failed_size_measure_is_retried_and_then_succeeds(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed measure does not set sized_at. After SIZE_RETRY, not SIZE_EVERY, the
+    next tick measures again and the record (and the status file) gets a size. A tick
+    during the backoff does not retry. Red on 01a71c30, where a failed measure set
+    sized_at and the next attempt waited ten minutes."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    rec.clone_bytes = rec.scratch_bytes = rec.sized_at = rec.size_tried_at = None
+
+    answers: list[int | None] = [None]
+    attempts = _stub_clone_size(monkeypatch, lambda: answers[0])
+
+    started = clock.now
+    sup._measure([placement()], started)
+    assert rec.sized_at is None and rec.clone_bytes is None
+    assert rec.size_tried_at == started and len(attempts) == 1
+
+    # A tick during the backoff does not run du again.
+    clock.now = started + supervisor.TICK
+    sup._measure([placement()], clock.now)
+    assert rec.sized_at is None and rec.clone_bytes is None and len(attempts) == 1
+
+    answers[0] = 4096
+    clock.now = started + supervisor.SIZE_RETRY
+    sup._measure([placement()], clock.now)
+    assert rec.sized_at == clock.now
+    assert rec.clone_bytes == 4096 and rec.scratch_bytes is not None
+    assert rec.size_tried_at == clock.now and len(attempts) == 2
+    assert clock.now - started < supervisor.SIZE_EVERY
+    sup.save()
+    saved = json.loads((sup.cfg.state_dir / supervisor.ACTUAL_FILE).read_text())
+    assert saved["plc-0003"]["clone_bytes"] == 4096
+    assert saved["plc-0003"]["scratch_bytes"] == rec.scratch_bytes
+    assert saved["plc-0003"]["sized_at"] == clock.now
+
+
+def test_a_persistently_failing_size_measure_is_retried_only_on_the_backoff(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If du keeps failing, the supervisor retries after SIZE_RETRY, not on every tick
+    and not only after SIZE_EVERY. Over two minutes (less than SIZE_EVERY, several
+    backoffs) the number of attempts is bounded by the backoff. Red on 01a71c30,
+    where a failed measure set sized_at and was not retried until ten minutes later."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    rec.clone_bytes = rec.scratch_bytes = rec.sized_at = rec.size_tried_at = None
+    attempts = _stub_clone_size(monkeypatch, lambda: None)
+
+    window = 120.0
+    started = clock.now
+    ticks = 0
+    while clock.now <= started + window:
+        sup._measure([placement()], clock.now)
+        clock.now += supervisor.TICK
+        ticks += 1
+    # Attempts at t=0, 30, 60, 90, 120: not once per 5 s tick, and not only once.
+    assert rec.sized_at is None
+    assert len(attempts) == 1 + int(window / supervisor.SIZE_RETRY)
+    assert len(attempts) < ticks
+    assert started + window < started + supervisor.SIZE_EVERY
+
+
+def test_a_slow_failed_size_measure_waits_its_backoff_from_when_it_ended(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `du` that runs into SIZE_TIMEOUT takes a minute, and the tick's `now` is from before
+    it. The retry time is counted from the clock after the measure, so the next ticks do not
+    run `du` again at once; and a success after a slow measure is stamped when it ended, so
+    SIZE_EVERY counts from there. Red on 987c7340, which stamped the tick's own `now` and ran
+    `du` again at t+65 s, t+130 s and on every tick after (review of #2525, b3wm and kqw8)."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    rec.clone_bytes = rec.scratch_bytes = rec.sized_at = rec.size_tried_at = None
+    started: list[float] = []
+    fails = [True]
+
+    def slow_size(path: Path, as_user: AsUser = RUNNER) -> int | None:
+        started.append(clock.now)
+        clock.now += scratch.SIZE_TIMEOUT  # the `du` that was killed at its time limit
+        return None if fails[0] else 4096
+
+    monkeypatch.setattr(scratch, "size", slow_size)
+    first = clock.now
+    sup._measure([placement()], sup.now())  # what a tick passes: the clock at its start
+    assert started == [first] and rec.size_tried_at == first + scratch.SIZE_TIMEOUT
+    assert rec.sized_at is None
+
+    for _ in range(3):  # the next ticks, 5 s apart, all inside the backoff
+        clock.now += supervisor.TICK
+        sup._measure([placement()], sup.now())
+    assert len(started) == 1
+
+    clock.now = rec.size_tried_at + supervisor.SIZE_RETRY
+    fails[0] = False
+    sup._measure([placement()], sup.now())
+    assert len(started) == 2
+    assert rec.clone_bytes == 4096 and rec.sized_at == clock.now  # stamped when it ended
+    assert rec.sized_at is not None and rec.sized_at > started[1]
+
+
+def test_a_good_size_survives_a_later_failed_remeasurement(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later failed remeasure does not clear the last good clone size and does not move
+    sized_at; the scratch, which was measured, is updated. Red on 01a71c30, where `_measure`
+    wrote None over the previous sizes and set sized_at."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    rec.sized_at = rec.size_tried_at = None
+    sup._measure([placement()], clock.now)
+    assert rec.clone_bytes is not None and rec.scratch_bytes is not None
+    assert rec.sized_at is not None
+    good_clone, good_scratch, good_at = rec.clone_bytes, rec.scratch_bytes, rec.sized_at
+
+    (scratch_of(sup) / "more.txt").write_bytes(b"m" * 3000)
+    clock.now = good_at + supervisor.SIZE_EVERY
+    attempts = _stub_clone_size(monkeypatch, lambda: None)
+    sup._measure([placement()], clock.now)
+    assert rec.clone_bytes == good_clone  # the last good one kept
+    assert rec.scratch_bytes is not None and rec.scratch_bytes >= good_scratch + 3000
+    assert rec.sized_at == good_at  # a failure overall: the next try is SIZE_RETRY away
+    assert rec.size_tried_at == clock.now and len(attempts) == 1
+
+
+def test_a_scratch_that_cannot_be_read_keeps_the_last_total_and_is_retried(
+    world: Any,
+) -> None:
+    """The scratch is the current and the former directory while both are there. One that
+    is there and cannot be measured makes the measure a failed one: the last complete total
+    stays and sized_at does not move, and a retry follows after SIZE_RETRY. It is not summed
+    without it (700 B became 400 B and counted as a success for ten minutes). One that is
+    gone is absent and adds nothing. Red on 987c7340, where a failed read was dropped before
+    the sum (review of #2525, b3wm)."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    room, former = scratch_of(sup), former_scratch_of(sup)
+    (room / "a").write_bytes(b"h" * 4000)
+    (former / "tmp").mkdir(parents=True)
+    (former / "b").write_bytes(b"f" * 3000)
+    rec.sized_at = rec.size_tried_at = None
+    sup._measure([placement()], clock.now)
+    assert rec.scratch_bytes is not None and rec.scratch_bytes >= 7000  # both count
+    assert rec.sized_at is not None
+    total, good_at = rec.scratch_bytes, rec.sized_at
+
+    shutil.rmtree(former)
+    former.symlink_to(sup.cfg.local.workspaces)  # there, but never measured through a link
+    clock.now = good_at + supervisor.SIZE_EVERY
+    sup._measure([placement()], clock.now)
+    assert rec.scratch_bytes == total  # not the 4000 B and more of the one that read
+    assert rec.sized_at == good_at and rec.size_tried_at == clock.now
+
+    clock.now += supervisor.TICK  # inside the backoff: no new measure
+    sup._measure([placement()], clock.now)
+    assert rec.size_tried_at == clock.now - supervisor.TICK
+
+    former.unlink()  # gone: absent, not a failure
+    clock.now = rec.size_tried_at + supervisor.SIZE_RETRY
+    sup._measure([placement()], clock.now)
+    assert rec.sized_at == clock.now
+    assert rec.scratch_bytes is not None and 4000 <= rec.scratch_bytes < total
+
+
+def test_a_harness_with_no_scratch_is_sized_every_size_every(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """opencode is given no scratch (workspace.SCRATCH_HARNESSES), and its path has none to
+    measure: that is no failure, so the clone is sized once and again after SIZE_EVERY, not
+    every SIZE_RETRY for ever. Red on 987c7340, where a scratch that was not there counted as
+    a failed measure (5 `du` in 120 s; review of #2525, kqw8)."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    assert "opencode" not in workspace.SCRATCH_HARNESSES
+    sup.records["plc-0003"] = supervisor.Record(state="running", target="local")
+    rec = sup.records["plc-0003"]
+    attempts = _count_clone_size(monkeypatch)
+    started = clock.now
+    while clock.now <= started + 120.0:
+        sup._measure([placement(harness="opencode")], clock.now)
+        clock.now += supervisor.TICK
+    assert len(attempts) == 1
+    assert rec.clone_bytes is not None and rec.scratch_bytes is None
+    assert rec.sized_at == started
+    clock.now = started + supervisor.SIZE_EVERY
+    sup._measure([placement(harness="opencode")], clock.now)
+    assert len(attempts) == 2 and rec.sized_at == clock.now
+
+
+def test_a_scratch_that_is_not_there_is_not_a_failed_measure(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for a harness that has a scratch but has none yet or any more (a start before
+    it is made, a host that could not make it): scratchop answers `missing`, which is a fact,
+    not an error. Red on 987c7340, which read both as None."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.records["plc-0003"] = supervisor.Record(state="running", target="local")
+    rec = sup.records["plc-0003"]
+    assert not scratch_of(sup).exists() and not former_scratch_of(sup).exists()
+    attempts = _count_clone_size(monkeypatch)
+    sup._measure([placement()], clock.now)
+    sup._measure([placement()], clock.now + supervisor.SIZE_RETRY)
+    assert len(attempts) == 1
+    assert rec.clone_bytes is not None and rec.scratch_bytes is None
+    assert rec.sized_at == clock.now
 
 
 def test_the_agy_leaf_name_is_recorded_before_the_leaf_is_made(
