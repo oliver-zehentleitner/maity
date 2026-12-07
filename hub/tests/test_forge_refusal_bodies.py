@@ -56,10 +56,17 @@ def _bytes(code: str, message: str, details: dict[str, Any]) -> bytes:
 
 
 def _pinned(answer: Any, status: int, code: str, message: str, details: dict[str, Any]) -> None:
+    """`details.last` compares as data: its keys follow the stored observation, whose order the
+    database keeps (PostgreSQL's jsonb sorts them), not the 200 answer's. Every other byte is
+    pinned, `last` in its place among the details."""
     where = answer.request.url
     assert answer.status_code == status, (where, answer.text)
     assert answer.headers["Maity-Error"] == code, where
     assert "Retry-After" not in answer.headers, where
+    if "last" in details:
+        got = answer.json()["error"]["details"]
+        assert got.get("last") == details["last"], (where, answer.text)
+        details = {**details, "last": got["last"]}
     assert answer.content == _bytes(code, message, details), (where, answer.text)
 
 
