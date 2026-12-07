@@ -181,10 +181,16 @@ GIT_PROTECTED = ("config", "config.worktree", "hooks", "info", "objects/info/alt
 # (cli/context/runner.md).
 
 READY = ("stub", "claude-code", "codex", "opencode", "antigravity")  # harnesses with an adapter
+# `gc.auto=0`: no background `git gc --auto` after a commit or merge. In a placed session it
+# is killed when the session's command ends and leaves `.git/gc.pid` and empty locks the agent
+# cannot remove (gitleftovers, tsk-t21af5gdhsnz). Set through the session's environment, so it
+# changes neither the clone's `.git/config` nor the user's own git configuration; fetches bring
+# packs, so the clone's loose objects grow by a few per commit only.
 SESSION_GIT_CONFIG = {
-    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_COUNT": "3",
     "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
     "GIT_CONFIG_KEY_1": "diff.ignoreSubmodules", "GIT_CONFIG_VALUE_1": "all",
+    "GIT_CONFIG_KEY_2": "gc.auto", "GIT_CONFIG_VALUE_2": "0",
 }  # fmt: skip
 # Only where the harness's sandbox keeps `.git/config` unwritable: `branch.autoSetupMerge=false`
 # cuts a branch from a remote one without storing an upstream there (which fails), and

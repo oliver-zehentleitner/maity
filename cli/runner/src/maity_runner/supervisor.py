@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import __version__, clonecheck, hub, state, textsafe
-from maity.runner import limitread, loop, restart, scratchop
+from maity.runner import gitleftovers, limitread, loop, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
 from . import (
@@ -294,6 +294,43 @@ def stamp(moment: float | None) -> str | None:
     if moment is None:
         return None
     return utc_stamp(moment)
+
+
+def _shown(value: Any) -> str:
+    """A value from the agents' side in one line of the runner's log: cleaned, at most 200
+    characters."""
+    return textsafe.inline(str(value))[:200]
+
+
+def _when(mtime: Any) -> str:
+    """An mtime from the agents' side as a UTC stamp, or `unknown` for anything that is no
+    int (a bool included) or lies outside what a date can hold."""
+    if not isinstance(mtime, int) or isinstance(mtime, bool):
+        return "unknown"
+    try:
+        return utc_stamp(mtime)
+    except (ValueError, OverflowError, OSError):
+        return "unknown"
+
+
+def _entries(value: Any, most: int) -> list[dict[str, Any]]:
+    """The dicts in a list from the agents' side, at most `most` of them (a forged answer
+    cannot flood the log); nothing for any other value."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)][:most]
+
+
+def _known(value: Any, known: tuple[str, ...], other: str) -> str:
+    """A word from the agents' side's answer only when it is one of `known`; `other` for
+    anything else, which is never logged as it came."""
+    return value if isinstance(value, str) and value in known else other
+
+
+def _shown_size(value: Any) -> str:
+    """A size from the agents' side: a non-negative int (not a bool, `_count`), else
+    `unknown`."""
+    return str(value) if _count(value) else "unknown"
 
 
 @dataclass(frozen=True)
@@ -2279,6 +2316,61 @@ class Supervisor:
         task.start()
         return 1
 
+    def _clear_git_leftovers(
+        self, p: dict[str, Any], place: workspace.Workspace, owner: str, target: Target
+    ) -> None:
+        """What a killed git left in this agent's own clone's `.git` (gitleftovers): removed
+        here, in the start task, which runs only when the runner has no session for this
+        placement (`_launch` is reached with none). A git process on the host outside maity is
+        not detected. This agent's own clone only (`workspace.owned` refuses another's before
+        anything is touched); the way to `.git` is anchored at the target's workspaces root.
+        One log line per removal: path, size, mtime.
+
+        A failure of the cleanup never fails the start: it is logged in one line, the files
+        stay, and the clone check then names what is left. What comes back is the agents'
+        side's (an mtime the agent set, JSON from the agents' user or an ssh host), so only
+        validated fields reach the log: a path only when it is one of the five allowed, a size
+        and an mtime only as ints, a reason only as one of the fixed codes; an error's text is
+        cleaned with `textsafe.inline` and cut to 200 characters."""
+        as_user = target.as_user
+        try:  # the probe runs on the agents' side too (sudo, ssh): its failure is no refusal
+            present = as_user.exists(place.repo / ".git", "-d")
+        except Exception as exc:  # noqa: BLE001 - a cleanup never fails the start
+            self.log(f"{p['id']}: git leftovers not cleared: {_shown(exc)}")
+            return
+        if not present:
+            return
+        # Mandatory before anything is removed, and a refusal of the start when the clone is
+        # another's, as for the worktree prune: not caught here.
+        workspace.owned(self.cfg, place, owner, p["id"])
+        # The clone's path is built from the resolved root on a local target
+        # (workspace.locate), so the root is resolved too, as every local caller here does: a
+        # root through a link or a relative one would otherwise put the clone "outside" it.
+        root = Path(target.workspaces) if target.host else Path(target.workspaces).resolve()
+        try:
+            found = as_user.git_leftovers(root, place.repo)
+            if not isinstance(found, dict):
+                self.log(f"{p['id']}: git leftovers not cleared: no answer")
+                return
+            if found.get("skipped") is not None:
+                why = _known(found["skipped"], gitleftovers.SKIPPED, "unexpected")
+                self.log(f"{p['id']}: git leftovers skipped: {why}")
+                return
+            for item in _entries(found.get("removed"), len(gitleftovers.NAMES)):
+                path = _known(item.get("path"), gitleftovers.PATHS, "an unexpected path")
+                self.log(
+                    f"{p['id']}: removed {path} left by a killed git "
+                    f"(size {_shown_size(item.get('size'))}, mtime {_when(item.get('mtime'))})"
+                )
+            for item in _entries(found.get("kept"), len(gitleftovers.NAMES)):
+                path = _known(item.get("path"), gitleftovers.PATHS, "an unexpected path")
+                why = _known(item.get("why"), gitleftovers.KEPT, "unexpected")
+                given = item.get("size")
+                size = f" ({_shown_size(given)} bytes)" if given is not None else ""
+                self.log(f"{p['id']}: kept {path}: {why}{size}")
+        except Exception as exc:  # noqa: BLE001 - a cleanup never fails the start
+            self.log(f"{p['id']}: git leftovers not cleared: {_shown(exc)}")
+
     def _start(
         self,
         p: dict[str, Any],
@@ -2334,6 +2426,7 @@ class Supervisor:
                         self.log(f"{p['id']}: left worktree(s) the prune did not remove: {where}")
                         self.note(p["id"], f"left {len(pruned['left'])} worktree(s) the prune "
                                   "did not remove: <path>", log=False)  # fmt: skip
+            self._clear_git_leftovers(p, place, owner, target)
             workspace.prepare(
                 self.cfg, place, p["workspace"].get("repository") or "", owner, p["id"],
                 p["workspace"].get("branch"), as_user,

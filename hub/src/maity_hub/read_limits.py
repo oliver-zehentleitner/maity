@@ -5,7 +5,8 @@
 `auth.caller` asks `take` once the credential is known and before any side effect of §2.4, so a
 refused read writes nothing. The count is a sliding window estimated from two fixed one-minute
 windows (the current count, plus the previous one weighted by what still overlaps), the
-estimate the shared limits use (`ratelimit.estimate_wait`): two numbers per credential, never
+estimate, rule and wait the shared limits use (`shared_counts.Window`, `shared_counts.fits`,
+`ratelimit.estimate_wait`): two numbers per credential, never
 one entry per read. A credential not seen for two windows counts for nothing and is forgotten,
 a few at every call, so memory follows the credentials active in the last two minutes.
 
@@ -19,18 +20,18 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import math
 import secrets
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import Connection
 
-from maity_hub import clock, secretbox
-from maity_hub import instance_settings as store
-from maity_hub.errors import ApiError
+from maity_hub import clock, secretbox, shared_counts
+from maity_hub.errors import ApiError, rate_limited
 from maity_hub.ratelimit import estimate_wait
+from maity_hub.shared_counts import Window
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ READ_METHODS = frozenset({"GET", "HEAD"})
 API_PREFIX = "/api/v1/"
 TAG_PURPOSE = "logs.read_limit_tag"
 TAG_HEX = 12
+MESSAGE = "too many reads for this credential"  # quoted in docs/humans.md
 
 
 @dataclass
@@ -61,13 +63,16 @@ class ReadCounter:
         self._counts: OrderedDict[str, _Count] = OrderedDict()  # least recently read first
         self._lock = threading.Lock()
 
-    def take(self, key: str, limit: int, paid: set[str], now: float) -> int:
-        """Count one read of `key` at `now` (seconds); 0 when it fits `limit`, else the seconds
+    def take(self, key: str, limit: int, paid: set[str], now: datetime) -> int:
+        """Count one read of `key` at `now` (aware); 0 when it fits `limit`, else the seconds
         until one more would fit, and the read is not counted. `paid` is the request's own: the
         keys it was counted for, kept across its transaction's runs, so a request run again is
         not counted twice, also when other reads of the same key run meanwhile."""
-        index = math.floor(now / self.seconds)
-        elapsed = (now - index * self.seconds) / self.seconds
+        # In whole ticks (µs) from the datetime itself, as the shared counts compare: no float
+        # rounds a moment across an edge or a read that fits exactly over the limit.
+        moment, length = shared_counts.moment(now), shared_counts.ticks(self.seconds)
+        index = moment // length
+        elapsed = moment - index * length
         with self._lock:
             self._forget(index)
             if key in paid:
@@ -82,12 +87,15 @@ class ReadCounter:
                 count.current = 0
                 count.window = index
             self._counts.move_to_end(key)
-            # A float's last digit does not refuse a read that fits exactly.
-            if count.current + 1 + count.previous * (1 - elapsed) <= limit + 1e-9:
+            start = shared_counts.UNTIL_WINDOW + shared_counts.TICK * (index * length)
+            one_more = Window(count.current + 1, count.previous, start, elapsed, length)
+            if shared_counts.fits(one_more, limit):
                 count.current += 1
                 paid.add(key)
                 return 0
-            return estimate_wait(count.current + 1, count.previous, elapsed, 1, limit, self.seconds)
+            return estimate_wait(
+                one_more.current, one_more.previous, one_more.elapsed, 1, limit, self.seconds
+            )
 
     def _forget(self, index: int) -> None:
         """Drop up to `FORGET_PER_CALL` keys from the front whose counts no longer reach into
@@ -137,9 +145,7 @@ def instance_value(conn: Connection, env_value: object) -> int | None:
         cached = _cached[0]
     if cached is not None and cached[0] > now:
         return cached[1]
-    name = f"limits.{limits.READS}"
-    value = store.effective(name, None, store.stored(conn, "limits"))[0]
-    found = limits.cap_of(value)
+    found = limits.of(conn, None, limits.READS)  # the environment's value is None here
     with _cache_lock:
         _cached[0] = (now + CACHE_SECONDS, found)
     return found
@@ -173,7 +179,7 @@ def take(
     limit = instance_value(conn, env_value)
     if limit is None:
         return
-    wait = COUNTER.take(key, limit, paid, clock.now().timestamp())
+    wait = COUNTER.take(key, limit, paid, clock.now())
     if wait:
         log.info(
             "read limit: %s %s credential=%s limit=%d retry_after=%d",
@@ -187,12 +193,7 @@ def take(
 
 
 def refusal(wait: int) -> ApiError:
-    return ApiError(
-        429,
-        "rate_limited",
-        "too many reads for this credential",
-        headers={"Retry-After": str(wait)},
-    )
+    return rate_limited(wait, MESSAGE)
 
 
 def tag(key: str) -> str:

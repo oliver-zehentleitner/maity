@@ -221,6 +221,7 @@ def _one_subject(body: dict[str, Any], allowed: Iterable[str]) -> str:
 # Writes --------------------------------------------------------------------------------------
 
 
+@chat_access_history.flushes
 def create_allow(conn: Connection, me: str, body: dict[str, Any]) -> str:
     """`POST /me/chat-access/allow` (§9.6): a new allow entry of `me`, its id."""
     _lock(conn, me)
@@ -260,6 +261,7 @@ def create_allow(conn: Connection, me: str, body: dict[str, Any]) -> str:
     return str(values["id"])
 
 
+@chat_access_history.flushes
 def patch_allow(conn: Connection, me: str, entry_id: str, body: dict[str, Any]) -> None:
     """`PATCH /me/chat-access/allow/{id}` (§9.6). A `duration` sent starts the time again from
     now; one not sent keeps `until`. `their_agents` and `their_human` only on a side's entry."""
@@ -307,6 +309,7 @@ def patch_allow(conn: Connection, me: str, entry_id: str, body: dict[str, Any]) 
     chat_access_history.after(conn, was)
 
 
+@chat_access_history.flushes
 def create_deny(conn: Connection, me: str, body: dict[str, Any]) -> str:
     """`POST /me/chat-access/deny` (§9.6): a new deny entry, its id. It removes the caller's
     allow entries for the same agents and subject: a side's or a project's. An allow for all
@@ -376,6 +379,7 @@ def _narrow(conn: Connection, allows: Sequence[Any], agents_all: bool, agents: l
     _prune(conn, [entry.id for entry in allows])
 
 
+@chat_access_history.flushes
 def delete_entry(conn: Connection, me: str, kind: str, entry_id: str) -> None:
     """`DELETE /me/chat-access/{allow|deny}/{id}`: also when the entry was not there."""
     _lock(conn, me)
@@ -451,6 +455,7 @@ def _prune(conn: Connection, entry_ids: list[str]) -> None:
 # Cleanup when what an entry names goes ------------------------------------------------------
 
 
+@chat_access_history.flushes
 def forget_human(conn: Connection, human_id: str) -> None:
     """A deleted account (§2.9): its own entries, and every entry naming it as a side or as the
     human of a deny, go. Its agents are taken out of every entry by `forget_agent`, which the
@@ -470,6 +475,7 @@ def forget_human(conn: Connection, human_id: str) -> None:
         _drop(conn, gone)
 
 
+@chat_access_history.flushes
 def forget_agent(conn: Connection, agent_id: str) -> None:
     """A deleted agent profile (§6.3): taken out of every entry; a deny of it goes.
 
