@@ -2733,6 +2733,8 @@ avatar_size = Table(
     Column("etag", String(80), nullable=False),
     PrimaryKeyConstraint("owner_id", "source", "size"),
     CheckConstraint("size IN (32, 64, 128)", name="size"),
+    # A size is made only of a stored picture, so its source is one of `avatar_image`'s.
+    CheckConstraint("source IN ('uploaded', 'forge', 'generated')", name="source"),
     **MYSQL_TABLE,
 )
 

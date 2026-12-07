@@ -4471,7 +4471,9 @@ message's seq, value and sentence, never the message's text; §9.7),
 also in a chat they read along from outside the project, the requests they asked and the
 answers they gave, the cards they created, the card reports, approvals
 (`card_approvals`: each signature they gave, with its slot and revision;
-§6.4) and notes they wrote, and their named jour fixe answers — each with its
+§6.4) and notes they wrote (an edited note with its edit mark, `edited`:
+when and by whom, and the edit's reason only where they made the edit
+themselves, else `reason: null`; §6.16), and their named jour fixe answers — each with its
 project, id and time. Another person's text appears only as the title
 of the thing the caller's own entry belongs to, and only where the
 caller may still read that thing when exporting; otherwise its id
