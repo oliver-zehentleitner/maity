@@ -1598,7 +1598,7 @@ the caller against the stored resource's own project (`may_see`).
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-fr6hmpdabmgr, item 3 (a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`
+**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`
 **See:** auth.md#a-pending-account-is-confined-in-one-place-and-registration-waits-for-the-operators-account — 3018018e-1537-40d7-afef-661e68fdad90 — as of 2026-12-06
 **Revisit when:** a way of signing in other than the password comes to work for a pending account (the sign-in link by mail §2.7.5 names is refused for one today), a call that needs good standing is added to `deps.PENDING_MAY`, or an account can go from `active` back to `pending`
 
@@ -1608,7 +1608,8 @@ rule). The code did not: `sessions.good_standing` looked at the session alone, s
 password of the registration put a pending account's sessions in good standing. Since
 2026-12-06 `good_standing` takes the account's status as a required keyword argument
 (`account_status`) and answers false for `pending`; `sessions.view`, `sessions.refusal`,
-`routes.auth.confirm`, `listing.mark` and `listing.refusal` pass it on. A route takes the
+`routes.auth.confirm`, `routes.auth.end_other_sessions`, `listing.mark` and
+`listing.refusal` pass it on. A route takes the
 status from `caller.account_status_of`: what authentication read with the session on this
 call, else the account's row. Nothing is stored with a session, so an approval holds from
 the account's next call on.
