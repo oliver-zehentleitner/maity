@@ -150,8 +150,9 @@ change of meaning within `v1`".
 Kept from the superseded entry 11cafcf8 as a workaround: where a project
 has no `project` text, the assembly still reads a briefing left in the
 setting, and every change of the setting makes it the `project` text
-first (`seed_onboarding`) before the setting is written without it, so a
-briefing an older pod wrote after the backfill is not lost.
+first (`seed_onboarding`), so a briefing an older pod wrote after the
+backfill is not lost; the setting then keeps it as the copy of that text
+(6488d96d).
 
 **Reason:** the maintainer answered the open question of how the packet
 changes shape: a break is acceptable while the project is in beta, so

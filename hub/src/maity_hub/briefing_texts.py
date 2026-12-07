@@ -388,11 +388,14 @@ def project_markdown(conn: Connection, project_id: str) -> str | None:
 def mirrored(value: Any, markdown: str | None) -> Any:
     """The onboarding setting `value` with its `briefing` copy set to `markdown`, or removed. A
     project without the key that has a text gets the default setting with the copy: it reads as
-    the default on both versions (`{"check_in_with": "coordinator"}`)."""
+    the default on both versions (`{"check_in_with": "coordinator"}`); when the text goes, that
+    default goes with it (`mirror_only`), so the key is absent again."""
     if not isinstance(value, dict):
         if markdown is None:
             return value
         value = dict(MIRROR_DEFAULT)
+    elif markdown is None and mirror_only(value):
+        return None  # the default the copy alone made goes with the copy: no key, as before
     out = {k: v for k, v in value.items() if k != "briefing"}
     if markdown is not None:
         out["briefing"] = markdown

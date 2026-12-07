@@ -380,6 +380,41 @@ def test_a_reset_to_the_default_beside_the_copy_changes_nothing_twice(
     assert_mirrored(migrated)
 
 
+@pytest.mark.parametrize("reset_first", [False, True])
+def test_an_explicit_coordinator_beside_the_copy_is_a_write_as_without_a_text(
+    owner: flow.Human, migrated: Engine, reset_first: bool
+) -> None:
+    """`{"check_in_with": "coordinator"}` where the setting is the default the copy alone made
+    (after a text, or after a `null` reset) is a write, as it is where no key exists: a new
+    version with `by` and `updated_at`, one event, and the copy kept (review round 2)."""
+    assert flow.project_text(owner, "The text.").status_code == 200
+    if reset_first:
+        assert put(owner, None).status_code == 200
+    before = onboarding_state(migrated)
+    written = put(owner, {"check_in_with": "coordinator"})
+    assert written.status_code == 200, written.text
+    shown = written.json()["settings"]["onboarding"]
+    assert shown["version"] == before[0] + 1 and shown["by"]["id"] == owner.id
+    assert shown["updated_at"].endswith("Z") and "briefing" not in shown
+    assert onboarding_state(migrated) == (before[0] + 1, before[1] + 1)
+    assert stored_onboarding(migrated)["briefing"] == "The text."
+    assert_mirrored(migrated)
+
+
+def test_removing_the_text_takes_the_default_the_copy_made_with_it(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A project whose onboarding was never set gets the default only to carry the copy; when
+    the text is removed, the key goes too, as if it had never been there (review round 2)."""
+    assert flow.project_text(owner, "The text.").status_code == 200
+    assert stored_onboarding(migrated) == {"check_in_with": "coordinator", "briefing": "The text."}
+    assert flow.project_text(owner, None).status_code == 200
+    assert stored_onboarding(migrated) is None
+    assert owner.get("/projects/maintainer/maity").json()["settings"]["onboarding"] == {
+        "check_in_with": "coordinator"
+    }
+
+
 @pytest.mark.parametrize("token", ["agt-not-a-member", "hum-not-a-member", "role:nonsense"])
 def test_invalid_target(owner: flow.Human, token: str) -> None:
     result = put(owner, {"check_in_with": token})

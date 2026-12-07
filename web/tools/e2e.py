@@ -10754,7 +10754,13 @@ def briefing_step(run: Run, page: Page, alpha: Path, agent_id: str) -> None:
     )
     run.a11y(page, "agents with a briefing")
     packet = json.loads(run.maity(alpha, "resume", "--json"))
-    assert packet["membership"].get("briefing") == "You test the dashboard. First: the e2e card."
+    # The membership's own text is the `agent` layer of the layered briefing (§5.2, §6.28).
+    own = [
+        layer
+        for layer in packet["membership"]["briefing"]["layers"]
+        if layer["layer"] == "agent" and layer["scope"] == "membership"
+    ]
+    assert [layer["markdown"] for layer in own] == ["You test the dashboard. First: the e2e card."]
     no_problems(run, "briefing")
 
 
