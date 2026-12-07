@@ -9337,3 +9337,45 @@ the other head in the clone needs none of it and covers a review.
 **Left open:** a subcommand of the CLI that makes the scratch clone outside
 the sandbox, for a checked-out other head under Claude Code and opencode.
 Not decided; it needs a design and a card of its own.
+
+## A failed size measure does not set sized_at and is retried after a short backoff
+
+**Id:** 1c1344f1-ed32-4621-808d-d4d646ce5ef3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-tdhz82rbz8e4, 2026-12-07; the coordinating agent's go on that card
+**Revisit when:** SIZE_EVERY, SIZE_RETRY, TICK or SIZE_TIMEOUT changes, or size measures start to be sent to the hub
+
+`scratch.size` runs `du -sbP` and returns `None` on a non-zero exit, a timeout
+(up to `SIZE_TIMEOUT`, 60 s) or unparseable output, including a path that
+churns during the walk. The supervisor stores those sizes on the placement
+record for `maity runner status` (§15.5) and never sends them to the hub.
+A measure is due every `SIZE_EVERY` (10 min) after a success. A failed
+measure does not set `sized_at` and does not clear the last good
+`clone_bytes` or `scratch_bytes`. The last attempt is recorded on
+`size_tried_at`, and the next try waits `SIZE_RETRY` (30 s). A partial
+failure (one side `None`, the other a size) keeps the last good value for
+the failed side, stores the new value for the one that succeeded, and is
+still a failure for the clock so the missing side is retried after the
+backoff. A placement with no scratch path (`_scratch_location` is `None`)
+is not a failure: there is none to measure.
+
+**Reason:** a failed first measure that still set `sized_at` left status
+without a size for ten minutes — typical when the start task is still
+writing in the clone and `du` fails mid-walk. Overwriting a previous good
+size with `None` on a later glitch hid a size the operator already had.
+The 30 s backoff sits between `TICK` (5 s) and `SIZE_EVERY`: short enough
+that a transient failure is retried well before the ten-minute cadence,
+long enough that a `du` which blocks until the 60 s timeout is not run
+again on every tick, which would stall the supervisor.
+
+**Rejected alternatives:**
+- Leaving a failed measure on the `SIZE_EVERY` clock (the previous
+  behaviour): status can show no disk line for ten minutes after a
+  transient `du` failure, and a later failure wipes the last good size.
+- Retrying on every tick (`TICK` is 5 s): `scratch.size` can block up to
+  60 s, so a persistent timeout would occupy the loop on every turn.
+- Setting `sized_at` on failure but with a shorter interval: the field
+  would no longer mean "last successful measure", and the previous write
+  still cleared last good sizes.

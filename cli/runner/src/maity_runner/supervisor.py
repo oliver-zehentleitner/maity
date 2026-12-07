@@ -199,6 +199,13 @@ LOGS = "logs"
 STATE_MAX = 64 * 1024
 ADVERTISE_EVERY = 60.0  # at most one PATCH /runner for a changed `running` per this
 SIZE_EVERY = 600.0  # a placement's clone and scratch are measured at most this often
+# After a failed measure, wait this long before retrying. TICK is 5 s and
+# scratch.size can block up to SIZE_TIMEOUT (60 s); retrying a failed `du` on
+# every tick would stall the supervisor if `du` keeps timing out. SIZE_EVERY
+# (10 min) is too long for a transient failure (path churn, or a first measure
+# while the start task is still writing). 30 s is a few ticks later, well under
+# SIZE_EVERY, and a timeout is not retried the moment it returns.
+SIZE_RETRY = 30.0
 LIVE = ("starting", "running", "stopping")
 # The idle check of an interactive session (§15.14): a pane is read at most once per IDLE_EVERY;
 # the minutes come from the placement's `health.settings`, these are the contract's defaults.
@@ -406,6 +413,10 @@ class Record:
     clone_bytes: int | None = None
     scratch_bytes: int | None = None
     sized_at: float | None = None
+    # Last attempt to measure, success or failure. sized_at is only the last
+    # success; a failure uses this plus SIZE_RETRY so the next tick does not
+    # run `du` again immediately.
+    size_tried_at: float | None = None
     # Where this start's scratch was made (tsk-c7zzd440x8pn): `holder` under `<root>/.scratch`,
     # `former` in the project's own `.scratch`, None for none or a record from before the
     # holder. A Claude Code session not started in the holder does not deny it
@@ -496,6 +507,23 @@ def _minutes(value: Any, default: int) -> float:
     default."""
     good = isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1440
     return float(value if good else default) * 60
+
+
+def _size_due(rec: Record | None, now: float) -> bool:
+    """Whether this placement's clone and scratch should be measured at `now`.
+
+    A successful measure waits SIZE_EVERY from sized_at. A failed measure (or
+    one that has never succeeded) waits SIZE_RETRY from the last attempt, so a
+    transient `du` failure is retried well before the ten-minute cadence, and a
+    60 s timeout is not retried on every tick.
+    """
+    if rec is None:
+        return False
+    if rec.sized_at is not None and (
+        rec.size_tried_at is None or rec.size_tried_at <= rec.sized_at
+    ):
+        return now - rec.sized_at >= SIZE_EVERY
+    return rec.size_tried_at is None or now - rec.size_tried_at >= SIZE_RETRY
 
 
 @dataclass
@@ -1536,12 +1564,14 @@ class Supervisor:
 
     def _measure(self, desired: list[dict[str, Any]], now: float) -> None:
         """The sizes of each placement's clone and scratch on its target, at most every
-        SIZE_EVERY, for `maity runner status` (§15.5); never sent to the hub."""
+        SIZE_EVERY after a success, or SIZE_RETRY after a failure, for `maity runner
+        status` (§15.5); never sent to the hub. A failed measure does not set sized_at
+        and does not clear the last good size."""
         for p in desired:
             with self.lock:
                 rec = self.records.get(p["id"])
                 where = rec.target if rec is not None else None
-                due = rec is not None and (rec.sized_at is None or now - rec.sized_at >= SIZE_EVERY)
+                due = _size_due(rec, now)
             target = self.targets.get(where or self._default_target())
             if rec is None or not due or target is None or not target.reachable:
                 continue
@@ -1569,8 +1599,20 @@ class Supervisor:
                 sizes = [s for s in (scratch.measure(q, target.as_user) for q in paths)
                          if s is not None]  # fmt: skip
                 room = sum(sizes) if sizes else None
+            # A missing scratch path (located is None) is not a failure: there is
+            # none to measure. A None from du or measure, when a size was expected,
+            # is: keep the last good value for that side and retry after SIZE_RETRY.
+            failed = clone is None or (located is not None and room is None)
             with self.lock:
-                rec.clone_bytes, rec.scratch_bytes, rec.sized_at = clone, room, now
+                rec.size_tried_at = now
+                if clone is not None:
+                    rec.clone_bytes = clone
+                if located is None:
+                    rec.scratch_bytes = None
+                elif room is not None:
+                    rec.scratch_bytes = room
+                if not failed:
+                    rec.sized_at = now
 
     def _place(
         self,
