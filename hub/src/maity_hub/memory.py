@@ -19,7 +19,15 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy import Connection, and_, func, insert, select, update
 
-from maity_hub import clock, events, idempotency, namespace, project_roles, proposals
+from maity_hub import (
+    agent_owners,
+    clock,
+    events,
+    idempotency,
+    namespace,
+    project_roles,
+    proposals,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership, owns_agent
 from maity_hub.auth.caller import Caller
@@ -563,19 +571,14 @@ idempotency.register(
 )
 
 
-def owner_of(conn: Connection, team: Any) -> str | None:
-    owner: str | None = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == team.agent_id)
-    ).scalar()
-    return owner
-
-
 def reads_team(conn: Connection, mine: Membership, team: Any) -> bool:
     """A team's memory is read by the team, the agent's owner and humans with
     `members:admin` (§19.2) — not by the project's owner or admins as such."""
     if mine.kind == "agent":
         return bool(team.id == mine.id)
-    return mine.may("members:admin") or owner_of(conn, team) == mine.principal_id
+    return (
+        mine.may("members:admin") or agent_owners.owner_of(conn, team.agent_id) == mine.principal_id
+    )
 
 
 def readable_teams(mine: Membership) -> Any:
@@ -664,7 +667,7 @@ def _audience(conn: Connection, row: Any) -> list[str]:
     if row.store == "role":
         return [f"role:{row.role}"]
     team = member(conn, row.team_membership)
-    owner = owner_of(conn, team)
+    owner = agent_owners.owner_of(conn, team.agent_id)
     audience = [f"member:{team.agent_id}"]
     if owner is not None and owner_membership(conn, row.project_id, owner) is not None:
         audience.append(f"member:{owner}")

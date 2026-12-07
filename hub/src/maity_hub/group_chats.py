@@ -21,7 +21,14 @@ from typing import Any
 
 from sqlalchemy import Connection, func, insert, select, update
 
-from maity_hub import chat_access_history, chat_gate, chat_meat_proxy, chat_request, clock
+from maity_hub import (
+    agent_owners,
+    chat_access_history,
+    chat_gate,
+    chat_meat_proxy,
+    chat_request,
+    clock,
+)
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor, emit, lock_project, newest_seq
@@ -470,13 +477,6 @@ def _join(
     )
 
 
-def _owner_of(conn: Connection, agent_id: str) -> str:
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
-    return owner
-
-
 def create(
     conn: Connection,
     project: Any,
@@ -508,7 +508,7 @@ def create(
         if (
             len(others) == 1
             and others[0].agent_id is not None
-            and _owner_of(conn, others[0].agent_id) == creator.human_id
+            and agent_owners.require_owner(conn, others[0].agent_id) == creator.human_id
         ):
             raise invalid(
                 {"participants": "use_direct"}, "the creator and its own agent: the direct chat"
@@ -559,7 +559,7 @@ def create(
         # history trims the owner once at its end (tsk-0erk8std8nsb, hub/context/chat-access.md).
         with chat_access_history.flushing(conn):
             for agent_id in agents:
-                if _owner_of(conn, agent_id) == creator.human_id:
+                if agent_owners.require_owner(conn, agent_id) == creator.human_id:
                     chat_gate.owner_yes(conn, conversation, current, agent_id)
                     said_yes = True
     _, denied = chat_gate.settle(conn, conversation, by, fresh=[r.id for r in members.values()])
@@ -589,7 +589,7 @@ def add(conn: Connection, conversation: Any, member_id: str, by: str, actor: Act
     if row.agent_id is not None:
         current = stays(conn, conversation.id)
         chat_gate.refuse_denied(conn, conversation, current, row.agent_id)
-        said_yes = _owner_of(conn, row.agent_id) == by
+        said_yes = agent_owners.require_owner(conn, row.agent_id) == by
         if said_yes:  # the owner's add is the yes (§9.6)
             chat_gate.owner_yes(conn, conversation, current, row.agent_id)
     waits, denied = chat_gate.settle(conn, conversation, by, fresh=[row.id])

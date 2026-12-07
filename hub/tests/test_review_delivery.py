@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import chat_gate, clock, cross_owner, events, instances, review_delivery
+from maity_hub import chat_gate, clock, events, instances, review_delivery
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -609,12 +609,14 @@ def test_a_lead_whose_or_whose_subordinates_owner_cannot_be_resolved_is_left_out
         if unresolved == "lead"
         else (author.id, author_lead, reviewer_lead)
     )
-    resolve = cross_owner.owner_of
+    from maity_hub import agent_owners
 
-    def owner_of(conn: Any, row: Any) -> str | None:
+    resolve = agent_owners.human_behind  # what `cross_owner.same_side` calls
+
+    def human_behind(conn: Any, row: Any) -> str | None:
         return None if row.agent_id == hidden else resolve(conn, row)
 
-    monkeypatch.setattr(cross_owner, "owner_of", owner_of)
+    monkeypatch.setattr(agent_owners, "human_behind", human_behind)
     answer = post(reviewer, task_id=card["id"])
     assert_left_out(migrated, answer, dropped)
     assert sent(migrated, answer) == [

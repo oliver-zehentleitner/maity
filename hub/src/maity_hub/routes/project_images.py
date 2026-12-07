@@ -18,7 +18,7 @@ from sqlalchemy import Connection
 from maity_hub import access, forge, http_cache, idempotency, image_tools, images
 from maity_hub.access import membership
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of
-from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.errors import invalid, not_found, probe_unavailable
 from maity_hub.namespace import ProjectRoute
 
 router = APIRouter(route_class=ProjectRoute)
@@ -57,7 +57,7 @@ def _get(kind: str) -> Callable[..., Response]:
             with engine.begin() as conn:
                 image = images.current(conn, project.id, kind)
             if image is None and not answered:
-                raise ApiError(503, "probe_unavailable", "the forge did not answer")
+                raise probe_unavailable()
         if image is None:
             raise not_found()
         return _image_response(image, request)

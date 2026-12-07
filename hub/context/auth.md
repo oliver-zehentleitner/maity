@@ -574,6 +574,19 @@ claiming it before the transaction would mean verifying the signature in a trans
 own first. A committed claim would also make a deadlock's retry find its own nonce spent on
 PostgreSQL, which needs the request identity 05c462cb gives only the process's window.
 
+**Updated 2026-12-07 (tsk-epffstkdjc91, the lead's go):** the canonical string's reliance on the
+server now includes the raw path itself: a server that passes no ASGI `raw_path`, or an empty one,
+has every request that passes the query's credential check refused with `500 internal` naming the
+cause (`caller.raw_path_of`, checked in the middleware right after that check and before the
+decoded path is read, and again in `RequestFacts.from_scope`), never served from the decoded path, where
+`%2F` would be a slash and `/api/v1/m%65` would be `/me` for the signature and the isolation gate.
+uvicorn always passes it, so nothing changed there; the two decoded fallbacks of the pre-check and
+`deps.facts_of` are gone with the one builder. A request without a raw path gets no
+`Maity-Web-Version` (docs/api.md §1.1), whichever answer it gets, the query check's `400` or that
+`500`: with no path as sent there is none to tell it by, and the decoded path is not read for it.
+With a raw path, the query's refusal chooses the header on it, decoded as uvicorn decodes `path`
+(`middleware._header_path`), for that header only.
+
 
 ## "End my other sessions" reads its candidates once, holds their rows, and ends them by their public id
 

@@ -11,10 +11,9 @@ from pydantic import BeforeValidator, StringConstraints
 from pydantic_core import PydanticCustomError
 from sqlalchemy import Connection, select
 
-from maity_hub import bridges, idempotency, namespace, plain_text
+from maity_hub import agent_owners, bridges, idempotency, namespace, plain_text
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row, membership
-from maity_hub.cross_owner import owner_of
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, forbidden, humans_only, not_found
 from maity_hub.events import lock_project
@@ -58,7 +57,7 @@ def _served(conn: Connection, mine: Membership, member_id: str) -> Any:
     if mine.kind != "human":
         raise humans_only("only the served agent's owner, a human, connects a bridge")
     served = member_row(conn, mine.project.id, member_id)
-    if served.agent_id is not None and owner_of(conn, served) != mine.principal_id:
+    if served.agent_id is not None and agent_owners.human_behind(conn, served) != mine.principal_id:
         raise bridges.agent_owner()
     return served
 
@@ -126,7 +125,7 @@ def change_purpose(
             changed = bridges.set_purpose(conn, row, body.purpose, actor)
             return idempotency.Outcome(200, "bridge", row.id, bridges.view(conn, changed))
         bridge = bridges.bridge_member(conn, project.id, str(principal_id(conn, row.bridge)))
-        bridges.limits(conn, project, served, owner_of(conn, bridge))
+        bridges.limits(conn, project, served, agent_owners.human_behind(conn, bridge))
         asked = bridges.file(
             conn, project, mine, caller, served, bridge, body.purpose, connection=row
         )
@@ -186,7 +185,7 @@ def _for_outside_owner(
     if row is None:
         raise not_found()
     bridge = conn.execute(select(t.membership).where(m.id == row.bridge)).one()
-    if owner_of(conn, bridge) != caller.human_id:
+    if agent_owners.human_behind(conn, bridge) != caller.human_id:
         raise not_found()
     return row
 
@@ -212,7 +211,7 @@ def _sees_bridge(conn: Connection, bridge_id: str, caller: Any) -> bool:
     if row is None:
         return False
     bridge = conn.execute(select(t.membership).where(t.membership.c.id == row.bridge)).one()
-    return bool(owner_of(conn, bridge) == caller.human_id)
+    return bool(agent_owners.human_behind(conn, bridge) == caller.human_id)
 
 
 idempotency.register("bridge", idempotency.plain(_load), _sees_bridge)
