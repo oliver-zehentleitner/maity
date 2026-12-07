@@ -142,5 +142,5 @@ window.Maity = window.Maity || {};
       h("section", { class: "door-form" }, h("div", null, content)));
   }
 
-  M.authPages = { editor, pitch, door, PAGES, LANGUAGES, shapeOk };
+  M.authPages = { editor, pitch, door, PAGES, shapeOk };
 })(window.Maity);

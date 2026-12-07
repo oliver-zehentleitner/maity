@@ -206,5 +206,5 @@ window.Maity = window.Maity || {};
   // Another page drawn: a later /sign-in/reset without a token is no link, not the last one.
   function leave() { held = null; }
 
-  M.passwordReset = { forgot, page, leave, PAGE };
+  M.passwordReset = { forgot, page, leave };
 })(window.Maity);

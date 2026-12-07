@@ -742,6 +742,6 @@ window.Maity = window.Maity || {};
     return p;
   }
 
-  M.landing = { section, TYPES };
+  M.landing = { section };
   M.legal = { section: legalSection, links };
 })(window.Maity);
