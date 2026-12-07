@@ -241,8 +241,15 @@ def test_a_dead_link_says_so(make_client: ClientFactory, owner: flow.Human) -> N
 def test_every_other_get_goes_to_the_public_start_page(
     make_client: ClientFactory, path: str
 ) -> None:
-    response = join_client(make_client).get(path, follow_redirects=False)
-    assert (response.status_code, response.headers["location"]) == (302, f"{PUBLIC}/")
+    client = join_client(make_client)
+    get = client.get(path, follow_redirects=False)
+    head = client.request("HEAD", path, follow_redirects=False)
+    assert (get.status_code, get.headers["location"]) == (302, f"{PUBLIC}/")
+    assert (head.status_code, head.headers["location"]) == (
+        get.status_code,
+        get.headers["location"],
+    )
+    assert head.content == b""
 
 
 @pytest.mark.parametrize(
@@ -447,8 +454,15 @@ def test_the_invitation_redirect_ignores_cookies_and_credentials(
 def test_anything_else_under_i_is_an_ordinary_other_get(
     make_client: ClientFactory, path: str
 ) -> None:
-    response = join_client(make_client).get(path, follow_redirects=False)
-    assert (response.status_code, response.headers["location"]) == (302, f"{PUBLIC}/")
+    client = join_client(make_client)
+    get = client.get(path, follow_redirects=False)
+    head = client.request("HEAD", path, follow_redirects=False)
+    assert (get.status_code, get.headers["location"]) == (302, f"{PUBLIC}/")
+    assert (head.status_code, head.headers["location"]) == (
+        get.status_code,
+        get.headers["location"],
+    )
+    assert head.content == b""
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH"])
@@ -630,7 +644,13 @@ def test_a_public_address_on_the_join_host_keeps_its_path(
         ("/a", f"{PUBLIC}/"),
     ):
         got = client.get(sent, follow_redirects=False)
+        head = client.request("HEAD", sent, follow_redirects=False)
         assert (got.status_code, got.headers["location"]) == (302, went), sent
+        assert (head.status_code, head.headers["location"]) == (
+            got.status_code,
+            got.headers["location"],
+        ), sent
+        assert head.content == b"", sent
 
 
 def test_the_contract_example_and_the_dashboard_fixture_are_the_lines_the_hub_makes() -> None:

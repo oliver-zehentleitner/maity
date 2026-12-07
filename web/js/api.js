@@ -218,10 +218,12 @@ window.Maity = window.Maity || {};
         expires_at: "2026-11-28T08:00:00Z", source_ip: "192.0.2.10", terms: { version: "2026-10" } },
     ],
   };
-  const registrationMailReady = () => { const m = fixtures()["admin-mail.json"]; return !!(m.complete && m.enabled); };
+  // Whether the instance's mail is set up and on: what registration, sign-in by mail and the
+  // password reset each need (§16.7.3, §2.7).
+  const mailReady = () => { const m = fixtures()["admin-mail.json"]; return !!(m.complete && m.enabled); };
   function registrationView() {
     const v = registration.values;
-    const ready = registrationMailReady();
+    const ready = mailReady();
     const effective = v.mode.value === "closed" || ready ? v.mode.value : "closed";
     const missing = [];
     if (v.mode.value !== "closed" && !ready) missing.push("mail");
@@ -1676,7 +1678,8 @@ window.Maity = window.Maity || {};
     });
   }
   // §16.7.2: at most 5 variants by slug, each {pages} as the main page's;
-  // at most 200 campaigns {code, label}, codes unique.
+  // at most 200 campaigns {code, label}, codes unique. The slug and code patterns are the hub's
+  // (landing.py VARIANT_SLUG, CAMPAIGN_CODE), written here too: the fixture loads before js/landing.js.
   function landingVariants(vs, errors) {
     if (!vs || typeof vs !== "object" || Array.isArray(vs) || Object.keys(vs).length > 5) { errors.variants = "invalid"; return; }
     const slugs = Object.keys(vs);
@@ -1875,9 +1878,9 @@ window.Maity = window.Maity || {};
   }
   // /agents/{id}/avatar: the profile's owner only; any other is not_found.
   // §6.26 Organisations in fixture mode (fixtures/orgs.json).
-  // The hub's reserved handles: DASHBOARD_WORDS in hub/src/maity_hub/namespace.py
-  // (docs/api.md §6.25 "Dashboard routes and handles", §16.11 with #601);
-  // change this list with it.
+  // The hub's reserved handles: RESERVED_FIRST in hub/src/maity_hub/paths.py
+  // (docs/api.md §6.25 "Dashboard routes and handles", §16.11 with #601). tools/check.py
+  // compares the two; what they differ by today is its KNOWN_DRIFT (tsk-808exssdj9wt).
   const ORG_RESERVED = ["account", "admin", "agents", "all", "chats", "components", "invite", "join", "login", "new", "notifications",
     "observe", "p", "register", "requests", "runners", "s", "settings", "sign-in"];
   let orgInviteSerial = 0;
@@ -2181,20 +2184,28 @@ window.Maity = window.Maity || {};
   }
   // `joined_at` is only the sort key for a direct chat with no messages (§9.3). The hub does not send it.
   const hideJoined = (page) => { page.items.forEach((c) => { delete c.joined_at; }); return page; };
+  // A conversation's activity for the bands of §9.3: its last message, else its creation, else
+  // (a direct chat with no messages) the reader's join.
+  const conversationActivity = (c) => c.last_message_at || c.created_at || c.joined_at || "";
   const idDescending = (a, b) => (a.id > b.id ? -1 : a.id < b.id ? 1 : 0);
   const nameThenId = (a, b) => (a.project.full_name < b.project.full_name ? -1 : a.project.full_name > b.project.full_name ? 1 : idDescending(b, a));
-  function projectAfter(c, cursor, activity) {
+  // The cut both conversation lists share: a later band, then in the same band older activity;
+  // null on a tie, which each list breaks by its own position.
+  function bandAfter(c, cursor, activity) {
     const band = bandOf(c);
     if (band !== cursor.band) return band > cursor.band;
     const act = activity(c) || "";
     if (act !== cursor.activity) return act < cursor.activity;
+    return null;
+  }
+  function projectAfter(c, cursor, activity) {
+    const cut = bandAfter(c, cursor, activity);
+    if (cut !== null) return cut;
     return c.id < cursor.position.split("\u001f")[1];
   }
   function acrossAfter(c, cursor, activity) {
-    const band = bandOf(c);
-    if (band !== cursor.band) return band > cursor.band;
-    const act = activity(c) || "";
-    if (act !== cursor.activity) return act < cursor.activity;
+    const cut = bandAfter(c, cursor, activity);
+    if (cut !== null) return cut;
     const parts = cursor.position.split("\u001f");
     if (c.project.full_name !== parts[1]) return c.project.full_name > parts[1];
     return c.id > parts[2];
@@ -2633,14 +2644,13 @@ window.Maity = window.Maity || {};
     signing_key: true,
     pending: false,
   };
-  const signInMailReady = () => { const mail = fixtures()["admin-mail.json"]; return !!(mail.complete && mail.enabled); };
   const resetLinks = { "reset-plain": null, "reset-totp": "totp", "reset-email": "email" };
   const resetUsed = new Set();
   function signInView() {
     const missing = [];
     if (!signInSetting.email_link.value) missing.push("switched_off");
     if (signInSetting.second_factor.value === "email") missing.push("second_factor_email");
-    if (!signInMailReady()) missing.push("mail");
+    if (!mailReady()) missing.push("mail");
     if (!signInSetting.signing_key) missing.push("signing_key");
     const available = !missing.length;
     if (!signInSetting.secret_key) missing.push("secret_key");
@@ -2648,7 +2658,7 @@ window.Maity = window.Maity || {};
     // §2.10: the reset's own reasons, without the second factor's.
     const resetMissing = [];
     if (!password_reset.value) resetMissing.push("switched_off");
-    if (!signInMailReady()) resetMissing.push("mail");
+    if (!mailReady()) resetMissing.push("mail");
     if (!signInSetting.signing_key) resetMissing.push("signing_key");
     return JSON.parse(JSON.stringify({ password, device_code, email_link, password_reset, second_factor, email_link_available: available, missing,
       password_reset_available: !resetMissing.length, password_reset_missing: resetMissing }));
@@ -2917,12 +2927,15 @@ window.Maity = window.Maity || {};
         .forEach((x) => mine.push({ full_name: x.full_name, name: x.name, shared: false }));
       mine.sort((a, b) => (a.full_name < b.full_name ? -1 : 1));
       const member = !!orgRole(org);
-      if (!member && org.public_page !== "on" && !mine.length) fail(404, "not_found", "no such person or organisation", path);
-      // The switch stands in for the hub's store here: the real hub serves no
-      // organisation page yet and answers page_served false (hub/context/public-pages.md
-      // 4423561d); the fixture keeps the true branch drawn (web/context/organisations.md efe947bc).
+      // The switch stands in for the hub's store here (web/context/organisations.md efe947bc): the
+      // real hub answers page_served true while it serves the organisation's page, which is while
+      // public pages are on, the switch is on and no moderation hold stands (§6.27, §16.8;
+      // hub public_orgs.served, routes/people.py). The fixture has no instance switch, and a
+      // deleted organisation is gone from its list; a hold is `moderation`, as the other routes read it.
+      const served = org.public_page === "on" && !org.moderation;
+      if (!member && !served && !mine.length) fail(404, "not_found", "no such person or organisation", path);
       const out = Object.assign({ kind: "organisation", handle: org.handle, display_name: org.display_name, avatar_url: member ? org.avatar_url || null : null,
-        page_served: org.public_page === "on" }, listed(mine));
+        page_served: served }, listed(mine));
       // Members read each other's names, not each other's pictures (§6.10).
       if (member) out.members = (orgsData().members[org.id] || []).map((x) => ({ handle: x.handle, display_name: x.display_name, avatar_url: null, role: x.role }));
       return out;
@@ -3103,9 +3116,9 @@ window.Maity = window.Maity || {};
     }],
     ["POST", /^\/projects\/([^/]+)\/memory$/, (m, body, path) => {
       if (!body.text || !body.text.trim()) fail(400, "invalid", "an entry needs text", path, { fields: { text: "blank" } });
-      // Without `role`, the caller's own (§19.2).
-      const mineIn = (slug) => { const p = (me().projects || []).find((x) => x.slug === slug || x.full_name === slug || x.full_name.endsWith("/" + slug)); return p ? p.role : null; };
-      const entry = { id: "mem-" + (mockMemory.length + 1), store: body.store, member_id: null, role: body.store === "role" ? body.role || mineIn(decodeURIComponent(m[1])) : undefined, text: body.text, tags: body.tags || [],
+      // Without `role`, the caller's own (§19.2): its role there, not the membership `mineIn` gives.
+      const roleIn = (slug) => { const p = (me().projects || []).find((x) => x.slug === slug || x.full_name === slug || x.full_name.endsWith("/" + slug)); return p ? p.role : null; };
+      const entry = { id: "mem-" + (mockMemory.length + 1), store: body.store, member_id: null, role: body.store === "role" ? body.role || roleIn(decodeURIComponent(m[1])) : undefined, text: body.text, tags: body.tags || [],
         by: { kind: "human", member_id: me().member.id, handle: me().member.handle }, confirmed_by: null, request_id: null, created_at: nowIso(), deleted: null };
       mockMemory.push(entry);
       return entry;
@@ -3832,7 +3845,7 @@ window.Maity = window.Maity || {};
         else if (k === "second_factor") {
           if (v !== null && !["off", "optional", "required_admins", "email"].includes(v)) fields[k] = "invalid";
           else if (v === "required_admins" && !signInSetting.secret_key) fields[k] = "secret_key_missing";
-          else if (v === "email" && !(signInMailReady() && signInSetting.signing_key)) fields[k] = "mail_not_ready";
+          else if (v === "email" && !(mailReady() && signInSetting.signing_key)) fields[k] = "mail_not_ready";
           else if (v === "email" && fixtures()["notifications.json"].settings.email.address_status !== "verified") fields[k] = "no_verified_address";
         } else if (v !== null && typeof v !== "boolean") fields[k] = "invalid";
       });
@@ -3868,7 +3881,7 @@ window.Maity = window.Maity || {};
         else if (registration.values[k].source === "env") fields[k] = "set_by_environment";
       });
       if ("mode" in body && !["closed", "allowlist", "open"].includes(body.mode)) fields.mode = "invalid";
-      if (["allowlist", "open"].includes(body.mode) && !registrationMailReady()) fields.mode = "mail_required";
+      if (["allowlist", "open"].includes(body.mode) && !mailReady()) fields.mode = "mail_required";
       ["domains", "addresses"].forEach((k) => {
         if (!(k in body)) return;
         const shape = k === "domains" ? /^@[a-z0-9.-]+\.[a-z]{2,}$/i : /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
@@ -6724,7 +6737,7 @@ window.Maity = window.Maity || {};
     // chats read along as an agent's owner. The cursor carries the band.
     ["GET", /^\/projects\/([^/]+)\/conversations$/, (m, body, path, query) => {
       const items = conversationList(m, path, query);
-      const activity = (c) => c.last_message_at || c.created_at || c.joined_at || "";
+      const activity = conversationActivity;
       return hideJoined(pageBands(items, query, path, bandScope(query, false), activity,
         (c) => bandOf(c) + "\u001f" + c.id, (c, cursor) => projectAfter(c, cursor, activity)));
     }],
@@ -6733,7 +6746,7 @@ window.Maity = window.Maity || {};
     // project's full name, then the id; the project on each item and the
     // unread totals over all of them, not only the page.
     ["GET", /^\/me\/conversations$/, (m, body, path, query) => {
-      const activity = (c) => c.last_message_at || c.created_at || c.joined_at || "";
+      const activity = conversationActivity;
       // The smoke test of an empty list (window.MAITY_FIXTURE_NO_PROJECTS) drops the
       // projects for this one read, without forgetting them.
       const projects = window.MAITY_FIXTURE_NO_PROJECTS ? [] : me().projects;

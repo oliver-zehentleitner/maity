@@ -367,6 +367,45 @@ def test_a_relative_root_is_not_probed_or_stopped(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "root_tail",
+    [".", "..", "a/./b", "a/../b", "./r", "../r", "r/.", "r/.."],
+)
+def test_a_root_whose_spelling_has_a_dot_component_is_not_probed_or_stopped(
+    tmp_path: Path, root_tail: str
+) -> None:
+    """`below` also refuses a root whose given spelling contains a `.` or `..` component,
+    checked before any normalisation, so `/a/../b` with a home under that same spelling is
+    not taken as `/b`. Leading and trailing components included. The paths are built from
+    the string as given: pathlib would drop a `.` from `.parts` before `below` could see it."""
+    # Strings, not Path(...): pathlib drops a `.` from a Path on Python 3.11, and
+    # that spelling cannot be recovered.
+    root, home = f"{tmp_path}/{root_tail}", f"{tmp_path}/{root_tail}/h"
+    assert agents_codexd.below(root, home) is None
+    agents = AgentsSide()
+    logs: list[str] = []
+    codexd.stop_codex_daemon(cast(Any, agents), str(tmp_path / "codex"), home, root,
+                             tmp_path, "/usr/bin", logs.append)  # fmt: skip
+    assert agents.runs == []
+    assert logs == ["the codex-home is not below its root; no Codex app-server daemon stopped, "
+                    "the start goes on"]  # fmt: skip
+
+
+@pytest.mark.parametrize("name", [".hidden", "a..b"])
+def test_a_root_whose_name_contains_dots_is_still_below(tmp_path: Path, name: str) -> None:
+    """A component that merely contains dots (`.hidden`, `a..b`) is not `.` or `..`, so a
+    home plainly below such a root is still accepted."""
+    root = tmp_path / name
+    home = root / "h"
+    assert agents_codexd.below(str(root), str(home)) == ("h",)
+    agents = AgentsSide()
+    logs = stop(agents, root, home)
+    assert agents.runs and all(is_check(argv, root, "h") or argv[0] != "sh"
+                               for argv, _ in agents.runs)  # fmt: skip
+    assert logs != ["the codex-home is not below its root; no Codex app-server daemon stopped, "
+                    "the start goes on"]  # fmt: skip
+
+
+@pytest.mark.parametrize(
     "kind",
     ["dir", "link", "parent-link", "other", "parent-other", "absent", "root-link",
      "root-other", "root-absent"],
@@ -991,6 +1030,39 @@ def test_the_agents_side_command_prints_one_token_and_refuses_other_arguments(
                 ["end-updater", str(tmp_path), str(home), "x"],
                 ["end-updater", str(tmp_path), str(home), "99"]):  # fmt: skip
         assert agents_codexd.main(bad) == 2, bad
+
+
+@pytest.mark.parametrize("side, component", [("root", "."), ("root", ".."), ("home", "."),
+                                            ("home", "..")])  # fmt: skip
+def test_the_end_updater_command_refuses_a_dot_component_in_root_or_home(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    side: str,
+    component: str,
+) -> None:
+    """The agents' side command keeps the two argument strings as given down to `below`.
+    A `.` or `..` in the root or in the home, separately, is refused (`unreadable`)
+    before any directory is opened (the walk is stubbed by watching `os.open`). On
+    Python 3.11 and 3.12 these cases fail if `main` wraps the strings in Path first:
+    Path drops a `.`, so the check sees the normalised spelling and proceeds."""
+    opened: list[object] = []
+    real_open = os.open
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        opened.append(args[0] if args else kwargs)
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr("maity.runner.codexd.os.open", spy)
+    base = f"{tmp_path}/r"
+    Path(base).mkdir()
+    if side == "root":
+        root, home = f"{base}/{component}", f"{base}/{component}/h"
+    else:
+        root, home = base, (f"{base}/./h" if component == "." else f"{base}/x/../h")
+    assert agents_codexd.main(["end-updater", root, home, "0"]) == 0
+    assert capsys.readouterr().out == "unreadable\n"
+    assert opened == []
 
 
 @pytest.mark.parametrize(("timeout", "wait"), [(5.0, "3"), (2.5, "1.5"), (1.0, "0"), (0.4, "0")])

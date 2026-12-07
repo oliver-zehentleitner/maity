@@ -471,6 +471,22 @@ Two things stay per pod on purpose: the concurrency caps that protect the pod it
 `passwords._SLOTS`, the bell's `AT_ONCE`), and the statistics line (`request_stats`), which reports
 the pod.
 
+**2026-12-07, the estimate is compared exactly (card tsk-a62a06pakm2m, the lead's decision on
+#2513):** one rule, `shared_counts.fits`, used by `Limiter`, `blocked`, the registration breaker
+and the reads per credential (`read_limits`). It compares in whole clock ticks (µs), with no
+float: current × D + previous × (D − e) ≤ limit × D, D the window's length and e the time into
+it; limits are whole numbers. An exact fit passes and every excess is refused. The float
+compare got both wrong: 60 in one minute and 20 at 20 s into the next came out at
+60.00000000000001 of 60, since 1 − 20/60 is a hair over 2/3 in binary (an exact-fraction scan
+of 35942 edge cases found 7 such refusals on the shared limiters). `read_limits` alone had a band
+of 1e-9 against that. The window's start, its elapsed time and its length are whole ticks too
+(`shared_counts.ticks`), so no float rounds a moment across a window's edge. `Retry-After`
+still follows the float estimate (`ratelimit.estimate_wait`), as before. Rejected: a fixed band
+of 1e-9 on every limit, first built in #2513. It lets a real excess through, not only float
+noise: with a limit of 1 on a day (`single_use`), 1 now, 1 before and one tick left, the estimate
+is (D + 1)/D, over by about 1.2e-11, inside the band (the review of #2513). Also rejected: the
+band in `read_limits` alone, the rule written two ways.
+
 **Reason:** with N pods every limit is N times its value, and the guessing bounds (second factor,
 device codes, registration) are security properties, not courtesy. Keeping the interface means no
 caller changes. An exact sliding log per request would cost a row per hit; the two-window estimate
