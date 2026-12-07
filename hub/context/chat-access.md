@@ -61,16 +61,28 @@ the write is done, still inside its transaction. The entry points of the
 writes (`chat_access.create_allow`, `patch_allow`, `create_deny`,
 `delete_entry`, `forget_human`, `forget_agent`, `chat_gate.owner_yes`
 and `lapse`, `chat_request.settle`) carry `@flushes`, and `one_write`
-opens a `flushing` itself; nested ones trim only at the outermost.
+opens a `flushing` itself. A nested `flushing` joins the outer one and
+does not trim on its own exit, so only the outermost trims. A caller that
+runs one of these entry points several times in one write opens the
+outer `flushing` itself. One such caller is a chat's creation
+(`group_chats.create`), which says the owner's yes once for each of the
+creator's agents (review of #2507, seq 291044).
 
 **Reason:** `n` is unique and grows with each insert, and only the
 write itself adds items for its owners while it holds the owner's row
 (`chat_access._lock`), so the newest `KEPT` at the end are exactly the
 items a trim after each one would have left: the same rows go, in one
 scan per owner instead of one per item. Trimming before COMMIT keeps
-the cap a property of every committed state: under READ COMMITTED
-(db.py) and SQLite's serialized writes no reader sees more than `KEPT`
-items of an owner. To make the trim hard to forget, `_write` refuses an
+the cap a property of every committed state of the writes that hold
+the owner's `_lock`: under READ COMMITTED (db.py) and SQLite's
+serialized writes, no reader sees more than `KEPT` items of an owner
+after such a write. That holds only among the locked writers. A writer
+that does not take the owner's lock (`forget_agent`, `forget_human`, an
+account's deletion, below) may run beside another write of the same
+owner on PostgreSQL or MariaDB, where neither trim sees the other's
+uncommitted items. The owner can then hold up to that many items over
+`KEPT` until their next write trims them. SQLite serializes the writes,
+so it never does. To make the trim hard to forget, `_write` refuses an
 item outside a `flushing` (RuntimeError): a new write path without
 `@flushes` fails at its first item in any test that reaches it, rather
 than silently growing the history. `conn.info` and not a `ContextVar`,

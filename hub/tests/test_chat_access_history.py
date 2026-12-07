@@ -464,3 +464,20 @@ def test_every_write_leaves_no_owner_untrimmed(
         assert "chat_access_history.trim" not in conn.info
         assert rows_in(conn, anna.id) == 2  # before COMMIT
     assert len(seen) == 1
+
+
+def test_a_chat_created_with_three_of_the_creators_agents_trims_once(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Review of #2507 (seq 291044): the creation's owner's yes for each of the creator's agents
+    is one write of the creator's lists, so one trim for their shared owner."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    other = other_human(make_client, migrated, "other")
+    mine = [flow.agent(make_client, owner).id for _ in range(3)]
+    with trims(migrated) as seen:
+        create(owner, *mine, other.id)
+    added = items(owner)
+    assert len(added) == 3 and all(i["cause"] == "chat_add" for i in added)
+    assert sorted(i["entry"]["agents"][0] for i in added) == sorted(mine)
+    assert len(seen) == 1  # 3 items, 1 trim (3 before)
