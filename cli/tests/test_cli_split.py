@@ -44,7 +44,10 @@ cmd_jourfixe_report_to cmd_release_show cmd_release_tick cmd_api cmd_help cmd_uu
 """.split()
 
 # The module each handler lives in once its group has moved; every other handler is in maity.cli.
-HOMES: dict[str, str] = {}
+HOMES: dict[str, str] = {
+    "cmd_join": "maity.commands.join",
+    "cmd_resume": "maity.commands.join",
+}
 
 # The client's modules: a monkeypatch on one of them is checked below.
 CLIENT = re.compile(r"maity\.(?:cli|session|parser|commands\.[a-z_]+)")
