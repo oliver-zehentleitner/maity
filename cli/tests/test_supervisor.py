@@ -546,6 +546,24 @@ def test_the_launch_uses_the_binary_and_sandbox_the_gate_decided_on(
     assert (later.binary, later.sandbox) == ("/old/claude", False)
 
 
+def test_the_sandbox_context_names_the_workspaces_root_resolved_as_scratch_of_does(
+    world: Any, tmp_path: Path
+) -> None:
+    """The root the deny lists and rules name is the one scratch_of and locate build from: a
+    local root that is a link is named by the directory it leads to (tsk-ev3tbfynctj9)."""
+    sup, _, _, _, _ = world
+    target = sup.targets["local"]
+    link = tmp_path / "ws-link"
+    link.symlink_to(target.workspaces, target_is_directory=True)
+    target.workspaces = link
+    place = workspace.locate(link, "maity", "agent-3")
+    ctx = sup._context(placement(), sup.cfg.harnesses["stub"], place, target)
+    root = workspace.scratch_holder_of(link, target.host).parent
+    assert root == target.workspaces.resolve() != link
+    assert ctx.workspaces == root and place.path.parent.parent == root
+    assert workspace.scratch_of(link, "maity", "plc-0003").parent.parent.parent == root
+
+
 @pytest.mark.parametrize("extra", ["", "require_sandbox = false\n"])
 def test_a_sandboxed_start_is_refused_while_settings_switch_hooks_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: str
