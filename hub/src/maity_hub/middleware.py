@@ -477,7 +477,10 @@ def _access(scope: Scope, status: int) -> None:
     ms = round((time.monotonic() - began) * 1000) if began is not None else 0
     route = request_stats.route_of(scope)
     held = scope.get("state", {}).get("held", False)  # set by `deps.wait_of`
-    request_stats.WINDOW.record(status, ms, str(scope.get("method")), "" if held else route)
+    refusal = _refusal_of(scope, status)
+    request_stats.WINDOW.record(
+        status, ms, str(scope.get("method")), "" if held else route, refusal
+    )
     access.info(
         "%s %s %s ms=%d route=%s%s",
         scope.get("method"),
@@ -485,7 +488,7 @@ def _access(scope: Scope, status: int) -> None:
         status,
         ms,
         route,
-        _refusal_tail(scope, status),
+        _refusal_text(refusal),
     )
 
 
@@ -497,18 +500,40 @@ _LOG_TOKEN = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,63}")
 _REFUSAL_BODY_MAX = 16 * 1024
 
 
-def _refusal_tail(scope: Scope, status: int) -> str:
-    """` error=<code>` with ` reason=<r>` and ` scope=<s>` for a 403, and for another 4xx that
-    names a reason or a scope; "" for anything else."""
+def _refusal_of(scope: Scope, status: int) -> tuple[str, str, str] | None:
+    """The code, reason and scope of a refused call as log tokens (`""` for a reason or scope
+    the answer does not name), or None for an answer that adds nothing to its log line: a 401,
+    403 or 429 always names its code (`?` when no code was seen), any other 4xx only when it
+    names a reason or a scope, and no other status anything."""
     if not 400 <= status < 500:
-        return ""
+        return None
     refusal = scope.get("state", {}).get("refusal")
+    always = status in request_stats.REFUSED
     if not refusal:
+        return ("?", "", "") if always else None
+    reason = _log_token(refusal["reason"]) if "reason" in refusal else ""
+    scoped = _log_token(refusal["scope"]) if "scope" in refusal else ""
+    if not always and not (reason or scoped):
+        return None
+    return _log_token(refusal["code"]), reason, scoped
+
+
+def _refusal_tail(scope: Scope, status: int) -> str:
+    """The tail of a refused call's request log line (`_refusal_of`, `_refusal_text`)."""
+    return _refusal_text(_refusal_of(scope, status))
+
+
+def _refusal_text(refusal: tuple[str, str, str] | None) -> str:
+    """` error=<code>` with ` reason=<r>` and ` scope=<s>` where the answer names them; "" for
+    no refusal."""
+    if refusal is None:
         return ""
-    named = [f" {key}={_log_token(refusal[key])}" for key in ("reason", "scope") if key in refusal]
-    if status != 403 and not named:
-        return ""
-    return f" error={_log_token(refusal['code'])}" + "".join(named)
+    code, reason, scope = refusal
+    return (
+        f" error={code}"
+        + (f" reason={reason}" if reason else "")
+        + (f" scope={scope}" if scope else "")
+    )
 
 
 def _log_token(value: object) -> str:

@@ -19,7 +19,7 @@ from sqlalchemy import Engine
 
 from maity_hub import db, middleware, request_stats
 from maity_hub.app import create_app
-from maity_hub.config import Settings
+from maity_hub.config import RouteLimit, Settings
 
 ACCESS = "maity_hub.access"
 
@@ -43,7 +43,7 @@ def test_the_route_is_the_declared_pattern_whatever_the_values_look_like(
         client.get("/api/v1/join/api")
         client.get("/badge/badge/badge.svg")
     project, join, badge = access_lines(caplog)
-    assert project.endswith("route=/api/v1/projects/{owner}/{slug}/tasks")
+    assert " route=/api/v1/projects/{owner}/{slug}/tasks" in project
     assert join.startswith("GET /api/v1/join/… 404 ") and join.endswith(
         "route=/api/v1/join/{token}"
     )
@@ -135,7 +135,7 @@ def test_the_stats_line_is_key_value_and_names_the_pool_of_a_server_database() -
         "stats window=60s requests=2 5xx=1 max_ms=80 slow_routes=0 "
         "pool_open=0 pool_checked_out=0 pool_max=8 loop_late_avg_ms=0 loop_late_max_ms=0 "
         "threads_busy_avg=0.0 threads_busy_max=0 threads_waiting_max=0 threads_limit=0 "
-        f"pid={os.getpid()}"
+        f"refused_401=0 refused_403=0 refused_429=0 pid={os.getpid()}"
     ]
 
 
@@ -360,3 +360,121 @@ def test_the_tick_ends_before_the_hub_stops_reporting(
     with TestClient(create_app(settings, migrated)):
         assert request_stats.LOAD._due is not None
     assert seen == [None]
+
+
+# --- tsk-j9dca058zqyk: every 401, 403 and 429 names its code, and the stats count them -------
+
+EVENTS = "/api/v1/projects/{owner}/{slug}/events"
+EVENTS_PATH = "/api/v1/projects/maintainer/maity/events"
+
+
+def test_the_window_counts_401_403_and_429_by_code_reason_and_scope_and_starts_again() -> None:
+    window = request_stats.Window()
+    window.record(401, 3, "GET", "/a", ("signature_invalid", "", ""))
+    window.record(401, 3, "GET", "/a", ("signature_invalid", "", ""))
+    window.record(401, 3, "GET", "/a", ("nonce_reused", "", ""))
+    window.record(403, 3, "POST", "/b", ("forbidden", "", "members:admin"))
+    window.record(403, 3, "POST", "/b", ("forbidden", "owner_only", ""))
+    window.record(429, 3, "GET", "/c", ("rate_limited", "", ""))
+    window.record(404, 3, "GET", "/d", None)  # not one of the three: not counted
+    window.record(400, 3, "GET", "/d", ("invalid", "", ""))
+    window.record(200, 3, "GET", "/d")
+    assert window.take().refusals == {
+        (401, "signature_invalid", "-", "-"): 2,
+        (401, "nonce_reused", "-", "-"): 1,
+        (403, "forbidden", "-", "members:admin"): 1,
+        (403, "forbidden", "owner_only", "-"): 1,
+        (429, "rate_limited", "-", "-"): 1,
+    }
+    assert window.take().refusals == {}
+
+
+def test_a_401_403_or_429_without_a_code_is_counted_as_a_question_mark() -> None:
+    window = request_stats.Window()
+    window.record(403, 1)
+    assert window.take().refusals == {(403, "?", "-", "-"): 1}
+
+
+def test_the_stats_line_counts_each_status_and_one_line_per_code_follows() -> None:
+    window = request_stats.Window()
+    for _ in range(3):
+        window.record(401, 1, "GET", "/a", ("signature_invalid", "", ""))
+    window.record(401, 1, "GET", "/a", ("timestamp_skew", "", ""))
+    window.record(403, 1, "GET", "/a", ("forbidden", "", "members:admin"))
+    stats, *rest = request_stats.lines(window, _engine(), 60, request_stats.LoadWindow())
+    assert " refused_401=4 refused_403=1 refused_429=0 pid=" in stats
+    assert stats.endswith(f" pid={os.getpid()}")  # the process stays the last field
+    assert rest == [
+        "stats_refused window=60s status=401 error=signature_invalid reason=- scope=- requests=3",
+        "stats_refused window=60s status=401 error=timestamp_skew reason=- scope=- requests=1",
+        "stats_refused window=60s status=403 error=forbidden reason=- scope=members:admin "
+        "requests=1",
+    ]
+    stats, *rest = request_stats.lines(window, _engine(), 60, request_stats.LoadWindow())
+    assert " refused_401=0 refused_403=0 refused_429=0 " in stats and rest == []
+
+
+def test_the_refusal_lines_are_capped_but_the_totals_count_every_refusal() -> None:
+    window = request_stats.Window()
+    for n in range(request_stats.REFUSAL_LINES + 4):
+        window.record(401, 1, "GET", "/a", (f"code_{n}", "", ""))
+    stats, *rest = request_stats.lines(window, _engine(), 60, request_stats.LoadWindow())
+    assert f" refused_401={request_stats.REFUSAL_LINES + 4} " in stats
+    assert len(rest) == request_stats.REFUSAL_LINES
+
+
+def test_the_window_keeps_a_bounded_number_of_codes_and_counts_the_rest_as_other() -> None:
+    window = request_stats.Window()
+    for n in range(request_stats.REFUSAL_KEYS + 5):
+        window.record(401, 1, "GET", "/a", (f"code_{n}", "", ""))
+    kept = window.take().refusals
+    assert len(kept) == request_stats.REFUSAL_KEYS + 1
+    assert kept[(401, "other", "-", "-")] == 5
+
+
+def test_a_401_and_a_429_name_their_code_in_the_log_and_the_count(
+    make_client: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = make_client(route_limits=(RouteLimit("GET", EVENTS, 1, 60),))
+    secret = "mty1.cred_0000000000.not-a-real-secret"
+    with caplog.at_level(logging.INFO, logger=ACCESS):
+        first = client.get(EVENTS_PATH, headers={"Authorization": f"Bearer {secret}"})
+        second = client.get(EVENTS_PATH, headers={"Authorization": f"Bearer {secret}"})
+    assert (first.status_code, second.status_code) == (401, 429)
+    unauthenticated, limited = access_lines(caplog)
+    assert re.fullmatch(
+        rf"GET {re.escape(EVENTS_PATH)} 401 ms=\d+ route={re.escape(EVENTS)}"
+        rf" error={first.headers['Maity-Error']}",
+        unauthenticated,
+    )
+    # the route's limit answers before any route is looked up: `route=-`
+    assert re.fullmatch(
+        rf"GET {re.escape(EVENTS_PATH)} 429 ms=\d+ route=- error=rate_limited", limited
+    )
+    assert request_stats.WINDOW.take().refusals == {
+        (401, first.headers["Maity-Error"], "-", "-"): 1,
+        (429, "rate_limited", "-", "-"): 1,
+    }
+    assert all(secret not in line for line in access_lines(caplog))
+
+
+def test_a_malformed_signature_names_signature_invalid(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger=ACCESS):
+        refused = client.get("/api/v1/me", headers={"Authorization": "Maity-HMAC cred_0000000000"})
+    assert refused.status_code == 401
+    (line,) = access_lines(caplog)
+    assert line.endswith(f" error={refused.headers['Maity-Error']}")
+    assert " 401 " in line and refused.headers["Maity-Error"] == "signature_invalid"
+    assert (401, "signature_invalid", "-", "-") in request_stats.WINDOW.take().refusals
+
+
+def test_a_404_and_a_validation_error_add_nothing_to_their_line(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger=ACCESS):
+        assert client.get("/api/v1/projects/someone/nothing-here").status_code in (401, 404)
+        assert client.get("/api/v1/no/such/route").status_code == 404
+    assert all("error=" not in line for line in access_lines(caplog) if " 404 " in line)
+    assert request_stats.WINDOW.take().refusals.keys() <= {(401, "unauthenticated", "-", "-")}
