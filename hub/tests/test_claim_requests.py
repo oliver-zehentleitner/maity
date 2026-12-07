@@ -7,6 +7,7 @@ through, the refused card beside an open one."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
@@ -774,20 +775,38 @@ def test_the_count_is_the_length_of_the_list(
     assert _counts(owner) == (2, 2)
 
 
-def _held(
-    who: flow.Human, monkeypatch: pytest.MonkeyPatch
-) -> tuple[dict[str, Any], list[dict[str, Any]], Any, Any]:
-    """A held read of `who` in a thread: its starting answer, its answers, the thread, and
-    what `_holds` waits on, set once the read has taken its opening answer and its loop has
-    looked once. Only a call with `wait` looks (`listing.look`), and only the looks of `who`
-    count: the second one to return is the loop's first, which compared the opening stamp."""
+# The held reads of `_held`: what tells a wake from a deadline answer. The hub starts a read's
+# deadline once it is registered, so after the thread started, and `_holds` lets a test change
+# nothing later than GUARD seconds after that start. A deadline answer therefore comes
+# WAIT - GUARD = 55 - 30 = 25 seconds or more after the change, however long the opening answer
+# and the first look took, and the bounds are 5 and 8 seconds (`_on_the_change`). WAIT is the
+# longest wait the hub holds (`deps.WAIT_MAX`; a larger one is clamped to it, so none is asked).
+WAIT = 55
+GUARD = 30
+
+
+@dataclass
+class _Read:
+    """A held read in a thread (`_held`)."""
+
+    start: dict[str, Any]  # the answer it waits after
+    holds: Any  # a `threading.Event`: its opening answer is taken and its loop has looked once
+    waiter: Any = None  # the thread
+    answers: list[dict[str, Any]] = field(default_factory=list)
+    started: float = 0.0  # just before the thread started: its deadline starts after that
+    answered: float = 0.0  # when its answer arrived
+
+
+def _held(who: flow.Human, monkeypatch: pytest.MonkeyPatch) -> _Read:
+    """A held read of `who` in a thread. Only a call with `wait` looks (`listing.look`), and
+    only the looks of `who` count: the first is the opening answer's, the second one to return
+    is the loop's first, which compared the opening stamp."""
     import threading
+    import time
 
     from maity_hub.notifications import listing
 
-    start = who.get("/me/notifications", params={"limit": 0}).json()
-    answers: list[dict[str, Any]] = []
-    holds = threading.Event()
+    read = _Read(who.get("/me/notifications", params={"limit": 0}).json(), threading.Event())
     looks = [0]
     look = listing.look
 
@@ -796,30 +815,75 @@ def _held(
         if human_id == who.id:
             looks[0] += 1
             if looks[0] == 2:
-                holds.set()
+                read.holds.set()
         return found
 
+    def ask() -> None:
+        after = read.start["next_after"]
+        got = who.get("/me/notifications", params={"after": after, "wait": WAIT}).json()
+        read.answered = time.monotonic()
+        read.answers.append(got)
+
     monkeypatch.setattr(listing, "look", counting)
-    waiter = threading.Thread(
-        target=lambda: answers.append(
-            who.get("/me/notifications", params={"after": start["next_after"], "wait": 10}).json()
-        )
-    )
-    waiter.start()
-    return start, answers, waiter, holds
+    # A daemon: a read that outlived a failed test (`_on_the_change` ends it) holds no exit.
+    read.waiter = threading.Thread(target=ask, daemon=True)
+    read.started = time.monotonic()
+    read.waiter.start()
+    return read
 
 
-def _holds(holds: Any, waiter: Any) -> None:
-    """Wait until the held read holds (`_held`), so the change that follows falls into its
-    wait. A fixed sleep let a slow opening answer read the change itself: nothing moved after
-    it and the read ran to its deadline, as it should (tsk-4f2kqtmx0842). A read that answered
-    without ever holding fails here, not at the bound."""
+def _holds(read: _Read) -> float:
+    """Wait until the held read holds, so the change that follows falls into its wait, and
+    return the moment, from which the caller makes its change. A fixed sleep let a slow opening
+    answer read the change itself: nothing moved after it and the read ran to its deadline, as
+    it should (tsk-4f2kqtmx0842). A read that answered without ever holding, or that holds only
+    after GUARD seconds, fails here, not at the bound: past the guard the bound could no longer
+    tell a wake from the deadline (see `WAIT`)."""
     import time
 
-    never = "the held read never held: it took no opening answer and first look to change under"
-    until = time.monotonic() + 30
-    while not holds.wait(0.05):
-        assert waiter.is_alive() and time.monotonic() < until, never
+    never = f"the held read did not hold within {GUARD} s: no opening answer and first look yet"
+    until = read.started + GUARD
+    try:
+        while not read.holds.wait(0.05):
+            assert read.waiter.is_alive() and time.monotonic() < until, never
+        changed = time.monotonic()
+        assert changed < until, never
+    except BaseException:
+        _ended(read)
+        raise
+    return changed
+
+
+def _ended(read: _Read) -> None:
+    """End a held read that is still waiting, as a stopping hub ends every one: it answers at
+    once with what it has (`longpoll.begin_shutdown`), so the thread is gone before the test's
+    hub and database are. The fixtures clear `longpoll.stopping` after every test (conftest,
+    `_fresh_process_state`). A read that has answered is joined at once."""
+    from maity_hub import longpoll
+
+    if read.waiter.is_alive():
+        longpoll.begin_shutdown()
+    read.waiter.join(timeout=30)
+    assert not read.waiter.is_alive(), "the held read outlived its test"
+
+
+def _on_the_change(read: _Read, changed: float, bound: float) -> dict[str, Any]:
+    """The held read's answer, which came within `bound` seconds of the change made at
+    `changed`. The read is waited for no longer than that, so a wake the hub misses fails at
+    the bound, not after the whole wait; a deadline answer cannot come within it (see `WAIT`).
+    The bound alone, with the 10-second wait these reads had, did not tell: a second look late
+    enough left less than `bound` between the change and the deadline, and a read that slept
+    until its deadline answered within the bound (review of the pull request to
+    tsk-4f2kqtmx0842)."""
+    import time
+
+    try:
+        read.waiter.join(timeout=max(0.0, changed + bound - time.monotonic()))
+        late = f"it did not answer on the change: nothing within {bound} s of it"
+        assert read.answers and read.answered - changed < bound, late
+    finally:
+        _ended(read)
+    return read.answers[0]
 
 
 @pytest.mark.parametrize("settle", ["filed", "confirm", "decline"])
@@ -834,23 +898,18 @@ def test_a_held_read_returns_when_a_request_is_filed_or_settled(
     """A held `GET /me/notifications?wait` answers at once: on `claim_requested` with its item
     and the count of 1, on the confirm's `task_claimed` and on `claim_declined` with no item
     and the count of 0 (§18.2), not at its deadline."""
-    import time
-
     card = _card(owner)
     admin = _human(make_client, migrated, "deputy", "admin")
     request = _requested(agent, card) if settle != "filed" else None
-    start, answers, waiter, holds = _held(owner, monkeypatch)
-    _holds(holds, waiter)
-    begun = time.monotonic()  # the bound runs from the change: the deadline lies 9 s past it
+    read = _held(owner, monkeypatch)
+    start = read.start
+    changed = _holds(read)
     if request is None:
         _requested(agent, card)
     else:
         done = admin.post(f"{TASKS}/{card}/claim/{settle}", {"request_id": request["id"]})
         assert done.status_code == 200, done.text
-    waiter.join(timeout=15)
-    assert answers, "the held read did not answer"
-    assert time.monotonic() - begun < 8, "it answered at its deadline, not on the change"
-    got = answers[0]
+    got = _on_the_change(read, changed, 8)
     if request is None:
         assert [i["target"] for i in got["items"]] == [{"type": "task", "id": card}]
         assert (start["counts"]["inbox"], got["counts"]["inbox"]) == (0, 1)
@@ -885,18 +944,13 @@ def _held_through(
     who: flow.Human, change: Any, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[tuple[int, int], tuple[int, int]]:
     """`(inbox, project inbox)` before a held read, and in its answer once `change` ran: the
-    answer is the change's, with no item, within 5 seconds of the change, where its deadline
-    of 10 seconds lies 9 seconds or more past it (§18.2)."""
-    import time
-
-    start, answers, waiter, holds = _held(who, monkeypatch)
-    _holds(holds, waiter)
-    begun = time.monotonic()  # the bound runs from the change, not from the read's start
+    answer is the change's, with no item, within 5 seconds of the change and not from its
+    deadline (`_on_the_change`, §18.2)."""
+    read = _held(who, monkeypatch)
+    start = read.start
+    changed = _holds(read)
     change()
-    waiter.join(timeout=15)
-    assert answers, "the held read did not answer"
-    assert time.monotonic() - begun < 5, "it answered at its deadline, not on the change"
-    got = answers[0]
+    got = _on_the_change(read, changed, 5)
     assert got["items"] == []
 
     def pair(body: dict[str, Any]) -> tuple[int, int]:
