@@ -52,6 +52,18 @@ class Window:
         return self.current + self.previous * (1 - self.elapsed)
 
 
+# A float's last digit does not refuse what fits exactly: 1 - 20/60 is a hair over 2/3 in
+# binary, so 20 more after 60 at 20 s into a minute came out at 60.00000000000001 of 60.
+FIT_TOLERANCE = 1e-9
+
+
+def fits(window: Window, limit: float) -> bool:
+    """Whether the window's estimate is within `limit`: the one rule of every limit counted in
+    two fixed windows, shared or in the process (`ratelimit.Limiter`, the registration breaker,
+    `read_limits`)."""
+    return window.estimate() <= limit + FIT_TOLERANCE
+
+
 def configure(engine: Engine | None) -> None:
     """Share the counts through `engine` when it is PostgreSQL; otherwise keep them in the
     process (None turns sharing off)."""

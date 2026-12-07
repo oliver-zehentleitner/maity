@@ -5,7 +5,8 @@
 `auth.caller` asks `take` once the credential is known and before any side effect of §2.4, so a
 refused read writes nothing. The count is a sliding window estimated from two fixed one-minute
 windows (the current count, plus the previous one weighted by what still overlaps), the
-estimate the shared limits use (`ratelimit.estimate_wait`): two numbers per credential, never
+estimate, rule and wait the shared limits use (`shared_counts.Window`, `shared_counts.fits`,
+`ratelimit.estimate_wait`): two numbers per credential, never
 one entry per read. A credential not seen for two windows counts for nothing and is forgotten,
 a few at every call, so memory follows the credentials active in the last two minutes.
 
@@ -24,13 +25,14 @@ import secrets
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy import Connection
 
-from maity_hub import clock, secretbox
-from maity_hub import instance_settings as store
-from maity_hub.errors import ApiError
+from maity_hub import clock, secretbox, shared_counts
+from maity_hub.errors import ApiError, rate_limited
 from maity_hub.ratelimit import estimate_wait
+from maity_hub.shared_counts import Window
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +45,7 @@ READ_METHODS = frozenset({"GET", "HEAD"})
 API_PREFIX = "/api/v1/"
 TAG_PURPOSE = "logs.read_limit_tag"
 TAG_HEX = 12
+MESSAGE = "too many reads for this credential"  # quoted in docs/humans.md
 
 
 @dataclass
@@ -82,8 +85,9 @@ class ReadCounter:
                 count.current = 0
                 count.window = index
             self._counts.move_to_end(key)
-            # A float's last digit does not refuse a read that fits exactly.
-            if count.current + 1 + count.previous * (1 - elapsed) <= limit + 1e-9:
+            start = datetime.fromtimestamp(index * self.seconds, UTC)
+            one_more = Window(count.current + 1, count.previous, elapsed, start)
+            if shared_counts.fits(one_more, limit):
                 count.current += 1
                 paid.add(key)
                 return 0
@@ -137,9 +141,7 @@ def instance_value(conn: Connection, env_value: object) -> int | None:
         cached = _cached[0]
     if cached is not None and cached[0] > now:
         return cached[1]
-    name = f"limits.{limits.READS}"
-    value = store.effective(name, None, store.stored(conn, "limits"))[0]
-    found = limits.cap_of(value)
+    found = limits.of(conn, None, limits.READS)  # the environment's value is None here
     with _cache_lock:
         _cached[0] = (now + CACHE_SECONDS, found)
     return found
@@ -187,12 +189,7 @@ def take(
 
 
 def refusal(wait: int) -> ApiError:
-    return ApiError(
-        429,
-        "rate_limited",
-        "too many reads for this credential",
-        headers={"Retry-After": str(wait)},
-    )
+    return rate_limited(wait, MESSAGE)
 
 
 def tag(key: str) -> str:

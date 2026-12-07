@@ -188,6 +188,85 @@ def test_a_late_release_frees_no_later_attempt(monkeypatch: pytest.MonkeyPatch) 
     assert wait >= 1 and mark is None
 
 
+# --- the window's edge: what fits exactly is let through --------------------------------------
+
+# 20 s into a minute: 1 - 20/60 is a hair over 2/3 in binary, so 60 of the previous minute and
+# 20 of this one came out at 60.00000000000001, over a limit of 60 they fit exactly.
+EDGE_ELAPSED = timedelta(seconds=20).total_seconds() / 60  # as `shared_counts._window` reads it
+
+
+class _Counts:
+    """`shared_counts` in memory, frozen `EDGE_ELAPSED` into a window whose previous one holds
+    `previous`: what the database would answer, without one."""
+
+    def __init__(self, previous: int) -> None:
+        self.current = 0
+        self.previous = previous
+        self.shut_until = 0.0
+
+    def window(self) -> Any:
+        from maity_hub import shared_counts
+
+        start = datetime(2026, 12, 7, 0, 1, tzinfo=UTC)
+        return shared_counts.Window(self.current, self.previous, EDGE_ELAPSED, start)
+
+    def add(self, bucket: str, key: str, seconds: float, count: int = 1) -> Any:
+        self.current += count
+        return self.window()
+
+    def subtract(self, bucket: str, key: str, start: datetime, count: int) -> None:
+        self.current -= count
+
+    def read(self, bucket: str, key: str, seconds: float) -> Any:
+        return self.window()
+
+    def set_until(self, bucket: str, key: str, until_epoch: float) -> None:
+        self.shut_until = max(self.shut_until, until_epoch)
+
+    def until(self, bucket: str, key: str) -> float:
+        return self.shut_until
+
+
+@pytest.fixture
+def edge(monkeypatch: pytest.MonkeyPatch) -> _Counts:
+    from maity_hub import shared_counts
+
+    counts = _Counts(previous=60)
+    monkeypatch.setattr(shared_counts, "active", lambda: True)
+    for name in ("add", "subtract", "read", "set_until", "until"):
+        monkeypatch.setattr(shared_counts, name, getattr(counts, name))
+    return counts
+
+
+def test_the_shared_rule_lets_an_exact_fit_through_at_any_moment() -> None:
+    from maity_hub import shared_counts
+
+    start = datetime(2026, 12, 7, 0, 1, tzinfo=UTC)
+    exact = shared_counts.Window(20, 60, EDGE_ELAPSED, start)
+    assert exact.estimate() > 60  # the float's last digit
+    assert shared_counts.fits(exact, 60)
+    assert not shared_counts.fits(shared_counts.Window(21, 60, EDGE_ELAPSED, start), 60)
+
+
+def test_a_shared_limit_lets_through_what_fits_exactly_at_the_edge(edge: _Counts) -> None:
+    limiter = Limiter(60, 60, name="test.edge")  # over `EXACT_UP_TO`: the estimate
+    for n in range(20):
+        assert limiter.blocked("ada") == 0, n
+        assert limiter.hit("ada") == 0, n
+    assert limiter.blocked("ada") > 0
+    assert limiter.hit("ada") > 0
+    assert edge.current == 20  # the refusal was given back
+
+
+def test_the_registration_breaker_does_not_trip_on_an_exact_fit(edge: _Counts) -> None:
+    from maity_hub import registration
+
+    breaker = registration.Breaker()
+    assert [breaker.hit(60) for _ in range(20)] == [0] * 20
+    assert edge.shut_until == 0.0
+    assert breaker.hit(60) > 0  # the 21st is over: shut for a minute
+
+
 def test_at_most_four_scrypt_derivations_run_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     running = 0
     peak = 0
@@ -305,6 +384,21 @@ def test_blocked_answers_as_hit_would_with_a_weighted_previous_window(
     for _ in range(29):
         assert limiter.hit("ada") == 0
     assert limiter.blocked("ada") > 0
+
+
+def test_an_exact_fit_at_the_edge_passes_across_replicas(
+    shared: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """60 in one minute, then 20 s into the next 20 more fit a limit of 60 exactly
+    (`EDGE_ELAPSED`), and the 21st does not."""
+    now = _frozen_shared_clock(monkeypatch, datetime(2026, 12, 7, 0, 0, 30, tzinfo=UTC))
+    limiter = Limiter(60, 60, name="test.edge.shared")  # over `EXACT_UP_TO`: the estimate
+    for n in range(60):
+        assert limiter.hit("ada") == 0, n
+    now[0] = datetime(2026, 12, 7, 0, 1, 20, tzinfo=UTC)
+    for n in range(20):
+        assert limiter.hit("ada") == 0, n
+    assert limiter.blocked("ada") > 0 and limiter.hit("ada") > 0
 
 
 def test_a_small_limit_counts_every_attempt_exactly_across_replicas(

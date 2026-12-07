@@ -471,6 +471,16 @@ Two things stay per pod on purpose: the concurrency caps that protect the pod it
 `passwords._SLOTS`, the bell's `AT_ONCE`), and the statistics line (`request_stats`), which reports
 the pod.
 
+**2026-12-07, an exact fit passes (card tsk-a62a06pakm2m, the lead's decision):** the estimate
+is compared by one rule, `shared_counts.fits`: within the limit plus 1e-9, so a float's last
+digit no longer refuses what fits exactly (60 in one minute and 20 at 20 s into the next came
+out at 60.00000000000001 of 60, since 1 - 20/60 is a hair over 2/3 in binary). `Limiter`,
+`blocked`, the registration breaker and the reads per credential (`read_limits`, which had the
+tolerance alone until then) use it. It moves only those float-noise cases, at most one more
+attempt at the exact edge. Rejected: no tolerance anywhere, which refuses what the limit allows
+(an exact-fraction scan of 35942 edge cases found 7 such refusals, none the other way); the
+tolerance in `read_limits` alone, the rule written two ways.
+
 **Reason:** with N pods every limit is N times its value, and the guessing bounds (second factor,
 device codes, registration) are security properties, not courtesy. Keeping the interface means no
 caller changes. An exact sliding log per request would cost a row per hit; the two-window estimate

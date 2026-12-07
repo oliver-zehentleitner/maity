@@ -139,6 +139,43 @@ def test_the_window_slides_across_its_edges_and_the_count_recovers(
     _refused(_get(client, agent))
 
 
+def test_reads_that_fit_exactly_pass_at_the_edge_and_the_refusal_is_byte_for_byte(
+    moment: Moment, agent: factory.Agent, client: Any
+) -> None:
+    """20 s into the next minute the previous 60 weigh 40, so 20 more fit a limit of 60
+    exactly; 1 - 20/60 is a hair over 2/3 in binary, and the rule lets them through all the
+    same (`shared_counts.fits`, the one rule of the shared limits)."""
+    moment.to(30)
+    _reads(client, agent, LOW)
+    moment.to(80)
+    _reads(client, agent, 20)
+    refused = _get(client, agent)
+    assert refused.status_code == 429
+    assert refused.content == (
+        b'{"error":{"code":"rate_limited","message":"too many reads for this credential",'
+        b'"details":{}}}'
+    )
+    assert {name: refused.headers[name] for name in _REFUSAL_HEADERS} == {
+        "content-type": "application/json",
+        "content-length": "93",
+        "maity-error": "rate_limited",
+        "retry-after": "1",  # at 21 s the previous minute weighs 39: room for one
+    }
+    assert not [name for name in refused.headers if name.lower().startswith("x-ratelimit")]
+
+
+_REFUSAL_HEADERS = ("content-type", "content-length", "maity-error", "retry-after")
+
+
+def test_the_counter_lets_an_exact_fit_through_at_the_edge() -> None:
+    counter = read_limits.ReadCounter()
+    for n in range(LOW):
+        assert counter.take("k", LOW, set(), BASE + 30) == 0, n
+    for n in range(20):  # 20 s into the next window: 40 of the previous 60 still weigh
+        assert counter.take("k", LOW, set(), BASE + 80) == 0, n
+    assert counter.take("k", LOW, set(), BASE + 80) > 0
+
+
 def test_the_limit_is_per_credential(
     moment: Moment, owner: flow.Human, agent: factory.Agent, client: Any, migrated: Engine
 ) -> None:
