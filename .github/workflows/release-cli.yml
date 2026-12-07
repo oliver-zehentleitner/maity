@@ -33,29 +33,21 @@ concurrency:
 jobs:
   # ci's result on the tagged commit instead of the suite again: ci-ok of the
   # push to main (tools/release_gate.py). A tag on a commit without it stops
-  # here, before `publish`. Nothing from this job is uploaded.
+  # here, before `publish`. Nothing from this job is uploaded. release-gate.yml is
+  # the one gate of the three release workflows.
   check:
-    runs-on: ubuntu-latest
-    # ci takes about an hour: the wait covers a tag pushed right after its merge.
-    timeout-minutes: 120
+    uses: ./.github/workflows/release-gate.yml
     permissions:
       actions: read # the ci run of the tagged commit
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: python tools/release_gate.py --sha "$GITHUB_SHA" --wait-minutes 110
+    with:
+      hub: false
+      # ci takes about an hour: the wait covers a tag pushed right after its merge.
+      timeout-minutes: 120
 
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
     permissions:
       contents: read
     steps:
@@ -109,6 +101,7 @@ jobs:
   publish:
     needs: [check, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # as release-hub.yml's publish; a wait for the environment's approval does not count
     environment:
       name: pypi
       url: https://pypi.org/project/maity/
@@ -127,6 +120,7 @@ jobs:
   publish-runner:
     needs: [publish]
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # as release-hub.yml's publish; a wait for the environment's approval does not count
     environment:
       name: pypi
       url: https://pypi.org/project/maity-runner/

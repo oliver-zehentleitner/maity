@@ -14,7 +14,7 @@ export PIP_CACHE_DIR ?= $(MAITY_SCRATCH)/pip-cache
 endif
 
 .PHONY: dev install format check lint typecheck test revision rechain lock lock-upgrade lock-check \
-	release-build release-check
+	tools-env release-build release-check
 
 # hub/.venv with the tested set, made inside make, so a sandbox that allows `make` but
 # not a bare `python3 -m venv` can set it up (as cli's `make dev`). Wheels only, as in
@@ -94,6 +94,18 @@ lock-check:
 		-- $(MAKE) --no-print-directory -f "$(CURDIR)/Makefile" _lock DIR=requirements FLAGS= \
 	&& python3 ../tools/lock_check.py pins hatchling pyproject.toml requirements/build.in \
 	&& echo "lock-check: requirements/ matches pyproject.toml"
+
+# The tools lock (uv, pip-audit) in an environment of its own, TOOLS_ENV: tools.txt is compiled
+# without the hub's pins, so it never shares an environment with them. The one way it is
+# installed, in CI too (ci.yml's lock checks, audit.yml): `make tools-env TOOLS_ENV=<dir>`, then
+# `make lock-check UV=<dir>/bin/uv` or `<dir>/bin/pip-audit`. Wheels only and nothing resolved,
+# as in release-build; --clear empties an environment left from an earlier run.
+TOOLS_ENV ?= $(CURDIR)/.tools-env
+
+tools-env:
+	"$(PYTHON)" -m venv --clear "$(TOOLS_ENV)"
+	"$(TOOLS_ENV)/bin/python" -m pip install --quiet --require-hashes --no-deps --only-binary :all: \
+		-r requirements/tools.txt
 
 _lock:
 	$(LOCK) $(FLAGS) pyproject.toml -o $(DIR)/runtime.txt

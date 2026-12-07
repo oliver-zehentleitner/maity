@@ -13,6 +13,7 @@ __pycache__/
 *.py[cod]
 .venv/
 .release-env/
+.tools-env/
 node_modules/
 dist/
 .pytest_cache/

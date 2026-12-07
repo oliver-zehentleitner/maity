@@ -502,8 +502,10 @@ make lock-upgrade   # moves everything to the newest versions that resolve
 make lock-check     # what CI runs: fails when the files do not follow pyproject.toml
 ```
 
-The locking needs uv, in the pinned version:
-`pip install --require-hashes -r requirements/tools.txt`.
+The locking needs uv, in the pinned version: `make tools-env` installs
+`requirements/tools.txt` into an environment of its own, `.tools-env`
+(`TOOLS_ENV=<dir>` names another), as CI does; then
+`make lock UV=.tools-env/bin/uv`.
 
 To bump: run `make lock-upgrade`, commit the five `.txt` files, and let CI
 prove the new set on SQLite, PostgreSQL, MariaDB, the wheel and the image
@@ -537,8 +539,8 @@ To run it locally, in an environment of its own (`tools.txt` is compiled
 without the hub's pins):
 
 ```sh
-python3 -m venv /tmp/audit && /tmp/audit/bin/pip install --require-hashes -r requirements/tools.txt
-/tmp/audit/bin/pip-audit -r requirements/runtime.txt --require-hashes --disable-pip
+make tools-env
+.tools-env/bin/pip-audit -r requirements/runtime.txt --require-hashes --disable-pip
 ```
 
 ### Releases
