@@ -16,6 +16,7 @@ import pytest
 from conftest import git, posix
 
 from maity import cli, state
+from maity.commands import placements as placements_module
 from maity.commands import wait
 from maity.runner import scratchop
 
@@ -1303,7 +1304,7 @@ def test_an_empty_effort_is_refused_before_any_session(monkeypatch: pytest.Monke
     def no_session(*_: object) -> None:
         pytest.fail("a session was made before the empty --effort was refused")
 
-    monkeypatch.setattr(cli, "Session", no_session)
+    monkeypatch.setattr(placements_module, "Session", no_session)
     args = argparse.Namespace(effort="", agent="agent-f", runner="rnr-0002", tool="codex",
                               reason="r", mode=None, model=None, target=None, clone=None,
                               branch=None, options=cli.NO_OPTIONS)  # fmt: skip
