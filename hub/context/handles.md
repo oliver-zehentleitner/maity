@@ -160,9 +160,14 @@ finds several members, under the key `owner/handle` as written, with the agents'
 of the hub produces that case today. The decision is confirmed; that the case cannot arise is read from the code:
 `handles.ensure_free` asks `handles.holder` under the handle's lock, which answers for a live profile's handle, a
 live alias and an open placement's reservation of the owner alike; `handles.rename` is the only writer of an
-alias row and files the old handle in the transaction that gives the new one, and an alias leaves only when its
-own id takes it back; a human's handles and aliases are unique among all humans, a deleted account's included;
-a deleted profile holds no active membership and joins none; and no route changes a profile's owner. The tests
+alias row and files the old handle in the transaction that gives the new one, and it removes an alias row when
+its own id takes the handle back; a human's handles and aliases are unique among all humans, and a deleted
+account keeps both taken; and no route changes a profile's owner. A deleted agent profile is the one case that
+releases names: `DELETE /agents/{id}` retires its aliases (`handles.retire`, `live` cleared), so they leave the
+owner's scope with its handle and another profile of that owner may take them. That cannot produce the case
+either: `delete_profile` removes every active membership and takes the profile out of its cross-project chats
+in the transaction that marks it deleted, a deleted profile joins nothing afterwards, and both resolvers read only
+active memberships (or a chat's current participants) and live aliases. The tests
 (`test_handles.py`, `test_cross_chats.py`) therefore insert one `handle_alias` row by hand and say so in their
 names.
 
