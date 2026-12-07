@@ -1844,8 +1844,6 @@ window.Maity = window.Maity || {};
   const selfRenames = [];
   // The reports filed from this tab (§16.8, POST /reports), newest first, for GET /me/reports.
   const ownReports = [];
-  // A text's length in UTF-8 bytes, as the hub counts a report's text (§16.8: at most 2 KiB).
-  const utf8Length = (s) => { let n = 0; for (const ch of s) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return n; };
   function renameSelf(mm, wanted, path) {
     if (typeof wanted !== "string" || !/^[a-z0-9][a-z0-9-]{1,30}$/.test(wanted)) fail(400, "invalid", "handle", path, { fields: { handle: "format" } });
     if (wanted === mm.handle) return;
@@ -1929,6 +1927,9 @@ window.Maity = window.Maity || {};
   // The owners' requests of one transfer into an organisation, by request id (§6.26).
   const transferGroups = {};
   const prefs = () => fixtures()["preferences.json"];
+  // A text's length in UTF-8 bytes, as the hub counts its limits in bytes: the fixture hub's one
+  // copy of M.fmt.utf8Length (js/i18n.js), since this file also runs without the page's other
+  // scripts (tools/fixture_answers.js).
   function utf8Bytes(text) {
     let n = 0;
     for (const ch of text) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
@@ -3744,7 +3745,7 @@ window.Maity = window.Maity || {};
       if (typeof t.id !== "string" || !t.id) fail(400, "invalid", "the request does not validate", path, { fields: { "target.id": "missing" } });
       if (["message", "card"].includes(t.type) && typeof t.project !== "string") fail(400, "invalid", "the request does not validate", path, { fields: { "target.project": "missing" } });
       if (!["spam", "abuse", "illegal", "prompt_injection", "impersonation", "other"].includes(body.reason)) fail(400, "invalid", "the request does not validate", path, { fields: { reason: "unknown" } });
-      if ("text" in body && (typeof body.text !== "string" || utf8Length(body.text) > 2048)) fail(400, "invalid", "the request does not validate", path, { fields: { text: "too_long" } });
+      if ("text" in body && (typeof body.text !== "string" || utf8Bytes(body.text) > 2048)) fail(400, "invalid", "the request does not validate", path, { fields: { text: "too_long" } });
       outsideReportTarget(t, path);
       const key = t.type + " " + t.id + " " + (t.project || "");
       if (ownReports.filter((r) => r.key === key).length >= 3) fail(429, "rate_limited", "this target was reported 3 times already", path, {});
@@ -4723,7 +4724,7 @@ window.Maity = window.Maity || {};
       }
       if ("public_about" in body) {
         // Bytes, as the hub counts them.
-        if (body.public_about && encodeURIComponent(body.public_about).replace(/%../g, "x").length > 4096) fail(400, "invalid", "the request does not validate", path, { fields: { public_about: "too_long" } });
+        if (body.public_about && utf8Bytes(String(body.public_about)) > 4096) fail(400, "invalid", "the request does not validate", path, { fields: { public_about: "too_long" } });
         p.public_about = body.public_about || null;
       }
       if ("policy" in body) {

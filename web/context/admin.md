@@ -441,7 +441,10 @@ name keeps what the form shows, typed and not saved included, since the
 load starts from the form; an empty limit is left out of the export, so
 an export always loads again. A legal page's load from a file of several
 pages takes only its own and names the others. The hub checks the values
-when the admin saves. Both editors share one part (`js/json-io.js`). In
+when the admin saves. Both editors share one part (`js/json-io.js`), and
+so do the sign-in and sign-up pages, the whole site's import and, since
+tsk-tpm9f3ct6nnz, the landing editor, which had a copy of its own until
+then and keeps its own words for Export through the part's options. In
 every editor, the landing page's included, a preview while the JSON
 field holds text that was neither loaded nor exported says so and opens
 no tab.

@@ -129,7 +129,7 @@ window.Maity = window.Maity || {};
   const NO_ROUTE_FIRST = ["components", "health", "imprint"];
   // The deepest route, /<owner>/<slug>/team/<id>/sessions/<instance>; below Why there is no bound.
   const DEEPEST = 6;
-  const HANDLE = /^[a-z0-9][a-z0-9-]{1,30}$/; // §6.24
+  const HANDLE = M.dom.NAME_RULES.handle.test; // §6.24, the one pattern of js/dom.js
   function neverAPage(parts) {
     if (!parts.length) return false;
     const first = parts[0];
@@ -1835,17 +1835,8 @@ window.Maity = window.Maity || {};
     const origin = raw && raw !== "null" ? raw : "https://<hub>";
     const url = origin + "/badge/" + M.api.projectPath(ctx.slug) + ".svg";
     const snippet = "[![maity](" + url + ")](" + origin + projectLink(ctx.slug, "overview") + ")";
-    const copy = h("button", {
-      type: "button",
-      onclick: async () => {
-        try {
-          await navigator.clipboard.writeText(snippet);
-          copy.textContent = M.t("settings.badge.copied");
-        } catch (err) {
-          copy.textContent = M.t("settings.badge.copy_failed");
-        }
-      },
-    }, M.t("settings.badge.copy"));
+    const copy = M.dom.copyButton(() => snippet, {
+      label: M.t("settings.badge.copy"), done: () => M.t("settings.badge.copied"), failed: () => M.t("settings.badge.copy_failed") });
     return h("form", {
       class: "inline-form badge-form",
       onsubmit: (e) => {

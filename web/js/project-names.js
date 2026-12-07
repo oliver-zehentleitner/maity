@@ -184,5 +184,7 @@ window.Maity = window.Maity || {};
     return [button, status.el];
   }
 
+  // said is read outside this file only by tools/smoke.js ("namespace: the limits of names said in
+  // words", "transfer: a stale transfer is said as invalid_transition with its reason").
   M.projectNames = { section, said };
 })(window.Maity);

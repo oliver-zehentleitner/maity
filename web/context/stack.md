@@ -559,3 +559,27 @@ job runs that, for every change under `web/`.
   needs the slower Playwright job, and the count would move with the page the run opens; the
   shell's own list is what a pull request changes.
 - Only the file count: a single large file, as a bundle or a vendored library, would pass.
+
+## An export only the smoke test reads stays where it is, with a comment naming its case
+
+**Id:** 5c71b242-60e3-4c20-bf53-8240c1b84621
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the web clean-up audit's finding #49, which proposed grouping the exports only tests use (card tsk-tpm9f3ct6nnz); the decision of the coordinating agent on that card, 2026-12-07
+**See:** stack.md#the-behaviour-smoke-test-runs-on-a-bare-node-binary-in-ci-make-check-stays-on-python-alone — ad2319c8-9158-483e-b180-ee88691c6b87 — as of 2026-12-07
+**Revisit when:** such exports become many, or a view starts to call one of them
+
+`M.ids.forgeBase`, `M.attachments.sizeOf`, `M.presence.running` and
+`M.projectNames.said` are read outside their own file only by
+`tools/smoke.js`. Each stays in its module's export, and a comment at the
+export names the smoke case that reads it. An export nothing reads at
+all is removed instead (`M.event`, `M.handles.FORMAT`).
+
+**Reason:** the comment tells a reader why a name no view uses is exported,
+at the cost of one line, and no test changes.
+
+**Rejected alternative:** a sub-object per module for them
+(`M.ids.forTests`): about nine smoke lines would follow for four names,
+and the smoke test cannot be run where this was written (no node), so a
+missed line would show only in CI.
