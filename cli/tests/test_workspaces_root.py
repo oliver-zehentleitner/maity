@@ -14,6 +14,7 @@ from typing import Any, cast
 import pytest
 from maity_runner import commands, config, supervisor, workspace
 from maity_runner.asuser import REALPATHS, RUNNER, AsUser, Ssh
+from maity_runner.install import toml_str
 from test_runner import minimal, parse
 
 from maity.runner import scratchop
@@ -188,8 +189,12 @@ def agents_side(given: SimpleNamespace, tmp_path: Path) -> AsUser:
 
 
 def configured(given: SimpleNamespace, harness: str) -> config.Config:
-    return parse(minimal(c=f"\n[harness.{harness}]\n",
-                         ws=f'\n[backend.local]\nworkspaces = "{given.link}"\n'))  # fmt: skip
+    return parse(
+        minimal(
+            c=f"\n[harness.{harness}]\n",
+            ws=f"\n[backend.local]\nworkspaces = {toml_str(str(given.link))}\n",
+        )
+    )
 
 
 def test_check_names_that_root_for_codex_and_claude_code(
