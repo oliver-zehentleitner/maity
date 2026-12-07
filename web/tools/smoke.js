@@ -7779,8 +7779,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("PATCH links (refused at the field)", "owner", () => A.patch(P, { links: 5 }), "invalid");
     await probe("PATCH repository", "proxy", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
     await probe("PATCH repository", "adminAgent", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
-    await probe("PATCH settings.ticker", "proxy", () => A.patch(P, { settings: { ticker: 5 } }), "forbidden");
-    await probe("PATCH settings.language", "proxy", () => A.patch(P, { settings: { language: "xx" } }), "forbidden");
+    await probe("PATCH settings.ticker", "proxy", () => A.patch(P, { settings: { ticker: 5 } }), "forbidden:project:admin");
+    await probe("PATCH settings.language", "proxy", () => A.patch(P, { settings: { language: "xx" } }), "forbidden:project:admin");
     await probe("PATCH settings.restricted_access", "proxy", () => A.patch(P, { settings: { restricted_access: { mode: "bad" } } }), "forbidden:project:admin");
     const longBriefing = { settings: { onboarding: { briefing: "x".repeat(200000) } } };
     await probe("PATCH settings.onboarding", "proxy", () => A.patch(P, longBriefing), "forbidden:project:admin");
@@ -7788,10 +7788,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("PATCH settings.onboarding beside another field", "adminAgent",
       () => A.patch(P, { settings: { onboarding: { check_in_with: "coordinator" } }, links: 5 }), "forbidden:project:admin");
     // The whole body is authorised before anything is written (projects._authorise_patch): a state and an
-    // absence the fixture writes before the onboarding stay as they were.
+    // absence the fixture writes before the onboarding stay as they were. The absence, the human owner's,
+    // is refused first, with no scope named (:1906-1907).
     const prjWas = JSON.stringify(prj);
     await probe("PATCH settings.onboarding beside a state and an absence", "adminAgent", () => A.patch(P, { state: prj.state === "review" ? "build" : "review",
-      reason: "scope probe", absence: { until: "2027-01-04T00:00:00Z", scope: "all" }, settings: { onboarding: { check_in_with: "coordinator" } } }), "forbidden:project:admin");
+      reason: "scope probe", absence: { until: "2027-01-04T00:00:00Z", scope: "all" }, settings: { onboarding: { check_in_with: "coordinator" } } }), "forbidden");
     expect(JSON.stringify(prj) === prjWas, "fixture hub scopes: a refused mixed PATCH leaves the project as it was");
     // The restricted-access set as served (restricted.reads_members): its members to a human with project:admin.
     const raHad = prj.settings && "restricted_access" in prj.settings;
@@ -7815,7 +7816,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("an invitation (refused at its trust)", "owner", () => A.post(P + "/invitations", { trust: "bogus" }), "invalid");
     await probe("revoking an invitation", "proxy", () => A.del(P + "/invitations/inv-scope-none"), "forbidden:members:admin");
     await probe("revoking an invitation", "owner", () => A.del(P + "/invitations/inv-scope-none"), "not_found");
-    await probe("a placement", "proxy", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "forbidden");
+    await probe("a placement", "proxy", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "forbidden:members:admin");
     await probe("a placement (refused at the runner)", "owner", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "runner_not_attached");
     const enroll = () => A.post("/runners/enrollments", { name: "scope-probe", attach: ["maintainer/maity"] });
     await probe("a runner enrollment attached here", "proxy", enroll, "forbidden:members:admin");
@@ -7844,6 +7845,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await probe("pending uploads narrowed to another uploader", "adminAgent", narrowed, "forbidden:humans_only");
       const byOwnerNarrowed = await as("owner", () => narrowed().then((x) => { throw { code: x.items.map((a) => a.id).join(",") }; }));
       expect(byOwnerNarrowed.split(",").includes("att-scope"), "fixture hub scopes: an owner lists another uploader's pending uploads narrowed to them " + byOwnerNarrowed);
+      // An empty uploaded_by is a filter too, no uploader's id (list_pending, attachments.py:389, :400): refused
+      // without the right, an empty page to an owner, not the unfiltered listing.
+      const emptyBy = () => A.get(P + "/attachments?status=pending&uploaded_by=");
+      await probe("pending uploads narrowed to an empty uploader", "proxy", emptyBy, "forbidden:members:admin");
+      await probe("pending uploads narrowed to an empty uploader (an empty page)", "owner", () => emptyBy().then((x) => { throw { code: "items:" + x.items.length }; }), "items:0");
       // Deleting it (delete_attachment): not_found to a member without the right, humans_only to an admin agent.
       await probe("deleting another member's pending upload", "proxy", () => A.del(P + "/attachments/att-scope"), "not_found");
       await probe("deleting another member's pending upload", "adminAgent", () => A.del(P + "/attachments/att-scope"), "forbidden:humans_only");
@@ -7858,13 +7864,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     agtB.owner_id = "hum-scope"; agtC.owner_id = "hum-scope";
     agtB.bridges = (agtB.bridges || []).concat([{ id: "brg-scope", member_id: "agt-c", handle: agtC.handle, purpose: "scope", cross_owner: false }]);
     try {
-      await probe("another owner's agent's briefings", "proxy", () => A.get(P + "/members/agt-b/briefings"), "not_found");
+      // members.list_briefings: another owner's agent is forbidden members:admin; a member who is no agent not_found.
+      await probe("another owner's agent's briefings", "proxy", () => A.get(P + "/members/agt-b/briefings"), "forbidden:members:admin");
+      await probe("the briefings of a member who is no agent", "proxy", () => A.get(P + "/members/" + meId + "/briefings"), "not_found");
       await probe("another owner's agent's briefings", "owner", () => A.get(P + "/members/agt-b/briefings"), "ok");
       await probe("ending another owner's bridge", "proxy", () => A.del(P + "/members/agt-b/bridges/brg-scope"), "forbidden:members:admin");
       // A placement of that agent on the caller's own runner (plc-0001 on rnr-0002): members:admin and the
       // runner (placements._has_right), no longer the agent's owner.
       const steer = () => A.patch(P + "/placements/plc-0001", { desired: "bogus" });
-      await probe("steering a placement on one's own runner", "proxy", steer, "forbidden");
+      await probe("steering a placement on one's own runner", "proxy", steer, "forbidden:members:admin");
       await probe("steering a placement on one's own runner (refused at desired)", "owner", steer, "invalid");
     } finally {
       [agtB.owner_id, agtC.owner_id] = owners;
@@ -7879,8 +7887,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     chat.view.created_by = "agt-a";
     try {
       const addNobody = () => A.post(P + "/conversations/cnv-0007/participants", { member_id: "hum-scope-none" });
-      await probe("managing a group chat one did not create", "proxy", addNobody, "forbidden:members:admin");
+      await probe("managing a group chat one did not create", "proxy", addNobody, "forbidden");
       await probe("managing a group chat one did not create (refused at the member)", "owner", addNobody, "invalid");
+      // An agent manages no group chat, one it created included (conversations._manager: mine.kind != "human").
+      chat.view.created_by = meId;
+      await probe("renaming a group chat one created, as an agent", "adminAgent", () => A.patch(P + "/conversations/cnv-0007", { title: "x" }), "forbidden");
     } finally {
       chat.view.created_by = creatorWas;
     }
@@ -7900,8 +7911,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(!!nNote, "fixture hub scopes: the fixture has another member's note to try");
     if (nNote) {
       const noteAt = P + "/tasks/" + nCard + "/notes/" + nNote.id;
-      await probe("editing another member's note", "proxy", () => A.patch(noteAt, {}), "forbidden:not_your_note");
-      await probe("editing another member's note (refused at base_version)", "owner", () => A.patch(noteAt, {}), "invalid");
+      // board.edit_note: an agent not_your_note; a human without events:admin the scope.
+      await probe("editing another member's note", "proxy", () => A.patch(noteAt, {}), "forbidden:events:admin");
+      await probe("editing another member's note", "adminAgent", () => A.patch(noteAt, {}), "forbidden:not_your_note");
+      await probe("editing another member's note (refused at the reason, board.py:659-660)", "owner", () => A.patch(noteAt, {}), "invalid");
       await probe("removing a note", "proxy", () => A.post(noteAt + "/redact", {}), "forbidden:events:admin");
       await probe("removing a note (refused at the reason)", "owner", () => A.post(noteAt + "/redact", {}), "invalid");
     }
@@ -7949,6 +7962,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await probe("deciding in an owner's series as an agent of that owner", "adminAgent", report("jfr-scope-circle"), "ok");
       meProfile.owner_id = "hum-scope-other";
       await probe("deciding in an owner's series as another owner's agent", "adminAgent", report("jfr-scope-circle"), "forbidden:may_not_decide");
+      // The human side of an owner's series: its circle owner alone reads the answers (answers.answer_reader,
+      // answers.py:128-130) and decides (triage.may_decide, triage.py:74-75), whatever their trust; an owner
+      // of the project who is not the circle owner does neither.
+      rounds.push({ id: "jfr-scope-circle-read", series_id: "jfs-scope", status: "done", moderator: { member_id: "hum-scope" }, answers: [] });
+      const circleRead = () => A.get(P + "/jour-fixe/rounds/jfr-scope-circle-read/answers");
+      await probe("an owner's series round's answers, not its circle owner", "owner", circleRead, "not_found");
+      await probe("deciding in an owner's series as a human who is not its circle owner", "owner", report("jfr-scope-circle"), "forbidden:may_not_decide");
+      jfx.series.find((s) => s.id === "jfs-scope").circle_owner = meId;
+      await probe("an owner's series round's answers, as its circle owner with trust member", "auditor", circleRead, "ok");
+      await probe("deciding in an owner's series as its circle owner with trust member", "auditor", report("jfr-scope-circle"), "ok");
     } finally {
       jfx.rounds = rounds.filter((r) => !String(r.id).startsWith("jfr-scope-"));
       jfx.series = seriesWas;
@@ -7971,6 +7994,84 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         if (rolesWas === undefined) delete prj.roles; else prj.roles = rolesWas;
         prj.policy.done_authority = authorityWas;
       }
+    }
+    // Project PATCH (projects._refuse_for_agents, _authorise_patch): every field but absence and reason needs
+    // project:admin, a human's; the absence is the human owner's; what no agent changes is humans_only first.
+    await probe("PATCH policy", "auditor", () => A.patch(P, { policy: { badge: "off" }, reason: "x" }), "forbidden:project:admin");
+    await probe("PATCH memory", "auditor", () => A.patch(P, { memory: { provider: "bogus" } }), "forbidden:project:admin");
+    await probe("PATCH public_page", "auditor", () => A.patch(P, { public_page: "bogus" }), "forbidden:project:admin");
+    await probe("PATCH public_page (refused at the value)", "owner", () => A.patch(P, { public_page: "bogus" }), "invalid");
+    await probe("PATCH absence", "proxy", () => A.patch(P, { absence: { until: "2027-01-04T00:00:00Z", scope: "all" } }), "forbidden");
+    await probe("PATCH policy.spawn_requests", "adminAgent", () => A.patch(P, { policy: { spawn_requests: "off" }, reason: "x" }), "forbidden:humans_only");
+    await probe("PATCH settings.language", "adminAgent", () => A.patch(P, { settings: { language: "xx" } }), "forbidden:humans_only");
+    // A runner enrollment attached here (runners._attach_right): without members:admin, a human with trust
+    // member under policy.member_agents on (joins.require_member_rule), else forbidden members:admin.
+    const enrollsWas = sf["runner-enrollments.json"].items.length;
+    const agentsWas = prj.policy.member_agents;
+    try {
+      prj.policy.member_agents = "on";
+      await probe("a runner enrollment attached here under member_agents on", "auditor", enroll, "ok");
+      prj.policy.member_agents = "off";
+      await probe("a runner enrollment attached here under member_agents off", "auditor", enroll, "forbidden:members:admin");
+    } finally {
+      prj.policy.member_agents = agentsWas;
+      sf["runner-enrollments.json"].items.length = enrollsWas;
+    }
+    // Placements an agent with agents:propose proposes (placements.create_placement, :452-530): on a runner of
+    // its own human (the caller's profile names its owner for the probe), with a reason, under spawn_requests;
+    // under consent it waits on a personal request to the runner's owner. Then the owner's
+    // max_instances_per_human (:502-507), and the proposer on an existing placement (_visible, restart).
+    WHO.coderAgent = ["member", "coder", "agent"];
+    const placementsFx = sf["maity/placements.json"];
+    const placedWas = placementsFx.items.length;
+    const personalHad = "personal-requests.json" in sf;
+    const personalWas = personalHad ? sf["personal-requests.json"].items.length : 0;
+    const spawnHad = "spawn_requests" in prj.policy;
+    const spawnWas = prj.policy.spawn_requests;
+    const plProfile = members.find((x) => x.id === meId);
+    const plOwnerWas = plProfile.owner_id;
+    const limitsAdminWas = sf["me.json"].member.instance_admin;
+    const propose = (more) => () => A.post(P + "/placements", Object.assign({ agent: { id: "agt-c" }, runner: "rnr-0002", harness: "claude-code", reason: "a proposal probe" }, more));
+    try {
+      await probe("a placement proposal", "coderAgent", propose(), "forbidden:agents:propose");
+      plProfile.owner_id = "hum-scope-other";
+      await probe("a placement proposal on another human's runner", "opsAgent", propose(), "forbidden:runner_owner_only");
+      plProfile.owner_id = meId;
+      prj.policy.spawn_requests = "off";
+      await probe("a placement proposal under spawn_requests off", "opsAgent", propose(), "forbidden");
+      prj.policy.spawn_requests = "consent";
+      await probe("a placement proposal without a reason", "opsAgent", propose({ reason: null }), "invalid");
+      const fieldOf = (call) => () => call().catch((e) => { throw { code: e.code + ":" + Object.values((e.details || {}).fields || {}).join() }; });
+      await probe("a placement proposal of a new profile", "opsAgent", fieldOf(propose({ agent: { handle: "scope-new", display_name: "Scope" } })), "invalid:id_required");
+      const proposal = await as("opsAgent", () => propose()().then((x) => {
+        const req = (sf["personal-requests.json"] || { items: [] }).items.find((r) => r.id === x.approval.request_id);
+        throw { code: [x.approval.status, req ? req.to + " " + req.class : "no request", x.proposed_by === meId, x.created_by === meId].join("|") };
+      }));
+      expect(proposal === "pending|human:" + meId + " consent|true|true",
+        "fixture hub scopes: an agent's proposal under consent waits on a consent request to the runner's owner, proposed by the agent in its owner's name " + proposal);
+      placementsFx.items.length = placedWas;
+      prj.policy.spawn_requests = "direct";
+      const direct = await as("opsAgent", () => propose()().then((x) => { throw { code: x.approval.status + "|" + x.approval.request_id }; }));
+      expect(direct === "approved|null", "fixture hub scopes: an agent's proposal under spawn_requests direct is placed without a request " + direct);
+      placementsFx.items.length = placedWas;
+      prj.policy.spawn_requests = "consent";
+      // On an existing placement: an agent without agents:propose sees only its own; a proposer restarting a
+      // proposal still open is approval_pending (plc-0004, req-0012).
+      await probe("stopping another's placement", "coderAgent", () => A.patch(P + "/placements/plc-0002", { desired: "stopped" }), "not_found");
+      await probe("restarting a placement whose proposal is open", "opsAgent", () => A.post(P + "/placements/plc-0004/restart", {}), "approval_pending");
+      // max_instances_per_human at 1: the owner's count holds plc-0004, which waits for its first pickup.
+      sf["me.json"].member.instance_admin = true;
+      await A.patch("/admin/settings/limits", { max_instances_per_human: 1 });
+      await probe("a placement over the owner's max_instances_per_human", "owner", propose(), "instance_quota:human");
+      await probe("a placement proposal over the owner's max_instances_per_human", "opsAgent", propose(), "instance_quota:human");
+    } finally {
+      sf["me.json"].member.instance_admin = true;
+      await A.patch("/admin/settings/limits", { max_instances_per_human: null });
+      if (limitsAdminWas === undefined) delete sf["me.json"].member.instance_admin; else sf["me.json"].member.instance_admin = limitsAdminWas;
+      placementsFx.items.length = placedWas;
+      if (personalHad) sf["personal-requests.json"].items.length = personalWas; else delete sf["personal-requests.json"];
+      if (spawnHad) prj.policy.spawn_requests = spawnWas; else delete prj.policy.spawn_requests;
+      if (plOwnerWas === undefined) delete plProfile.owner_id; else plProfile.owner_id = plOwnerWas;
     }
   }
   win.Maity.onWrite("/projects/maintainer/maity");
