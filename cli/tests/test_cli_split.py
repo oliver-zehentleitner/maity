@@ -47,6 +47,7 @@ cmd_jourfixe_report_to cmd_release_show cmd_release_tick cmd_api cmd_help cmd_uu
 HOMES: dict[str, str] = {
     "cmd_ack": "maity.commands.report",
     "cmd_answer": "maity.commands.work",
+    "cmd_api": "maity.commands.api",
     "cmd_ask": "maity.commands.work",
     "cmd_chat": "maity.commands.chats",
     "cmd_chats": "maity.commands.chats",
@@ -56,6 +57,7 @@ HOMES: dict[str, str] = {
     "cmd_files_get": "maity.commands.files",
     "cmd_files_put": "maity.commands.files",
     "cmd_gh": "maity.commands.report",
+    "cmd_help": "maity.commands.api",
     "cmd_join": "maity.commands.join",
     "cmd_jourfixe": "maity.commands.jourfixe",
     "cmd_jourfixe_answer": "maity.commands.jourfixe",
@@ -110,6 +112,7 @@ HOMES: dict[str, str] = {
     "cmd_ticker_subscription": "maity.commands.ticker",
     "cmd_unclaim": "maity.commands.work",
     "cmd_unwatch": "maity.commands.work",
+    "cmd_uuid": "maity.commands.api",
     "cmd_wait": "maity.commands.wait",
     "cmd_watch": "maity.commands.work",
 }
