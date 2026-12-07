@@ -169,7 +169,7 @@ def change_address(
                     raise invalid({"current_password": "mismatch"})
         else:
             pending = held(row)
-            standing = sessions.good_standing(session)
+            standing = sessions.good_standing(session, account_status=human.account_status)
             if not standing and pending is not None:
                 raise session_forbidden("not_in_good_standing")
             if not standing or clock.now() - session.created_at < APPROVER_AGE:
@@ -456,7 +456,7 @@ def decide_held(
     `step_up` raises when the session owes the second factor (§2.8.4)."""
     row = row_of(conn, human.id, lock=True)
     pending = held(row)
-    if not sessions.good_standing(session):
+    if not sessions.good_standing(session, account_status=human.account_status):
         raise session_forbidden("not_in_good_standing")
     if pending is None or pending["id"] != change_id or pending["address"] != address:
         raise ApiError(409, "conflict", "no held change with that id and address")

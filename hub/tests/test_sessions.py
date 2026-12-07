@@ -314,18 +314,22 @@ def test_who_may_end_which_session() -> None:
     weak_young = row("weak-young", "email_link", 10)
     weak_old = row("weak-old", "device_code", 300)
     newer_weak = row("newer", "email_code", 5)
-    assert sessions.refusal(strong, weak_young, now) is None
-    assert sessions.refusal(strong, newer_weak, now) is None
-    assert sessions.refusal(weak_young, strong, now) == "not_in_good_standing"
-    assert sessions.refusal(weak_old, strong, now) == "not_in_good_standing"
-    assert sessions.refusal(weak_young, weak_old, now) == "session_too_new"
-    assert sessions.refusal(weak_young, newer_weak, now) is None
-    assert sessions.refusal(weak_old, weak_young, now) is None
-    assert sessions.refusal(weak_young, weak_young, now) is None  # a logout
+
+    def refusal(actor: Any, target: Any) -> str | None:
+        return sessions.refusal(actor, target, now, account_status="active")
+
+    assert refusal(strong, weak_young) is None
+    assert refusal(strong, newer_weak) is None
+    assert refusal(weak_young, strong) == "not_in_good_standing"
+    assert refusal(weak_old, strong) == "not_in_good_standing"
+    assert refusal(weak_young, weak_old) == "session_too_new"
+    assert refusal(weak_young, newer_weak) is None
+    assert refusal(weak_old, weak_young) is None
+    assert refusal(weak_young, weak_young) is None  # a logout
     # A confirmed sign-in is in good standing, whatever its method.
     confirmed = row("weak-young", "email_link", 10, confirmed=True)
-    assert sessions.refusal(confirmed, strong, now) is None
-    assert sessions.refusal(weak_old, confirmed, now) == "not_in_good_standing"
+    assert refusal(confirmed, strong) is None
+    assert refusal(weak_old, confirmed) == "not_in_good_standing"
 
 
 def test_ending_a_session_ends_what_it_approved(
@@ -731,7 +735,10 @@ def test_end_others_waits_for_a_completing_second_step_and_ends_that_session(
         ).one()
         cookie, _ = sessions.complete_sign_in(race.first, row, "totp")
         ending = race.run(
-            race.second, lambda: auth_routes.end_other_sessions(race.second, human, current)
+            race.second,
+            lambda: auth_routes.end_other_sessions(
+                race.second, human, current, account_status="active"
+            ),
         )
         assert concurrency.waiting(ending)
         race.first.commit()

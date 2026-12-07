@@ -1591,3 +1591,58 @@ the caller against the stored resource's own project (`may_see`).
   setting described above. Found by the review of #2409.
 - Reading the row by its id alone, without the name: the same one statement, but a name that
   no longer means that project would still act on it.
+
+## A pending account's session is never in good standing: the code follows the contract, and every reader is handed the account's status
+
+**Id:** 895b4357-e9aa-4451-b7b5-fddd607afce8
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`
+**See:** auth.md#a-pending-account-is-confined-in-one-place-and-registration-waits-for-the-operators-account — 3018018e-1537-40d7-afef-661e68fdad90 — as of 2026-12-06
+**Revisit when:** a way of signing in other than the password comes to work for a pending account (the sign-in link by mail §2.7.5 names is refused for one today), a call that needs good standing is added to `deps.PENDING_MAY`, or an account can go from `active` back to `pending`
+
+The contract said from the start that a session of an account that waits for approval is
+never in good standing, however it was made (§2.7.5, an exception to §2.6.5's password
+rule). The code did not: `sessions.good_standing` looked at the session alone, so the
+password of the registration put a pending account's sessions in good standing. Since
+2026-12-06 `good_standing` takes the account's status as a required keyword argument
+(`account_status`) and answers false for `pending`; `sessions.view`, `sessions.refusal`,
+`routes.auth.confirm`, `routes.auth.end_other_sessions`, `listing.mark` and
+`listing.refusal` pass it on. A route takes the
+status from `caller.account_status_of`: what authentication read with the session on this
+call, else the account's row. Nothing is stored with a session, so an approval holds from
+the account's next call on. The check itself is "not `active`" rather than "is `pending`":
+the two statuses are all there are today, and a status added later then fails closed, with
+no good standing until the rule names it (a reviewer's observation on the pull request,
+decided by the project's lead on 2026-12-07).
+
+**Confirmed (the maintainer's decision, 2026-12-06):** the code follows the contract, §2.7.5
+stays as it is, and the change only narrows.
+
+**Inferred (this implementation's reasons, nobody asked for them):**
+
+- *A required keyword rather than a second function or a column on the row.* A caller that
+  forgets the status is a type error (`mypy` found the four test files that called the old
+  signature), where a default or an attribute read from whatever row was passed would have
+  answered as before, silently, for the forgotten reader.
+- *Every reader narrowed, not only the ones a pending session reaches.* The confinement
+  (`deps._confine_pending`, the entry cited above) already refuses a pending account every
+  call that needs good standing except ending a session, with `account_pending`. The checks
+  behind it (confirming a sign-in, a held address change, a mail path, an address-change
+  alert, restricted text, an invitation, the second factor's proof without a password)
+  answer `not_in_good_standing` for a pending account as well, so a call added to
+  `PENDING_MAY` later does not bring good standing with it.
+- *What "only narrows" rests on.* The target of an end is not in good standing either
+  while the account waits, so by §2.6.5 a pending session that is an hour old ends any
+  other. That is wider than before only for a pending session not made by password ending
+  one that was, and no such session exists: the sign-in link is refused for an account that
+  is not `active` (`email_sign_in._eligible`), a device code by the confinement, and no
+  account goes back to `pending`. What a pending account loses is ending an older session
+  from one younger than an hour (`session_too_new`; `end-others` leaves them). Signing out,
+  ending a newer session and the password change, which ends every other session without
+  asking for good standing, are as they were.
+
+**Rejected alternative:** changing §2.7.5 to say what the code did (a pending account's
+password session is in good standing). Rejected by the maintainer's decision above; the
+reason given was that the contract stays and the code implements it.
