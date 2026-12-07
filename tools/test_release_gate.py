@@ -590,11 +590,14 @@ class Workflows(unittest.TestCase):
                 minutes = 240 if hub else 120
                 self.assertIn(f"timeout-minutes: {minutes}\n", self.gate_job(name, job))
 
+    # A permission the gate writes with, hyphenated keys (`id-token`) included.
+    WRITE = r"(?m)^ +([\w-]+): write"
+
     def test_the_gate_is_called_only_and_reads_only(self):
         gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
         on = re.search(r"^on:\n((?:[ #].*\n|\n)*)", gate, re.M).group(1)
         self.assertEqual(re.findall(r"(?m)^  (\S+):", on), ["workflow_call"])
-        self.assertEqual(re.findall(r"(?m)^ +(\w+): write", gate), [])
+        self.assertEqual(re.findall(self.WRITE, gate), [])
         for name, job, _ in self.RELEASES:
             with self.subTest(name):
                 body = self.gate_job(name, job)
@@ -602,6 +605,11 @@ class Workflows(unittest.TestCase):
                 self.assertIn("actions: read", body)
                 self.assertNotRegex(body, r": write\b")
                 self.assertNotIn("secrets:", body)
+
+    def test_a_write_permission_in_the_gate_is_found(self):
+        gate = "jobs:\n  gate:\n    permissions:\n      actions: read\n      id-token: write\n      contents: write\n"
+        self.assertEqual(re.findall(self.WRITE, gate), ["id-token", "contents"])
+        self.assertEqual(re.findall(self.WRITE, "    permissions:\n      id-token: read\n"), [])
 
     def test_paths_match_decide_in_hub_mariadb(self):
         text = (ROOT / ".github/workflows/hub-mariadb.yml").read_text(encoding="utf-8")
