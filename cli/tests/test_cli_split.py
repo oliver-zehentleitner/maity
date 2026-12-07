@@ -45,7 +45,11 @@ cmd_jourfixe_report_to cmd_release_show cmd_release_tick cmd_api cmd_help cmd_uu
 
 # The module each handler lives in once its group has moved; every other handler is in maity.cli.
 HOMES: dict[str, str] = {
+    "cmd_ack": "maity.commands.report",
+    "cmd_dormant": "maity.commands.report",
+    "cmd_gh": "maity.commands.report",
     "cmd_join": "maity.commands.join",
+    "cmd_report": "maity.commands.report",
     "cmd_resume": "maity.commands.join",
     "cmd_wait": "maity.commands.wait",
 }
