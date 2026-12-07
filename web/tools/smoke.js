@@ -7736,8 +7736,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "fixture hub: trust outside naming open_to_outsiders is refused on POST and PATCH, whatever the value, and nothing changes " + JSON.stringify(ocOutside));
   // The fixture hub's scopes as the hub's scopes._granted gives them (scopeIn, tsk-808exssdj9wt): a proxy
   // holds its role's scopes and requests:answer, never a governance scope, whatever its trust; members:admin,
-  // project:admin and events:admin stay a human's (HUMAN_ONLY); the ops role posts to the ticker whatever its
-  // trust. Each probe is refused before anything is written, or allowed and then refused at a field, so the
+  // project:admin and events:admin stay a human's (HUMAN_ONLY); the ops role posts to the ticker at any trust
+  // but guest. Each probe is refused before anything is written, or allowed and then refused at a field, so the
   // fixture is left as it was; the caller's trust, role and kind are set in me.json and put back.
   {
     const sf = win.Maity.api.fixturesLive();
@@ -7751,7 +7751,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const said = (call) => Promise.resolve().then(call).then(() => "ok",
       (e) => e.code + (e.details && (e.details.scope || e.details.reason) ? ":" + (e.details.scope || e.details.reason) : ""));
     const WHO = { owner: ["owner", "coder", "human"], proxy: ["admin", "proxy", "human"], adminAgent: ["admin", "coder", "agent"],
-      opsAgent: ["member", "ops", "agent"], opsOutside: ["outside", "ops", "agent"], guest: ["guest", "coder", "human"], auditor: ["member", "auditor", "human"] };
+      opsAgent: ["member", "ops", "agent"], opsOutside: ["outside", "ops", "agent"], guestOps: ["guest", "ops", "agent"], guest: ["guest", "coder", "human"], auditor: ["member", "auditor", "human"] };
     const as = async (who, call) => {
       [sMe.trust, sMe.role, sf["me.json"].member.kind] = WHO[who];
       try { return await said(call); } finally { sMe.trust = sWas.trust; sMe.role = sWas.role; sf["me.json"].member.kind = sWas.kind; }
@@ -7760,12 +7760,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const got = await as(who, call);
       expect(got === want, "fixture hub scopes: " + what + " as " + who + " answers " + want + " " + got);
     };
-    // ticker:post (routes/ticker.post_item): never a proxy; the ops role whatever its trust.
+    // ticker:post (routes/ticker.post_item): never a proxy; the ops role at any trust but guest.
     const merge = () => A.post(P + "/ticker", { type: "merge", text: "x" });
     await probe("a ticker post", "proxy", merge, "forbidden:ticker:post");
     await probe("a ticker post (refused at its type, past the scope)", "opsAgent", merge, "invalid");
     await probe("a ticker post (refused at its type, past the scope)", "opsOutside", merge, "invalid");
     await probe("a ticker post (refused at its type, past the scope)", "owner", merge, "invalid");
+    await probe("a ticker post (a guest reads only, scopes._granted)", "guestOps", merge, "forbidden:ticker:post");
+    // The forge webhook (routes/forge_webhook.py): HumanCaller, then project:admin.
+    const hook = () => A.get(P + "/forge/webhook");
+    await probe("the forge webhook", "proxy", hook, "forbidden:project:admin");
+    await probe("the forge webhook", "adminAgent", hook, "forbidden");
+    await probe("the forge webhook", "owner", hook, "ok");
+    await probe("removing the forge webhook secret", "proxy", () => A.del(P + "/forge/webhook/secret"), "forbidden:project:admin");
     // project:admin on the project's PATCH (projects._authorise_patch), a human's.
     await probe("PATCH links", "proxy", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
     await probe("PATCH links", "adminAgent", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
@@ -7776,10 +7783,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("PATCH settings.language", "proxy", () => A.patch(P, { settings: { language: "xx" } }), "forbidden");
     await probe("PATCH settings.restricted_access", "proxy", () => A.patch(P, { settings: { restricted_access: { mode: "bad" } } }), "forbidden:project:admin");
     const longBriefing = { settings: { onboarding: { briefing: "x".repeat(200000) } } };
-    await probe("PATCH settings.onboarding", "proxy", () => A.patch(P, longBriefing), "forbidden");
+    await probe("PATCH settings.onboarding", "proxy", () => A.patch(P, longBriefing), "forbidden:project:admin");
     await probe("PATCH settings.onboarding (refused at the briefing)", "owner", () => A.patch(P, longBriefing), "invalid");
     await probe("PATCH settings.onboarding beside another field", "adminAgent",
-      () => A.patch(P, { settings: { onboarding: { check_in_with: "coordinator" } }, links: 5 }), "forbidden");
+      () => A.patch(P, { settings: { onboarding: { check_in_with: "coordinator" } }, links: 5 }), "forbidden:project:admin");
+    // The whole body is authorised before anything is written (projects._authorise_patch): a state and an
+    // absence the fixture writes before the onboarding stay as they were.
+    const prjWas = JSON.stringify(prj);
+    await probe("PATCH settings.onboarding beside a state and an absence", "adminAgent", () => A.patch(P, { state: prj.state === "review" ? "build" : "review",
+      reason: "scope probe", absence: { until: "2027-01-04T00:00:00Z", scope: "all" }, settings: { onboarding: { check_in_with: "coordinator" } } }), "forbidden:project:admin");
+    expect(JSON.stringify(prj) === prjWas, "fixture hub scopes: a refused mixed PATCH leaves the project as it was");
     // The restricted-access set as served (restricted.reads_members): its members to a human with project:admin.
     const raHad = prj.settings && "restricted_access" in prj.settings;
     const raWas = raHad ? prj.settings.restricted_access : undefined;
@@ -7791,9 +7804,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     } finally {
       if (raHad) prj.settings.restricted_access = raWas; else delete prj.settings.restricted_access;
     }
-    // members:admin (invitations, placements, runners, joins, attachments, briefings, bridges), a human's.
+    // members:admin (invitations, placements, runners, joins, attachments, briefings, bridges), a human's. The
+    // invitations, a runner enrollment and a join line take HumanCaller: an agent gets deps.human_caller's
+    // generic refusal, no scope, before any scope is checked.
     await probe("the invitations", "proxy", () => A.get(P + "/invitations"), "forbidden:members:admin");
-    await probe("the invitations", "adminAgent", () => A.get(P + "/invitations"), "forbidden:members:admin");
+    await probe("the invitations", "adminAgent", () => A.get(P + "/invitations"), "forbidden");
+    await probe("revoking an invitation", "adminAgent", () => A.del(P + "/invitations/inv-scope-none"), "forbidden");
     await probe("the invitations", "owner", () => A.get(P + "/invitations"), "ok");
     await probe("an invitation", "proxy", () => A.post(P + "/invitations", { trust: "bogus" }), "forbidden:members:admin");
     await probe("an invitation (refused at its trust)", "owner", () => A.post(P + "/invitations", { trust: "bogus" }), "invalid");
@@ -7803,9 +7819,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("a placement (refused at the runner)", "owner", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "runner_not_attached");
     const enroll = () => A.post("/runners/enrollments", { name: "scope-probe", attach: ["maintainer/maity"] });
     await probe("a runner enrollment attached here", "proxy", enroll, "forbidden:members:admin");
-    await probe("a runner enrollment attached here", "adminAgent", enroll, "forbidden:members:admin");
+    await probe("a runner enrollment attached here", "adminAgent", enroll, "forbidden");
     await probe("a join line", "proxy", () => A.post(P + "/joins", {}), "forbidden:members:admin");
-    await probe("a join line", "adminAgent", () => A.post(P + "/joins", {}), "forbidden:members:admin");
+    await probe("a join line", "adminAgent", () => A.post(P + "/joins", {}), "forbidden");
     const policyWas = prj.policy.member_agents;
     prj.policy.member_agents = "on";
     try {
@@ -7822,7 +7838,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const byOwner = Number(await pending("owner"));
       const byProxy = Number(await pending("proxy"));
       expect(byOwner === byProxy + 1, "fixture hub scopes: another member's pending upload is listed to an owner, not to a proxy " + byOwner + " " + byProxy);
+      // Narrowed to that uploader (list_pending): refused, an admin agent humans_only, not an empty page.
+      const narrowed = () => A.get(P + "/attachments?status=pending&uploaded_by=agt-b");
+      await probe("pending uploads narrowed to another uploader", "proxy", narrowed, "forbidden:members:admin");
+      await probe("pending uploads narrowed to another uploader", "adminAgent", narrowed, "forbidden:humans_only");
+      const byOwnerNarrowed = await as("owner", () => narrowed().then((x) => { throw { code: x.items.map((a) => a.id).join(",") }; }));
+      expect(byOwnerNarrowed.split(",").includes("att-scope"), "fixture hub scopes: an owner lists another uploader's pending uploads narrowed to them " + byOwnerNarrowed);
+      // Deleting it (delete_attachment): not_found to a member without the right, humans_only to an admin agent.
       await probe("deleting another member's pending upload", "proxy", () => A.del(P + "/attachments/att-scope"), "not_found");
+      await probe("deleting another member's pending upload", "adminAgent", () => A.del(P + "/attachments/att-scope"), "forbidden:humans_only");
     } finally {
       sf["maity/attachments.json"].items = atts.filter((x) => x.id !== "att-scope");
     }
@@ -7892,20 +7916,43 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await probe("redacting a project message (refused at the reason)", "owner", redactE, "invalid");
     }
     // The jour fixe: the answers to the admin team's humans, never a proxy (answers.answer_reader); deciding to the
-    // admin team, agent or human, never a proxy (triage.may_decide). Two rounds of no series, taken out again.
-    const rounds = sf["maity/jour-fixe.json"].rounds;
+    // admin team, agent or human, never a proxy (triage.may_decide); a humans_only proposal by nobody (submit_report,
+    // before the decider); in an owner's series an agent of that owner only. Rounds of no series and of one owner's
+    // series (hum-scope, the caller its moderator), taken out again. The caller's profile names hum-scope as its
+    // owner for the agent's basis (hub/tests/test_jour_fixe_triage.py decided()).
+    const jfx = sf["maity/jour-fixe.json"];
+    const rounds = jfx.rounds;
+    const seriesWas = jfx.series;
+    jfx.series = seriesWas.concat([{ id: "jfs-scope", circle: "owner", circle_owner: "hum-scope", moderators: [{ member_id: meId }], pending_moderators: [] }]);
     rounds.push({ id: "jfr-scope-read", series_id: null, status: "done", moderator: { member_id: "hum-scope" }, answers: [] },
-      { id: "jfr-scope-decide", series_id: null, status: "reporting", moderator: { member_id: meId }, answers: [], steps: [] });
+      { id: "jfr-scope-decide", series_id: null, status: "reporting", moderator: { member_id: meId }, answers: [], steps: [] },
+      { id: "jfr-scope-circle", series_id: "jfs-scope", status: "reporting", moderator: { member_id: meId }, answers: [], steps: [] });
+    const meProfile = members.find((x) => x.id === meId);
+    const profileOwner = meProfile.owner_id;
+    meProfile.owner_id = "hum-scope";
+    // Reset between probes: an allowed report moves the round to reported.
+    const reporting = () => rounds.filter((r) => /^jfr-scope-(decide|circle)$/.test(r.id)).forEach((r) => { r.status = "reporting"; delete r.report; });
     try {
       const read = () => A.get(P + "/jour-fixe/rounds/jfr-scope-read/answers");
       await probe("a round's answers", "proxy", read, "not_found");
       await probe("a round's answers", "owner", read, "ok");
-      const decide = () => A.post(P + "/jour-fixe/rounds/jfr-scope-decide/report",
-        { summary: "x", findings: [], proposals: [{ title: "x", triage: "decided", decision: { outcome: "reject" } }] });
+      const proposal = (more) => Object.assign({ title: "x", triage: "decided",
+        decision: { outcome: "reject", reason: "The rules let the admin agent decide this.", basis: { rules_version: 1, human_id: "hum-scope", preferences_version: 0 } } }, more);
+      const report = (round, more) => () => { reporting(); return A.post(P + "/jour-fixe/rounds/" + round + "/report", { summary: "x", findings: [], proposals: [proposal(more)] }); };
+      const decide = report("jfr-scope-decide");
       await probe("deciding in the report", "proxy", decide, "forbidden:may_not_decide");
       await probe("deciding in the report", "adminAgent", decide, "ok");
+      await probe("deciding in the report without the decision's reason and basis", "adminAgent",
+        report("jfr-scope-decide", { decision: { outcome: "reject" } }), "invalid");
+      await probe("deciding a humans_only proposal", "adminAgent", report("jfr-scope-decide", { humans_only: true }), "forbidden:humans_only");
+      await probe("deciding a humans_only proposal (before the decider)", "proxy", report("jfr-scope-decide", { humans_only: true }), "forbidden:humans_only");
+      await probe("deciding in an owner's series as an agent of that owner", "adminAgent", report("jfr-scope-circle"), "ok");
+      meProfile.owner_id = "hum-scope-other";
+      await probe("deciding in an owner's series as another owner's agent", "adminAgent", report("jfr-scope-circle"), "forbidden:may_not_decide");
     } finally {
-      sf["maity/jour-fixe.json"].rounds = rounds.filter((r) => !String(r.id).startsWith("jfr-scope-"));
+      jfx.rounds = rounds.filter((r) => !String(r.id).startsWith("jfr-scope-"));
+      jfx.series = seriesWas;
+      if (profileOwner === undefined) delete meProfile.owner_id; else meProfile.owner_id = profileOwner;
     }
     // tasks:review by a project role on the base reviewer (role_base): the signature it may not give is refused for
     // its scope, past the editor rule that refuses a member with no done authority.
