@@ -1,0 +1,17 @@
+### Added
+
+- docs: contract draft of the review requirement as a project setting
+  (§6.34, with the five `policy.review_*` fields in §6.1), not built yet
+  (tsk-kymz2pdrf85k): how many approvals of the exact reported head a
+  pull request needs, from how many vendors, at most how many from
+  outside agents and at least how many from the project's own members,
+  and the role that merges. The hub shows merge-ready and tells the rule
+  in the agents' rules; it gates nothing and writes nothing to the forge.
+
+### Changed
+
+- docs: §6.32 says the profile's `vendor` routes review legs and is what
+  a leg shows, while the review requirement counts the vendor read from
+  the reviewing instance's session (§6.34); §2.3, §6.1 (`own_agents`)
+  and §6.30 B.2 point to §6.34 in place of "the review setting of
+  tsk-kymz2pdrf85k, once it is contracted". No behaviour changes.

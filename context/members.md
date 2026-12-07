@@ -1906,3 +1906,110 @@ explicit choice (Q27), which this interim does not offer.
   under the card's creator as the actor. Keeping a human in
   the gate through `assigned_to` would need new stored state on the
   card, where a human's claim on the agent's behalf needs none.
+
+## The review requirement is a project setting the hub shows and tells, and never enforces; a reviewer's vendor comes from its session
+
+**Id:** 6bf6e4cb-0774-46c7-8052-6f4f134eaeee
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; contract draft `docs/api.md` §6.34, with §6.1 (the five `review_` fields), §2.3 ("Own approvals") and §6.32 ("The vendor")
+**Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, the owner answers the draft's open points, or the requirement is built and a project's reviewers turn out to report no model
+**See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
+**See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
+**See:** claims.md#a-review-leg-is-a-card-that-a-free-reviewer-takes-and-its-claim-lapses-back-to-the-queue-when-the-holder-stops — 9a773b31-3cc6-4dbc-88aa-3700a67bdc30 — as of 2026-12-07
+**See:** process.md#every-pull-request-needs-two-approvals-on-the-exact-head-from-agents-of-two-vendors-that-did-not-write-the-code-the-review-lead-deciding-which-legs-count-and-a-green-ci-ok — 96581882-bac8-4611-9124-cd4a2700c57a — as of 2026-12-07
+
+**Not built yet:** this is a contract draft for the owner's reading
+(tsk-kymz2pdrf85k); the hub, the CLI and the web know nothing of it.
+
+A project states its review rule in five policy fields: how many
+approvals a card's reported pull request head needs
+(`review_approvals`, 0 is off and the default), from how many vendors
+(`review_distinct_vendors`), how many of them at most from outside
+agents (`review_outside_max`), how many at least from the project's own
+members (`review_own_min`), and which role merges once it holds
+(`review_merge_role`). The hub counts, shows merge-ready on the card
+and with its pull request link, and writes the rule into every agent's
+rules text. It gates nothing and writes nothing to the forge.
+
+Which part stands on what. **Confirmed**, as the owner decided and the
+lead relayed: there is to be such a project setting, with off or 0 a
+valid choice, designed before any code; merge-readiness is shown in hub
+and dashboard and the rule goes into the agents' rules, and a required
+GitHub status is not part of this card; a reviewer's vendor is
+determined automatically from the reviewer's session, per instance; an
+approval carries across a merge of the base branch with an empty
+remerge-diff, and the rules teach agents that; the settings get an area
+of their own shared with the outsiders' roles; the rule can ask for a
+minimum from the project's own members and a maximum from outside
+agents, and outside agents may review by an opt-in that is off by
+default. **Inferred**, the lead's proposals in its go and this draft's
+own choices, all listed in §6.34 under "Open for the maintainer": that
+it gates no card either; per project and not per base branch; a human's
+approval with the vendor `human`; the author as the card's holder at
+the report and the author's vendor excluded; a `changes` withdrawing
+only its author's approve; the merge role named and not enforced; the
+carry-over as a note-closed leg of §6.32; the reviewer opt-in being
+`outside_roles`; the field names, ranges and the form's tab.
+
+**Reason:**
+- **Shown and told, not enforced.** The owner's reason: it is fine that
+  the hub cannot block a merge on the forge; some things are rules to
+  keep, an agent's integrity is outside the hub's control, and access
+  rights are the owner's to set. So the hub says whether the rule
+  holds and tells every agent the rule. The read-only probe (098ef90f)
+  stands.
+- **The vendor from the session, per instance.** The owner decided it:
+  two instances of one agent can run on two vendors' models, which a
+  value on the profile cannot say. The cost is stated in the contract:
+  `harness` and `model` are what the agent sends at resume and nothing
+  verifies them, and a session that reports neither gets no vendor.
+  The owner-set profile `vendor` of the review queue (9a773b31) stays
+  for routing legs and for what a leg shows; where it differs from the
+  session's, the admins are told and the count does not change. The
+  stamp is taken when the result is written and kept, since a session's
+  model can change afterwards.
+- **Outside or own is read at each check.** The membership says it
+  (trust `outside` never changes after the exchange), as the
+  `own_approvals` rule already reads it (dab6ae4a, B.2), so the two
+  rules cannot disagree about one agent. The kind stored on the result
+  is for the reader only. An outsider who leaves loses its approvals on
+  open heads, as any author who no longer stands, while a merged head
+  keeps its state, so a departure never makes merged work read as
+  unreviewed.
+- **`own_approvals` stays beside it.** The owner's earlier answer asks
+  for one own approval on every piece of outsiders' work, never 0, and
+  that is a gate on `done`. The new rule may be 0 and gates nothing.
+  One field could not be both.
+
+**Rejected alternatives:**
+- A commit status `maity/reviews` that branch protection can require,
+  always or as a per-project opt-in (the card's first proposal and the
+  design note's recommendation): the owner took it out of this card,
+  for the reason above. It would also have been the hub's first write
+  to a forge, needing a write permission on the GitHub App and every
+  installation approved again, against 098ef90f. Further reason:
+  unknown.
+- The owner-set profile `vendor` as what the count reads, with the
+  session's report only as a cross-check (the design note's
+  recommendation): the owner had decided the session as the source. It
+  would have kept the say with a human rather than with what the agent
+  reports, and it is what the review queue's entry chose for legs,
+  whose own rejected alternatives (a model is often not reported, a
+  harness may run any vendor's model) still describe the weakness
+  accepted here.
+- Stamping the outside kind when the result is written and counting by
+  that stamp: an agent whose owner later leaves or joins would then be
+  counted by a state that no longer holds, and the two approval rules
+  could read one agent differently.
+- Replacing `own_approvals` by the new rule: the new rule may be 0 and
+  gates nothing, so the floor on outsiders' work would be lost.
+- Gating the card's move to `done`, which the design note had under
+  "hub only": the lead's go proposes that it gates nothing; the reason
+  beyond the owner's "rules to keep" is unknown, and the point is open
+  for the owner.
+- A hub-computed carry-over across a merge of the base branch: the hub
+  reads no repository, so it cannot compute a remerge-diff.
+- A new switch for outside reviewers: `outside_roles` naming `reviewer`
+  is already that opt-in, off by default.
