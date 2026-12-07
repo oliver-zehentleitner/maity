@@ -55,18 +55,30 @@ def _bytes(code: str, message: str, details: dict[str, Any]) -> bytes:
     return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
 
 
+def _canonical(value: Any) -> str:
+    """JSON with sorted keys: key order drops out, a type does not (`true` is not `1`)."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _same_json(got: Any, expected: Any) -> bool:
+    return _canonical(got) == _canonical(expected)
+
+
 def _pinned(answer: Any, status: int, code: str, message: str, details: dict[str, Any]) -> None:
-    """`details.last` compares as data: its keys follow the stored observation, whose order the
-    database keeps (PostgreSQL's jsonb sorts them), not the 200 answer's. Every other byte is
-    pinned, `last` in its place among the details."""
+    """`details.last` compares as canonical JSON: its keys follow the stored observation, whose
+    order the database keeps (PostgreSQL's jsonb sorts them), not the 200 answer's, while every
+    value keeps its JSON type. Every other byte is pinned: the expected `last` is laid out in the
+    received key order, its values all taken from the expected side, and the whole body compared."""
     where = answer.request.url
     assert answer.status_code == status, (where, answer.text)
     assert answer.headers["Maity-Error"] == code, where
     assert "Retry-After" not in answer.headers, where
     if "last" in details:
         got = answer.json()["error"]["details"]
-        assert got.get("last") == details["last"], (where, answer.text)
-        details = {**details, "last": got["last"]}
+        assert "last" in got, (where, answer.text)
+        assert _same_json(got["last"], details["last"]), (where, answer.text)
+        expected_last = details["last"]
+        details = {**details, "last": {key: expected_last[key] for key in got["last"]}}
     assert answer.content == _bytes(code, message, details), (where, answer.text)
 
 
@@ -327,6 +339,40 @@ def test_the_why_after_such_a_link_answers_an_unread_visibility(
     else:
         repo.down = True
         _pinned(owner.get(WHY), 503, "ktw_unavailable", KTW, {"reason": "forge_unavailable"})
+
+
+# --- _pinned itself: key order drops out, a JSON type does not -----------------------------------
+
+
+class _Answer:
+    """What `_pinned` reads off a response, built from a body's bytes."""
+
+    def __init__(self, body: bytes) -> None:
+        self.request = type("Request", (), {"url": PROBE})()
+        self.status_code = 503
+        self.headers = {"Maity-Error": "probe_unavailable"}
+        self.content = body
+        self.text = body.decode()
+
+    def json(self) -> Any:
+        return json.loads(self.content)
+
+
+def test_pinned_takes_last_with_its_keys_reordered_but_not_with_a_changed_type() -> None:
+    last = {"name": "main", "found": True, "observed_at": AT_TEXT}
+    expected = {"last": last, "retry_at": AT_TEXT}
+    reordered = {"observed_at": AT_TEXT, "found": True, "name": "main"}
+    assert list(reordered) != list(last)
+    reordered_body = {"last": reordered, "retry_at": AT_TEXT}
+    _unavailable(_Answer(_bytes("probe_unavailable", NO_ANSWER, reordered_body)), expected)
+    for found in (1, False):
+        assert found == last["found"] or found is False  # 1 == True in Python: the trap itself
+        changed = {"last": {**last, "found": found}, "retry_at": AT_TEXT}
+        with pytest.raises(AssertionError):
+            _unavailable(_Answer(_bytes("probe_unavailable", NO_ANSWER, changed)), expected)
+    assert _same_json(reordered, last)
+    assert not _same_json({**last, "found": 1}, last)
+    assert not _same_json({**last, "found": False}, last)
 
 
 # --- the helpers themselves: an argument dropped shows ------------------------------------------
