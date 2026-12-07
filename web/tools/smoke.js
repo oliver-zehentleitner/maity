@@ -26901,12 +26901,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "landing: a default language of another kind, empty or no page language is invalid at its field " + JSON.stringify(dlBad));
     const dlPrevBad = await dlFields(win.Maity.api.post("/admin/settings/landing/preview", { default_language: "xx" }));
     expect(dlPrevBad && dlPrevBad.default_language === "invalid", "landing: a preview checks the default language the same way " + JSON.stringify(dlPrevBad));
+    // The pages sent replace the saved ones (one page, in its language), so the default language, a page language of the
+    // ten, has none whatever earlier cases saved.
     const dlNow = await win.Maity.api.get("/admin/settings/landing");
-    const dlFree = ["ko", "nl", "it", "pt", "es", "fr", "ja", "zh-Hans"].find((t) => !Object.hasOwn(dlNow.pages || {}, t));
-    const dlMissing = await dlFields(win.Maity.api.patch("/admin/settings/landing", { enabled: true, default_language: dlFree }));
+    const dlTag = Object.keys(dlNow.pages || {})[0];
+    const dlPages = { [dlTag]: dlNow.pages[dlTag] };
+    const dlFree = ["ko", "nl", "it", "pt", "es", "fr", "ja", "zh-Hans", "en", "de"].find((t) => t !== dlTag);
+    const dlMissing = await dlFields(win.Maity.api.patch("/admin/settings/landing", { enabled: true, default_language: dlFree, pages: dlPages }));
     expect(dlMissing && dlMissing["pages." + dlFree] === "required" && !("default_language" in dlMissing),
       "landing: an enabled page whose default language has no page is refused at pages.<tag>: required, as the hub " + JSON.stringify([dlFree, dlMissing]));
-    const dlPrevMissing = await dlFields(win.Maity.api.post("/admin/settings/landing/preview", { default_language: dlFree }));
+    const dlPrevMissing = await dlFields(win.Maity.api.post("/admin/settings/landing/preview", { default_language: dlFree, pages: dlPages }));
     expect(dlPrevMissing && dlPrevMissing["pages." + dlFree] === "required",
       "landing: a preview without a page in its default language is refused the same way, checked as an enabled page " + JSON.stringify(dlPrevMissing));
     const dlAfter = await win.Maity.api.get("/admin/settings/landing");
