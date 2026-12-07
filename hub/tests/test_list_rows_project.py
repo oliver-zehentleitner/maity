@@ -22,7 +22,8 @@ from maity_hub import tables as t
 from maity_hub.routes import ticker as ticker_routes
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.list_rows import flat_rows, same_for_3_and_30
+from tests.list_rows import flat_rows, project_of, rows_under, same_for_3_and_30
+from tests.list_rows import owner as owner  # noqa: F401  (the fixture)
 from tests.test_jour_fixe import answer, ensure_series, grant, listen, start
 from tests.test_project_messages import say
 from tests.test_takeovers import _held, _open
@@ -38,19 +39,6 @@ def _own_steps() -> None:
     3 rows without a human reporter read the reporting humans only at 30, 11 against 12)."""
     global _STEP
     _STEP = count(1)
-
-
-@pytest.fixture
-def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
-    human = flow.human(make_client, migrated)
-    flow.project(human)
-    return human
-
-
-def _project_id(engine: Engine) -> str:
-    with engine.connect() as conn:
-        found: str = conn.execute(select(t.project.c.id)).scalar_one()
-    return found
 
 
 def _membership(engine: Engine, member_id: str) -> int:
@@ -112,7 +100,7 @@ def test_joins_cost_the_same_for_3_and_for_30(owner: flow.Human, migrated: Engin
         first = conn.execute(select(t.join_link.c.id)).scalar_one()
     others = [factory.human(migrated, f"joiner-{n}") for n in range(3)]
     for human_id in others:
-        factory.membership(migrated, _project_id(migrated), "admin", human_id=human_id)
+        factory.membership(migrated, project_of(migrated), "admin", human_id=human_id)
 
     def grow(n: int) -> None:
         _copies(
@@ -427,7 +415,7 @@ def test_takeovers_cost_the_same_for_3_and_for_30(
     assert made.status_code == 201, made.text
     first = made.json()["id"]
     members = [_membership(migrated, agent.id) for agent in agents]
-    project_id = _project_id(migrated)
+    project_id = project_of(migrated)
     creator = _membership(migrated, owner.id)
 
     def grow(n: int) -> None:
@@ -572,17 +560,6 @@ def test_pending_attachments_cost_the_same_for_3_and_for_30(
     )
 
 
-def _keyed(key: str) -> Callable[[Any], int]:
-    """The rows of a list the answer carries under `key`, not `items`."""
-
-    def rows(answer: Any) -> int:
-        found = answer.json()[key]
-        assert isinstance(found, list), answer.text
-        return len(found)
-
-    return rows
-
-
 @flat_rows("/projects/{}/{}/jour-fixe")
 def test_the_jour_fixe_overview_costs_the_same_for_3_and_for_30_series(
     owner: flow.Human, migrated: Engine
@@ -608,7 +585,7 @@ def test_the_jour_fixe_overview_costs_the_same_for_3_and_for_30_series(
         "/projects/{}/{}/jour-fixe",
         lambda: owner.get(f"{P}/jour-fixe"),
         grow,
-        rows=_keyed("series"),
+        rows=rows_under("series"),
     )
 
 
@@ -616,7 +593,7 @@ def test_the_jour_fixe_overview_costs_the_same_for_3_and_for_30_series(
 def test_the_project_s_limits_cost_the_same_for_3_and_for_30_agents(
     owner: flow.Human, migrated: Engine
 ) -> None:
-    project_id = _project_id(migrated)
+    project_id = project_of(migrated)
     # Agents of several owners, so the owners' account overrides are read for many at once.
     keepers = [owner.id, *(factory.human(migrated, f"limits-owner-{n}") for n in range(2))]
 
@@ -629,7 +606,7 @@ def test_the_project_s_limits_cost_the_same_for_3_and_for_30_agents(
         "/projects/{}/{}/limits",
         lambda: owner.get(f"{P}/limits"),
         grow,
-        rows=_keyed("agents"),
+        rows=rows_under("agents"),
     )
 
 
@@ -637,7 +614,7 @@ def test_the_project_s_limits_cost_the_same_for_3_and_for_30_agents(
 def test_the_swarm_costs_the_same_for_3_and_for_30_members(
     owner: flow.Human, migrated: Engine
 ) -> None:
-    project_id = _project_id(migrated)
+    project_id = project_of(migrated)
     keepers = [factory.human(migrated, f"swarm-owner-{n}") for n in range(3)]
 
     def grow(n: int) -> None:
@@ -649,7 +626,7 @@ def test_the_swarm_costs_the_same_for_3_and_for_30_members(
         "/projects/{}/{}/swarm",
         lambda: owner.get(f"{P}/swarm"),
         grow,
-        rows=_keyed("members"),
+        rows=rows_under("members"),
     )
 
 
@@ -659,7 +636,7 @@ def test_the_overview_s_reports_cost_the_same_for_3_and_for_30(
 ) -> None:
     """The latest report of each card, up to `limit` (at most 50): cards reported by the owner
     and three agents."""
-    project_id = _project_id(migrated)
+    project_id = project_of(migrated)
     reporters = [owner.id] + [flow.agent(make_client, owner).id for _ in range(3)]
     created_by = _membership(migrated, owner.id)
 
@@ -693,5 +670,5 @@ def test_the_overview_s_reports_cost_the_same_for_3_and_for_30(
         "/projects/{}/{}/overview",
         lambda: owner.get(f"{P}/overview?limit=50"),
         grow,
-        rows=_keyed("reports"),
+        rows=rows_under("reports"),
     )

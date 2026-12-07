@@ -21,7 +21,7 @@ from maity_hub.ids import new_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.list_rows import flat_rows, same_for_3_and_30
-from tests.statements import listening
+from tests.statements import count_answer, listening
 from tests.test_bridge_calls import Calls
 from tests.test_claim_requests import TASKS, P, _card, _human, _policy, _project_id, _requested
 from tests.test_outsider_join import _outside_agent
@@ -569,18 +569,10 @@ def test_the_lists_and_the_cards_cost_the_same_for_3_and_for_30_requests(
 
 
 def _cost(engine: Engine, call: Any) -> tuple[int, Any]:
-    """The statements `call` sends on the sync engine (without SQLite's `PRAGMA query_only`, as
-    `same_for_3_and_30` counts them), and its `200`."""
-    seen = [0]
-
-    def heard(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
-        if not statement.lstrip().upper().startswith("PRAGMA"):
-            seen[0] += 1
-
-    with listening(engine, heard, False):
-        answer = call()
+    """The statements `call` sends on the sync engine (`statements.counts`), and its `200`."""
+    seen, answer = count_answer(engine, call, False)
     assert answer.status_code == 200, answer.text
-    return seen[0], answer
+    return seen, answer
 
 
 def test_the_cross_project_list_pages_its_projects_in_chunks_and_keeps_its_order(

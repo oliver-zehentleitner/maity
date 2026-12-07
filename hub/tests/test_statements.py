@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from tests import flow
 from tests.conftest import ClientFactory
-from tests.statements import count_statements
+from tests.statements import count_executions, count_statements, counts
 
 
 def _one(engine: Engine) -> None:
@@ -92,6 +92,28 @@ def test_a_call_counts_its_request_in_every_thread_it_uses_and_no_worker_tick(
     one = count_statements(migrated, lambda: _one(migrated))  # with what a connection adds
     assert one >= 1
     assert count_statements(migrated, call) == (1 + 1 + 2) * one
+
+
+def test_a_pragma_is_not_counted_and_every_other_statement_is(migrated: Engine) -> None:
+    """SQLite's `PRAGMA query_only` comes with the pooled connection a call gets
+    (`db.read_transaction`), not with what it reads, so no counter counts it; a `SELECT` (and
+    an `executemany` row) counts as before. PostgreSQL and MariaDB send no `PRAGMA`."""
+    if migrated.dialect.name == "sqlite":
+
+        def switched() -> None:
+            with migrated.connect() as conn:
+                conn.exec_driver_sql("PRAGMA query_only=ON")
+                conn.execute(text("SELECT 1"))
+                conn.exec_driver_sql("PRAGMA query_only=OFF")
+
+        one = count_statements(migrated, lambda: _one(migrated))
+        assert one >= 1
+        assert count_statements(migrated, switched) == one
+        assert count_executions(migrated, switched) == count_executions(
+            migrated, lambda: _one(migrated)
+        )
+    assert not counts("PRAGMA query_only=ON") and not counts("  pragma query_only=OFF")
+    assert counts("SELECT 1") and counts("INSERT INTO t VALUES (1)")
 
 
 def test_a_request_of_the_app_counts_its_route_and_its_authentication(
