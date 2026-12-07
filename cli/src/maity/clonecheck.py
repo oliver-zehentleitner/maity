@@ -665,9 +665,11 @@ def _refusal(root: Path, finding: Finding) -> str:
             )
         return message
     if finding.setting:
-        key = textsafe.inline(without_userinfo(finding.item))
+        # The configuration entry's name (`core.fsmonitor`, a `url.<base>.insteadof` with any
+        # userinfo taken out), never its value: nothing secret is shown.
+        entry = textsafe.inline(without_userinfo(finding.item))
         return (f"{said} Under the runner maity's git runs only in a clone configured as"
-                f" `git clone` leaves it: `git config --unset-all {key}`, then run the command"
+                f" `git clone` leaves it: `git config --unset-all {entry}`, then run the command"
                 " again")  # fmt: skip
     return (f"{said} Under the runner maity's git runs only in a clone laid out as `git clone`"
             " leaves it; undo that change and run the command again")  # fmt: skip
