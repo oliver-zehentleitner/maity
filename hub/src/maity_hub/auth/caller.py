@@ -306,6 +306,32 @@ def session_id_hash(session_id: str) -> str:
     return hashlib.sha256(session_id.encode("ascii")).hexdigest()
 
 
+def presented_hash(value: str | None) -> str | None:
+    """The `id_hash` a presented session cookie value names, or None when it names no
+    session: absent, empty, or not ASCII (`session_id_hash` encodes ASCII only). Every read
+    of a value a browser presented takes its hash here, not from `session_id_hash`, so the
+    guard is written once."""
+    if not value or not value.isascii():
+        return None
+    return session_id_hash(value)
+
+
+def live_session_row(conn: Connection, value: str | None) -> Any:
+    """The `human_session` row a presented cookie value names while it is not ended and
+    `session_alive` now, or None. It reads only the session: whether its human's account is
+    deleted is for the caller to ask (`has_live_session` does). `email_sign_in._anonymous`
+    does not use it: it asks the same of the row, but only after it gave the connection back,
+    as it did before the helper, and it returns before any connection when the value names no
+    session (`presented_hash`)."""
+    id_hash = presented_hash(value)
+    if id_hash is None:
+        return None
+    row = conn.execute(select(t.human_session).where(t.human_session.c.id_hash == id_hash)).first()
+    if row is None or row.ended_at is not None or not session_alive(row, clock.now()):
+        return None
+    return row
+
+
 def authenticate(
     conn: Connection,
     facts: RequestFacts,
@@ -392,10 +418,9 @@ def _cookie(
 ) -> Caller:
     _cookie_headers(facts)
     now = clock.now()
-    presented = facts.cookies[SESSION_COOKIE]
-    if not presented.isascii():  # names no session; `session_id_hash` encodes ASCII only
+    id_hash = presented_hash(facts.cookies[SESSION_COOKIE])
+    if id_hash is None:  # names no session
         raise unauthenticated("the session has ended or expired")
-    id_hash = session_id_hash(presented)
     # The session is checked before anything is written (§2.4): an ended or expired session,
     # or one of a deleted account, sends no presence write at all, and neither does a read
     # past the limit per credential (§1.7), counted once the session is known to be live.
@@ -499,13 +524,8 @@ def _live_session(conn: Connection, id_hash: str, now: datetime) -> Any:
 def has_live_session(conn: Connection, cookies: Mapping[str, str]) -> bool:
     """Whether a `maity_session` cookie names a session that is alive: the test of §16.7 for
     "a visitor without a session". It reads, it renews nothing, and it never raises."""
-    value = cookies.get(SESSION_COOKIE)
-    if not value or not value.isascii():
-        return False
-    row = conn.execute(
-        select(t.human_session).where(t.human_session.c.id_hash == session_id_hash(value))
-    ).first()
-    if row is None or row.ended_at is not None or not session_alive(row, clock.now()):
+    row = live_session_row(conn, cookies.get(SESSION_COOKIE))
+    if row is None:
         return False
     deleted = conn.execute(select(t.human.c.deleted_at).where(t.human.c.id == row.human_id))
     return deleted.scalar() is None

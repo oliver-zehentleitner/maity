@@ -31,8 +31,8 @@ from maity_hub.auth.caller import (
     Caller,
     account_status_of,
     live_session_clause,
+    presented_hash,
     session_expires_at,
-    session_id_hash,
 )
 from maity_hub.config import Settings
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, settings_of
@@ -215,9 +215,10 @@ def end_presented(conn: Connection, presented: str | None) -> None:
     change of an account without its session takes it (`write_guard.share`). A deletion of
     that account then runs before or after this, never across it; after it, the session is
     ended already and nothing is written."""
-    if not presented or not presented.isascii():  # a non-ASCII value names no session
+    id_hash = presented_hash(presented)
+    if id_hash is None:  # absent, empty or non-ASCII: names no session
         return
-    which = t.human_session.c.id_hash == session_id_hash(presented)
+    which = t.human_session.c.id_hash == id_hash
     owner = conn.execute(
         select(t.human_session.c.human_id).where(which, t.human_session.c.ended_at.is_(None))
     ).scalar()

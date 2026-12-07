@@ -39,9 +39,9 @@ from maity_hub.auth.caller import (
     Caller,
     attachment_in,
     in_attachment,
+    presented_hash,
     refuse_if_isolated,
     session_alive,
-    session_id_hash,
 )
 from maity_hub.errors import ApiError, forbidden, not_found
 from maity_hub.scopes import GOVERNANCE, OUTSIDE, has_scope
@@ -621,7 +621,8 @@ def refuse_outside_call(
 def _session_human(conn: Connection, cookie: str) -> str | None:
     """The human a live session cookie names, or None. One read; it writes nothing (the
     authentication after the gate writes the call's presence, §2.4)."""
-    if not cookie.isascii():
+    id_hash = presented_hash(cookie)
+    if id_hash is None:
         return None
     row = conn.execute(
         select(
@@ -632,7 +633,7 @@ def _session_human(conn: Connection, cookie: str) -> str | None:
             t.human.c.deleted_at,
         )
         .join(t.human, t.human.c.id == t.human_session.c.human_id)
-        .where(t.human_session.c.id_hash == session_id_hash(cookie))
+        .where(t.human_session.c.id_hash == id_hash)
     ).first()
     if row is None or row.ended_at is not None or row.deleted_at is not None:
         return None
