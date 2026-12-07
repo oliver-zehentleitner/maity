@@ -9393,6 +9393,63 @@ the other head in the clone needs none of it and covers a review.
 the sandbox, for a checked-out other head under Claude Code and opencode.
 Not decided; it needs a design and a card of its own.
 
+## `below` refuses a root whose given spelling contains a `.` or `..` component
+
+**Id:** 71b42a8f-1d61-43bc-9d4c-502f4062d87a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-qe9rknfkrkya (follow-up of tsk-n6sajs3gyh8h, P3 from review A2486); the lead's order, 2026-12-07, to check the spelling as given, before any normalisation, as #2516 did; the review of #2526 (seq 292990, 293054) and the lead's order, 2026-12-07, to keep the command's argument strings down to `below`
+**See:** runner.md — a0398852-94d9-4b31-b0d5-d337cbd74498 — as of 2026-12-07
+**Revisit when:** pathlib stops dropping a `.` from a Path on 3.11 and 3.12, or a new caller of `end_updater` or `below` is added that only has a Path
+
+`below(root, home)`, the Codex daemon-stop path check, also refuses a root
+whose given spelling contains a `.` or `..` component. This is defence in
+depth: the callers never pass such a root today (local roots come from
+operator configuration, and `Ssh.home` already refuses a `..`), but the
+check is not to rely on them and must hold on its own. The same spelling
+check applies to `home`, so
+a `.` on the way is still seen after pathlib has dropped it from `.parts`.
+A component that merely contains dots (`.hidden`, `a..b`) is still accepted.
+
+The spelling is the text as given, split on `/` as it came, not `Path.parts`
+or a resolved form. `below` takes only strings: constructing `Path` first
+drops a `.` on Python 3.11 and 3.12, and that spelling cannot be recovered.
+The agents' side command (`end-updater`) keeps the two argument strings
+from `main` down to `below`, the same way `stop_codex_daemon` already
+handed strings through. `Path` is built only after the check, for the
+directory walk and for `_is_updater`. Callers that still hold a Path
+(`stop_codex_daemon` and `end_updater` from the supervisor) take a string
+from `_raw_path` when it exists, else `os.fspath`; the command path never
+uses that fallback. That split is the same approach as `gitleftovers._names`
+(#2516), which splits the repo path as it came because PurePosixPath would
+drop a `.` before it could be seen. That helper stays private to leftovers
+(it is a pair of strings, `under` and `repo`, and also refuses an empty
+component); the split is not extracted.
+
+**Reason:** a root `/a/../b` with a home under that same spelling was
+accepted, because `relative_to` looks only at the parts below the root and
+leaves the `..` in the root itself out of those parts. After pathlib drops
+a `.`, a root `/a/./b` looks like `/a/b` and would pass the same way. The
+check has to refuse the spelling it was given, or it depends on callers
+never passing such a root and on pathlib keeping the dots in `.parts`.
+
+**Rejected alternatives:**
+- Relying on the callers, as today: a new caller could pass a root with
+  `.` or `..`, and the check would not hold on its own.
+- Normalising or resolving the root first, then checking: `/a/../b` would
+  become `/b` and look plain, so the spelling that contains `..` would be
+  accepted.
+- Checking only `Path.parts` (the previous check, and the first form of
+  this change): on Python 3.13 a `.` is already gone from `.parts`, so
+  `/a/./b` and a trailing `/r/.` would still be accepted.
+- Letting `below` accept a Path and fall back to `os.fspath` when
+  `_raw_path` is absent: on 3.11 and 3.12 the agents' side command had
+  already wrapped the arguments in Path, so the fallback saw the
+  normalised spelling and a root or home of `/r/.` or `/r/./h` was
+  accepted. The command must keep the strings; `below` must not paper
+  over a Path that has already dropped a `.`.
+
 ## A failed size measure does not set sized_at and is retried after a short backoff; a missing scratch is not a failure
 
 **Id:** 1c1344f1-ed32-4621-808d-d4d646ce5ef3
