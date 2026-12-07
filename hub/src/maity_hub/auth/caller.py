@@ -28,21 +28,22 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, update
+from starlette.requests import Request
 
-from maity_hub import availability, clock, ids, read_limits, timing
+from maity_hub import availability, clock, ids, read_limits, request_stats, timing
 from maity_hub import tables as t
 from maity_hub.admin import instance_admin_id_query
 from maity_hub.auth import credentials, nonces, verifiers
 from maity_hub.auth.permitted import Calls
 from maity_hub.cards import open_claims
-from maity_hub.config import DEFAULT_CLI_INSTALL
+from maity_hub.config import DEFAULT_CLI_INSTALL, Settings
 from maity_hub.errors import ApiError, unauthenticated
 from maity_hub.events import Actor
 from maity_hub.net import Origin
@@ -54,11 +55,24 @@ CSRF_HEADER = "x-csrf-token"
 SESSION_IDLE = timedelta(days=14)
 SESSION_ABSOLUTE = timedelta(days=30)
 UNSAFE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
+NO_RAW_PATH = "the server passed no raw request path"
+
+
+def raw_path_of(scope: Mapping[str, Any]) -> bytes:
+    """The request path as sent (the ASGI `raw_path`): what a signature covers (§2.2), the
+    isolation gate compares and the shell splits. A server that passes none, or an empty one,
+    is refused with a `500` naming the cause, never served from the decoded path, where
+    `%2F` is a slash and `/api/v1/m%65` is `/me` (fails closed)."""
+    raw = scope.get("raw_path")
+    if not isinstance(raw, bytes) or not raw:
+        raise ApiError(500, "internal", NO_RAW_PATH)
+    return raw
 
 
 @dataclass(frozen=True)
 class RequestFacts:
-    """What authentication needs from a request, independent of the framework."""
+    """What authentication needs from a request; the checks read only these fields, and
+    `from_scope` is the one place they are taken from the ASGI scope."""
 
     method: str
     raw_path: bytes  # as sent: what a signature covers and the isolation gate compares
@@ -83,6 +97,34 @@ class RequestFacts:
     # and the route's pattern for the read limit's log line (§1.7 "Reads per credential").
     max_reads_env: int | str | None = None
     route: str = "-"
+
+    @classmethod
+    def from_scope(
+        cls, scope: MutableMapping[str, Any], settings: Settings, *, body: bytes = b""
+    ) -> RequestFacts:
+        """The facts of the request `scope` describes, built the same way wherever they are
+        needed: the middleware's pre-check before the body is read (`body` empty there) and
+        every route's authentication after it. `raw_path` as sent (`raw_path_of`, refused when
+        missing); `raw_query` the query as sent, the bytes the middleware keeps in
+        `state["raw_query"]` before it encodes a `+` in `query_string` for the parser, or
+        `query_string` itself before that, so both read the same bytes (§2.2). `route` is the
+        matched route's pattern, `-` before the router has run."""
+        request = Request(scope)
+        state = scope.get("state", {})
+        return cls(
+            method=scope.get("method", ""),
+            raw_path=raw_path_of(scope),
+            path=scope.get("path", ""),
+            raw_query=state.get("raw_query", scope.get("query_string", b"")),
+            headers={k.lower(): v for k, v in request.headers.items()},
+            cookies=dict(request.cookies),
+            body=body,
+            origin=state["origin"],
+            allow_plain_http=settings.allow_plain_http,
+            cli_install=settings.cli_install,
+            max_reads_env=settings.max_reads_per_minute,
+            route=request_stats.route_of(scope),
+        )
 
 
 @dataclass(frozen=True)
