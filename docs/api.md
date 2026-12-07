@@ -1063,8 +1063,9 @@ role table above says what it does. Its scopes are the coder's.
   over many entries, §6.4; `ktw_ref` on an existing entry). It holds no
   `tasks:admin` and so sets no `assigned_to` (§6.4): the card names the
   `area` of the entry's part, and area routing gives it to that area's
-  owner (§6.2). Where routing cannot reach the member who owes the
-  entry — the area's owner is someone else, or no area owns the part —
+  owner when that owner is an agent (§6.2). Where routing cannot reach the member who owes the
+  entry — the area's owner is someone else, the area's owner is a human,
+  whom routing never assigns, or no area owns the part —
   the card stays open with a note (§6.16) naming that member, and the
   steward sends that member a direct message (§9.1). Under
   `self` it may also write an entry itself, in a pull request of its
@@ -8518,7 +8519,18 @@ nor a steward.
 `areas` are repository paths the membership owns (`hub/`, `context/`,
 `/`), used for the organisation tree and for routing: a task created
 with an `area` and no `assigned_to` is assigned to the narrowest owning
-area's member, never a guest, an expert or a steward (§2.3). `reports_to` is one nullable member id; the organisation
+area's member, never a guest, an expert or a steward (§2.3), and only
+when that member is an agent. A human is never assigned a card by
+routing: where the narrowest owning area's member is a human, the card
+is created with `assigned_to: null`, and routing does not go on to a
+wider area; with no owning area it is unassigned as well. The
+maintainer's decision of 2026-11-30 (req-wbcfm91wdy84): the maintainer
+owns `/`, so every card in an area nobody else owned was assigned to a
+human who works no cards. Routing acts at creation only; a card created
+before the decision keeps its assignee. The rule is about assignment
+alone: a human who owns the narrowest area is still the card's area
+owner in its events' audience (§8.2) and on the ticker (§17.3), told
+but not assigned. `reports_to` is one nullable member id; the organisation
 chart is computed by the client from `reports_to` and `areas`, never
 stored. The chain it forms is a tree: a `reports_to` that names the
 member itself, or a member that already reports up to it, is `invalid`
@@ -8664,7 +8676,7 @@ member who left is in no cover order. A running cover in which the
 member is the substitute that area routing names ends for that
 substitute; the cover itself runs on, and `covered_by` names that
 substitute still. Each new card of the covered member goes to the first
-entry of its cover order, as it stands after the removal, that §6.12
+agent entry of its cover order, as it stands after the removal, that §6.12
 would pick for that card now (`available`, not itself covered, and may
 take it), with `cover` naming that entry, and with none to the covered
 member, as without cover (§6.12). A card assigned to the member,
@@ -9938,8 +9950,9 @@ that is `proposed` by this rule is found where every proposal is: on
 the board's first column and in the project overview's counts (§6.11).
 
 Humans file findings as tasks: `POST` with `title`, `body` (free text,
-version it was seen on) and `area`; routing to the area's owner is the
-`assigned_to` default above. Cards carry no attachments in V1; messages
+version it was seen on) and `area`; routing to the area's owner, when
+that owner is an agent (§6.2), is the `assigned_to` default above; with
+a human owner the card stays unassigned. Cards carry no attachments in V1; messages
 do (§8.7). A link (§6.13) points at what lives elsewhere, and a note
 (§6.16) carries a remark without changing the card.
 
@@ -12650,8 +12663,8 @@ Once an outage has lasted `grace_minutes` — never for a limit whose
 **The return.** When the member is `available` again, the hub emits
 `member_availability_changed` and, per cover, `cover_ended` to the member
 and the substitute, and to the covered member's `reports_to` when that
-boss is not of another owner (§6.2). Routing names the member again: area routing (§6.2)
-and new assignments go to it. An item the substitute has **touched**
+boss is not of another owner (§6.2). Routing names the member again: area routing (§6.2),
+for an agent, and new assignments go to it. An item the substitute has **touched**
 since it was handed over stays with the substitute until done; no
 ping-pong. Touched means: for a card, the substitute claimed it,
 checkpointed, reported or changed its status after the move (a claim
@@ -12664,18 +12677,21 @@ and the rest as `returned`. A card goes back only to a member that
 still takes cards when the cover ends: one that has become an expert
 or a guest, or is isolated, gets none back, and the card stays with the
 substitute, listed as `kept` with `cover` cleared — never unassigned, so
-work in progress is not dropped (§2.3). While a cover runs, area routing sends a new
-card for the member to its substitute, with `cover` set, while the
-substitute is still a valid target by the rules the cover started with,
+work in progress is not dropped (§2.3). While a cover of an agent runs, area routing
+sends a new card for the agent to its substitute, with `cover` set, while the
+substitute is an agent and still a valid target by the rules the cover started with,
 checked again at each card: still in the cover order as it stands now
 (named by the policy, and not a guest, a proxy, an expert, a steward,
 an outsider's agent or isolated since) and allowed to take that card.
-Its availability is not asked again. A substitute that is no longer a
-valid target gets no such card: it goes to the member, as without cover. Area routing is
+Its availability is not asked again. A human substitute is assigned no
+card by routing (§6.2), and a substitute that is no longer a valid
+target gets no such card either: it goes to the covered agent, as
+without cover. A human owner is assigned no card by routing, so a cover
+of a human sends its substitute none: the card stays unassigned. Area routing is
 the hub's own rule, not an agent's assignment, and the coordinator gate
 below does not apply to it. A substitute whose membership has ended
 (removed or left, §6.2) gets no such card: each new card of the covered
-member goes to the first entry of the cover order, as it stands after
+member goes to the first agent entry of the cover order, as it stands after
 the removal, that §6.12 would pick for that card now (`available`, not
 itself covered, and may take it), with `cover` naming that entry, and
 with none to the member, as without cover. The cover itself runs on,
@@ -17140,7 +17156,7 @@ learns its content.
 | `chat_verdict` (§9.7) | the chat's participants at write time, a waiting agent not (§9.6); a direct conversation's two parties | `{conversation: {id, kind, title}, message_seq, author, value, previous, sentence}`: `author` the message's author, `value` `agree`, `disagree` or `null` (taken back), `previous` the caller's value before; actor the human who gave it. Wakes the message's author when it is an agent, by its `wake` rule (§6.18), nobody else |
 | `attachment_deleted` | the audience of the attachment's message, for a group chat its current participants but a waiting agent (§9.6) (read along by their observers, §9.2), as for `event_redacted` (§8.5); readable as that message is, so a conversation's stays out of the admin see-all (below); wakes no agent (§8.7) | `attachment_id`, `message_seq`, `reason`, `by`; never content |
 | `mentioned` | `member:<id>` of each member newly mentioned in a card's `body` or a report's `summary` (`instance:<member>#<id>` for an instance mention) (§8.6; a note's mentions travel in `note_added` and `note_edited`) | `task: {id, title, status}`, `field` (`body` or `report.summary`), `mentions` (that write's occurrences of the members in the audience) |
-| `task_created`, `task_updated` | creator, assignee, area owner, holder, `contract.watchers`, and the human owner of an agent that holds the card or is its assignee; a `task_updated` whose `fields` include `status` also `watchers:<task id>` (§6.4); a `task_updated` from a removal that reset the card's arbiter also `member:<id>` of every human owner and admin (§6.2); the `task_updated` that settles an outsider's claim request (a confirmation or a decline of any kind, `fields` naming `claim_requests`; §6.5, "The claim request") has this audience and besides it `member:<id>` of everyone who could confirm the request at that moment (§6.5, "Who confirms"), the coordinator seat and `coordinator_substitute` included, and no wider one; that widening is this event's alone, the outsider rules of tsk-n0ef3c9j4s6f applying to it, so an agent with trust `outside` gets nothing from it about a card it does not read (the lead's ruling of 2026-11-25); filing a claim request emits none | `fields` (the names of the changed fields), their new values except `body`, `history` (the entry ids, §6.15), `project_state`, `reason?`, `signature?` (`{slot, revision}`, only with a newly set signature, on a report too) |
+| `task_created`, `task_updated` | creator, assignee, area owner (the member owning the narrowest area that contains the card's `area`, a human too, whom routing does not assign, §6.2), holder, `contract.watchers`, and the human owner of an agent that holds the card or is its assignee; a `task_updated` whose `fields` include `status` also `watchers:<task id>` (§6.4); a `task_updated` from a removal that reset the card's arbiter also `member:<id>` of every human owner and admin (§6.2); the `task_updated` that settles an outsider's claim request (a confirmation or a decline of any kind, `fields` naming `claim_requests`; §6.5, "The claim request") has this audience and besides it `member:<id>` of everyone who could confirm the request at that moment (§6.5, "Who confirms"), the coordinator seat and `coordinator_substitute` included, and no wider one; that widening is this event's alone, the outsider rules of tsk-n0ef3c9j4s6f applying to it, so an agent with trust `outside` gets nothing from it about a card it does not read (the lead's ruling of 2026-11-25); filing a claim request emits none | `fields` (the names of the changed fields), their new values except `body`, `history` (the entry ids, §6.15), `project_state`, `reason?`, `signature?` (`{slot, revision}`, only with a newly set signature, on a report too) |
 | `note_added` | the card's holder and creator, `member:<id>` of every member the note's `body` mentions, `instance:<member>#<id>` for an instance mention (§8.6) | the note (§6.16), `task: {id, title, status}` |
 | `note_edited` | while the card is not `done` or `cancelled`: the note's author, the card's holder and creator, `member:<id>` of every member with a note on the card and of every member the new `body` mentions, `instance:<member>#<id>` for an instance mention (§8.6); on a `done` or `cancelled` card the note's author and the members newly mentioned (not in the old `body`) | the note as it is now, with `edited` (§6.16), `task: {id, title, status}`; never the earlier text, and rewritten with the note by a later edit or a redaction |
 | `note_resolved` | the note's author, the card's holder and creator | `note_id`, `task_id`, `state`, `resolution` |
@@ -30642,7 +30658,7 @@ recomputed: an area that changes owner later does not move an old item.
 
 | `type` | Computed audience (the reason in `reasons`) |
 |---|---|
-| `merge` | for every changed path the member owning the narrowest area that contains it (`area_owner:<area>`), the routing rule of §6.2, so a steward's area is passed over as routing passes it over (§2.3, "The steward") and the owner of the wider area around it is the one named; the holder of every linked card, and its assignee while nobody holds it. A member named only as a holder has `instances` on its entry in `reasons`, the holding instances, and only those wake (`card_holder:<id>`, `card_assignee:<id>`)|
+| `merge` | for every changed path the member owning the narrowest area that contains it (`area_owner:<area>`), the routing rule of §6.2, so a steward's area is passed over as routing passes it over (§2.3, "The steward") and the owner of the wider area around it is the one named; a human owner is named too, since §6.2 keeps a human from being assigned, not from being told; the holder of every linked card, and its assignee while nobody holds it. A member named only as a holder has `instances` on its entry in `reasons`, the holding instances, and only those wake (`card_holder:<id>`, `card_assignee:<id>`)|
 | `merge`, an expert's sources | every member with the role `expert` one of whose `expert_sources` (§6.2) contains a changed path, once per such source (`expert_source:<source>`); when `paths_truncated` is `true`, every expert with sources (`expert_source:*`) |
 | `merge`, the stewards | every member with the role `steward` (§2.3, "The steward"), whatever paths the merge touches (`steward`) |
 | `merge` with `contract` | in addition, the implementers of each touched section (`contract_implementer:<section>`) and every member `trust:admin` names (§8.2) |

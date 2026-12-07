@@ -598,15 +598,16 @@ def routed(
 ) -> tuple[int | None, dict[str, Any] | None]:
     """Area routing while a cover runs (§6.12). Returns the assignee and the card's cover.
 
-    A new card for the covered member goes to its substitute while the substitute is still
-    a valid target by the rules the cover started with: in the cover order as it stands now
-    (`cover_order`: still named by the policy, and `may_substitute`, so not a guest, an
-    expert, a steward, a proxy, an outsider's agent or isolated since) and allowed to take
-    this card (`may_take_card`). Its availability is not asked again: the cover does not
-    move with the substitute's every outage. A substitute no longer valid gets no card: it
-    goes to the covered member, as without cover. When the substitute's membership has
-    ended, the cover itself runs on (`cover_by` stays who it started with) and the card
-    goes to the first entry of the cover order, as it stands now, that is available, not
+    A new card for the covered member goes to its substitute while the substitute is an
+    agent and still a valid target by the rules the cover started with: in the cover order
+    as it stands now (`cover_order`: still named by the policy, and `may_substitute`, so not
+    a guest, an expert, a steward, a proxy, an outsider's agent or isolated since) and
+    allowed to take this card (`may_take_card`). Its availability is not asked again: the
+    cover does not move with the substitute's every outage. Routing assigns no human
+    (§6.2), so a human substitute, like a substitute no longer valid, gets no card: it goes
+    to the covered member, as without cover. When the substitute's membership has ended,
+    the cover itself runs on (`cover_by` stays who it started with) and the card goes to
+    the first agent entry of the cover order, as it stands now, that is available, not
     itself covered, and may take the card; with no such entry to the covered member.
 
     `card` is the card that does not exist yet, as the caller states it: an empty `id`
@@ -620,6 +621,8 @@ def routed(
     sub = conn.execute(select(t.membership).where(t.membership.c.id == row.cover_by)).one()
     project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
     if sub.removed_at is None:
+        if sub.agent_id is None:
+            return membership_id, None  # a human is assigned no card by routing (§6.2)
         # Trust, role, isolation and the policy may have changed since the cover started;
         # most of those changes wait for no cover (§2.3), so the check is here, at use.
         still = any(m.id == sub.id for m in cover_order(conn, project, row))
@@ -630,7 +633,7 @@ def routed(
     # `substitutes` list (`availability.drop_substitute`); walk what remains.
     ready = available(conn, project, cover_order(conn, project, row), clock.now())
     for entry in ready:
-        if may_take_card(conn, project, card, entry):
+        if entry.agent_id is not None and may_take_card(conn, project, card, entry):
             return entry.id, _assignment_cover(row, entry)
     return membership_id, None
 

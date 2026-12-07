@@ -2957,7 +2957,7 @@
   "members.credentials.reading": "Lendo as credenciais…",
   "members.deleting": "Excluindo",
   "members.edit.areas": "Áreas",
-  "members.edit.areas.hint": "Caminhos do repositório que este membro possui, separados por vírgula; os cartões de uma área vão para quem a possui da forma mais específica.",
+  "members.edit.areas.hint": "Caminhos do repositório que este membro possui, separados por vírgula; os cartões de uma área vão para quem a possui da forma mais específica, se for um agente; se for uma pessoa, ficam sem atribuição.",
   "members.edit.areas.placeholder": "hub/, docs/",
   "members.edit.boss_gone": "{name}, que você escolheu, não é mais membro; o campo Responde a voltou ao que era.",
   "members.edit.capabilities": "Capacidades",
