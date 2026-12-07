@@ -5,7 +5,9 @@ item 14). Standard library only; run from `cli/` (`make split-check BASE=<commit
 assignments, each with its decorators and the comment lines above it) are compared with those of
 the client's modules in the working tree (cli.py, session.py, parser.py, commands/*.py):
 
-- every definition of BASE has exactly one home, and its text there is byte-identical;
+- every definition of BASE has exactly one home, and its text there is byte-identical (cut
+  into lines as Python counts them, newlines untranslated);
+- the package initializer commands/__init__.py holds a docstring at most;
 - no module has a definition that BASE did not have (imports, module docstrings and cli.py's
   `__all__`, the list of what it re-exports, aside);
 - every `cli.<name>` the tests read, and every `maity_cli.<name>` maity_runner reads, is still
@@ -31,6 +33,7 @@ import ast
 import difflib
 import importlib
 import os
+import re
 import subprocess
 import sys
 import types
@@ -92,10 +95,38 @@ def is_docstring(node: ast.stmt) -> bool:
     )
 
 
+LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def physical_lines(source: str) -> list[str]:
+    """The source's lines as Python counts them (`lineno`): ended only by \\n, \\r\\n or \\r.
+    Not `str.splitlines`, which also ends a line at U+2028, U+0085 and other characters
+    Python keeps inside one line (in a string or a comment), and would shift every slice."""
+    lines: list[str] = []
+    start = 0
+    for end in LINE_END.finditer(source):
+        lines.append(source[start : end.end()])
+        start = end.end()
+    if start < len(source):
+        lines.append(source[start:])
+    return lines
+
+
+def initializer_findings(path: Path) -> list[str]:
+    """The package initializer may hold a docstring and nothing else: code there would be
+    code the comparison with BASE never sees."""
+    tree = ast.parse(source_of(path))
+    body = tree.body[1:] if tree.body and is_docstring(tree.body[0]) else tree.body
+    return [
+        f"{path.name}:{node.lineno}: a top-level {type(node).__name__} in the package initializer"
+        for node in body
+    ]
+
+
 def segments(source: str, where: str) -> tuple[list[Segment], list[str]]:
     """The module's top-level definitions, and a finding for every other kind of statement."""
     tree = ast.parse(source)
-    lines = source.splitlines(keepends=True)
+    lines = physical_lines(source)
     found: list[Segment] = []
     problems: list[str] = []
     previous_end = 0
@@ -121,14 +152,17 @@ def segments(source: str, where: str) -> tuple[list[Segment], list[str]]:
     return found, problems
 
 
-def git(*args: str) -> str:
-    return subprocess.run(
-        ["git", *args], cwd=CLI, check=True, capture_output=True, text=True
-    ).stdout
-
-
 def old_source(base: str) -> str:
-    return git("show", f"{base}:{OLD_PATH}")
+    """cli.py at BASE, its bytes decoded as they are (no newline translation)."""
+    shown = subprocess.run(
+        ["git", "show", f"{base}:{OLD_PATH}"], cwd=CLI, check=True, capture_output=True
+    )
+    return shown.stdout.decode("utf-8")
+
+
+def source_of(path: Path) -> str:
+    """A module's bytes decoded as they are: `read_text` would turn \\r\\n into \\n."""
+    return path.read_bytes().decode("utf-8")
 
 
 def bindings(source: str) -> set[str]:
@@ -186,10 +220,13 @@ def check(base: str) -> int:
     findings: list[str] = []
     old, problems = segments(old_source(base), f"cli.py@{base}")
     findings += problems
+    initializer = PACKAGE / "commands" / "__init__.py"
+    if initializer.is_file():
+        findings += initializer_findings(initializer)
     homes: dict[tuple[str, ...], list[tuple[str, Segment]]] = {}
     texts: dict[str, str] = {}
     for module, path in modules().items():
-        texts[module] = path.read_text(encoding="utf-8")
+        texts[module] = source_of(path)
         found, problems = segments(texts[module], str(path.relative_to(CLI)))
         findings += problems
         for segment in found:
@@ -267,7 +304,7 @@ def deps(wanted: list[str]) -> int:
     defined: dict[str, str] = {}
     trees: dict[str, ast.Module] = {}
     for module, path in modules().items():
-        trees[module] = ast.parse(path.read_text(encoding="utf-8"))
+        trees[module] = ast.parse(source_of(path))
         for node in trees[module].body:
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 for name in bound_names(node):
@@ -289,7 +326,7 @@ def deps(wanted: list[str]) -> int:
 
 def ranges(module: str) -> int:
     path = modules()[module]
-    found, _ = segments(path.read_text(encoding="utf-8"), str(path))
+    found, _ = segments(source_of(path), str(path))
     for segment in found:
         print(f"{segment.first} {segment.last} {','.join(segment.names)}")
     return 0

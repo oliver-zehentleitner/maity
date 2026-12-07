@@ -20,8 +20,9 @@ typecheck:
 	$(PY) -m mypy $(SOURCES)
 	$(PY) -m mypy --platform win32 --follow-imports=silent src/maity/winacl.py src/maity/state.py
 
+# TESTS: some test files only (`make test TESTS="tests/test_cli_split.py"`); the whole suite without.
 test:
-	$(PY) -m pytest -q
+	$(PY) -m pytest -q $(TESTS)
 
 # tools/split_check.py: that code moved out of src/maity/cli.py since BASE is moved unchanged,
 # with the same help and routing (`make split-check BASE=<commit>`); `split-deps` lists what each

@@ -154,9 +154,11 @@ def test_each_module_of_the_client_imports_on_its_own(module: str) -> None:
 def patchable(module: str) -> set[str]:
     """The names `module` binds at its top level and its own code also reads: a monkeypatch on
     one reaches that code. A name it only re-exports (bound by an import, read nowhere in it)
-    is not among them: patching it there reaches no caller."""
+    is not among them: patching it there reaches no caller. Empty for a module that does not
+    exist."""
     spec = importlib.util.find_spec(module)
-    assert spec is not None and spec.origin is not None
+    if spec is None or spec.origin is None:
+        return set()
     tree = ast.parse(Path(spec.origin).read_text(encoding="utf-8"))
     bound: set[str] = set()
     for node in tree.body:
@@ -171,38 +173,105 @@ def patchable(module: str) -> set[str]:
     return bound & read
 
 
-def test_a_monkeypatch_on_the_client_reaches_the_code_it_patches() -> None:
-    """`monkeypatch.setattr(module, "name", …)` on a client module names something the module
-    binds and its own code reads, and never with raising=False: a patch of a name the module
-    only re-exports, or of one it no longer has, would test nothing."""
-    found = []
-    for path in sorted(TESTS.glob("test_*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        aliases: dict[str, str] = {}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                for alias in node.names:
-                    if CLIENT.fullmatch(f"{node.module}.{alias.name}"):
-                        aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.asname and CLIENT.fullmatch(alias.name):
-                        aliases[alias.asname] = alias.name
-        for node in ast.walk(tree):
-            if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "setattr"
-                and len(node.args) >= 2
-                and isinstance(node.args[0], ast.Name)
-                and node.args[0].id in aliases
-                and isinstance(node.args[1], ast.Constant)
-                and isinstance(node.args[1].value, str)
-            ):
+def _dotted(node: ast.expr) -> str | None:
+    """`a.b.c` written as names and attributes, as text; None for anything else."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        head = _dotted(node.value)
+        return f"{head}.{node.attr}" if head is not None else None
+    return None
+
+
+def patch_findings(source: str, where: str) -> tuple[int, list[str]]:
+    """The monkeypatches on client modules in a test's `source`, and what is wrong with them.
+    Both forms of `setattr`: a module object and a name (`setattr(cli, "x", value)`, the module
+    imported under any name, or written dotted, `maity.cli`), and a dotted string
+    (`setattr("maity.cli.x", value)`). Each must name something the module binds and reads,
+    and must not pass `raising`, by keyword or by position."""
+    tree = ast.parse(source)
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                if CLIENT.fullmatch(f"{node.module}.{alias.name}"):
+                    aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname and CLIENT.fullmatch(alias.name):
+                    aliases[alias.asname] = alias.name
+    count, findings = 0, []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "setattr"
+            and node.args
+        ):
+            continue
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            module, _, name = first.value.rpartition(".")
+            positional = 2  # target, value
+        else:
+            dotted = _dotted(first)
+            module = aliases.get(dotted, dotted) if dotted is not None else ""
+            second = node.args[1] if len(node.args) > 1 else None
+            if not (isinstance(second, ast.Constant) and isinstance(second.value, str)):
                 continue
-            module, name = aliases[node.args[0].id], node.args[1].value
-            where = f"{path.name}:{node.lineno}"
-            found.append(where)
-            assert not any(k.arg == "raising" for k in node.keywords), where
-            assert name in patchable(module), f"{where}: no code in {module} reads its {name}"
-    assert found  # the check sees the patches it is about
+            name, positional = second.value, 3  # target, name, value
+        if not CLIENT.fullmatch(module):
+            continue
+        count += 1
+        at = f"{where}:{node.lineno}"
+        if len(node.args) > positional or any(k.arg == "raising" for k in node.keywords):
+            findings.append(f"{at}: passes raising")
+        if name not in patchable(module):
+            findings.append(f"{at}: no code in {module} reads a {name} of its own")
+    return count, findings
+
+
+def test_a_monkeypatch_on_the_client_reaches_the_code_it_patches() -> None:
+    """A monkeypatch on a client module names something the module binds and its own code
+    reads, and never passes raising: a patch of a name the module only re-exports, or of one
+    it no longer has, would test nothing."""
+    total, findings = 0, list[str]()
+    for path in sorted(TESTS.glob("test_*.py")):
+        count, found = patch_findings(path.read_text(encoding="utf-8"), path.name)
+        total, findings = total + count, findings + found
+    assert findings == []
+    assert total  # the check sees the patches it is about
+
+
+@pytest.mark.parametrize(
+    ("line", "finding"),
+    [
+        # A re-export: cli.py binds ProjectClient only to hand it on, no code there reads it.
+        ('monkeypatch.setattr("maity.cli.ProjectClient", object)', "reads a ProjectClient"),
+        ('monkeypatch.setattr(cli, "ProjectClient", object)', "reads a ProjectClient"),
+        ('monkeypatch.setattr(maity.cli, "ProjectClient", object)', "reads a ProjectClient"),
+        ('monkeypatch.setattr("maity.cli.no_such_name", 1, raising=False)', "passes raising"),
+        ('monkeypatch.setattr("maity.cli.no_such_name", 1, raising=False)', "no_such_name"),
+        ('monkeypatch.setattr("maity.session.time", object(), False)', "passes raising"),
+        ('monkeypatch.setattr(cli, "_main", print, False)', "passes raising"),
+        ('monkeypatch.setattr(core, "time", object(), raising=True)', "passes raising"),
+    ],
+)
+def test_the_patch_guard_finds_what_reaches_nothing(line: str, finding: str) -> None:
+    source = f"import maity.cli\nfrom maity import cli\nfrom maity import session as core\n{line}\n"
+    count, findings = patch_findings(source, "t.py")
+    assert count == 1
+    assert any(finding in f for f in findings), findings
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'monkeypatch.setattr("maity.session.time", object())',
+        'monkeypatch.setattr(core, "time", object())',
+        'monkeypatch.setattr(cli, "_main", print)',
+    ],
+)
+def test_the_patch_guard_passes_a_patch_that_reaches_its_code(line: str) -> None:
+    source = f"from maity import cli\nfrom maity import session as core\n{line}\n"
+    assert patch_findings(source, "t.py") == (1, [])
