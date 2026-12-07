@@ -205,11 +205,13 @@ def test_the_hub_refuses_every_request_without_a_raw_path(
 def _driven(
     client: Any, path: str, raw_path: bytes | None, query: bytes
 ) -> tuple[int, dict[bytes, bytes]]:
-    """A GET driven at the hub itself, its body never read: the status and the headers."""
+    """A GET driven at the hub itself, its body never read when the query is refused: the
+    status and the headers."""
     sent: list[dict[str, Any]] = []
 
     async def receive() -> dict[str, object]:
-        raise AssertionError("the body was read")
+        assert not query, "the body was read"
+        return {"type": "http.request", "body": b"", "more_body": False}
 
     async def send(message: dict[str, Any]) -> None:
         sent.append(message)
@@ -248,17 +250,39 @@ def test_a_credential_in_the_query_is_answered_and_revoked_before_a_missing_raw_
     assert reason == "leaked_in_payload"
 
 
-def test_a_refusal_before_the_path_is_read_keeps_the_web_version_of_an_api_path(
-    make_client: ClientFactory,
+@pytest.mark.parametrize(
+    ("raw_path", "path"),
+    [
+        (b"/api/v1/health", "/api/v1/health"),
+        # An encoded unreserved letter in the prefix: the server decodes it to `/api/v1/…`.
+        (b"/%61pi/v1/health", "/api/v1/health"),
+        (b"/api/%761/health", "/api/v1/health"),
+        (b"/api%2Fv1/health", "/api/v1/health"),
+        (b"/landing", "/landing"),
+        (b"/%6Canding", "/landing"),
+    ],
+)
+def test_a_refusal_before_the_path_is_read_carries_the_web_version_an_ordinary_answer_does(
+    make_client: ClientFactory, raw_path: bytes, path: str
 ) -> None:
     """`Maity-Web-Version` is on every answer under `/api/v1/` (§1.1): the query's refusal,
-    answered before the decoded path is read, takes it from the path as sent, the same value
-    as any other API answer."""
+    answered before the decoded path is read, decides it on the raw path decoded as the server
+    decodes it into `path`, so it carries the header exactly when an ordinary answer to the same
+    request does, whatever the spelling."""
     client = make_client()
-    usual = client.get("/api/v1/health").headers.get("maity-web-version")
-    status, headers = _driven(client, "/api/v1/health", b"/api/v1/health", b"x=" + DUMMY)
+    _, ordinary = _driven(client, path, raw_path, b"")
+    status, refused = _driven(client, path, raw_path, b"x=" + DUMMY)
+    assert (status, refused[b"maity-error"]) == (400, b"credential_in_payload")
+    assert refused.get(b"maity-web-version") == ordinary.get(b"maity-web-version")
+    assert (b"maity-web-version" in refused) == path.startswith("/api/v1/")
+
+
+@pytest.mark.parametrize("raw_path", [b"/api/v1/\xff\xfe", b"/api/v1/%FF%C3", b"/\xc3\xa4/x"])
+def test_a_raw_path_that_is_not_ascii_or_not_utf_8_does_not_break_the_early_refusal(
+    make_client: ClientFactory, raw_path: bytes
+) -> None:
+    """A byte outside ASCII or an escape that is no UTF-8 in the raw path: the query's refusal
+    still answers, and chooses the header without failing."""
+    status, headers = _driven(make_client(), "/api/v1/x", raw_path, b"x=" + DUMMY)
     assert (status, headers[b"maity-error"]) == (400, b"credential_in_payload")
-    assert usual is not None  # the test hub serves a dashboard
-    assert headers.get(b"maity-web-version") == usual.encode()
-    status, headers = _driven(client, "/landing", b"/landing", b"x=" + DUMMY)
-    assert status == 400 and b"maity-web-version" not in headers
+    assert (b"maity-web-version" in headers) == raw_path.startswith(b"/api/v1/")

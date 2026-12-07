@@ -18,7 +18,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
-from urllib.parse import unquote_to_bytes
+from urllib.parse import unquote, unquote_to_bytes
 
 from sqlalchemy import Engine
 from sqlalchemy.exc import InterfaceError, OperationalError
@@ -182,10 +182,11 @@ class HubMiddleware:
         async def refusing() -> Send:
             """The `send` of a refusal answered before the decoded path is read: every header
             of §1.1 that needs no path (`Maity-Server-Time`, `no-store`, `nosniff`, HSTS), and
-            `Maity-Web-Version` when the path as sent is under `/api/v1/`; without a raw path
-            there is none to tell it by."""
+            `Maity-Web-Version` when the raw path, decoded as the server decodes it into `path`,
+            is under `/api/v1/` (`_header_path`); without a raw path there is none to tell it
+            by. Only this header is chosen from it: nothing is signed or routed by it."""
             raw = scope.get("raw_path")
-            sent = raw.decode("latin-1") if isinstance(raw, bytes) and raw else None
+            sent = _header_path(raw) if isinstance(raw, bytes) and raw else None
             web = None if sent is None else await self._web_version(scope, sent, on_join_host)
             return _noting_refusal(_with_headers(send, hsts=hsts, web=web), scope["state"])
 
@@ -593,6 +594,15 @@ def _content_length(scope: Scope) -> int | None:
             except ValueError:
                 return None
     return None
+
+
+def _header_path(raw_path: bytes) -> str:
+    """`raw_path` decoded as uvicorn decodes it into `scope["path"]` (`unquote` of the ASCII
+    text, `protocols/http/h11_impl.py` and `httptools_impl.py`), so an early refusal chooses
+    `Maity-Web-Version` on the same path an ordinary answer does: `/%61pi/v1/…` is under
+    `/api/v1/`. A byte outside ASCII, which uvicorn never passes, is read as Latin-1 instead of
+    failing; `unquote` replaces what is not UTF-8. For that header only."""
+    return unquote(raw_path.decode("latin-1"))
 
 
 def _unrouted(scope: Scope) -> bool:
