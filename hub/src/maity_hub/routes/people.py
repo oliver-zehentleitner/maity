@@ -149,7 +149,7 @@ def _person(conn: Connection, request: Request, caller: Any, human: Any) -> dict
 
 
 def _agents(conn: Connection, caller: Any, human: Any) -> list[dict[str, Any]]:
-    """The agents the person's agents page lists, in its order and by its rule (§6.27, §16.9):
+    """The agents the person's page lists, in its order and by its rule (§6.27, §16.9):
     the caller's own handle answers the same list a visitor sees. A listed agent's picture is
     public (§6.10): `avatar_url` is the image's address where the caller may read it, its
     public address otherwise."""

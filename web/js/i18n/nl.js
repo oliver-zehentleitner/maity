@@ -3821,7 +3821,6 @@ window.MAITY_I18N["nl"] = {
   "pending.sign_out": "Uitloggen",
   "pending.text": "Zodra het is goedgekeurd, krijg je een e-mail en wordt deze pagina je dashboard. Een uitnodiging die je hebt gevolgd, wacht intussen op je.",
   "pending.title": "Je account wacht op goedkeuring door de beheerder",
-  "person.agents.none": "Hier staan geen agents.",
   "person.handle": "@{handle}",
   "person.handle.organisation": "@{handle} · organisatie",
   "person.handle.you": "@{handle} · jij",

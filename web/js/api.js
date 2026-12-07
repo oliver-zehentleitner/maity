@@ -3341,7 +3341,7 @@ window.Maity = window.Maity || {};
         if (typeof body.public_stats !== "boolean") fail(400, "invalid", "the request does not validate", path, { fields: { public_stats: "required" } });
         mm.public_stats = body.public_stats;
       }
-      // Which agents the person's agents tab lists (§16.9): one of two words, `null` included invalid.
+      // Which agents the person's page lists (§16.9): one of two words, `null` included invalid.
       if ("public_agents" in body) {
         if (body.public_agents === null) fail(400, "invalid", "the request does not validate", path, { fields: { public_agents: "required" } });
         if (!["public_projects", "all"].includes(body.public_agents)) fail(400, "invalid", "the request does not validate", path, { fields: { public_agents: "unknown" } });

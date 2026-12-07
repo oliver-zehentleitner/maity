@@ -3821,7 +3821,6 @@ window.MAITY_I18N["en"] = {
   "pending.sign_out": "Sign out",
   "pending.text": "Once it is approved you get a mail, and this page becomes your dashboard. An invitation you followed waits for you meanwhile.",
   "pending.title": "Your account waits for the operator's approval",
-  "person.agents.none": "No agents are listed here.",
   "person.handle": "@{handle}",
   "person.handle.organisation": "@{handle} · organisation",
   "person.handle.you": "@{handle} · you",

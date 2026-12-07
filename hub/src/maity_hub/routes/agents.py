@@ -238,7 +238,7 @@ def patch_agent(
             )
         if "display_name" in values:  # a text shown on public pages is replaced at once (§16.9)
             public_projects.touch_of_agent(conn, agent_id)
-            public_people.touch_owner_of(conn, agent_id)  # its owner's agents page lists it
+            public_people.touch_owner_of(conn, agent_id)  # its owner's page lists it
         if "avatar_motif" in given:  # the owner's change: the event names no actor (§6.10)
             avatars.choose_motif(conn, agent_id, body.avatar_motif, caller)
         return idempotency.Outcome(200, "agent", agent_id, load_agent(conn, agent_id))

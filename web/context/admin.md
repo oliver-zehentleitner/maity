@@ -459,7 +459,8 @@ looked like a broken preview: the tab opened and closed at once.
 would need three saves the admin does not see. Checking registration by
 the real PATCH, which saves on success. Moving the landing editor onto
 the shared part in the same change: its import also takes one page of
-several and redraws the section list, so it keeps its own for now.
+several and redraws the section list, so it kept its own until
+tsk-tpm9f3ct6nnz moved it onto the part (above).
 
 ## The landing editor keeps its own copy of the hub's list of agents, and smoke compares the two
 

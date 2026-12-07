@@ -224,8 +224,8 @@ def online(
 
 def _members_of(conn: Connection, project_ids: list[str]) -> list[tuple[str, str]]:
     """The person and agent pages of the active members of these projects, and the person
-    pages of their agents' owners: the agents page shows an agent's model and harness (§16.9,
-    "A person's agents")."""
+    pages of their agents' owners: a person's page lists each agent with its model and harness
+    (§16.9, "A person's agents")."""
     from maity_hub import public_agents, public_people
 
     if not project_ids:

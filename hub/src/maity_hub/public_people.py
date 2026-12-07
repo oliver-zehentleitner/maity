@@ -111,7 +111,7 @@ def any_online(conn: Connection, membership_ids: list[int]) -> bool:
 
 
 class ListedAgent(NamedTuple):
-    """An agent the person's agents page lists (§16.9): its page's path, the roles of the
+    """An agent the person's page lists (§16.9): its own page's path, the roles of the
     public projects that page lists and the model and harness it shows; `None`, `[]`, `None`
     and `None` for an agent without a page, which shows only its name and handle."""
 
@@ -124,7 +124,7 @@ class ListedAgent(NamedTuple):
 
 
 def listed_agents(conn: Connection, human: Any) -> list[ListedAgent]:
-    """The agents the person's agents page lists, by handle (§16.9, "A person's agents"):
+    """The agents the person's page lists, by handle (§16.9, "A person's agents"):
     those that have a page, and under `public_agents: all` also every other one with an active
     membership in any project; never a deleted one or one held by moderation. Nothing while the
     person has no page. One list for the page, the visitors' route and `GET /people`, so they

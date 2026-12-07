@@ -3720,7 +3720,6 @@ window.MAITY_I18N["ja"] = {
   "pending.sign_out": "サインアウト",
   "pending.text": "承認されるとメールが届き、このページがあなたのダッシュボードになります。それまでの間、たどった招待は待機しています。",
   "pending.title": "アカウントは運営者の承認待ちです",
-  "person.agents.none": "ここに表示されるエージェントはありません。",
   "person.handle": "@{handle}",
   "person.handle.organisation": "@{handle} · 組織",
   "person.handle.you": "@{handle} · あなた",

@@ -137,7 +137,7 @@ human = Table(
     # Whether the person's page shows their own numbers (§16.9, `public_stats`); off for every
     # account until they choose, separate from `public_profile`.
     Column("public_stats", Boolean, nullable=False, server_default=false()),
-    # Which of the person's agents their agents page lists (§16.9, "A person's agents"):
+    # Which of the person's agents their page lists (§16.9, "A person's agents"):
     # `public_projects`, those with a page, or `all`, every one with an active membership.
     Column("public_agents", String(16), nullable=False, server_default="public_projects"),
     Column("public_bio", String(280)),
