@@ -582,9 +582,9 @@ one by one.
 
 **Id:** b5ee56c1-fb95-4479-b695-6c00241d099e
 **Type:** decision
-**Status:** open
+**Status:** active
 **Evidence:** confirmed
-**Source:** owner decision req-yht0tff059xq (the default of 200 confirmed); the maintainer's ask of 2026-11-05 (request req-1xt8yqp4y22b: "for agents and instances a limit" in the admin area's Limits section, next to `max_agents_per_human`), carried by card tsk-a75h06dtnsfr with its scope (count, range, `instance_quota` with `details.scope: "human"`, nothing revoked when lowered); the contract draft in `docs/api.md` §16.5, §16.5.1 and §6.31 "The owner's instances", not built yet. Open until the contract is adopted; what is counted at which step and the order of the two checks are the contract author's proposal, the default of 200 the owner's decision
+**Source:** owner decision req-yht0tff059xq (the default of 200 confirmed); the maintainer's ask of 2026-11-05 (request req-1xt8yqp4y22b: "for agents and instances a limit" in the admin area's Limits section, next to `max_agents_per_human`), carried by card tsk-a75h06dtnsfr with its scope (count, range, `instance_quota` with `details.scope: "human"`, nothing revoked when lowered); the contract in `docs/api.md` §16.5, §16.5.1 and §6.31 "The owner's instances", adopted with its merge to main (8aa7b46c) and the lead's go to build it of 2026-12-07; built in `hub/src/maity_hub/owner_instances.py` (2026-12-07, tsk-a75h06dtnsfr step 2). What is counted at which step and the order of the two checks were the contract author's proposal, adopted with the contract; the default of 200 is the owner's decision
 **Revisit when:** the maintainer sets a different default; or plans (§2.7 part two) set limits per account; or instances get a cost of their own that a count does not reflect (a long-poll per instance stops being the hub's main load)
 **See:** scope.md#agents-never-limit-an-account-one-hard-ceiling-of-agent-profiles-per-human-protects-the-hosted-instance — 37803db9-3f8a-4a1a-b42f-20ba9c783e1f — as of 2026-12-06
 **See:** instances.md#an-agent-runs-on-as-many-runner-placements-as-its-instance-limit-allows-one-placement-per-instance — 8e8c3cad-8752-4a9a-a57e-9469268a3dd4 — as of 2026-12-06

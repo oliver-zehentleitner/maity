@@ -27231,6 +27231,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(lmPatches.slice(1)) === JSON.stringify([{ max_agents_per_human: "unlimited" }, { max_agents_per_human: null }])
     && byId("limits-max_agents_per_human-mode").value === "default",
     "limits: no limit is sent as unlimited, the default as null " + JSON.stringify(lmPatches));
+  // The live instances of all the agents one person owns (§16.5, tsk-a75h06dtnsfr): a field of its own beside the profiles.
+  expect(byId("limits-max_instances_per_human-mode").value === "default" && byId("limits-max_instances_per_human").hidden
+    && text(lmSection()).includes("Agent instances per person"), "limits: the instances per person, at the default");
+  byId("limits-max_instances_per_human-mode").value = "number"; byId("limits-max_instances_per_human-mode").dispatch("change");
+  byId("limits-max_instances_per_human").value = "300";
+  await lmSubmit();
+  expect(JSON.stringify(lmPatches[lmPatches.length - 1]) === JSON.stringify({ max_instances_per_human: 300 }) && text(lmSection()).includes("Saved."),
+    "limits: the instances per person are sent alone " + JSON.stringify(lmPatches));
+  byId("limits-max_instances_per_human-mode").value = "default"; byId("limits-max_instances_per_human-mode").dispatch("change");
+  await lmSubmit();
+  expect(JSON.stringify(lmPatches[lmPatches.length - 1]) === JSON.stringify({ max_instances_per_human: null }),
+    "limits: the instances per person back to the default as null");
+  lmPatches.splice(lmPatches.length - 2, 2); // the checks below count the patches of the other fields
   // The attachment storage of the whole hub (§16.5, tsk-qa9r26kb2teq): in GiB here, bytes for the hub, what is stored now said.
   expect(byId("limits-max_attachment_storage-mode").value === "default" && text(lmSection()).includes("Stored now: 700 MiB.")
     && text(lmSection()).includes("Attachment storage of the hub"), "limits: the hub's attachment storage, unlimited by default, with what is stored now (below 1 GiB in MiB)");

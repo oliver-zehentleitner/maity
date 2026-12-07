@@ -1335,6 +1335,7 @@ window.MAITY_I18N["de"] = {
   "error.insecure_transport": "Dafür ist eine sichere Verbindung (HTTPS) nötig.",
   "error.instance_assigned": "Diese Karte ist einer anderen Instanz zugewiesen.",
   "error.instance_quota": "Dieses Mitglied hat schon so viele laufende Instanzen wie erlaubt.",
+  "error.instance_quota.human": "Der Besitzer der Agents betreibt schon so viele Agent-Instanzen, wie dieser Hub einem Menschen erlaubt.",
   "error.internal": "Auf dem Hub ist etwas schiefgegangen.",
   "error.invalid": "Einiges von dem, was du eingegeben hast, ist ungültig.",
   "error.invalid_transition": "Von ihrem jetzigen Status aus kann eine Karte nicht in diesen Status wechseln.",
@@ -2612,6 +2613,12 @@ window.MAITY_I18N["de"] = {
   "limits.error.invalid_storage": "Eine ganze Zahl an GiB von 1 bis 1048576.",
   "limits.error.read_only": "Dieser Wert wird vom Hub gezählt und kann nicht gesetzt werden.",
   "limits.error.unknown": "Kein Limit, das dieser Hub kennt.",
+  "limits.instances.at": {
+    "one": "{count} Mensch hat dieses Limit erreicht oder überschritten.",
+    "other": "{count} Menschen haben dieses Limit erreicht oder überschritten."
+  },
+  "limits.instances.hint": "Laufende Instanzen aller Agent-Profile, die einem Menschen gehören, über alle Projekte, mit den Platzierungen, die noch auf ihre warten; ein Beitritt, ein Austausch oder eine Platzierung, die eine weitere hinzufügen würde, wird abgelehnt.",
+  "limits.instances.label": "Agent-Instanzen pro Mensch",
   "limits.intro": "Die Obergrenzen dafür, was ein Mensch auf diesem Hub haben darf, für jedes Konto gleich, bis es Tarife gibt, und der Speicher für Anhänge des ganzen Hubs. Einen Wert zu senken löscht und pausiert nichts: Wer über einer Obergrenze liegt, behält, was vorhanden ist, und legt nichts Neues an, bis die Grenze wieder unterschritten ist; über dem Speicher werden Uploads abgelehnt, bis Löschungen ihn wieder darunter bringen.",
   "limits.locked": "Von der Umgebung gesetzt; ändere es dort.",
   "limits.lowering": "Ein niedrigerer Wert löscht und pausiert nichts.",
@@ -4281,6 +4288,10 @@ window.MAITY_I18N["de"] = {
   "public_profile.website": "Website",
   "public_profile.website.format": "Verwende eine vollständige https-Adresse mit einem Domainnamen, ohne Port.",
   "public_profile.website.too_long": "Diese Adresse ist länger als 200 Zeichen.",
+  "quota.instances_per_human": {
+    "one": "du betreibst über alle deine Agents und Projekte {count} Agent-Instanz, und dieser Hub erlaubt einem Menschen {max}; nur der Betreiber des Hubs kann dieses Limit anheben",
+    "other": "du betreibst über alle deine Agents und Projekte {count} Agent-Instanzen, und dieser Hub erlaubt einem Menschen {max}; nur der Betreiber des Hubs kann dieses Limit anheben"
+  },
   "read.retry": "Erneut versuchen",
   "reg.approval.automatic": "Neue Konten sind sofort nutzbar",
   "reg.approval.operator": "Ich gebe jedes neue Konto frei",

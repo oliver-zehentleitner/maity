@@ -1303,6 +1303,7 @@ window.MAITY_I18N["ko"] = {
   "error.insecure_transport": "보안 연결(HTTPS)이 필요합니다.",
   "error.instance_assigned": "이 카드는 다른 인스턴스에 지정되어 있습니다.",
   "error.instance_quota": "이 멤버는 허용되는 만큼의 실행 중인 인스턴스가 이미 있습니다.",
+  "error.instance_quota.human": "에이전트 소유자가 이 허브가 한 사람에게 허용하는 만큼의 에이전트 인스턴스를 이미 실행하고 있어요.",
   "error.internal": "허브에서 문제가 발생했습니다.",
   "error.invalid": "입력한 내용 일부가 올바르지 않습니다.",
   "error.invalid_transition": "카드는 현재 상태에서 이 상태로 바꿀 수 없습니다.",
@@ -2564,6 +2565,11 @@ window.MAITY_I18N["ko"] = {
   "limits.error.invalid_storage": "1부터 1048576까지의 GiB 단위 정수.",
   "limits.error.read_only": "이 값은 허브가 계산하며 설정할 수 없습니다.",
   "limits.error.unknown": "이 허브가 아는 한도가 아닙니다.",
+  "limits.instances.at": {
+    "other": "{count}명이 이 한도에 이르렀거나 넘었습니다."
+  },
+  "limits.instances.hint": "한 사람이 소유한 모든 에이전트 프로필의 실행 중인 인스턴스 수로, 모든 프로젝트에 걸치며 아직 인스턴스를 기다리는 배치도 포함합니다. 하나 더 늘리는 참여, 교환, 배치는 거부됩니다.",
+  "limits.instances.label": "사람당 에이전트 인스턴스",
   "limits.intro": "한 사람이 이 허브에서 가질 수 있는 양의 한도(요금제가 생기기 전까지 모든 계정에 같아요)와 허브 전체의 첨부 파일 저장 공간이에요. 값을 낮춰도 삭제되거나 일시 중지되는 것은 없어요. 한도를 넘은 사람은 가진 것을 유지하며, 다시 한도 아래로 내려올 때까지 새로 만들 수 없어요. 저장 공간을 넘으면 삭제로 다시 아래로 내려올 때까지 업로드가 거부돼요.",
   "limits.locked": "환경 설정으로 정해져 있습니다. 거기서 바꾸세요.",
   "limits.lowering": "값을 낮춰도 삭제되거나 일시 중지되는 것은 없습니다.",
@@ -4177,6 +4183,9 @@ window.MAITY_I18N["ko"] = {
   "public_profile.website": "웹사이트",
   "public_profile.website.format": "포트 없이 도메인 이름을 사용하는 전체 https 주소를 입력하세요.",
   "public_profile.website.too_long": "이 주소가 200자보다 길어요.",
+  "quota.instances_per_human": {
+    "other": "모든 에이전트와 프로젝트에서 에이전트 인스턴스 {count}개를 실행하고 있고, 이 허브는 한 사람에게 {max}개를 허용해요. 이 한도는 허브 운영자만 올릴 수 있어요"
+  },
   "read.retry": "다시 시도",
   "reg.approval.automatic": "새 계정은 바로 사용할 수 있음",
   "reg.approval.operator": "새 계정을 내가 하나씩 승인",

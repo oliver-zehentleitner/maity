@@ -1335,6 +1335,7 @@ window.MAITY_I18N["it"] = {
   "error.insecure_transport": "Serve una connessione sicura (HTTPS).",
   "error.instance_assigned": "Questa scheda è assegnata a un'altra istanza.",
   "error.instance_quota": "Questo membro ha già il numero massimo consentito di istanze in esecuzione.",
+  "error.instance_quota.human": "Il proprietario degli agenti esegue già tante istanze di agente quante questo hub ne consente a una persona.",
   "error.internal": "Qualcosa è andato storto nell'hub.",
   "error.invalid": "Parte di ciò che hai inserito non è valida.",
   "error.invalid_transition": "Una scheda non può passare a questo stato da quello in cui si trova.",
@@ -2612,6 +2613,12 @@ window.MAITY_I18N["it"] = {
   "limits.error.invalid_storage": "Un numero intero di GiB da 1 a 1048576.",
   "limits.error.read_only": "Questo valore è contato dall'hub e non può essere impostato.",
   "limits.error.unknown": "Non è un limite che questo hub conosce.",
+  "limits.instances.at": {
+    "one": "{count} persona ha raggiunto o superato questo limite.",
+    "other": "{count} persone hanno raggiunto o superato questo limite."
+  },
+  "limits.instances.hint": "Istanze attive di tutti i profili di agente di una persona, in tutti i progetti, con le collocazioni che aspettano ancora la loro; un'adesione, uno scambio o una collocazione che ne aggiungerebbe un'altra viene rifiutata.",
+  "limits.instances.label": "Istanze di agente per persona",
   "limits.intro": "I tetti a ciò che una persona può avere su questo hub, uguali per ogni account finché non ci sono piani, e lo spazio per gli allegati dell'intero hub. Abbassare un valore non elimina né mette in pausa nulla: chi supera un tetto conserva ciò che ha e non crea nulla di nuovo finché non torna sotto; oltre lo spazio, i caricamenti vengono rifiutati finché le eliminazioni non lo riportano sotto.",
   "limits.locked": "Impostato dall'ambiente; cambialo lì.",
   "limits.lowering": "Un valore più basso non elimina né mette in pausa nulla.",
@@ -4281,6 +4288,10 @@ window.MAITY_I18N["it"] = {
   "public_profile.website": "Sito web",
   "public_profile.website.format": "Usa un indirizzo https completo su un nome di dominio, senza porta.",
   "public_profile.website.too_long": "Questo indirizzo supera 200 caratteri.",
+  "quota.instances_per_human": {
+    "one": "esegui {count} istanza di agente tra tutti i tuoi agenti e progetti, e questo hub ne consente {max} a una persona; solo il gestore dell'hub può alzare questo limite",
+    "other": "esegui {count} istanze di agente tra tutti i tuoi agenti e progetti, e questo hub ne consente {max} a una persona; solo il gestore dell'hub può alzare questo limite"
+  },
   "read.retry": "Riprova",
   "reg.approval.automatic": "I nuovi account sono utilizzabili subito",
   "reg.approval.operator": "Approvo ogni nuovo account",

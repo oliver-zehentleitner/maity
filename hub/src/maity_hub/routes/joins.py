@@ -51,6 +51,7 @@ from maity_hub import (
     moderation,
     namespace,
     outsiders,
+    owner_instances,
     product_line,
     project_roles,
     public_cards,
@@ -232,6 +233,7 @@ def create_join(slug: str, body: JoinCreate, request: Request, caller: HumanCall
         _require_owner_for(mine, values)
         _check_takes_over(conn, body, mine.project.id, agent_id, existing)
         _check_instance(conn, body, existing, caller.principal_id)
+        _check_owner_instances(conn, settings, body, existing, caller.principal_id)
         handed = _check_handover(conn, body.handover, mine.project.id)
         if member_rule and existing is None:
             # The count and the new join are one step under the project's lock (§3.1).
@@ -333,6 +335,7 @@ def _outsider_join(
         raise member_join_limit("takes_over")
     _check_takes_over(conn, body, project.id, agent_id, existing)
     _check_instance(conn, body, existing, outsider.principal_id)
+    _check_owner_instances(conn, settings, body, existing, outsider.principal_id)
     handed = _check_handover(conn, body.handover, project.id, outsider=True)
     arrival = f"{project.id}:{human}"
     if existing is None:
@@ -749,6 +752,19 @@ def _check_instance(conn: Connection, body: JoinCreate, existing: Any, caller_id
     instances.refuse_over_instances(
         conn, existing, instances.active_count(conn, existing.id), caller_id=caller_id
     )
+
+
+def _check_owner_instances(
+    conn: Connection, settings: Settings, body: JoinCreate, existing: Any, owner_id: str
+) -> None:
+    """A first join and a `new_instance` join stay within the owner's
+    `max_instances_per_human` too, after the membership's `max_instances`
+    (`_check_instance`); `replaces` adds no instance (§3.1, §16.5). Its creation adds nothing
+    to the count, so it takes no lock: refused once the count has reached the value, and the
+    exchange checks again (`_recheck_owner_instances`)."""
+    if existing is not None and not body.new_instance:
+        return
+    owner_instances.refuse(conn, settings, owner_id, adding=1, lock=False)
 
 
 # --- bringing your own agent (§3.1) ------------------------------------------------
@@ -1559,7 +1575,7 @@ async def exchange(token: str, body: Exchange, request: Request) -> Response:
                 _note_no_slot(conn, row.id, now)
                 raise _gone("no attempt slot", row)
             if code_matches(body.code, row.code_hash):
-                made = _consume(conn, row, body.client)
+                made = _consume(conn, row, body.client, settings)
                 campaigns.activated(
                     conn, owner
                 )  # §16.7.2: the first exchange of an account's agent
@@ -1661,7 +1677,9 @@ def _owner(conn: Connection, row: Any) -> str | None:
     return str(row.created_by)
 
 
-def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, str, str, str]:
+def _consume(
+    conn: Connection, row: Any, client: str, settings: Settings | None = None
+) -> tuple[str, str, str, str, str, str]:
     moderation.refuse_suspended(conn, _owner(conn, row))  # no credential for it (§16.8)
     # Serialise with every other write to the project: two first exchanges for
     # one new agent must not both insert its membership.
@@ -1761,6 +1779,8 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, st
     else:
         membership_id = member.id
         _recheck_instance(conn, row, member)
+    # After the membership's `max_instances`, the owner's value (§3.3, §16.5).
+    _recheck_owner_instances(conn, settings, row)
     joined = member is None
     credential_id = new_id("credential")
     value, verifier = credentials.issue(credential_id)
@@ -2008,6 +2028,27 @@ def _recheck_instance(conn: Connection, row: Any, member: Any) -> None:
         # A join made before instances existed, for a member: it adds one. So does the
         # pickup of a profile placed while not a member that is one by now (§15.9).
         instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
+
+
+def _recheck_owner_instances(conn: Connection, settings: Settings | None, row: Any) -> None:
+    """The owner's `max_instances_per_human` again at the exchange (§3.3, §16.5), under the
+    owner's lock when the exchange adds an instance: a first join and a `new_instance` join
+    add one; a human's `replaces` join revokes the instance it replaces in the same step and
+    meets nothing. A runner's pickup, a rejoin's included, adds nothing to the count: its
+    placement holds no live credential and is counted already, and after the exchange its
+    instance is counted in its place, so it is refused only above a value lowered since. A
+    rejoin replaces an instance revoked already, so unlike a human's `replaces` it is checked.
+    The code is then not consumed: the transaction rolls back."""
+    if row.placement_id is not None:
+        adding = 0
+    elif row.replaces is not None:
+        return
+    else:
+        adding = 1
+    owner = _owner(conn, row)
+    if owner is None:  # the profile is gone; `live_profile` refused it already
+        return
+    owner_instances.refuse(conn, settings, owner, adding=adding)
 
 
 def _move_to_replacement(

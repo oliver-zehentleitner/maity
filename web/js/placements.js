@@ -849,6 +849,12 @@ window.Maity = window.Maity || {};
     const refuse = (status, err) => {
       // The agent at its instance limit, by the hub (a start that raced another, §15.5): the
       // limit in effect and who raises it, as the form says before sending (blocked()).
+      // The owner's instances across all their agents and projects (§6.31 "The owner's
+      // instances"): the operator's value, which no rulebook raises.
+      if (err.code === "instance_quota" && err.details && err.details.scope === "human") {
+        status.fail(M.t("placements.new.failed"), { message: M.t("quota.instances_per_human", { count: err.details.count, max: err.details.limit }) });
+        return;
+      }
       if (err.code === "instance_quota") {
         const n = chosen.member ? instancesOf(chosen.member) : { max: 1 };
         const max = err.details && Number.isInteger(err.details.max) ? err.details.max : n.max;
