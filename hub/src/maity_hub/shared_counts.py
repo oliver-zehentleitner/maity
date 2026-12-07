@@ -45,6 +45,12 @@ def ticks(span: timedelta | float) -> int:
     return span // TICK if isinstance(span, timedelta) else round(span * 1_000_000)
 
 
+def moment(now: datetime) -> int:
+    """`now` (aware) in whole ticks since the epoch, exactly: no float Unix seconds in between,
+    whose 53 bits lose the last microsecond of a date past 2100."""
+    return ticks(now - UNTIL_WINDOW)
+
+
 @dataclass(frozen=True)
 class Window:
     """The counts a limit reads: the current window's, the previous window's, where the current
@@ -112,7 +118,7 @@ def _now() -> datetime:
 def _start(now: datetime, seconds: float) -> datetime:
     """The current window's start, in whole ticks: no float rounds `now` across an edge."""
     length = ticks(seconds)
-    return UNTIL_WINDOW + TICK * (ticks(now - UNTIL_WINDOW) // length * length)
+    return UNTIL_WINDOW + TICK * (moment(now) // length * length)
 
 
 def _window(conn: Connection, bucket: str, key: str, seconds: float, now: datetime) -> Window:

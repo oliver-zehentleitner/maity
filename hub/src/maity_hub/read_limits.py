@@ -24,6 +24,7 @@ import secrets
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import Connection
 
@@ -62,14 +63,14 @@ class ReadCounter:
         self._counts: OrderedDict[str, _Count] = OrderedDict()  # least recently read first
         self._lock = threading.Lock()
 
-    def take(self, key: str, limit: int, paid: set[str], now: float) -> int:
-        """Count one read of `key` at `now` (seconds); 0 when it fits `limit`, else the seconds
+    def take(self, key: str, limit: int, paid: set[str], now: datetime) -> int:
+        """Count one read of `key` at `now` (aware); 0 when it fits `limit`, else the seconds
         until one more would fit, and the read is not counted. `paid` is the request's own: the
         keys it was counted for, kept across its transaction's runs, so a request run again is
         not counted twice, also when other reads of the same key run meanwhile."""
-        # In whole ticks (µs), as the shared counts compare: no float rounds a moment across an
-        # edge or a read that fits exactly over the limit.
-        moment, length = shared_counts.ticks(now), shared_counts.ticks(self.seconds)
+        # In whole ticks (µs) from the datetime itself, as the shared counts compare: no float
+        # rounds a moment across an edge or a read that fits exactly over the limit.
+        moment, length = shared_counts.moment(now), shared_counts.ticks(self.seconds)
         index = moment // length
         elapsed = moment - index * length
         with self._lock:
@@ -178,7 +179,7 @@ def take(
     limit = instance_value(conn, env_value)
     if limit is None:
         return
-    wait = COUNTER.take(key, limit, paid, clock.now().timestamp())
+    wait = COUNTER.take(key, limit, paid, clock.now())
     if wait:
         log.info(
             "read limit: %s %s credential=%s limit=%d retry_after=%d",

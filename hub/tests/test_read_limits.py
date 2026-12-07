@@ -167,13 +167,34 @@ def test_reads_that_fit_exactly_pass_at_the_edge_and_the_refusal_is_byte_for_byt
 _REFUSAL_HEADERS = ("content-type", "content-length", "maity-error", "retry-after")
 
 
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _at(seconds: float) -> datetime:
+    """The moment `seconds` after the epoch, as the counter takes it."""
+    return EPOCH + timedelta(seconds=seconds)
+
+
 def test_the_counter_lets_an_exact_fit_through_at_the_edge() -> None:
     counter = read_limits.ReadCounter()
     for n in range(LOW):
-        assert counter.take("k", LOW, set(), BASE + 30) == 0, n
+        assert counter.take("k", LOW, set(), _at(BASE + 30)) == 0, n
     for n in range(20):  # 20 s into the next window: 40 of the previous 60 still weigh
-        assert counter.take("k", LOW, set(), BASE + 80) == 0, n
-    assert counter.take("k", LOW, set(), BASE + 80) > 0
+        assert counter.take("k", LOW, set(), _at(BASE + 80)) == 0, n
+    assert counter.take("k", LOW, set(), _at(BASE + 80)) > 0
+
+
+def test_a_moment_is_counted_in_exact_ticks_also_past_2100() -> None:
+    """The review of #2513: a float of Unix seconds keeps 53 bits, so 2107-01-01 plus 7 µs came
+    back as plus 6 µs. The counter reads the ticks from the datetime itself."""
+    from maity_hub import shared_counts
+
+    late = datetime(2107, 1, 1, 0, 0, 0, 7, tzinfo=UTC)
+    assert round(late.timestamp() * 1_000_000) == 4_323_283_200_000_006  # the float's answer
+    assert shared_counts.moment(late) == 4_323_283_200_000_007
+    counter = read_limits.ReadCounter()
+    assert counter.take("k", LOW, set(), late) == 0
+    assert counter._counts["k"].window == 4_323_283_200_000_007 // 60_000_000
 
 
 def test_the_limit_is_per_credential(
@@ -255,13 +276,13 @@ def test_a_transaction_run_again_counts_its_request_once() -> None:
     counter = read_limits.ReadCounter()
     request: set[str] = set()
     other: set[str] = set()
-    assert counter.take("crd-a", 2, request, 10.0) == 0
-    assert counter.take("crd-a", 2, request, 10.1) == 0  # the same request, run again
+    assert counter.take("crd-a", 2, request, _at(10.0)) == 0
+    assert counter.take("crd-a", 2, request, _at(10.1)) == 0  # the same request, run again
     assert counter._counts["crd-a"].current == 1
-    assert counter.take("crd-a", 2, other, 10.2) == 0
-    assert counter.take("crd-a", 2, request, 10.3) == 0  # again, after another read
+    assert counter.take("crd-a", 2, other, _at(10.2)) == 0
+    assert counter.take("crd-a", 2, request, _at(10.3)) == 0  # again, after another read
     assert counter._counts["crd-a"].current == 2
-    assert counter.take("crd-a", 2, set(), 10.4) > 0
+    assert counter.take("crd-a", 2, set(), _at(10.4)) > 0
 
 
 @pytest.mark.parametrize("meanwhile", [False, True])
@@ -305,13 +326,13 @@ def test_a_retried_read_is_counted_once_while_other_reads_of_the_credential_run(
 def test_credentials_not_read_for_two_windows_are_forgotten() -> None:
     counter = read_limits.ReadCounter()
     for n in range(20):
-        counter.take(f"crd-{n}", 10, set(), 1.0)  # window 0
-    counter.take("crd-0", 10, set(), 61.0)  # window 1: none of window 0 is stale yet
+        counter.take(f"crd-{n}", 10, set(), _at(1.0))  # window 0
+    counter.take("crd-0", 10, set(), _at(61.0))  # window 1: none of window 0 is stale yet
     assert len(counter) == 20
-    counter.take("crd-0", 10, set(), 125.0)  # window 2: window 0 is, 8 of it go per call
+    counter.take("crd-0", 10, set(), _at(125.0))  # window 2: window 0 is, 8 of it go per call
     assert len(counter) == 20 - read_limits.FORGET_PER_CALL
     for _ in range(2):
-        counter.take("crd-new", 1000, set(), 130.0)
+        counter.take("crd-new", 1000, set(), _at(130.0))
     assert set(counter._counts) == {"crd-0", "crd-new"}  # crd-0 still reaches window 2
 
 
@@ -320,7 +341,7 @@ def test_concurrent_reads_are_counted_exactly() -> None:
 
     def reads() -> None:
         for _ in range(500):
-            counter.take("crd-a", 100000, set(), 5.0)
+            counter.take("crd-a", 100000, set(), _at(5.0))
 
     threads = [threading.Thread(target=reads) for _ in range(8)]
     for thread in threads:
