@@ -774,18 +774,52 @@ def test_the_count_is_the_length_of_the_list(
     assert _counts(owner) == (2, 2)
 
 
-def _held(who: flow.Human) -> tuple[dict[str, Any], list[dict[str, Any]], Any]:
+def _held(
+    who: flow.Human, monkeypatch: pytest.MonkeyPatch
+) -> tuple[dict[str, Any], list[dict[str, Any]], Any, Any]:
+    """A held read of `who` in a thread: its starting answer, its answers, the thread, and
+    what `_holds` waits on, set once the read has taken its opening answer and its loop has
+    looked once. Only a call with `wait` looks (`listing.look`), and only the looks of `who`
+    count: the second one to return is the loop's first, which compared the opening stamp."""
     import threading
+
+    from maity_hub.notifications import listing
 
     start = who.get("/me/notifications", params={"limit": 0}).json()
     answers: list[dict[str, Any]] = []
+    holds = threading.Event()
+    looks = [0]
+    look = listing.look
+
+    def counting(conn: Any, session_hash: str, human_id: str) -> Any:
+        found = look(conn, session_hash, human_id)
+        if human_id == who.id:
+            looks[0] += 1
+            if looks[0] == 2:
+                holds.set()
+        return found
+
+    monkeypatch.setattr(listing, "look", counting)
     waiter = threading.Thread(
         target=lambda: answers.append(
             who.get("/me/notifications", params={"after": start["next_after"], "wait": 10}).json()
         )
     )
     waiter.start()
-    return start, answers, waiter
+    return start, answers, waiter, holds
+
+
+def _holds(holds: Any, waiter: Any) -> None:
+    """Wait until the held read holds (`_held`), so the change that follows falls into its
+    wait. A fixed sleep let a slow opening answer read the change itself: nothing moved after
+    it and the read ran to its deadline, as it should (tsk-4f2kqtmx0842). A read that answered
+    without ever holding fails here, not at the bound."""
+    import time
+
+    never = "the held read never held: it took no opening answer and first look to change under"
+    until = time.monotonic() + 30
+    while not holds.wait(0.05):
+        assert waiter.is_alive() and time.monotonic() < until, never
 
 
 @pytest.mark.parametrize("settle", ["filed", "confirm", "decline"])
@@ -795,6 +829,7 @@ def test_a_held_read_returns_when_a_request_is_filed_or_settled(
     owner: flow.Human,
     make_client: ClientFactory,
     migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A held `GET /me/notifications?wait` answers at once: on `claim_requested` with its item
     and the count of 1, on the confirm's `task_claimed` and on `claim_declined` with no item
@@ -804,9 +839,9 @@ def test_a_held_read_returns_when_a_request_is_filed_or_settled(
     card = _card(owner)
     admin = _human(make_client, migrated, "deputy", "admin")
     request = _requested(agent, card) if settle != "filed" else None
-    start, answers, waiter = _held(owner)
-    begun = time.monotonic()
-    time.sleep(0.6)
+    start, answers, waiter, holds = _held(owner, monkeypatch)
+    _holds(holds, waiter)
+    begun = time.monotonic()  # the bound runs from the change: the deadline lies 9 s past it
     if request is None:
         _requested(agent, card)
     else:
@@ -846,14 +881,17 @@ def test_the_held_bells_one_statement_reads_the_claim_requests_and_who_confirms(
     assert len({repr(state) for state in seen}) == len(seen)  # each step moved the stamp
 
 
-def _held_through(who: flow.Human, change: Any) -> tuple[tuple[int, int], tuple[int, int]]:
+def _held_through(
+    who: flow.Human, change: Any, monkeypatch: pytest.MonkeyPatch
+) -> tuple[tuple[int, int], tuple[int, int]]:
     """`(inbox, project inbox)` before a held read, and in its answer once `change` ran: the
-    answer is the change's, with no item, well before its deadline of 10 seconds (§18.2)."""
+    answer is the change's, with no item, within 5 seconds of the change, where its deadline
+    of 10 seconds lies 9 seconds or more past it (§18.2)."""
     import time
 
-    start, answers, waiter = _held(who)
-    begun = time.monotonic()
-    time.sleep(0.6)
+    start, answers, waiter, holds = _held(who, monkeypatch)
+    _holds(holds, waiter)
+    begun = time.monotonic()  # the bound runs from the change, not from the read's start
     change()
     waiter.join(timeout=15)
     assert answers, "the held read did not answer"
@@ -870,7 +908,12 @@ def _held_through(who: flow.Human, change: Any) -> tuple[tuple[int, int], tuple[
 
 @pytest.mark.parametrize("trust", ["admin", "member"])
 def test_a_held_read_returns_when_the_readers_trust_makes_or_unmakes_a_confirmer(
-    trust: str, agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+    trust: str,
+    agent: flow.Agent,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Review A3131: a member promoted to admin while its held read waits confirms the waiting
     request from then on, an admin demoted no longer does; the held read answers with the new
@@ -882,7 +925,7 @@ def test_a_held_read_returns_when_the_readers_trust_makes_or_unmakes_a_confirmer
         done = owner.patch(f"{P}/members/{reader.id}", {"trust": trust})
         assert done.status_code == 200, done.text
 
-    before, after = _held_through(reader, change)
+    before, after = _held_through(reader, change, monkeypatch)
     assert (before, after) == (((0, 0), (1, 1)) if trust == "admin" else ((1, 1), (0, 0)))
 
 
@@ -912,7 +955,7 @@ def test_a_held_read_returns_when_the_substitute_starts_to_stand_in(
     def change() -> None:
         monkeypatch.setattr(availability, "substitute_stands_in", lambda conn, project: True)
 
-    assert _held_through(reader, change) == ((0, 0), (1, 1))
+    assert _held_through(reader, change, monkeypatch) == ((0, 0), (1, 1))
 
 
 def test_a_held_bell_of_a_named_substitute_keeps_the_short_fallback(
