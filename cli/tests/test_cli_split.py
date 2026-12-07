@@ -46,12 +46,22 @@ cmd_jourfixe_report_to cmd_release_show cmd_release_tick cmd_api cmd_help cmd_uu
 # The module each handler lives in once its group has moved; every other handler is in maity.cli.
 HOMES: dict[str, str] = {
     "cmd_ack": "maity.commands.report",
+    "cmd_answer": "maity.commands.work",
+    "cmd_ask": "maity.commands.work",
+    "cmd_checkpoint": "maity.commands.work",
+    "cmd_claim": "maity.commands.work",
     "cmd_dormant": "maity.commands.report",
     "cmd_gh": "maity.commands.report",
     "cmd_join": "maity.commands.join",
     "cmd_report": "maity.commands.report",
+    "cmd_request_claim": "maity.commands.work",
+    "cmd_request_forward": "maity.commands.work",
+    "cmd_request_withdraw": "maity.commands.work",
     "cmd_resume": "maity.commands.join",
+    "cmd_unclaim": "maity.commands.work",
+    "cmd_unwatch": "maity.commands.work",
     "cmd_wait": "maity.commands.wait",
+    "cmd_watch": "maity.commands.work",
 }
 
 # The client's modules: a monkeypatch on one of them is checked below.
