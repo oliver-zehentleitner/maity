@@ -23,11 +23,11 @@ makes_tmp = pytest.mark.skipif(
 )
 
 P = "/api/v1/projects/oliver/maity"
-SECRET = b"SECRET-OUTSIDE-THE-CLONE"
+MARKER = b"MARKER-OUTSIDE-THE-CLONE"
 # A body each command would take, with the marker in it, so a read that was not confined
 # would carry it on to the hub.
-CONTENT = json.dumps({"went_well": SECRET.decode(), "topics": []}).encode()
-PNG = b"\x89PNG\r\n\x1a\n" + SECRET
+CONTENT = json.dumps({"went_well": MARKER.decode(), "topics": []}).encode()
+PNG = b"\x89PNG\r\n\x1a\n" + MARKER
 
 # Each read flag, as a command line around the path; the stdin form where the flag has one.
 COMMANDS: dict[str, Callable[[str], list[str]]] = {
@@ -56,7 +56,7 @@ COMMANDS: dict[str, Callable[[str], list[str]]] = {
 walks = pytest.mark.skipif(not inclone.WALKS, reason="no dir_fd or O_NOFOLLOW: refused here")
 
 
-def secret(tmp_path: Path, name: str = "secret.txt") -> Path:
+def outside_file(tmp_path: Path, name: str = "marked.txt") -> Path:
     """A file outside the clone, with the marker."""
     outside = tmp_path / "outside"
     outside.mkdir(exist_ok=True)
@@ -67,23 +67,23 @@ def secret(tmp_path: Path, name: str = "secret.txt") -> Path:
 
 def refused_paths(clone: Path, tmp_path: Path) -> dict[str, tuple[str, str]]:
     """Each way out of the clone, as the path given and the refusal's reason."""
-    target = secret(tmp_path)
+    target = outside_file(tmp_path)
     (clone / "via-link").symlink_to(target)
     os.link(target, clone / "via-hard-link")
     inner = clone / ".git" / "maity"
     inner.mkdir(exist_ok=True)
-    (inner / "secret.txt").write_bytes(CONTENT)
+    (inner / "marked.txt").write_bytes(CONTENT)
     return {
         "absolute": (str(target), "not a file in this clone"),
-        "parent": (os.path.join("..", "outside", "secret.txt"), "not a file in this clone"),
-        "git": (os.path.join(".git", "maity", "secret.txt"), "under the clone's .git"),
+        "parent": (os.path.join("..", "outside", "marked.txt"), "not a file in this clone"),
+        "git": (os.path.join(".git", "maity", "marked.txt"), "under the clone's .git"),
         "symlink": ("via-link", "a link"),
         "hard link": ("via-hard-link", "other hard links"),
     }
 
 
 def leaked(fake: fakehub.FakeHub) -> bool:
-    return any(SECRET in seen.body or SECRET in seen.query.encode() for seen in fake.seen)
+    return any(MARKER in seen.body or MARKER in seen.query.encode() for seen in fake.seen)
 
 
 @posix
@@ -171,11 +171,11 @@ def test_a_session_without_the_runners_git_inode_reads_nothing(
 def test_outside_a_placement_every_path_is_read_as_before(
     joined: Path, fake: fakehub.FakeHub, tmp_path: Path
 ) -> None:
-    target = secret(tmp_path)
+    target = outside_file(tmp_path)
     clone = Path.cwd()
     (clone / "via-link").symlink_to(target)
     os.link(target, clone / "via-hard-link")
-    for given in (str(target), os.path.join("..", "outside", "secret.txt"), "via-link",
+    for given in (str(target), os.path.join("..", "outside", "marked.txt"), "via-link",
                   "via-hard-link"):  # fmt: skip
         assert cli._read_bytes(given, "--json") == CONTENT
         assert cli._read_text_file(given, "--body-file") == CONTENT.decode()
@@ -373,7 +373,7 @@ def test_only_the_recorded_scratch_is_read_and_never_through_a_link(
         given = room / "body.json"
     else:
         room = scratch_recorded(tmp_path)
-        target = secret(tmp_path)
+        target = outside_file(tmp_path)
         if way == "link":
             (room / "via-link").symlink_to(target)
             given = room / "via-link"
@@ -405,10 +405,10 @@ def test_a_review_file_under_the_agy_scratch_is_accepted_and_one_outside_is_refu
     (room / "review.json").write_bytes(b'{"verdict": "approve"}')
     accepted = cli._read_text_file(str(room / "review.json"), "--review-file")
     assert accepted == '{"verdict": "approve"}'
-    outside = secret(tmp_path)  # a file beside the scratch, not in it (nor in the clone)
+    outside = outside_file(tmp_path)  # a file beside the scratch, not in it (nor in the clone)
     with pytest.raises(cli.UsageError, match="not a file in this clone"):
         cli._read_text_file(str(outside), "--review-file")
-    assert SECRET not in capsys.readouterr().out.encode()  # nothing of it was read out
+    assert MARKER not in capsys.readouterr().out.encode()  # nothing of it was read out
 
 
 def test_the_changelog_states_the_agy_scratch_residual_honestly() -> None:

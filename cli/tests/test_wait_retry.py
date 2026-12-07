@@ -664,7 +664,7 @@ def test_a_window_text_with_terminal_escapes_reaches_the_terminal_disarmed(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The window's `text` is the hub's (§16.12): it goes through `onboarding.inline`, so a
+    """The window's `text` is the hub's (§16.12): it goes through `textsafe.inline`, so a
     control character or an escape sequence in it never reaches the terminal as one."""
     monkeypatch.setattr("random.random", lambda: 0.0)
     window = json.loads(json.dumps(WINDOW))

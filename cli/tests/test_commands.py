@@ -1299,13 +1299,13 @@ def test_an_empty_effort_is_refused_before_any_session(monkeypatch: pytest.Monke
     """The check comes first: no session is made and no member lookup is signed, so the usage
     error really sends nothing (A1996). Needs no joined clone."""
 
-    def no_session() -> None:
+    def no_session(*_: object) -> None:
         pytest.fail("a session was made before the empty --effort was refused")
 
     monkeypatch.setattr(cli, "Session", no_session)
     args = argparse.Namespace(effort="", agent="agent-f", runner="rnr-0002", tool="codex",
                               reason="r", mode=None, model=None, target=None, clone=None,
-                              branch=None)  # fmt: skip
+                              branch=None, options=cli.NO_OPTIONS)  # fmt: skip
     with pytest.raises(cli.UsageError, match="--effort"):
         cli.cmd_placement_start(args)
 

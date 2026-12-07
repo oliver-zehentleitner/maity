@@ -184,6 +184,20 @@ def test_an_unknown_for_name_is_not_repeated(
     assert "vault" not in captured.out + captured.err
 
 
+def test_the_quiet_for_of_task_restricted_does_not_reach_the_next_command(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # In one process: after `task restricted` (whose unknown --for name is not repeated), the
+    # next command's unknown --for name is named again, as on its own (tsk-kg27jk3305bn,
+    # item 13: the options are each command's, never left on the class).
+    assert cli.main(["--for", "vaultcode4711", "task", "restricted", "show", "tsk-1"]) != 0
+    assert "vault" not in capsys.readouterr().err
+    assert cli.main(["--for", "vaultcode4711", "task", "show", "tsk-1"]) != 0
+    captured = capsys.readouterr()
+    assert "--for names no single agent" not in captured.err
+    assert "vaultcode4711" in captured.err
+
+
 def test_set_without_a_file_is_refused_before_any_call(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:

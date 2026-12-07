@@ -179,7 +179,7 @@ def test_a_name_that_is_current_again_is_not_rewritten(joined: Path, fake: fakeh
     fake.routes[("GET", f"{P}/tasks/tsk-4")] = old_card
     at_new = iter([(200, CARD)])
     fake.routes[("GET", f"{NEW}/tasks/tsk-4")] = lambda s: next(at_new, (404, gone))
-    session = cli.Session()
+    session = cli.Session(cli.NO_OPTIONS)
     session.client.call("GET", session.project_path("tasks", "tsk-4"))  # moved: a → b
     assert session.client.call("GET", "/projects/oliver/maity/tasks/tsk-4") == CARD  # b → a
     assert session.client.renamed == {

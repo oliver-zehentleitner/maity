@@ -23,7 +23,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
-from maity import onboarding, proc
+from maity import proc, textsafe
 from maity.redact import without_userinfo
 
 PLACEMENT_ENV = "MAITY_PLACEMENT"
@@ -237,7 +237,7 @@ class Finding(NamedTuple):
     @property
     def reason(self) -> str:
         shown = without_userinfo(self.item) if self.setting else self.item
-        return self.wording.format(onboarding.inline(shown))
+        return self.wording.format(textsafe.inline(shown))
 
     def report_reason(self) -> str:
         """Only fixed runner words reach finding.log. Even a config subsection may be private."""
@@ -600,7 +600,7 @@ def placement_git(cwd: Path) -> Iterator[Pinned | None]:
     except (OSError, RuntimeError) as exc:
         raise Refused(f"the working directory cannot be resolved ({exc})") from None
     if not _within(here, root):
-        raise Refused(f"{onboarding.inline(str(here))} is outside the clone {root}")
+        raise Refused(f"{textsafe.inline(str(here))} is outside the clone {root}")
     dot_git = root / ".git"
     with opened_git(root) as top:
         program = _recorded_git(root, top)  # the config is read by the same git, not PATH's
@@ -665,9 +665,11 @@ def _refusal(root: Path, finding: Finding) -> str:
             )
         return message
     if finding.setting:
-        key = onboarding.inline(without_userinfo(finding.item))
+        # The configuration entry's name (`core.fsmonitor`, a `url.<base>.insteadof` with any
+        # userinfo taken out), never its value: nothing secret is shown.
+        entry = textsafe.inline(without_userinfo(finding.item))
         return (f"{said} Under the runner maity's git runs only in a clone configured as"
-                f" `git clone` leaves it: `git config --unset-all {key}`, then run the command"
+                f" `git clone` leaves it: `git config --unset-all {entry}`, then run the command"
                 " again")  # fmt: skip
     return (f"{said} Under the runner maity's git runs only in a clone laid out as `git clone`"
             " leaves it; undo that change and run the command again")  # fmt: skip
@@ -696,12 +698,12 @@ def _read_regular(name: str, dir_fd: int, limit: int) -> bytes:
     fd = os.open(name, os.O_RDONLY | NOFOLLOW, dir_fd=dir_fd)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise Refused(f".git/{onboarding.inline(name)} is not a regular file")
+            raise Refused(f".git/{textsafe.inline(name)} is not a regular file")
         data = os.read(fd, limit + 1)
     finally:
         os.close(fd)
     if len(data) > limit:
-        raise Refused(f".git/{onboarding.inline(name)} is larger than maity copies")
+        raise Refused(f".git/{textsafe.inline(name)} is larger than maity copies")
     return data
 
 
@@ -738,7 +740,7 @@ def _plain_file(path: Path, limit: int) -> bytes:
     mode = path.lstat()
     reparse = getattr(mode, "st_file_attributes", 0) & 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
     if not stat.S_ISREG(mode.st_mode) or reparse or mode.st_size > limit:
-        raise Refused(f"{onboarding.inline(path.name)} in the clone's .git is not a plain ref")
+        raise Refused(f"{textsafe.inline(path.name)} in the clone's .git is not a plain ref")
     with path.open("rb") as fh:
         return fh.read(limit + 1)[:limit]
 
@@ -762,7 +764,7 @@ def _copy_refs_by_path(dot_git: Path, private: Path) -> None:
             for name in dirs:
                 mode = (Path(here) / name).lstat()
                 if stat.S_ISLNK(mode.st_mode) or getattr(mode, "st_file_attributes", 0) & 0x400:
-                    raise Refused(f".git/refs holds a link, {onboarding.inline(name)}")
+                    raise Refused(f".git/refs holds a link, {textsafe.inline(name)}")
             for name in files:
                 count += 1
                 if count > REFS_MAX:

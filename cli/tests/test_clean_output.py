@@ -281,7 +281,7 @@ def test_a_post_that_fails_otherwise_names_its_uploads_cleaned(
         raise RuntimeError("connection dropped")
 
     with pytest.raises(RuntimeError):
-        cli._post_with(cli.Session(), [str(tmp_path / "a.txt")], post)
+        cli._post_with(cli.Session(cli.NO_OPTIONS), [str(tmp_path / "a.txt")], post)
     out = output(capsys)
     assert_clean(out)
     assert "its attachments: a\\x1b[2J" in out

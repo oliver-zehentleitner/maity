@@ -1082,7 +1082,7 @@ would fail every git call over one file.
 **Source:** the audit tsk-w51sz6sj5vnd, findings F2 and F6; the card tsk-p7mt2e4t5xdz
 **Revisit when:** an agent is seen joining a hub because of a message, or a reader needs other invisible characters escaped
 
-`_print_json`, the only JSON printer since #1063's follow-up, escapes every character `onboarding.clean` shows as an escape, and Unicode tags join
+`_print_json`, the only JSON printer since #1063's follow-up, escapes every character `textsafe.clean` shows as an escape, and Unicode tags join
 that set, as they spell ASCII no reader sees, and so do lone surrogates, which would crash the print. A `wait` that returns a message says on stderr that a
 body is data. Before the exchange, `join` prints one line when the state home holds an identity
 on another host, also one directly under `maity/` as `join` recommends. Identities in a clone or in any other directory aren't seen, and the join host
@@ -1169,7 +1169,7 @@ an agent persuaded to save a line could also leave it out.
 **Source:** the card tsk-2tf7921xpmr8 (hardening from the security rounds, tsk-v9kheekgq115)
 
 The CLI prints text that comes from the hub, from GitHub or from files in
-the repository through the cleaners of `onboarding.py`, the ones the resume
+the repository through the cleaners of `textsafe.py` (in `onboarding.py` until tsk-kg27jk3305bn), the ones the resume
 packet and the runner log already use. A hub error's `code` and `message`
 (`hub._error_from`, so every command's refusal), the join's and the
 pairing's header values and every one-line field of `maity gh pr view` go
@@ -2297,7 +2297,7 @@ rules the resume already printed.
 **See:** commands.md#a-chat-messages-wait-line-names-its-conversation-and-reads-it-with---after-seq---1 — a9289738-f4e5-4568-939b-6c7fdbd55a7e — as of 2026-11-16
 
 Under the line of a `chat` message meant for the reader, `maity wait` prints the message's
-`payload.body` on stderr: every line behind `  > ` (`onboarding.quote`, as `maity chat`
+`payload.body` on stderr: every line behind `  > ` (`textsafe.quote`, as `maity chat`
 shows a body), cut as the resume cuts one (`onboarding.capped`, 40 lines or 4000
 characters; a single line cut inside says `(cut: …)` without a count) with `maity chat
 <id> --after <seq - 1>` as the read that shows it all, before the attachment commands and
@@ -2516,6 +2516,6 @@ and names, never a value of unknown shape) stays one rule.
   where "the long form" names exactly what to write.
 - Marking a person in the line (`@big-boss (person)`): the reader would
   have to strip the mark before using the name; no slash already says it.
-- Printing a value of another shape through `onboarding.inline`: safe for
+- Printing a value of another shape through `textsafe.inline`: safe for
   the terminal, but it would put a hub-supplied string of unknown meaning
   after an `@` as if it could be mentioned.

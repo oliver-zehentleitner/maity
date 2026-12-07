@@ -48,7 +48,7 @@ def test_wait_reads_on_after_a_redelivered_long_poll(
 
 def test_a_get_is_sent_again_only_once(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[EVENTS] = lambda seen: NONCE_REUSED
-    session = cli.Session()
+    session = cli.Session(cli.NO_OPTIONS)
     with pytest.raises(hub.HubError) as raised:
         session.client.call("GET", session.project_path("events"), timeout=5)
     assert raised.value.code == "nonce_reused"
@@ -69,7 +69,7 @@ def test_only_a_401_nonce_reused_sends_a_get_again(
 ) -> None:
     error = {"error": {"code": code, "message": "refused", "details": {}}}
     fake.routes[EVENTS] = lambda seen: (status, error)
-    session = cli.Session()
+    session = cli.Session(cli.NO_OPTIONS)
     with pytest.raises(hub.HubError) as raised:
         session.client.call("GET", session.project_path("events"), timeout=5)
     assert (raised.value.status, raised.value.code) == (status, code)
@@ -91,7 +91,7 @@ def test_the_repeat_gets_only_what_is_left_of_the_timeout(
     joined: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake.routes[EVENTS] = lambda seen: NONCE_REUSED
-    session = cli.Session()
+    session = cli.Session(cli.NO_OPTIONS)
     real = time.monotonic
 
     def clock() -> float:  # once the first attempt reached the hub, its 5 seconds are gone
