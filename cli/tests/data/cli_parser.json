@@ -3881,6 +3881,7 @@
      "scratchop",
      "skillop",
      "worktree-prune",
+     "git-leftovers",
      "logcap",
      "trust",
      "plaincall",
@@ -4173,6 +4174,61 @@
     "choices": null,
     "required": false,
     "help": "show this help message and exit",
+    "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [
+     "--repo"
+    ],
+    "dest": "repo",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "metavar": null
+   }
+  ]
+ },
+ "maity runner git-leftovers": {
+  "prog": "maity runner git-leftovers",
+  "description": null,
+  "epilog": null,
+  "formatter": "HelpFormatter",
+  "handler": "cmd_git_leftovers",
+  "actions": [
+   {
+    "class": "_HelpAction",
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "nargs": 0,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [
+     "--under"
+    ],
+    "dest": "under",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "==SUPPRESS==",
     "metavar": null
    },
    {
