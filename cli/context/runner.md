@@ -9338,14 +9338,14 @@ the other head in the clone needs none of it and covers a review.
 the sandbox, for a checked-out other head under Claude Code and opencode.
 Not decided; it needs a design and a card of its own.
 
-## A failed size measure does not set sized_at and is retried after a short backoff
+## A failed size measure does not set sized_at and is retried after a short backoff; a missing scratch is not a failure
 
 **Id:** 1c1344f1-ed32-4621-808d-d4d646ce5ef3
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-tdhz82rbz8e4, 2026-12-07; the coordinating agent's go on that card
-**Revisit when:** SIZE_EVERY, SIZE_RETRY, TICK or SIZE_TIMEOUT changes, or size measures start to be sent to the hub
+**Source:** card tsk-tdhz82rbz8e4, 2026-12-07; the coordinating agent's go on that card and its review bundle on the pull request (two independent reviews)
+**Revisit when:** SIZE_EVERY, SIZE_RETRY, TICK or SIZE_TIMEOUT changes, size measures start to be sent to the hub, or `scratch.measure` gets a third answer besides size, missing and error
 
 `scratch.size` runs `du -sbP` and returns `None` on a non-zero exit, a timeout
 (up to `SIZE_TIMEOUT`, 60 s) or unparseable output, including a path that
@@ -9354,15 +9354,34 @@ record for `maity runner status` (§15.5) and never sends them to the hub.
 A measure is due every `SIZE_EVERY` (10 min) after a success. A failed
 measure does not set `sized_at` and does not clear the last good
 `clone_bytes` or `scratch_bytes`. The last attempt is recorded on
-`size_tried_at`, and the next try waits `SIZE_RETRY` (30 s). A partial
-failure (one side `None`, the other a size) keeps the last good value for
-the failed side, stores the new value for the one that succeeded, and is
-still a failure for the clock so the missing side is retried after the
-backoff. A placement with no scratch path (`_scratch_location` is `None`)
-is not a failure: there is none to measure.
+`size_tried_at`, and the next try waits `SIZE_RETRY` (30 s) from it.
+
+**Missing is not an error.** `scratch.measure` and `scratch.tmp_measure` return
+a `Measured` of `size`, `missing` (scratchop answers there is none) or `error`
+(a link or foreign-owned parent on the way, no answer in time, an I/O
+failure). Only an error is a failed measure. A scratch that is not there adds
+nothing and is no reason to retry: a harness outside
+`workspace.SCRATCH_HARNESSES` (opencode) is given none and has none to
+measure, and a harness with a scratch has none before its start has made it or
+after a host could not. Counting that as a failure ran `du` over the whole
+clone every 30 s for as long as the placement lived. A scratch of two
+directories (the holder's and the former one, while both are there) is a
+failed measure when either is there and cannot be measured: the last complete
+total stays and the retry follows, since a sum without it would be a partial
+total (700 B became 400 B) that counted as a success for ten minutes. A
+directory that is gone counts as absent; with none there the scratch has no
+size. A clone that cannot be measured is a failed measure, and what the other
+side measured is kept either way.
+
+**The stamp is the clock after the measure.** `tick` reads the clock once at
+its start and passes it to `_measure`; a `du` that runs into `SIZE_TIMEOUT`
+takes a minute, so `size_tried_at` and `sized_at` are `max(now, self.now())`
+from after the measure. Stamped with the tick's own `now`, the 30 s backoff
+was already past when the next tick began, and `du` ran again on every tick.
+`now` stays the floor for a caller that passes a later time.
 
 **Reason:** a failed first measure that still set `sized_at` left status
-without a size for ten minutes — typical when the start task is still
+without a size for ten minutes, typical when the start task is still
 writing in the clone and `du` fails mid-walk. Overwriting a previous good
 size with `None` on a later glitch hid a size the operator already had.
 The 30 s backoff sits between `TICK` (5 s) and `SIZE_EVERY`: short enough
@@ -9379,3 +9398,13 @@ again on every tick, which would stall the supervisor.
 - Setting `sized_at` on failure but with a shorter interval: the field
   would no longer mean "last successful measure", and the previous write
   still cleared last good sizes.
+- Treating every `None` from a scratch measure as a failure (the first
+  version of this change): it cannot tell a scratch that is not there from
+  one that could not be read, so a harness without a scratch retried for
+  ever and a partly unreadable one summed to a partial total.
+- Deciding by harness alone that there is no scratch (opencode) and leaving
+  `None` a failure elsewhere: a start that has not made its scratch yet, or a
+  host that could not, would then retry for ever too.
+- Stamping the tick's `now` and widening the backoff past `SIZE_TIMEOUT`: it
+  would leave a fast failure waiting longer than it has to, and still go
+  wrong for any measure slower than the new backoff.

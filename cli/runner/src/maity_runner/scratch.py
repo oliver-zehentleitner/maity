@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, NamedTuple
 
 from maity import state
 from maity.stamp import stamp
@@ -106,15 +106,35 @@ def tmp_make_parent(path: Path, as_user: AsUser = RUNNER) -> None:
     as_user.tmp_scratch("parent", path)
 
 
-def tmp_measure(path: Path, as_user: AsUser = RUNNER) -> int | None:
-    """The bytes under the agy scratch at `path`; None when it is missing, reached through a
-    link or a foreign-owned parent, or cannot be measured in time."""
+class Measured(NamedTuple):
+    """What a measure of a scratch found (tsk-tdhz82rbz8e4): `size` with its `bytes`, `missing`
+    when scratchop answers there is none (absent, as a placement of a harness with no scratch
+    has none), or `error` when it could not be told: reached through a link or a foreign-owned
+    parent, no answer in time, an I/O failure. A missing scratch is a fact; an error is a
+    failed measure, and only that is retried."""
+
+    kind: Literal["size", "missing", "error"]
+    bytes: int = 0
+
+
+def _measured(answer: dict[str, Any]) -> Measured:
+    found = answer.get("bytes")
+    if answer.get("result") == "missing":
+        return Measured("missing")
+    if isinstance(found, int) and not isinstance(found, bool):
+        return Measured("size", found)
+    return Measured("error")
+
+
+def tmp_measure(path: Path, as_user: AsUser = RUNNER) -> Measured:
+    """The agy scratch at `path` measured: `size`, `missing` when the parent or the leaf is not
+    there, `error` when it is reached through a link or a foreign-owned parent or cannot be
+    measured in time."""
     try:
         answer = as_user.tmp_scratch("size", path)
     except (OSError, subprocess.SubprocessError):
-        return None
-    found = answer.get("bytes")
-    return found if isinstance(found, int) and not isinstance(found, bool) else None
+        return Measured("error")
+    return _measured(answer)
 
 
 def tmp_remove(path: Path, as_user: AsUser = RUNNER) -> int | None:
@@ -128,15 +148,14 @@ def tmp_remove(path: Path, as_user: AsUser = RUNNER) -> int | None:
     return found if isinstance(found, int) and not isinstance(found, bool) else 0
 
 
-def measure(path: Path, as_user: AsUser = RUNNER) -> int | None:
-    """The bytes under the scratch at `path`; None when it is missing, reached through a link
-    or cannot be measured in time."""
+def measure(path: Path, as_user: AsUser = RUNNER) -> Measured:
+    """The scratch at `path` measured: `size`, `missing` when there is none (scratchop's
+    answer), `error` when it is reached through a link or cannot be measured in time."""
     try:
         answer = as_user.scratch("size", _under(path), path)
     except (OSError, subprocess.SubprocessError):
-        return None
-    found = answer.get("bytes")
-    return found if isinstance(found, int) and not isinstance(found, bool) else None
+        return Measured("error")
+    return _measured(answer)
 
 
 def remove(path: Path, as_user: AsUser = RUNNER) -> int | None:

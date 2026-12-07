@@ -1566,7 +1566,8 @@ class Supervisor:
         """The sizes of each placement's clone and scratch on its target, at most every
         SIZE_EVERY after a success, or SIZE_RETRY after a failure, for `maity runner
         status` (§15.5); never sent to the hub. A failed measure does not set sized_at
-        and does not clear the last good size."""
+        and does not clear the last good size. A scratch that is missing is not a failed
+        measure, only one that could not be measured is (scratch.Measured)."""
         for p in desired:
             with self.lock:
                 rec = self.records.get(p["id"])
@@ -1585,10 +1586,11 @@ class Supervisor:
             except workspace.Refused:
                 continue
             clone = scratch.size(place.path, target.as_user)
-            if located is None:
-                room = None
+            found: list[scratch.Measured] = []
+            if located is None or (p.get("harness") or "") not in workspace.SCRATCH_HARNESSES:
+                pass  # a harness that is given no scratch has none to measure
             elif located[1]:
-                room = scratch.tmp_measure(located[0], target.as_user)
+                found = [scratch.tmp_measure(located[0], target.as_user)]
             else:
                 # Both while both are there (tsk-c7zzd440x8pn, A2046): a placement restarted
                 # into the holder keeps its former scratch until its close, as gc does.
@@ -1596,23 +1598,28 @@ class Supervisor:
                                               target.host, former=True)  # fmt: skip
                 in_holder = self._host_layout(target) in ("holder", "unknown")  # unknown: tried
                 paths = [*([located[0]] if in_holder else []), former]
-                sizes = [s for s in (scratch.measure(q, target.as_user) for q in paths)
-                         if s is not None]  # fmt: skip
-                room = sum(sizes) if sizes else None
-            # A missing scratch path (located is None) is not a failure: there is
-            # none to measure. A None from du or measure, when a size was expected,
-            # is: keep the last good value for that side and retry after SIZE_RETRY.
-            failed = clone is None or (located is not None and room is None)
+                found = [scratch.measure(q, target.as_user) for q in paths]
+            # A directory that is there but cannot be measured makes the whole scratch a failed
+            # measure: a sum of the others would be a partial total (a former 300 B directory
+            # dropped from 700 B makes 400 B). Missing directories are not there: they add
+            # nothing, and when none is there the scratch has no size.
+            room_failed = any(f.kind == "error" for f in found)
+            room = sum(f.bytes for f in found if f.kind == "size") if any(
+                f.kind == "size" for f in found
+            ) else None  # fmt: skip
+            # The stamp is the clock after the measure: a `du` that ran into SIZE_TIMEOUT took
+            # a minute, and the tick's own `now` is from before it, which would stamp a retry
+            # time that is already past and run `du` again on the next tick. `now` stays the
+            # floor for a caller that gives a later one.
+            done = max(now, self.now())
             with self.lock:
-                rec.size_tried_at = now
+                rec.size_tried_at = done
                 if clone is not None:
                     rec.clone_bytes = clone
-                if located is None:
-                    rec.scratch_bytes = None
-                elif room is not None:
+                if not room_failed:
                     rec.scratch_bytes = room
-                if not failed:
-                    rec.sized_at = now
+                if clone is not None and not room_failed:
+                    rec.sized_at = done
 
     def _place(
         self,
