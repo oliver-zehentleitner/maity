@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Lets a release tag through only when CI already passed on its commit.
 
-The release workflows (release-hub.yml, release-cli.yml) run this in their
-`check` job instead of running the test suites again. It reads, and never
-writes:
+The release workflows (release-hub.yml and release-cli.yml in their `check`
+job, publish-image.yml in its `gate` job) run this through release-gate.yml
+instead of running the test suites again. It reads, and never writes:
 
 - ci: the `ci` run of a push to main for the tagged commit, whose `ci-ok`
   job must have passed. A commit that is not on main has no such run.

@@ -556,14 +556,60 @@ class Workflows(unittest.TestCase):
                 self.assertRegex(at.stdout, rf"(?m)^  {re.escape(job)}:$")
                 self.assertNotRegex(before.stdout, rf"(?m)^  {re.escape(job)}:$")
 
+    # The three release workflows run one gate, release-gate.yml, with `uses:`; `hub: true` (the
+    # hub's package and image) adds hub-mariadb and the upgrade page.
+    RELEASES = (
+        ("release-hub.yml", "check", True),
+        ("release-cli.yml", "check", False),
+        ("publish-image.yml", "gate", True),
+    )
+
+    def gate_job(self, name, job):
+        text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+        return re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \S)", text).group(1)
+
     def test_the_mariadb_gate_jobs_check_out_the_full_history(self):
-        # The ancestry test needs it; a shallow checkout makes the gate stop, never pass.
-        for name, job in (("release-hub.yml", "check"), ("publish-image.yml", "gate")):
+        # The ancestry test needs it; a shallow checkout makes the gate stop, never pass. The
+        # depth is a string: the number 0 is false in an expression, `hub && 0 || 1` gives 1.
+        gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("fetch-depth: ${{ inputs.hub && '0' || '1' }}", gate)
+        self.assertIn('if [ "$HUB" = true ]; then hub=(--mariadb --upgrade-page); fi', gate)
+        for name, job, hub in self.RELEASES:
             with self.subTest(name):
-                text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-                body = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \S)", text).group(1)
-                self.assertIn("--mariadb", body)
-                self.assertRegex(body, r"fetch-depth: 0\b")
+                self.assertIn(f"hub: {str(hub).lower()}\n", self.gate_job(name, job))
+
+    def test_the_gate_waits_ten_minutes_less_than_its_timeout(self):
+        # The 10 minutes are for a look that starts before the deadline and its retries
+        # (context/process.md); each caller names the timeout once.
+        gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("timeout-minutes: ${{ inputs.timeout-minutes }}", gate)
+        self.assertIn('--wait-minutes "$((MINUTES - 10))"', gate)
+        self.assertIn("MINUTES: ${{ inputs.timeout-minutes }}", gate)
+        for name, job, hub in self.RELEASES:
+            with self.subTest(name):
+                minutes = 240 if hub else 120
+                self.assertIn(f"timeout-minutes: {minutes}\n", self.gate_job(name, job))
+
+    # A permission the gate writes with, hyphenated keys (`id-token`) included.
+    WRITE = r"(?m)^ +([\w-]+): write"
+
+    def test_the_gate_is_called_only_and_reads_only(self):
+        gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
+        on = re.search(r"^on:\n((?:[ #].*\n|\n)*)", gate, re.M).group(1)
+        self.assertEqual(re.findall(r"(?m)^  (\S+):", on), ["workflow_call"])
+        self.assertEqual(re.findall(self.WRITE, gate), [])
+        for name, job, _ in self.RELEASES:
+            with self.subTest(name):
+                body = self.gate_job(name, job)
+                self.assertIn("uses: ./.github/workflows/release-gate.yml\n", body)
+                self.assertIn("actions: read", body)
+                self.assertNotRegex(body, r": write\b")
+                self.assertNotIn("secrets:", body)
+
+    def test_a_write_permission_in_the_gate_is_found(self):
+        gate = "jobs:\n  gate:\n    permissions:\n      actions: read\n      id-token: write\n      contents: write\n"
+        self.assertEqual(re.findall(self.WRITE, gate), ["id-token", "contents"])
+        self.assertEqual(re.findall(self.WRITE, "    permissions:\n      id-token: read\n"), [])
 
     def test_paths_match_decide_in_hub_mariadb(self):
         text = (ROOT / ".github/workflows/hub-mariadb.yml").read_text(encoding="utf-8")
@@ -571,20 +617,19 @@ class Workflows(unittest.TestCase):
         self.assertEqual(tuple(p.strip("'") for p in line.split()), g.MARIADB_PATHS)
 
     def test_every_release_runs_the_gate_before_it_builds_or_publishes(self):
-        for name, job, mariadb in (
-            ("release-hub.yml", "check", True),
-            ("release-cli.yml", "check", False),
-            ("publish-image.yml", "gate", True),
-        ):
+        gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
+        self.assertIn('python tools/release_gate.py --sha "$GITHUB_SHA" "${hub[@]}"', gate)
+        self.assertNotIn("make check", gate)
+        for name, job, _ in self.RELEASES:
             text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-            self.assertIn('python tools/release_gate.py --sha "$GITHUB_SHA"', text, name)
-            self.assertEqual("--mariadb" in text, mariadb, name)
-            # The hub's releases (package and image) ask for the version's upgrade page.
-            self.assertEqual("--upgrade-page" in text, mariadb, name)
+            # The gate's arguments live in release-gate.yml alone.
+            self.assertNotIn("python tools/release_gate.py", text, name)
             self.assertNotIn("make check", text, name)
             dependent = "publish" if name.startswith("release") else "image"
             block = text[text.index(f"\n  {dependent}:") :]
             self.assertRegex(block, rf"needs: (\[[^\]]*\b{job}\b[^\]]*\]|{job})", name)
+            # A failed or skipped gate publishes nothing: the dependent job runs on success only.
+            self.assertNotIn("always()", block.split("\n    steps:")[0], name)
 
     def test_the_image_is_built_only_for_a_v_tag(self):
         # No hand start and no branch: an image from main is signed as
@@ -598,7 +643,8 @@ class Workflows(unittest.TestCase):
         gate_job = text[text.index("\n  gate:") : text.index("\n  image:")]
         image_job = text[text.index("\n  image:") : text.index("\n  sign:")]
         for job in (gate_job, image_job):
-            condition = job[job.index("\n    if:") : job.index("\n    runs-on:")]
+            # The gate is a call of release-gate.yml (`uses:`), the image a job of its own (`runs-on:`).
+            condition = re.search(r"(?s)\n    if:(.*?)\n    (?:runs-on|uses):", job).group(1)
             self.assertIn("github.ref_type == 'tag' && startsWith(github.ref_name, 'v')", condition)
             self.assertNotIn("refs/heads", condition)
             self.assertNotIn("||", condition)

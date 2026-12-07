@@ -60,6 +60,7 @@ jobs:
   # because it only skips after a green run with nothing relevant changed since.
   decide:
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # a checkout of the full history and three gh calls
     permissions:
       actions: read
       contents: read
@@ -193,6 +194,7 @@ jobs:
     needs: [decide, hub-mariadb, hub-mariadb-11-8]
     if: always() && needs.decide.outputs.run == 'true' && (needs.hub-mariadb.result != 'skipped' || needs.hub-mariadb-11-8.result != 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # a checkout of the full history and a few gh calls
     permissions:
       issues: write
       contents: read

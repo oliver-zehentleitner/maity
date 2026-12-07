@@ -33,18 +33,19 @@ defaults:
 jobs:
   pip-audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
       # pip-audit comes from tools.txt, pinned with hashes, in an environment of
       # its own: tools.txt is compiled without the hub's pins, so it must not
-      # share an environment with them.
+      # share an environment with them (`make tools-env`, as ci.yml's lock checks).
       - name: Install pip-audit
-        run: |
-          python -m venv "$RUNNER_TEMP/audit"
-          "$RUNNER_TEMP/audit/bin/pip" install --require-hashes -r requirements/tools.txt
+        run: make tools-env TOOLS_ENV="$RUNNER_TEMP/audit"
       # Every lock is audited, a failure in one does not hide the others.
       # --disable-pip: the files are fully pinned and hashed, nothing is resolved.
       - name: Audit the locks
