@@ -79,7 +79,7 @@ def is_foreign(conn: Connection, who: Any, target: Any) -> bool:
     membership row, is neither its owner nor one of that owner's agents."""
     if target.agent_id is None:
         return False
-    return bool(cross_owner.owner_of(conn, who) != cross_owner.owner_of(conn, target))
+    return bool(agent_owners.human_behind(conn, who) != agent_owners.human_behind(conn, target))
 
 
 def consented(values: dict[str, Any], pause: tuple[bool, str | None]) -> dict[str, Any]:
@@ -167,7 +167,7 @@ def _reports_to_text(conn: Connection, membership_id: int | None) -> str:
         return "null"
     row = conn.execute(select(t.membership).where(t.membership.c.id == membership_id)).one()
     handle = cross_owner._handle(conn, row)
-    owner = cross_owner.owner_of(conn, row)
+    owner = agent_owners.human_behind(conn, row)
     owner_handle = cross_owner._human_handle(conn, owner) if owner is not None else handle
     public = principal_id(conn, membership_id)
     return f"{public} ({handle}, owner {owner_handle})"
@@ -345,7 +345,7 @@ def file(
             raise invalid({name: error.code}) from None
         canonical[name] = text
         digest[name] = hashed
-    owner = cross_owner.owner_of(conn, target)
+    owner = agent_owners.human_behind(conn, target)
     assert owner is not None
     handle = cross_owner._handle(conn, target)
     asker = cross_owner._handle(conn, mine.row)

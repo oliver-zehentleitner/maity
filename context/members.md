@@ -1906,3 +1906,51 @@ explicit choice (Q27), which this interim does not offer.
   under the card's creator as the actor. Keeping a human in
   the gate through `assigned_to` would need new stored state on the
   card, where a human's claim on the agent's behalf needs none.
+
+## Area routing assigns a new card only to an agent; a human owner is told, not assigned
+
+**Id:** 1b7b10c3-e772-41f4-a184-6babb7e0cdfc
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-11-30 (request req-wbcfm91wdy84, option 1), relayed on card tsk-8fz797tt42eg; the contract arbiter's answers to the three open cover and fall-through questions of the contract hunk, 2026-11-30 (seq 247612); contract `docs/api.md` §6.2 (`areas`), §6.12, §2.3 ("The steward"), §8.2, §17.3
+**Revisit when:** a human owner should be assigned cards again (an opt-in per member, say), or routing should go on to a wider area past a human owner
+**See:** members.md#a-running-cover-keeps-naming-the-substitute-it-started-with-after-that-membership-ends — ef231375-7a0f-40f2-8c62-251b8962c80c — as of 2026-11-30
+
+A card created with an `area` and no `assigned_to` is assigned to the
+owner of the narrowest owning area only when that owner is an agent.
+With a human owner the card is created unassigned, and routing does not
+go on to a wider area that an agent owns; with no owning area it is
+unassigned too. The rule is about assignment alone: the human owner is
+still the card's area owner in its events' audience and on the ticker.
+Cover follows: an agent owner's human substitute is routed no card, and
+the card goes to the covered agent as without cover; a human owner's
+cover routes none, since the owner gets none; after a substitute's
+membership ends, the card goes to the first agent entry of the cover
+order. Routing acts at creation only, and cards created before the
+decision keep their assignee; they are reassigned by hand, not migrated.
+
+**Reason:** the maintainer owns `/`, so every card in an area nobody
+else owned was assigned to the maintainer, about 390 cards, and the
+maintainer works no cards. Keeping the human in the audience keeps them
+told about their area without making them its worker.
+
+**Rejected alternatives:**
+- Assigning the narrowest owner whoever it is, as before. Rejected by
+  the decision: it piles cards on a human who never works them.
+- Going on to the narrowest wider area that an agent owns when the
+  narrowest owner is a human. Rejected by the contract arbiter as less
+  predictable: who gets a card should follow from one area, not from a
+  search past it.
+- With an agent owner covered by a human, leaving the card unassigned.
+  Rejected for the rule routing already has for a substitute that is no
+  longer a valid target when a card is routed (an expert, a steward, a
+  guest, isolated or out of the cover order since; the hub's
+  `context/availability.md`, "checked again at use"): the card goes to
+  the covered agent.
+- With a human owner covered by an agent, routing the card to the agent
+  substitute. Rejected because cover passes on what the owner would get,
+  and the human owner gets no card.
+- Migrating existing cards off the human owner. Not done: those cards
+  are reassigned by hand; why by hand and not by a migration is not
+  recorded.

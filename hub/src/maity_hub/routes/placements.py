@@ -38,7 +38,14 @@ from maity_hub import tables as t
 from maity_hub.access import Membership, OutsideOwner, member_row, membership, outside_owner
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of
-from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import (
+    ApiError,
+    forbidden,
+    humans_only,
+    invalid,
+    not_found,
+    runner_owner_only,
+)
 from maity_hub.models import HANDLE_PATTERN, Effort, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES, REASON_STATES
@@ -919,12 +926,7 @@ def _owner_stops(conn: Connection, placement: Any, actor: events.Actor, by: str)
 
 
 def _runner_owner_only() -> ApiError:
-    return ApiError(
-        403,
-        "forbidden",
-        "only the runner's owner places agents on it",
-        {"reason": "runner_owner_only"},
-    )
+    return runner_owner_only("only the runner's owner places agents on it")
 
 
 def _file(
@@ -1102,18 +1104,8 @@ def _check_rejoin(
     start comes, `rejoin: true`, a `restart` with `{}` and a `PATCH desired: running`
     included, and whether or not a `rejoin` is stored on the placement yet: the clone's
     removal may store one later (§15.5)."""
-    revoked = (
-        None
-        if placement.credential_id is None
-        else conn.execute(
-            select(
-                t.credential.c.revoked_at,
-                t.credential.c.revoked_by,
-                t.credential.c.revoked_reason,
-            ).where(t.credential.c.id == placement.credential_id)
-        ).first()
-    )
-    if revoked is None or revoked.revoked_at is None:
+    revoked = pl.revocation_of(conn, placement)
+    if revoked is None:
         if asked:
             raise invalid({"rejoin": "credential_not_revoked"})
         return  # nothing revoked to replace

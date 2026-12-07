@@ -5726,6 +5726,21 @@ window.Maity = window.Maity || {};
       if (!file(m[1], "tasks.json", path).items.some((c) => c.id === m[2])) fail(404, "not_found", "Not found", path);
       return { items: (fixtures()[m[1] + "/task-history.json"] || {})[m[2]] || [], next_cursor: null };
     }],
+    // A history entry removed (§6.15, §8.5): events:admin, humans only; `before`, `after` and `diff`
+    // become the tombstone and `redacted` is set, `id`, `at`, `actor` and `field` stay. A removed entry
+    // answers 200 as it is. The fixture reader is one reader, so the reason stays in the tombstone.
+    ["POST", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/history\/([^/]+)\/redact$/, (m, body, path) => {
+      const entry = ((fixtures()[m[1] + "/task-history.json"] || {})[m[2]] || []).find((x) => x.id === m[3]);
+      if (!entry) fail(404, "not_found", "Not found", path);
+      const who = me().member;
+      if (who.kind !== "human") fail(403, "forbidden", "only a human redacts", path, { scope: "events:admin", reason: "humans_only" });
+      if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "events:admin needed", path, { scope: "events:admin" });
+      if (typeof body.reason !== "string" || !body.reason.trim()) fail(400, "invalid", "a reason is required", path, { fields: { reason: "missing" } });
+      if (entry.redacted) return entry;
+      const mark = { redacted: true, reason: body.reason.trim(), by: who.id, at: nowIso() };
+      Object.assign(entry, { before: mark, after: mark, diff: mark, redacted: true });
+      return entry;
+    }],
     // A watch (docs/api.md §6.4): the reader's own, on the card as the fixture has it.
     ["PUT", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/watch$/, (m, body, path) => {
       const card = file(m[1], "tasks.json", path).items.find((c) => c.id === m[2]);

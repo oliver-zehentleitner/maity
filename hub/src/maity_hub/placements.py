@@ -1912,17 +1912,28 @@ def _removed(conn: Connection, placement: Any, epoch: int, now: datetime, actor:
     return current
 
 
-def owner_only_revocation(conn: Connection, placement: Any) -> bool:
-    """The credential the placement names is revoked, and only the agent profile's owner
-    may undo that revocation (`undone_by_anyone`)."""
+def revocation_of(conn: Connection, placement: Any) -> Any:
+    """The revocation of the credential the placement names (`revoked_at`, `revoked_by`,
+    `revoked_reason`); None where it names no credential or one that is not revoked. The one
+    read behind the removal's stop (`owner_only_revocation`) and the check of every start
+    (`routes/placements._check_rejoin`), so both decide on the same row."""
     if placement.credential_id is None:
-        return False
+        return None
     revoked = conn.execute(
         select(
             t.credential.c.revoked_at, t.credential.c.revoked_by, t.credential.c.revoked_reason
         ).where(t.credential.c.id == placement.credential_id)
     ).first()
     if revoked is None or revoked.revoked_at is None:
+        return None
+    return revoked
+
+
+def owner_only_revocation(conn: Connection, placement: Any) -> bool:
+    """The credential the placement names is revoked, and only the agent profile's owner
+    may undo that revocation (`undone_by_anyone`)."""
+    revoked = revocation_of(conn, placement)
+    if revoked is None:
         return False
     runner = conn.execute(
         select(t.runner.c.owner_id).where(t.runner.c.id == placement.runner_id)
