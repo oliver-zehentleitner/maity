@@ -494,7 +494,7 @@ def side_of(png: bytes) -> int:
 
 def is_public(conn: Connection, hub: Settings, owner_id: str) -> bool:
     """§6.10, A public picture: a human's while the hub serves their page and their
-    `public_profile` is on; an agent's while its owner's served agents page lists it, which
+    `public_profile` is on; an agent's while its owner's served page lists it, which
     every agent with a page of its own is (§16.9). An organisation's never."""
     from maity_hub import public_people
 
@@ -686,7 +686,7 @@ def announce(conn: Connection, owner_id: str, before: dict[str, str | None], cal
 def _touch_page(conn: Connection, owner_id: str) -> None:
     """The picture is an input of the pages that show it (§16.9): the person's page and the
     pages of their agents (each names its owner with the picture), or the agent's page and its
-    owner's agents page; and the page of each public project with the member in its team and
+    owner's page; and the page of each public project with the member in its team and
     `online`, with its Team and Organisation tabs (`public_projects.pages_with_picture`). Rendered
     again at once, so a stored page names the current public address and never the old one,
     which answers `not_found` from now on."""

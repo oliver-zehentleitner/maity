@@ -1,6 +1,6 @@
 """docs/api.md §16.9, "A report link": the pages of a project and its views, a card, an agent and a
 person carry under their title a link Report to the sign-in, whose way back is the same address
-with `?report`; a person's agents page carries none."""
+with `?report`. An organisation's page carries none (§16.9), which no case here pins."""
 
 from __future__ import annotations
 
