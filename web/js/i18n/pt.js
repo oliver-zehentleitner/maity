@@ -2450,6 +2450,7 @@ window.MAITY_I18N["pt"] = {
   "landing.item.tile.add": "Adicionar bloco",
   "landing.json.confirm_all": "Substituir todo o rascunho no editor pelo importado? Nada é salvo até você pressionar Salvar.",
   "landing.json.confirm_page": "Substituir a página {lang} no editor pela importada? Nada é salvo até você pressionar Salvar.",
+  "landing.json.enabled_kind": "enabled deve ser true ou false",
   "landing.json.export": "Exportar o rascunho",
   "landing.json.exported": "O rascunho está no campo acima, como JSON.",
   "landing.json.hint": "Cole ou escolha o corpo que o hub aceita para a landing page (enabled, default_language, pages, footer), ou a página de um idioma (title, description, sections). Importar substitui o rascunho no editor e deixa o hub verificá-lo; nada é salvo até você pressionar Salvar.",
