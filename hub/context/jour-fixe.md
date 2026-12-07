@@ -197,6 +197,60 @@ moderator learns at once why the proposal cannot be drawn from that source.
 - Dropping the redacted proposal from the report silently: the moderator's
   report would differ from what was sent, without a word.
 
+## A redacted proposal's request loses every event about it, chosen by subject, not by kind
+
+**Id:** 4177b8d0-6ec9-435b-9cf6-d872b9fbcfcd
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §20.8; the merged change f0bb9797 (tsk-sxewwq0pytk7), 2026-12-06; recorded with tsk-6pmgb4fzvgyj, 2026-12-07
+**Revisit when:** a new event kind gets a request as its subject without carrying the request as its read shows it, or the ticker's `decision` item starts to carry text of the request
+
+Redacting a report proposal that filed a decision request sets the
+request's `title` to `[redacted jour fixe proposal]` and its `summary` to
+null, and replaces the payload of every event of the project whose subject
+is that request with §8.5's tombstone, each announced once to the event's
+own audience (`jourfixe/redaction.py`, `_redact_request`). The events are
+selected by their subject (`subject_type` `request`, the request's id),
+whatever their kind: `request_created`, `request_forwarded`,
+`request_claimed`, `request_answered` and `request_withdrawn` today.
+
+The one exception is the ticker's `decision` item about the request. Its
+text names the request id alone, and its `detail` reads the request's title
+per reader from the request as it is now (§17.2, §17.5), so it holds
+nothing of the proposal and is left as it is.
+
+An event written after the redaction is not replaced. The request routes
+build each event from the request's row after their write, so a later
+forward, claim, answer or withdrawal carries the placeholder title and no
+summary.
+
+A proposal redacted by a hub before revision
+`20261205184453_request_tombstone` had only its request's created and
+answered events replaced. The revision completes those it finds at the
+upgrade; the hourly pass of `jourfixe.worker` (`complete_all`) and a
+repeated redaction of the proposal (`complete_request`) do the same on the
+running hub, with the proposal's stored redaction. Each leaves the ticker's
+item and the events written after the redaction as they are.
+
+This entry is reconstructed from the code, the contract and the merged
+change; no maintainer stated it in the session that recorded it.
+
+**Reason:** every event about a request carries the request as its read
+shows it, title and summary (the proposal's reason) included
+(`_redact_request`'s own comment). A list of kinds names the kinds that
+existed when it was written and goes stale with the next kind that has a
+request as its subject; the subject is what all of them share.
+
+**Rejected alternatives:**
+- A list of kinds, as before the change (`request_created` and
+  `request_answered`): the request's forward, claim and withdrawal carry
+  the same title and summary and stayed as written.
+- Request events that no longer carry title and summary (the second
+  option the card tsk-6pmgb4fzvgyj names): a change of what every reader of
+  a request event gets (§7), for every request, and the events already
+  written would still need replacing.
+
 ## A series keeps its schedule in the old policy's shape, and the upgrade writes its own event
 
 **Id:** de0c97c0-a638-4c1a-9fb8-f14ab6d407a1
