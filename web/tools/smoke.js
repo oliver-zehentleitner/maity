@@ -13636,6 +13636,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(raForm() && byId("jfa-limits").hidden && text(main).includes("What went well?"), "jour fixe answer: the three questions, the limits of anonymity not shown yet");
     raForm().dispatch("submit"); await tick();
     expect(!raPosts.length && text(raForm()).includes("write at least one of the three"), "jour fixe answer: an empty answer is said before anything is sent");
+    // A lone surrogate in an answer, which a paste can leave (tsk-tpm9f3ct6nnz, #44): the bytes are counted, never
+    // thrown on. The count threw URIError inside the submit handler: nothing was sent and nothing was said.
+    {
+      const raThrown = [];
+      const raOnThrown = (err) => { raThrown.push(String((err && err.message) || err)); };
+      process.on("unhandledRejection", raOnThrown);
+      const raPostLone = win.Maity.api.post;
+      let raLoneSent = null;
+      win.Maity.api.post = (p, b) => { raLoneSent = b; return Promise.reject(new win.Maity.api.ApiError("went_well holds a lone surrogate", 400, p, "invalid")); };
+      byId("jfa-went_well").value = "a\ud800b";
+      raForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+      win.Maity.api.post = raPostLone;
+      const raLoneShort = !!raLoneSent && raLoneSent.went_well === "a\ud800b" && !!raForm();
+      // 3 bytes for the lone surrogate and 1366 three-byte characters: 4101 bytes, over the 4 KiB of one text.
+      byId("jfa-went_well").value = "\ud800" + "€".repeat(1366);
+      raForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+      process.removeListener("unhandledRejection", raOnThrown);
+      expect(!raThrown.length && raLoneShort && !raPosts.length && text(raForm()).includes("at most 4 KiB each, 12 KiB together"),
+        "jour fixe answer: a lone surrogate is counted as 3 bytes, a short answer sent and one over 4 KiB said, nothing thrown " + JSON.stringify(raThrown));
+      byId("jfa-went_well").value = "";
+    }
     byId("jfa-anonymous").checked = true; byId("jfa-anonymous").dispatch("change");
     expect(!byId("jfa-limits").hidden && text(byId("jfa-limits")).includes("Small rounds"), "jour fixe answer: answering anonymously shows what anonymity does not cover, first");
     byId("jfa-went_well").value = "The board is clear.";
@@ -18922,6 +18943,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const ivBefore = ivPosts.length;
   ivBox().querySelector("form.invite-form").dispatch("submit"); await tick();
   expect(ivPosts.length === ivBefore && text(ivBox()).includes("the note is longer than 1 KiB"), "invite: a note over 1 KiB in bytes is said before sending");
+  // A lone surrogate in the note, which a paste can leave (tsk-tpm9f3ct6nnz, #44): the bytes are counted, never
+  // thrown on. The count threw URIError inside the submit handler: nothing was sent and nothing was said.
+  {
+    const ivThrown = [];
+    const ivOnThrown = (err) => { ivThrown.push(String((err && err.message) || err)); };
+    process.on("unhandledRejection", ivOnThrown);
+    const ivPostLone = win.Maity.api.post;
+    let ivLoneSent = null;
+    win.Maity.api.post = (p, b) => { ivLoneSent = b; return Promise.reject(new win.Maity.api.ApiError("note holds a lone surrogate", 400, p, "invalid")); };
+    byId("invite-note").value = "a\ud800b";
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    win.Maity.api.post = ivPostLone;
+    // The short note goes out, and the hub's refusal takes the place of the words of the case above.
+    const ivLoneShort = !!ivLoneSent && ivLoneSent.note === "a\ud800b" && !text(ivBox()).includes("the note is longer than 1 KiB");
+    // 3 bytes for the lone surrogate and 341 three-byte characters: 1026 bytes, over 1 KiB.
+    byId("invite-note").value = "\ud800" + "€".repeat(341);
+    const ivLoneBefore = ivPosts.length;
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    process.removeListener("unhandledRejection", ivOnThrown);
+    expect(!ivThrown.length && ivLoneShort && ivPosts.length === ivLoneBefore && text(ivBox()).includes("the note is longer than 1 KiB"),
+      "invite: a lone surrogate in the note is counted as 3 bytes, a short note sent and one over 1 KiB said, nothing thrown " + JSON.stringify(ivThrown));
+  }
   byId("invite-note").value = "";
   // By handle (§3.4, tsk-8xsrzjv7f0yr): the handle first, the address beside it labelled as an email address.
   const ivLabels = ivBox().querySelector("form.invite-form").querySelectorAll("label").map((l) => l.getAttribute("for"));
