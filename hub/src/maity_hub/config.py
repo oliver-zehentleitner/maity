@@ -171,10 +171,11 @@ class Settings:
     # 10000; at it every check of that human is refused until the day ends or the link mailed
     # then lifts it (§2.8.6).
     second_factor_wrong_per_day: int = 50
-    # MAITY_MAX_AGENTS_PER_HUMAN, MAITY_MAX_ORGS_PER_HUMAN, MAITY_MAX_PROJECTS_PER_OWNER (§16.5):
-    # a number from 1 to 10000 or `unlimited`; None where the environment leaves the value to
-    # the instance admin.
+    # MAITY_MAX_AGENTS_PER_HUMAN, MAITY_MAX_INSTANCES_PER_HUMAN, MAITY_MAX_ORGS_PER_HUMAN,
+    # MAITY_MAX_PROJECTS_PER_OWNER (§16.5): a number from 1 to 10000 or `unlimited`; None where
+    # the environment leaves the value to the instance admin.
     max_agents_per_human: int | str | None = None
+    max_instances_per_human: int | str | None = None
     max_orgs_per_human: int | str | None = None
     max_projects_per_owner: int | str | None = None
     # MAITY_MAX_ATTACHMENT_STORAGE (§16.5, §8.7): bytes of attachments the whole instance may
@@ -343,6 +344,7 @@ class Settings:
                 env, "MAITY_PUBLIC_PAGES_RENDER_SECONDS", 2, 1, 60
             ),
             max_agents_per_human=parse_limit(env, "MAITY_MAX_AGENTS_PER_HUMAN"),
+            max_instances_per_human=parse_limit(env, "MAITY_MAX_INSTANCES_PER_HUMAN"),
             max_orgs_per_human=parse_limit(env, "MAITY_MAX_ORGS_PER_HUMAN"),
             max_projects_per_owner=parse_limit(env, "MAITY_MAX_PROJECTS_PER_OWNER"),
             max_attachment_storage=parse_limit(env, "MAITY_MAX_ATTACHMENT_STORAGE"),
@@ -621,6 +623,7 @@ def parse_whole(env: dict[str, str], name: str, default: int, minimum: int, maxi
 # (`limit_overrides`). It lives in this module because `limits` imports it, not the other way.
 CAP_RANGES: dict[str, tuple[int, int]] = {
     "max_agents_per_human": (1, 10000),
+    "max_instances_per_human": (1, 10000),
     "max_orgs_per_human": (1, 10000),
     "max_projects_per_owner": (1, 10000),
     "max_aliases": (1, 8),

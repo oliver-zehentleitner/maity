@@ -68,3 +68,43 @@ read one.
 - Keeping `invalid` as the reason in `PATCH /admin/settings/limits`: two spellings for the
   same refusal on neighbouring admin routes; the code `invalid` stays, only the field's
   reason changes, and the dashboard reads both for one release.
+
+## The owner's instance count is one query over credentials and waiting placements; only a step that adds one locks the owner's `human` row
+
+**Id:** 9dfa4307-fca1-49ac-973f-f9c6d315bf5e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-a75h06dtnsfr step 2 (the build of the contract of 8aa7b46c, 2026-12-07); the review notes on the contract's pull request (#2446) on the two exchange cases; code `hub/src/maity_hub/owner_instances.py`, `hub/src/maity_hub/routes/joins.py` (`_check_owner_instances`, `_recheck_owner_instances`), `hub/src/maity_hub/routes/placements.py`, `hub/src/maity_hub/routes/runner.py`
+**Revisit when:** an `attach` join or the placement replacement of §15.14 is built (both change what the count must leave out); or the count shows up in a slow-query log
+**See:** scope.md#a-second-operator-ceiling-per-human-the-live-instances-of-all-their-agents-on-top-of-each-agents-own-max_instances — b5ee56c1-fb95-4479-b695-6c00241d099e — as of 2026-12-07
+
+`owner_instances.count` counts, in one `UNION ALL`, one row per credential of the owner's
+profiles that is not revoked and has an attachment that has not ended (an `EXISTS`, so an
+instance in several projects is one row), and one row per active placement of the owner's
+profiles, or with no profile yet of its creator, that holds no such credential. A step that
+adds an instance (an exchange of a first or `new_instance` join, a placement's creation or a
+proposal) takes the owner's `human` row `FOR UPDATE` before it counts, as `agent_limit`
+does. A join's creation compares as if it added one but takes no lock, since it inserts
+nothing counted. A pickup and its exchange, a rejoin's included, compare with nothing added
+and take no lock: the placement is counted already and its instance takes its place, so the
+count stays flat; a rejoin's `replaces` names a revoked instance, so unlike a human's
+`replaces` join it is checked. The check runs after the membership's `max_instances`.
+
+**Reason:** the count must match what the contract counts and what `max_instances` counts per
+membership (`placements.instances_held`), so a placement refused at creation is refused for
+the same rows. The `human` row is the lock the hub already serialises one owner's creations
+on; the exchange and the placement take it after the project lock, an order other paths keep
+too (a join that creates a profile takes the `human` row first), and such a deadlock is aborted
+by the database and run again (`retrying`, `idempotency.run`), as `routes/placements.py`
+already notes for the handle lock. A pickup counted with one added would refuse at the value
+a placement that was admitted at its creation (review of #2446).
+
+**Rejected alternatives:**
+- The owner's `account_lock` exclusively: the exchange and every write already hold it
+  shared (`write_guard`), and two transactions upgrading a shared lock deadlock each other
+  every time, not only on a crossed order.
+- Locking at a join's creation too: it adds nothing to the count, and the contract lets two
+  joins be issued at `limit − 1`; the exchange decides.
+- Counting attachments rather than credentials: an instance in several projects would count
+  once per project, against §6.17.

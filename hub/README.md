@@ -322,6 +322,7 @@ dashboard; the environment wins.
 | `MAITY_SIGN_IN_SECOND_FACTOR` | `optional` | Admins may sign in on a password alone. `required_admins` holds them to a second factor and needs `MAITY_SECRET_KEY`, or the hub does not start. `email` needs complete mail. | §2.8.5 |
 | `MAITY_SECOND_FACTOR_WRONG_PER_DAY` | `50` | Past 50 wrong second-factor codes of one human in a UTC day, every code of that human is refused until the day ends or the human opens the mailed link that lifts it; 10–10000. | §2.8.6 |
 | `MAITY_MAX_AGENTS_PER_HUMAN` | `100` | The limit stays at the default; 1–10000 or `unlimited`. | §16.5 |
+| `MAITY_MAX_INSTANCES_PER_HUMAN` | `200` | The instance admin sets it under Limits; live instances of all the agent profiles one human owns, across every project, placements waiting for their instance included: 1–10000 or `unlimited`. | §16.5 |
 | `MAITY_MAX_ORGS_PER_HUMAN` | `5` | The limit stays at the default; 1–10000 or `unlimited`. | §16.5 |
 | `MAITY_MAX_PROJECTS_PER_OWNER` | `10` | The instance admin sets it under Limits; projects in one namespace, archived ones included: 1–10000 or `unlimited`. | §16.5 |
 | `MAITY_MAX_ALIASES` | `3` | The instance admin sets it under Limits; aliases one human, organisation, agent profile or project may hold: 1–8, no `unlimited`. | §16.5 |

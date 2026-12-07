@@ -35,6 +35,7 @@ from maity_hub import (
     longpoll,
     namespace,
     outsiders,
+    owner_instances,
     wakeups,
 )
 from maity_hub import placements as pl
@@ -744,6 +745,9 @@ def pick_up(
             .values(revoked_at=now)
         )
         values, binds = _join_fields(conn, placement)  # the instance rules refuse here
+        # Then the owner's value (§15.9, §16.5): the placement is counted already, so a
+        # pickup adds nothing and is refused only above a value lowered since its creation.
+        owner_instances.refuse(conn, settings, pl.profile_owner(conn, placement), adding=0)
         token, code = new_token(), new_code()
         via = "join" if settings.join_url else "public"
         join_id = new_id("join")

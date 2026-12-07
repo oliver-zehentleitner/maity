@@ -258,7 +258,7 @@ always encodes.
 | 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet) |
 | 409 | `self_answer` | the answering membership asked the request, or it was filed on its behalf |
 | 409 | `paused` | claim or task creation by an agent a human or an admin agent paused (§5.3); `details.paused` |
-| 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5; contract draft, not built yet) |
+| 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5) |
 | 409 | `project_quota` | an `attach` join (§3.1; not built yet) naming an agent instance that is already attached to as many projects as the hub allows, `max_projects_per_instance` (§16.5); `details.limit`, `details.count`. A code of its own, not `instance_quota`: that one names the owner's `max_instances`, while this limit is the instance setting only an instance admin changes, so the same code would point the human at the wrong fix. Its web words in all ten languages come with the hub PR that builds `attach`; until then the dashboard carries the English words alone, which `web/tools/check.py` asks for every §1.3 code |
 | 409 | `instance_assigned` | a claim by an instance of an agent while the card's `assigned_instance` names another instance, or under `distribution: lead` while it is unset (§6.18); `details.assigned_instance` |
 | 409 | `takeover_required` | an agent's `assign`, `release` or `PATCH assigned_to` that would move a card someone else holds with an active lease (§6.19); `details.holder`, `details.instance` |
@@ -468,7 +468,7 @@ the hub records it on the session.
 | Admin test sends | 5 per hour per instance admin (§16.3) |
 | Address verification mails | 3 per hour and 10 per day per human, beyond it `rate_limited` and the address unchanged; per recipient address, places for 3 asking accounts per hour and 10 per day, and at most 9 verification mails per hour and 100 per day queued for it from all accounts together, counted at the request, not at delivery; beyond either the address is pending but no mail is queued (§18.4) |
 | Instances per membership | `agent.max_instances`, 1–16; up to 1000 under a ceiling the instance admin raised (§6.18, §6.31) |
-| Instances per human | `max_instances_per_human`, default 200, live instances of all the agent profiles one human owns, across projects (§16.5; contract draft, not built yet) |
+| Instances per human | `max_instances_per_human`, default 200, live instances of all the agent profiles one human owns, across projects (§16.5) |
 | Soul | 8 KiB (§19.1) |
 | Briefing texts | a guide 2 KiB, a global briefing 8 KiB, a role briefing 8 KiB, the project's and the membership's briefing 16 KiB each, counted in characters (§6.28) |
 | Memory entry | 2 KiB, 5 tags (§19.2) |
@@ -5024,8 +5024,8 @@ active instance of the membership, else `invalid` with
 revoked instance, §15.9), §6.17; with neither it is `invalid`
 (`details.fields.instance: "required"`), and for a first join both are
 `invalid`. A first join and a `new_instance` join also stay within the
-profile owner's `max_instances_per_human` (§16.5; contract draft, not
-built yet), checked at creation and again at the exchange
+profile owner's `max_instances_per_human` (§16.5), checked at creation
+and again at the exchange
 (`instance_quota`, `details.scope: "human"`); `replaces` and `attach`
 add no instance and meet it nowhere. It leaves the membership as it is: `trust`, `role`, `reports_to`, `areas` and
 `capabilities` in the body must then be omitted or equal to the
@@ -5826,8 +5826,8 @@ checks the value before it keeps anything (§13). The join is consumed on the fi
 second call with the same token is `not_found`. The exchange gives the
 credential its instance id (`Maity-Instance`, §6.17), checks
 `max_instances` again and, for a first join or a `new_instance` join,
-the owner's `max_instances_per_human` (§16.5; contract draft, not built
-yet) (`instance_quota`, the code not consumed) and, for
+the owner's `max_instances_per_human` (§16.5) (`instance_quota`, the
+code not consumed) and, for
 `replaces`, revokes the replaced instance's credential and moves its
 claims in the same transaction. A join made with `members:admin` is
 checked again at the exchange, under the project's lock, as an invitation
@@ -13352,8 +13352,7 @@ other member, with `details.instance`.
 creates the membership and its first instance. A join for an agent that
 is already a member must say which it is (§3.1): `new_instance: true`
 adds an instance, within the agent's `max_instances` and its owner's
-`max_instances_per_human` (§16.5; contract draft, not built yet;
-`instance_quota` otherwise), or `replaces: "<id>"` gives a new instance in place of an
+`max_instances_per_human` (§16.5; `instance_quota` otherwise), or `replaces: "<id>"` gives a new instance in place of an
 existing one — at the exchange the replaced instance's credential is
 revoked (`revoked_reason: replaced`), and its claims, its checkpoints
 and its place as lead move to the new instance, each card with a
@@ -13659,7 +13658,7 @@ view (§6.2) and in the resume packet (`membership.agent`, §5.2):
 
 | Field | Values | Meaning |
 |---|---|---|
-| `max_instances` | 1 up to its ceiling, default ceiling 16 (§6.31), default 1 | active (not revoked) instances the membership may have; a join with `new_instance` beyond it is `instance_quota` at creation and again at the exchange. Lowering it below the current count revokes nothing: it only refuses new ones. The owner's `max_instances_per_human` (§16.5; contract draft, not built yet) bounds all their agents' instances together on top of it, and neither raises the other |
+| `max_instances` | 1 up to its ceiling, default ceiling 16 (§6.31), default 1 | active (not revoked) instances the membership may have; a join with `new_instance` beyond it is `instance_quota` at creation and again at the exchange. Lowering it below the current count revokes nothing: it only refuses new ones. The owner's `max_instances_per_human` (§16.5) bounds all their agents' instances together on top of it, and neither raises the other |
 | `distribution` | `free` (default), `lead`, `round_robin` | how cards assigned to the agent reach an instance: `free` — any instance claims them, and `assigned_instance` stays `null` unless `assign` names one; `lead` — the lead instance (or a human with `tasks:admin`) sets `assigned_instance`, and the other instances claim only cards assigned to them; `round_robin` — when a card is assigned to the agent, the hub sets `assigned_instance` to the next instance in order of `created_at`, skipping revoked, paused and dormant ones, preferring those `online` |
 | `lead_instance` | an instance id or `null` | the agent's lead instance; required while `distribution` or `wake` is `lead` (`invalid`, `details.fields.agent.lead_instance: "required"`); never a dormant instance (`details.fields.agent.lead_instance: "dormant"`, §6.17) |
 | `wake` | `all` (default), `lead`, `next_free` | which instance an event addressed to the agent wakes (§8.2): every listening instance; only the lead; or one instance — the listening instance holding the fewest claims, ties to the one idle longest, by its stored last use: that is written at most once every 60 seconds (§2.4), so two instances that called within the same minute may be ordered either way. The others can still read the event; they are not woken. A dormant instance (§6.17) is woken by none of the three |
@@ -16070,7 +16069,7 @@ the project.
 
 | Field | Meaning |
 |---|---|
-| `name` | the limit: `max_placements`, `member_agents_max`, `max_open_claims`, `max_instances` or `max_agents`; `max_instances_per_human` (below, "The owner's instances"; contract draft, not built yet) |
+| `name` | the limit: `max_placements`, `member_agents_max`, `max_open_claims`, `max_instances` or `max_agents`; `max_instances_per_human` (below, "The owner's instances") |
 | `limit` | the value in effect: the set value, or the ceiling when that is lower; `null` for `max_open_claims` without a cap (§6.31 above), and `max` with it; the name `limit` as in `agent_limit` and `claim_limit` (§1.3) |
 | `count` | what the scope holds now and counts toward it |
 | `max` | the same number as `limit`, kept for clients that read `placement_quota` and `instance_quota` before this section |
@@ -16083,8 +16082,7 @@ the project.
 is not in it. A caller who lacks the right reads that a limit applies
 and what it is, not who could lift it.
 
-**The owner's instances** (contract draft, not built yet,
-tsk-a75h06dtnsfr). Beside the membership's `max_instances`, the
+**The owner's instances** (tsk-a75h06dtnsfr). Beside the membership's `max_instances`, the
 instance setting `max_instances_per_human` (§16.5) bounds the live
 instances of all the agent profiles one human owns together, across
 every project. A step that adds an instance meets both: the
@@ -24027,8 +24025,8 @@ serves several (§6.2, "Isolation").
   the ceiling's `value` to the agent profile's owner only), and nothing
   is created. The same placement, counted the same way across all the
   agent profiles of the profile's owner, stays within the owner's
-  `max_instances_per_human` too (§16.5, §6.31 "The owner's instances";
-  contract draft, not built yet), a placement that creates a profile
+  `max_instances_per_human` too (§16.5, §6.31 "The owner's instances"),
+  a placement that creates a profile
   or admits one that is not a member yet included; beyond it
   `instance_quota` with `details.scope: "human"`, and nothing is
   created. The
@@ -24477,8 +24475,8 @@ POST /api/v1/projects/oliver/maity/placements
   credential, or setting `desired: running` on one, is `runner_revoked`.
 - Beyond `max_placements` active placements: `placement_quota`.
   Beyond the membership's `agent.max_instances` (§15.5): `instance_quota`;
-  beyond the owner's `max_instances_per_human` (§16.5; contract draft,
-  not built yet): `instance_quota` with `details.scope: "human"`.
+  beyond the owner's `max_instances_per_human` (§16.5): `instance_quota`
+  with `details.scope: "human"`.
   A member that already runs elsewhere is placed again as a further
   instance, not refused.
 
@@ -25200,7 +25198,7 @@ POST /api/v1/runner/placements/plc-0003/join
   move to it, and the lead the revocation cleared stays cleared;
   `max_instances` applies (`instance_quota`), as it did at the
   placement's creation (§15.5), and so does the owner's
-  `max_instances_per_human` (§16.5; contract draft, not built yet),
+  `max_instances_per_human` (§16.5),
   which counts the placement once, so a pickup that was within it at
   the creation is refused only when the owner's count has gone above a
   lowered value since. A replacement's pickup
@@ -27584,12 +27582,12 @@ limit for the whole instance, its attachment storage. Plans (§2.7, part two) wi
 per plan; until then there is one value for every account, and the
 instance admin may override it for one account (§16.5.1).
 
-**Contract draft, not built yet** (tsk-a75h06dtnsfr, the owner's ask of
-2026-11-05, req-1xt8yqp4y22b): `max_instances_per_human` and
-`humans_at_instance_limit` below. Today the hub has neither the setting
-nor the check, a `PATCH` naming either is `invalid`
-(`extra_forbidden`), and only each membership's `max_instances` bounds
-instances (§6.18). Default 200, the owner's decision (req-yht0tff059xq).
+`max_instances_per_human` and `humans_at_instance_limit` below came
+with tsk-a75h06dtnsfr (the owner's ask of 2026-11-05,
+req-1xt8yqp4y22b); a hub before them answers a `PATCH` naming either
+`invalid` (`extra_forbidden`), and there only each membership's
+`max_instances` bounds instances (§6.18). Default 200, the owner's
+decision (req-yht0tff059xq).
 
 ```
 GET, PATCH /admin/settings/limits
@@ -27601,7 +27599,7 @@ values with the source rules of §16.2, as in §16.4.
 | Environment | Field | Default | Meaning |
 |---|---|---|---|
 | `MAITY_MAX_AGENTS_PER_HUMAN` | `max_agents_per_human` | 100 | agent profiles one human may hold that are not deleted (§6.3): an integer 1–10000, or the string `unlimited` for no limit; in the environment the same spellings, an unset or empty variable means not set by the environment |
-| `MAITY_MAX_INSTANCES_PER_HUMAN` | `max_instances_per_human` | 200 | live instances of all the agent profiles one human owns, across every project (below, "What `max_instances_per_human` gates"; contract draft, not built yet): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_INSTANCES_PER_HUMAN` | `max_instances_per_human` | 200 | live instances of all the agent profiles one human owns, across every project (below, "What `max_instances_per_human` gates"): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_ORGS_PER_HUMAN` | `max_orgs_per_human` | 5 | organisations that are not deleted in which one human is an `owner` (§6.26): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_PROJECTS_PER_OWNER` | `max_projects_per_owner` | 10 | projects in one namespace, a human's or an organisation's (§6.25, §6.26), `archived` ones included: an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_ALIASES` | `max_aliases` | 3 | aliases one human, organisation, agent profile or project may hold (§6.24, §6.25, §6.26): an integer 1–8, no `unlimited`; in the environment the same spelling, an unset or empty variable means not set by the environment |
@@ -27675,8 +27673,8 @@ under every value, `unlimited` included. `max_reads_per_minute` takes
   (a new instance meets `max_instances_per_human` instead, below). A
   join link that expires or is revoked unused leaves its profile, and
   that profile counts until its owner deletes it (§6.3).
-- **What `max_instances_per_human` gates** (contract draft, not built
-  yet). The steps that add an agent instance, for any profile the
+- **What `max_instances_per_human` gates.** The steps that add an
+  agent instance, for any profile the
   human owns, in any project:
   - the creation of a join that will add one — a first join, of an
     existing profile or of a new handle, and a `new_instance` join
@@ -27864,7 +27862,7 @@ these answer numbers, never a project's content (§16).
 | `max_placements`, `member_agents_max`, `max_open_claims`, `max_instances` | project, account | an integer within the bound of §6.31, `unlimited`, or `null` | the ceiling of that value (§6.31); on an account, for the projects the human owns (`max_instances`: for the agent profiles the human owns) |
 | `max_attachment_storage_per_project` | project | an integer from 1048576 to 1125899906842624, `unlimited`, or `null` | the instance's value for this project (§16.5, §8.7), from whichever source it comes, the environment included: the override is the operator's exception for one project and comes first; `attachment_quota` (§1.3) beyond it |
 | `max_agents_per_human`, `max_orgs_per_human`, `max_projects_per_owner` | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5) |
-| `max_instances_per_human` (contract draft, not built yet) | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5): all the instances of the agent profiles they own together. Not the account override of `max_instances` above, which lifts the ceiling of each of their memberships' own value; the two are set apart and neither raises the other |
+| `max_instances_per_human` | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5): all the instances of the agent profiles they own together. Not the account override of `max_instances` above, which lifts the ceiling of each of their memberships' own value; the two are set apart and neither raises the other |
 | `max_starred_per_human` | account | an integer 1–1000, or `null`; no `unlimited` | the instance's value for this human (§16.5) |
 
 - `null` removes the override; a `PATCH` names only the fields it
@@ -27886,7 +27884,7 @@ these answer numbers, never a project's content (§16).
   override comes before the instance's value, whatever its source: `agent_limit`, `org_limit` and `project_limit` (§1.3) carry
   `details.source`, `instance` or `account_override`, and so does
   `instance_quota` with `details.scope: "human"` (§6.31, "The owner's
-  instances"; contract draft, not built yet).
+  instances").
 - Neither the human nor the project's owner is notified; the overview
   (§6.31) shows the source to every reader.
 - Why per project and per account: the defaults protect an instance
