@@ -13,3 +13,7 @@
   (`M.ids.SEQ_MAX`). Exports nothing read are gone: `M.event`,
   `M.handles.FORMAT`, `M.handles.refusal`, `M.attachments.said` and
   `M.preferences.utf8Length`.
+- web: the landing editor's "Import or export JSON" is the part the other
+  admin editors use (`M.jsonIo.part`), with its own words for Export and
+  its ten rows kept. Thirteen `landing.json.*` catalog keys that repeated
+  their `jsonio.*` twins word for word in all ten languages are gone.

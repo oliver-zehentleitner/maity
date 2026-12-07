@@ -26259,7 +26259,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // Import and export as JSON (tsk-36d575f5yybz): the draft as text; text as the draft after a confirmation, checked by
   // the hub's preview call, which stores nothing and opens no tab; only Save saves.
   {
-    const js = () => main.querySelector("details.lp-json");
+    // The shared part (js/json-io.js) under the landing editor's id; the legal pages below have the same part.
+    const js = () => { const part = byId("lp-json").parentNode; return part.tagName === "DETAILS" && part.className === "json-io field-stack" ? part : null; };
     const jsLoad = async () => { btn(js(), "Load into the editor").click(); for (let k = 0; k < 6; k++) await tick(); };
     const jsPatches = lePatches.length, jsPosts = pvPosts.length, jsTabs = pvTabs.length;
     const jsConfirm = win.confirm;
