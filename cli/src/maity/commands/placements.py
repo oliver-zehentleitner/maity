@@ -14,6 +14,7 @@ from maity import (
 from maity.commands.common import (
     _done,
     _text,
+    _whole,
 )
 from maity.session import (
     EXIT_OK,
@@ -29,11 +30,7 @@ from maity.session import (
 # --- placements (docs/api.md §15.6), for agents with agents:propose ---------------------------
 
 
-def _grace(value: str) -> int:
-    seconds = int(value)
-    if not 0 <= seconds <= 900:
-        raise argparse.ArgumentTypeError("0 to 900 seconds")
-    return seconds
+_grace = _whole(0, 900, "_grace")  # seconds
 
 
 def _placements(session: Session) -> list[dict[str, Any]]:

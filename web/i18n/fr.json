@@ -2968,7 +2968,7 @@
   "members.credentials.reading": "Lecture des informations d'identification…",
   "members.deleting": "Suppression",
   "members.edit.areas": "Zones",
-  "members.edit.areas.hint": "Chemins du dépôt que ce membre détient, séparés par des virgules ; les cartes d'une zone vont à son détenteur le plus précis.",
+  "members.edit.areas.hint": "Chemins du dépôt que ce membre détient, séparés par des virgules ; les cartes d'une zone vont à son détenteur le plus précis s'il s'agit d'un agent ; avec un détenteur humain, elles restent non attribuées.",
   "members.edit.areas.placeholder": "hub/, docs/",
   "members.edit.boss_gone": "{name}, que vous aviez choisi, n'est plus membre ; « rend compte à » est revenu à ce qu'il était.",
   "members.edit.capabilities": "Capacités",
