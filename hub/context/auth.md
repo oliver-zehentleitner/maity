@@ -1679,3 +1679,48 @@ pending confinement only while it owes its second step (the password change's st
 have stayed refused), and asking no second factor of a pending account (it would take a case
 out of §2.8.8's rule for every human). Why the owner chose this one over them beyond that:
 unknown.
+
+## A presented session cookie is read in one place: `presented_hash` names the session, `live_session_row` finds a live one
+
+**Id:** 34ffba50-4c65-415e-88b2-c5d696c75a0f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-ftmhm1b15nek (finding of audit round 4, tsk-hgnbapyw7hnh, kind duplication) and the lead's order of 2026-12-07 (no change of any answer); code reading at e0f769a9; `hub/tests/test_presented_session.py`
+**See:** auth.md#a-calls-side-effects-commit-before-the-endpoint-runs-in-their-own-transaction — d9800cc1-6d12-481a-a039-f389d758b11b — as of 2026-12-07
+**Revisit when:** a place needs the live row of a session together with its human in one statement (`_cookie` and `access._session_human` join today), a cookie value gets another shape than an ASCII id, or a place that reads a presented value must tell "empty" from "absent"
+
+A non-ASCII `maity_session` value names no session (#2040: `session_id_hash` encodes ASCII only
+and would raise, a 500 for a value any browser can send). That guard was written at every
+reader of a presented value, and the lookup of the live row twice. `auth.caller.presented_hash`
+is now the one reader: it answers the hash, or `None` for an absent, empty or non-ASCII value,
+and `_cookie`, `has_live_session`, `routes.auth.end_presented`, `email_sign_in._anonymous` and
+`access._session_human` all take it. A new reader of a presented value takes its hash there,
+not from `session_id_hash`.
+
+`auth.caller.live_session_row(conn, value)` is the live-row lookup the two callers that read
+only the session share: the `human_session` row of a value that is not ended and
+`session_alive`, else `None`. The places answer differently and kept their answers; the helper
+is cut so that none of them changes:
+
+- It does not look at the account. `has_live_session` asks whether the human is deleted after
+  it; `email_sign_in._anonymous` does not and holds a call with a session of a deleted account
+  to its CSRF token, as before. Putting the deletion into the helper would have let that call
+  through without a token.
+- `end_presented` does not use it. A login ends the session its browser presents even when it
+  has expired but was never ended (the record says it ended by `logout`); a live-row lookup
+  there would leave that row open. It takes only the hash.
+- `_cookie` and `access._session_human` take only the hash: each joins the session with its
+  human in one statement for its own reason (`_live_session`, tsk-6srccd2r1h62; the gate's
+  single read).
+
+**Reason:** a fifth reader that forgot the guard would raise on a non-ASCII value, in code that
+decides who a caller is; one function is where that is read and tested once.
+
+**Rejected alternative:** one `live_session_row` for all five places with a flag for the
+account check: the flag would have moved the deleted-account question into a shared function
+whose whole point is that its answer does not depend on the caller. Not chosen for
+`end_presented` for the reason above.
+
+`hub/tests/test_presented_session.py` pins each place's answer for a live, ended, expired and
+deleted-account session and for an unknown, non-ASCII, empty and absent value.

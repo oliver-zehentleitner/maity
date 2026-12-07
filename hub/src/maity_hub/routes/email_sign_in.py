@@ -28,8 +28,7 @@ from maity_hub.auth import (
 from maity_hub.auth import email_links as links
 from maity_hub.auth.caller import (
     SESSION_COOKIE,
-    session_alive,
-    session_id_hash,
+    live_session_row,
 )
 from maity_hub.config import Settings
 from maity_hub.deps import engine_of, origin_of, settings_of
@@ -67,13 +66,9 @@ def _enabled(conn: Connection, hub: Settings) -> None:
 def _anonymous(request: Request) -> None:
     anonymous.entry(request)
     presented = request.cookies.get(SESSION_COOKIE)
-    if not presented or not presented.isascii():  # a non-ASCII value names no session
-        return
     with engine_of(request).connect() as conn:
-        row = conn.execute(
-            select(t.human_session).where(t.human_session.c.id_hash == session_id_hash(presented))
-        ).first()
-    if row is not None and row.ended_at is None and session_alive(row, clock.now()):
+        row = live_session_row(conn, presented)
+    if row is not None:
         given = request.headers.get("x-csrf-token", "")
         if not hmac.compare_digest(given.encode(), row.csrf_token.encode()):
             raise ApiError(403, "csrf_mismatch", "X-CSRF-Token does not match the session")
