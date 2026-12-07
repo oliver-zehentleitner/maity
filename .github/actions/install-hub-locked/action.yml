@@ -1,0 +1,46 @@
+name: install-hub-locked
+description: >-
+  The hub from its hashed locks (hub/requirements/runtime.txt and build.txt), then editable without
+  build isolation, on hatchling from build.txt, so nothing is resolved unpinned (context/process.md,
+  entry 9a0ed6f7). Bash on Linux and macOS, PowerShell on Windows. Needs the repository checked out.
+inputs:
+  python:
+    description: "The interpreter to install into: the job's python (the default), or a virtual environment's, as join-windows gives"
+    required: false
+    default: python
+  extra-requirements:
+    description: >-
+      One more hashed requirements file installed in the same pip call, so pip checks it against the hub's
+      pins (web-e2e: web/requirements/e2e.txt, compiled with the hub's runtime lock as constraints); empty for none
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Install the hub from its hashed locks
+      if: runner.os != 'Windows'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        PYTHON: ${{ inputs.python }}
+        EXTRA: ${{ inputs.extra-requirements }}
+      run: |
+        extra=()
+        if [ -n "$EXTRA" ]; then extra=(-r "$EXTRA"); fi
+        "$PYTHON" -m pip install --require-hashes -r hub/requirements/runtime.txt -r hub/requirements/build.txt "${extra[@]}"
+        "$PYTHON" -m pip install --no-deps --no-build-isolation -e hub
+    - name: Install the hub from its hashed locks
+      if: runner.os == 'Windows'
+      shell: pwsh
+      working-directory: ${{ github.workspace }}
+      env:
+        PYTHON: ${{ inputs.python }}
+        EXTRA: ${{ inputs.extra-requirements }}
+      # A native command's exit status does not stop a pwsh step by itself: each one is checked.
+      run: |
+        $extra = @()
+        if ($env:EXTRA) { $extra = @('-r', $env:EXTRA) }
+        & $env:PYTHON -m pip install --require-hashes -r hub/requirements/runtime.txt -r hub/requirements/build.txt @extra
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & $env:PYTHON -m pip install --no-deps --no-build-isolation -e hub
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
