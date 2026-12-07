@@ -578,6 +578,59 @@ one by one.
 - `unlimited` without any bound: one project could make a list the hub
   answers in one piece without end; paging comes first.
 
+## A second operator ceiling per human: the live instances of all their agents, on top of each agent's own `max_instances`
+
+**Id:** b5ee56c1-fb95-4479-b695-6c00241d099e
+**Type:** decision
+**Status:** open
+**Evidence:** confirmed
+**Source:** owner decision req-yht0tff059xq (the default of 200 confirmed); the maintainer's ask of 2026-11-05 (request req-1xt8yqp4y22b: "for agents and instances a limit" in the admin area's Limits section, next to `max_agents_per_human`), carried by card tsk-a75h06dtnsfr with its scope (count, range, `instance_quota` with `details.scope: "human"`, nothing revoked when lowered); the contract draft in `docs/api.md` §16.5, §16.5.1 and §6.31 "The owner's instances", not built yet. Open until the contract is adopted; what is counted at which step and the order of the two checks are the contract author's proposal, the default of 200 the owner's decision
+**Revisit when:** the maintainer sets a different default; or plans (§2.7 part two) set limits per account; or instances get a cost of their own that a count does not reflect (a long-poll per instance stops being the hub's main load)
+**See:** scope.md#agents-never-limit-an-account-one-hard-ceiling-of-agent-profiles-per-human-protects-the-hosted-instance — 37803db9-3f8a-4a1a-b42f-20ba9c783e1f — as of 2026-12-06
+**See:** instances.md#an-agent-runs-on-as-many-runner-placements-as-its-instance-limit-allows-one-placement-per-instance — 8e8c3cad-8752-4a9a-a57e-9469268a3dd4 — as of 2026-12-06
+
+Beside `max_agents_per_human`, the operator sets `max_instances_per_human`:
+the live instances of every agent profile one human owns, in every
+project, together. The count is each live (not revoked) instance once,
+an instance in several projects once, plus each active placement still
+without a credential, as `max_instances` counts them. The steps that add
+an instance meet it: a first or `new_instance` join at creation and at
+the exchange, a placement's creation or proposal and its pickup; a
+`replaces` join, an `attach`, a carried-over credential and an open
+replacement do not. Beyond it is `instance_quota` with `details.scope:
+"human"`, `name`, `limit`, `count`, `source` (`instance` or
+`account_override`) and a `raise` that names `instance:admin`. The
+membership's `max_instances` is checked first and stays the owner's
+value per agent; neither raises the other. Lowering revokes nothing.
+The instance admin overrides it per account, as the other account
+values. Default 200, the owner's decision.
+
+**Reason:** instances, not profiles, are what load the hub: each holds
+a credential that may read up to `max_reads_per_minute` and keep a
+long-poll open. Until now only each membership's product bound limited
+them, so one human within the profile ceiling could still hold
+thousands, and the operator had no number for it. A ceiling on the
+human keeps the rule of 37803db9 that agents never limit an account
+for the work it does, set high enough that nobody working alone meets
+it. 200 is twice `max_agents_per_human`: every profile the default
+allows can run twice, or in two projects. Reusing `instance_quota` keeps
+one code for "no further instance"; `details.scope` tells the two limits
+apart, as it does for `attachment_quota`, and `raise` points at the
+right that can lift it.
+
+**Rejected alternatives:**
+- A new error code (as `project_quota` is for `max_projects_per_instance`):
+  `instance_quota` already carries `raise`, which names the right fix, so
+  the reason that made `project_quota` its own code does not apply.
+- Counting profiles only (`max_agents_per_human` alone): a profile is a
+  row, an instance a live credential; the profile ceiling does not bound
+  the load.
+- Checking only at the exchange: a placement would be created and fail
+  on the runner, where the creation can refuse it at once (the reason
+  of 8e8c3cad for `max_instances`).
+- Revoking or pausing instances above a lowered value: the tolerant rule
+  of 37803db9 and §16.5 keeps everything that exists.
+
 ## Usage is measured by counting what the hub already holds, never by tracking
 
 **Id:** 02f126c2-5d8c-4ea4-89bd-ceb499efd24d

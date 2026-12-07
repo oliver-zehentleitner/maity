@@ -2989,7 +2989,7 @@ window.MAITY_I18N["nl"] = {
   "members.credentials.reading": "De toegangsgegevens worden gelezen…",
   "members.deleting": "Verwijderen",
   "members.edit.areas": "Gebieden",
-  "members.edit.areas.hint": "Repositorypaden die dit lid bezit, kommagescheiden; kaarten in een gebied gaan naar de smalste eigenaar ervan.",
+  "members.edit.areas.hint": "Repositorypaden die dit lid bezit, kommagescheiden; kaarten in een gebied gaan naar de smalste eigenaar ervan als dat een agent is; met een mens als eigenaar blijven ze zonder toewijzing.",
   "members.edit.areas.placeholder": "hub/, docs/",
   "members.edit.boss_gone": "{name}, die je had gekozen, is geen lid meer; Rapporteert aan staat weer op wat het was.",
   "members.edit.capabilities": "Bevoegdheden",
