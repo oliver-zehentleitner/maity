@@ -1295,7 +1295,7 @@ def test_a_killed_gits_leftovers_are_removed_on_start_and_logged(
         line.startswith("plc-0003: removed .git/HEAD.lock left by a killed git (size 0, mtime ")
         for line in logs
     )
-    assert "plc-0003: kept .git/index.lock: not empty (4 bytes)" in logs
+    assert "plc-0003: kept .git/index.lock: not_empty (4 bytes)" in logs
 
 
 def test_leftovers_are_not_touched_while_the_placement_has_a_live_session(
@@ -1308,7 +1308,7 @@ def test_leftovers_are_not_touched_while_the_placement_has_a_live_session(
     (place.repo / ".git" / "gc.pid").write_text("12 agents03")
     (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
     called: list[Any] = []
-    monkeypatch.setattr(AsUser, "git_leftovers", lambda self, repo: called.append(repo))
+    monkeypatch.setattr(AsUser, "git_leftovers", lambda self, under, repo: called.append(repo))
     backend.live["maity_maity_agent-3"] = tmux.Session(
         "maity_maity_agent-3", False, None, 99, "plc-0003", 1
     )
@@ -1331,7 +1331,7 @@ def test_a_failed_leftover_clearing_is_logged_and_the_start_goes_on_to_the_check
     place = new_clone(sup.cfg)
     (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
 
-    def fails(self: Any, repo: Any) -> Any:
+    def fails(self: Any, under: Any, repo: Any) -> Any:
         raise OSError("git leftovers failed: invalid choice")
 
     monkeypatch.setattr(AsUser, "git_leftovers", fails)
@@ -1340,6 +1340,51 @@ def test_a_failed_leftover_clearing_is_logged_and_the_start_goes_on_to_the_check
     assert "plc-0003: git leftovers not cleared: git leftovers failed: invalid choice" in logs
     assert sup.records["plc-0003"].detail == "not_a_plain_clone"
     assert not backend.started
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"removed": [{"path": ".git/gc.pid", "size": 3, "mtime": 300_000_000_000}], "kept": []},
+        {"removed": [{"path": ".git/gc.pid", "size": 3, "mtime": -(10**18)}], "kept": []},
+        {"removed": [{"path": ".git/gc.pid", "size": True, "mtime": True}], "kept": []},
+        {"removed": 7, "kept": "x"},
+        {"removed": [None, 3, "x"], "kept": [[1]]},
+        {"removed": [{"path": ".git/gc.pid\n2026 plc-0004: forged", "size": 1, "mtime": 1}]},
+        {"kept": [{"path": ".git/HEAD.lock", "why": "\x1b[31mred\nforged", "size": "9"}]},
+        {"skipped": "link\nplc-0004: forged"},
+        ["not", "a", "dict"],
+        RuntimeError("boom\nplc-0004: forged \x1b[2J"),
+    ],
+    ids=["mtime-far", "mtime-negative", "bools", "not-lists", "not-dicts", "path-newline",
+         "why-ansi", "skipped-newline", "not-a-dict", "raises"],
+)  # fmt: skip
+def test_an_untrusted_leftovers_answer_never_fails_the_start_or_forges_a_log_line(
+    world: Any, monkeypatch: pytest.MonkeyPatch, answer: Any
+) -> None:
+    """What the agents' side answers (an mtime the agent set, JSON from another user or an ssh
+    host) is checked field by field: the start goes on, and only allowed paths, ints and the
+    fixed codes reach the log; no newline or escape gets through."""
+    sup, backend, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    new_clone(sup.cfg)
+
+    def returns(self: Any, under: Any, repo: Any) -> Any:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(AsUser, "git_leftovers", returns)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert sup.records["plc-0003"].reason is None
+    assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
+    for line in logs:
+        assert "\n" not in line and "\x1b" not in line, line
+        assert "forged" not in line or "\\n" in line, line  # only ever escaped
+    mine = [line for line in logs if "git" in line and "plc-0003" in line]
+    assert not any("plc-0004: forged" in line and "\\n" not in line for line in mine)
 
 
 def test_a_foreign_workspace_with_a_leftover_is_refused_before_pruning(

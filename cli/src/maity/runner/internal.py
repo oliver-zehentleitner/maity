@@ -162,10 +162,11 @@ def cmd_git_leftovers(args: argparse.Namespace) -> int:
     """The supervisor's removal of what a killed git left in a clone's `.git` (gc.pid, an
     empty HEAD/index/packed-refs/ORIG_HEAD lock), run on the agents' side on placement start
     before the session is spawned (gitleftovers.clear, AsUser.git_leftovers). Internal, the
-    supervisor's own: refused for a placed agent (not in IN_SESSION), and needs `--repo`."""
-    if not args.repo:
-        raise Refused("`maity runner git-leftovers` needs --repo to name the clone")
-    print(json.dumps(gitleftovers.clear(args.repo)))
+    supervisor's own: refused for a placed agent (not in IN_SESSION), and needs `--under`
+    (the workspaces root, where the way to the clone is anchored) and `--repo`."""
+    if not args.under or not args.repo:
+        raise Refused("`maity runner git-leftovers` needs --under and --repo")
+    print(json.dumps(gitleftovers.clear(args.under, args.repo)))
     return 0
 
 
@@ -230,6 +231,7 @@ def add_parser(sub: Any, fmt: type[argparse.HelpFormatter]) -> None:
     # start, before the session is spawned (gitleftovers): gc.pid and empty locks only, by
     # file operations. An ssh host runs it through its own `maity`; an older one answers 2.
     r = rsub.add_parser("git-leftovers")
+    r.add_argument("--under", help=argparse.SUPPRESS)  # supervisor only: the workspaces root
     r.add_argument("--repo", help=argparse.SUPPRESS)  # supervisor only: the clone
     r.set_defaults(handler=cmd_git_leftovers)
     # What a pane's output goes through on an ssh host, holding its log to

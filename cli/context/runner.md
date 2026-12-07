@@ -4281,23 +4281,32 @@ non-directory in that place, and anything else, is left.
 Two parts. Every session's git gets `gc.auto=0` through its environment
 (`GIT_CONFIG_*`, with the other session settings), so a commit or merge
 starts no background gc. The clone's `.git/config` and the user's own git
-configuration are not changed. On a placement start, after the clone is
-known to be this agent's own and before the session is spawned, the
-runner removes only `.git/gc.pid` (any regular file) and an empty
-`HEAD.lock`, `index.lock`, `packed-refs.lock` or `ORIG_HEAD.lock`, each
-read with lstat and unlinked through `.git`'s own descriptor. Each removal
-gets one log line with path, size and mtime; anything matched but kept is
-named too. Never `config.lock`, never a lock with content, a link or any
-other name. The clone check is unchanged and still refuses all of them.
+configuration are not changed. On a placement start, when the runner has
+no session for that placement, after the clone is known to be this agent's
+own and before a session is spawned, the runner removes only
+`.git/gc.pid` (any regular file) and an empty `HEAD.lock`, `index.lock`,
+`packed-refs.lock` or `ORIG_HEAD.lock`. Never `config.lock`, never a lock
+with content, a link or any other name. The way to `.git` is opened from
+the configured workspaces root, one directory at a time through its
+parent's descriptor without following a link; when that fails the cleanup
+is skipped, never retried on a plain path. Each entry is read with lstat,
+read again just before it is unlinked through `.git`'s descriptor, and
+kept when device, inode, type, size or mtime changed. The answer comes
+back as fixed codes, and the runner logs only an allowed path, ints and
+those codes; a failure of the step never fails the start. A git process on
+the host outside maity is not detected. The clone check is unchanged and
+still refuses all of them.
 
 **Reason:** a background gc outlives the command that started it. When the
 session's sandbox ends, the gc is killed mid-run, and its `gc.pid` and an
 empty lock stay. The agent cannot remove them, and a `HEAD.lock` stops the
 session's own git, so leaving the check to tolerate them would not help.
-At a placement start no session of that placement runs (the start task is
-reached only without one), so no git of the session can hold these files,
-and the decision needs neither git nor a pid. Removing by name, type and
-size alone keeps the step narrow, in the shape of the worktree prune.
+At a placement start the runner has no session of that placement (the
+start task is reached only without one), so no git of that session holds
+these files, and the decision needs neither git nor a pid. Removing by
+name, type and size alone keeps the step narrow, in the shape of the
+worktree prune. The answer can come from the agents' side (another OS
+user, an ssh host), which is why it is reduced to codes before logging.
 
 **Rejected alternatives:**
 - Checking whether gc.pid's process is still alive: the pid is from the

@@ -626,18 +626,19 @@ class AsUser:
             raise OSError(f"worktree prune {repo}: no answer")
         return answer
 
-    def git_leftovers(self, repo: Path) -> dict[str, Any]:
+    def git_leftovers(self, under: Path, repo: Path) -> dict[str, Any]:
         """Remove what a killed git left in the clone's `.git` (gitleftovers.clear: gc.pid and
-        empty HEAD/index/packed-refs/ORIG_HEAD locks), by file operations only, never git. Only
-        on a placement start, before the session is spawned. For the runner's own user it runs
-        in-process; through sudo or on an ssh host the op runs there (`maity runner
-        git-leftovers --repo`) and prints one JSON line. OSError when it fails, an older host's
-        `maity` (which has no such op) included."""
+        empty HEAD/index/packed-refs/ORIG_HEAD locks), by file operations only, never git, the
+        way to `.git` anchored at the workspaces root `under`. Only on a placement start, when
+        the runner has no session for it. For the runner's own user it runs in-process; through
+        sudo or on an ssh host the op runs there (`maity runner git-leftovers --under --repo`)
+        and prints one JSON line. OSError when it fails, an older host's `maity` (which has no
+        such op) included."""
         from maity.runner import gitleftovers
 
         if self.direct:
-            return gitleftovers.clear(str(repo))
-        argv = [*self.maity, "runner", "git-leftovers", "--repo", str(repo)]
+            return gitleftovers.clear(str(under), str(repo))
+        argv = [*self.maity, "runner", "git-leftovers", "--under", str(under), "--repo", str(repo)]
         done = self.run(argv, env=self.module_env())
         if done.returncode != 0:
             raise OSError(f"git leftovers {repo} failed: {done.stderr.strip()[:200]}")
