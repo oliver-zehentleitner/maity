@@ -91,7 +91,7 @@ jobs:
                 image:hub/*|image:docs/join-page.md|image:deploy/Dockerfile*) hit=true ;;
                 # .github/actions/: the install steps join-smoke, join-windows and web-e2e share
                 join:hub/*|join:cli/*|join:docs/join-page.md|join:.github/actions/*) hit=true ;;
-                web:web/*|web:hub/src/maity_hub/words/*|web:hub/words-meta/*|web:hub/src/maity_hub/landing_assets/*|web:docs/api.md) hit=true ;;
+                web:web/*|web:hub/src/maity_hub/words/*|web:hub/words-meta/*|web:hub/src/maity_hub/landing_assets/*|web:docs/api.md|web:hub/src/maity_hub/paths.py|web:hub/src/maity_hub/namespace.py|web:hub/src/maity_hub/scopes.py|web:hub/src/maity_hub/admin_agents.py|web:hub/src/maity_hub/middleware.py) hit=true ;;
                 e2e:web/*|e2e:hub/*|e2e:cli/*|e2e:docs/join-page.md|e2e:.github/actions/*) hit=true ;;
                 cli:cli/*|cli:docs/runners.md) hit=true ;;
                 helm:deploy/*) hit=true ;;
