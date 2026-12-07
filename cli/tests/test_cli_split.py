@@ -110,8 +110,12 @@ def _shown(value: Any) -> Any:
 
 
 def _action(action: argparse.Action) -> dict[str, Any]:
+    """An action's settings. `required` not for a positional: it takes no `required`
+    (argparse refuses it), argparse derives it from `nargs`, and the derivation changed in
+    Python 3.13 (`*` and REMAINDER positionals are no longer required), so on 3.11 and 3.12
+    it would differ from the pinned file while nothing of the CLI did."""
     choices = action.choices
-    return {
+    shown = {
         "class": type(action).__name__,
         "option_strings": list(action.option_strings),
         "dest": action.dest,
@@ -124,6 +128,9 @@ def _action(action: argparse.Action) -> dict[str, Any]:
         "help": action.help,
         "metavar": _shown(action.metavar),
     }
+    if not action.option_strings and not isinstance(action, argparse._SubParsersAction):
+        del shown["required"]  # a subcommand's `required` is set (add_subparsers), not derived
+    return shown
 
 
 def structure() -> dict[str, Any]:

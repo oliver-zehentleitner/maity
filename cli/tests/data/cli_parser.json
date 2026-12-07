@@ -137,7 +137,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "the join URL from the pasted line",
     "metavar": null
    },
@@ -741,7 +740,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "its number or head branch (the current one)",
     "metavar": null
    },
@@ -864,7 +862,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the pull request's number",
     "metavar": "number"
    },
@@ -962,7 +959,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "its number or head branch (the current one)",
     "metavar": null
    },
@@ -1045,7 +1041,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "its number or head branch (the current one)",
     "metavar": null
    }
@@ -1164,7 +1159,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the run's id (digits)",
     "metavar": "run_id"
    },
@@ -1394,7 +1388,6 @@
     "choices": [
      "keep-the-why"
     ],
-    "required": true,
     "help": "what to confirm",
     "metavar": null
    },
@@ -1502,7 +1495,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "first line: the title; further lines: the context; - reads it from stdin",
     "metavar": null
    },
@@ -1757,7 +1749,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the request id",
     "metavar": null
    },
@@ -1840,7 +1831,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the request id",
     "metavar": null
    },
@@ -1893,7 +1883,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the request id",
     "metavar": null
    },
@@ -1961,7 +1950,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id, e.g. tsk-0004",
     "metavar": null
    },
@@ -2029,7 +2017,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -2097,7 +2084,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -2150,7 +2136,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -2203,7 +2188,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -2332,7 +2316,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "'all', 'role:<role>', 'trust:admin', a member id or 'human'; with --chat the text",
     "metavar": null
    },
@@ -2345,7 +2328,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "the message, Markdown; may be empty with --attach",
     "metavar": null
    },
@@ -2551,7 +2533,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "its id, as `maity chats` prints it",
     "metavar": null
    },
@@ -2690,7 +2671,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the file, at most 10 MiB",
     "metavar": null
    },
@@ -2743,7 +2723,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the attachment id, e.g. att-0042",
     "metavar": null
    },
@@ -3052,7 +3031,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "the entry, at most 2 KiB; - reads it from stdin",
     "metavar": null
    },
@@ -3195,7 +3173,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the entry's id",
     "metavar": "ID"
    },
@@ -3263,7 +3240,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "1 to 200 characters, case-insensitive",
     "metavar": null
    },
@@ -3316,7 +3292,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "a card id, or accept, object, withdraw, escalate, list",
     "metavar": "CARD|ACTION"
    },
@@ -3329,7 +3304,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "the takeover id, for an action",
     "metavar": null
    },
@@ -3474,7 +3448,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the request id, e.g. req-0012",
     "metavar": null
    },
@@ -3654,7 +3627,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": false,
     "help": "the release card id (default: the one in flight)",
     "metavar": null
    },
@@ -3707,7 +3679,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the checklist item id, e.g. chk-2",
     "metavar": null
    },
@@ -3811,7 +3782,6 @@
      "PATCH",
      "DELETE"
     ],
-    "required": true,
     "help": null,
     "metavar": null
    },
@@ -3824,7 +3794,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the endpoint path, starting with /",
     "metavar": null
    },
@@ -4054,7 +4023,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": null,
     "metavar": null
    }
@@ -4100,7 +4068,6 @@
      "pgmake",
      "pgremove"
     ],
-    "required": true,
     "help": null,
     "metavar": null
    },
@@ -4143,7 +4110,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": null,
     "metavar": null
    }
@@ -4181,7 +4147,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4259,7 +4224,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": null,
     "metavar": null
    },
@@ -4272,7 +4236,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": null,
     "metavar": null
    }
@@ -4310,7 +4273,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": null,
     "metavar": null
    },
@@ -4323,7 +4285,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": null,
     "metavar": null
    }
@@ -4388,7 +4349,6 @@
     "choices": [
      "end-updater"
     ],
-    "required": true,
     "help": null,
     "metavar": null
    },
@@ -4401,7 +4361,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": null,
     "metavar": null
    },
@@ -4414,7 +4373,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": null,
     "metavar": null
    },
@@ -4427,7 +4385,6 @@
     "default": "3.0",
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4504,7 +4461,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4526,7 +4482,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4548,7 +4503,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4570,7 +4524,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4592,7 +4545,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4614,7 +4566,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4636,7 +4587,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4658,7 +4608,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4680,7 +4629,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4702,7 +4650,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4724,7 +4671,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4746,7 +4692,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4768,7 +4713,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": null,
     "metavar": null
    }
@@ -4846,7 +4790,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "the image to upload",
     "metavar": null
    },
@@ -5070,7 +5013,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "1 to 280 characters, plain text",
     "metavar": null
    },
@@ -5780,7 +5722,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": false,
     "help": "the round id",
     "metavar": null
    },
@@ -5848,7 +5789,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": false,
     "help": "the round id",
     "metavar": null
    },
@@ -5901,7 +5841,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the round id",
     "metavar": null
    },
@@ -5969,7 +5908,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the round id",
     "metavar": null
    },
@@ -6047,7 +5985,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the post, Markdown; - for stdin",
     "metavar": null
    },
@@ -6100,7 +6037,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the round id",
     "metavar": null
    },
@@ -6198,7 +6134,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the round id",
     "metavar": null
    },
@@ -6266,7 +6201,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the series id",
     "metavar": null
    },
@@ -6334,7 +6268,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the series id",
     "metavar": null
    },
@@ -6432,7 +6365,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the series id",
     "metavar": null
    },
@@ -6500,7 +6432,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the series id",
     "metavar": null
    },
@@ -6682,7 +6613,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -6805,7 +6735,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the card's title",
     "metavar": null
    },
@@ -6996,7 +6925,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7166,7 +7094,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7219,7 +7146,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7287,7 +7213,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7382,7 +7307,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7395,7 +7319,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": false,
     "help": "the note, Markdown, at most 4 KiB; - reads stdin",
     "metavar": null
    },
@@ -7463,7 +7386,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7546,7 +7468,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7559,7 +7480,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the note id, e.g. nte-0031",
     "metavar": null
    },
@@ -7714,7 +7634,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7727,7 +7646,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "an https URL",
     "metavar": null
    },
@@ -7810,7 +7728,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7863,7 +7780,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the card id",
     "metavar": null
    },
@@ -7876,7 +7792,6 @@
     "default": null,
     "type": "_id",
     "choices": null,
-    "required": true,
     "help": "the link id, e.g. lnk-0007",
     "metavar": null
    },
@@ -8027,7 +7942,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the member's handle or id",
     "metavar": null
    },
@@ -8233,7 +8147,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the placement id, or the agent's handle or id, or <agent>#<instance> for one of several (an agent with several placements is refused, with their ids)",
     "metavar": null
    },
@@ -8316,7 +8229,6 @@
     "default": null,
     "type": null,
     "choices": null,
-    "required": true,
     "help": "the placement id, or the agent's handle or id, or <agent>#<instance> for one of several (an agent with several placements is refused, with their ids)",
     "metavar": null
    },
