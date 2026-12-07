@@ -950,16 +950,11 @@ def _lead(reason: str | None) -> str:
 
 
 def _handle_of(conn: Connection, membership_id: int) -> str | None:
+    from maity_hub.views import handles_of
+
     decider = _member(conn, membership_id)
-    if decider.agent_id is not None:
-        found: str | None = conn.execute(
-            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == decider.agent_id)
-        ).scalar()
-        return found
-    handle: str | None = conn.execute(
-        select(t.human.c.handle).where(t.human.c.id == decider.human_id)
-    ).scalar()
-    return handle
+    principal = decider.agent_id if decider.agent_id is not None else decider.human_id
+    return None if principal is None else handles_of(conn, [principal]).get(principal)
 
 
 def _reads_as(conn: Connection, project_id: str, human_id: str | None) -> tuple[bool, bool]:

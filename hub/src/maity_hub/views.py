@@ -205,11 +205,9 @@ def git_identity(row: Any) -> dict[str, str] | None:
 def confirmed_by_of(conn: Connection, projects: Sequence[Any]) -> dict[str, dict[str, str] | None]:
     """`{id, handle}` of the human whose grants each project's confirmation put to use, or
     None while it is not confirmed (§11.4)."""
-    ids = {p.repository_confirmed_by for p in projects if p.repository_owner_confirmed} - {None}
-    handles = {
-        row.id: row.handle
-        for row in conn.execute(select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(ids)))
-    }
+    handles = handles_of(
+        conn, (p.repository_confirmed_by for p in projects if p.repository_owner_confirmed)
+    )
     return {
         p.id: (
             {"id": p.repository_confirmed_by, "handle": handles[p.repository_confirmed_by]}

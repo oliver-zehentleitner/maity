@@ -58,7 +58,14 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.notifications import records
 from maity_hub.replies import replies
 from maity_hub.scopes import tokens_of
-from maity_hub.views import deleted, deleted_person, principal_id, shape_deleted, ts
+from maity_hub.views import (
+    deleted,
+    deleted_person,
+    handles_of,
+    principal_id,
+    shape_deleted,
+    ts,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter(route_class=ProjectRoute)
@@ -1864,12 +1871,7 @@ def _asker_handles(conn: Connection, rows: list[Any]) -> dict[str, str]:
         .where(t.membership.c.id.in_(ids))
     ):
         found[member_id] = handle or ""
-    inviters: dict[str, str] = {}
-    if humans:
-        for human_id, handle in conn.execute(
-            select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(humans))
-        ):
-            inviters[human_id] = handle or ""
+    inviters = handles_of(conn, humans)
     return {
         r.id: (
             found.get(r.asked_by, "")
