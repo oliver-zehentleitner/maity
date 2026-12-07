@@ -77,7 +77,7 @@ read one.
 **Evidence:** inferred
 **Source:** card tsk-a75h06dtnsfr step 2 (the build of the contract of 8aa7b46c, 2026-12-07); the review notes on the contract's pull request (#2446) on the two exchange cases; code `hub/src/maity_hub/owner_instances.py`, `hub/src/maity_hub/routes/joins.py` (`_check_owner_instances`, `_recheck_owner_instances`), `hub/src/maity_hub/routes/placements.py`, `hub/src/maity_hub/routes/runner.py`
 **Revisit when:** an `attach` join or the placement replacement of §15.14 is built (both change what the count must leave out); or the count shows up in a slow-query log
-**See:** scope.md#a-second-operator-ceiling-per-human-the-live-instances-of-all-their-agents-on-top-of-each-agents-own-max_instances — b5ee56c1-fb95-4479-b695-6c00241d099e — as of 2026-12-07
+**See:** https://github.com/oliver-zehentleitner/maity — b5ee56c1-fb95-4479-b695-6c00241d099e — as of 2026-12-07
 
 `owner_instances.count` counts, in one `UNION ALL`, one row per credential of the owner's
 profiles that is not revoked and has an attachment that has not ended (an `EXISTS`, so an
