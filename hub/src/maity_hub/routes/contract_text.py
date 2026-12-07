@@ -6,21 +6,14 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from maity_hub import clock, contract_text, errors, forge, forge_access, http_cache
+from maity_hub import contract_text, errors, forge, http_cache
 from maity_hub.access import Membership, membership
-from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, reader_of
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.tasks import _project_card
 
 router = APIRouter(route_class=ProjectRoute)
-
-
-def _refusal(reason: str, mine: Membership, caller: Caller) -> ApiError:
-    """No source covers the repository: answered by reader (§11.4)."""
-    confirmer = forge_access.is_confirmer(caller, mine.project)
-    return errors.forge_refusal(reason, admin=mine.may("project:admin"), confirmer=confirmer)
 
 
 def _spender(mine: Membership) -> contract_text.Spend:
@@ -56,17 +49,17 @@ def read_contract(slug: str, card_id: str, request: Request, caller: AnyCaller) 
     spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
     fg = reader_of(request).for_project(project.id, spend=spend)
     if not fg.configured_for(project.repository_url):
-        raise _refusal(forge.unread_reason(fg, project.repository_url), mine, caller)
+        reason = forge.unread_reason(fg, project.repository_url)
+        raise errors.forge_refusal_for(caller, mine, reason)
     # Only the project's own repository (§6.13): the card names a path in it, never another.
     repository = forge.repository_of(project.repository_url)
     branch = project.repository_default_branch or "main"
     try:
         shown = contract_text.read(fg, repository, branch, path, section, spend)
     except forge.NotCoveredError as error:
-        raise _refusal(error.reason, mine, caller) from None
+        raise errors.forge_refusal_for(caller, mine, error.reason) from None
     except forge.ForgeUnavailableError as error:
-        held = {"retry_at": clock.rfc3339(error.retry_at)} if error.retry_at is not None else None
-        raise ApiError(503, "probe_unavailable", "the forge did not answer", held) from None
+        raise errors.probe_unavailable(error.retry_at) from None
     except contract_text.ContractTextError as error:
         if error.reason in ("too_large", "not_text"):
             raise invalid({error.field: error.reason}) from None
@@ -87,16 +80,16 @@ def read_whole_contract(slug: str, request: Request, caller: AnyCaller) -> Respo
     spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
     fg = reader_of(request).for_project(project.id, spend=spend)
     if not fg.configured_for(project.repository_url):
-        raise _refusal(forge.unread_reason(fg, project.repository_url), mine, caller)
+        reason = forge.unread_reason(fg, project.repository_url)
+        raise errors.forge_refusal_for(caller, mine, reason)
     repository = forge.repository_of(project.repository_url)
     branch = project.repository_default_branch or "main"
     try:
         shown = dict(contract_text.read_whole(fg, repository, branch, path, spend))
     except forge.NotCoveredError as error:
-        raise _refusal(error.reason, mine, caller) from None
+        raise errors.forge_refusal_for(caller, mine, error.reason) from None
     except forge.ForgeUnavailableError as error:
-        held = {"retry_at": clock.rfc3339(error.retry_at)} if error.retry_at is not None else None
-        raise ApiError(503, "probe_unavailable", "the forge did not answer", held) from None
+        raise errors.probe_unavailable(error.retry_at) from None
     except contract_text.ContractTextError as error:
         if error.reason == "not_found_on_forge":
             raise _nothing(error.field, error.reason, "the contract file is not there") from None

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -17,6 +18,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from maity_hub import clock
 
 ERROR_HEADER = "Maity-Error"
 
@@ -106,6 +109,20 @@ def probe_not_configured(reason: str | None) -> ApiError:
     )
 
 
+def probe_unavailable(
+    retry_at: datetime | None = None,
+    details: dict[str, Any] | None = None,
+    message: str = "the forge did not answer",
+) -> ApiError:
+    """The forge did not answer a read (§11.4): `details` as given (the probe's `last`), then
+    `retry_at` while the source's budget is spent. The Keep the Why reads say so in their own
+    `message`."""
+    held = dict(details or {})
+    if retry_at is not None:
+        held["retry_at"] = clock.rfc3339(retry_at)
+    return ApiError(503, "probe_unavailable", message, held or None)
+
+
 # Why a link to an installation on a forge organisation serves nothing (§11.4, "What a project
 # sees"): reasons of the hub's own, kept apart from a user account's, which the readers answer
 # by `forge_refusal` alone, so none reaches an answer as it is.
@@ -143,11 +160,38 @@ def forge_refusal(
         if confirmer and reason == ORG_UNANSWERED:
             if views:
                 return ktw_unavailable("forge_unavailable")
-            return ApiError(503, "probe_unavailable", "the forge did not answer", details or None)
+            return probe_unavailable(details=details)
         if confirmer:
             return probe_not_configured(reason.removeprefix("org:"))
         return probe_not_configured("installation_link_invalid" if admin else None)
     return probe_not_configured(reason if admin else None)
+
+
+def is_confirmer(caller: Any, project: Any) -> bool:
+    """Whether the caller is the human named in the project's `confirmed_by` (§11.4), who gets
+    the specific reason of a link on a forge organisation that serves nothing: that human
+    themselves, never one of their agents, a bridge or a proxy acting for them."""
+    return (
+        getattr(caller, "kind", None) == "human"
+        and bool(project.repository_owner_confirmed)
+        and project.repository_confirmed_by is not None
+        and getattr(caller, "principal_id", None) == project.repository_confirmed_by
+    )
+
+
+def forge_refusal_for(
+    caller: Any,
+    mine: Any,
+    reason: str,
+    *,
+    views: bool = False,
+    details: dict[str, Any] | None = None,
+) -> ApiError:
+    """`forge_refusal` for this reader of `mine.project`: `project:admin` from the membership,
+    the confirmer by `is_confirmer`. `views` and `details` as `forge_refusal` takes them."""
+    admin = mine.may("project:admin")
+    confirmer = is_confirmer(caller, mine.project)
+    return forge_refusal(reason, admin=admin, confirmer=confirmer, views=views, details=details)
 
 
 def ktw_not_configured() -> ApiError:
