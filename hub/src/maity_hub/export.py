@@ -1428,6 +1428,7 @@ def _card_notes(
                 t.card_note.c.created_at,
                 t.card_note.c.redacted,
                 t.card_note.c.redaction,
+                t.card_note.c.edited,
                 t.card.c.project_id,
             )
             .join(t.card, t.card.c.id == t.card_note.c.card_id)
@@ -1435,6 +1436,7 @@ def _card_notes(
         ).all()
     rows.sort(key=lambda r: (r.created_at, r.id))
     titles.load_cards(row.card_id for row in rows)
+    editors = principal_ids(conn, [r.edited["by"] for r in rows if _edit_mark(r.edited)])
     out = []
     for row in rows:
         item: dict[str, Any] = {
@@ -1443,6 +1445,7 @@ def _card_notes(
             "created_at": ts(row.created_at),
             "card": titles.card(row.card_id),
             "state": row.state,
+            "edited": _edited(row.edited, my_ids, editors),
         }
         if row.redacted:
             item.update(redacted=True, redaction=_redaction(row.redaction, titles.human_id))
@@ -1450,6 +1453,24 @@ def _card_notes(
             item.update(body=row.body, redacted=False)
         out.append(item)
     return out
+
+
+def _edit_mark(mark: Any) -> bool:
+    return isinstance(mark, dict) and isinstance(mark.get("by"), int)
+
+
+def _edited(mark: Any, my_ids: set[int], editors: dict[int, str]) -> dict[str, Any] | None:
+    """A note's edit mark (§6.16) as the export shows it: when and by whom, and the reason
+    only when the caller made the edit; another member's edit of the caller's note carries
+    that member's words (§2.9). `null` for a note never edited, or redacted since."""
+    if not _edit_mark(mark):
+        return None
+    own = mark["by"] in my_ids
+    return {
+        "at": mark.get("at"),
+        "by": editors.get(mark["by"]),
+        "reason": mark.get("reason") if own else None,
+    }
 
 
 def _restricted_texts(

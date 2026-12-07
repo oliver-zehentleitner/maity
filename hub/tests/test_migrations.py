@@ -3264,3 +3264,51 @@ def test_briefing_texts_copy_the_onboarding_briefing_and_stored_guides_and_keep_
         profile = {c["name"] for c in inspect(engine).get_columns("agent_profile")}
         assert "project_texts" not in profile
     migrate(engine)
+
+
+def test_avatar_size_source_takes_only_avatar_images_sources_and_the_upgrade_stops_on_another(
+    engine: Engine,
+) -> None:
+    """§6.10: `avatar_size.source` is checked as `avatar_image.source` is. A row the hub never
+    writes (here `motif`) stops the upgrade with its count and value and changes nothing; once
+    it is gone the upgrade adds the check, which then refuses such a row, and the downgrade
+    drops it again."""
+    from sqlalchemy import delete, insert, select
+    from sqlalchemy.exc import IntegrityError
+
+    from maity_hub import tables as t
+
+    rev = "20261207005429_avatar_size_sourc"
+    before = _before(engine, rev)
+    migrate(engine)
+    downgrade(engine, before)
+
+    def size(source: str, owner: str) -> Insert:
+        return insert(t.avatar_size).values(
+            owner_id=owner, source=source, size=64, base_etag="b", data=b"png", etag="e"
+        )
+
+    with engine.begin() as conn:
+        conn.execute(size("uploaded", "hum-kept"))
+        conn.execute(size("motif", "hum-odd"))
+        conn.execute(size("motif", "agt-odd"))
+    with pytest.raises(RuntimeError, match=r"2 row\(s\) whose source .*: 'motif'\. The hub"):
+        migrate(engine, rev)
+    assert current_revision(engine) == before
+    with engine.begin() as conn:
+        conn.execute(delete(t.avatar_size).where(t.avatar_size.c.source == "motif"))
+    migrate(engine, rev)
+    with engine.connect() as conn:
+        kept = conn.execute(select(t.avatar_size.c.owner_id, t.avatar_size.c.source)).all()
+    assert [tuple(r) for r in kept] == [("hum-kept", "uploaded")]
+    for source in ("forge", "generated"):
+        with engine.begin() as conn:
+            conn.execute(size(source, f"hum-{source}"))
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(size("motif", "hum-odd"))
+    downgrade(engine, before)
+    with engine.begin() as conn:  # the check is gone with the downgrade
+        conn.execute(size("motif", "hum-odd"))
+        conn.execute(delete(t.avatar_size).where(t.avatar_size.c.source == "motif"))
+    migrate(engine)
+    assert current_revision(engine) == head_revision(engine)

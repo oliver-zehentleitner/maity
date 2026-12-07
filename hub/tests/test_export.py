@@ -227,6 +227,37 @@ def test_a_review_result_is_exported_with_its_review(
     assert second["type"] == "notice" and second["review"] is None
 
 
+def test_an_edited_note_carries_its_mark_and_the_reason_only_where_the_caller_edited(
+    owner: flow.Human, colleague: flow.Human
+) -> None:
+    """§2.9 and §6.16: a note the caller edited shows `edited` with their own reason; one an
+    admin edited shows when and by whom, never the admin's reason; an unedited one `null`."""
+    theirs = card(owner, "Owner's card")
+    own = note(colleague, theirs["id"], "First words")
+    other = note(colleague, theirs["id"], "Second words")
+    plain = note(colleague, theirs["id"], "Never touched")
+    path = f"{PROJECT}/tasks/{theirs['id']}/notes"
+    mine = colleague.patch(
+        f"{path}/{own['id']}", {"body": "Better words", "base_version": 1, "reason": "typo"}
+    )
+    assert mine.status_code == 200, mine.text
+    theirs_edit = owner.patch(
+        f"{path}/{other['id']}",
+        {"body": "Tidied", "base_version": 1, "reason": "The admin's own words"},
+    )
+    assert theirs_edit.status_code == 200, theirs_edit.text
+
+    response = export(colleague)
+    notes = {n["id"]: n for n in response.json()["card_notes"]}
+    assert notes[own["id"]]["body"] == "Better words"
+    edited = notes[own["id"]]["edited"]
+    assert (edited["by"], edited["reason"]) == (colleague.id, "typo") and edited["at"]
+    edited = notes[other["id"]]["edited"]
+    assert (edited["by"], edited["reason"]) == (owner.id, None) and edited["at"]
+    assert notes[plain["id"]]["edited"] is None
+    assert "The admin's own words" not in response.text
+
+
 def test_redacted_stays_redacted(owner: flow.Human, colleague: flow.Human) -> None:
     theirs = card(owner, "Owner's card")
     message = say(colleague, "Something I regret")
