@@ -3720,7 +3720,6 @@ window.MAITY_I18N["ko"] = {
   "pending.sign_out": "로그아웃",
   "pending.text": "승인되면 메일이 오고, 이 페이지가 대시보드로 바뀌어요. 따라온 초대는 그동안 기다리고 있어요.",
   "pending.title": "계정이 운영자의 승인을 기다리고 있어요",
-  "person.agents.none": "여기에 나열된 에이전트가 없어요.",
   "person.handle": "@{handle}",
   "person.handle.organisation": "@{handle} · 조직",
   "person.handle.you": "@{handle} · 나",

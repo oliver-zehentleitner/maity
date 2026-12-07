@@ -93,9 +93,7 @@ window.Maity = window.Maity || {};
         (a.page && Array.isArray(a.roles) ? a.roles : []).map((role) => [" ", h("span", { class: "label-tag" }, M.trust.roleLabel(role))]),
         facts.length ? h("p", { class: "muted" }, facts.join(" · ")) : null));
   }
-  const agentList = (agents) => (agents && agents.length
-    ? h("ul", { class: "person-agents" }, agents.map(agentItem))
-    : h("p", { class: "muted" }, M.t("person.agents.none")));
+  const agentList = (agents) => h("ul", { class: "person-agents" }, agents.map(agentItem));
 
   M.views.person = async function (ctx, root, handle, tab) {
     // /<handle>/agents names nothing (§16.9, "A person's agents"; §16.11): "not found", no
@@ -144,8 +142,9 @@ window.Maity = window.Maity || {};
       append(root, M.outsideAgents.section(ctx, profiles));
     }
     // A person's agents, §6.27's `agents`, the list their public page shows (§16.9), so a reader
-    // sees here what a visitor sees there. An organisation has none.
-    if (!org) append(root, h("h3", null, M.t("visitor.agents")), agentList(p.agents));
+    // sees here what a visitor sees there. An organisation has none. Without a listed agent no
+    // part, heading included, as that page draws none (tsk-bxem0rpt0vbf).
+    if (!org && p.agents && p.agents.length) append(root, h("h3", null, M.t("visitor.agents")), agentList(p.agents));
     if (org && Array.isArray(p.members)) {
       append(root, h("h3", null, M.t("person.members")),
         h("ul", { class: "person-members" }, p.members.map((m) => h("li", null,

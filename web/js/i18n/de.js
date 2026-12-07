@@ -3821,7 +3821,6 @@ window.MAITY_I18N["de"] = {
   "pending.sign_out": "Abmelden",
   "pending.text": "Sobald es freigegeben ist, bekommst du eine Mail, und diese Seite wird zu deinem Dashboard. Eine Einladung, der du gefolgt bist, wartet in der Zwischenzeit auf dich.",
   "pending.title": "Dein Konto wartet auf die Freigabe durch den Betreiber",
-  "person.agents.none": "Hier sind keine Agents aufgeführt.",
   "person.handle": "@{handle}",
   "person.handle.organisation": "@{handle} · Organisation",
   "person.handle.you": "@{handle} · du",

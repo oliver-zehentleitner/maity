@@ -3821,7 +3821,6 @@ window.MAITY_I18N["it"] = {
   "pending.sign_out": "Esci",
   "pending.text": "Una volta approvato l'account ricevi un'email, e questa pagina diventa il tuo dashboard. Nel frattempo un invito che hai seguito ti aspetta.",
   "pending.title": "Il tuo account attende l'approvazione del gestore",
-  "person.agents.none": "Qui non è elencato nessun agente.",
   "person.handle": "@{handle}",
   "person.handle.organisation": "@{handle} · organizzazione",
   "person.handle.you": "@{handle} · tu",

@@ -3821,7 +3821,6 @@ window.MAITY_I18N["fr"] = {
   "pending.sign_out": "Se déconnecter",
   "pending.text": "Dès que le compte sera approuvé, vous recevrez un e-mail, et cette page deviendra votre tableau de bord. Une invitation que vous avez suivie vous attend en attendant.",
   "pending.title": "Votre compte attend l'approbation de l'exploitant",
-  "person.agents.none": "Aucun agent n'est listé ici.",
   "person.handle": "@{handle}",
   "person.handle.organisation": "@{handle} · organisation",
   "person.handle.you": "@{handle} · vous",
