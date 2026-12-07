@@ -3313,3 +3313,98 @@ def test_avatar_size_source_takes_only_avatar_images_sources_and_the_upgrade_sto
         conn.execute(delete(t.avatar_size).where(t.avatar_size.c.source == "motif"))
     migrate(engine)
     assert current_revision(engine) == head_revision(engine)
+
+
+def test_a_pictures_source_is_checked_exactly_and_the_upgrade_stops_on_a_padded_one(
+    engine: Engine,
+) -> None:
+    """§6.10: `avatar_image.source` and `avatar_size.source` are checked exactly on every
+    engine. MariaDB's binary collation pads, so its old check took `'forge '` for `forge`: there
+    such rows stop the upgrade, each value with its own count and the exact `forge` rows not
+    named, and nothing changes. PostgreSQL and SQLite refuse the padded value with the old check
+    already, so their checks pass without the fix as well; only the MariaDB jobs show the old
+    check letting it through. (SQLite stores the rows with its check switched off, so that the
+    upgrade's refusal runs there too.) After the upgrade a padded source and `motif` are refused
+    by name on every engine, the three sources still pass, and the downgrade brings the old
+    check back."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import delete, insert, select
+
+    from maity_hub import tables as t
+    from tests.test_schema import CHECK_FAILED  # MariaDB: OperationalError 4025
+
+    rev = "20261207025158_avatar_source_exa"
+    before = _before(engine, rev)
+    migrate(engine)
+    downgrade(engine, before)
+    pads = engine.dialect.name in ("mariadb", "mysql")
+    now = datetime(2026, 12, 7, tzinfo=UTC)
+
+    def image(source: str, owner: str) -> Insert:
+        return insert(t.avatar_image).values(
+            owner_id=owner, source=source, data=b"png", etag="e", updated_at=now
+        )
+
+    def size(source: str, owner: str) -> Insert:
+        return insert(t.avatar_size).values(
+            owner_id=owner, source=source, size=64, base_etag="b", data=b"png", etag="e"
+        )
+
+    checks = ((image, "ck_avatar_image_source"), (size, "ck_avatar_size_source"))
+
+    def drop(*owners: str) -> None:
+        # By owner: on MariaDB `source = 'forge '` matches `forge` as well.
+        with engine.begin() as conn:
+            for table in (t.avatar_image, t.avatar_size):
+                conn.execute(delete(table).where(table.c.owner_id.in_(owners)))
+
+    with engine.begin() as conn:
+        conn.execute(image("forge", "hum-exact"))
+        conn.execute(size("forge", "hum-exact"))
+    if not pads:  # PostgreSQL and SQLite compare exactly already
+        for build, name in checks:
+            with pytest.raises(CHECK_FAILED, match=name), engine.begin() as conn:
+                conn.execute(build("forge ", "hum-padded"))
+    sqlite = engine.dialect.name == "sqlite"
+    if pads or sqlite:  # MariaDB's old check lets them in; SQLite can be told to skip it
+        with engine.begin() as conn:
+            if sqlite:  # only to run the upgrade's refusal on SQLite as well
+                conn.exec_driver_sql("PRAGMA ignore_check_constraints = ON")
+            conn.execute(image("forge ", "hum-padded"))
+            conn.execute(size("forge ", "hum-padded"))
+            conn.execute(size("generated  ", "agt-padded"))
+            if sqlite:
+                conn.exec_driver_sql("PRAGMA ignore_check_constraints = OFF")
+        stopped = (
+            r"avatar_image holds 1 row\(s\): 'forge ' \(1\); avatar_size holds 2 row\(s\):"
+            r" 'forge ' \(1\), 'generated  ' \(1\)\. The hub writes none"
+        )
+        with pytest.raises(RuntimeError, match=stopped):
+            migrate(engine, rev)
+        assert current_revision(engine) == before
+        drop("hum-padded", "agt-padded")
+    migrate(engine, rev)
+    with engine.connect() as conn:
+        for table in (t.avatar_image, t.avatar_size):
+            kept = conn.execute(select(table.c.owner_id, table.c.source)).all()
+            assert [tuple(r) for r in kept] == [("hum-exact", "forge")]
+    # The constraint's name in the error, so that no other failure passes for it.
+    for build, name in checks:
+        for source in ("forge ", "generated  ", "motif"):
+            with pytest.raises(CHECK_FAILED, match=name), engine.begin() as conn:
+                conn.execute(build(source, "hum-padded"))
+        with engine.begin() as conn:
+            for source in ("uploaded", "generated"):
+                conn.execute(build(source, f"hum-{source}"))
+    downgrade(engine, before)
+    if pads:  # the old, padding check again
+        for build, _ in checks:
+            with engine.begin() as conn:
+                conn.execute(build("forge ", "hum-padded"))
+    for build, name in checks:
+        with pytest.raises(CHECK_FAILED, match=name), engine.begin() as conn:
+            conn.execute(build("motif", "hum-odd"))
+    drop("hum-padded", "hum-exact", "hum-uploaded", "hum-generated")
+    migrate(engine)
+    assert current_revision(engine) == head_revision(engine)

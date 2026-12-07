@@ -2701,6 +2701,13 @@ preview_draft = Table(
 
 # --- probe --------------------------------------------------------------------------------
 
+# A picture's source, exactly, on every engine. MariaDB's binary collation pads, so there
+# `'forge ' IN ('forge', ...)` holds; the length test refuses the trailing spaces it ignores
+# (hub/context/persistence.md 51da8edb). `avatar_image` and `avatar_size` share it.
+AVATAR_SOURCE = (
+    "source IN ('uploaded', 'forge', 'generated') AND LENGTH(source) = LENGTH(RTRIM(source))"
+)
+
 # A member's picture (§6.10): keyed by the account or profile id (`hum-`/`agt-`), the
 # same in every project, and by source. Only the re-encoded PNG is stored. No foreign
 # key: the id names a human or an agent profile; deleting either (#154) must delete its
@@ -2715,7 +2722,7 @@ avatar_image = Table(
     Column("etag", String(80), nullable=False, index=True),
     Column("updated_at", UtcDateTime, nullable=False),
     PrimaryKeyConstraint("owner_id", "source"),
-    CheckConstraint("source IN ('uploaded', 'forge', 'generated')", name="source"),
+    CheckConstraint(AVATAR_SOURCE, name="source"),
     **MYSQL_TABLE,
 )
 
@@ -2734,7 +2741,7 @@ avatar_size = Table(
     PrimaryKeyConstraint("owner_id", "source", "size"),
     CheckConstraint("size IN (32, 64, 128)", name="size"),
     # A size is made only of a stored picture, so its source is one of `avatar_image`'s.
-    CheckConstraint("source IN ('uploaded', 'forge', 'generated')", name="source"),
+    CheckConstraint(AVATAR_SOURCE, name="source"),
     **MYSQL_TABLE,
 )
 
