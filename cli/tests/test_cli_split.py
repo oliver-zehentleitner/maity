@@ -66,6 +66,7 @@ HOMES: dict[str, str] = {
     "cmd_placement_restart": "maity.commands.placements",
     "cmd_placement_start": "maity.commands.placements",
     "cmd_placement_stop": "maity.commands.placements",
+    "cmd_profile_avatar": "maity.commands.profile",
     "cmd_release_list": "maity.commands.releases",
     "cmd_release_show": "maity.commands.releases",
     "cmd_release_tick": "maity.commands.releases",
