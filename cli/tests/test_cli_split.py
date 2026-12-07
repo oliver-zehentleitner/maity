@@ -47,6 +47,7 @@ cmd_jourfixe_report_to cmd_release_show cmd_release_tick cmd_api cmd_help cmd_uu
 HOMES: dict[str, str] = {
     "cmd_join": "maity.commands.join",
     "cmd_resume": "maity.commands.join",
+    "cmd_wait": "maity.commands.wait",
 }
 
 # The client's modules: a monkeypatch on one of them is checked below.

@@ -16,6 +16,7 @@ import pytest
 from conftest import git, posix
 
 from maity import cli, state
+from maity.commands import wait
 from maity.runner import scratchop
 
 P = "/api/v1/projects/oliver/maity"
@@ -1594,7 +1595,7 @@ def test_wait_saves_the_cursor_only_after_printing(
     def stopped(_data: Any) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(cli, "_print_json", stopped)
+    monkeypatch.setattr(wait, "_print_json", stopped)
     assert cli.main(["wait", "--timeout", "5"]) == 130  # stopped before anything was printed
     assert state.load_state(joined).get("cursor") == before
 

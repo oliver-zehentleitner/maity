@@ -14,6 +14,7 @@ import pytest
 
 from maity import cli, hub, state
 from maity import session as maity_session
+from maity.commands import wait as wait_module
 
 
 class Clock:
@@ -35,10 +36,10 @@ EPOCH = datetime(2026, 11, 17, 10, 0, 0, tzinfo=UTC)
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
-    monkeypatch.setattr(cli, "time", clock)
+    monkeypatch.setattr(wait_module, "time", clock)
     monkeypatch.setattr(maity_session, "time", clock)  # ProjectClient's timeout share
     # The outage clock reads the wall time; here it moves with the fake monotonic one.
-    monkeypatch.setattr(cli, "_utc_now", lambda: EPOCH + timedelta(seconds=clock.now))
+    monkeypatch.setattr(wait_module, "_utc_now", lambda: EPOCH + timedelta(seconds=clock.now))
     return clock
 
 
@@ -480,7 +481,7 @@ def _wall_jumps(clock: Clock, monkeypatch: pytest.MonkeyPatch, at: float, jump: 
     """The wall clock moves with the monotonic one, and jumps by `jump` seconds once the
     monotonic clock reaches `at`."""
     monkeypatch.setattr(
-        cli,
+        wait_module,
         "_utc_now",
         lambda: EPOCH + timedelta(seconds=clock.now + (jump if clock.now >= at else 0)),
     )
