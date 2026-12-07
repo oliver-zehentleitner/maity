@@ -285,7 +285,7 @@ but every name one ever read stays: an older runner beside a newer maity must no
 - Treating every attribute of `maity.cli` as released: no document names a module attribute as
   an interface, and the lead ruled it out.
 
-## A whole-number option takes ASCII digits only, through one type with one message
+## The bounded and seq options take ASCII digits only, through one type with one message
 
 **Id:** 2ef506e0-5e0d-47b2-85e7-ed4563c23bf0
 **Type:** decision
@@ -294,7 +294,7 @@ but every name one ever read stays: an older runner beside a newer maity must no
 **Source:** card tsk-6b2rbjaxjn52 (audit round 4, duplication); the measurement of every option's accepted inputs and error text on that card and the lead's go on it, 2026-12-07, which chose the rule, the message form and folding `chat --after`/`--before` in
 **Revisit when:** an option needs a sign, a non-decimal form or another unit (seconds as `90s`, say), or argparse's own int handling changes what it prints
 
-Every whole-number option goes through `commands.common._whole(low, high, name)`: the value
+The options listed below go through `commands.common._whole(low, high, name)`: the value
 must be ASCII digits only (leading zeros allowed) and within `low` to `high`, or `low` and up
 when `high` is None. Every refusal reads `<low> to <high>, not '<value>'` (or `>= <low>, not
 '<value>'`) after argparse's `argument <option>:`. The users are `chat --limit`, `messages
@@ -302,7 +302,9 @@ when `high` is None. Every refusal reads `<low> to <high>, not '<value>'` (or `>
 (`messages --after`/`--before`, `chat --after`/`--before`, `say --in-reply-to`). Each module
 keeps its type under its old name (`_chat_limit`, `_ticker_limit`, `_grace`, `_uuid_count`,
 `_seq_arg`), which `name` sets as the function's `__name__`, so the parser golden, which
-records a type's name, stays as it was.
+records a type's name, stays as it was. `wait --timeout` is not among them: it stays `int`
+(a leading `+` passes) and is range-checked together with `MAITY_WAIT_TIMEOUT`, outside
+argparse; this card left it as it was.
 
 **Reason:** the five types written by hand parsed differently: two took ASCII digits only,
 three went through `int()`, which also takes surrounding whitespace, a `+`, `_` between digits
