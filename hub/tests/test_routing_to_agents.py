@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock
+from maity_hub import clock, forge
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -58,6 +59,40 @@ def _latest_created(engine: Engine) -> list[str]:
             .limit(1)
         ).scalar_one()
     return audience
+
+
+REPOSITORY = "https://github.com/oliver-zehentleitner/maity"
+ISSUE = f"{REPOSITORY}/issues/41"
+
+
+class _IssueForge(forge.Forge):
+    """The forge's issue read, answered without the forge."""
+
+    def __init__(self) -> None:
+        super().__init__("token")
+
+    def issue(self, repository: str, number: int) -> dict[str, Any] | None:
+        return {
+            "number": number,
+            "title": "Board: links on cards",
+            "body": "The board should show the issue's state.",
+            "author_login": "octocat",
+            "created_at": "2026-10-20T08:00:00Z",
+            "state": "open",
+            "is_pull_request": False,
+        }
+
+
+@pytest.fixture
+def repository(owner: flow.Human) -> None:
+    """The project with a GitHub repository, which the import reads."""
+    patched = owner.patch(PROJECT, {"repository": {"url": REPOSITORY}})
+    assert patched.status_code == 200, patched.text
+
+
+@pytest.fixture
+def forged(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("maity_hub.routes.board.reader_of", lambda _request: _IssueForge())
 
 
 def test_an_agent_owner_is_assigned(owner: flow.Human, make_client: ClientFactory) -> None:
@@ -158,3 +193,35 @@ def test_the_event_audience_still_names_the_human_area_owner(
     audience = _latest_created(migrated)
     assert f"member:{human.id}" in audience
     assert f"member:{owner.id}" not in audience  # "/" is wider than `docs/`
+
+
+def test_an_agent_without_tasks_admin_creates_a_card_in_a_human_owned_area_unassigned(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """§6.2, §6.4: the project's owner owns `/`; an agent coder creates a card with an area
+    and no `assigned_to`, and routing assigns nobody (tsk-a0z48z2ddbxx)."""
+    coder = flow.agent(make_client, owner)
+    response = coder.post(f"{PROJECT}/tasks", {"title": "A finding", "area": "web/js/landing.js"})
+    assert response.status_code == 201, response.text
+    assert response.json()["assigned_to"] is None
+
+
+def test_an_imported_card_in_a_human_owned_area_is_unassigned(
+    owner: flow.Human, repository: None, forged: None
+) -> None:
+    """§6.14: the import goes through the same creation as `POST …/tasks`, so a forge issue
+    imported with an area and no `assigned_to` stays unassigned where the area owner is a
+    human (tsk-a0z48z2ddbxx)."""
+    response = owner.post(f"{PROJECT}/tasks/import", {"issue_url": ISSUE, "area": "hub/"})
+    assert response.status_code == 201, response.text
+    assert response.json()["assigned_to"] is None
+
+
+def test_an_imported_card_in_an_agent_owned_area_is_assigned_to_the_agent(
+    owner: flow.Human, make_client: ClientFactory, repository: None, forged: None
+) -> None:
+    """The control: the import still routes to an agent owner of the area."""
+    hub = flow.agent(make_client, owner, areas=["hub/"])
+    response = owner.post(f"{PROJECT}/tasks/import", {"issue_url": ISSUE, "area": "hub/"})
+    assert response.status_code == 201, response.text
+    assert response.json()["assigned_to"] == hub.id
