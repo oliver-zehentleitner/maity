@@ -284,7 +284,7 @@ window.Maity = window.Maity || {};
     const p = placementsOf(slug).find((x) => x.id === id && x.active);
     if (!p) fail(404, "not_found", "Not found", path);
     const runner = runnersFile().items.find((r) => r.id === p.runner.id);
-    const admin = me().member.kind === "human" && ["owner", "admin"].includes(trustIn(slug)) && runner && runner.owner_id === me().member.id;
+    const admin = scopeIn(slug, "members:admin") && runner && runner.owner_id === me().member.id;  // placements._has_right
     const profile = (fixtures()[slug + "/members.json"] || { items: [] }).items.find((x) => x.id === p.agent.id);
     if (!admin && !(profile && profile.owner_id === me().member.id)) fail(403, "forbidden", "members:admin and the runner, or the agent's owner", path);
     return p;
@@ -929,7 +929,7 @@ window.Maity = window.Maity || {};
     if (!value) return p;
     const who = caller(slug, "").member;
     const included = restrictedSet(slug).has(who.id);
-    const admin = who.kind === "human" && ["owner", "admin"].includes(fixtureAs ? who.trust : trustIn(slug));
+    const admin = scopeIn(slug, "project:admin", fixtureAs ? who : null);  // restricted.reads_members
     const served = admin || included
       ? { mode: value.mode, members: (value.members || []).slice(), included, cards_with_text: restrictedCount(slug) }
       : { mode: value.mode, included };
@@ -1002,9 +1002,46 @@ window.Maity = window.Maity || {};
     if (trustIn(slug) === "outside") fail(403, "forbidden", "an outsider sets no card open to outsiders", path, { reason: "outside_trust" });
     if (typeof body.open_to_outsiders !== "boolean") fail(400, "invalid", "invalid fields", path, { fields: { open_to_outsiders: "bool_type" } });
   }
-  // Trust owner or admin, never a proxy (§2.3, hub/scopes.py).
+  // The admin team: trust owner or admin, never a proxy (§2.3, scopes.in_admin_team). What the hub
+  // checks as in_admin_team, an admin agent's ᵃ included; every scope goes through scopeIn.
   const governing = (x) => !!x && ["owner", "admin"].includes(x.trust) && x.role !== "proxy";
-  const tasksAdmin = (slug) => governing(mineIn(slug));
+  // What trust owner and admin add to the role's scopes, and what only a human's membership holds
+  // whatever its trust (hub/src/maity_hub/scopes.py GOVERNANCE, HUMAN_ONLY); tools/check.py holds
+  // both to the hub's.
+  const GOVERNANCE = ["tasks:review", "tasks:test", "releases:write", "agents:propose", "ticker:post", "project:admin",
+    "members:admin", "tasks:admin", "requests:answer", "events:admin", "credentials:admin"];
+  const HUMAN_ONLY = ["project:admin", "members:admin", "events:admin", "credentials:admin"];
+  // A trust and a built-in role's scopes, as scopes._granted gives them (§2.3): a trust the hub does
+  // not know, or a role that is no built-in one, gives none; a guest reads; trust outside holds the
+  // role's scopes but line:lead; a proxy its role's and requests:answer, never GOVERNANCE, whatever
+  // its trust (the owner's go that opens one scope for one call, proxy_go, is not played here);
+  // trust owner and admin add GOVERNANCE.
+  function grantedScopes(trust, base) {
+    const role = BUILTIN_ROLES.find((r) => r.name === base);
+    if (!role || !["owner", "admin", "member", "guest", "outside"].includes(trust)) return [];
+    if (trust === "guest") return ["project:read"];
+    if (trust === "outside") return role.scopes.filter((s) => s !== "line:lead");
+    if (base === "proxy") return role.scopes.concat(["requests:answer"]);
+    return ["owner", "admin"].includes(trust) ? role.scopes.concat(GOVERNANCE) : role.scopes.slice();
+  }
+  // Whether a membership holds `scope` in a project, as scopes.scopes_for and Membership.may answer
+  // it: `who` a member (kind, trust, role, role_base), the ?as= caller; the signed-in member by
+  // default. A project role counts by its base (role_base, else the project's roles).
+  function scopeIn(slug, scope, who) {
+    const x = who || Object.assign({ kind: me().member.kind }, mineIn(slug));
+    const own = ((fixtures()[slug + "/project.json"] || {}).roles || []).find((r) => r.name === x.role);
+    const base = x.role_base || (HUB_ROLES.includes(x.role) ? x.role : own ? own.base : null);
+    return grantedScopes(x.trust, base).includes(scope) && (x.kind === "human" || !HUMAN_ONLY.includes(scope));
+  }
+  const tasksAdmin = (slug) => scopeIn(slug, "tasks:admin");
+  // A route that takes HumanCaller (deps.human_caller): any other caller is refused with the generic
+  // reply, no scope and no reason, before the route checks anything.
+  const forHumans = (path) => { if (me().member.kind !== "human") fail(403, "forbidden", "this endpoint is for humans", path); };
+  // The forge webhook routes (routes/forge_webhook.py): HumanCaller, then mine.require("project:admin").
+  const webhookAdmin = (slug, path) => {
+    forHumans(path);
+    if (!scopeIn(slug, "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
+  };
   // §6.5 "Who confirms", as the fixture hub plays it: a human member, not from outside, with
   // tasks:admin or seated as policy.coordinator, and never the human who owns the requesting agent
   // (one the member list does not hold is taken as another owner's). The one check behind
@@ -1067,10 +1104,10 @@ window.Maity = window.Maity || {};
     return answer;
   }
   // tasks:review: a reviewer or the purple team (§2.3), or the governance scopes.
-  const tasksReview = (slug) => tasksAdmin(slug) || (mineIn(slug).trust !== "guest" && ["reviewer", "purple-team"].includes(mineIn(slug).role));
+  const tasksReview = (slug) => scopeIn(slug, "tasks:review");
 
   // tasks:test: a tester or the red team (§2.3), or the governance scopes.
-  const tasksTest = (slug) => tasksAdmin(slug) || (mineIn(slug).trust !== "guest" && ["tester", "red-team"].includes(mineIn(slug).role));
+  const tasksTest = (slug) => scopeIn(slug, "tasks:test");
 
   // A card's PATCH as the hub checks it (hub cards.check_transition).
   // Subtasks and related cards (§6.4), checked on the card as it would be
@@ -1235,7 +1272,9 @@ window.Maity = window.Maity || {};
     return card;
   }
 
-  // members:admin in a project: a human owner or admin there (§2.3).
+  // The admin team in a project (scopes.in_admin_team): members:admin for a human, the limited
+  // members:admin of ᵃ for an agent, which each membership route checks as routes/members.py's
+  // agent_admin does (§2.3); a proxy is neither.
   const membersAdmin = (slug) => {
     const mine = me().projects.find((p) => p.slug === slug);
     return governing(mine);
@@ -1720,7 +1759,7 @@ window.Maity = window.Maity || {};
   // (circle `owner`) is read by its circle owner, that owner's agents and its moderators; the
   // humans with project:admin see only that it exists (id, circle owner, enabled, schedule).
   const JF_OPEN = ["answering", "statement", "exchange", "reporting"];
-  const jfAdmin = (slug) => me().member.kind === "human" && tasksAdmin(slug);
+  const jfAdmin = (slug) => scopeIn(slug, "project:admin");  // human and project:admin, jourfixe/series.py
   function jfReads(slug, s) {
     if (s.circle !== "owner") return true;
     const who = me().member;
@@ -1729,7 +1768,7 @@ window.Maity = window.Maity || {};
       || (s.moderators || []).concat(s.pending_moderators || []).some((x) => x.member_id === who.id);
   }
   // The circle owner keeps an owner's series; the humans with project:admin keep the others (§20.1).
-  const jfKeeps = (slug, s) => me().member.kind === "human" && (s.circle === "owner" ? me().member.id === s.circle_owner : tasksAdmin(slug));
+  const jfKeeps = (slug, s) => me().member.kind === "human" && (s.circle === "owner" ? me().member.id === s.circle_owner : scopeIn(slug, "project:admin"));
   const jfDeletes = (slug, s) => jfKeeps(slug, s) || (s.circle === "owner" && jfAdmin(slug));
   function jfSeriesView(slug, s) {
     const out = Object.assign({}, s);
@@ -2010,6 +2049,7 @@ window.Maity = window.Maity || {};
     if (e.actor && e.actor.member_id === meId) return true;
     const named = (e.audience || []).some((t) => t === "all" || t === "member:" + meId || t === "role:" + mine.role || t === "trust:" + mine.trust);
     if (e._conversation) return (e.audience || []).includes("member:" + meId);
+    // By trust, a proxy included, as events.SEE_ALL_TRUSTS reads it: no scope.
     return named || ["owner", "admin"].includes(mine.trust);
   }
   const served = (e) => JSON.parse(JSON.stringify(e, (k, v) => (k.startsWith("_") ? undefined : v)));
@@ -2299,7 +2339,7 @@ window.Maity = window.Maity || {};
     if (!item) fail(404, "not_found", "Not found", path);
     if (item.access === "observer") fail(403, "forbidden", "an observer does not manage", path, { reason: "observer" });
     if (c.view.closed_at) fail(409, "conversation_closed", "the chat is closed", path);
-    if (c.view.created_by !== me().member.id && !["owner", "admin"].includes(trustIn(slug))) fail(403, "forbidden", "members:admin or the creator", path, { scope: "members:admin" });
+    if (c.view.created_by !== me().member.id && !scopeIn(slug, "members:admin")) fail(403, "forbidden", "members:admin or the creator", path, { scope: "members:admin" });
     return c;
   }
   // §9.5 cross-project group chats. fixtures/cross-chats.json, keyed by id.
@@ -2869,6 +2909,7 @@ window.Maity = window.Maity || {};
       agentLimits(who.member, target, null, path);
       const consent = consentFor(m[1], who.member, "Remove " + target.handle);
       if (consent) return consent;
+      // By trust, not a scope: only an owner removes an owner, and the last one stays (§2.3).
       if (target.trust === "owner" && who.member.kind === "human" && trustIn(m[1]) !== "owner") {
         fail(403, "forbidden", "only an owner removes an owner", path, { reason: "owner_only" });
       }
@@ -3003,12 +3044,14 @@ window.Maity = window.Maity || {};
     }],
     // §3.4: a project's invitations, for a human with members:admin.
     ["GET", /^\/projects\/([^/]+)\/invitations$/, (m, body, path) => {
-      if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
+      forHumans(path);
+      if (!scopeIn(m[1], "members:admin")) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       return { items: invitationsOf(m[1]).slice().sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).map((x) => Object.assign({}, x, { url: undefined })), next_cursor: null };
     }],
     ["POST", /^\/projects\/([^/]+)\/invitations$/, (m, body, path) => {
+      forHumans(path);
       const trust = trustIn(m[1]);
-      if (!["owner", "admin"].includes(trust)) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
+      if (!scopeIn(m[1], "members:admin")) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       const fields = {};
       // §3.4: trust and role, proxy only with trust admin; owner, admin and proxy only from an owner.
       const wantTrust = body.trust || "member";
@@ -3017,6 +3060,7 @@ window.Maity = window.Maity || {};
       // A built-in role or one of the project's own (routes/invitations.py, §2.3).
       if (roleBaseIn(m[1], want, path) === null) fields.role = "unknown";
       else if (want === "proxy" && wantTrust !== "admin") fields.role = "proxy_needs_admin";
+      // The caller's trust, not a scope: only trust owner grants these (invitations.may_issue).
       if ((["admin", "owner"].includes(wantTrust) || want === "proxy") && trust !== "owner") {
         fail(403, "forbidden", "only an owner invites an owner, an admin or a proxy", path, { reason: "owner_only" });
       }
@@ -3058,7 +3102,8 @@ window.Maity = window.Maity || {};
         : window.location.origin + window.location.pathname + M.route.href("/invite/" + token) });
     }],
     ["DELETE", /^\/projects\/([^/]+)\/invitations\/([^/]+)$/, (m, body, path) => {
-      if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
+      forHumans(path);
+      if (!scopeIn(m[1], "members:admin")) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       const x = invitationsOf(m[1]).find((i) => i.id === m[2]);
       if (!x) fail(404, "not_found", "Not found", path);
       if (x.revoked_at) return x;
@@ -4182,7 +4227,7 @@ window.Maity = window.Maity || {};
     ["POST", /^\/projects\/([^/]+)\/placements$/, (m, body, path) => {
       const prj = project(m[1], path);
       const caller = me().member;
-      if (caller.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "members:admin", path);
+      if (caller.kind !== "human" || !scopeIn(m[1], "members:admin")) fail(403, "forbidden", "members:admin", path);
       const r = runnersFile().items.find((x) => x.id === body.runner && !x.removed_at);
       if (!r || !activeAttachments(m[1]).some((a) => a.runner_id === r.id)) fail(409, "runner_not_attached", "the runner is not attached here", path);
       if (r.owner_id !== caller.id) fail(403, "forbidden", "only the runner's owner places agents on it", path);
@@ -4302,6 +4347,7 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/runners\/enrollments$/, () => ({ items: fixtures()["runner-enrollments.json"].items.slice().reverse(), next_cursor: null })],
     ["POST", /^\/runners\/enrollments$/, (m, body, path) => {
+      forHumans(path);
       const ttl = body.ttl_seconds === undefined ? 900 : body.ttl_seconds;
       if (ttl < 60 || ttl > 900) fail(400, "invalid", "ttl out of range", path, { fields: { ttl_seconds: "out_of_range" } });
       let runnerId = null;
@@ -4314,7 +4360,8 @@ window.Maity = window.Maity || {};
         if (!name || !/^[a-z0-9][a-z0-9-]{1,30}$/.test(name)) fail(400, "invalid", "a runner needs a name", path, { fields: { name: name ? "string_pattern_mismatch" : "missing" } });
         if (runnersFile().items.some((r) => !r.removed_at && r.name === name)) fail(400, "invalid", "you have a runner of that name", path, { fields: { name: "taken" } });
       }
-      const admin = me().projects.filter((p) => ["owner", "admin"].includes(p.trust)).map((p) => p.full_name);
+      // members:admin in each project (runners._attach_right; a member's own-agent rule is not played here).
+      const admin = me().projects.filter((p) => scopeIn(p.slug, "members:admin")).map((p) => p.full_name);
       (body.attach || []).forEach((slug) => { if (!admin.includes(slug)) fail(403, "forbidden", "members:admin needed in " + slug, path, { scope: "members:admin" }); });
       const id = localId("renr");
       const expires = new Date(Date.now() + ttl * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -4593,9 +4640,40 @@ window.Maity = window.Maity || {};
       const p = project(m[1], path);
       // The old boolean alias of memory.provider is no field of the hub (#606).
       if ("keep_the_why" in body) fail(400, "invalid", "the request does not validate", path, { fields: { keep_the_why: "extra_forbidden" } });
-      // §6.25: a rename, by a human owner; the old full name an alias.
+      // The whole body is authorised before anything is written, as the hub's _refuse_for_agents and
+      // _authorise_patch run before its first update (routes/projects.py): each field's check, in the
+      // order the fields are written below.
+      const asWho = () => caller(m[1], path).member;  // the ?as= caller, read where a check needs it
+      const sets = body.settings && typeof body.settings === "object" ? body.settings : {};
+      // §6.25: a rename, by a human owner.
+      if ("slug" in body && body.slug !== p.slug && (me().member.kind !== "human" || trustIn(m[1]) !== "owner")) {
+        fail(403, "forbidden", "a project is renamed by a human owner", path, { reason: "humans_only" });
+      }
+      // §6.1: moving to launch is a human owner's go.
+      if ("state" in body && body.state === "launch" && p.state !== "launch"
+        && !(asWho().kind === "human" && (fixtureAs ? asWho().trust : trustIn(m[1])) === "owner")) fail(403, "forbidden", "moving to launch is the owner's go", path);
+      // project:admin, a human's (HUMAN_ONLY), for each of these settings and fields.
+      if (("language" in sets || "ticker" in sets) && !scopeIn(m[1], "project:admin")) fail(403, "forbidden", "human project:admin needed", path);
+      if ("restricted_access" in sets) {
+        if (asWho().kind !== "human") fail(403, "forbidden", "a human's change", path, { reason: "humans_only" });
+        if (!scopeIn(m[1], "project:admin", fixtureAs ? asWho() : null)) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
+      }
+      if ("onboarding" in sets) {
+        // project:admin, or an agent of the admin team (never a proxy) with a PATCH of the onboarding
+        // alone (_authorise_patch, §2.3 ʰ).
+        const alone = Object.keys(body).length === 1 && Object.keys(sets).length === 1;
+        const coordinates = me().member.kind === "agent" && governing(mineIn(m[1])) && alone;
+        if (!coordinates && !scopeIn(m[1], "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
+      }
+      if (("links" in body || "repository" in body) && !scopeIn(m[1], "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
+      // §6.1 outside_claims agent or direct, the stored value too, and own_agents are a human owner's alone:
+      // the hub refuses them (owner_only) before it reads the reason or any value.
+      const pol = body.policy && typeof body.policy === "object" ? body.policy : {};
+      if ((["agent", "direct"].includes(pol.outside_claims) || "own_agents" in pol) && trustIn(m[1]) !== "owner") {
+        fail(403, "forbidden", "only an owner sets " + ("own_agents" in pol ? "own_agents" : "agent or direct"), path, { reason: "owner_only" });
+      }
+      // §6.25: a rename; the old full name an alias.
       if ("slug" in body && body.slug !== p.slug) {
-        if (me().member.kind !== "human" || trustIn(m[1]) !== "owner") fail(403, "forbidden", "a project is renamed by a human owner", path, { reason: "humans_only" });
         const owner = p.full_name.split("/")[0];
         renameCheck(p, path, owner + "/" + body.slug);
         if (!SLUG.test(body.slug || "")) fail(400, "invalid", "not a slug", path, { fields: { slug: "string_pattern_mismatch" } });
@@ -4612,23 +4690,19 @@ window.Maity = window.Maity || {};
         // §6.1: the five states; moving to launch is a human owner's go.
         if (!["plan", "build", "review", "launch", "archived"].includes(body.state)) fail(400, "invalid", "unknown state", path, { fields: { state: "unknown" } });
         if (!body.reason) fail(400, "invalid", "A state change needs a reason", path, { fields: { reason: "required" } });
-        const who = caller(m[1], path).member;
-        const owner = who.kind === "human" && (fixtureAs ? who.trust : trustIn(m[1])) === "owner";
-        if (body.state === "launch" && p.state !== "launch" && !owner) fail(403, "forbidden", "moving to launch is the owner's go", path);
         p.state = body.state;
         p.state_note = body.state_note || null;
         p.state_changed_at = nowIso();
       }
       if ("absence" in body) p.absence = body.absence;
+      // Each field below was authorised above: project:admin, a human's (projects._authorise_patch, HUMAN_ONLY).
       if (body.settings && "language" in body.settings) {
-        if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
         if (!FIXTURE_LANGUAGES.some((l) => l.tag === body.settings.language)) fail(400, "invalid", "unknown language", path);
         p.settings = Object.assign({}, p.settings, { language: body.settings.language });
       }
 
       // §6.1, §17.3: the ticker setting, sent whole, by a human with project:admin.
       if (body.settings && "ticker" in body.settings) {
-        if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
         const t = body.settings.ticker;
         if (t !== null && (typeof t !== "object" || (t.contract_files || []).length > 10 || Object.keys(t.contract_implementers || {}).length > 200
           || Object.values(t.contract_implementers || {}).some((v) => !Array.isArray(v) || v.length > 20))) {
@@ -4641,9 +4715,6 @@ window.Maity = window.Maity || {};
 
       // §6.1 restricted access: a human with project:admin, sent whole; the hub's refusals by field.
       if (body.settings && "restricted_access" in body.settings) {
-        const who = caller(m[1], path).member;
-        if (who.kind !== "human") fail(403, "forbidden", "a human's change", path, { reason: "humans_only" });
-        if (!["owner", "admin"].includes(fixtureAs ? who.trust : trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
         const v = body.settings.restricted_access;
         if (v === null) p.settings = Object.assign({}, p.settings, { restricted_access: null });
         else {
@@ -4670,7 +4741,6 @@ window.Maity = window.Maity || {};
         }
       }
       if (body.settings && "onboarding" in body.settings) {
-        if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path);
         const value = body.settings.onboarding || { check_in_with: "coordinator" };
         if (value.briefing && [...value.briefing].length > BRIEFING_CHARS) fail(400, "invalid", "Briefing too long", path);
         const old = (p.settings || {}).onboarding || {};
@@ -4682,7 +4752,6 @@ window.Maity = window.Maity || {};
       // §6.11 the project's own links, merged by key, each checked as the hub's
       // person_links.website_problem does (500 characters): too_long first, then the form.
       if ("links" in body) {
-        if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
         const KEYS = ["issues", "wiki", "discussions", "docs", "chat"];
         const merged = {};
         if (body.links !== null) {
@@ -4703,7 +4772,6 @@ window.Maity = window.Maity || {};
         p.links = Object.fromEntries(KEYS.map((k) => [k, merged[k] || null]));
       }
       if ("repository" in body) {
-        if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
         const url = body.repository ? repositoryUrl(String(body.repository.url || "")) : null;
         if (body.repository && url === null) {
           fail(400, "invalid", "the request does not validate", path, { fields: { "repository.url": "not_a_repository_url" } });
@@ -4763,11 +4831,7 @@ window.Maity = window.Maity || {};
         // policy (docs/api.md §6.1).
         const moved = Object.keys(body.policy).filter((k) => JSON.stringify(body.policy[k]) !== JSON.stringify((p.policy || {})[k]));
         const badgeOnly = moved.length === 1 && moved[0] === "badge";
-        // §6.1 outside_claims agent or direct, the stored value too, is a human owner's alone: the
-        // hub refuses it (owner_only) before it reads the reason or any value (_authorise_patch).
-        if (["agent", "direct"].includes(body.policy.outside_claims) && trustIn(m[1]) !== "owner") {
-          fail(403, "forbidden", "only an owner sets agent or direct", path, { reason: "owner_only" });
-        }
+        // outside_claims agent or direct and own_agents were authorised above (owner_only).
         if (!body.reason && !badgeOnly) fail(400, "invalid", "A policy change needs a reason", path, { fields: { reason: "required" } });
         if ("signing" in body.policy && !["optional", "required"].includes(body.policy.signing)) {
           fail(400, "invalid", "unknown signing value", path, { fields: { "policy.signing": "unknown" } });
@@ -4805,7 +4869,6 @@ window.Maity = window.Maity || {};
           fail(400, "invalid", "own_approvals is 1 to 2147483647", path, { fields: { own_approvals: "out_of_range" } });
         }
         if ("own_agents" in body.policy) {
-          if (trustIn(m[1]) !== "owner") fail(403, "forbidden", "only an owner sets own_agents", path, { reason: "owner_only" });
           const v = body.policy.own_agents;
           const list = v && typeof v === "object" && Array.isArray(v.owners_of) ? v.owners_of : null;
           if (!["owners", "members"].includes(v) && !list) fail(400, "invalid", "unknown own_agents value", path, { fields: { own_agents: "unknown" } });
@@ -4859,7 +4922,7 @@ window.Maity = window.Maity || {};
       const jf = file(m[1], "jour-fixe.json", path);
       const draft = Object.assign({ circle_owner: null, enabled: false, recurrence: null, time: null, timezone: null,
         answer_window_minutes: 120, step_window_minutes: 120, report_window_hours: 12 }, body);
-      const keeper = me().member.kind === "human" && (draft.circle === "owner" ? me().member.id === draft.circle_owner : tasksAdmin(m[1]));
+      const keeper = me().member.kind === "human" && (draft.circle === "owner" ? me().member.id === draft.circle_owner : scopeIn(m[1], "project:admin"));
       if (!keeper) fail(403, "forbidden", "not a keeper of this series", path, { reason: "not_series_keeper" });
       const errors = jourFixeErrors(draft, file(m[1], "members.json", path).items);
       if (!body.reason) errors.reason = "required";
@@ -4968,7 +5031,8 @@ window.Maity = window.Maity || {};
         return { items: all.filter((a) => a.mine && (!a.anonymous || r.status === "answering"))
           .map((a) => { const v = Object.assign({}, a); delete v.mine; if (v.anonymous) delete v.author; return v; }) };
       }
-      const reader = (r.moderator || {}).member_id === me().member.id || (me().member.kind === "human" && ["owner", "admin"].includes(trustIn(m[1])));
+      // The humans of the admin team, never a proxy (jourfixe/answers.answer_reader: in_admin_team, no scope).
+      const reader = (r.moderator || {}).member_id === me().member.id || (me().member.kind === "human" && governing(mineIn(m[1])));
       if (!reader) fail(404, "not_found", "Not found", path);
       return { items: all.map((a) => { const v = Object.assign({}, a); delete v.mine; if (v.anonymous) delete v.author; return v; }) };
     }],
@@ -5029,11 +5093,34 @@ window.Maity = window.Maity || {};
       return r;
     }],
     ["POST", /^\/projects\/([^/]+)\/jour-fixe\/rounds\/([^/]+)\/report$/, (m, body, path) => {
+      // A decision's reason and basis, as ReportIn's DecisionIn validates them before the route runs.
+      const shape = {};
+      (body.proposals || []).forEach((x, i) => {
+        const d = x && x.decision;
+        if (!d || typeof d !== "object") return;
+        const at = "proposals." + i + ".decision";
+        if (typeof d.reason !== "string" || !d.reason.trim()) shape[at + ".reason"] = "reason" in d ? "string_too_short" : "missing";
+        if (!d.basis || typeof d.basis !== "object") shape[at + ".basis"] = "missing";
+        else ["rules_version", "human_id", "preferences_version"].forEach((k) => { if (!(k in d.basis)) shape[at + ".basis." + k] = "missing"; });
+      });
+      if (Object.keys(shape).length) fail(400, "invalid", "the request does not validate", path, { fields: shape });
       const r = jfRound(m[1], m[2], path);
       if ((r.moderator || {}).member_id !== me().member.id) fail(403, "forbidden", "the moderator only", path, { reason: "not_moderator" });
       if (r.status !== "reporting") fail(409, "jour_fixe_state", "not reporting", path, { status: r.status });
-      const decider = me().member.kind === "human" && ["owner", "admin"].includes(trustIn(m[1]));
-      if ((body.proposals || []).some((x) => x.triage === "decided") && !decider) fail(403, "forbidden", "may not decide", path, { reason: "may_not_decide" });
+      // jourfixe/triage.may_decide: the admin team, agent or human, never a proxy; in a round of an
+      // owner's series an agent of that owner only (circle.owner_agents). Its human side there, the
+      // circle owner alone, is not played here. The basis is not checked against the owner's
+      // preferences (_basis_errors).
+      const series = r.series_id ? jfSeriesOf(m[1], r.series_id, path) : null;
+      const circleOwner = series && series.circle === "owner" ? series.circle_owner : null;
+      const profile = (fixtures()[m[1] + "/members.json"] || { items: [] }).items.find((x) => x.id === me().member.id) || me().member;
+      const decider = governing(mineIn(m[1])) && (circleOwner === null || me().member.kind === "human" || profile.owner_id === circleOwner);
+      // Per decided proposal, in order (submit_report): humans_only first, then the decider, then the decision.
+      (body.proposals || []).filter((x) => x.triage === "decided").forEach((x) => {
+        if (x.humans_only) fail(403, "forbidden", "only a human decides this: file it to the owner", path, { reason: "humans_only" });
+        if (!decider) fail(403, "forbidden", "may not decide", path, { reason: "may_not_decide" });
+        if (!x.decision) fail(400, "invalid", "the request does not validate", path, { fields: { proposals: "decision_required" } });
+      });
       r.report = { by: me().member.id, source: "moderator", summary: body.summary || null, summary_redaction: null,
         findings: (body.findings || []).map((f, i) => ({ id: "f" + (i + 1), topic_id: f.topic_id || null, text: f.text, derived_from: null, redaction: null })),
         proposals: (body.proposals || []).map((x, i) => Object.assign({ id: "r" + (i + 1), humans_only: false, decision: null, request_id: null, task_id: null, redaction: null }, x,
@@ -5393,10 +5480,11 @@ window.Maity = window.Maity || {};
         totals: Object.assign({}, s.totals, ["cards_done_per_day", "cards_created_per_day", "prs_merged_per_day"]
           .reduce((cut, k) => (s.totals[k] ? Object.assign(cut, { [k]: s.totals[k].slice(-n) }) : cut), {})) });
     }],
-    // §17.6: a manual post by an owner or admin.
+    // §17.6: a manual post, ticker:post (routes/ticker.post_item): an owner or admin, never a proxy,
+    // and the ops role at any trust but guest (a guest reads only).
     ["POST", /^\/projects\/([^/]+)\/ticker$/, (m, body, path) => {
       project(m[1], path);
-      if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "ticker:post needed", path, { scope: "ticker:post" });
+      if (!scopeIn(m[1], "ticker:post")) fail(403, "forbidden", "ticker:post needed", path, { scope: "ticker:post" });
       const errors = {};
       const type = body.type;
       if (["merge", "decision"].includes(type)) errors.type = "not_for_type";
@@ -5599,6 +5687,7 @@ window.Maity = window.Maity || {};
       });
       const meId = me().member.id;
       const own = mineIn(m[1]);
+      // Left as written: owner/admin or a proxy is who holds requests:answer (scopes._granted).
       const answers = ["owner", "admin"].includes(own.trust) || own.role === "proxy";
       const mine = (r) => r.to === meId || r.to === "role:" + own.role || r.to === "trust:" + own.trust;
       const open = openFor(m[1]).filter((r) => answers || mine(r) || (r.asked_by && r.asked_by.member_id === meId));
@@ -5735,7 +5824,7 @@ window.Maity = window.Maity || {};
       if (project(m[1], path).state === "archived") fail(409, "project_closed", "the project is closed", path);
       const who = me().member;
       const own = note.author && note.author.member_id === who.id;
-      if (!own && !(who.kind === "human" && ["owner", "admin"].includes(trustIn(m[1])))) fail(403, "forbidden", "not your note", path, { reason: "not_your_note" });
+      if (!own && !scopeIn(m[1], "events:admin")) fail(403, "forbidden", "not your note", path, { reason: "not_your_note" });
       if (note.body && typeof note.body === "object") fail(400, "invalid", "the note was removed", path, { reason: "redacted" });
       notePrecondition(note, body, path);
       const text = String(body.body || "");
@@ -5751,7 +5840,7 @@ window.Maity = window.Maity || {};
       const note = ((fixtures()[m[1] + "/task-notes.json"] || {})[m[2]] || []).find((n) => n.id === m[3]);
       if (!note) fail(404, "not_found", "Not found", path);
       const who = me().member;
-      if (!(who.kind === "human" && ["owner", "admin"].includes(trustIn(m[1])))) fail(403, "forbidden", "events:admin needed", path, { scope: "events:admin" });
+      if (!scopeIn(m[1], "events:admin")) fail(403, "forbidden", "events:admin needed", path, { scope: "events:admin" });
       if (typeof body.reason !== "string" || !body.reason.trim()) fail(400, "invalid", "a reason is required", path, { fields: { reason: "missing" } });
       notePrecondition(note, body, path);
       // Repeated on the version it left, a redaction changes nothing.
@@ -5771,7 +5860,7 @@ window.Maity = window.Maity || {};
       if (!entry) fail(404, "not_found", "Not found", path);
       const who = me().member;
       if (who.kind !== "human") fail(403, "forbidden", "only a human redacts", path, { scope: "events:admin", reason: "humans_only" });
-      if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "events:admin needed", path, { scope: "events:admin" });
+      if (!scopeIn(m[1], "events:admin")) fail(403, "forbidden", "events:admin needed", path, { scope: "events:admin" });
       if (typeof body.reason !== "string" || !body.reason.trim()) fail(400, "invalid", "a reason is required", path, { fields: { reason: "missing" } });
       if (entry.redacted) return entry;
       const mark = { redacted: true, reason: body.reason.trim(), by: who.id, at: nowIso() };
@@ -6292,6 +6381,7 @@ window.Maity = window.Maity || {};
       const newBase = "role" in body ? roleBaseIn(m[1], body.role, path) : null;
       if ("role" in body && newBase === null) errors.role = "unknown";
       if (!errors.trust && !errors.role && ("trust" in body || "role" in body) && newRole === "proxy" && newTrust !== "admin") errors.role = "proxy_needs_admin";
+      // By trust, not a scope (members._require_owner_for_change).
       if (who.member.kind === "human" && trustIn(m[1]) !== "owner" && ("trust" in body || "role" in body)
         && ((["owner", "admin"].includes(newTrust) && newTrust !== target.trust) || (newRole === "proxy" && target.role !== "proxy") || (target.trust === "owner" && newTrust !== "owner"))) {
         fail(403, "forbidden", "only an owner grants trust owner or admin, or the role proxy", path, { reason: "owner_only" });
@@ -6438,7 +6528,7 @@ window.Maity = window.Maity || {};
     // §6.2: an agent's briefing versions, newest first, for its owner and members:admin.
     ["GET", /^\/projects\/([^/]+)\/members\/([^/]+)\/briefings$/, (m, body, path) => {
       const target = file(m[1], "members.json", path).items.find((x) => x.id === m[2]);
-      const mayRead = target && target.kind === "agent" && (target.owner_id === me().member.id || ["owner", "admin"].includes(trustIn(m[1])));
+      const mayRead = target && target.kind === "agent" && (target.owner_id === me().member.id || scopeIn(m[1], "members:admin"));
       if (!mayRead) fail(404, "not_found", "Not found", path);
       return { items: target.briefing ? [{ version: target.briefing_version || 1, text: target.briefing, by: target.briefing_by || null, at: target.briefing_updated_at || null }] : [], next_cursor: null };
     }],
@@ -6475,7 +6565,7 @@ window.Maity = window.Maity || {};
     // equal to the stored one keeps the version whatever it names.
     ["PUT", /^\/projects\/([^/]+)\/roles$/, (m, body, path) => {
       if (me().member.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
-      if (!governing(mineIn(m[1]))) fail(403, "forbidden", "project:admin", path, { scope: "project:admin" });
+      if (!scopeIn(m[1], "project:admin")) fail(403, "forbidden", "project:admin", path, { scope: "project:admin" });
       const raw = body.custom;
       if (!Array.isArray(raw)) fail(400, "invalid", "custom: not a list", path, { fields: { custom: "not_a_list" } });
       if (raw.length > 12) fail(400, "invalid", "custom: too many", path, { fields: { custom: "too_many" } });
@@ -6559,10 +6649,14 @@ window.Maity = window.Maity || {};
     }],
     // The join line is made up here and shown once, as the hub would.
     ["POST", /^\/projects\/([^/]+)\/joins$/, (m, body, path) => {
-      // §3.1 "Bringing your own agent": a human with trust member, within the project's limits.
-      if (!["owner", "admin"].includes(trustIn(m[1]))) {
+      // §3.1 "Bringing your own agent": a human with trust member, within the project's limits. A human's
+      // call (create_join takes HumanCaller): an agent is refused before any scope.
+      forHumans(path);
+      // Without members:admin, a human with trust member under policy.member_agents (joins.require_member_rule,
+      // may_bring): a proxy and a guest are refused here.
+      if (!scopeIn(m[1], "members:admin")) {
         const pol = project(m[1], path).policy || {};
-        if (me().member.kind !== "human" || pol.member_agents === "off") fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
+        if (trustIn(m[1]) !== "member" || pol.member_agents === "off") fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
         const limit = (field) => fail(403, "forbidden", "not within the limits of bringing your own agent", path, { reason: "member_join_limit", field });
         if (body.agent && body.agent.id && !fixtures()["agents.json"].items.some((a) => a.id === body.agent.id && a.owner_id === me().member.id)) limit("agent");
         if (body.trust && !["member", "guest"].includes(body.trust)) limit("trust");
@@ -6693,9 +6787,15 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/projects\/([^/]+)\/attachments$/, (m, body, path, query) => {
       attachmentsOn(path);
-      const admin = ["owner", "admin"].includes(trustIn(m[1]));
+      const admin = scopeIn(m[1], "members:admin");  // attachments._admin_human
+      // Narrowed to another uploader without the right: refused, an admin agent humans_only (list_pending).
+      const narrowed = query.get("uploaded_by");
+      if (narrowed && narrowed !== me().member.id && !admin) {
+        if (me().member.kind === "agent" && governing(mineIn(m[1]))) fail(403, "forbidden", "an agent never reads another member's pending uploads", path, { reason: "humans_only" });
+        fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
+      }
       const pending = attachmentsOf(m[1]).filter((a) => a.message_seq === null && !a.deleted_at
-        && (a.uploaded_by === me().member.id || admin) && (!query.get("uploaded_by") || a.uploaded_by === query.get("uploaded_by")));
+        && (a.uploaded_by === me().member.id || admin) && (!narrowed || a.uploaded_by === narrowed));
       return { items: pending.map((a) => (a.uploaded_by === me().member.id ? Object.assign({}, a) : hiddenUpload(a))), next_cursor: null };
     }],
     ["GET", /^\/projects\/([^/]+)\/attachments\/([^/]+)$/, (m, body, path) => { attachmentsOn(path); return Object.assign({}, attachmentOf(m[1], m[2], path)); }],
@@ -6703,10 +6803,14 @@ window.Maity = window.Maity || {};
       attachmentsOn(path);
       const a = attachmentOf(m[1], m[2], path);
       const meId = me().member.id;
-      const admin = ["owner", "admin"].includes(trustIn(m[1]));
+      const admin = scopeIn(m[1], "members:admin");  // attachments._admin_human
       if (a.deleted_at) return Object.assign({}, a);
       if (a.message_seq === null) {
-        if (a.uploaded_by !== meId && !admin) fail(404, "not_found", "Not found", path);
+        // Another member's: an admin agent humans_only, anyone else without the right not_found (delete_attachment).
+        if (a.uploaded_by !== meId && !admin) {
+          if (me().member.kind === "agent" && governing(mineIn(m[1]))) fail(403, "forbidden", "an agent deletes only what it sent", path, { reason: "humans_only" });
+          fail(404, "not_found", "Not found", path);
+        }
         const list = attachmentsOf(m[1]);
         list.splice(list.indexOf(a), 1);
         return a.uploaded_by === meId ? Object.assign({}, a) : hiddenUpload(a);
@@ -6738,21 +6842,22 @@ window.Maity = window.Maity || {};
       return Object.assign({}, a);
     }],
     // §17.4: the forge webhook's state and its secret, a human with project:admin only; the secret answered once.
+    // Each takes HumanCaller (routes/forge_webhook.py), then mine.require("project:admin").
     ["GET", /^\/projects\/([^/]+)\/forge\/webhook$/, (m, body, path) => {
-      if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
+      webhookAdmin(m[1], path);
       const w = webhooks[m[1]] || {};
       return { configured: !!w.secret, url: hubOrigin() + "/api/v1/projects/" + projectPath(fullOf(m[1])) + "/forge/webhook", created_at: w.created_at || null,
         rotated_at: w.rotated_at || null, last_delivery_at: w.last_delivery_at || null, last_result: w.last_result || null };
     }],
     ["POST", /^\/projects\/([^/]+)\/forge\/webhook\/secret$/, (m, body, path) => {
-      if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
+      webhookAdmin(m[1], path);
       const w = webhooks[m[1]] || {};
       const secret = "whsec_" + Array.from({ length: 32 }, (_, i) => "abcdefghjkmnpqrstuvwxyz23456789"[(i * 7 + Date.now()) % 31]).join("");
       webhooks[m[1]] = Object.assign({}, w, { secret, created_at: w.created_at || nowIso(), rotated_at: w.secret ? nowIso() : null });
       return { secret, url: hubOrigin() + "/api/v1/projects/" + projectPath(fullOf(m[1])) + "/forge/webhook" };
     }],
     ["DELETE", /^\/projects\/([^/]+)\/forge\/webhook\/secret$/, (m, body, path) => {
-      if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
+      webhookAdmin(m[1], path);
       webhooks[m[1]] = {};
       return null;
     }],
@@ -6975,7 +7080,7 @@ window.Maity = window.Maity || {};
       const c = served && (served.bridges || []).find((x) => x.id === brg);
       if (!c) fail(404, "not_found", "Not found", path);
       const bridge = items.find((x) => x.id === c.member_id) || {};
-      if (![served.owner_id, bridge.owner_id, served.id, bridge.id].includes(who.id) && !["owner", "admin"].includes(trustIn(m[1]))) {
+      if (![served.owner_id, bridge.owner_id, served.id, bridge.id].includes(who.id) && !scopeIn(m[1], "members:admin")) {
         fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       }
       served.bridges = served.bridges.filter((x) => x.id !== brg);
@@ -7098,7 +7203,7 @@ window.Maity = window.Maity || {};
       const seq = Number(m[2]);
       const chats = groupChats(m[1]);
       const meId = me().member.id;
-      const admin = ["owner", "admin"].includes(trustIn(m[1]));
+      const admin = scopeIn(m[1], "events:admin");
       let msg = null;
       let chat = null;
       let direct = null;

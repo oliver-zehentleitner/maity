@@ -182,6 +182,40 @@ got = run(edit_hub=("paths", "RESERVED_FIRST = frozenset(", "RESERVED_GONE = fro
 expect(len(got) == 1 and "paths.py:1: no module-level `RESERVED_FIRST = ...`" in got[0],
        "RESERVED_FIRST missing: a finding in paths.py naming it", got)
 
+# --- BUILTIN_ROLES whose declaration is not canonical: the one finding at its cause, no second
+# "no `const BUILTIN_ROLES`" at line 1 (nsje's P3 on PR 2531).
+ROLES_DECL = "  const BUILTIN_ROLES = [\n"
+roles_line = api_src[:api_src.index(ROLES_DECL)].count("\n") + 1
+for what, new, at in (
+    ("a declaration that is no line of its own", "  x(); const BUILTIN_ROLES = [\n", roles_line),
+    ("a commented-out copy above it", "  // const BUILTIN_ROLES = [\n" + ROLES_DECL, roles_line + 1),
+):
+    got = run(edit_api=(ROLES_DECL, new))
+    expect(len(got) == 1 and got[0].startswith("js/api.js:%d: BUILTIN_ROLES is not in the canonical form" % at),
+           "BUILTIN_ROLES refused once, at its cause: " + what, got)
+got = run(edit_api=(ROLES_DECL, "  const BUILTIN_ROLES_GONE = [\n"))
+expect(len(got) == 1 and got[0].startswith("js/api.js:1: no `const BUILTIN_ROLES = [...]`"),
+       "BUILTIN_ROLES missing: the one finding that says so, at line 1", got)
+
+# --- GOVERNANCE and HUMAN_ONLY: scope words, held to scopes.py both ways.
+GOV = 'const GOVERNANCE = ["tasks:review", '
+HO = 'const HUMAN_ONLY = ["project:admin", '
+got = run(edit_api=(GOV, 'const GOVERNANCE = ["line:lead", "tasks:review", '))
+expect(len(got) == 1 and "GOVERNANCE differs" in got[0] and "has ['line:lead']" in got[0],
+       "a governance scope the hub does not add is a difference", got)
+got = run(edit_api=(HO, 'const HUMAN_ONLY = ['))
+expect(len(got) == 1 and "HUMAN_ONLY differs" in got[0] and "lacks ['project:admin']" in got[0],
+       "a human-only scope the copy lacks is a difference", got)
+got = run(edit_hub=("scopes", 'HUMAN_ONLY = {"project:admin", ', 'HUMAN_ONLY = {"tasks:admin", "project:admin", '))
+expect(len(got) == 1 and "HUMAN_ONLY differs" in got[0] and "lacks ['tasks:admin']" in got[0],
+       "a scope the hub makes human-only that the copy lacks is a difference", got)
+got = run(edit_api=(GOV, 'const GOVERNANCE = [...MORE, "tasks:review", '))
+expect(len(got) == 1 and "GOVERNANCE is not in the canonical form" in got[0],
+       "a governance copy that is no list of scope literals is a finding, never parsed", got)
+got = run(edit_hub=("scopes", "GOVERNANCE = (", "GOVERNANCE_GONE = ("))
+expect(len(got) == 1 and "scopes.py:1: no module-level `GOVERNANCE = ...`" in got[0],
+       "GOVERNANCE missing in scopes.py: a finding there naming it", got)
+
 # --- MAINTENANCE_OPEN: re.compile of one string, the two exceptions at their fixed places.
 MAIL = 'r"|/mail/sign-in/[^/]+"'
 middleware_src = Path(check.HUB_SRC_FILES["middleware"]).read_text(encoding="utf-8")

@@ -2160,7 +2160,8 @@ def check_hub_lists():
     """The word lists js/api.js (the fixture hub) and js/app.js copy from the hub are the hub's
     (tsk-808exssdj9wt): the reserved first segments (paths.RESERVED_FIRST), the slug words
     (namespace.ROUTE_WORDS and paths.PROJECT_VIEWS), the built-in roles and their scopes
-    (scopes._ROLE_SCOPES), the roles an admin agent gives (admin_agents.AGENT_ROLES) and the paths
+    (scopes._ROLE_SCOPES), the scopes trust owner and admin add and those only a human holds
+    (scopes.GOVERNANCE, scopes.HUMAN_ONLY), the roles an admin agent gives (admin_agents.AGENT_ROLES) and the paths
     a maintenance window lets through (middleware.MAINTENANCE_OPEN). Read as text from hub/src,
     so this stays on the standard library; compared as sets, so the order is the copy's own.
 
@@ -2188,8 +2189,8 @@ def check_hub_lists():
             return None
         return value
 
-    def compare(path, src, name, want, source):
-        have, line, problem = _js_list(src, name)
+    def compare(path, src, name, want, source, word=LIST_WORD):
+        have, line, problem = _js_list(src, name, word)
         if problem:
             finding(path, problem[0], "%s is not in the canonical form tools/check.py check_hub_lists reads: %s"
                     % (name, problem[1]))
@@ -2229,7 +2230,7 @@ def check_hub_lists():
         listed, line, problems = _js_builtin_roles(api_src)
         for at, text in problems:
             finding(api, at, "BUILTIN_ROLES is not in the canonical form tools/check.py check_hub_lists reads: %s" % text)
-        if listed is None:
+        if listed is None and not problems:  # a declaration that is not canonical is said above, once
             finding(api, 1, "no `const BUILTIN_ROLES = [...]` to compare with hub/src/maity_hub/scopes.py _ROLE_SCOPES")
         elif not problems:
             if set(listed) != set(role_scopes):
@@ -2238,6 +2239,11 @@ def check_hub_lists():
                 if listed[role] != set(role_scopes[role]):
                     finding(api, line, "BUILTIN_ROLES %s has the scopes %s, the hub's _ROLE_SCOPES %s"
                             % (role, sorted(listed[role]), sorted(role_scopes[role])))
+    # What trust owner and admin add, and what only a human holds: the fixture's scopeIn grants by them.
+    for name in ("GOVERNANCE", "HUMAN_ONLY"):
+        scopes = hub_list("scopes", name)
+        if scopes is not None:
+            compare(api, api_src, name, scopes, "hub/src/maity_hub/scopes.py " + name, SCOPE_WORD)
     # The paths a running window lets through, compared as text. The hub's regex is
     # `re.compile` of one string and nothing else, holding the two named exceptions at fixed
     # places: `bootstrap|` right after `health|maintenance|` (the fixture answers GET /bootstrap
