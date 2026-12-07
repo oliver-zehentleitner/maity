@@ -6471,6 +6471,61 @@ changes the version.
 - A world-readable tools directory for the agent_user layout now: only
   built when someone needs it (the lead's decision).
 
+## A version whose version answer failed is kept in its own list, so that only a rollback gives `rolled_back`
+
+**Id:** 190d4d2c-eace-4a2f-9794-7f127af7721e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-8kc15abe8rzm, the lead's decision that the code follows the contract (docs/api.md §15.16: `rolled_back` only after a rollback) and the lead's go on the analysis of 2026-12-07; code reading and a reproduction at c927fcf9 (`tools.py`: `ToolState.skipped`, `_rollback`, `take`)
+**See:** runner.md — 4c984f97-09b8-479b-bd1a-f56bb41057fd — as of 2026-12-07
+**See:** runner.md — c1b5b9b9-5d7d-4db2-aea2-d74482308cb4 — as of 2026-12-07
+**Revisit when:** §15.16 gives a tool state for "a version was refused and is still offered", the state file gets a version field that migrates its lists, or a third kind of version the runner does not retake appears
+
+`ToolState.skipped` held two kinds of version the runner does not take again on
+its own: the version a rollback left, and a version that failed its version
+answer after its install. A later check that finds that version as the target
+takes none and reported `rolled_back` for both, so a tool whose newer release
+simply did not run showed `rolled_back` with no rollback behind it, against
+§15.16 ("after a rollback, in use is older than the version the runner would
+take").
+
+A version that failed its version answer now goes into both lists: `skipped`,
+as before, and `ToolState.failed`, which only marks where it came from. Both
+stop a retake (no reinstall loop). A later check whose target is in `skipped`
+and not in `failed` reports `rolled_back`, as before; one whose target is in
+`failed` reports `failed` with `reason: version_failed`, the state the check
+that failed the answer reported (§15.16, "Update"), so the state keeps saying
+what happened. A successful take drops the entries not newer than the version it
+took from both lists, and a rollback that leaves a version takes it out of
+`failed`. A first install whose version answer failed reports `failed` on the
+next check too, not `current` with no version. The contract is unchanged and no
+state value is new.
+
+`skipped` stays the list that guards the retake because a runner from before
+`failed` (a downgrade) loads `state.json` without `failed` and writes it back
+without it, but it still reads `skipped`: it does not install the version again.
+One thing cannot survive such a write: the kind. After a legacy write the new
+runner finds the version in `skipped` only and reports `rolled_back` once more,
+until a take newer than it drops it. The same holds for a file written before
+`failed` existed: its entries have no kind and keep reporting `rolled_back`
+(inferred).
+
+**Rejected alternatives:**
+- `failed` alone for a failed answer, not in `skipped`: a runner from before
+  `failed` drops it on save, retries a version the new one rejected, and on the
+  way back the same offer shows `rolled_back` (found in review of #2527,
+  reproduced with a parent/head round trip).
+- A reason per `skipped` entry: it turns today's list of version strings into
+  objects or a parallel map, so `load` would need a parser for two formats and an
+  old file would carry entries without a reason that still need a default.
+- Reporting `current` for a failed-answer target: inside §15.16's definition only
+  with a stretch (`current` is "in use is not older than what the runner would
+  take"), it carries no `reason`, and it would hide that the newer release does
+  not run.
+- A new contract state or reason for it: not needed, `failed` / `version_failed`
+  already says it, and the lead asked for no contract change.
+
 ## OpenCode 2 is installed from the npm registry on its SHA-512 integrity; agy waits for a decision
 
 **Id:** 34f47f6e-068d-4a45-b6fc-a59457c67763
@@ -9394,6 +9449,77 @@ never passing such a root and on pathlib keeping the dots in `.parts`.
   normalised spelling and a root or home of `/r/.` or `/r/./h` was
   accepted. The command must keep the strings; `below` must not paper
   over a Path that has already dropped a `.`.
+
+## A failed size measure does not set sized_at and is retried after a short backoff; a missing scratch is not a failure
+
+**Id:** 1c1344f1-ed32-4621-808d-d4d646ce5ef3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-tdhz82rbz8e4, 2026-12-07; the coordinating agent's go on that card and its review bundle on the pull request (two independent reviews)
+**Revisit when:** SIZE_EVERY, SIZE_RETRY, TICK or SIZE_TIMEOUT changes, size measures start to be sent to the hub, or `scratch.measure` gets a third answer besides size, missing and error
+
+`scratch.size` runs `du -sbP` and returns `None` on a non-zero exit, a timeout
+(up to `SIZE_TIMEOUT`, 60 s) or unparseable output, including a path that
+churns during the walk. The supervisor stores those sizes on the placement
+record for `maity runner status` (§15.5) and never sends them to the hub.
+A measure is due every `SIZE_EVERY` (10 min) after a success. A failed
+measure does not set `sized_at` and does not clear the last good
+`clone_bytes` or `scratch_bytes`. The last attempt is recorded on
+`size_tried_at`, and the next try waits `SIZE_RETRY` (30 s) from it.
+
+**Missing is not an error.** `scratch.measure` and `scratch.tmp_measure` return
+a `Measured` of `size`, `missing` (scratchop answers there is none) or `error`
+(a link or foreign-owned parent on the way, no answer in time, an I/O
+failure). Only an error is a failed measure. A scratch that is not there adds
+nothing and is no reason to retry: a harness outside
+`workspace.SCRATCH_HARNESSES` (opencode) is given none and has none to
+measure, and a harness with a scratch has none before its start has made it or
+after a host could not. Counting that as a failure ran `du` over the whole
+clone every 30 s for as long as the placement lived. A scratch of two
+directories (the holder's and the former one, while both are there) is a
+failed measure when either is there and cannot be measured: the last complete
+total stays and the retry follows, since a sum without it would be a partial
+total (700 B became 400 B) that counted as a success for ten minutes. A
+directory that is gone counts as absent; with none there the scratch has no
+size. A clone that cannot be measured is a failed measure, and what the other
+side measured is kept either way.
+
+**The stamp is the clock after the measure.** `tick` reads the clock once at
+its start and passes it to `_measure`; a `du` that runs into `SIZE_TIMEOUT`
+takes a minute, so `size_tried_at` and `sized_at` are `max(now, self.now())`
+from after the measure. Stamped with the tick's own `now`, the 30 s backoff
+was already past when the next tick began, and `du` ran again on every tick.
+`now` stays the floor for a caller that passes a later time.
+
+**Reason:** a failed first measure that still set `sized_at` left status
+without a size for ten minutes, typical when the start task is still
+writing in the clone and `du` fails mid-walk. Overwriting a previous good
+size with `None` on a later glitch hid a size the operator already had.
+The 30 s backoff sits between `TICK` (5 s) and `SIZE_EVERY`: short enough
+that a transient failure is retried well before the ten-minute cadence,
+long enough that a `du` which blocks until the 60 s timeout is not run
+again on every tick, which would stall the supervisor.
+
+**Rejected alternatives:**
+- Leaving a failed measure on the `SIZE_EVERY` clock (the previous
+  behaviour): status can show no disk line for ten minutes after a
+  transient `du` failure, and a later failure wipes the last good size.
+- Retrying on every tick (`TICK` is 5 s): `scratch.size` can block up to
+  60 s, so a persistent timeout would occupy the loop on every turn.
+- Setting `sized_at` on failure but with a shorter interval: the field
+  would no longer mean "last successful measure", and the previous write
+  still cleared last good sizes.
+- Treating every `None` from a scratch measure as a failure (the first
+  version of this change): it cannot tell a scratch that is not there from
+  one that could not be read, so a harness without a scratch retried for
+  ever and a partly unreadable one summed to a partial total.
+- Deciding by harness alone that there is no scratch (opencode) and leaving
+  `None` a failure elsewhere: a start that has not made its scratch yet, or a
+  host that could not, would then retry for ever too.
+- Stamping the tick's `now` and widening the backoff past `SIZE_TIMEOUT`: it
+  would leave a fast failure waiting longer than it has to, and still go
+  wrong for any measure slower than the new backoff.
 
 ## The runner's size test reads its first measure once the start task is done, not after a join with a time limit
 
