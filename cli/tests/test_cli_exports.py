@@ -79,21 +79,43 @@ def defined_in_cli() -> set[str]:
     return names
 
 
+def _dotted(node: ast.expr) -> str | None:
+    """`a.b.c` written as names and attributes, as text; None for anything else."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        head = _dotted(node.value)
+        return f"{head}.{node.attr}" if head is not None else None
+    return None
+
+
 def cli_reads(source: str, where: str, allowed: set[str]) -> list[str]:
-    """Every `cli.<name>` in a test's source, `cli` being `from maity import cli`, whose name
-    `maity.cli` neither defines nor exports."""
+    """Every name a test's source reads from `maity.cli` that `maity.cli` neither defines nor
+    exports, in each form that reaches the module: `from maity import cli [as x]` and
+    `import maity.cli as x` (then `x.<name>`), `from maity.cli import <name> [as y]`, and the
+    full path `maity.cli.<name>` (after `import maity` or `import maity.cli`)."""
     tree = ast.parse(source)
-    aliases = {
-        alias.asname or alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "maity" and not node.level
-        for alias in node.names
-        if alias.name == "cli"
-    }
+    aliases: set[str] = set()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and not node.level:
+            for alias in node.names:
+                if node.module == "maity" and alias.name == "cli":
+                    aliases.add(alias.asname or alias.name)
+                elif node.module == "maity.cli" and alias.name != "*":
+                    names.add(alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "maity.cli" and alias.asname:
+                    aliases.add(alias.asname)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            head = _dotted(node.value)
+            if head is not None and (head in aliases or head == "maity.cli"):
+                names.add(node.attr)
     return [
-        f"{where}: cli.{name}"
-        for alias in sorted(aliases)
-        for name in sorted(attributes_read(source, alias))
+        f"{where}: maity.cli.{name}"
+        for name in sorted(names)
         if name not in allowed and not name.startswith("__")
     ]
 
@@ -107,14 +129,38 @@ def test_tests_read_from_maity_cli_only_what_it_defines_or_exports() -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "found"),
+    "source",
     [
-        ("from maity import cli\ncli.Session\n", ["t.py: cli.Session"]),
-        ("from maity import cli as c\nc.cmd_wait\n", ["t.py: cli.cmd_wait"]),
-        ("from maity import cli\ncli.main\ncli._load_texts\ncli.EXIT_USAGE\n", []),
-        ("from maity import session as cli\ncli.Session\n", []),
+        "from maity import cli\ncli.build_parser()\n",
+        "from maity import cli as client_entry\nclient_entry.build_parser()\n",
+        "import maity.cli as client_entry\nclient_entry.build_parser()\n",
+        "from maity.cli import build_parser\n",
+        "from maity.cli import build_parser as make\n",
+        "import maity.cli\nmaity.cli.build_parser()\n",
+        "import maity\nmaity.cli.build_parser()\n",
     ],
 )
-def test_the_read_check_finds_a_name_cli_does_not_hand_on(source: str, found: list[str]) -> None:
+def test_the_read_check_finds_build_parser_in_every_form(source: str) -> None:
+    """build_parser is bound in cli.py (its `_main` calls it) but neither defined nor exported
+    there: every way a test can reach maity.cli for it is a finding."""
     allowed = defined_in_cli() | set(cli.__all__)
-    assert cli_reads(source, "t.py", allowed) == found
+    assert cli_reads(source, "t.py", allowed) == ["t.py: maity.cli.build_parser"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from maity import cli\ncli.main\ncli._load_texts\ncli.EXIT_USAGE\n",
+        "import maity.cli as c\nc._explain\n",
+        "from maity.cli import main, VersionAction\n",
+        "import maity.cli\nmaity.cli.TEXT_ARGS\n",
+        "from maity.cli import *\n",
+        "from maity import session as cli\ncli.Session\n",
+        "import maity.session as cli\ncli.Session\n",
+        "from maity_runner import cli\ncli.build_parser()\n",
+        "from maity import parser\nparser.build_parser()\n",
+    ],
+)
+def test_the_read_check_passes_what_cli_defines_or_exports_and_other_modules(source: str) -> None:
+    allowed = defined_in_cli() | set(cli.__all__)
+    assert cli_reads(source, "t.py", allowed) == []
