@@ -237,13 +237,8 @@ def decoder_unavailable() -> ApiError:
     )
 
 
-def rate_limited(retry_after: int) -> ApiError:
-    return ApiError(
-        429,
-        "rate_limited",
-        "too many attempts",
-        headers={"Retry-After": str(retry_after)},
-    )
+def rate_limited(retry_after: int, message: str = "too many attempts") -> ApiError:
+    return ApiError(429, "rate_limited", message, headers={"Retry-After": str(retry_after)})
 
 
 def driver_code(error: Exception) -> str:
