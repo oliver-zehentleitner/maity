@@ -2053,11 +2053,34 @@ def _words(src, start, end, word):
     return found, None
 
 
+def _js_declaration(src, name, rest):
+    """The one declaration `  const NAME = <rest>` of a script: a line that starts with it, at
+    the scripts' indentation inside their wrapping function. (match, None); (None, None) when
+    the name is declared nowhere; (None, (line, sentence)) when `const NAME` stands more than once,
+    anywhere (a commented-out copy, a second declaration), or once but not as such a line, so
+    the copy compared is always the one the page runs."""
+    found = list(re.finditer(r"\bconst\s+" + re.escape(name) + r"\b", src))
+    if not found:
+        return None, None
+    if len(found) > 1:
+        return None, (_line_at(src, found[1].start()), "`const %s` stands %d times (a commented-out copy "
+                      "counts): keep the one declaration" % (name, len(found)))
+    m = re.compile(r"^  const " + re.escape(name) + r" = " + rest, re.M).match(src, found[0].start() - 2) \
+        if found[0].start() >= 2 else None
+    if not m:
+        return None, (_line_at(src, found[0].start()), "`const %s` is not a line `  const %s = ...` of its own "
+                      "in the form tools/check.py check_hub_lists reads" % (name, name))
+    return m, None
+
+
 def _js_list(src, name, word=LIST_WORD):
     """`const NAME = [ ... ];` of a script in the canonical form of `_words` (literal canonical
     lists only, no parser): (words, line, None), or (None, line, (line, sentence)) when it is not
-    canonical or not closed; (None, 1, None) when the script has no such list."""
-    m = re.search(r"\bconst " + re.escape(name) + r" = \[", src)
+    canonical, not closed or not the one declaration (`_js_declaration`); (None, 1, None) when the
+    script has no such list."""
+    m, problem = _js_declaration(src, name, r"\[")
+    if problem:
+        return None, problem[0], problem
     if not m:
         return None, 1, None
     line = _line_at(src, m.start())
@@ -2069,10 +2092,10 @@ def _js_list(src, name, word=LIST_WORD):
 
 
 # A built-in role in api.js's BUILTIN_ROLES, line by line: `{`, `name: "<word>",` first, any
-# `<key>: "<text>",` (its description and guide, not compared), `scopes: [...],` last, `},`.
+# `description: "<text>",` or `guide: "<text>",` (not compared), `scopes: [...],` last, `},`.
 _ROLE_OPEN, _ROLE_CLOSE, _ROLES_END = "    {", "    },", "  ];"
 _ROLE_NAME = re.compile(r'      name: "(' + LIST_WORD + ')",')
-_ROLE_TEXT = re.compile(r'      [a-z_]+: "(?:[^"\\]|\\.)*",')
+_ROLE_TEXT = re.compile(r'      (?:description|guide): "(?:[^"\\]|\\.)*",')
 _ROLE_SCOPES_LINE = re.compile(r"      scopes: \[(.*)\],")
 
 
@@ -2081,7 +2104,9 @@ def _js_builtin_roles(src):
     one key per line: {role: scopes}, the line, and the problems as (line, sentence), a role
     listed twice among them. Any other line (a spread, a call, a key missing or out of place,
     the list left open) is a problem, never skipped; with a problem nothing is compared."""
-    m = re.search(r"\bconst BUILTIN_ROLES = \[\n", src)
+    m, problem = _js_declaration(src, "BUILTIN_ROLES", r"\[\n")
+    if problem:
+        return None, problem[0], [problem]
     if not m:
         return None, 1, []
     line = _line_at(src, m.start())
@@ -2111,6 +2136,9 @@ def _js_builtin_roles(src):
         elif role == "":
             problems.append((here, "a role's first line is not `name: \"<word>\",`"))
             role = "?"
+        elif name:
+            # A second `name:` in one object: the page reads the last, this check the first.
+            problems.append((here, "role %s has a second `name:` (%s)" % (role, name.group(1))))
         elif scopes and not have_scopes:
             words, problem = _words(src, at - len(text) - 1 + text.index("[") + 1, at - 3, SCOPE_WORD)
             if problem:
@@ -2123,7 +2151,8 @@ def _js_builtin_roles(src):
                 problems.append((here, "role %s has no `scopes: [...],` as its last line" % role))
             role = None
         elif have_scopes or not _ROLE_TEXT.fullmatch(text):
-            problems.append((here, "`%s` is not a role's `<key>: \"<text>\",` before its scopes" % text.strip()[:60]))
+            problems.append((here, "`%s` is not a role's `description:` or `guide: \"<text>\",` before its scopes"
+                             % text.strip()[:60]))
     return roles, line, problems
 
 
@@ -2223,9 +2252,11 @@ def check_hub_lists():
                 and len(opened.args) == 1 and not opened.keywords
                 and isinstance(opened.args[0], ast.Constant) and isinstance(opened.args[0].value, str))
     hub_regex = opened.args[0].value if compiled else None
-    fixture = re.search(r"const MAINTENANCE_OPEN = /\^\\/\((.*)\)\$/;", api_src)
+    fixture, declared = _js_declaration(api_src, "MAINTENANCE_OPEN", r"/\^\\/\((.*)\)\$/;$")
     have = fixture.group(1).replace("\\/", "/") if fixture else None
-    if hub_regex is None:
+    if declared:
+        finding(api, declared[0], "MAINTENANCE_OPEN: %s" % declared[1])
+    elif hub_regex is None:
         finding(HUB_SRC_FILES["middleware"], at, "MAINTENANCE_OPEN is not `re.compile(<one string>)` without flags, "
                 "the form tools/check.py check_hub_lists compares")
     elif not (hub_regex.startswith(head + open_ + "bootstrap|") and hub_regex.endswith(tail)):

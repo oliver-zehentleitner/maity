@@ -28,11 +28,11 @@ def expect(ok, what, got=None):
 
 
 # --- JavaScript word lists: the canonical form, and one refusal per other shape.
-words, line, problem = check._js_list('x();\nconst W = ["a", "b-c",\n  "d2"];\n', "W")
+words, line, problem = check._js_list('  x();\n  const W = ["a", "b-c",\n    "d2"];\n', "W")
 expect(words == ["a", "b-c", "d2"] and line == 2 and problem is None,
        "a canonical list over two lines is read whole", (words, line, problem))
-expect(check._js_list("const V = [];", "W") == (None, 1, None), "a script without the list says so")
-expect(check._js_list("const W = [];", "W")[0] == [], "an empty list is read as empty")
+expect(check._js_list("  const V = [];", "W") == (None, 1, None), "a script without the list says so")
+expect(check._js_list("  const W = [];", "W")[0] == [], "an empty list is read as empty")
 
 
 def refused(src, what, at):
@@ -40,16 +40,21 @@ def refused(src, what, at):
     expect(words is None and problem is not None and problem[0] == at, "refused: " + what, problem)
 
 
-refused('const W = ["a",\n  "b\\-c"];\n', "an escape in an entry", 2)
-refused('const W = ["a",\n  \'b\'];\n', "a single-quoted entry", 2)
-refused('const W = ["a",\n  `b`];\n', "a template entry", 2)
-refused('const W = ["a", ,\n  "b"];\n', "a sparse slot (two commas)", 1)
-refused('const W = ["a",\n  "b",\n];\n', "a trailing comma", 3)
-refused('const W = ["a",\n  ...OTHER];\n', "a spread", 2)
-refused('const W = ["a",\n  f("z")];\n', "a call", 2)
-refused('const W = ["a",\n  // "b" is gone\n  "c"];\n', "a comment", 2)
-refused('const W = ["a", "B"];\n', "an upper-case word", 1)
-refused('const W = ["a", "b"\nconst V = ["c"];\n', "a list left open", 1)
+refused('  const W = ["a",\n    "b\\-c"];\n', "an escape in an entry", 2)
+refused('  const W = ["a",\n    \'b\'];\n', "a single-quoted entry", 2)
+refused('  const W = ["a",\n    `b`];\n', "a template entry", 2)
+refused('  const W = ["a", ,\n    "b"];\n', "a sparse slot (two commas)", 1)
+refused('  const W = ["a",\n    "b",\n  ];\n', "a trailing comma", 3)
+refused('  const W = ["a",\n    ...OTHER];\n', "a spread", 2)
+refused('  const W = ["a",\n    f("z")];\n', "a call", 2)
+refused('  const W = ["a",\n    // "b" is gone\n    "c"];\n', "a comment", 2)
+refused('  const W = ["a", "B"];\n', "an upper-case word", 1)
+refused('  const W = ["a", "b"\n  const V = ["c"];\n', "a list left open", 1)
+# The one declaration, at the scripts' indentation: a commented-out copy that matches the hub above
+# a drifted live one, a second live one, or one off its line, each refused, never the first read.
+refused('  // const W = ["a"];\n  const W = ["b"];\n', "a commented-out copy above the live list", 2)
+refused('  const W = ["a"];\n  const W = ["b"];\n', "a second declaration", 2)
+refused('  x(); const W = ["a"];\n', "a declaration that is no line of its own", 1)
 
 # --- BUILTIN_ROLES: one role per object, one key per line, name first and scopes last.
 ROLES_OK = ('  const BUILTIN_ROLES = [\n'
@@ -80,6 +85,11 @@ roles_refused(ROLES_OK.replace('      name: "ops",\n      scopes: [],\n', '     
 roles_refused(ROLES_OK.replace('"ops"', '"coder"'), "a role listed twice", 8)
 roles_refused(ROLES_OK.replace('  ];\n', ''), "the list left open", 11)
 roles_refused(ROLES_OK.replace('      name: "ops",', '      name: OPS,'), "a role name that is no word literal", 8)
+roles_refused(ROLES_OK.replace('      name: "ops",\n', '      name: "ops",\n      name: "coder",\n'),
+              "a second name in one role (the page reads the last)", 9)
+roles_refused(ROLES_OK.replace('      name: "ops",\n', '      name: "ops",\n      title: "x",\n'),
+              "a text key other than description and guide", 9)
+roles_refused('  // const BUILTIN_ROLES = [\n' + ROLES_OK, "a commented-out copy of the list", 2)
 twice, _, _ = check._js_builtin_roles(ROLES_OK.replace('"ops"', '"coder"'))
 expect(twice.get("coder") == {"project:read", "tasks:write"}, "a role listed twice keeps the first, never read over", twice)
 
@@ -147,7 +157,13 @@ expect(len(got) == 1 and "ROUTE_WORDS differs" in got[0] and "has ['calendar']" 
 got = run(edit_api=(ROUTE, 'const ROUTE_WORDS = [...EXTRA, "agents", '))
 expect(len(got) == 1 and "`...EXTRA` is not a double-quoted word" in got[0] and got[0].startswith("js/api.js:"),
        "an element that is no word literal is a finding, so a partial read cannot pass", got)
-got = run(edit_api=('const ORG_RESERVED = ["account", ', 'const ORG_RESERVED = ["p", "account", '))
+api_src = Path(check.ROOT, "js", "api.js").read_text(encoding="utf-8")
+live_line = api_src[:api_src.index("  " + ROUTE)].count("\n") + 1
+hub_copy = " ".join(api_src[api_src.index(ROUTE):api_src.index("];", api_src.index(ROUTE)) + 2].split())  # one line
+got = run(edit_api=("  " + ROUTE, "  // " + hub_copy + '\n  const ROUTE_WORDS = ["calendar", "agents", '))
+expect(len(got) == 1 and got[0].startswith("js/api.js:%d:" % (live_line + 1)) and "`const ROUTE_WORDS` stands 2 times" in got[0],
+       "a commented-out copy equal to the hub above a drifted live list is a finding, never the copy compared", got)
+got = run(edit_api=("const ORG_RESERVED = [\"account\", ", 'const ORG_RESERVED = ["p", "account", '))
 expect(len(got) == 1 and "ORG_RESERVED differs" in got[0] and "has ['p']" in got[0],
        "a reserved handle the hub does not reserve is a difference (no drift is accepted any more)", got)
 
@@ -168,7 +184,8 @@ expect(len(got) == 1 and "paths.py:1: no module-level `RESERVED_FIRST = ...`" in
 
 # --- MAINTENANCE_OPEN: re.compile of one string, the two exceptions at their fixed places.
 MAIL = 'r"|/mail/sign-in/[^/]+"'
-AT = "middleware.py:142:"
+middleware_src = Path(check.HUB_SRC_FILES["middleware"]).read_text(encoding="utf-8")
+AT = "middleware.py:%d:" % (middleware_src[:middleware_src.index("MAINTENANCE_OPEN = re.compile(")].count("\n") + 1)
 for what, edit in (
     ("an alternative appended after the mail sign-in branch", (MAIL, 'r"|/mail/sign-in/[^/]+|/api/v1/admin/users"')),
     ("an alternative between the API group and the mail branch", (MAIL, 'r"|/api/v1/admin/users|/mail/sign-in/[^/]+"')),
@@ -185,6 +202,11 @@ expect(len(got) == 1 and got[0].startswith("js/api.js:") and "MAINTENANCE_OPEN i
 got = run(edit_api=("const MAINTENANCE_OPEN = /^\\/(health|", "const MAINTENANCE_OPEN = /^\\/(health\\\\|"))
 expect(len(got) == 1 and got[0].startswith("js/api.js:") and "no escape but" in got[0],
        "MAINTENANCE_OPEN: an escaped backslash in the fixture's regex is refused, not decoded", got)
+MO = "const MAINTENANCE_OPEN = /^\\/(health|"
+mo_line = api_src[:api_src.index(MO)].count("\n") + 1
+got = run(edit_api=("  " + MO, "  // const MAINTENANCE_OPEN = /^\\/(health|maintenance|other)$/;\n  " + MO))
+expect(len(got) == 1 and got[0].startswith("js/api.js:%d:" % (mo_line + 1)) and "`const MAINTENANCE_OPEN` stands 2 times" in got[0],
+       "MAINTENANCE_OPEN: a commented-out copy above the live regex is a finding, never the copy compared", got)
 
 print("all ok" if not failures else "%d failure(s)" % failures)
 sys.exit(1 if failures else 0)
