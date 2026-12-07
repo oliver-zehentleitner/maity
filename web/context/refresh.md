@@ -665,3 +665,53 @@ again, as it did for the reads that were already kept per drawing.
   that no placement write changes. Naming the write per cache keeps each rule visible where
   the cache is.
 - Keeping nothing (the state before): the repeated reads finding 26 counted.
+
+## One helper keeps the page-switch reads and the shared reads, each under its own terms; the two banners' reads stay outside it
+
+**Id:** 330ef007-03d2-4adf-968b-bc7ac2b22c67
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-1tycam88t3j4 (audit round 4, tsk-hgnbapyw7hnh: one rule implemented several ways; its proposal, one helper for all four kept reads), 2026-12-07; web/js/app.js `keepRead`/`takeable`, `startBannerReads`/`renderBanner`; web/js/factor-banner.js
+**See:** refresh.md#a-page-switch-draws-from-the-session-me-and-project-it-kept-and-reads-them-again-behind-the-view — f71932e2-191d-492b-aef9-02a274a8855c — as of 2026-12-07
+**See:** shell.md#the-notifications-head-starts-beside-bootstrap-quiet-until-the-session-is-known-a-drawing-led-on-at-once-takes-the-same-head — 19a7d2b5-22af-4a7e-8592-b4446081e9cd — as of 2026-12-07
+**See:** refresh.md#the-banners-reads-start-before-the-pages-view-and-the-sign-in-banner-reads-the-ended-sessions-only-for-an-approval-it-cannot-trace — 6c656522-4e27-4f29-9854-4edae2d3548f — as of 2026-12-07
+**Revisit when:** another early or kept read is added to the shell, a banner's read gains an age, write-counter or epoch term, or the factor banner's read is tied to the session
+
+What a drawing keeps for a later one in `web/js/app.js` is one record built by `keepRead` and
+judged by `takeable`: this tab's write counter and the session's epoch as they stood when it
+was kept, an age against the record's own `ttl`, and, where asked for, the session and member
+the standing drawing drew for. Two uses share it and keep their own terms: the page-switch
+cache (`kept`: 60 s from the moment it was kept, no session-and-member term) and the shared
+reads (the notifications head and a view's read started ahead: 2 s from the answer, with no
+age while in flight, never taken once failed, bound to the session and member).
+
+The sign-in banner's early sessions read and the factor banner's kept read are not built by it.
+
+**Reason:** the two uses that share the helper already tested the same kind of terms (a write
+counter, the epoch, an age) in two places with two spellings; one rule makes a term added to
+one visible for the other. The two banners' reads differ in kind, so putting them under
+`takeable` would change what the page does:
+
+- The sign-in banner's early read stands on `sessions_rev` alone. It has no age, write or
+  epoch term, and a failed early read is handed on to the banner as it is; `takeable`
+  refuses a failed read, so the banner would read a second time.
+- The factor banner's read is dropped only by a write whose path moves the second factor, not
+  by any write of the tab; its minute is counted on the hub's clock from when the read was
+  asked, not from its answer; and a new session epoch does not drop it.
+
+The card asked for no change in behaviour (the same requests, the same moment of reuse or
+refetch), which decided between the two.
+
+**Rejected alternatives:**
+- One helper for all four, as the card proposed, with every term optional (age or none,
+  write counter or write path, epoch or none, failed taken or not): each call would switch
+  most of it off, and the helper would state no rule any more, only four sets of flags.
+- Unifying the terms themselves (one window, any write drops everything): a banner read more
+  often, and a change of when each read is reused. Each of the terms was set with its own
+  reason in the entries cited above.
+- Leaving the two records and their two tests as they were: the state the audit named.
+
+Not looked into here: the factor banner's kept read has no term for the session or member.
+Whether a sign-out and a sign-in as another person within its minute can draw from the
+earlier read is unknown.

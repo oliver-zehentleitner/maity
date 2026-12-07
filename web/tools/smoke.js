@@ -25890,6 +25890,108 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
   }
 
+  // The reads one drawing keeps for the next (js/app.js), each at the edge of its window and under each
+  // of its terms (tsk-1tycam88t3j4): the session, /me and the project a switch draws from (60 s; no write
+  // of this tab, the same session epoch), the notifications head and Settings → Mine's own read (taken
+  // in flight, or answered less than 2 s ago; no write, the same epoch), and the sign-in banner's early
+  // sessions read (taken while sessions_rev stands). The clock stands at one moment while a page is
+  // drawn, two minutes back, so that nothing is stamped ahead of the cases that follow; a switch is a
+  // change of the address with no write told, as a click on a link is (go() tells one first).
+  // A switch that draws from the kept reads asks no /bootstrap, any other drawing asks one.
+  {
+    const A = win.Maity.api.fixtureAsked;
+    const HEAD = "GET /me/notifications?limit=0";
+    const MINE = "GET /projects/maintainer/maity/me/settings";
+    const EVENTS = "/projects/maintainer/maity/events?after=latest&wait=0";
+    const INBOX = "#/maintainer/maity/inbox", BOARD = "#/maintainer/maity/board";
+    const count = (x) => A.filter((y) => y === x).length;
+    const booted = () => A.some((x) => x.startsWith("GET /bootstrap"));
+    const settle = async () => { for (let k = 0; k < 10; k++) await tick(); };
+    const krNow = Date.now, krGet = win.Maity.api.get;
+    const krAt = krNow() - 120000;
+    const later = (ms) => { Date.now = () => krAt + ms; };
+    const bumpEpoch = () => { win.Maity.sessionEpoch = (win.Maity.sessionEpoch || 0) + 1; };
+    // A page drawn afresh at krAt; what it asked is forgotten, so the counts below are the switch's.
+    const fresh = async (hash) => { later(0); await go(hash); await settle(); A.length = 0; };
+    // meanwhile: run once the switch's drawing has begun (it has taken what is kept), before its first answer.
+    const sw = async (hash, meanwhile) => { win.location.hash = hash; win.onhashchange(); if (meanwhile) meanwhile(); await settle(); };
+
+    // kept: the session, /me and the project.
+    await fresh(INBOX); later(59999); await sw(BOARD);
+    const keptIn = [booted(), !!main.querySelector("section.view-board")];
+    await fresh(INBOX); later(60000); await sw(BOARD);
+    const keptOut = [booted(), !!main.querySelector("section.view-board")];
+    expect(JSON.stringify([keptIn, keptOut]) === JSON.stringify([[false, true], [true, true]]),
+      "kept reads: a switch draws from the kept session, /me and project 59.999 s after they were read, and reads them afresh at 60 s " + JSON.stringify([keptIn, keptOut]));
+    await fresh(INBOX); win.Maity.onWrite("/no-such-write"); await sw(BOARD);
+    const keptWrite = booted();
+    await fresh(INBOX); bumpEpoch(); await sw(BOARD);
+    const keptEpoch = booted();
+    expect(keptWrite && keptEpoch, "kept reads: after a write of this tab, and under another session epoch, a switch reads afresh " + JSON.stringify([keptWrite, keptEpoch]));
+
+    // The notifications head of the last drawing, on a switch that draws from the kept reads.
+    await fresh(INBOX); later(1999); await sw(BOARD);
+    const headIn = [booted(), count(HEAD)];
+    await fresh(INBOX); later(2000); await sw(BOARD);
+    const headOut = [booted(), count(HEAD)];
+    expect(JSON.stringify([headIn, headOut]) === JSON.stringify([[false, 0], [false, 1]]),
+      "kept reads: a switch takes the last drawing's head 1.999 s after it answered, and asks its own at 2 s " + JSON.stringify([headIn, headOut]));
+    // In flight it is taken whatever its age: the two seconds count from its answer.
+    await fresh(INBOX);
+    let hdFree = null;
+    win.MAITY_FIXTURE_HOLD = (m, p) => (p === "/me/notifications" && !hdFree ? new Promise((res) => { hdFree = res; }) : null);
+    later(0); await go("#/maintainer/maity/overview"); await settle(); A.length = 0;
+    const headHeld = !!hdFree;
+    later(5000); await sw(BOARD);
+    const headFlying = [headHeld, booted(), count(HEAD)];
+    win.MAITY_FIXTURE_HOLD = null;
+    if (hdFree) hdFree();
+    await settle();
+    expect(JSON.stringify(headFlying) === JSON.stringify([true, false, 0]),
+      "kept reads: a head still in flight is taken 5 s after it was asked " + JSON.stringify(headFlying));
+    // A write of this tab, or another session epoch, since the head was asked: the switch asks its own.
+    await fresh(INBOX); await sw(BOARD, () => win.Maity.onWrite("/no-such-write"));
+    const headWrite = [booted(), count(HEAD)];
+    await fresh(INBOX); await sw(BOARD, bumpEpoch);
+    const headEpoch = [booted(), count(HEAD)];
+    expect(JSON.stringify([headWrite, headEpoch]) === JSON.stringify([[false, 1], [false, 1]]),
+      "kept reads: a write of this tab or another session epoch after the head was asked, and the switch asks its own " + JSON.stringify([headWrite, headEpoch]));
+
+    // Settings → Mine's own read, started beside the context and taken by the view. The switch's
+    // event head is held back meanwhile, so the read has answered before the view asks for it.
+    const mineTaken = async (meanwhile) => {
+      await fresh(INBOX);
+      let free = null;
+      win.Maity.api.get = (p, ...r) => (p === EVENTS && !free ? new Promise((res, rej) => { free = () => krGet(p, ...r).then(res, rej); }) : krGet(p, ...r));
+      await sw("#/maintainer/maity/settings/mine");
+      const held = [!!free, count(MINE)];
+      if (meanwhile) meanwhile();
+      win.Maity.api.get = krGet;
+      if (free) free();
+      await settle();
+      return [held, count(MINE), !!main.querySelector("form.my-settings")];
+    };
+    const mineIn = await mineTaken(() => later(1999));
+    const mineOut = await mineTaken(() => later(2000));
+    expect(JSON.stringify([mineIn, mineOut]) === JSON.stringify([[[true, 1], 1, true], [[true, 1], 2, true]]),
+      "kept reads: Mine's read started beside the context is taken by the view 1.999 s after it answered, and read again at 2 s " + JSON.stringify([mineIn, mineOut]));
+    const mineWrite = await mineTaken(() => win.Maity.onWrite("/no-such-write"));
+    const mineEpoch = await mineTaken(bumpEpoch);
+    expect(JSON.stringify([mineWrite, mineEpoch]) === JSON.stringify([[[true, 1], 2, true], [[true, 1], 2, true]]),
+      "kept reads: a write of this tab or another session epoch after Mine's read was started, and the view reads it again " + JSON.stringify([mineWrite, mineEpoch]));
+
+    // The sign-in banner's sessions, read before the view (startBannerReads): with sessions_rev known
+    // and unmoved while the view ran, the banner is drawn from that read, not from a second one.
+    await fresh(INBOX);
+    const revKnown = win.Maity.notify.state.sessionsRev !== null;
+    win.Maity.onWrite("/no-such-write"); await sw("#/maintainer/maity/overview");
+    expect(revKnown && booted() && count("GET /auth/sessions") === 1,
+      "kept reads: a drawing reads the sign-in banner's sessions once while sessions_rev stands " + JSON.stringify([revKnown, booted(), count("GET /auth/sessions")]));
+
+    Date.now = krNow; win.Maity.api.get = krGet;
+    await go("#/maintainer/maity/inbox"); await settle();
+  }
+
   // Report (§16.8, tsk-7ze5w6ymf7bw), inside a project: a card, a person or agent, the project and a
   // message from someone else, each by the id the member's read gives; one's own page and message
   // offer none. The form asks a reason first and keeps the text to 2 KiB; a refusal is the hub's;

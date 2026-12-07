@@ -3299,7 +3299,7 @@ window.Maity = window.Maity || {};
   // one, a refresh, a maintenance change, after a sign-in or a session that ended.
   const SWITCH = {};
   const KEPT_MS = 60000;
-  let kept = null; // { epoch, at, session, me, project: { slug, project, members } | null }
+  let kept = null; // keepRead({ session, me, project: { slug, project, members } | null }), below
   // Any write of this tab (a rename, a new project, a trust changed, a request answered) may
   // change them: the next drawing reads afresh.
   // Counted too: a drawing or a read again that began before a write keeps nothing it read.
@@ -3316,13 +3316,26 @@ window.Maity = window.Maity || {};
   // The session and member the drawing that stands drew for (whoOf), set once it read them.
   let drawnFor = null;
   const whoOf = (session) => JSON.stringify([session && session.member ? session.member.id : null, session ? session.session_id || null : null]);
-  function shared(answer) {
-    const read = { answer, writes, epoch: M.sessionEpoch || 0, who: drawnFor, done: null, failed: false, taken: false };
-    answer.then(() => { read.done = Date.now(); }, () => { read.done = Date.now(); read.failed = true; });
+  // One record and one rule for what a drawing keeps for a later one (tsk-1tycam88t3j4): `kept` and
+  // the shared reads were two records with two tests of the same terms. keepRead(what, terms) notes
+  // what a read is kept under as it stands now, this tab's writes and the session's epoch, and with
+  // `who` the session and member the standing drawing drew for; takeable(read) says whether all of
+  // that still stands and the read is younger than its `ttl`. The age counts from the moment it was
+  // kept, or with `answer` (a read still out) from the moment that answers: in flight it has no
+  // age, and one that failed is never taken. Each use keeps its own terms: `kept` 60 s and no `who`
+  // (web/context/refresh.md, f71932e2), the shared reads 2 s from their answer and `who`
+  // (web/context/shell.md, 19a7d2b5). The two banners' reads are not kept this way: the sign-in
+  // banner's stands on sessions_rev alone and is taken failed too, the factor banner's is dropped
+  // by the writes that move it, on the hub's clock, a minute from when it was asked.
+  function keepRead(what, terms) {
+    const read = Object.assign({ writes, epoch: M.sessionEpoch || 0, who: terms.who ? drawnFor : null, bound: !!terms.who,
+      at: terms.answer ? null : Date.now(), ttl: terms.ttl, failed: false }, what);
+    if (terms.answer) terms.answer.then(() => { read.at = Date.now(); }, () => { read.at = Date.now(); read.failed = true; });
     return read;
   }
   const takeable = (read) => !!read && !read.failed && read.writes === writes && read.epoch === (M.sessionEpoch || 0)
-    && read.who === drawnFor && (read.done === null || Date.now() - read.done < SHARED_MS);
+    && (!read.bound || read.who === drawnFor) && (read.at === null || Date.now() - read.at < read.ttl);
+  const shared = (answer) => keepRead({ answer, taken: false }, { ttl: SHARED_MS, who: true, answer });
   // The notifications head (§18.2) the last drawing waited for.
   let lastHead = null;
   // A view's own read started beside the context (aheadRead below), taken once by the view.
@@ -3403,10 +3416,11 @@ window.Maity = window.Maity || {};
     // first would leave the current one nothing to compare, its view uncorrected (review of #1440).
     if (kept !== reused || writes !== wrote || seq !== renderSeq) return;
     const changed = keptKey(session, me) !== keptKey(reused.session, reused.me);
-    kept = { epoch: reused.epoch, at: Date.now(), session, me,
+    // The epoch stays the one the reads behind the switch were kept under, as before.
+    kept = keepRead({ epoch: reused.epoch, session, me,
       // The project only as just read, here or by the drawing: carried on, it would outlive
       // KEPT_MS with every switch.
-      project: project ? { slug, project, members } : fresh || null };
+      project: project ? { slug, project, members } : fresh || null }, { ttl: KEPT_MS });
     if (changed) render();
   }
   // The mail sign-in banner (§2.6.5) at the top of the page: built when the
@@ -3535,8 +3549,7 @@ window.Maity = window.Maity || {};
   async function drawing(how, boot) {
     const seq = ++renderSeq;
     const wrote = writes;
-    const reuse = how === SWITCH && kept && !sessionEnded && kept.epoch === (M.sessionEpoch || 0)
-      && Date.now() - kept.at < KEPT_MS ? kept : null;
+    const reuse = how === SWITCH && !sessionEnded && takeable(kept) ? kept : null;
     if (how !== SWITCH) kept = null;
     enrolling = false;
     stopTimers();
@@ -3791,7 +3804,7 @@ window.Maity = window.Maity || {};
       if (seq !== renderSeq) return;
       // What the next switch may start from: read just now, or kept and read again below; nothing
       // a write of this tab came after.
-      if (writes === wrote && !reuse) kept = { epoch: M.sessionEpoch || 0, at: Date.now(), session, me, project: ctx.keptProject || null };
+      if (writes === wrote && !reuse) kept = keepRead({ session, me, project: ctx.keptProject || null }, { ttl: KEPT_MS });
       // A view outside the project lets the project go: only a switch inside it takes it again.
       else if (writes === wrote && kept === reuse) reuse.project = ctx.keptProject || null;
     } catch (err) {
