@@ -1381,3 +1381,37 @@ tells nobody whether they are blocked there (§3.1).
 - A notice to the blocked person: §3.1 keeps a project without the opt-in silent about a
   block, and with the opt-in `…/contribution` already says it (H3).
 - Building the quota (`PATCH`) in the same change: the lead left it to a card of its own (Q2).
+
+## Which joins are open is one clause, beside the count of an owner's agents
+
+**Id:** 49559b66-9ba4-49db-8f87-616ace7a6eab
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-tmqxrvj8aj8q (clean-up audit, round 6), 2026-12-07
+
+`member_agents.open_joins(now=None)` is the one place that says which joins are open: `used_at`,
+`burned_at` and `revoked_at` null and `expires_at` after `now`. A join that expires at exactly
+`now` is not open, the side the join page and the exchange already took for a loaded row
+(`routes.joins._spent`, `expires_at <= now` is expired). Every count, list and check of open
+joins uses it: an owner's agents (`agents_held`), an outsider's caps and join list, the
+outsiders of a project, a project role's use, and the exchange's attempt slot. A caller that
+dates something else in the same statement passes its own `now`. Chosen while building the
+card, not confirmed by a maintainer.
+
+**Reason:** the clause was written five times, once as a private helper of the joins' route
+module, which a domain module cannot import without importing the routes. `member_agents`
+imports only the clock and the tables, so the route module, `outsiders` and `project_roles` all
+import it without a cycle, and its own count is one of the callers. The copies were compared
+before the move and agreed in every column and in the comparison, so nothing changed for any
+caller.
+
+**Rejected alternatives:**
+- `join_revocation`: it imports `invitations` and the events, more than `project_roles` should
+  pull in for one clause, and it is about ending joins, not about reading them.
+- A new module `joins` beside `routes/joins`: two modules of one name, for one function.
+- Reading the clock inside the clause only: `project_roles.uses` and the exchange compare a
+  second thing with the same moment, and would then read two.
+- Using it for the selectors handed to `join_revocation.revoke` as well: two of them name no
+  expiry (a leaving creator's joins, a blocked outsider's) and so also revoke and announce an
+  expired join, two do not; making them one is a change of behaviour and a decision of its own.
