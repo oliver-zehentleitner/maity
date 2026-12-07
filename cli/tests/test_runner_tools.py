@@ -3,6 +3,7 @@ versions, the update check and rollback, against a fake vendor installer."""
 
 from __future__ import annotations
 
+import json
 import stat
 from pathlib import Path
 
@@ -276,8 +277,75 @@ def test_a_version_that_does_not_run_is_removed_and_reported(
     state = tools.take(tmp_path, "codex", fake, "t2")
     assert (state.version, state.state, state.reason) == ("1.0.0", "failed", "version_failed")
     assert not tools.version_dir(tmp_path, "codex", "1.1.0").exists()
-    assert tools.take(tmp_path, "codex", fake, "t3").version == "1.0.0"  # not tried again
+    later = tools.take(tmp_path, "codex", fake, "t3")
+    assert later.version == "1.0.0"  # not tried again
     assert fake.installed == ["1.0.0", "1.1.0"]
+    # No rollback happened: the later check keeps the state the failed answer gave (§15.16).
+    assert (later.state, later.reason) == ("failed", "version_failed")
+    assert (later.skipped, later.failed) == ([], ["1.1.0"])
+    shown = tools.report(tmp_path, "codex", install=True, update="always", sessions_on_older=0)
+    assert (shown["state"], shown["reason"], shown["version"]) == (
+        "failed", "version_failed", "1.0.0",
+    )  # fmt: skip
+
+
+def test_a_failed_first_install_is_not_reported_current_by_a_later_check(
+    tmp_path: Path, fake: FakeInstaller
+) -> None:
+    fake.broken.add("1.0.0")
+    tools.take(tmp_path, "codex", fake, "t1")
+    later = tools.take(tmp_path, "codex", fake, "t2")
+    assert (later.version, later.state, later.reason) == (None, "failed", "version_failed")
+    assert fake.installed == ["1.0.0"]  # not tried again
+
+
+def test_a_newer_take_prunes_a_failed_version_it_passes(
+    tmp_path: Path, fake: FakeInstaller
+) -> None:
+    tools.take(tmp_path, "codex", fake, "t1")
+    fake.offered = "1.1.0"
+    fake.broken.add("1.1.0")
+    tools.take(tmp_path, "codex", fake, "t2")
+    assert tools.load(tmp_path, "codex").failed == ["1.1.0"]
+    fake.offered = "1.2.0"
+    state = tools.take(tmp_path, "codex", fake, "t3")
+    assert (state.version, state.state, state.reason) == ("1.2.0", "current", None)
+    assert state.failed == []  # 1.1.0 is below the version now in use
+    assert tools.load(tmp_path, "codex").failed == []
+
+
+def test_a_rollback_left_version_reports_rolled_back_not_failed(
+    tmp_path: Path, fake: FakeInstaller
+) -> None:
+    fake.offered = "1.0.0"
+    tools.take(tmp_path, "codex", fake, "t1")
+    fake.offered = "1.1.0"
+    tools.take(tmp_path, "codex", fake, "t2")
+    tools.rollback(tmp_path, "codex")
+    later = tools.take(tmp_path, "codex", fake, "t3")
+    assert (later.version, later.state, later.reason) == ("1.0.0", "rolled_back", None)
+    assert (later.skipped, later.failed) == (["1.1.0"], [])
+
+
+def test_a_state_file_from_before_failed_loads_and_keeps_its_skipped(
+    tmp_path: Path, fake: FakeInstaller
+) -> None:
+    """`skipped` was one list for both kinds and `state.json` had no `failed`: such a file
+    loads with `failed` empty, and its skipped version is reported as before."""
+    fake.offered = "1.0.0"
+    tools.take(tmp_path, "codex", fake, "t1")
+    path = tools.root(tmp_path, "codex") / "state.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.pop("failed", None)
+    data["skipped"] = ["1.1.0"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert tools.load(tmp_path, "codex").failed == []
+    fake.offered = "1.1.0"
+    later = tools.take(tmp_path, "codex", fake, "t2")
+    assert (later.version, later.state, later.skipped, later.failed) == (
+        "1.0.0", "rolled_back", ["1.1.0"], [],
+    )  # fmt: skip
+    assert fake.installed == ["1.0.0"]
 
 
 def test_an_unreachable_vendor_is_network(tmp_path: Path, fake: FakeInstaller) -> None:

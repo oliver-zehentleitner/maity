@@ -6471,6 +6471,53 @@ changes the version.
 - A world-readable tools directory for the agent_user layout now: only
   built when someone needs it (the lead's decision).
 
+## A version whose version answer failed is kept in its own list, so that only a rollback gives `rolled_back`
+
+**Id:** 190d4d2c-eace-4a2f-9794-7f127af7721e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-8kc15abe8rzm, the lead's decision that the code follows the contract (docs/api.md §15.16: `rolled_back` only after a rollback) and the lead's go on the analysis of 2026-12-07; code reading and a reproduction at c927fcf9 (`tools.py`: `ToolState.skipped`, `_rollback`, `take`)
+**See:** runner.md — 4c984f97-09b8-479b-bd1a-f56bb41057fd — as of 2026-12-07
+**See:** runner.md — c1b5b9b9-5d7d-4db2-aea2-d74482308cb4 — as of 2026-12-07
+**Revisit when:** §15.16 gives a tool state for "a version was refused and is still offered", the state file gets a version field that migrates its lists, or a third kind of version the runner does not retake appears
+
+`ToolState.skipped` held two kinds of version the runner does not take again on
+its own: the version a rollback left, and a version that failed its version
+answer after its install. A later check that finds that version as the target
+takes none and reported `rolled_back` for both, so a tool whose newer release
+simply did not run showed `rolled_back` with no rollback behind it, against
+§15.16 ("after a rollback, in use is older than the version the runner would
+take").
+
+`skipped` now holds only what a rollback left, and `ToolState.failed` the
+versions that failed their version answer. Both still stop a retake (no
+reinstall loop). A later check whose target is in `failed` reports `failed`
+with `reason: version_failed`, the state the check that failed the answer
+reported (§15.16, "Update"), so the state keeps saying what happened; a target
+in `skipped` reports `rolled_back` as before. A successful take drops the
+`failed` entries not newer than the version it took, as it does for `skipped`.
+A first install whose version answer failed reports `failed` on the next check
+too, not `current` with no version. The contract is unchanged and no state value
+is new.
+
+An old `state.json` has no `failed` and its `skipped` entries have no kind: it
+loads with `failed` empty, and what it holds stays `rolled_back` as before. The
+two kinds cannot be told apart in such a file (inferred); a failed-answer entry
+written by an earlier runner keeps reporting `rolled_back` until a take newer
+than it drops it.
+
+**Rejected alternatives:**
+- A reason per `skipped` entry: it turns today's list of version strings into
+  objects or a parallel map, so `load` would need a parser for two formats and an
+  old file would carry entries without a reason that still need a default.
+- Reporting `current` for a failed-answer target: inside §15.16's definition only
+  with a stretch (`current` is "in use is not older than what the runner would
+  take"), it carries no `reason`, and it would hide that the newer release does
+  not run.
+- A new contract state or reason for it: not needed, `failed` / `version_failed`
+  already says it, and the lead asked for no contract change.
+
 ## OpenCode 2 is installed from the npm registry on its SHA-512 integrity; agy waits for a decision
 
 **Id:** 34f47f6e-068d-4a45-b6fc-a59457c67763
