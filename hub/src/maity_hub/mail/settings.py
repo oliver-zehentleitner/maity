@@ -178,6 +178,19 @@ def resolve(conn: Connection, env: MailEnvironment, secret_key: bytes | None) ->
     )
 
 
+def ready(resolved: Resolved, *, signing_key: bool) -> bool:
+    """Whether the hub can and may send mail now: the settings complete and enabled. The
+    one rule of every place that asks, each with the settings it resolved itself.
+
+    With `signing_key` the caller goes on to sign or to key something with
+    `MAITY_MAIL_SIGNING_KEY` and asks for it by name. Today `complete` already lists the
+    key as missing, so the two forms answer alike; the argument keeps each caller's own
+    question, should `complete` ever stop asking for the key."""
+    if not (resolved.complete and resolved.enabled):
+        return False
+    return not signing_key or resolved.env.signing_key is not None
+
+
 def view(conn: Connection, resolved: Resolved) -> dict[str, Any]:
     """The answer of `GET` and `PATCH /admin/settings/mail`."""
     answer: dict[str, Any] = {
