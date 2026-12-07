@@ -6490,24 +6490,32 @@ simply did not run showed `rolled_back` with no rollback behind it, against
 §15.16 ("after a rollback, in use is older than the version the runner would
 take").
 
-`skipped` now holds only what a rollback left, and `ToolState.failed` the
-versions that failed their version answer. Both still stop a retake (no
-reinstall loop). A later check whose target is in `failed` reports `failed`
-with `reason: version_failed`, the state the check that failed the answer
-reported (§15.16, "Update"), so the state keeps saying what happened; a target
-in `skipped` reports `rolled_back` as before. A successful take drops the
-`failed` entries not newer than the version it took, as it does for `skipped`.
-A first install whose version answer failed reports `failed` on the next check
-too, not `current` with no version. The contract is unchanged and no state value
-is new.
+A version that failed its version answer now goes into both lists: `skipped`,
+as before, and `ToolState.failed`, which only marks where it came from. Both
+stop a retake (no reinstall loop). A later check whose target is in `skipped`
+and not in `failed` reports `rolled_back`, as before; one whose target is in
+`failed` reports `failed` with `reason: version_failed`, the state the check
+that failed the answer reported (§15.16, "Update"), so the state keeps saying
+what happened. A successful take drops the entries not newer than the version it
+took from both lists, and a rollback that leaves a version takes it out of
+`failed`. A first install whose version answer failed reports `failed` on the
+next check too, not `current` with no version. The contract is unchanged and no
+state value is new.
 
-An old `state.json` has no `failed` and its `skipped` entries have no kind: it
-loads with `failed` empty, and what it holds stays `rolled_back` as before. The
-two kinds cannot be told apart in such a file (inferred); a failed-answer entry
-written by an earlier runner keeps reporting `rolled_back` until a take newer
-than it drops it.
+`skipped` stays the list that guards the retake because a runner from before
+`failed` (a downgrade) loads `state.json` without `failed` and writes it back
+without it, but it still reads `skipped`: it does not install the version again.
+One thing cannot survive such a write: the kind. After a legacy write the new
+runner finds the version in `skipped` only and reports `rolled_back` once more,
+until a take newer than it drops it. The same holds for a file written before
+`failed` existed: its entries have no kind and keep reporting `rolled_back`
+(inferred).
 
 **Rejected alternatives:**
+- `failed` alone for a failed answer, not in `skipped`: a runner from before
+  `failed` drops it on save, retries a version the new one rejected, and on the
+  way back the same offer shows `rolled_back` (found in review of #2527,
+  reproduced with a parent/head round trip).
 - A reason per `skipped` entry: it turns today's list of version strings into
   objects or a parallel map, so `load` would need a parser for two formats and an
   old file would carry entries without a reason that still need a default.

@@ -282,7 +282,8 @@ def test_a_version_that_does_not_run_is_removed_and_reported(
     assert fake.installed == ["1.0.0", "1.1.0"]
     # No rollback happened: the later check keeps the state the failed answer gave (§15.16).
     assert (later.state, later.reason) == ("failed", "version_failed")
-    assert (later.skipped, later.failed) == ([], ["1.1.0"])
+    # Both lists: `skipped` keeps a runner from before `failed` from retaking it.
+    assert (later.skipped, later.failed) == (["1.1.0"], ["1.1.0"])
     shown = tools.report(tmp_path, "codex", install=True, update="always", sessions_on_older=0)
     assert (shown["state"], shown["reason"], shown["version"]) == (
         "failed", "version_failed", "1.0.0",
@@ -310,8 +311,9 @@ def test_a_newer_take_prunes_a_failed_version_it_passes(
     fake.offered = "1.2.0"
     state = tools.take(tmp_path, "codex", fake, "t3")
     assert (state.version, state.state, state.reason) == ("1.2.0", "current", None)
-    assert state.failed == []  # 1.1.0 is below the version now in use
-    assert tools.load(tmp_path, "codex").failed == []
+    assert (state.skipped, state.failed) == ([], [])  # 1.1.0 is below the version now in use
+    saved = tools.load(tmp_path, "codex")
+    assert (saved.skipped, saved.failed) == ([], [])
 
 
 def test_a_rollback_left_version_reports_rolled_back_not_failed(
@@ -325,6 +327,42 @@ def test_a_rollback_left_version_reports_rolled_back_not_failed(
     later = tools.take(tmp_path, "codex", fake, "t3")
     assert (later.version, later.state, later.reason) == ("1.0.0", "rolled_back", None)
     assert (later.skipped, later.failed) == (["1.1.0"], [])
+
+
+# What a runner from before `failed` (c927fcf9) does with `state.json`: its ToolState has no
+# `failed`, so it loads without it and every save writes the file back without it.
+LEGACY_FIELDS = (
+    "version", "previous_version", "latest", "state", "reason", "checked_at", "updated_at",
+    "update_requested_at", "skipped", "held",
+)  # fmt: skip
+
+
+def legacy_load_save(tmp_path: Path) -> dict[str, object]:
+    path = tools.root(tmp_path, "codex") / "state.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    legacy = {k: v for k, v in data.items() if k in LEGACY_FIELDS}
+    path.write_text(json.dumps(legacy, indent=1) + "\n", encoding="utf-8")
+    return legacy
+
+
+def test_a_downgrade_round_trip_does_not_let_the_old_runner_retake_a_failed_version(
+    tmp_path: Path, fake: FakeInstaller
+) -> None:
+    tools.take(tmp_path, "codex", fake, "t1")
+    fake.offered = "1.1.0"
+    fake.broken.add("1.1.0")
+    tools.take(tmp_path, "codex", fake, "t2")
+    # The previous runner reads and rewrites the file: `failed` is gone, `skipped` is not, so
+    # its own check finds 1.1.0 in `skipped` and does not install it.
+    legacy = legacy_load_save(tmp_path)
+    assert "failed" not in legacy
+    assert legacy["skipped"] == ["1.1.0"]
+    # Back on the new runner: not retaken. The one thing a legacy write loses is the kind, so
+    # the check reports `rolled_back` once more (cli/context/runner.md).
+    back = tools.take(tmp_path, "codex", fake, "t3")
+    assert fake.installed == ["1.0.0", "1.1.0"]
+    assert (back.version, back.state, back.reason) == ("1.0.0", "rolled_back", None)
+    assert (back.skipped, back.failed) == (["1.1.0"], [])
 
 
 def test_a_state_file_from_before_failed_loads_and_keeps_its_skipped(

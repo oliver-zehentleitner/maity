@@ -91,11 +91,12 @@ class ToolState:
     checked_at: str | None = None
     updated_at: str | None = None
     update_requested_at: str | None = None
-    # Versions the runner does not take again on its own, by kind (§15.16 "Rollback"):
-    # `skipped` holds the ones a rollback left (a later check that finds one reports
-    # `rolled_back`), `failed` the ones that failed their version answer (a later check
-    # reports `failed` / `version_failed` again). A state file from before `failed` has
-    # none and keeps its `skipped` as it was.
+    # Versions the runner does not take again on its own (§15.16 "Rollback"): `skipped` holds
+    # every one, the ones a rollback left and the ones that failed their version answer, so a
+    # runner from before `failed` (which drops it on save) still never retakes them. `failed`
+    # marks only the second kind and is always a subset of `skipped`: a later check that finds
+    # a target in `skipped` and not in `failed` reports `rolled_back`, one in `failed` reports
+    # `failed` / `version_failed` again. A state file from before `failed` has none.
     skipped: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     # The version a cap (`track = "checked"`) held the last check at, when the vendor's newest
@@ -207,6 +208,7 @@ def _rollback(tools_dir: Path, tool_id: str, cap: str | None) -> ToolState:
     left = state.version
     state.version, state.previous_version = state.previous_version, left
     state.skipped = [v for v in state.skipped if v != state.version] + [left]
+    state.failed = [v for v in state.failed if v not in (left, state.version)]  # rollback owns it
     # Against what the runner would take: the held target under a cap, else the newest.
     state.held = hold(state.latest, cap)
     target = state.held or state.latest
@@ -303,7 +305,7 @@ def _take(
         # Only a left version above the one in use: under a cap the held one can itself be in
         # `skipped` after a rollback forward, with the version in use above it.
         above = state.version is not None and newer(latest, state.version)
-        if latest in state.failed and newer(latest, state.version):  # no rollback left it
+        if latest in state.failed and newer(latest, state.version):  # a failed answer, no rollback
             state.state, state.reason = "failed", "version_failed"
         else:
             state.state = "rolled_back" if above and latest in state.skipped else "current"
@@ -340,6 +342,7 @@ def _take(
         answered = None
     if answered != latest:
         shutil.rmtree(staging, ignore_errors=True)
+        state.skipped.append(latest)
         state.failed.append(latest)
         return _failed(tools_dir, tool_id, state, "version_failed", now)
     (staging / BINARY_FILE).write_text(str(found.relative_to(staging)) + "\n", encoding="utf-8")
