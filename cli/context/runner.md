@@ -9408,3 +9408,56 @@ again on every tick, which would stall the supervisor.
 - Stamping the tick's `now` and widening the backoff past `SIZE_TIMEOUT`: it
   would leave a fast failure waiting longer than it has to, and still go
   wrong for any measure slower than the new backoff.
+
+## The runner's size test reads its first measure once the start task is done, not after a join with a time limit
+
+**Id:** d3566f68-d4a9-4ccb-ac46-22c51c3fa8da
+**Type:** incident
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4mt369csr75p (main CI run 45146363157 on 18a07097, `cli (3.11)` and `cli (3.15)`, one failure in 6005 passed); the lead's order for this card, 2026-12-07; a run of the test with a start task that rewrites files in the clone while the first measure runs, 2026-12-07
+**See:** runner.md — 03fee927-492a-4983-a4cc-738d192e26f0 — as of 2026-11-20
+**Revisit when:** `Supervisor._measure` runs in its own thread or is no longer called from the tick that starts a placement; `scratch.size` stops using `du`
+
+`test_the_clone_and_scratch_sizes_are_measured_for_the_status` read the
+record right after `settle`, and on one run `clone_bytes` was still `None` with the
+record `starting`, while the log already said the start had finished. The
+tick that starts a placement's task also measures, in the same thread
+that started it, while the task writes in the clone. `du` ends with an
+error when an entry it lists is gone before it reads it (shown here with a
+loop that created and removed files beside it: 145 of 300 runs failed), so a first measure
+that overlaps the task can return `None`. It still sets `sized_at`, so the
+next measure is `SIZE_EVERY` (ten minutes) away and the second tick of `settle`
+does not repeat it. The failed run's disk is not kept, so the cause
+is inferred from the code and the CI log, and shown by the run below, not read from that run.
+
+The test now wraps `scratch.size` and, before the first size is read, joins the
+start tasks, with 60 s instead of `settle`'s 5. The first measure is then
+read after the start, on a clone nothing writes in, and with the scratch
+made, whatever the runner's speed. A guard asserts that the first measure
+ran and that no start task was left running. The assertions are the old ones,
+and the supervisor is unchanged: the measure that overlaps a start is
+correct for the status, which shows a size when it can and tries again
+ten minutes later.
+
+**Reason:** the event that decides whether the first measure can fail is the end of the
+start task, and the test can wait for that event; no time is longer or shorter. With
+a start task that rewrote files in the clone during the measure, the old test failed with the
+CI's assertion (`clone_bytes` is `None`, state `starting`) in 9 of 20 runs
+and the new one in 0 of 20. A deliberate break of the measure (the clone size
+dropped, the scratch size dropped, the scratch size left at 0) still fails the
+test on each assertion.
+
+**Rejected alternatives:**
+- Making `_measure` retry when a size is `None`: it changes what the runner
+  does for a flake in a test, and a status that reports a size at most
+  every ten minutes is the documented behaviour.
+- Moving the clock by `SIZE_EVERY` and ticking again until a size shows: it
+  loops on the symptom, and with the clone being written in a tick could still return `None`
+  (the same `du` failure).
+- A longer `join` in `settle`: it does not change the first measure, which
+  is made in the tick that starts the task, before the join.
+- Quieting the `fakehub` BrokenPipe and the `advertising running=0 failed` lines
+  in the same run: they came from other tests (at 75% and 91% of the run, the failure at 86%) and
+  are separate noise.

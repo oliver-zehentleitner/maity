@@ -43,7 +43,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.codes import digest, new_code, new_token, normalise_code
 from maity_hub.db import retrying
 from maity_hub.deps import RunnerCaller, engine_of, settings_of, wait_of
-from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.errors import ApiError, hub_revoked_reason, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.models import Effort, Strict
 from maity_hub.routes.events import FALLBACK_SECONDS, answer, parse_after, parse_limit
@@ -292,9 +292,11 @@ def _refuse_revoked(conn: Connection, caller: Caller) -> None:
     """The long-poll outlives the call that authenticated it: a revocation in the
     meantime ends it on its next pass (§15.3)."""
     revoked = conn.execute(
-        select(t.runner_credential.c.revoked_at, t.runner_credential.c.revoked_reason).where(
-            t.runner_credential.c.id == caller.credential_id
-        )
+        select(
+            t.runner_credential.c.revoked_at,
+            t.runner_credential.c.revoked_by,
+            t.runner_credential.c.revoked_reason,
+        ).where(t.runner_credential.c.id == caller.credential_id)
     ).one()
     if revoked.revoked_at is not None:
         raise ApiError(
@@ -302,6 +304,7 @@ def _refuse_revoked(conn: Connection, caller: Caller) -> None:
             "credential_revoked",
             "this credential was revoked",
             {"reason": revoked.revoked_reason},
+            log_reason=hub_revoked_reason(revoked.revoked_by, revoked.revoked_reason),
         )
 
 

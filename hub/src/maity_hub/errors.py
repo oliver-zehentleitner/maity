@@ -26,6 +26,14 @@ ERROR_HEADER = "Maity-Error"
 log = logging.getLogger(__name__)
 
 
+def hub_revoked_reason(revoked_by: str | None, reason: str | None) -> str | None:
+    """The reason of a credential's revocation as the log may show it: the stored one when
+    the hub revoked on its own (no `revoked_by`: a leak, a suspension, a runner's pickups),
+    None when a person did, whose reason is free text. Who revoked decides, never how the
+    reason is spelled (`auth.revocation.revoke`, `placements.undone_by_anyone`)."""
+    return reason if revoked_by is None else None
+
+
 class ApiError(Exception):
     def __init__(
         self,
@@ -34,8 +42,14 @@ class ApiError(Exception):
         message: str,
         details: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+        log_reason: str | None = None,
     ) -> None:
         super().__init__(message)
+        # The `reason` the request log and `stats_refused` may show for this refusal where
+        # the emitter vouches that the hub wrote it: never part of the answer (`middleware`
+        # reads it from the request's state). `credential_revoked` is the one code whose
+        # `details.reason` can be a person's text, and logs it only through this.
+        self.log_reason = log_reason
         self.status = status
         self.code = code
         self.message = message
@@ -342,7 +356,9 @@ def database_unavailable() -> JSONResponse:
 
 def install(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
-    async def _api_error(_request: Request, error: ApiError) -> JSONResponse:
+    async def _api_error(request: Request, error: ApiError) -> JSONResponse:
+        if error.log_reason is not None:
+            request.state.log_reason = error.log_reason  # for `middleware`, off the wire
         return error_response(error.status, error.code, error.message, error.details, error.headers)
 
     @app.exception_handler(RequestValidationError)

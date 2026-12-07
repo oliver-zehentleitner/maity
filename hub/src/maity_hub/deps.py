@@ -168,6 +168,7 @@ async def authenticated(
                 "credential_revoked",
                 "this credential was revoked",
                 {"reason": runner_revoke.REASON},
+                log_reason=runner_revoke.REASON,  # the hub's own word
             ) from None
 
     try:
