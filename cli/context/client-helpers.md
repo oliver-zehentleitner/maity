@@ -213,7 +213,8 @@ value.
 
 **Id:** 04f088dd-e001-4cbf-8c80-7572bc4a8c81
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** a944dfb1-b0ad-4572-bcd9-4aacc5231260
 **Evidence:** confirmed
 **Source:** card tsk-kg27jk3305bn, item 14 (the clean-up audit, card tsk-hgnbapyw7hnh, area 13, finding 14); the plan approved by the lead (seq 289060, go 289062); PR #2481
 **Revisit when:** a command group needs another group's code, or nothing outside cli.py reads the re-exported private names any more
@@ -245,3 +246,41 @@ byte for byte and the help of every command unchanged.
   three-line statement per name; `__all__` gives mypy the same.
 - One `add_parsers` per command module: the closure `add` and the formatter become
   parameters, which is no longer a verbatim move; left for a later card.
+
+## `cli.py` re-exports only the entry point and what a released runner reads; the tests read each name where it is defined
+
+**Id:** a944dfb1-b0ad-4572-bcd9-4aacc5231260
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-h0jr5438j96c (the follow-up the split's entry named as its revisit condition); the lead's answer on that card, 2026-12-07: `maity.cli`'s attributes are no released interface beyond what the runner reads, since the release contract covers the hub's HTTP API and the CLI's interface is its commands, output, exit codes and help; `git grep` of `cli/` at every `cli-v*` and `v*` tag
+**Revisit when:** a released maity-runner reads another name from `maity.cli`, or the runner stops pinning `maity` to its own version
+**See:** client-helpers.md#clipy-is-split-into-session-commandsgroup-and-parser-and-stays-the-module-that-re-exports-them — 04f088dd-e001-4cbf-8c80-7572bc4a8c81 — as of 2026-12-07
+
+The split of 04f088dd stands as it was: `maity/session.py`, `maity/commands/common.py`, one
+`maity/commands/<group>.py` per command group and `maity/parser.py`, layered session <
+commands.common < commands.<group> < parser < cli, with `cli.py` keeping `main`, `_main`, the
+text loading and the error rendering. What changed is what `cli.py` hands on. Its `__all__`
+holds exactly `main` and the eight names a released `maity_runner` reads from
+`from maity import cli`: `VersionAction`, `_utf8_streams`, `_explain`, `EXIT_ERROR`,
+`EXIT_USAGE`, `EXIT_REFUSED`, `EXIT_MAINTENANCE` and `EXIT_INTERRUPTED`. That is the union over
+every tag: `cli-v0.1.0` and `v0.1.0` to `v0.1.3` read these eight, and no earlier tag has a
+separate runner package (before `cli-v0.1.0` the runner was `maity.runner`, which reads nothing
+from `maity.cli`). `cli.py` imports nothing else it does not use itself. The tests read and
+patch every other name in its defining module; `tests/test_cli_exports.py` pins `__all__` and
+fails a test that reads from `maity.cli` a name `cli.py` neither defines nor lists there.
+
+**Reason:** the about 130 re-exports only served the tests, kept so the split could be reviewed
+as a pure move. With the tests reading the defining module, a monkeypatch names the module
+whose code looks the name up, and `cli.py` no longer has to import a name for each new test.
+The runner pins `maity==<its version>`, so a released runner should only meet its own maity,
+but every name one ever read stays: an older runner beside a newer maity must not break on an
+`AttributeError`.
+
+**Rejected alternatives:**
+- Keeping the re-exports and only moving the tests: `cli.py` would go on importing about 130
+  names nothing uses, and a test could still read a name through `maity.cli`.
+- Keeping only what the runner at main reads: a released runner is a released interface, so
+  the union over the tags counts, not today's reader alone.
+- Treating every attribute of `maity.cli` as released: no document names a module attribute as
+  an interface, and the lead ruled it out.

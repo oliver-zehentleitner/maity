@@ -17,6 +17,7 @@ import pytest
 from conftest import posix
 
 from maity import citecheck, cli, clonecheck, proc, state
+from maity import session as session_module
 
 P = "/api/v1/projects/oliver/maity"
 REVIEW = {
@@ -41,7 +42,7 @@ def test_the_review_is_sent_as_given_from_a_file(
 ) -> None:
     (tmp_path / "review.json").write_text(json.dumps(REVIEW))
     argv = _say("Approve, see the cites.", "--review-file", str(tmp_path / "review.json"))
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     sent = fake.signed()[-1].json()
     assert sent["review"] == REVIEW
     assert (sent["type"], sent["body"]) == ("review_result", "Approve, see the cites.")
@@ -55,7 +56,7 @@ def test_a_review_file_may_start_with_a_byte_order_mark(
     review = {**REVIEW, "cites": [{"path": "docs/api.md", "line": 1, "quote": "a\ufeffb"}]}
     path = tmp_path / "review.json"
     path.write_bytes(b"\xef\xbb\xbf" + json.dumps(review, ensure_ascii=False).encode())
-    assert cli.main(_say("Approve.", "--review-file", str(path))) == cli.EXIT_OK
+    assert cli.main(_say("Approve.", "--review-file", str(path))) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["review"]["cites"][0]["quote"] == "a\ufeffb"
 
 
@@ -69,7 +70,7 @@ def test_the_review_from_stdin_with_the_message_from_a_file(
     (tmp_path / "m.md").write_text("Approve.")
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(REVIEW)))
     argv = _say("--body-file", str(tmp_path / "m.md"), "--review-file", "-")
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["review"] == REVIEW
 
 
@@ -80,7 +81,7 @@ def test_message_and_review_both_from_stdin_is_a_usage_error(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO("Approve."))
-    assert cli.main(_say("-", "--review-file", "-")) == cli.EXIT_USAGE
+    assert cli.main(_say("-", "--review-file", "-")) == session_module.EXIT_USAGE
     assert "cannot both come from stdin" in capsys.readouterr().err
     assert not fake.signed()
 
@@ -107,7 +108,7 @@ def test_the_review_file_goes_with_review_result_and_only_there(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "r.json").write_text(json.dumps(REVIEW))
-    assert cli.main(argv) == cli.EXIT_USAGE
+    assert cli.main(argv) == session_module.EXIT_USAGE
     assert says in capsys.readouterr().err
     assert not fake.signed()
 
@@ -116,7 +117,10 @@ def test_a_review_file_that_is_not_json_sends_nothing(
     joined: Path, fake: fakehub.FakeHub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "r.json").write_text("{not json")
-    assert cli.main(_say("Approve.", "--review-file", str(tmp_path / "r.json"))) == cli.EXIT_USAGE
+    assert (
+        cli.main(_say("Approve.", "--review-file", str(tmp_path / "r.json")))
+        == session_module.EXIT_USAGE
+    )
     assert "--review-file: not JSON" in capsys.readouterr().err
     assert not fake.signed()
 
@@ -130,7 +134,10 @@ def test_the_hubs_indexed_paths_are_shown(
         {"error": {"code": "invalid", "message": "bad review", "details": {"fields": fields}}},
     )
     (tmp_path / "r.json").write_text(json.dumps(REVIEW))
-    assert cli.main(_say("Approve.", "--review-file", str(tmp_path / "r.json"))) == cli.EXIT_ERROR
+    assert (
+        cli.main(_say("Approve.", "--review-file", str(tmp_path / "r.json")))
+        == session_module.EXIT_ERROR
+    )
     err = capsys.readouterr().err
     assert "review.cites.2.line: format" in err and "review.cites: too_many" in err
 
@@ -165,7 +172,7 @@ def test_cites_that_stand_at_the_head_are_sent(
         {"path": "b.txt", "line": 2, "quote": "second ünï"},
         {"path": "b.txt", "quote": "first line"},
     )
-    assert cli.main(_say("Approve.", "--review-file", path)) == cli.EXIT_OK
+    assert cli.main(_say("Approve.", "--review-file", path)) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["review"]["cites"][0]["quote"] == "second ünï"
 
 
@@ -192,7 +199,7 @@ def test_a_cite_that_does_not_stand_refuses_the_send(
     good = {"path": "b.txt", "line": 1, "quote": "first"}
     path = _review_at(tmp_path, good, cite)
     before = len(fake.signed())
-    assert cli.main(_say("Approve.", "--review-file", path)) == cli.EXIT_ERROR
+    assert cli.main(_say("Approve.", "--review-file", path)) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "not sent: 1 cite(s)" in err
     assert "review.cites.1 " in err
@@ -207,7 +214,7 @@ def test_a_cite_without_a_line_may_quote_what_was_removed(
     _commit("b.txt", "old text\nkept\n")
     _commit("b.txt", None if deleted else "kept\n")
     path = _review_at(tmp_path, {"path": "b.txt", "quote": "old text"})
-    assert cli.main(_say("Approve.", "--review-file", path)) == cli.EXIT_OK
+    assert cli.main(_say("Approve.", "--review-file", path)) == session_module.EXIT_OK
 
 
 def test_a_removed_quote_with_a_line_is_refused(
@@ -216,7 +223,7 @@ def test_a_removed_quote_with_a_line_is_refused(
     _commit("b.txt", "old text\nkept\n")
     _commit("b.txt", "kept\n")
     path = _review_at(tmp_path, {"path": "b.txt", "line": 1, "quote": "old text"})
-    assert cli.main(_say("Approve.", "--review-file", path)) == cli.EXIT_ERROR
+    assert cli.main(_say("Approve.", "--review-file", path)) == session_module.EXIT_ERROR
 
 
 def test_a_commit_not_in_the_clone_is_said_and_sent(
@@ -227,7 +234,10 @@ def test_a_commit_not_in_the_clone_is_said_and_sent(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "review.json").write_text(json.dumps(REVIEW))
-    assert cli.main(_say("Approve.", "--review-file", str(tmp_path / "review.json"))) == cli.EXIT_OK
+    assert (
+        cli.main(_say("Approve.", "--review-file", str(tmp_path / "review.json")))
+        == session_module.EXIT_OK
+    )
     assert f"cites and text not checked: commit {REVIEW['head']} is not in this clone" in (
         capsys.readouterr().err
     )
@@ -249,7 +259,10 @@ def test_no_clone_is_said_and_sent(
     state_dir = state.resolve_state_dir()
     monkeypatch.setenv("MAITY_STATE_DIR", str(state_dir))
     monkeypatch.chdir(elsewhere)
-    assert cli.main(_say("Approve.", "--review-file", str(tmp_path / "review.json"))) == cli.EXIT_OK
+    assert (
+        cli.main(_say("Approve.", "--review-file", str(tmp_path / "review.json")))
+        == session_module.EXIT_OK
+    )
     assert "cites and text not checked: this directory is not a clone" in capsys.readouterr().err
 
 
@@ -257,7 +270,10 @@ def test_a_malformed_review_is_left_to_the_hub(
     joined: Path, fake: fakehub.FakeHub, events: None, tmp_path: Path
 ) -> None:
     (tmp_path / "review.json").write_text(json.dumps({"head": "short", "cites": "x"}))
-    assert cli.main(_say("Approve.", "--review-file", str(tmp_path / "review.json"))) == cli.EXIT_OK
+    assert (
+        cli.main(_say("Approve.", "--review-file", str(tmp_path / "review.json")))
+        == session_module.EXIT_OK
+    )
     assert fake.signed()[-1].json()["review"] == {"head": "short", "cites": "x"}
 
 
@@ -275,7 +291,7 @@ def test_a_removed_quote_is_found_from_a_subdirectory(
     monkeypatch.setenv("MAITY_STATE_DIR", str(state_dir))
     Path("sub").mkdir()
     monkeypatch.chdir("sub")
-    assert cli.main(_say("Approve.", "--review-file", path)) == cli.EXIT_OK
+    assert cli.main(_say("Approve.", "--review-file", path)) == session_module.EXIT_OK
 
 
 @pytest.mark.parametrize("line", [1, None])
@@ -284,7 +300,7 @@ def test_a_quote_with_a_line_break_is_left_to_the_hub(
 ) -> None:
     _commit("b.txt", "first\nsecond\n")
     path = _review_at(tmp_path, {"path": "b.txt", "line": line, "quote": "first\nsecond"})
-    assert cli.main(_say("Approve.", "--review-file", path)) == cli.EXIT_OK
+    assert cli.main(_say("Approve.", "--review-file", path)) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["review"]["cites"][0]["quote"] == "first\nsecond"
 
 
@@ -376,10 +392,10 @@ def test_a_quote_longer_than_the_hub_takes_refuses_the_send(
     )
     before = len(fake.signed())
     if named is None:  # sent; to the member id, which the test hub knows
-        assert cli.main(_say("Approve.", "--review-file", path)) == cli.EXIT_OK
+        assert cli.main(_say("Approve.", "--review-file", path)) == session_module.EXIT_OK
         assert fake.signed()[-1].json()["review"]["cites"][1]["quote"] == quote
         return
-    assert cli.main(_say("Approve.", "--review-file", path, to=to)) == cli.EXIT_ERROR
+    assert cli.main(_say("Approve.", "--review-file", path, to=to)) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "not sent: 1 cite(s)" in err
     assert f"review.cites.1 b.txt:2: {named}" in err
@@ -403,7 +419,8 @@ def test_a_long_quote_is_refused_without_a_clone(
     monkeypatch.chdir(elsewhere)
     before = len(fake.signed())
     assert (
-        cli.main(_say("Approve.", "--review-file", str(tmp_path / "review.json"))) == cli.EXIT_ERROR
+        cli.main(_say("Approve.", "--review-file", str(tmp_path / "review.json")))
+        == session_module.EXIT_ERROR
     )
     assert "review.cites.0 a.txt: the quote has 301 characters" in capsys.readouterr().err
     assert fake.signed()[before:] == []  # not even the recipient's lookup
@@ -463,7 +480,7 @@ def test_a_cite_with_two_problems_counts_once(
 ) -> None:
     _commit("b.txt", "first\n" + "x" * 301 + "\n")
     path = _review_at(tmp_path, {"path": "b.txt", "line": 1, "quote": "x" * 301})  # line 2, really
-    assert cli.main(_say("Approve.", "--review-file", path)) == cli.EXIT_ERROR
+    assert cli.main(_say("Approve.", "--review-file", path)) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "not sent: 1 cite(s)" in err
     assert err.count("review.cites.0 b.txt:1: ") == 2  # too long, and on line 2
@@ -518,9 +535,9 @@ def test_under_a_placement_the_cites_are_checked_in_the_clone_from_its_folder(
     err = capsys.readouterr().err
     assert "not checked" not in err
     if sent:
-        assert result == cli.EXIT_OK, err
+        assert result == session_module.EXIT_OK, err
     else:
-        assert result == cli.EXIT_ERROR
+        assert result == session_module.EXIT_ERROR
         assert "it stands on line 2" in err
 
 
@@ -540,7 +557,7 @@ def test_under_a_placement_whose_clone_cannot_be_named_nothing_is_sent(
     before = len(fake.seen)
     result = cli.main(_say("Approve.", "--review-file", "-"))
     err = capsys.readouterr().err
-    assert result == cli.EXIT_ERROR, err
+    assert result == session_module.EXIT_ERROR, err
     assert "without GIT_COMMON_DIR" in err and "not checked" not in err
     assert not [s for s in fake.seen[before:] if s.method == "POST"]
 
@@ -582,7 +599,7 @@ def test_under_a_placement_a_clone_its_git_refuses_sends_nothing(
     before = len(fake.seen)
     result = cli.main(_say("Approve.", "--review-file", "review.json"))
     err = capsys.readouterr().err
-    assert result == cli.EXIT_ERROR, err
+    assert result == session_module.EXIT_ERROR, err
     assert "not sent: the review's cites cannot be checked: maity runs no git here" in err
     assert not [s for s in fake.seen[before:] if s.method == "POST"]
 
@@ -594,7 +611,7 @@ def test_in_reply_to_sends_the_seq_of_the_review_order(
     that sent the order, and checks the seq itself."""
     (tmp_path / "review.json").write_text(json.dumps(REVIEW))
     argv = _say("Approve.", "--review-file", str(tmp_path / "review.json"), "--in-reply-to", "41")
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["in_reply_to"] == 41
     # Without the flag the body carries no `in_reply_to`.
     assert cli.main(_say("Approve.", "--review-file", str(tmp_path / "review.json"))) == 0
@@ -611,6 +628,6 @@ def test_in_reply_to_sends_the_seq_of_the_review_order(
 def test_in_reply_to_goes_with_review_result_only(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    assert cli.main(argv) == cli.EXIT_USAGE
+    assert cli.main(argv) == session_module.EXIT_USAGE
     assert "--in-reply-to goes with --type review_result only" in capsys.readouterr().err
     assert not fake.signed()

@@ -459,7 +459,9 @@ def _audience(conn: Connection, project: Any, human_id: str) -> list[str]:
 
 
 def _handle(conn: Connection, human_id: str) -> str:
-    return str(conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar_one())
+    from maity_hub.views import handles_of
+
+    return handles_of(conn, [human_id])[human_id]  # the row exists: `outsider_setting` names it
 
 
 def remove_and_block(conn: Connection, mine: Any, caller: Any, human_id: str) -> None:

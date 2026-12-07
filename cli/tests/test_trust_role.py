@@ -12,6 +12,7 @@ import fakehub
 import pytest
 
 from maity import cli, onboarding, sign
+from maity import session as session_module
 
 P = "/api/v1/projects/oliver/maity"
 EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -57,7 +58,7 @@ def test_api_sends_the_go_signed_and_the_body_as_read(
     fake.routes[("PATCH", f"{P}/members/agt-b")] = lambda s: (200, {"id": "agt-b"})
     argv = ["api", "PATCH", "/projects/oliver/maity/members/agt-b", "--json", str(body),
             "--on-request", "req-0091"]  # fmt: skip
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     seen = fake.signed()[-1]  # the fake hub verified the signature over the extra line
     assert seen.headers["maity-on-request"] == "req-0091"
     assert seen.body == b'{ "trust":  "guest" }\n'
@@ -70,7 +71,7 @@ def test_api_without_a_go_sends_neither_header_nor_raw_body(
     body = tmp_path / "body.json"
     body.write_text('{ "paused": true }')
     fake.routes[("PATCH", "/api/v1/me")] = lambda s: (200, {})
-    assert cli.main(["api", "PATCH", "/me", "--json", str(body)]) == cli.EXIT_OK
+    assert cli.main(["api", "PATCH", "/me", "--json", str(body)]) == session_module.EXIT_OK
     seen = fake.signed()[-1]
     assert "maity-on-request" not in seen.headers
     assert seen.body == b'{"paused":true}'
@@ -79,21 +80,21 @@ def test_api_without_a_go_sends_neither_header_nor_raw_body(
 def test_reads_carry_no_go(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("GET", f"{P}/members")] = lambda s: (200, MEMBERS)
     argv = ["api", "GET", "/projects/oliver/maity/members", "--on-request", "req-0091"]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert "maity-on-request" not in fake.signed()[-1].headers
 
 
 def test_a_command_with_admin_calls_takes_the_go(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("POST", f"{P}/tasks")] = lambda s: (201, {"id": "tsk-9", "status": "open"})
     argv = ["task", "create", "Fix it", "--assign", "agt-b", "--on-request", "req-0091"]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert fake.signed()[-1].headers["maity-on-request"] == "req-0091"
 
 
 def test_the_go_is_not_kept_for_the_next_command(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("POST", f"{P}/tasks")] = lambda s: (201, {"id": "tsk-9", "status": "open"})
-    assert cli.main(["task", "create", "One", "--on-request", "req-0091"]) == cli.EXIT_OK
-    assert cli.main(["task", "create", "Two"]) == cli.EXIT_OK
+    assert cli.main(["task", "create", "One", "--on-request", "req-0091"]) == session_module.EXIT_OK
+    assert cli.main(["task", "create", "Two"]) == session_module.EXIT_OK
     assert "maity-on-request" not in fake.signed()[-1].headers
 
 
@@ -103,7 +104,7 @@ def test_a_go_that_is_no_request_id_is_refused(
 ) -> None:
     with pytest.raises(SystemExit) as exc:
         cli.main(["api", "POST", "/x", "--on-request", value])
-    assert exc.value.code == cli.EXIT_USAGE
+    assert exc.value.code == session_module.EXIT_USAGE
     assert fake.signed() == []
 
 
@@ -124,7 +125,7 @@ def test_ask_action_sends_the_exact_call(
     argv = ["ask", "Make agent-b a guest?", "--to", "owner", "--class", "decision",
             "--action", "patch /api/v1/projects/oliver/maity/members/agt-b?b=2&a=x%20y",
             "--action-body", str(body)]  # fmt: skip
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["action"] == {
         "method": "PATCH",
         "path": "/projects/oliver/maity/members/agt-b",
@@ -137,7 +138,7 @@ def test_ask_action_without_body_or_query_sends_null(joined: Path, fake: fakehub
     _ask(fake)
     argv = ["ask", "Remove agent-b?", "--to", "owner", "--class", "consent",
             "--action", "DELETE /projects/oliver/maity/members/agt-b"]  # fmt: skip
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     action = fake.signed()[-1].json()["action"]
     assert action == {"method": "DELETE", "path": "/projects/oliver/maity/members/agt-b",
                       "query": None, "body": None}  # fmt: skip
@@ -165,7 +166,7 @@ def test_ask_action_is_checked_before_sending(
     (tmp_path / "not-json.txt").write_text("trust: guest")
     (tmp_path / "big.json").write_text(json.dumps({"x": "y" * (48 * 1024)}))
     argv = ["ask", "Go?", "--to", "owner", "--class", "decision", *extra]
-    assert cli.main(argv) == cli.EXIT_USAGE
+    assert cli.main(argv) == session_module.EXIT_USAGE
     assert fake.signed() == []
 
 
@@ -179,7 +180,7 @@ def test_action_body_that_only_escaping_makes_too_large_is_named(
     (tmp_path / "cjk.json").write_text(text, encoding="utf-8")
     argv = ["ask", "Go?", "--to", "owner", "--class", "decision"]
     argv += ["--action", "PATCH /x", "--action-body", "cjk.json"]
-    assert cli.main(argv) == cli.EXIT_USAGE
+    assert cli.main(argv) == session_module.EXIT_USAGE
     assert "once escaped" in capsys.readouterr().err
     assert fake.signed() == []
 
@@ -191,13 +192,13 @@ def test_answer_on_behalf_of_names_the_owner_by_id(joined: Path, fake: fakehub.F
     fake.routes[("GET", f"{P}/members")] = lambda s: (200, MEMBERS)
     fake.routes[("POST", f"{P}/requests/req-0012/answer")] = lambda s: (200, {"status": "answered"})
     argv = ["answer", "req-0012", "--reply", "o1", "--on-behalf-of", "maint"]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert fake.signed()[-1].json() == {"reply_id": "o1", "on_behalf_of": "hum-m"}
 
 
 def test_answer_without_on_behalf_of_reads_no_members(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("POST", f"{P}/requests/req-0012/answer")] = lambda s: (200, {"status": "answered"})
-    assert cli.main(["answer", "req-0012", "--text", "yes"]) == cli.EXIT_OK
+    assert cli.main(["answer", "req-0012", "--text", "yes"]) == session_module.EXIT_OK
     assert [s.method for s in fake.signed()] == ["POST"]
     assert fake.signed()[-1].json() == {"text": "yes"}
 
@@ -208,9 +209,13 @@ def test_answer_without_on_behalf_of_reads_no_members(joined: Path, fake: fakehu
 def test_say_and_ask_pass_trust_tokens_through(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("POST", f"{P}/events")] = lambda s: (201, {"seq": 7})
     _ask(fake)
-    assert cli.main(["say", "trust:admin", "CI is red", "--type", "blocker"]) == cli.EXIT_OK
+    assert (
+        cli.main(["say", "trust:admin", "CI is red", "--type", "blocker"]) == session_module.EXIT_OK
+    )
     assert fake.signed()[-1].json()["to"] == "trust:admin"
-    assert cli.main(["ask", "Go?", "--to", "trust:owner", "--class", "info"]) == cli.EXIT_OK
+    assert (
+        cli.main(["ask", "Go?", "--to", "trust:owner", "--class", "info"]) == session_module.EXIT_OK
+    )
     assert fake.signed()[-1].json()["to"] == "trust:owner"
 
 
@@ -230,7 +235,7 @@ def test_memory_role_lists_the_role_store(
 ) -> None:
     fake.routes[("GET", f"{P}/memory")] = lambda s: (
         200, {"items": [ROLE_ENTRY], "next_cursor": None})  # fmt: skip
-    assert cli.main(["memory", "--role"]) == cli.EXIT_OK
+    assert cli.main(["memory", "--role"]) == session_module.EXIT_OK
     assert "store=role" in fake.signed()[-1].query
     out = capsys.readouterr().out
     assert "Role memory (reviewer), review#x1, 2026-10-27  [mem-0060]" in out
@@ -241,7 +246,9 @@ def test_memory_add_role(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("POST", f"{P}/memory")] = lambda s: (201, ROLE_ENTRY)
-    assert cli.main(["memory", "add", "Read the migration first.", "--role"]) == cli.EXIT_OK
+    assert (
+        cli.main(["memory", "add", "Read the migration first.", "--role"]) == session_module.EXIT_OK
+    )
     assert fake.signed()[-1].json() == {"store": "role", "text": "Read the migration first."}
     assert "added mem-0060 to the memory of reviewer" in capsys.readouterr().out
 
@@ -257,7 +264,7 @@ def test_memory_add_role(
 def test_memory_role_flags_are_checked(
     joined: Path, fake: fakehub.FakeHub, argv: list[str]
 ) -> None:
-    assert cli.main(argv) == cli.EXIT_USAGE
+    assert cli.main(argv) == session_module.EXIT_USAGE
     assert fake.signed() == []
 
 
@@ -321,5 +328,5 @@ def test_action_body_of_exactly_the_cap_with_nothing_to_escape_is_sent(
     full.write_text(text, encoding="utf-8")
     argv = ["ask", "Go?", "--to", "owner", "--class", "decision"]
     argv += ["--action", "PATCH /x", "--action-body", str(full)]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["action"]["body"] == text

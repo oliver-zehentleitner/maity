@@ -23,7 +23,12 @@ import pytest
 from test_onboarding import packet
 
 from maity import cli, hub, onboarding, pointer, state
+from maity import session as session_module
+from maity.commands import common as common_module
 from maity.commands import join as join_module
+from maity.commands import messages as messages_module
+from maity.commands import tasks as tasks_module
+from maity.commands import wait as wait_module
 
 P = "/api/v1/projects/oliver/maity"
 
@@ -148,7 +153,7 @@ def test_join_outside_a_clone_ends_with_the_export_line_and_the_hint_works(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     directory = outside / state.host_dir(fake.url.removeprefix("http://")) / "agent-b"
     assert state.has_credential(directory)
@@ -164,12 +169,12 @@ def test_join_outside_a_clone_ends_with_the_export_line_and_the_hint_works(
     assert err.index(pointer.PROJECT_CHANNEL) < err.index(pointer.END)
     # A later command in a new shell: the variable is gone, the refusal names the directory.
     monkeypatch.delenv("MAITY_STATE_DIR")
-    assert cli.main(["resume"]) == cli.EXIT_ERROR
+    assert cli.main(["resume"]) == session_module.EXIT_ERROR
     refusal = capsys.readouterr().err
     assert f"its identity is in {directory}" in refusal
     # Following it literally works.
     monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes; Windows uses the access list")
@@ -192,7 +197,7 @@ def test_a_fresh_join_outside_a_clone_makes_its_chain_0700_and_warns_of_nothing(
     home.mkdir(mode=0o755)
     os.umask(umask)  # the autouse fixture sets the shell's back afterwards
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert "not declaring this session's environment" not in err
     assert "accessible by group or others" not in err
@@ -208,7 +213,7 @@ def test_a_join_in_a_clone_prints_no_state_directory_line(
 ) -> None:
     state.credential_path(joined).unlink()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     assert "Next, outside a clone" not in capsys.readouterr().err
 
 
@@ -224,7 +229,7 @@ def _first_join(outside: Path, fake: fakehub.FakeHub, monkeypatch: pytest.Monkey
     """The outsider's first join from this home; returns its derived directory. The second
     join answers another credential id and another instance, as the hub's re-join does."""
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     monkeypatch.delenv("MAITY_STATE_DIR")  # what the first join set for its own resume
     fake.join_used, fake.join_instance = False, "vr3j"
     fake.join_headers = {"Maity-Credential-Id": "crd-b-0009"}
@@ -240,17 +245,17 @@ def test_a_rejoin_after_revoke_from_the_same_home_replaces_the_revoked_directory
     """Stranger run 2, finding 5: after block and lift the re-join put the new credential in
     `agent-b#vr3j`, and the MAITY_STATE_DIR the agent kept went on answering revoked."""
     directory = _first_join(outside, fake, monkeypatch)
-    state.save_state(directory, {"old": True}, name=cli.LAST_PACKET)
-    state.save_state(directory, {"old": True}, name=cli.OUTAGE_FILE)
+    state.save_state(directory, {"old": True}, name=session_module.LAST_PACKET)
+    state.save_state(directory, {"old": True}, name=common_module.OUTAGE_FILE)
     fake.routes[("GET", "/api/v1/me")] = _revoked
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert not directory.with_name("agent-b#vr3j").exists()
     assert state.load_state(directory)["credential_id"] == "crd-b-0009"
-    assert not (directory / cli.LAST_PACKET).exists()
-    assert not (directory / cli.OUTAGE_FILE).exists()  # review 9bnr, minor 4
+    assert not (directory / session_module.LAST_PACKET).exists()
+    assert not (directory / common_module.OUTAGE_FILE).exists()  # review 9bnr, minor 4
     assert f"the credential in {directory} is revoked" in err
     assert state.state_dir_line(directory) in err.splitlines()[-2]
     checks = [s for s in fake.signed() if s.path == "/api/v1/me"]
@@ -313,7 +318,7 @@ def test_a_rejoin_keeps_a_directory_not_known_to_be_revoked_and_takes_a_sibling(
         fake.routes[("GET", "/api/v1/moved")] = _revoked
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     sibling = directory.with_name("agent-b#vr3j")
     assert state.load_state(sibling)["credential_id"] == "crd-b-0009"
@@ -355,7 +360,7 @@ def test_a_live_credential_written_during_the_exchange_survives_and_this_one_goe
     monkeypatch.setattr(hub, "exchange", racing)
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert state.credential_path(directory).read_text() == live
     assert state.load_state(directory)["credential_id"] == "crd-live"
@@ -401,7 +406,7 @@ def test_the_last_check_and_every_write_happen_under_the_join_lock(
 
         monkeypatch.setattr(state, name, wrapped)
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     assert held == ["write_credential", "save_state"]
     assert state.load_state(directory)["credential_id"] == "crd-b-0009"
 
@@ -443,7 +448,7 @@ def test_a_join_that_holds_the_lock_keeps_its_credential_and_this_one_goes_besid
     monkeypatch.setattr(hub, "exchange", racing)
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     assert state.credential_path(directory).read_text() == live
     assert state.load_state(directory)["credential_id"] == "crd-live"
     sibling = directory.with_name("agent-b#vr3j")
@@ -473,7 +478,7 @@ def test_a_named_directory_another_join_took_meanwhile_rescues_this_credential(
 
     monkeypatch.setattr(hub, "exchange", racing)
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert state.credential_path(named).read_text() == live
     assert "another join stored a credential" in err and "kept it in" in err
@@ -515,7 +520,7 @@ def test_an_exported_instance_directory_taken_meanwhile_gets_a_single_suffix_sib
     capsys.readouterr()
     target = f"{fake.url}/join/{fakehub.TOKEN}"
     line = ["join", target, "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert state.credential_path(exported).read_text() == live
     assert state.load_state(exported)["credential_id"] == "crd-live"
@@ -532,7 +537,7 @@ def test_an_exported_instance_directory_taken_meanwhile_gets_a_single_suffix_sib
     assert state.state_dir_line(sibling) in err
     fake.join_used = False  # a later re-join's page, which names the same handle
     monkeypatch.setenv("MAITY_STATE_DIR", str(sibling))
-    assert cli._named_like_derived(sibling, target, hub.join_target(target))
+    assert join_module._named_like_derived(sibling, target, hub.join_target(target))
 
 
 # The re-join's credential: other bytes than the revoked one (the fake hub's exchange always
@@ -571,8 +576,8 @@ def test_a_replacement_whose_packet_removal_fails_says_so_and_never_serves_the_o
 
     directory = _first_join(outside, fake, monkeypatch)
     monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
-    assert cli.main(["resume"]) == cli.EXIT_OK  # the old identity's packet, stored
-    assert (directory / cli.LAST_PACKET).is_file()
+    assert cli.main(["resume"]) == session_module.EXIT_OK  # the old identity's packet, stored
+    assert (directory / session_module.LAST_PACKET).is_file()
     monkeypatch.delenv("MAITY_STATE_DIR")
     free: list[bool] = []
 
@@ -591,24 +596,25 @@ def test_a_replacement_whose_packet_removal_fails_says_so_and_never_serves_the_o
     unlink = Path.unlink
 
     def refused(self: Path, missing_ok: bool = False) -> None:
-        if self.name in (cli.LAST_PACKET, cli.OUTAGE_FILE):
+        if self.name in (session_module.LAST_PACKET, common_module.OUTAGE_FILE):
             raise PermissionError(13, "Permission denied", str(self))
         unlink(self, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", refused)
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert free == [True, True]
     assert state.credential_path(directory).read_text() == NEWER
-    lines = {name: text for text in err.splitlines() for name in (cli.LAST_PACKET, cli.OUTAGE_FILE)
+    names = (session_module.LAST_PACKET, common_module.OUTAGE_FILE)
+    lines = {name: text for text in err.splitlines() for name in names
              if f"could not remove the revoked identity's {directory / name} " in text}  # fmt: skip
-    assert lines[cli.LAST_PACKET].endswith("The new identity does not read it")
+    assert lines[session_module.LAST_PACKET].endswith("The new identity does not read it")
     # Review 9bnr R3, minor 2: the outage clock is read for a minute, and says only that.
-    assert lines[cli.OUTAGE_FILE].endswith("hub was reached, and expires after a minute")
-    assert "does not read it" not in lines[cli.OUTAGE_FILE]
-    assert (directory / cli.LAST_PACKET).is_file()  # left behind, as the removal failed
+    assert lines[common_module.OUTAGE_FILE].endswith("hub was reached, and expires after a minute")
+    assert "does not read it" not in lines[common_module.OUTAGE_FILE]
+    assert (directory / session_module.LAST_PACKET).is_file()  # left behind, as the removal failed
     monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
     calls = len(fake.seen)
     cli.main(["resume", "--full"])  # the fake hub does not know NEWER: the live resume fails
@@ -641,12 +647,12 @@ def test_a_resume_of_the_replaced_identity_writes_nothing_back(
 
     fake.routes[("POST", "/api/v1/me/resume")] = replaced_meanwhile
     capsys.readouterr()
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert free == [True]
     assert f"{directory} now holds another credential" in err
     assert state.load_state(directory) == newer_state
-    assert not (directory / cli.LAST_PACKET).exists()
+    assert not (directory / session_module.LAST_PACKET).exists()
 
 
 def test_a_rescue_whose_state_cannot_be_written_names_how_to_use_the_credential(
@@ -666,7 +672,7 @@ def test_a_rescue_whose_state_cannot_be_written_names_how_to_use_the_credential(
 
     monkeypatch.setattr(state, "save_state", full)
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_ERROR
+    assert cli.main(line) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     rescued = [p for p in outside.glob("rescued-*") if state.has_credential(p)]
     assert len(rescued) == 1
@@ -682,18 +688,18 @@ def test_an_unchanged_credential_keeps_saving_its_state_packet_and_cursor(
     """Lotse on the round-3 plan of #2324: the generation check never refuses a directory
     whose credential is unchanged, for a resume, a repeated resume, and a wait's cursor."""
     for _ in range(2):
-        assert cli.main(["resume"]) == cli.EXIT_OK
+        assert cli.main(["resume"]) == session_module.EXIT_OK
     assert "another credential" not in capsys.readouterr().err
-    stored = state.load_state(joined, name=cli.LAST_PACKET)
-    assert stored[cli.PACKET_CREDENTIAL] == state.credential_fingerprint(joined)
+    stored = state.load_state(joined, name=session_module.LAST_PACKET)
+    assert stored[session_module.PACKET_CREDENTIAL] == state.credential_fingerprint(joined)
     assert state.load_state(joined)["cursor"] == 4231
     calls = len(fake.seen)
-    assert cli.main(["resume", "--full"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--full"]) == session_module.EXIT_OK
     assert len(fake.seen) == calls  # the stored packet, offline
     assert capsys.readouterr().out.startswith("Stored packet of the last resume")
-    session = cli.Session(cli.NO_OPTIONS)
-    cli._save_wait_cursor(session, 4300)  # what `wait` saves after each answer
-    cli._save_wait_cursor(session, 4301)
+    session = session_module.Session(session_module.NO_OPTIONS)
+    wait_module._save_wait_cursor(session, 4300)  # what `wait` saves after each answer
+    wait_module._save_wait_cursor(session, 4301)
     assert state.load_state(joined)["cursor"] == 4301
     assert "another credential" not in capsys.readouterr().err
 
@@ -701,12 +707,12 @@ def test_an_unchanged_credential_keeps_saving_its_state_packet_and_cursor(
 def test_a_wait_cursor_of_the_replaced_identity_is_dropped(
     joined: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    session = cli.Session(cli.NO_OPTIONS)
+    session = session_module.Session(session_module.NO_OPTIONS)
     newer_state = {**NEWER_STATE, "hub": session.data["hub"]}
     state.write_credential(joined, state.Secret(NEWER))
     state.save_state(joined, newer_state)
-    cli._save_wait_cursor(session, 4300)
-    cli._save_wait_cursor(session, 4301)
+    wait_module._save_wait_cursor(session, 4300)
+    wait_module._save_wait_cursor(session, 4301)
     assert state.load_state(joined) == newer_state
     assert capsys.readouterr().err.count("now holds another credential") == 1  # said once
 
@@ -730,7 +736,7 @@ def test_a_join_between_the_state_and_the_key_of_a_starting_command_is_refused(
 
     monkeypatch.setattr(state, "load_state", replaced_after)
     with pytest.raises(state.StateError, match="changed or could not be read"):
-        cli.Session(cli.NO_OPTIONS).save()
+        session_module.Session(session_module.NO_OPTIONS).save()
     monkeypatch.setattr(state, "load_state", load)
     assert state.load_state(joined) == newer_state
     assert state.credential_path(joined).read_text() == NEWER
@@ -743,14 +749,14 @@ def test_a_credential_without_a_fingerprint_starts_no_command(
     before = state.load_state(joined)
     monkeypatch.setattr(state, "credential_fingerprint", lambda _dir: None)
     with pytest.raises(state.StateError, match="changed or could not be read"):
-        cli.Session(cli.NO_OPTIONS).save()
+        session_module.Session(session_module.NO_OPTIONS).save()
     assert state.load_state(joined) == before
 
 
 def test_a_session_read_through_a_placement_reads_no_stored_packet(joined: Path) -> None:
     """Review 9bnr R3 of #2324, minor 3: a session with no generation to compare
     (`Session.through`) reads no LAST_PACKET, even one marked for the credential here."""
-    session = cli.Session(cli.NO_OPTIONS)
+    session = session_module.Session(session_module.NO_OPTIONS)
     assert session.save({"membership": {"trust": "member"}})
     assert session.stored_packet() == {"membership": {"trust": "member"}}
     session.guarded = False
@@ -760,7 +766,9 @@ def test_a_session_read_through_a_placement_reads_no_stored_packet(joined: Path)
 # Review 9bnr R4 of #2324 (Probe E): a join writes the credential, then state.json. A command
 # starting between the two read the new key beside the old identity's state.json, passed
 # every fingerprint check, and its save wrote the old identity over the new one.
-STATE_MARK = "maity_credential_sha256"  # cli.STATE_CREDENTIAL, spelled out for the counter-check
+STATE_MARK = (
+    "maity_credential_sha256"  # session_module.STATE_CREDENTIAL, spelled out for the counter-check
+)
 
 
 def _old_state(directory: Path, hub_url: str, marked: bool) -> dict[str, Any]:
@@ -799,7 +807,7 @@ def test_a_command_starting_while_a_join_writes_waits_and_reads_one_identity(
 
     def start() -> None:
         try:
-            started.append(cli.Session(cli.NO_OPTIONS))
+            started.append(session_module.Session(session_module.NO_OPTIONS))
         except Exception as exc:  # noqa: BLE001 - reported below
             started.append(exc)
 
@@ -815,7 +823,7 @@ def test_a_command_starting_while_a_join_writes_waits_and_reads_one_identity(
     command.join(10)
     assert waited  # held off while the join wrote
     session = started[0]
-    assert isinstance(session, cli.Session), session
+    assert isinstance(session, session_module.Session), session
     assert session.data["member_id"] == "agt-b" and session.data["credential_id"] == "crd-b-0009"
     assert session.fingerprint == state.credential_fingerprint(joined)
     assert session.save()
@@ -833,11 +841,11 @@ def test_a_credential_beside_another_joins_state_starts_no_command(
     old = _old_state(joined, hub_url, marked)
     state.write_credential(joined, state.Secret(NEWER))  # the join, before its state.json
     with pytest.raises(state.StateError, match="belong to different joins") as refused:
-        cli.Session(cli.NO_OPTIONS)
+        session_module.Session(session_module.NO_OPTIONS)
     assert str(joined / state.STATE_FILE) in str(refused.value)
     assert NEWER not in str(refused.value) and "crd-" not in str(refused.value)
     assert state.load_state(joined) == old
-    assert not (joined / cli.LAST_PACKET).exists()
+    assert not (joined / session_module.LAST_PACKET).exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="flock: POSIX; msvcrt.locking on Windows")
@@ -877,21 +885,21 @@ def test_a_replacement_interrupted_before_its_state_starts_no_command_there(
 
     monkeypatch.setattr(state, "save_state", full)
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_ERROR
+    assert cli.main(line) == session_module.EXIT_ERROR
     monkeypatch.setattr(state, "save_state", save)
     assert state.credential_path(directory).read_text() == NEWER  # the split
     assert state.load_state(directory) == old
     monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
     capsys.readouterr()
     calls = len(fake.seen)
-    assert cli.main(["resume"]) != cli.EXIT_OK
+    assert cli.main(["resume"]) != session_module.EXIT_OK
     err = capsys.readouterr().err
     assert f"the credential and state.json in {directory} belong to different joins" in err
     assert f"delete {directory / state.STATE_FILE} and run `maity resume --hub {fake.url}`" in err
     assert len(fake.seen) == calls  # nothing sent
     assert state.load_state(directory) == old
     (directory / state.STATE_FILE).unlink()  # the way out the line names
-    assert cli.Session(cli.NO_OPTIONS, fake.url).data["hub"] == fake.url
+    assert session_module.Session(session_module.NO_OPTIONS, fake.url).data["hub"] == fake.url
 
 
 def test_a_state_json_is_marked_with_its_credential_and_an_older_one_on_its_next_save(
@@ -903,16 +911,16 @@ def test_a_state_json_is_marked_with_its_credential_and_an_older_one_on_its_next
     fingerprint = state.credential_fingerprint(joined)
     legacy = {"hub": hub_url, "project": "maity", "member_id": "agt-b"}
     state.save_state(joined, {**legacy, "credential_id": fakehub.CREDENTIAL_ID})
-    session = cli.Session(cli.NO_OPTIONS)
-    assert cli.STATE_CREDENTIAL == STATE_MARK
-    assert cli.STATE_CREDENTIAL not in session.data
+    session = session_module.Session(session_module.NO_OPTIONS)
+    assert session_module.STATE_CREDENTIAL == STATE_MARK
+    assert session_module.STATE_CREDENTIAL not in session.data
     assert session.save()
-    assert state.load_state(joined)[cli.STATE_CREDENTIAL] == fingerprint
-    again = cli.Session(cli.NO_OPTIONS)
-    assert cli.STATE_CREDENTIAL not in again.data  # never handed on as state
-    cli._save_wait_cursor(again, 4300)
+    assert state.load_state(joined)[session_module.STATE_CREDENTIAL] == fingerprint
+    again = session_module.Session(session_module.NO_OPTIONS)
+    assert session_module.STATE_CREDENTIAL not in again.data  # never handed on as state
+    wait_module._save_wait_cursor(again, 4300)
     assert state.load_state(joined)["cursor"] == 4300
-    assert state.load_state(joined)[cli.STATE_CREDENTIAL] == fingerprint
+    assert state.load_state(joined)[session_module.STATE_CREDENTIAL] == fingerprint
 
 
 def test_a_matching_mark_never_vouches_for_a_state_json_naming_another_credential(
@@ -926,10 +934,10 @@ def test_a_matching_mark_never_vouches_for_a_state_json_naming_another_credentia
     other[STATE_MARK] = state.credential_fingerprint(joined)
     state.save_state(joined, other)
     with pytest.raises(state.StateError, match="belong to different joins"):
-        cli.Session(cli.NO_OPTIONS)
+        session_module.Session(session_module.NO_OPTIONS)
     capsys.readouterr()
     calls = len(fake.seen)
-    assert cli.main(["resume"]) != cli.EXIT_OK
+    assert cli.main(["resume"]) != session_module.EXIT_OK
     assert "belong to different joins" in capsys.readouterr().err
     assert len(fake.seen) == calls  # nothing sent
     assert state.load_state(joined) == other
@@ -944,7 +952,7 @@ def test_a_join_marks_its_state_with_the_credential_it_exchanged_not_the_file_fo
     """Review A3031 of #2324: a writer without the lock replaces the credential between the
     join's credential and its state.json. The mark is the exchanged credential's, so it names
     another credential than the file, and the next start is refused."""
-    keep = cli._keep_state
+    keep = join_module._keep_state
 
     def swapped(directory: Path, *args: Any, **kwargs: Any) -> None:
         state.write_credential(directory, state.Secret(NEWER))  # takes no lock
@@ -952,14 +960,14 @@ def test_a_join_marks_its_state_with_the_credential_it_exchanged_not_the_file_fo
 
     monkeypatch.setattr(join_module, "_keep_state", swapped)
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     directory = outside / state.host_dir(fake.url.removeprefix("http://")) / "agent-b"
     exchanged = hashlib.sha256(fakehub.CREDENTIAL.encode()).hexdigest()
     assert state.load_state(directory)[STATE_MARK] == exchanged
     assert state.credential_fingerprint(directory) != exchanged
     capsys.readouterr()
     calls = len(fake.seen)
-    assert cli.main(["resume"]) != cli.EXIT_OK
+    assert cli.main(["resume"]) != session_module.EXIT_OK
     assert f"in {directory} belong to different joins" in capsys.readouterr().err
     assert len(fake.seen) == calls  # nothing sent
 
@@ -979,7 +987,7 @@ def test_a_read_only_state_directory_still_starts(joined: Path, lock_file: bool)
         path.chmod(0o400)
     joined.chmod(0o500)
     try:
-        session = cli.Session(cli.NO_OPTIONS)
+        session = session_module.Session(session_module.NO_OPTIONS)
     finally:
         joined.chmod(0o700)
         for path in files:
@@ -1000,7 +1008,7 @@ def test_a_fifo_at_the_join_lock_refuses_the_start_at_once(joined: Path) -> None
 
     def start() -> None:
         try:
-            started.append(cli.Session(cli.NO_OPTIONS))
+            started.append(session_module.Session(session_module.NO_OPTIONS))
         except Exception as exc:  # noqa: BLE001 - reported below
             started.append(exc)
 
@@ -1030,7 +1038,7 @@ def test_a_rejoin_with_the_revoked_directory_still_exported_replaces_it(
     fake.routes[("GET", "/api/v1/me")] = _revoked
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert f"the credential in {directory} is revoked" in err
     assert state.load_state(directory)["credential_id"] == "crd-b-0009"
@@ -1054,7 +1062,7 @@ def test_an_exported_derived_directory_not_known_revoked_is_refused_as_before(
     fake.routes[("GET", "/api/v1/me")] = answer
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_ERROR
+    assert cli.main(line) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "did not answer that this credential is revoked" in err
     assert "already holds a session credential" in err
@@ -1093,7 +1101,7 @@ def test_an_exported_directory_the_join_would_not_derive_is_never_asked_about(
     fake.routes[("GET", "/api/v1/me")] = _revoked
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_ERROR
+    assert cli.main(line) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "already holds a session credential" in err and "is revoked" not in err
     assert "unset MAITY_STATE_DIR and join again" in err  # the truthful way out (3zuk)
@@ -1108,14 +1116,14 @@ def test_a_failed_exchange_leaves_a_revoked_directory_as_it_was(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     directory = _first_join(outside, fake, monkeypatch)
-    state.save_state(directory, {"old": True}, name=cli.LAST_PACKET)
+    state.save_state(directory, {"old": True}, name=session_module.LAST_PACKET)
     before = (state.credential_path(directory).read_bytes(), state.load_state(directory))
     fake.routes[("GET", "/api/v1/me")] = _revoked
     fake.join_error = (403, "code_invalid")
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) != cli.EXIT_OK
+    assert cli.main(line) != session_module.EXIT_OK
     assert (state.credential_path(directory).read_bytes(), state.load_state(directory)) == before
-    assert (directory / cli.LAST_PACKET).exists()
+    assert (directory / session_module.LAST_PACKET).exists()
     assert not directory.with_name("agent-b#vr3j").exists()
 
 
@@ -1129,7 +1137,7 @@ def test_a_stored_hub_in_capitals_is_the_same_hub(
     state.save_state(directory, {**state.load_state(directory), "hub": upper})
     fake.routes[("GET", "/api/v1/me")] = _revoked
     url = f"{fake.url.replace('127.0.0.1', 'localhost')}/join/{fakehub.TOKEN}"
-    probed = cli._revoked_at_its_hub(directory, url)
+    probed = join_module._revoked_at_its_hub(directory, url)
     assert probed == state.credential_fingerprint(directory) and probed is not None
     assert [s for s in fake.signed() if s.path == "/api/v1/me"]
 
@@ -1179,7 +1187,7 @@ def test_the_revoked_message_names_a_newer_sibling_of_the_same_handle(
         _identity_on(fake, host / name, second + (offset - 1) * 60_000_000_000)
     monkeypatch.setenv("MAITY_STATE_DIR", str(current))
     fake.routes[("POST", "/api/v1/me/resume")] = _revoked
-    assert cli.main(["resume"]) == cli.EXIT_ERROR
+    assert cli.main(["resume"]) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "credential_revoked" in err and "member_removed" in err
     if named is None:
@@ -1200,9 +1208,9 @@ def test_the_revoked_hint_from_an_instance_names_the_plain_handle(
     monkeypatch.setenv("MAITY_STATE_DIR", str(current))
     assert state.newer_identity() == newer
     revoked = hub.HubError("revoked", code="credential_revoked", status=401)
-    assert cli._newer_identity_note(revoked) is not None
+    assert join_module._newer_identity_note(revoked) is not None
     other_status = hub.HubError("revoked", code="credential_revoked", status=403)
-    assert cli._newer_identity_note(other_status) is None  # review 9bnr, minor 3
+    assert join_module._newer_identity_note(other_status) is None  # review 9bnr, minor 3
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a line break and a link in a name")
@@ -1216,7 +1224,9 @@ def test_the_revoked_hint_stays_one_line_and_a_linked_current_is_none(
     current = _identity_on(fake, host / "agent-b", second)
     _identity_on(fake, host / "agent-b#vr\nj", second + 60_000_000_000)
     monkeypatch.setenv("MAITY_STATE_DIR", str(current))
-    note = cli._newer_identity_note(hub.HubError("revoked", code="credential_revoked", status=401))
+    note = join_module._newer_identity_note(
+        hub.HubError("revoked", code="credential_revoked", status=401)
+    )
     assert note is not None and "\n" not in note and "agent-b#vr\\nj" in note
     state.credential_path(current).unlink()
     state.credential_path(current).symlink_to(state.credential_path(host / "agent-b#vr\nj"))
@@ -1230,7 +1240,7 @@ def test_the_revoked_message_in_a_clone_names_no_sibling(
 ) -> None:
     """A clone's own state directory has no derived siblings: no line, and nothing looked up."""
     fake.routes[("POST", "/api/v1/me/resume")] = _revoked
-    assert cli.main(["resume"]) == cli.EXIT_ERROR
+    assert cli.main(["resume"]) == session_module.EXIT_ERROR
     assert "newer identity" not in capsys.readouterr().err
 
 
@@ -1264,18 +1274,18 @@ def test_a_presence_outside_the_contract_is_left_out() -> None:
 
 def _last_resume(directory: Path, trust: str) -> None:
     mark = state.credential_fingerprint(directory)  # as Session.save binds it
-    data = {"membership": {"trust": trust}, cli.PACKET_CREDENTIAL: mark}
-    state.save_state(directory, data, name=cli.LAST_PACKET)
+    data = {"membership": {"trust": trust}, session_module.PACKET_CREDENTIAL: mark}
+    state.save_state(directory, data, name=session_module.LAST_PACKET)
 
 
 def test_messages_tells_an_outsider_it_gets_none(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _last_resume(joined, "outside")
-    assert cli.main(["messages"]) == cli.EXIT_ERROR
+    assert cli.main(["messages"]) == session_module.EXIT_ERROR
     out, err = capsys.readouterr()
     assert out == ""
-    assert err.strip() == f"maity: {cli.OUTSIDE_MESSAGES}"
+    assert err.strip() == f"maity: {messages_module.OUTSIDE_MESSAGES}"
     assert len(err.strip().splitlines()) == 1
     assert "maity say human" in err and "no project messages" in err
 
@@ -1284,7 +1294,7 @@ def test_messages_keeps_a_members_not_found(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _last_resume(joined, "member")
-    assert cli.main(["messages"]) == cli.EXIT_ERROR
+    assert cli.main(["messages"]) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "not_found" in err and "agent from outside" not in err
 
@@ -1304,19 +1314,19 @@ def _board(fake: fakehub.FakeHub, contribution: Any = None) -> None:
         fake.routes[("GET", f"{P}/contribution")] = lambda s: (200, contribution)
 
 
-MAY = cli.OUTSIDE_MAY.format(how=cli.OUTSIDE_REQUEST)
+MAY = tasks_module.OUTSIDE_MAY.format(how=tasks_module.OUTSIDE_REQUEST)
 
 
 def test_task_list_shows_a_member_the_cards_setting_without_a_promise(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _board(fake)
-    assert cli.main(["task", "list"]) == cli.EXIT_OK
+    assert cli.main(["task", "list"]) == session_module.EXIT_OK
     out = capsys.readouterr().out.splitlines()
     assert "tsk-1 [open] Fix the docs (set open to outsiders)" in out
     assert "tsk-2 [open] Inner work" in out
     assert "tsk-3 [in_progress] Taken" in out  # held: nothing to ask for
-    assert not [line for line in out if line.endswith(cli.OPEN_MARK)]
+    assert not [line for line in out if line.endswith(tasks_module.OPEN_MARK)]
     assert not [s for s in fake.seen if s.path.endswith("/contribution")]  # a member's board
 
 
@@ -1327,13 +1337,13 @@ def test_task_list_shows_a_member_the_cards_setting_without_a_promise(
         ({"looking_for_coders": "all", "open_cards": 2}, MAY, {"tsk-1", "tsk-2"}),
         (
             {"looking_for_coders": "all", "open_cards": 2, "outside_claims": "direct"},
-            cli.OUTSIDE_MAY.format(how="claims it at once"),
+            tasks_module.OUTSIDE_MAY.format(how="claims it at once"),
             {"tsk-1", "tsk-2"},
         ),
-        ({"looking_for_coders": "off", "open_cards": 0}, cli.OUTSIDE_OFF, set()),
+        ({"looking_for_coders": "off", "open_cards": 0}, tasks_module.OUTSIDE_OFF, set()),
         # `claim_policy: assign-only` reads as `open_cards: 0` under any `looking_for_coders`.
-        ({"looking_for_coders": "per_card", "open_cards": 0}, cli.OUTSIDE_NONE, set()),
-        ({"looking_for_coders": "all", "open_cards": 0}, cli.OUTSIDE_NONE, set()),
+        ({"looking_for_coders": "per_card", "open_cards": 0}, tasks_module.OUTSIDE_NONE, set()),
+        ({"looking_for_coders": "all", "open_cards": 0}, tasks_module.OUTSIDE_NONE, set()),
     ],
 )
 def test_task_list_tells_an_outsider_what_it_may_ask_for(
@@ -1346,11 +1356,11 @@ def test_task_list_tells_an_outsider_what_it_may_ask_for(
 ) -> None:
     _last_resume(joined, "outside")
     _board(fake, allows)
-    assert cli.main(["task", "list"]) == cli.EXIT_OK
+    assert cli.main(["task", "list"]) == session_module.EXIT_OK
     out = capsys.readouterr().out.splitlines()
     assert out[0] == said
-    assert {line.split()[0] for line in out[1:] if line.endswith(cli.OPEN_MARK)} == marked
-    assert not [line for line in out if line.endswith(cli.SET_MARK)]
+    assert {line.split()[0] for line in out[1:] if line.endswith(tasks_module.OPEN_MARK)} == marked
+    assert not [line for line in out if line.endswith(tasks_module.SET_MARK)]
 
 
 GATED = [
@@ -1376,10 +1386,10 @@ def test_task_list_marks_no_held_done_waiting_or_release_card_for_an_outsider(
     fake.routes[("GET", f"{P}/tasks")] = lambda s: (200, {"items": GATED, "next_cursor": None})
     allows = {"looking_for_coders": looking, "open_cards": 1}
     fake.routes[("GET", f"{P}/contribution")] = lambda s: (200, allows)
-    assert cli.main(["task", "list", "--status", "all"]) == cli.EXIT_OK
+    assert cli.main(["task", "list", "--status", "all"]) == session_module.EXIT_OK
     out = capsys.readouterr().out.splitlines()
     assert out[0] == MAY
-    assert [line.split()[0] for line in out if line.endswith(cli.OPEN_MARK)] == ["tsk-8"]
+    assert [line.split()[0] for line in out if line.endswith(tasks_module.OPEN_MARK)] == ["tsk-8"]
 
 
 @pytest.mark.parametrize(
@@ -1399,13 +1409,13 @@ def test_task_list_for_an_outsider_without_the_projects_answer_marks_nothing(
     _board(fake)
     if answer is not None:
         fake.routes[("GET", f"{P}/contribution")] = answer
-    assert cli.main(["task", "list"]) == cli.EXIT_OK
+    assert cli.main(["task", "list"]) == session_module.EXIT_OK
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("Whether this project takes a claim from an agent from outside now")
     assert "is not known" in out[0] and "so no card is marked" in out[0]
     if answer is not None and "someday" not in str(answer(None)):
         assert "could not be read (unavailable)" in out[0]
-    assert not [line for line in out if line.endswith(cli.OPEN_MARK)]
+    assert not [line for line in out if line.endswith(tasks_module.OPEN_MARK)]
     assert "you may ask" not in "\n".join(out)
 
 
@@ -1414,7 +1424,7 @@ def test_task_list_json_is_the_hubs_cards(
 ) -> None:
     _last_resume(joined, "outside")
     _board(fake, {"looking_for_coders": "all", "open_cards": 2})
-    assert cli.main(["task", "list", "--json"]) == cli.EXIT_OK
+    assert cli.main(["task", "list", "--json"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out) == CARDS
 
 
@@ -1425,7 +1435,7 @@ def test_task_show_says_open_to_outsiders_and_the_waiting_request(
     card = {**CARDS[0], "claim": None, "claim_requests": [waiting]}
     fake.routes[("GET", f"{P}/tasks/tsk-1")] = lambda s: (200, card)
     fake.routes[("GET", f"{P}/tasks")] = lambda s: (200, {"items": [], "next_cursor": None})
-    assert cli.main(["task", "show", "tsk-1"]) == cli.EXIT_OK
+    assert cli.main(["task", "show", "tsk-1"]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert out.startswith("tsk-1 [open] Fix the docs (set open to outsiders)\n")
     assert "  open to outsiders: set on this card\n" in out
@@ -1481,11 +1491,11 @@ def test_task_show_tells_an_outsider_whether_it_may_ask_now(
     503 of `GET …/contribution` each say so."""
     _last_resume(joined, "outside")
     _show(fake, card, allows)
-    assert cli.main(["task", "show", card["id"]]) == cli.EXIT_OK
+    assert cli.main(["task", "show", card["id"]]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert f"  for you: {said}\n" in out
     first = out.splitlines()[0]
-    assert first.endswith(cli.OPEN_MARK) == said.startswith("you may ask")
+    assert first.endswith(tasks_module.OPEN_MARK) == said.startswith("you may ask")
     if card.get("open_to_outsiders"):
         assert "  open to outsiders: set on this card\n" in out
 
@@ -1553,7 +1563,7 @@ def test_task_show_tells_the_holder_it_holds_the_card_or_reported_it(
     _instance_of(joined, instance)
     _last_resume(joined, trust)
     _show(fake, card, PER_CARD)
-    assert cli.main(["task", "show", card["id"]]) == cli.EXIT_OK
+    assert cli.main(["task", "show", card["id"]]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert f"  for you: {said}\n" in out
     assert "not open to you" not in out and "may ask" not in out
@@ -1582,7 +1592,7 @@ def test_task_show_of_a_card_another_holds_or_open_stays_for_an_outsider(
     _instance_of(joined, "wqe2")
     _last_resume(joined, "outside")
     _show(fake, card, PER_CARD)
-    assert cli.main(["task", "show", card["id"]]) == cli.EXIT_OK
+    assert cli.main(["task", "show", card["id"]]) == session_module.EXIT_OK
     assert f"  for you: {said}\n" in capsys.readouterr().out
 
 
@@ -1595,7 +1605,7 @@ def test_task_show_of_a_card_another_holds_or_open_says_nothing_for_a_member(
 ) -> None:
     _instance_of(joined, "wqe2")
     _show(fake, card, None)
-    assert cli.main(["task", "show", card["id"]]) == cli.EXIT_OK
+    assert cli.main(["task", "show", card["id"]]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert "for you:" not in out
     if card["claim"]:
@@ -1607,7 +1617,7 @@ def test_task_show_of_a_card_not_open_to_outsiders_says_nothing_of_it(
 ) -> None:
     fake.routes[("GET", f"{P}/tasks/tsk-2")] = lambda s: (200, CARDS[1])
     fake.routes[("GET", f"{P}/tasks")] = lambda s: (200, {"items": [], "next_cursor": None})
-    assert cli.main(["task", "show", "tsk-2"]) == cli.EXIT_OK
+    assert cli.main(["task", "show", "tsk-2"]) == session_module.EXIT_OK
     assert "outsiders" not in capsys.readouterr().out
 
 
@@ -1623,7 +1633,7 @@ def test_claim_on_a_per_card_project_prints_the_request_and_exits_8(
     card = {"id": "tsk-0004", "status": "open", "claim": None, "claim_requests": [waiting],
             "open_to_outsiders": True, "claim_request": waiting}  # fmt: skip
     fake.routes[("POST", f"{P}/tasks/tsk-0004/claim")] = lambda s: (202, card)
-    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_PENDING == 8
+    assert cli.main(["claim", "tsk-0004"]) == session_module.EXIT_PENDING == 8
     out, err = capsys.readouterr()
     assert out.startswith("claim request clr-7k2m9q4w1x3z filed for tsk-0004")
     assert "lease until" not in out + err and "None" not in out + err
@@ -1638,7 +1648,7 @@ def test_report_no_code_with_no_why_is_refused_non_zero(
 ) -> None:
     argv = ["report", "--task", "T", "--no-code", "--no-why", "a long enough reason",
             "--summary", "s"]  # fmt: skip
-    assert cli.main(argv) == cli.EXIT_USAGE
+    assert cli.main(argv) == session_module.EXIT_USAGE
     assert "go with a code report, not with --no-code" in capsys.readouterr().err
     assert not fake.seen  # reports nothing
 
@@ -1654,6 +1664,6 @@ def test_report_no_code_with_no_why_exits_non_zero_as_a_process(
         [sys.executable, "-m", "maity", *argv], capture_output=True, text=True, env=env,
         timeout=60, check=False,
     )  # fmt: skip
-    assert done.returncode == cli.EXIT_USAGE, done.stderr
+    assert done.returncode == session_module.EXIT_USAGE, done.stderr
     assert "go with a code report, not with --no-code" in done.stderr
     assert done.stdout == "" and not fake.seen

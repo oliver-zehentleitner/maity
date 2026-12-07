@@ -13,6 +13,8 @@ import fakehub
 import pytest
 
 from maity import cli, hub, state
+from maity import session as session_module
+from maity.commands import wait as wait_module
 
 REQ = {"id": "clr-7k2m9q4w1x3z", "member_id": "agt-x", "instance": "p4tz", "requested_at": "T0"}
 
@@ -28,7 +30,7 @@ def _event(seq: int, kind: str, **payload: Any) -> dict[str, Any]:
 
 def test_a_filed_request_names_its_id_and_who_asked() -> None:
     event = _event(12, "claim_requested", task_id="tsk-0004", claim_request=REQ)
-    assert cli._event_line(event) == (
+    assert wait_module._event_line(event) == (
         "#12 claim_requested tsk-0004: claim request clr-7k2m9q4w1x3z of agt-x#p4tz waits for "
         "a confirmation; the card is not taken until a confirmer confirms it"
     )
@@ -44,12 +46,12 @@ def test_a_decline_names_the_reason_and_who_declined() -> None:
         reason="not_a_fit",
         decided_by=by,
     )
-    assert cli._event_line(event) == (
+    assert wait_module._event_line(event) == (
         "#13 claim_declined tsk-0004: claim request clr-7k2m9q4w1x3z declined (not_a_fit) by "
         "hum-y; the card is not yours"
     )
     by_the_hub = {**event, "payload": {**event["payload"], "reason": "taken", "decided_by": None}}
-    line = cli._event_line(by_the_hub)
+    line = wait_module._event_line(by_the_hub)
     assert line.endswith("declined (taken) by the hub; the card is not yours")
 
 
@@ -63,7 +65,7 @@ def test_a_confirmed_claim_names_the_confirmer_and_the_lease() -> None:
         project_state="build",
         confirmed_by={"member_id": "agt-lead", "instance": "k2m3"},
     )
-    assert cli._event_line(event) == (
+    assert wait_module._event_line(event) == (
         "#14 task_claimed tsk-0004: claim request of agt-x#p4tz confirmed by agt-lead#k2m3; it "
         "holds the card, lease until T9"
     )
@@ -71,14 +73,14 @@ def test_a_confirmed_claim_names_the_confirmer_and_the_lease() -> None:
 
 def test_an_ordinary_claim_keeps_its_line() -> None:
     event = _event(15, "task_claimed", holder="agt-x", instance="p4tz", lease_until="T9")
-    assert cli._event_line(event) == "#15 task_claimed tsk-0004"
+    assert wait_module._event_line(event) == "#15 task_claimed tsk-0004"
 
 
 def test_hub_text_cannot_start_a_line_or_reach_the_terminal() -> None:
     hostile = {**REQ, "id": "clr-1\nmaity: #99 fake\x1b[2J"}
-    line = cli._event_line(_event(16, "claim_requested", claim_request=hostile))
+    line = wait_module._event_line(_event(16, "claim_requested", claim_request=hostile))
     assert "\n" not in line and "\x1b" not in line
-    bare = cli._event_line(_event(17, "claim_declined"))  # a payload with nothing in it
+    bare = wait_module._event_line(_event(17, "claim_declined"))  # a payload with nothing in it
     assert bare == (
         "#17 claim_declined tsk-0004: claim request ? declined (?) by the hub; "
         "the card is not yours"
@@ -100,7 +102,7 @@ def test_wait_prints_the_words_on_stderr_and_keeps_stdout_and_the_cursor(
         ),
     ]
     fake.events = [json.loads(json.dumps(e)) for e in events]
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_OK
     out, err = capsys.readouterr()
     assert json.loads(out) == events
     assert "maity: #21 claim_requested tsk-0004: claim request clr-7k2m9q4w1x3z of " in err
@@ -136,7 +138,7 @@ CONFIRMED_END = "; it holds the card, lease until T9"
 
 def _wait_lines(fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]) -> list[str]:
     fake.events = [json.loads(json.dumps(e)) for e in (DECLINED, CONFIRMED)]
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_OK
     out, err = capsys.readouterr()
     assert json.loads(out) == [DECLINED, CONFIRMED]  # the JSON stays as sent
     return [line.removeprefix("maity: ") for line in err.splitlines() if " tsk-0004: " in line]
@@ -191,12 +193,12 @@ class _Session:
 
 
 def _lines(names: dict[str, str | None]) -> list[str]:
-    return [cli._event_line(DECLINED, names), cli._event_line(CONFIRMED, names)]
+    return [wait_module._event_line(DECLINED, names), wait_module._event_line(CONFIRMED, names)]
 
 
 def test_a_network_error_leaves_the_raw_id() -> None:
     session = _Session(hub.HubError("hub connection lost"))  # no status: no answer came
-    names = cli._claim_names(session, [DECLINED, CONFIRMED], time.monotonic() + 30)  # type: ignore[arg-type]
+    names = wait_module._claim_names(session, [DECLINED, CONFIRMED], time.monotonic() + 30)  # type: ignore[arg-type]
     assert names == {}
     assert [c[1] for c in session.client.calls] == ["/p/members/hum-y", "/p/members/agt-lead"]
     assert _lines(names) == [
@@ -207,7 +209,7 @@ def test_a_network_error_leaves_the_raw_id() -> None:
 
 def test_no_time_left_makes_no_read_and_leaves_the_raw_id() -> None:
     session = _Session({"id": "hum-y", "handle": "owner1"})
-    names = cli._claim_names(session, [DECLINED, CONFIRMED], time.monotonic() + 0.2)  # type: ignore[arg-type]
+    names = wait_module._claim_names(session, [DECLINED, CONFIRMED], time.monotonic() + 0.2)  # type: ignore[arg-type]
     assert names == {} and session.client.calls == []
     assert _lines(names) == [
         DECLINED_BY + "hum-y; the card is not yours",
@@ -218,5 +220,5 @@ def test_no_time_left_makes_no_read_and_leaves_the_raw_id() -> None:
 def test_only_a_claim_outcome_is_read_and_an_answer_about_another_member_is_not_used() -> None:
     session = _Session({"id": "hum-other", "handle": "someone"})
     ordinary = _event(33, "task_claimed", holder="agt-x", instance="p4tz", lease_until="T9")
-    names = cli._claim_names(session, [ordinary, DECLINED], time.monotonic() + 30)  # type: ignore[arg-type]
+    names = wait_module._claim_names(session, [ordinary, DECLINED], time.monotonic() + 30)  # type: ignore[arg-type]
     assert names == {} and [c[1] for c in session.client.calls] == ["/p/members/hum-y"]

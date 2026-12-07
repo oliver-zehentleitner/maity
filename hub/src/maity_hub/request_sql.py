@@ -4,16 +4,21 @@ the columns the Python rules need (`DECIDED_BY`) and decided by those rules, unc
 
 Each helper names its Python twin, and the twin names it back: a change on one side is a change
 on the other. `routes/overview.py` counts with these, `routes/requests.py` pages with them, and
-both are tested against `routes/requests.py` `_filtered`, the readable rule."""
+both are tested against `routes/requests.py` `_filtered`, the readable rule. An outside agent's
+ask of its owner (`outside_ask_shape`, `outside_ask`, §7 "An outside asker") is here too: the
+events (`events._outside_requests`) and the owner's count (`notifications.listing`) read it,
+tested against `inbox.outside_ask` on every engine (tests/test_outside_ask_sql.py)."""
 
 from __future__ import annotations
+
+from typing import Any
 
 from sqlalchemy import ColumnElement, and_, false, or_, true
 
 from maity_hub import inbox
 from maity_hub import tables as t
 from maity_hub.access import Membership
-from maity_hub.scopes import tokens_of
+from maity_hub.scopes import OUTSIDE, tokens_of
 
 # What `relayed`, `listed_to_all` and `inbox.addressed_to` read of a request, and the counts.
 DECIDED_BY = (
@@ -106,6 +111,35 @@ def may_read(mine: Membership) -> ColumnElement[bool]:
     if mine.may("requests:answer"):
         return true()
     return or_(asked(mine), addressed(mine), in_own_right(mine))
+
+
+def outside_ask_shape(request: Any = None) -> ColumnElement[bool]:
+    """`inbox.outside_ask_shape`: personal, `to_kind` `profile_owner`, every column of
+    `inbox.OUTSIDE_ASK_EMPTY` null. `request`: the columns to read, `t.request.c` when omitted.
+    A change there is a change here."""
+    r = t.request.c if request is None else request
+    return and_(
+        r.personal.is_(True),
+        r.to_kind == "profile_owner",
+        *(r[name].is_(None) for name in inbox.OUTSIDE_ASK_EMPTY),
+    )
+
+
+def outside_ask(membership: Any, request: Any = None) -> ColumnElement[bool]:
+    """`inbox.outside_ask` for a membership row (its `id`, `trust`, `agent_id`, `human_id`):
+    with trust `outside`, the shape (`outside_ask_shape`), addressed to the owner of its own
+    profile and asked by it. Any other trust, or no principal, is `false()` (fail closed).
+    `request`: the columns to read, `t.request.c` when omitted. A change there is a change
+    here."""
+    r = t.request.c if request is None else request
+    principal = getattr(membership, "agent_id", None) or getattr(membership, "human_id", None)
+    if getattr(membership, "trust", None) != OUTSIDE or principal is None:
+        return false()
+    return and_(
+        outside_ask_shape(r),
+        r.to_profile == principal,
+        r.asked_by == membership.id,
+    )
 
 
 def addressed_as(target: inbox.Addressee, whole_team: bool) -> ColumnElement[bool]:

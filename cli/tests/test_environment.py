@@ -13,6 +13,7 @@ import pytest
 from conftest import posix
 
 from maity import cli, environment, state
+from maity import session as session_module
 
 ID = re.compile(r"^[hw]-[0-9a-f]{12}$")
 
@@ -55,7 +56,7 @@ def test_two_processes_racing_keep_one_secret(tmp_path: Path) -> None:
 def test_resume_declares_the_environment_and_prints_no_id(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
     body = fake.signed()[-1].json()
     declared = body["environment"]
     assert set(declared) == {"home", "workspace"} and all(ID.match(v) for v in declared.values())
@@ -77,7 +78,7 @@ def test_a_refused_field_fails_the_resume_once(
                                "details": {"fields": {refused: "extra_forbidden"}}}}  # fmt: skip
 
     fake.routes[("POST", "/api/v1/me/resume")] = resume
-    assert cli.main(["resume"]) != cli.EXIT_OK
+    assert cli.main(["resume"]) != session_module.EXIT_OK
     assert len(calls) == 1 and "environment" in calls[0].json()
 
 

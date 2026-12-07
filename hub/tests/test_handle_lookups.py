@@ -1,0 +1,229 @@
+"""Every handle lookup that maps stored ids to handles goes through `views.handles_of`
+(tsk-fed9tb4w4gjh), and each shows the same handle it showed with its own query: the stored
+handle of the row, for a live member, a human who left the project, a deleted account and a
+deleted agent profile alike (their rows stay, §2.9, §6.3), and nothing for an id that names no
+row. Where the caller keeps an order (`policy.own_agents`), it is the stored order."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, select, update
+
+from maity_hub import claim_requests, clock, invitations, limit_overrides, outsiders, policy
+from maity_hub import tables as t
+from maity_hub.jourfixe import rounds
+from maity_hub.routes import requests as request_routes
+from maity_hub.views import confirmed_by_of
+from tests import factory
+
+
+class World(SimpleNamespace):
+    live: str  # a member's human id
+    left: str  # a human whose membership ended
+    deleted: str  # a deleted account
+    agent: str  # a deleted agent profile
+    members: dict[str, int]  # principal id → membership id
+    handles: dict[str, str]  # principal id → handle, read straight from its row
+
+
+@pytest.fixture
+def world(migrated: Engine) -> World:
+    project_id = factory.project(migrated, "lookups")
+    live = factory.human(migrated, "lookup-live")
+    left = factory.human(migrated, "lookup-left")
+    deleted = factory.human(migrated, "lookup-deleted")
+    members = {
+        live: factory.membership(migrated, project_id, "owner", human_id=live),
+        left: factory.membership(migrated, project_id, "member", human_id=left),
+        deleted: factory.membership(migrated, project_id, "member", human_id=deleted),
+    }
+    stored = factory.agent(migrated, project_id, live, "coder")
+    members[stored.agent_id] = stored.membership_id
+    now = clock.now()
+    m = t.membership.c
+    with migrated.begin() as conn:
+        gone = [members[left], members[deleted], stored.membership_id]
+        conn.execute(update(t.membership).where(m.id.in_(gone)).values(active=None))
+        conn.execute(update(t.human).where(t.human.c.id == deleted).values(deleted_at=now))
+        conn.execute(
+            update(t.agent_profile)
+            .where(t.agent_profile.c.id == stored.agent_id)
+            .values(handle="lookup-agent", deleted_at=now, live=None)
+        )
+        handles = dict(conn.execute(select(t.human.c.id, t.human.c.handle)).all())
+        handles.update(
+            dict(conn.execute(select(t.agent_profile.c.id, t.agent_profile.c.handle)).all())
+        )
+    return World(
+        live=live, left=left, deleted=deleted, agent=stored.agent_id, members=members,
+        handles=handles,
+    )  # fmt: skip
+
+
+def _everyone(world: World) -> list[str]:
+    return [world.live, world.left, world.deleted, world.agent]
+
+
+def test_a_claim_decider_is_named_by_its_handle(migrated: Engine, world: World) -> None:
+    with migrated.connect() as conn:
+        for principal in _everyone(world):
+            shown = claim_requests._handle_of(conn, world.members[principal])
+            assert shown == world.handles[principal], principal
+
+
+def test_an_outsider_is_named_by_its_handle(migrated: Engine, world: World) -> None:
+    with migrated.connect() as conn:
+        for human_id in (world.live, world.left, world.deleted):
+            assert outsiders._handle(conn, human_id) == world.handles[human_id]
+
+
+def test_own_agents_shows_the_handles_in_the_stored_order(migrated: Engine, world: World) -> None:
+    stored = [world.deleted, "hum-nobody", world.live, world.left]
+    with migrated.connect() as conn:
+        shown = policy.own_agents_shown(conn, {policy.OWNERS_OF: stored})
+    assert shown == {
+        policy.OWNERS_OF: [world.handles[world.deleted], world.handles[world.live],
+                           world.handles[world.left]],
+    }  # fmt: skip
+
+
+def test_a_limit_override_names_its_setter(migrated: Engine, world: World) -> None:
+    rows: dict[str, Any] = {
+        "a": SimpleNamespace(updated_by=world.live),
+        "b": SimpleNamespace(updated_by=world.deleted),
+        "c": SimpleNamespace(updated_by=None),
+        "d": SimpleNamespace(updated_by="hum-nobody"),
+    }
+    with migrated.connect() as conn:
+        handles = limit_overrides._handles(conn, rows)
+    assert handles == {w: world.handles[w] for w in (world.live, world.deleted)}
+
+
+def test_an_invitation_by_handle_shows_the_current_handle(migrated: Engine, world: World) -> None:
+    rows = [
+        SimpleNamespace(id="inv-1", invitee_id=world.live),
+        SimpleNamespace(id="inv-2", invitee_id=world.deleted),
+        SimpleNamespace(id="inv-3", invitee_id=None),
+        SimpleNamespace(id="inv-4", invitee_id="hum-nobody"),
+    ]
+    with migrated.connect() as conn:
+        assert invitations.handles_now(conn, rows) == {
+            "inv-1": world.handles[world.live],
+            "inv-2": world.handles[world.deleted],
+        }
+
+
+def test_a_jour_fixe_round_names_each_member(migrated: Engine, world: World) -> None:
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.membership).where(t.membership.c.id.in_(world.members.values()))
+        ).all()
+        who = rounds._who(conn, list(rows))
+    for principal in _everyone(world):
+        entry = who[world.members[principal]]
+        assert entry["member_id"] == principal
+        assert entry["kind"] == ("agent" if principal.startswith("agt-") else "human")
+        assert entry["handle"] == world.handles[principal], principal
+
+
+def test_a_confirmed_repository_names_the_confirming_human(migrated: Engine, world: World) -> None:
+    projects = [
+        SimpleNamespace(
+            id="p1", repository_owner_confirmed=True, repository_confirmed_by=world.live
+        ),
+        SimpleNamespace(
+            id="p2", repository_owner_confirmed=True, repository_confirmed_by=world.deleted
+        ),
+        SimpleNamespace(
+            id="p3", repository_owner_confirmed=False, repository_confirmed_by=world.left
+        ),
+        SimpleNamespace(id="p4", repository_owner_confirmed=True, repository_confirmed_by=None),
+        SimpleNamespace(
+            id="p5", repository_owner_confirmed=True, repository_confirmed_by="hum-nobody"
+        ),
+    ]
+    with migrated.connect() as conn:
+        assert confirmed_by_of(conn, projects) == {
+            "p1": {"id": world.live, "handle": world.handles[world.live]},
+            "p2": {"id": world.deleted, "handle": world.handles[world.deleted]},
+            "p3": None,
+            "p4": None,
+            "p5": None,
+        }
+
+
+def test_a_request_s_asker_is_named_by_its_handle(migrated: Engine, world: World) -> None:
+    rows = [
+        SimpleNamespace(id="r-agent", asked_by=world.members[world.agent], asked_by_human=None),
+        SimpleNamespace(id="r-left", asked_by=world.members[world.left], asked_by_human=None),
+        SimpleNamespace(id="r-inviter", asked_by=None, asked_by_human=world.deleted),
+        SimpleNamespace(id="r-live-inviter", asked_by=None, asked_by_human=world.live),
+        SimpleNamespace(id="r-nobody", asked_by=None, asked_by_human="hum-nobody"),
+    ]
+    with migrated.connect() as conn:
+        assert request_routes._asker_handles(conn, rows) == {
+            "r-agent": world.handles[world.agent],
+            "r-left": world.handles[world.left],
+            "r-inviter": world.handles[world.deleted],
+            "r-live-inviter": world.handles[world.live],
+            "r-nobody": "",
+        }
+
+
+def test_the_lookups_send_no_more_statements_than_their_own_queries_did(
+    migrated: Engine, world: World
+) -> None:
+    """One statement per kind of id (human, agent profile), as each copy's own query sent; a
+    lookup with no id sends none (the repository confirmation's empty `IN` sent one before).
+    Counted with `tests/statements.py` on an open connection, so no check-out ping counts."""
+    from tests.statements import count_statements
+
+    unconfirmed = [SimpleNamespace(id="p", repository_owner_confirmed=False,
+                                   repository_confirmed_by=None)]  # fmt: skip
+    confirmed = [SimpleNamespace(id="p", repository_owner_confirmed=True,
+                                 repository_confirmed_by=world.live)]  # fmt: skip
+    asked = [
+        SimpleNamespace(id="r1", asked_by=world.members[world.agent], asked_by_human=None),
+        SimpleNamespace(id="r2", asked_by=None, asked_by_human=world.live),
+    ]
+    with migrated.connect() as conn:
+        rows = list(
+            conn.execute(
+                select(t.membership).where(t.membership.c.id.in_(world.members.values()))
+            ).all()
+        )
+        calls = {
+            "claim decider (its membership, then the handle)": (
+                lambda: claim_requests._handle_of(conn, world.members[world.agent]),
+                2,
+            ),
+            "outsider": (lambda: outsiders._handle(conn, world.live), 1),
+            "own_agents": (
+                lambda: policy.own_agents_shown(conn, {policy.OWNERS_OF: [world.live]}),
+                1,
+            ),
+            "limit override setters": (
+                lambda: limit_overrides._handles(
+                    conn, {"a": SimpleNamespace(updated_by=world.live)}
+                ),
+                1,
+            ),
+            "invitation handles": (
+                lambda: invitations.handles_now(
+                    conn, [SimpleNamespace(id="i", invitee_id=world.live)]
+                ),
+                1,
+            ),
+            "jour fixe members (humans, agents)": (lambda: rounds._who(conn, rows), 2),
+            "confirmed repository": (lambda: confirmed_by_of(conn, confirmed), 1),
+            "no confirmed repository": (lambda: confirmed_by_of(conn, unconfirmed), 0),
+            "askers (two membership joins, the inviters)": (
+                lambda: request_routes._asker_handles(conn, asked),
+                3,
+            ),
+        }
+        sent = {name: count_statements(migrated, call) for name, (call, _) in calls.items()}
+    assert sent == {name: most for name, (_, most) in calls.items()}

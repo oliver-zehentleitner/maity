@@ -42,6 +42,9 @@ def cursor(at: datetime, row_id: str, bound: str | None = None) -> str:
 
 
 def uncursor(text: str, bound: str | None = None) -> tuple[datetime, str]:
+    """The (`at`, `row_id`) of `cursor`, `at` in UTC. A text that is no such cursor is
+    `invalid`, a time without a zone or out of range in UTC included: bound to a query or
+    compared with a stored time, either failed as a 500 (tsk-vve8mbd2hh9x)."""
     try:
         iso, row_id, *rest = decode_cursor(text)
         if rest != ([bound] if bound is not None else []):
@@ -50,8 +53,13 @@ def uncursor(text: str, bound: str | None = None) -> tuple[datetime, str]:
         # name, a handle), so its length is theirs to judge, not the id column's.
         if not _bindable(str(row_id)):
             raise ValueError
-        return datetime.fromisoformat(iso), str(row_id)
-    except (ValueError, TypeError):
+        at = datetime.fromisoformat(iso)
+        if at.tzinfo is None:
+            raise ValueError  # the hub stores UTC only: a naive time is no cursor it gave
+        # In UTC here, as the column stores it: a zone that moves the time out of the
+        # datetime range (year 1 at +14:00) is refused, not left to the query's binding.
+        return at.astimezone(UTC), str(row_id)
+    except (ValueError, TypeError, OverflowError):
         raise invalid({"cursor": "invalid"}) from None
 
 

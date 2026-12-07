@@ -11,7 +11,8 @@ from conftest import git
 from maity_runner import cli as runner_cli
 from maity_runner import config, operate, scratch, serve, supervisor, tmux, workspace
 
-from maity import cli, hub, state
+from maity import hub, state
+from maity import session as session_module
 
 CONFIG = """\
 [hub]
@@ -63,12 +64,14 @@ def test_logs_by_agent_handle(tmp_path: Path, capsysbinary: pytest.CaptureFixtur
 
 def test_logs_of_an_unknown_placement_is_refused(tmp_path: Path) -> None:
     path = setup(tmp_path)
-    assert runner_cli.main(["logs", "agent-z", "--config", str(path)]) == cli.EXIT_USAGE
+    assert runner_cli.main(["logs", "agent-z", "--config", str(path)]) == session_module.EXIT_USAGE
 
 
 def test_approve_needs_the_setting(tmp_path: Path) -> None:
     path = setup(tmp_path)
-    assert runner_cli.main(["approve", "plc-0003", "--config", str(path)]) == cli.EXIT_USAGE
+    assert (
+        runner_cli.main(["approve", "plc-0003", "--config", str(path)]) == session_module.EXIT_USAGE
+    )
 
 
 def test_a_held_placement_starts_after_approve(tmp_path: Path) -> None:
@@ -95,7 +98,7 @@ def test_stop_all_is_refused_while_the_service_runs(tmp_path: Path) -> None:
     path = setup(tmp_path)
     lock = serve.hold_lock(tmp_path / "st")
     try:
-        assert runner_cli.main(["stop-all", "--config", str(path)]) == cli.EXIT_USAGE
+        assert runner_cli.main(["stop-all", "--config", str(path)]) == session_module.EXIT_USAGE
     finally:
         lock.close()
 
@@ -158,7 +161,7 @@ def test_gc_runs_no_hook_of_the_clone(tmp_path: Path) -> None:
 
 def test_gc_needs_revoked_or_scratch(tmp_path: Path) -> None:
     path = setup(tmp_path)
-    assert runner_cli.main(["gc", "--config", str(path)]) == cli.EXIT_USAGE
+    assert runner_cli.main(["gc", "--config", str(path)]) == session_module.EXIT_USAGE
 
 
 def test_workspace_claim(tmp_path: Path) -> None:
@@ -175,7 +178,7 @@ def test_workspace_claim(tmp_path: Path) -> None:
     assert workspace.records(cfg.state_dir)[str(clone.resolve())]["agent"] == "agt-h"
     again = ["workspace", "claim", "maity/agent-h", "--agent", "agt-x",
              "--config", str(path)]  # fmt: skip
-    assert runner_cli.main(again) == cli.EXIT_USAGE
+    assert runner_cli.main(again) == session_module.EXIT_USAGE
     assert runner_cli.main([*again, "--force"]) == 0
 
 
@@ -184,7 +187,7 @@ def test_workspace_claim_refuses_a_path_outside(tmp_path: Path) -> None:
     code = runner_cli.main(
         ["workspace", "claim", "../x", "--agent", "agt-h", "--config", str(path)]
     )
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
 
 
 # --- review round: gc never runs the clone's code, never removes what it could not read ----
@@ -367,7 +370,7 @@ def test_gc_yes_is_refused_while_the_service_runs(
         code = runner_cli.main(["gc", "--revoked", "--yes", "--config", str(path)])
     finally:
         lock.close()
-    assert code == cli.EXIT_USAGE and place.path.exists()
+    assert code == session_module.EXIT_USAGE and place.path.exists()
 
 
 def test_logs_on_a_terminal_show_escapes_instead_of_running_them(
@@ -552,11 +555,11 @@ def test_gc_scratch_keeps_every_scratch_unless_the_hub_gave_a_whole_list(
     # A failed read is never "nothing active": gc refuses.
     _hub_answers(monkeypatch, hub.HubError("401 credential_revoked", code="credential_revoked",
                                            status=401))  # fmt: skip
-    assert runner_cli.main(argv) == cli.EXIT_USAGE
+    assert runner_cli.main(argv) == session_module.EXIT_USAGE
     assert "cannot ask the hub which placements are active" in capsys.readouterr().err
     # An answer that is not a list refuses too.
     _hub_answers(monkeypatch, {"items": None})
-    assert runner_cli.main(argv) == cli.EXIT_USAGE
+    assert runner_cli.main(argv) == session_module.EXIT_USAGE
     assert "did not answer with a list" in capsys.readouterr().err
     # One item it cannot read: every scratch is kept.
     _hub_answers(monkeypatch, {"items": [{"id": "not-a-placement"}]})

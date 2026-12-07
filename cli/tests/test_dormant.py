@@ -10,6 +10,7 @@ import pytest
 from test_onboarding import packet
 
 from maity import cli, onboarding, state
+from maity import session as session_module
 
 ME = "/api/v1/me"
 
@@ -53,7 +54,7 @@ def test_the_command_patches_me_and_says_what_the_hub_stored(
 ) -> None:
     _instance(joined)
     fake.routes[("PATCH", ME)] = lambda seen: (200, _member(dormant))
-    assert cli.main(["dormant", *flags]) == cli.EXIT_OK
+    assert cli.main(["dormant", *flags]) == session_module.EXIT_OK
     assert [r.json() for r in fake.signed() if r.path == ME] == [{"dormant": sent}]
     assert capsys.readouterr().out == line
 
@@ -64,7 +65,7 @@ def test_the_line_follows_the_answer_not_the_request(
     """A sibling's state is not this instance's: only the entry for this instance counts."""
     _instance(joined, "k7mq")
     fake.routes[("PATCH", ME)] = lambda seen: (200, _member(ASLEEP))
-    assert cli.main(["dormant"]) == cli.EXIT_OK
+    assert cli.main(["dormant"]) == session_module.EXIT_OK
     assert capsys.readouterr().out == "awake\n"
 
 
@@ -86,7 +87,9 @@ def test_without_its_own_entry_no_state_and_no_address_is_printed(
     if stored:
         _instance(joined, stored)
     fake.routes[("PATCH", ME)] = lambda seen: (200, answer)
-    assert cli.main(["dormant"]) == cli.EXIT_OK  # the hub stored it; the call did not fail
+    assert (
+        cli.main(["dormant"]) == session_module.EXIT_OK
+    )  # the hub stored it; the call did not fail
     out, err = capsys.readouterr()
     assert out == ""
     assert "the hub's answer does not show this instance; run `maity resume`" in err
@@ -97,7 +100,7 @@ def test_json_prints_the_answer(
 ) -> None:
     _instance(joined)
     fake.routes[("PATCH", ME)] = lambda seen: (200, _member(None))
-    assert cli.main(["dormant", "--off", "--json"]) == cli.EXIT_OK
+    assert cli.main(["dormant", "--off", "--json"]) == session_module.EXIT_OK
     assert '"label": "agent-b#wqe2"' in capsys.readouterr().out
 
 
@@ -107,7 +110,7 @@ def test_json_without_its_own_entry_prints_the_answer_and_the_hint(
     """The answer still goes to stdout for a script; the hint goes to stderr."""
     _instance(joined, "zz99")
     fake.routes[("PATCH", ME)] = lambda seen: (200, _member(None))
-    assert cli.main(["dormant", "--json"]) == cli.EXIT_OK
+    assert cli.main(["dormant", "--json"]) == session_module.EXIT_OK
     out, err = capsys.readouterr()
     assert '"label": "agent-b#wqe2"' in out
     assert "the hub's answer does not show this instance; run `maity resume`" in err

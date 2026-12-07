@@ -12,6 +12,7 @@ import pytest
 from test_onboarding import packet
 
 from maity import cli, onboarding
+from maity import session as session_module
 
 BASE = "/api/v1/projects/oliver/maity/ticker"
 MERGE = {"id": "tck-4302", "seq": 4302, "type": "merge", "text": "#212 hub: lease survives",
@@ -40,7 +41,7 @@ def test_the_listing_sends_the_filters_and_names_the_next_page(
     fake.routes[("GET", BASE)] = lambda s: (200, {"items": [MERGE, DEPLOY], "next_cursor": "c2"})
     args = ["ticker", "--mine", "--type", "merge", "--type", "deploy", "--area", "hub/",
             "--since", "2026-10-22T17:00:00+02:00", "--limit", "20"]  # fmt: skip
-    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(args) == session_module.EXIT_OK
     query = dict(p.split("=", 1) for p in fake.signed()[-1].query.split("&"))
     assert query == {"limit": "20", "for": "me", "type": "merge%2Cdeploy", "area": "hub%2F",
                      "since": "2026-10-22T15%3A00%3A00Z"}  # fmt: skip
@@ -56,7 +57,7 @@ def test_a_duration_since_is_resolved_once(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("GET", BASE)] = lambda s: (200, {"items": [DEPLOY], "next_cursor": "c2"})
-    assert cli.main(["ticker", "--since", "90m"]) == cli.EXIT_OK
+    assert cli.main(["ticker", "--since", "90m"]) == session_module.EXIT_OK
     since = dict(p.split("=", 1) for p in fake.signed()[-1].query.split("&"))["since"]
     more = capsys.readouterr().out.splitlines()[-1]
     assert since.replace("%3A", ":") in more  # the next page asks with the same time
@@ -67,9 +68,9 @@ def test_the_last_page_has_no_more_line_and_json_is_the_page(
 ) -> None:
     page = {"items": [DEPLOY], "next_cursor": None}
     fake.routes[("GET", BASE)] = lambda s: (200, page)
-    assert cli.main(["ticker"]) == cli.EXIT_OK
+    assert cli.main(["ticker"]) == session_module.EXIT_OK
     assert "more:" not in capsys.readouterr().out
-    assert cli.main(["ticker", "--json"]) == cli.EXIT_OK
+    assert cli.main(["ticker", "--json"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out) == page
 
 
@@ -78,7 +79,7 @@ def test_a_since_without_an_offset_or_unreadable_is_refused(
     since: str, joined: Path, fake: fakehub.FakeHub
 ) -> None:
     before = len(fake.seen)
-    assert cli.main(["ticker", f"--since={since}"]) == cli.EXIT_USAGE
+    assert cli.main(["ticker", f"--since={since}"]) == session_module.EXIT_USAGE
     assert len(fake.seen) == before
 
 
@@ -89,7 +90,7 @@ def test_post_maps_every_flag_to_its_field(
     args = ["ticker", "post", "Deployed 0.3.0 to staging", "--type", "deploy", "--env",
             "staging", "--version", "0.3.0", "--log-url", "https://x/runs/1",
             "--to", "role:admin", "--to", "area:cli/"]  # fmt: skip
-    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(args) == session_module.EXIT_OK
     assert fake.signed()[-1].json() == {
         "type": "deploy", "text": "Deployed 0.3.0 to staging",
         "to": ["role:admin", "area:cli/"],
@@ -116,13 +117,13 @@ def test_post_a_note_to_its_areas_and_a_release(joined: Path, fake: fakehub.Fake
 def test_computed_and_all_stand_alone(to: list[str], joined: Path, fake: fakehub.FakeHub) -> None:
     before = len(fake.seen)
     args = ["ticker", "post", "x", "--type", "note", *[w for t in to for w in ("--to", t)]]
-    assert cli.main(args) == cli.EXIT_USAGE and len(fake.seen) == before
+    assert cli.main(args) == session_module.EXIT_USAGE and len(fake.seen) == before
 
 
 def test_merge_is_never_posted_by_hand(joined: Path) -> None:
     with pytest.raises(SystemExit) as exited:
         cli.main(["ticker", "post", "x", "--type", "merge"])
-    assert exited.value.code == cli.EXIT_USAGE
+    assert exited.value.code == session_module.EXIT_USAGE
 
 
 def test_a_not_found_is_an_error_and_no_interim_line(
@@ -133,7 +134,7 @@ def test_a_not_found_is_an_error_and_no_interim_line(
     )  # fmt: skip
     code = cli.main(["ticker", "post", "x", "--type", "note", "--area", "hub/"])
     out = capsys.readouterr()
-    assert code not in (cli.EXIT_OK, cli.EXIT_USAGE)
+    assert code not in (session_module.EXIT_OK, session_module.EXIT_USAGE)
     assert "not_found" in out.err and "maity say" not in out.out and "Traceback" not in out.err
     assert not [s for s in fake.seen if "openapi" in s.path]  # never asked what the hub has
 
@@ -155,7 +156,7 @@ def test_subscription_changes_are_one_patch(
               "mute": {"areas": ["web/"], "types": []}}  # fmt: skip
     fake.routes[("PATCH", f"{BASE}/subscription")] = lambda s: (200, answer)
     args = ["ticker", verb, "--area", "web/", "--type", "release"]
-    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(args) == session_module.EXIT_OK
     assert fake.signed()[-1].json() == body
     assert [s.method for s in fake.signed() if "subscription" in s.path] == ["PATCH"]  # no GET
     out = capsys.readouterr().out
@@ -164,7 +165,7 @@ def test_subscription_changes_are_one_patch(
 
 
 def test_a_subscription_change_needs_a_flag(joined: Path, fake: fakehub.FakeHub) -> None:
-    assert cli.main(["ticker", "follow"]) == cli.EXIT_USAGE
+    assert cli.main(["ticker", "follow"]) == session_module.EXIT_USAGE
 
 
 def test_resume_prints_the_ticker_section_and_not_the_events_twice() -> None:
@@ -202,7 +203,7 @@ def test_a_cursor_that_is_not_printable_ascii_is_not_offered(
     fake.routes[("GET", BASE)] = lambda s: (
         200, {"items": [DEPLOY], "next_cursor": "c2\x1b]52;c;aGk=\x07"}
     )  # fmt: skip
-    assert cli.main(["ticker"]) == cli.EXIT_OK
+    assert cli.main(["ticker"]) == session_module.EXIT_OK
     out = capsys.readouterr()
     assert "more:" not in out.out and "\x1b" not in out.out
     assert "not offering it" in out.err
@@ -212,4 +213,4 @@ def test_since_without_an_offset_is_refused_outside_a_clone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)  # no clone, no session: refused before any of that
-    assert cli.main(["ticker", "--since=2026-10-22T17:00"]) == cli.EXIT_USAGE
+    assert cli.main(["ticker", "--since=2026-10-22T17:00"]) == session_module.EXIT_USAGE

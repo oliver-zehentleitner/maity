@@ -1142,7 +1142,7 @@ would decide what the contract says no one decides.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); the functional review A2823 of #2268 (the read mark of an owner who joins); the maintainer's and the lead's go of 2026-12-02 (its asks of its own owner as personal requests, card tsk-rgx0h4k2gzjx); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §7 "Personal requests" ("An outside asker"), §8.2, §8.6, §9.1, §9.2, §20.2
+**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); the functional review A2823 of #2268 (the read mark of an owner who joins); the maintainer's and the lead's go of 2026-12-02 (its asks of its own owner as personal requests, card tsk-rgx0h4k2gzjx); audit card tsk-dd1epavb0306 (the SQL copies of its asks in `request_sql`); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §7 "Personal requests" ("An outside asker"), §8.2, §8.6, §9.1, §9.2, §20.2
 **Revisit when:** the claim request of §6.5 is built and gives such an agent cards of its own choosing; the outsider's own read view gains memory, messages or the project's requests; such an agent is to take part in a jour fixe or a group chat, to ask anyone but its own owner, to answer, forward or claim a request, to ask with a member-only field (`task_id`, `action`, `on_behalf_of`, `urgent`, a `contract`), or to link forge items; its direct chat is to admit anyone besides its own owner, or attachments; the owner's redaction in that chat is decided (after the launch); the outsiders' own quota or block (§3.1) is built, which the open-join cap then reads; or the security label becomes settable through the API, whose edit path the release already covers
 **See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-25
 **See:** memory.md#an-outsiders-agent-reads-and-writes-no-memory-of-the-project — d8275bae-25a1-40be-bc17-c5e42342261c — as of 2026-11-25
@@ -1294,10 +1294,20 @@ profile, asked by this membership in its own name, no proposal, placement, organ
 takeover or claim notice): `_project_request` answers it `not_found` for every other request,
 the withdraw route lets it withdraw that one, `may_see` replays it, and the resume packet lists
 those alone. Its events go through the gate of the events too: `events._outside_requests` reads
-once per batch which request events name its own asks, by the same shape in SQL, and
+once per batch which request events name its own asks, by the same rule in SQL
+(`request_sql.outside_ask`, beside the other request rules there, its shape
+`outside_ask_shape` read by the owner's count too, both built from the one column list
+`inbox.OUTSIDE_ASK_EMPTY` and tested against the Python rule on every engine; tsk-dd1epavb0306), and
 `_outside_reads` lets through only those; the audience and the ids-only payload stay §7's. The
 owner answers through the account routes, unchanged, and the asks stay personal when the owner
-joins, as the chat stays theirs.
+joins, as the chat stays theirs. The two SQL readers differ on purpose in their membership
+half, not in the shape: the outsider's read takes its own membership as the asker and needs
+no `active` term, since a removed membership resolves no caller (`access.membership`); the
+owner's count (`listing._open_personal`) takes any membership of the profile as the asker and
+the profile's current membership (`active` true) as the one whose trust and visibility decide,
+because it counts what the owner's dashed tab lists (`docs/api.md` §18.2). An ask whose
+profile has no current membership there counts in `counts.inbox` alone; that is the contract,
+not a gap between the copies (audit card tsk-dd1epavb0306).
 **Rejected:** an audience rule of its own for these events: §7's personal-request audience
 (the asking instance, the owner while a member, ids and status only) already says who reads
 them, and a second rule would have to be kept in step with it. Opening the project's request
