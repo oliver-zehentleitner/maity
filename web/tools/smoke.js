@@ -9125,6 +9125,135 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
   }
 
+  // The board's cards are the groups' answers merged by id, the first one kept, in the groups' order
+  // (tsk-hvxezr925rq5): the open groups as the board names them, then done, then cancelled, each group's
+  // cards as it answered them. A column orders its own cards (byOrder), so the merged order shows where
+  // the board lists its cards unsorted: the opened card's Related picker. Each group answers cards of its
+  // own here (tsk-mo…), and some ids are answered twice with another title and status, so the one kept is
+  // told by its title in the picker and by the column it stands in. Pinned for the first draw (each open
+  // group's first page), the whole read, the open groups' cards a failed closed read hands over, and a
+  // read whose open group failed after its first page; the failures' words with them.
+  {
+    const moAll = win.Maity.api.getAll, moGet = win.Maity.api.get;
+    const moT6 = await moGet("/projects/maintainer/maity/tasks/tsk-0006");
+    const moDone = (await moGet("/projects/maintainer/maity/tasks?status=done")).items[0];
+    const moAt = new Date(Date.now() - 3600000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    // A card named by who answered it: an open one from tsk-0006, a closed one from a done card.
+    const moCard = (id, from, status) => (status === "done" || status === "cancelled"
+      ? Object.assign({}, moDone, { id: "tsk-mo" + id, title: id + " from " + from, status, closed_at: moAt,
+        parent: null, depends_on: [], ships_with: [], related: [], children: null })
+      : Object.assign({}, moT6, { id: "tsk-mo" + id, title: id + " from " + from, status, kind: "task", closed_at: null,
+        parent: null, depends_on: [], ships_with: [], related: [], children: null }));
+    // Each open group's first page, and the cards of its later pages; x1 to x5 are answered twice.
+    const moFirst = {
+      proposed: [moT6, moCard("p1", "proposed", "proposed"), moCard("x1", "proposed", "proposed")],
+      open: [moCard("x1", "open", "open"), moCard("o1", "open", "open")],
+      in_progress: [moCard("n1", "in_progress", "open")],
+      "blocked,review": [moCard("r1", "blocked,review", "proposed")],
+    };
+    const moLater = {
+      proposed: [moCard("x2", "proposed", "proposed")],
+      open: [moCard("x2", "open", "open"), moCard("x3", "open", "open")],
+      in_progress: [moCard("x3", "in_progress", "proposed")],
+      "blocked,review": [moCard("x4", "blocked,review", "proposed")],
+    };
+    const moClosed = {
+      done: [moCard("x4", "done", "done"), moCard("d1", "done", "done"), moCard("x5", "done", "done")],
+      cancelled: [moCard("x5", "cancelled", "cancelled"), moCard("c1", "cancelled", "cancelled")],
+    };
+    // An open group hands over its first page, with more to follow, and is held until released; then
+    // it answers every page, or (moFailGroup) fails. The closed columns answer at once, or (moClosedFails)
+    // fail at once. No card changed while read.
+    let moWait = [], moFailGroup = null, moClosedFails = false;
+    win.Maity.api.getAll = (p, first) => {
+      const m = /^\/projects\/maintainer\/maity\/tasks\?status=([a-z_,]+)$/.exec(p);
+      const g = m && moFirst[m[1]] ? m[1] : null;
+      if (!g) return moAll(p, first);
+      if (first) Promise.resolve().then(() => first(moFirst[g].slice(), true));
+      return new Promise((res, rej) => {
+        moWait.push(() => (g === moFailGroup ? rej(new win.Maity.api.ApiError("hub unreachable", 0, p))
+          : res({ items: moFirst[g].concat(moLater[g]), next_cursor: null })));
+      });
+    };
+    win.Maity.api.get = (p, ...rest) => {
+      if (/[?&]order=updated/.test(p)) return Promise.resolve({ items: [], next_cursor: null });
+      const m = /^\/projects\/maintainer\/maity\/tasks\?status=(done|cancelled)&closed_after=/.exec(p);
+      if (!m) return moGet(p, ...rest);
+      return moClosedFails ? Promise.reject(new Error("hub unreachable")) : Promise.resolve({ items: moClosed[m[1]].slice(), next_cursor: null });
+    };
+    const moBoard = async () => {
+      moWait = [];
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/tasks/tsk-0006"); for (let k = 0; k < 8; k++) await tick();
+    };
+    const moRelease = async () => { moWait.splice(0).forEach((f) => f()); for (let k = 0; k < 8; k++) await tick(); };
+    const moColumn = (st) => main.querySelectorAll("section.column").find((col) => col.getAttribute("data-status") === st);
+    const moLine = (st) => { const l = moColumn(st) && moColumn(st).querySelector(".open-read"); return l ? text(l) : null; };
+    const moCount = (st) => !!moColumn(st) && !!moColumn(st).querySelector(".column-head .count");
+    const moRegion = () => { const l = main.querySelector(".open-read-status"); return l && !l.hidden ? text(l) : null; };
+    // The Related picker of the opened card: the board's other cards as it holds them, in its order,
+    // each by its title (the picker says "<id> · <title>").
+    const moListed = () => {
+      const sel = byId("card-related-tsk-0006");
+      return sel ? sel.querySelectorAll("option").filter((o) => (o.getAttribute("value") || "").startsWith("tsk-mo")).map((o) => text(o).split(" · ")[1]) : null;
+    };
+    // The column each card answered twice stands in.
+    const moStands = () => ["x1", "x2", "x3", "x4", "x5"].map((id) => {
+      const col = main.querySelectorAll("section.column").find((c) => c.querySelectorAll("article.card").some((a) => a.attrs["data-card"] === "tsk-mo" + id));
+      return id + ":" + (col ? col.getAttribute("data-status") : "-");
+    }).join(" ");
+    const moSaid = "More cards of the open columns could not be read: hub unreachable";
+    const moClosedSaid = "The closed cards could not be read: hub unreachable";
+
+    // The first draw: the open groups' first pages in the groups' order; x1 is the proposed group's.
+    await moBoard();
+    const moEarly = { held: moWait.length, listed: moListed(), stands: moStands() };
+    expect(moEarly.held === 4
+      && JSON.stringify(moEarly.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "o1 from open", "n1 from in_progress", "r1 from blocked,review"])
+      && moEarly.stands === "x1:proposed x2:- x3:- x4:- x5:-",
+      "board: the first draw merges the open groups' first pages in the groups' order, a card answered twice kept as the first group has it " + JSON.stringify(moEarly));
+    // The whole read: every open group's pages, then done, then cancelled; each card answered twice
+    // is the earlier group's (x4 an open group's, not Done's; x5 Done's, not Cancelled's).
+    await moRelease();
+    const moWhole = { listed: moListed(), stands: moStands(), region: moRegion(), done: moCount("done") };
+    expect(JSON.stringify(moWhole.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "x2 from proposed", "o1 from open", "x3 from open",
+      "n1 from in_progress", "r1 from blocked,review", "x4 from blocked,review", "d1 from done", "x5 from done", "c1 from cancelled"])
+      && moWhole.stands === "x1:proposed x2:proposed x3:open x4:proposed x5:done" && moWhole.region === null && moWhole.done,
+      "board: the whole read merges the open groups, then done, then cancelled, a card answered twice kept as the first group has it " + JSON.stringify(moWhole));
+
+    // A closed read failing after the first draw: the open groups' cards it hands over are merged the
+    // same way, and the closed columns say the failure in the same words.
+    moClosedFails = true;
+    await moBoard();
+    await moRelease();
+    const moHanded = { listed: moListed(), stands: moStands(), done: text(moColumn("done")), cancelled: text(moColumn("cancelled")),
+      open: moCount("open"), line: moLine("open"), region: moRegion() };
+    expect(JSON.stringify(moHanded.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "x2 from proposed", "o1 from open", "x3 from open",
+      "n1 from in_progress", "r1 from blocked,review", "x4 from blocked,review"])
+      && moHanded.stands === "x1:proposed x2:proposed x3:open x4:proposed x5:-"
+      && moHanded.done.includes(moClosedSaid) && moHanded.cancelled.includes(moClosedSaid) && moHanded.open && moHanded.line === null && moHanded.region === null,
+      "board: the open groups' cards a failed closed read hands over are merged in the groups' order, the first kept; the closed columns say the failure " + JSON.stringify(moHanded));
+    moClosedFails = false;
+
+    // An open group failing after its first page: its first page stands in its place among the groups
+    // (x3 is then the in_progress group's, x1 still the proposed group's), and its column says so.
+    moFailGroup = "open";
+    await moBoard();
+    await moRelease();
+    const moFailed = { listed: moListed(), stands: moStands(), line: moLine("open"), proposed: moLine("proposed"), region: moRegion(),
+      open: moCount("open"), done: moCount("done") };
+    expect(JSON.stringify(moFailed.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "x2 from proposed", "o1 from open",
+      "n1 from in_progress", "x3 from in_progress", "r1 from blocked,review", "x4 from blocked,review", "d1 from done", "x5 from done", "c1 from cancelled"])
+      && moFailed.stands === "x1:proposed x2:proposed x3:proposed x4:proposed x5:done"
+      && moFailed.line === moSaid && moFailed.proposed === null && moFailed.region === moSaid && !moFailed.open && moFailed.done,
+      "board: an open group failed after its first page is merged by that page, in its place among the groups; its column and the line above say the failure " + JSON.stringify(moFailed));
+    moFailGroup = null;
+
+    win.Maity.api.getAll = moAll; win.Maity.api.get = moGet;
+    // One plain visit forgets the card that was opened, so the next case's board marks none.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+  }
+
   // The board is drawn once the four open groups have answered (tsk-a5pxwgkgr73e): the closed group's pages
   // follow, its columns say they are being read and hold no count, then fill in; a closed read that fails says
   // so in those columns and leaves the open ones as drawn.
