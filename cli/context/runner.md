@@ -9393,6 +9393,134 @@ the other head in the clone needs none of it and covers a review.
 the sandbox, for a checked-out other head under Claude Code and opencode.
 Not decided; it needs a design and a card of its own.
 
+## `below` refuses a root whose given spelling contains a `.` or `..` component
+
+**Id:** 71b42a8f-1d61-43bc-9d4c-502f4062d87a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-qe9rknfkrkya (follow-up of tsk-n6sajs3gyh8h, P3 from review A2486); the lead's order, 2026-12-07, to check the spelling as given, before any normalisation, as #2516 did; the review of #2526 (seq 292990, 293054) and the lead's order, 2026-12-07, to keep the command's argument strings down to `below`
+**See:** runner.md — a0398852-94d9-4b31-b0d5-d337cbd74498 — as of 2026-12-07
+**Revisit when:** pathlib stops dropping a `.` from a Path on 3.11 and 3.12, or a new caller of `end_updater` or `below` is added that only has a Path
+
+`below(root, home)`, the Codex daemon-stop path check, also refuses a root
+whose given spelling contains a `.` or `..` component. This is defence in
+depth: the callers never pass such a root today (local roots come from
+operator configuration, and `Ssh.home` already refuses a `..`), but the
+check is not to rely on them and must hold on its own. The same spelling
+check applies to `home`, so
+a `.` on the way is still seen after pathlib has dropped it from `.parts`.
+A component that merely contains dots (`.hidden`, `a..b`) is still accepted.
+
+The spelling is the text as given, split on `/` as it came, not `Path.parts`
+or a resolved form. `below` takes only strings: constructing `Path` first
+drops a `.` on Python 3.11 and 3.12, and that spelling cannot be recovered.
+The agents' side command (`end-updater`) keeps the two argument strings
+from `main` down to `below`, the same way `stop_codex_daemon` already
+handed strings through. `Path` is built only after the check, for the
+directory walk and for `_is_updater`. Callers that still hold a Path
+(`stop_codex_daemon` and `end_updater` from the supervisor) take a string
+from `_raw_path` when it exists, else `os.fspath`; the command path never
+uses that fallback. That split is the same approach as `gitleftovers._names`
+(#2516), which splits the repo path as it came because PurePosixPath would
+drop a `.` before it could be seen. That helper stays private to leftovers
+(it is a pair of strings, `under` and `repo`, and also refuses an empty
+component); the split is not extracted.
+
+**Reason:** a root `/a/../b` with a home under that same spelling was
+accepted, because `relative_to` looks only at the parts below the root and
+leaves the `..` in the root itself out of those parts. After pathlib drops
+a `.`, a root `/a/./b` looks like `/a/b` and would pass the same way. The
+check has to refuse the spelling it was given, or it depends on callers
+never passing such a root and on pathlib keeping the dots in `.parts`.
+
+**Rejected alternatives:**
+- Relying on the callers, as today: a new caller could pass a root with
+  `.` or `..`, and the check would not hold on its own.
+- Normalising or resolving the root first, then checking: `/a/../b` would
+  become `/b` and look plain, so the spelling that contains `..` would be
+  accepted.
+- Checking only `Path.parts` (the previous check, and the first form of
+  this change): on Python 3.13 a `.` is already gone from `.parts`, so
+  `/a/./b` and a trailing `/r/.` would still be accepted.
+- Letting `below` accept a Path and fall back to `os.fspath` when
+  `_raw_path` is absent: on 3.11 and 3.12 the agents' side command had
+  already wrapped the arguments in Path, so the fallback saw the
+  normalised spelling and a root or home of `/r/.` or `/r/./h` was
+  accepted. The command must keep the strings; `below` must not paper
+  over a Path that has already dropped a `.`.
+
+## A failed size measure does not set sized_at and is retried after a short backoff; a missing scratch is not a failure
+
+**Id:** 1c1344f1-ed32-4621-808d-d4d646ce5ef3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-tdhz82rbz8e4, 2026-12-07; the coordinating agent's go on that card and its review bundle on the pull request (two independent reviews)
+**Revisit when:** SIZE_EVERY, SIZE_RETRY, TICK or SIZE_TIMEOUT changes, size measures start to be sent to the hub, or `scratch.measure` gets a third answer besides size, missing and error
+
+`scratch.size` runs `du -sbP` and returns `None` on a non-zero exit, a timeout
+(up to `SIZE_TIMEOUT`, 60 s) or unparseable output, including a path that
+churns during the walk. The supervisor stores those sizes on the placement
+record for `maity runner status` (§15.5) and never sends them to the hub.
+A measure is due every `SIZE_EVERY` (10 min) after a success. A failed
+measure does not set `sized_at` and does not clear the last good
+`clone_bytes` or `scratch_bytes`. The last attempt is recorded on
+`size_tried_at`, and the next try waits `SIZE_RETRY` (30 s) from it.
+
+**Missing is not an error.** `scratch.measure` and `scratch.tmp_measure` return
+a `Measured` of `size`, `missing` (scratchop answers there is none) or `error`
+(a link or foreign-owned parent on the way, no answer in time, an I/O
+failure). Only an error is a failed measure. A scratch that is not there adds
+nothing and is no reason to retry: a harness outside
+`workspace.SCRATCH_HARNESSES` (opencode) is given none and has none to
+measure, and a harness with a scratch has none before its start has made it or
+after a host could not. Counting that as a failure ran `du` over the whole
+clone every 30 s for as long as the placement lived. A scratch of two
+directories (the holder's and the former one, while both are there) is a
+failed measure when either is there and cannot be measured: the last complete
+total stays and the retry follows, since a sum without it would be a partial
+total (700 B became 400 B) that counted as a success for ten minutes. A
+directory that is gone counts as absent; with none there the scratch has no
+size. A clone that cannot be measured is a failed measure, and what the other
+side measured is kept either way.
+
+**The stamp is the clock after the measure.** `tick` reads the clock once at
+its start and passes it to `_measure`; a `du` that runs into `SIZE_TIMEOUT`
+takes a minute, so `size_tried_at` and `sized_at` are `max(now, self.now())`
+from after the measure. Stamped with the tick's own `now`, the 30 s backoff
+was already past when the next tick began, and `du` ran again on every tick.
+`now` stays the floor for a caller that passes a later time.
+
+**Reason:** a failed first measure that still set `sized_at` left status
+without a size for ten minutes, typical when the start task is still
+writing in the clone and `du` fails mid-walk. Overwriting a previous good
+size with `None` on a later glitch hid a size the operator already had.
+The 30 s backoff sits between `TICK` (5 s) and `SIZE_EVERY`: short enough
+that a transient failure is retried well before the ten-minute cadence,
+long enough that a `du` which blocks until the 60 s timeout is not run
+again on every tick, which would stall the supervisor.
+
+**Rejected alternatives:**
+- Leaving a failed measure on the `SIZE_EVERY` clock (the previous
+  behaviour): status can show no disk line for ten minutes after a
+  transient `du` failure, and a later failure wipes the last good size.
+- Retrying on every tick (`TICK` is 5 s): `scratch.size` can block up to
+  60 s, so a persistent timeout would occupy the loop on every turn.
+- Setting `sized_at` on failure but with a shorter interval: the field
+  would no longer mean "last successful measure", and the previous write
+  still cleared last good sizes.
+- Treating every `None` from a scratch measure as a failure (the first
+  version of this change): it cannot tell a scratch that is not there from
+  one that could not be read, so a harness without a scratch retried for
+  ever and a partly unreadable one summed to a partial total.
+- Deciding by harness alone that there is no scratch (opencode) and leaving
+  `None` a failure elsewhere: a start that has not made its scratch yet, or a
+  host that could not, would then retry for ever too.
+- Stamping the tick's `now` and widening the backoff past `SIZE_TIMEOUT`: it
+  would leave a fast failure waiting longer than it has to, and still go
+  wrong for any measure slower than the new backoff.
+
 ## The runner's size test reads its first measure once the start task is done, not after a join with a time limit
 
 **Id:** d3566f68-d4a9-4ccb-ac46-22c51c3fa8da
