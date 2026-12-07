@@ -6,7 +6,8 @@ assignments, each with its decorators and the comment lines above it) are compar
 the client's modules in the working tree (cli.py, session.py, parser.py, commands/*.py):
 
 - every definition of BASE has exactly one home, and its text there is byte-identical;
-- no module has a definition that BASE did not have (imports and module docstrings aside);
+- no module has a definition that BASE did not have (imports, module docstrings and cli.py's
+  `__all__`, the list of what it re-exports, aside);
 - every `cli.<name>` the tests read, and every `maity_cli.<name>` maity_runner reads, is still
   bound in cli.py (defined there or imported);
 - the parser built by BASE's cli.py and the one built now print the same help, in this
@@ -217,6 +218,8 @@ def check(base: str) -> int:
     for names, at in homes.items():
         if names not in old_names:
             for module, segment in at:
+                if module == "maity.cli" and names == ("__all__",):
+                    continue  # the re-exports' list, for mypy's no_implicit_reexport
                 findings.append(f"{', '.join(names)} in {module}:{segment.line} is not BASE's")
     cli_names = bindings(texts["maity.cli"])
     readers = [(p, "cli") for p in sorted((CLI / "tests").glob("*.py"))]

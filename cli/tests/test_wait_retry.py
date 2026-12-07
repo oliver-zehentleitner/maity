@@ -13,6 +13,7 @@ import fakehub
 import pytest
 
 from maity import cli, hub, state
+from maity import session as maity_session
 
 
 class Clock:
@@ -35,6 +36,7 @@ EPOCH = datetime(2026, 11, 17, 10, 0, 0, tzinfo=UTC)
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
     monkeypatch.setattr(cli, "time", clock)
+    monkeypatch.setattr(maity_session, "time", clock)  # ProjectClient's timeout share
     # The outage clock reads the wall time; here it moves with the fake monotonic one.
     monkeypatch.setattr(cli, "_utc_now", lambda: EPOCH + timedelta(seconds=clock.now))
     return clock
