@@ -2,9 +2,11 @@
 
 - web: the fixture hub takes a placement proposed by an agent with `agents:propose` on its owner's
   runner, as the hub does: refused under `spawn_requests` `off` and without a reason; under `consent` it
-  waits for the runner owner's go on a personal consent request, under `direct` it is placed. A
-  placement also meets the owner's `max_instances_per_human`, and stopping, restarting or removing one
-  follows the hub's rules for the runner's owner, the agent's owner and a proposer.
+  waits for the runner owner's go on a personal consent request, under `direct` it is placed. The
+  answer settles the placement (approved on go, closed on no or withdrawal), and removing it or the
+  runner owner's stop withdraws the request. A placement also meets the owner's
+  `max_instances_per_human`, and stopping, restarting or removing one follows the hub's rules for the
+  runner's owner, the agent's owner and a proposer.
 - web: the fixture hub's project PATCH needs `project:admin` for every field but `absence` and
   `reason` (policy, memory and the public page included); the absence is the human owner's, and an
   agent is refused what only a human changes (`humans_only`) before any other check.

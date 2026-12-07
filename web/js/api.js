@@ -315,14 +315,47 @@ window.Maity = window.Maity || {};
     if (starts && !(runner && callersHuman(slug) === runner.owner_id)) {
       fail(403, "forbidden", "only the runner's owner places agents on it", path, { reason: "runner_owner_only" });
     }
-    if (verb === "restart" && !right && p.approval && p.approval.status === "pending" && p.approval.request_id) {
-      fail(409, "approval_pending", "a consent request for this placement is open", path, { request: p.approval.request_id });
-    }
     return p;
+  }
+  // A placement's open consent request (pl.open_request_id), and its withdrawal (pl.withdraw_open_request):
+  // a personal one, or for a seeded placement the project's request it names.
+  function openPlacementRequest(p) {
+    const id = p.approval && p.approval.request_id;
+    const slug = id ? slugOfFull(p.project) : null;
+    const filed = slug ? (fixtures()[slug + "/requests.json"] || { items: [] }).items : [];
+    return id ? personalRequests().concat(filed).find((r) => r.id === id && r.status === "open") || null : null;
+  }
+  function withdrawPlacementRequest(p) {
+    const req = openPlacementRequest(p);
+    if (req) { req.status = "withdrawn"; req.answered_at = nowIso(); req.answer = null; }
+    return !!req;
+  }
+  function closePlacement(p, reason) {
+    p.active = false; p.desired = "stopped"; p.closed_at = nowIso(); p.closed_reason = reason;
+    p.updated_by = me().member.id; p.updated_at = p.closed_at;
+  }
+  // placements.settle (hub placements.py:1417-1462): a placement's consent request answered (go; any other
+  // answer is a no) or withdrawn settles a pending placement; a go first re-checks the runner and the project.
+  function settlePlacement(req, outcome, path) {
+    const slug = req.placement_id && req.project ? slugOfFull(req.project.full_name) : null;
+    const p = slug ? placementsOf(slug).find((x) => x.id === req.placement_id) : null;
+    if (!p || !p.active) return null;
+    if (outcome === "go") {
+      const r = runnersFile().items.find((x) => x.id === p.runner.id);
+      if (!r || r.removed_at || r.credential_state !== "active") fail(409, "runner_revoked", "the runner has no live credential", path);
+      if (project(slug, path).state === "archived") fail(409, "project_closed", "the project is archived", path);
+    }
+    if (!p.approval || p.approval.status !== "pending") return null;
+    return () => {
+      if (outcome === "go") { p.approval.status = "approved"; p.updated_by = me().member.id; p.updated_at = nowIso(); }
+      else if (outcome === "withdrawn") closePlacement(p, "withdrawn");
+      else { p.approval.status = "refused"; closePlacement(p, "refused"); }
+    };
   }
   // max_instances_per_human (owner_instances.refuse, owner_instances.py:105-150): the owner's live
   // instances across the fixture's projects, each once, and their active placements holding no live
-  // credential (one the fixture's credentials name revoked, or none yet), plus the one this step adds.
+  // credential (_waiting, owner_instances.py:57-72: none yet, or none the fixture's credentials hold
+  // unrevoked), plus the one this step adds. The instance's value only: no account override (§16.5.1).
   function refuseOwnerInstances(owner, path) {
     const limit = limitsSetting.max_instances_per_human.value;
     if (limit === "unlimited") return;
@@ -335,7 +368,7 @@ window.Maity = window.Maity || {};
       const creds = fixtures()[slug + "/credentials.json"] || {};
       placementsOf(slug).filter((p) => p.active && placementOwner(slug, p) === owner).forEach((p) => {
         const c = p.credential_id && ((creds[p.agent.id] || {}).items || []).find((x) => x.id === p.credential_id);
-        if (!p.credential_id || (c && c.revoked_at)) waiting += 1;
+        if (!p.credential_id || !c || c.revoked_at) waiting += 1;
       });
     });
     const held = live.size + waiting;
@@ -1851,6 +1884,12 @@ window.Maity = window.Maity || {};
     if (!s || !(jfReads(slug, s) || jfAdmin(slug))) fail(404, "not_found", "Not found", path);
     return s;
   }
+  // The circle owner of a round of an owner's series, from the round's saved config (jourfixe/circle.py:28-34),
+  // so a round keeps it after its series changes or goes; a seeded round without a stored circle reads its series.
+  function jfCircleOwner(slug, r, path) {
+    const c = r.config && "circle" in r.config ? r.config : r.series_id ? jfSeriesOf(slug, r.series_id, path) || {} : {};
+    return c.circle === "owner" ? c.circle_owner || null : null;
+  }
   function jfRound(slug, id, path) {
     const r = file(slug, "jour-fixe.json", path).rounds.find((x) => x.id === id);
     const s = r && r.series_id ? jfSeriesOf(slug, r.series_id, path) : null;
@@ -2398,10 +2437,11 @@ window.Maity = window.Maity || {};
     const item = groupItem(slug, c, path);
     if (!item) fail(404, "not_found", "Not found", path);
     if (item.access === "observer") fail(403, "forbidden", "an observer does not manage", path, { reason: "observer" });
-    if (c.view.closed_at) fail(409, "conversation_closed", "the chat is closed", path);
     if (me().member.kind !== "human" || !(c.view.created_by === me().member.id || scopeIn(slug, "members:admin"))) {
       fail(403, "forbidden", "the creator or a human admin in the chat manages it", path);
     }
+    // After the authority (group_chats.add and rename, refuse_closed, group_chats.py:578, :671).
+    if (c.view.closed_at) fail(409, "conversation_closed", "the chat is closed", path);
     return c;
   }
   // §9.5 cross-project group chats. fixtures/cross-chats.json, keyed by id.
@@ -4279,7 +4319,10 @@ window.Maity = window.Maity || {};
       project(m[1], path);
       // §15.6: active ones; `closed=true` adds the closed ones (the fixture keeps no age).
       const closed = new URLSearchParams(path.split("?")[1] || "").get("closed") === "true";
-      return { items: placementsOf(m[1]).filter((p) => closed || p.active), next_cursor: null };
+      // _visible on every row (:366): an agent without agents:propose sees its own placements only.
+      const who = me().member;
+      const sees = who.kind === "human" || scopeIn(m[1], "agents:propose");
+      return { items: placementsOf(m[1]).filter((p) => (closed || p.active) && (sees || p.agent.id === who.id)), next_cursor: null };
     }],
     // A human with members:admin places an agent on a runner of their own attached here: one of
     // their agents by id, or a new profile (§15.6). Some of the hub's checks, in its order: the
@@ -4290,6 +4333,12 @@ window.Maity = window.Maity || {};
     // routes/placements.py:452-462, :489, :518-530): under policy.spawn_requests, with a reason; under
     // consent it waits (approval pending) on a personal consent request to the runner's owner.
     ["POST", /^\/projects\/([^/]+)\/placements$/, (m, body, path) => {
+      // PlacementCreate (:82-106) validates before the route: agent, runner and harness are required.
+      const shape = {};
+      ["agent", "runner", "harness"].forEach((k) => { if (body[k] == null) shape[k] = "missing"; });
+      if (body.agent != null && (typeof body.agent !== "object" || Array.isArray(body.agent))) shape.agent = "model_type";
+      if (body.desired != null && !["running", "stopped"].includes(body.desired)) shape.desired = "literal_error";
+      if (Object.keys(shape).length) fail(400, "invalid", "the request does not validate", path, { fields: shape });
       const prj = project(m[1], path);
       const caller = me().member;
       const human = caller.kind === "human";
@@ -4313,8 +4362,13 @@ window.Maity = window.Maity || {};
       let agent;
       let room = null;
       if (body.agent && body.agent.id) {
+        // _agent (:785-803): an id with a handle or a name, then join fields beside an id, then the member.
+        if (body.agent.handle != null || body.agent.display_name != null) fail(400, "invalid", "name an agent by id, or create one", path, { fields: { agent: "id_or_handle" } });
+        const joinGiven = ["trust", "role", "reports_to", "areas", "capabilities", "briefing", "subagents", "subagents_language"].filter((k) => body[k] != null).sort();
+        if (joinGiven.length) fail(400, "invalid", "a placement never changes a membership", path, { fields: Object.fromEntries(joinGiven.map((k) => [k, "not_with_agent_id"])) });
         const a = members.find((x) => x.id === body.agent.id && !x.removed_at);
-        if (!a || a.kind !== "agent") fail(400, "invalid", "not an agent of this project", path, { fields: { "agent.id": "not_a_member" } });
+        if (!a) fail(400, "invalid", "not a member of this project", path, { fields: { "agent.id": "not_a_member" } });
+        if (a.kind !== "agent") fail(400, "invalid", "not an agent", path, { fields: { "agent.id": "not_an_agent" } });
         // A human's own agent, an agent's its own human's (_callers_human, :805-808).
         if (a.owner_id !== callersHuman(m[1])) fail(400, "invalid", "name one of your own agents", path, { fields: { "agent.id": "not_yours" } });
         // §15.5: one placement per instance, within max_instances (1 when unset, §6.18): its live
@@ -4397,9 +4451,13 @@ window.Maity = window.Maity || {};
       };
       made.logs_hint = "maity-runner logs " + made.id;
       if (proposed) {
-        // _file → requests.file_to_runner_owner: a personal consent request to the runner's owner.
+        // _file → requests.file_to_runner_owner: a personal consent request to the runner's owner, its summary
+        // one `field: value` line each (pl.consent_summary, :954-966); the fixture models no isolation.
+        const oneLine = (v) => (v == null ? "-" : String(v).split(/\s+/).filter(Boolean).join(" ") || "-");
+        const summary = Object.entries({ agent: agent.handle, runner: r.name, target: made.target, tool: made.harness, model: made.model,
+          effort: body.effort, mode: made.mode, isolation: null, reason: body.reason }).map(([k, v]) => k + ": " + oneLine(v)).join("\n");
         const req = { id: localId("req"), kind: "placement", class: "consent", status: "open", personal: true, answer: null,
-          title: "Start " + agent.handle + " on " + r.name, summary: body.reason, options: [], replies: [{ id: "go", label: "Go" }, { id: "no", label: "No" }],
+          title: "Start " + agent.handle + " on " + r.name, summary, options: [], replies: [{ id: "go", label: "Go" }, { id: "no", label: "No" }],
           priority: "normal", to: "human:" + r.owner_id, asked_by: { member_id: caller.id, display_name: caller.display_name },
           task_id: null, task: null, placement_id: made.id, project: { full_name: fullOf(m[1]), name: prj.name }, created_at: at, while_open: "wait" };
         (fixtures()["personal-requests.json"] = fixtures()["personal-requests.json"] || { items: [] }).items.push(req);
@@ -4409,8 +4467,17 @@ window.Maity = window.Maity || {};
       return made;
     }],
     ["PATCH", /^\/projects\/([^/]+)\/placements\/([^/]+)$/, (m, body, path) => {
-      const p = placementFor(m[1], m[2], path, "patch", body);
+      // PlacementPatch validates desired before the route (:94); the fixture changes desired only.
       if (!["running", "stopped"].includes(body.desired)) fail(400, "invalid", "desired is running or stopped", path, { fields: { desired: "unknown" } });
+      const p = placementFor(m[1], m[2], path, "patch", body);
+      // The runner's owner stopping a proposal nobody approved turns it down (_owner_stops, :924-935; with
+      // the right, :1046-1050): its request withdrawn, the placement closed at once.
+      const runner = runnersFile().items.find((r) => r.id === p.runner.id);
+      if (body.desired === "stopped" && me().member.kind === "human" && runner && runner.owner_id === me().member.id
+        && p.approval && p.approval.status === "pending" && withdrawPlacementRequest(p)) {
+        closePlacement(p, "withdrawn");
+        return p;
+      }
       if (body.desired === "running" && project(m[1], path).state === "archived") fail(409, "project_closed", "the project is closed", path);
       p.desired = body.desired;
       p.updated_by = me().member.id; p.updated_at = nowIso();
@@ -4419,8 +4486,9 @@ window.Maity = window.Maity || {};
     // The placement routes' DELETE (§15.6): it closes at once here, as no runner reports.
     ["DELETE", /^\/projects\/([^/]+)\/placements\/([^/]+)$/, (m, body, path) => {
       const p = placementFor(m[1], m[2], path, "delete");
-      p.active = false; p.desired = "stopped"; p.closed_at = nowIso(); p.closed_reason = "removed";
-      p.updated_by = me().member.id; p.updated_at = p.closed_at;
+      // _remove (:1243-1255): its open consent request is withdrawn with it.
+      withdrawPlacementRequest(p);
+      closePlacement(p, "removed");
       return p;
     }],
     ["POST", /^\/projects\/([^/]+)\/placements\/([^/]+)\/restart$/, (m, body, path) => {
@@ -4429,6 +4497,12 @@ window.Maity = window.Maity || {};
       const cred = creds && creds.items.find((c) => c.id === p.credential_id);
       if (body.rejoin && !(cred && cred.revoked_at)) {
         fail(400, "invalid", "the placement's credential is not revoked", path, { fields: { rejoin: "credential_not_revoked" } });
+      }
+      // The open consent request after the rejoin check (:1153-1158); the right's settling is not played here.
+      const open = openPlacementRequest(p);
+      if (open && !(me().member.kind === "human" && scopeIn(m[1], "members:admin")
+        && (runnersFile().items.find((r) => r.id === p.runner.id) || {}).owner_id === me().member.id)) {
+        fail(409, "approval_pending", "a consent request for this placement is open", path, { request: open.id });
       }
       p.generation += 1; p.desired = "running"; p.rejoin = !!body.rejoin; p.fresh_session = !!body.fresh_session; p.reported_current = false;
       p.updated_by = me().member.id; p.updated_at = nowIso();
@@ -4614,7 +4688,10 @@ window.Maity = window.Maity || {};
       } else if (edited) {
         fail(400, "invalid", "markdown and base_version only with go", path, { fields: { markdown: "go_with_markdown_and_base_version" } });
       }
+      // A placement's consent settles with its request (requests.py:3551, :3623): a refused go leaves both open.
+      const settle = settlePlacement(req, m[2] === "withdraw" ? "withdrawn" : body.reply_id === "go" ? "go" : "no", path);
       const at = nowIso();
+      if (settle) settle();
       req.status = m[2] === "answer" ? "answered" : "withdrawn";
       req.answered_at = at;
       req.answer = m[2] === "answer"
@@ -4733,6 +4810,9 @@ window.Maity = window.Maity || {};
       const p = project(m[1], path);
       // The old boolean alias of memory.provider is no field of the hub (#606).
       if ("keep_the_why" in body) fail(400, "invalid", "the request does not validate", path, { fields: { keep_the_why: "extra_forbidden" } });
+      // ProjectPatch's public_page literal (projects.py:467), then the read-only setup (:1279), before any authorisation.
+      if ("public_page" in body && body.public_page !== null && !["on", "off"].includes(body.public_page)) fail(400, "invalid", "the request does not validate", path, { fields: { public_page: "required" } });
+      if ("setup" in body) fail(400, "invalid", "the setup options are set at creation only", path, { fields: { setup: "read_only" } });
       // The whole body is authorised before anything is written, as the hub's _refuse_for_agents and
       // _authorise_patch run before its first update (routes/projects.py): each field's check, in the
       // order the fields are written below.
@@ -5138,9 +5218,9 @@ window.Maity = window.Maity || {};
           .map((a) => { const v = Object.assign({}, a); delete v.mine; if (v.anonymous) delete v.author; return v; }) };
       }
       // The moderator, and the humans of the admin team, never a proxy; in a round of an owner's series
-      // its circle owner instead (jourfixe/answers.answer_reader, answers.py:123-131: no scope).
-      const rs = r.series_id ? jfSeriesOf(m[1], r.series_id, path) : null;
-      const rOwner = rs && rs.circle === "owner" ? rs.circle_owner : null;
+      // its circle owner instead (jourfixe/answers.answer_reader, answers.py:123-131: no scope), as the
+      // round's own config names it (circle.owner_of).
+      const rOwner = jfCircleOwner(m[1], r, path);
       const reader = (r.moderator || {}).member_id === me().member.id
         || (me().member.kind === "human" && (rOwner !== null ? me().member.id === rOwner : governing(mineIn(m[1]))));
       if (!reader) fail(404, "not_found", "Not found", path);
@@ -5221,8 +5301,7 @@ window.Maity = window.Maity || {};
       // round of an owner's series the circle owner alone, whatever their trust, or an admin-team agent
       // of that owner (circle.owner_agents). The basis is not checked against the owner's preferences
       // (_basis_errors).
-      const series = r.series_id ? jfSeriesOf(m[1], r.series_id, path) : null;
-      const circleOwner = series && series.circle === "owner" ? series.circle_owner : null;
+      const circleOwner = jfCircleOwner(m[1], r, path);
       const profile = (fixtures()[m[1] + "/members.json"] || { items: [] }).items.find((x) => x.id === me().member.id) || me().member;
       const decider = circleOwner === null ? governing(mineIn(m[1]))
         : me().member.kind === "human" ? me().member.id === circleOwner
@@ -5931,6 +6010,8 @@ window.Maity = window.Maity || {};
     // A note edited in place (§6.16): its author, or a human with events:admin
     // (owner, admin) with a reason; the old text is gone, `edited` says who and when.
     ["PATCH", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/notes\/([^/]+)$/, (m, body, path) => {
+      // NoteEditIn (board.py:73) validates the body before the route.
+      if (typeof body.body !== "string" || !body.body.length) fail(400, "invalid", "body: missing", path, { fields: { body: "missing" } });
       const note = ((fixtures()[m[1] + "/task-notes.json"] || {})[m[2]] || []).find((n) => n.id === m[3]);
       if (!note) fail(404, "not_found", "Not found", path);
       if (project(m[1], path).state === "archived") fail(409, "project_closed", "the project is closed", path);

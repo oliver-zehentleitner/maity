@@ -7816,8 +7816,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("an invitation (refused at its trust)", "owner", () => A.post(P + "/invitations", { trust: "bogus" }), "invalid");
     await probe("revoking an invitation", "proxy", () => A.del(P + "/invitations/inv-scope-none"), "forbidden:members:admin");
     await probe("revoking an invitation", "owner", () => A.del(P + "/invitations/inv-scope-none"), "not_found");
-    await probe("a placement", "proxy", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "forbidden:members:admin");
-    await probe("a placement (refused at the runner)", "owner", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "runner_not_attached");
+    // A schema-valid body reaches the route (PlacementCreate, placements.py:82-106); a malformed one is invalid for anyone.
+    const placeNone = () => A.post(P + "/placements", { agent: { id: "agt-c" }, runner: "rnr-scope-none", harness: "claude-code" });
+    await probe("a placement", "proxy", placeNone, "forbidden:members:admin");
+    await probe("a placement (refused at the runner)", "owner", placeNone, "runner_not_attached");
+    await probe("a placement without agent and harness", "proxy", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "invalid");
     const enroll = () => A.post("/runners/enrollments", { name: "scope-probe", attach: ["maintainer/maity"] });
     await probe("a runner enrollment attached here", "proxy", enroll, "forbidden:members:admin");
     await probe("a runner enrollment attached here", "adminAgent", enroll, "forbidden");
@@ -7871,8 +7874,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await probe("ending another owner's bridge", "proxy", () => A.del(P + "/members/agt-b/bridges/brg-scope"), "forbidden:members:admin");
       // A placement of that agent on the caller's own runner (plc-0001 on rnr-0002): members:admin and the
       // runner (placements._has_right), no longer the agent's owner.
+      // A start is the right's (PlacementPatch validates desired first, :94: an unknown one is invalid for anyone).
       const steer = () => A.patch(P + "/placements/plc-0001", { desired: "bogus" });
-      await probe("steering a placement on one's own runner", "proxy", steer, "forbidden:members:admin");
+      await probe("starting a placement on one's own runner", "proxy", () => A.patch(P + "/placements/plc-0001", { desired: "running" }), "forbidden:members:admin");
+      await probe("steering a placement to an unknown desired", "proxy", steer, "invalid");
       await probe("steering a placement on one's own runner (refused at desired)", "owner", steer, "invalid");
     } finally {
       [agtB.owner_id, agtC.owner_id] = owners;
@@ -7884,16 +7889,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // managed by a human participant with members:admin (conversations._manager).
     const chat = sf["maity/group-chats.json"]["cnv-0007"];
     const creatorWas = chat.view.created_by;
+    const closedWas = chat.view.closed_at;
     chat.view.created_by = "agt-a";
     try {
       const addNobody = () => A.post(P + "/conversations/cnv-0007/participants", { member_id: "hum-scope-none" });
       await probe("managing a group chat one did not create", "proxy", addNobody, "forbidden");
       await probe("managing a group chat one did not create (refused at the member)", "owner", addNobody, "invalid");
+      // A closed chat: the authority first (_manager), then refuse_closed (group_chats.py:578).
+      chat.view.closed_at = "2026-10-22T13:00:00Z";
+      await probe("managing a closed group chat one did not create", "proxy", addNobody, "forbidden");
+      await probe("managing a closed group chat", "owner", addNobody, "conversation_closed");
+      chat.view.closed_at = closedWas;
       // An agent manages no group chat, one it created included (conversations._manager: mine.kind != "human").
       chat.view.created_by = meId;
       await probe("renaming a group chat one created, as an agent", "adminAgent", () => A.patch(P + "/conversations/cnv-0007", { title: "x" }), "forbidden");
     } finally {
       chat.view.created_by = creatorWas;
+      chat.view.closed_at = closedWas;
     }
     // events:admin, a human's: a history entry, a note and a project message.
     const history = sf["maity/task-history.json"] || {};
@@ -7912,9 +7924,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     if (nNote) {
       const noteAt = P + "/tasks/" + nCard + "/notes/" + nNote.id;
       // board.edit_note: an agent not_your_note; a human without events:admin the scope.
-      await probe("editing another member's note", "proxy", () => A.patch(noteAt, {}), "forbidden:events:admin");
-      await probe("editing another member's note", "adminAgent", () => A.patch(noteAt, {}), "forbidden:not_your_note");
-      await probe("editing another member's note (refused at the reason, board.py:659-660)", "owner", () => A.patch(noteAt, {}), "invalid");
+      // With a body (NoteEditIn, board.py:73, validates it first: without one invalid for anyone).
+      const editNote = () => A.patch(noteAt, { body: "a scope probe" });
+      await probe("editing another member's note", "proxy", editNote, "forbidden:events:admin");
+      await probe("editing another member's note", "adminAgent", editNote, "forbidden:not_your_note");
+      await probe("editing another member's note (refused at the reason, board.py:659-660)", "owner", editNote, "invalid");
+      await probe("editing another member's note without a body", "proxy", () => A.patch(noteAt, {}), "invalid");
       await probe("removing a note", "proxy", () => A.post(noteAt + "/redact", {}), "forbidden:events:admin");
       await probe("removing a note (refused at the reason)", "owner", () => A.post(noteAt + "/redact", {}), "invalid");
     }
@@ -7939,12 +7954,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     jfx.series = seriesWas.concat([{ id: "jfs-scope", circle: "owner", circle_owner: "hum-scope", moderators: [{ member_id: meId }], pending_moderators: [] }]);
     rounds.push({ id: "jfr-scope-read", series_id: null, status: "done", moderator: { member_id: "hum-scope" }, answers: [] },
       { id: "jfr-scope-decide", series_id: null, status: "reporting", moderator: { member_id: meId }, answers: [], steps: [] },
-      { id: "jfr-scope-circle", series_id: "jfs-scope", status: "reporting", moderator: { member_id: meId }, answers: [], steps: [] });
+      { id: "jfr-scope-circle", series_id: "jfs-scope", status: "reporting", moderator: { member_id: meId }, answers: [], steps: [],
+        config: { circle: "owner", circle_owner: "hum-scope" } });
     const meProfile = members.find((x) => x.id === meId);
     const profileOwner = meProfile.owner_id;
     meProfile.owner_id = "hum-scope";
     // Reset between probes: an allowed report moves the round to reported.
-    const reporting = () => rounds.filter((r) => /^jfr-scope-(decide|circle)$/.test(r.id)).forEach((r) => { r.status = "reporting"; delete r.report; });
+    const reporting = () => rounds.filter((r) => /^jfr-scope-(decide|circle|circle-mine)$/.test(r.id)).forEach((r) => { r.status = "reporting"; delete r.report; });
     try {
       const read = () => A.get(P + "/jour-fixe/rounds/jfr-scope-read/answers");
       await probe("a round's answers", "proxy", read, "not_found");
@@ -7965,13 +7981,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // The human side of an owner's series: its circle owner alone reads the answers (answers.answer_reader,
       // answers.py:128-130) and decides (triage.may_decide, triage.py:74-75), whatever their trust; an owner
       // of the project who is not the circle owner does neither.
-      rounds.push({ id: "jfr-scope-circle-read", series_id: "jfs-scope", status: "done", moderator: { member_id: "hum-scope" }, answers: [] });
-      const circleRead = () => A.get(P + "/jour-fixe/rounds/jfr-scope-circle-read/answers");
-      await probe("an owner's series round's answers, not its circle owner", "owner", circleRead, "not_found");
+      // Each round reads its circle from its own config (circle.owner_of), not from the series as it is now.
+      const ownerCfg = (owner) => ({ circle: "owner", circle_owner: owner });
+      rounds.push({ id: "jfr-scope-circle-read", series_id: "jfs-scope", status: "done", moderator: { member_id: "hum-scope" }, answers: [], config: ownerCfg("hum-scope") },
+        { id: "jfr-scope-circle-read-mine", series_id: "jfs-scope", status: "done", moderator: { member_id: "hum-scope" }, answers: [], config: ownerCfg(meId) },
+        { id: "jfr-scope-circle-mine", series_id: "jfs-scope", status: "reporting", moderator: { member_id: meId }, answers: [], steps: [], config: ownerCfg(meId) },
+        { id: "jfr-scope-circle-gone", series_id: "jfs-scope-gone", status: "done", moderator: { member_id: "hum-scope" }, answers: [], config: ownerCfg("hum-scope") });
+      const circleRead = (id) => () => A.get(P + "/jour-fixe/rounds/" + id + "/answers");
+      await probe("an owner's series round's answers, not its circle owner", "owner", circleRead("jfr-scope-circle-read"), "not_found");
+      await probe("an owner's series round's answers after its series is gone, not its circle owner", "owner", circleRead("jfr-scope-circle-gone"), "not_found");
       await probe("deciding in an owner's series as a human who is not its circle owner", "owner", report("jfr-scope-circle"), "forbidden:may_not_decide");
-      jfx.series.find((s) => s.id === "jfs-scope").circle_owner = meId;
-      await probe("an owner's series round's answers, as its circle owner with trust member", "auditor", circleRead, "ok");
-      await probe("deciding in an owner's series as its circle owner with trust member", "auditor", report("jfr-scope-circle"), "ok");
+      await probe("an owner's series round's answers, as its circle owner with trust member", "auditor", circleRead("jfr-scope-circle-read-mine"), "ok");
+      await probe("deciding in an owner's series as its circle owner with trust member", "auditor", report("jfr-scope-circle-mine"), "ok");
     } finally {
       jfx.rounds = rounds.filter((r) => !String(r.id).startsWith("jfr-scope-"));
       jfx.series = seriesWas;
@@ -7999,8 +8020,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // project:admin, a human's; the absence is the human owner's; what no agent changes is humans_only first.
     await probe("PATCH policy", "auditor", () => A.patch(P, { policy: { badge: "off" }, reason: "x" }), "forbidden:project:admin");
     await probe("PATCH memory", "auditor", () => A.patch(P, { memory: { provider: "bogus" } }), "forbidden:project:admin");
-    await probe("PATCH public_page", "auditor", () => A.patch(P, { public_page: "bogus" }), "forbidden:project:admin");
-    await probe("PATCH public_page (refused at the value)", "owner", () => A.patch(P, { public_page: "bogus" }), "invalid");
+    await probe("PATCH public_page", "auditor", () => A.patch(P, { public_page: "on" }), "forbidden:project:admin");
+    // ProjectPatch refuses an unknown public_page and any setup (projects.py:467, :1279) before authorisation.
+    await probe("PATCH public_page (refused at the value)", "auditor", () => A.patch(P, { public_page: "bogus" }), "invalid");
+    await probe("PATCH setup (read only)", "auditor", () => A.patch(P, { setup: { maity_badge: true } }), "invalid");
     await probe("PATCH absence", "proxy", () => A.patch(P, { absence: { until: "2027-01-04T00:00:00Z", scope: "all" } }), "forbidden");
     await probe("PATCH policy.spawn_requests", "adminAgent", () => A.patch(P, { policy: { spawn_requests: "off" }, reason: "x" }), "forbidden:humans_only");
     await probe("PATCH settings.language", "adminAgent", () => A.patch(P, { settings: { language: "xx" } }), "forbidden:humans_only");
@@ -8065,15 +8088,73 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(direct === "approved|null", "fixture hub scopes: an agent's proposal under spawn_requests direct is placed without a request " + direct);
       placementsFx.items.length = placedWas;
       prj.policy.spawn_requests = "consent";
-      // On an existing placement: an agent without agents:propose sees only its own; a proposer restarting a
-      // proposal still open is approval_pending (plc-0004, req-0012).
+      // _agent (:785-803): an id beside a handle, join fields beside an id, a member who is no agent.
+      await probe("a placement proposal naming an id and a handle", "opsAgent", fieldOf(propose({ agent: { id: "agt-c", handle: "scope-x" } })), "invalid:id_or_handle");
+      await probe("a placement proposal with join fields beside an id", "opsAgent", fieldOf(propose({ role: "coder" })), "invalid:not_with_agent_id");
+      const humanMember = members.find((x) => x.kind === "human" && !x.removed_at);
+      if (humanMember) await probe("a placement proposal naming a human member", "opsAgent", fieldOf(propose({ agent: { id: humanMember.id } })), "invalid:not_an_agent");
+      // The proposer and the profile's owner told apart: created in the owner's name, proposed by the agent,
+      // the consent asked of the runner's owner (:521-522), with the hub's summary lines (pl.consent_summary).
+      const rnScope = rnFx.items.find((x) => x.id === "rnr-scope");
+      const agtCp = members.find((x) => x.id === "agt-c");
+      const agtCOwnerWas = agtCp.owner_id;
+      rnScope.owner_id = agtCp.owner_id = plProfile.owner_id = "hum-scope-plowner";
+      const twoPeople = await as("opsAgent", () => propose()().then((x) => {
+        const req = (sf["personal-requests.json"] || { items: [] }).items.find((r) => r.id === x.approval.request_id) || { summary: "" };
+        throw { code: [x.created_by, x.proposed_by, req.to, req.summary.split("\n").join(";")].join("|") };
+      }));
+      rnScope.owner_id = plProfile.owner_id = meId;
+      agtCp.owner_id = agtCOwnerWas;
+      placementsFx.items.length = placedWas;
+      expect(twoPeople === ["hum-scope-plowner", meId, "human:hum-scope-plowner", "agent: " + agtCp.handle + ";runner: scope-box;target: -;tool: claude-code;model: -;effort: -;mode: interactive;isolation: -;reason: a proposal probe"].join("|"),
+        "fixture hub scopes: a proposal is created in its owner's name, proposed by the agent, asked of the runner's owner with the consent summary " + twoPeople);
+      // The consent settles with its request (placements.settle via requests.py:3551, :3623), and a deletion or
+      // the runner owner's stop withdraws the request (:1240, :924-935): both objects end in their final state.
+      const settled = async (act) => {
+        placementsFx.items.length = placedWas;
+        const made = await as("opsAgent", () => propose()().then((x) => { throw { code: x.id }; }));
+        const pl = placementsFx.items.find((x) => x.id === made);
+        if (!pl) return "no proposal: " + made;
+        const reqId = pl.approval.request_id;
+        const got = await as("owner", () => act(made, reqId));
+        const req = (sf["personal-requests.json"] || { items: [] }).items.find((r) => r.id === reqId) || {};
+        return [got, pl.approval.status, pl.active ? "active" : pl.closed_reason, req.status].join("|");
+      };
+      const answer = (reply) => (id, req) => A.post("/requests/" + req + "/answer", { reply_id: reply });
+      const outcomes = [await settled(answer("go")), await settled(answer("no")),
+        await settled((id, req) => A.post("/requests/" + req + "/withdraw", {})),
+        await settled((id) => A.del(P + "/placements/" + id)),
+        await settled((id) => A.patch(P + "/placements/" + id, { desired: "stopped" }))];
+      outcomes.push(await settled((id, req) => { rnScope.credential_state = "revoked"; return answer("go")(id, req); }));
+      rnScope.credential_state = "active";
+      placementsFx.items.length = placedWas;
+      expect(JSON.stringify(outcomes) === JSON.stringify(["ok|approved|active|answered", "ok|refused|refused|answered", "ok|pending|withdrawn|withdrawn",
+        "ok|pending|removed|withdrawn", "ok|pending|withdrawn|withdrawn", "runner_revoked|pending|active|open"]),
+        "fixture hub scopes: a proposal's consent settles the placement on go, no and withdrawal, a deletion and the owner's stop withdraw it, a go on a revoked runner leaves both open " + JSON.stringify(outcomes));
+      // On an existing placement: an agent without agents:propose sees only its own, in the list too (_visible on
+      // every row, :366); a proposer restarting a proposal still open is approval_pending (plc-0004, req-0012),
+      // after the rejoin check (:1153-1158).
       await probe("stopping another's placement", "coderAgent", () => A.patch(P + "/placements/plc-0002", { desired: "stopped" }), "not_found");
+      const listed = (who) => as(who, () => A.get(P + "/placements").then((x) => { throw { code: x.items.some((p) => p.id === "plc-0002") ? "listed" : "unlisted" }; }));
+      const listedTo = [await listed("coderAgent"), await listed("opsAgent")].join("|");
+      expect(listedTo === "unlisted|listed", "fixture hub scopes: another's placement is listed to a proposer, not to an agent without agents:propose " + listedTo);
       await probe("restarting a placement whose proposal is open", "opsAgent", () => A.post(P + "/placements/plc-0004/restart", {}), "approval_pending");
+      await probe("restarting a placement whose proposal is open with a rejoin and no revocation", "opsAgent", () => A.post(P + "/placements/plc-0004/restart", { rejoin: true }), "invalid");
       // max_instances_per_human at 1: the owner's count holds plc-0004, which waits for its first pickup.
       sf["me.json"].member.instance_admin = true;
       await A.patch("/admin/settings/limits", { max_instances_per_human: 1 });
       await probe("a placement over the owner's max_instances_per_human", "owner", propose(), "instance_quota:human");
       await probe("a placement proposal over the owner's max_instances_per_human", "opsAgent", propose(), "instance_quota:human");
+      // A placement whose credential is no live one still waits (owner_instances._waiting, :57-72): the count holds it.
+      const countOf = () => as("owner", () => propose()().catch((e) => { throw { code: "count:" + (e.details || {}).count }; }));
+      const plc4 = placementsFx.items.find((x) => x.id === "plc-0004");
+      const credWas = plc4.credential_id;
+      const counted = [await countOf()];
+      plc4.credential_id = "crd-scope-unknown";
+      counted.push(await countOf());
+      plc4.credential_id = credWas;
+      expect(counted[0] === counted[1] && /^count:\d+$/.test(counted[0]),
+        "fixture hub scopes: a placement whose credential is no live one counts toward max_instances_per_human " + counted.join(" "));
     } finally {
       sf["me.json"].member.instance_admin = true;
       await A.patch("/admin/settings/limits", { max_instances_per_human: null });
