@@ -26078,6 +26078,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   let movedAnswer = null;
   try { await win.Maity.api.patch("/projects/maintainer/maity", { settings: { onboarding: { briefing: "x" } } }); } catch (err) { movedAnswer = err; }
   expect(!!movedAnswer && JSON.stringify(movedAnswer.details && movedAnswer.details.fields) === JSON.stringify({ "settings.onboarding.briefing": "moved" }), "onboarding: the fake hub refuses a briefing as moved, as the hub does");
+  // The refusal is whole (§6.1): a language changed in the same PATCH stays as it was.
+  const languageBefore = ((await win.Maity.api.get("/projects/maintainer/maity")).settings || {}).language;
+  const otherLanguage = languageBefore === "de" ? "fr" : "de";
+  let mixedAnswer = null;
+  try { await win.Maity.api.patch("/projects/maintainer/maity", { settings: { language: otherLanguage, onboarding: { briefing: null } } }); } catch (err) { mixedAnswer = err; }
+  const languageAfter = ((await win.Maity.api.get("/projects/maintainer/maity")).settings || {}).language;
+  expect(!!mixedAnswer && JSON.stringify(mixedAnswer.details && mixedAnswer.details.fields) === JSON.stringify({ "settings.onboarding.briefing": "moved" }) && languageAfter === languageBefore, "onboarding: a briefing refused as moved leaves the language of the same PATCH unchanged");
   win.Maity.api.get = (path) => onboardingGet(path).then((v) => path === "/projects/maintainer/maity/members"
     ? { ...v, items: v.items.map((m) => ({ ...m, briefing: m.kind === "agent" ? "Own instructions" : null })) } : v);
   await go("#/maintainer/maity/team");

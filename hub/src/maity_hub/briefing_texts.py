@@ -221,8 +221,8 @@ def is_plain(markdown: str) -> bool:
     """The one check every briefing text passes before it is stored, by whichever route: plain
     text of several lines (§1.7.1, line feed and tab kept), as the preferences are. An agent
     reads it, so nothing in it may hide from the human who wrote it or who consents to it; a
-    NUL is no text either. `parse` (the briefing routes) and the onboarding setting
-    (`onboarding.replace_setting`, whose briefing is the `project` text) both ask it."""
+    NUL is no text either. `parse` (the briefing routes) asks it; the onboarding setting takes
+    no briefing since the layers (§6.1, `moved`)."""
     return plain(markdown, keep="\n\t")
 
 

@@ -1031,7 +1031,7 @@ def test_a_layer_without_a_text_is_left_out() -> None:
     assert "None" not in text and "Global briefing" not in text
 
 
-# A hub from before the layers (0.1.3 and older) sends `membership.guide` and one text.
+# A hub from before the layers (0.1.4 and older) sends `membership.guide` and one text.
 
 
 def _guide(**guide: Any) -> dict[str, Any]:

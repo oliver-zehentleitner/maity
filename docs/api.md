@@ -551,7 +551,7 @@ Latin) passes.
 | A review's `subject` (§8.4) | one | `details.fields["review.subject"]: "format"` |
 | A bridge's `purpose` (§2.3) | one | as §2.3 says |
 | A human's preferences, written or proposed (§19.4) | several | `details.fields.markdown: "control_character"` |
-| An account's or a project's briefing text (§6.28), the onboarding's `briefing` (§6.1) included, which is the project's | several | `details.fields.<path>: "control_character"`; the onboarding's `details.fields["settings.onboarding.briefing"]: "control_character"` |
+| An account's or a project's briefing text (§6.28) | several | `details.fields.<path>: "control_character"` |
 | An item of a role rule's `checklist` (§6.1) | one | `details.fields["settings.role_rules.<role>.checklist"]: "multiline"` |
 | A card's restricted text (§6.4) | several; a carriage return is stored as a line feed first | `details.fields.text: "control_character"` |
 | A milestone's `title` (§6.33; not built yet) | one | `details.fields.title: "control_character"` |
@@ -6558,6 +6558,7 @@ Response `200`, bounded and deterministic:
   the hub's fixed sentence is an item of its own with `layer: "agent"`
   and `scope: "hub"`, before the membership's own text. So `layers` may
   hold two items with `layer: "agent"` (first `scope: "hub"`, then
+  `scope: "membership"`), or the hub's alone when the membership's
   `briefing` is `null`. An agent with trust `outside` (§2.3) reads none
   of the project's briefings, so its packet leaves out the layers
   `owner_global`, `role` and `project`; it gets its guides, its own
