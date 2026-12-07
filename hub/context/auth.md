@@ -581,7 +581,10 @@ cause (`caller.raw_path_of`, checked in the middleware right after that check an
 decoded path is read, and again in `RequestFacts.from_scope`), never served from the decoded path, where
 `%2F` would be a slash and `/api/v1/m%65` would be `/me` for the signature and the isolation gate.
 uvicorn always passes it, so nothing changed there; the two decoded fallbacks of the pre-check and
-`deps.facts_of` are gone with the one builder.
+`deps.facts_of` are gone with the one builder. That `500` is the one answer under `/api/v1/`
+without `Maity-Web-Version` (docs/api.md §1.1): with no path as sent there is none to tell it by,
+and the decoded path is not read for it. The query's refusal before it chooses the header on the
+raw path decoded as uvicorn decodes `path` (`middleware._header_path`), for that header only.
 
 
 ## "End my other sessions" reads its candidates once, holds their rows, and ends them by their public id

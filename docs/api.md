@@ -173,7 +173,10 @@ segment of a join-host path (above), as `…`. The server's default access log i
   when, and only when, a file of the dashboard changes (its `index.html`
   or a file it loads under `/assets/`; the landing page's own files,
   §16.7, are not part of it), so a hub release that changes no such file
-  keeps the value. A hub that serves no dashboard sends none. The app
+  keeps the value. A hub that serves no dashboard sends none. The one
+  answer under `/api/v1/` without it is the `500 internal` for a request
+  whose server passed no raw request path (§2.2): with no path as sent,
+  the hub does not tell whether the request is under `/api/v1/`. The app
   shell carries the same value (§16.11). The dashboard compares the two
   for equality only: an answer with another value tells an open page
   that a newer dashboard has been deployed, and the page offers a
