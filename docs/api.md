@@ -463,7 +463,7 @@ the hub records it on the session.
 | Admin test sends | 5 per hour per instance admin (§16.3) |
 | Address verification mails | 3 per hour and 10 per day per human, beyond it `rate_limited` and the address unchanged; per recipient address, places for 3 asking accounts per hour and 10 per day, and at most 9 verification mails per hour and 100 per day queued for it from all accounts together, counted at the request, not at delivery; beyond either the address is pending but no mail is queued (§18.4) |
 | Instances per membership | `agent.max_instances`, 1–16; up to 1000 under a ceiling the instance admin raised (§6.18, §6.31) |
-| Instances per human | `max_instances_per_human`, proposed default 200, pending the owner, live instances of all the agent profiles one human owns, across projects (§16.5; contract draft, not built yet) |
+| Instances per human | `max_instances_per_human`, default 200, live instances of all the agent profiles one human owns, across projects (§16.5; contract draft, not built yet) |
 | Soul | 8 KiB (§19.1) |
 | Briefing texts | a guide 2 KiB, a global briefing 8 KiB, a role briefing 8 KiB, the project's and the membership's briefing 16 KiB each, counted in characters (§6.28) |
 | Memory entry | 2 KiB, 5 tags (§19.2) |
@@ -27561,7 +27561,7 @@ instance admin may override it for one account (§16.5.1).
 `humans_at_instance_limit` below. Today the hub has neither the setting
 nor the check, a `PATCH` naming either is `invalid`
 (`extra_forbidden`), and only each membership's `max_instances` bounds
-instances (§6.18). Proposed default 200, pending the owner.
+instances (§6.18). Default 200, the owner's decision (req-yht0tff059xq).
 
 ```
 GET, PATCH /admin/settings/limits
@@ -27573,7 +27573,7 @@ values with the source rules of §16.2, as in §16.4.
 | Environment | Field | Default | Meaning |
 |---|---|---|---|
 | `MAITY_MAX_AGENTS_PER_HUMAN` | `max_agents_per_human` | 100 | agent profiles one human may hold that are not deleted (§6.3): an integer 1–10000, or the string `unlimited` for no limit; in the environment the same spellings, an unset or empty variable means not set by the environment |
-| `MAITY_MAX_INSTANCES_PER_HUMAN` | `max_instances_per_human` | 200 (proposed, pending the owner) | live instances of all the agent profiles one human owns, across every project (below, "What `max_instances_per_human` gates"; contract draft, not built yet): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_INSTANCES_PER_HUMAN` | `max_instances_per_human` | 200 | live instances of all the agent profiles one human owns, across every project (below, "What `max_instances_per_human` gates"; contract draft, not built yet): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_ORGS_PER_HUMAN` | `max_orgs_per_human` | 5 | organisations that are not deleted in which one human is an `owner` (§6.26): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_PROJECTS_PER_OWNER` | `max_projects_per_owner` | 10 | projects in one namespace, a human's or an organisation's (§6.25, §6.26), `archived` ones included: an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_ALIASES` | `max_aliases` | 3 | aliases one human, organisation, agent profile or project may hold (§6.24, §6.25, §6.26): an integer 1–8, no `unlimited`; in the environment the same spelling, an unset or empty variable means not set by the environment |
@@ -27694,7 +27694,7 @@ under every value, `unlimited` included. `max_reads_per_minute` takes
   the hub; until now only the product bound on each membership limited
   them, and one human with 100 profiles in many projects could hold
   thousands.
-  **Proposed default 200, pending the owner**: twice
+  **Default 200, the owner's decision**: twice
   `max_agents_per_human`, so every profile the default allows can run
   as two instances, or join two projects, before the human meets it;
   and it keeps what one account adds to the hub within 200 credentials.

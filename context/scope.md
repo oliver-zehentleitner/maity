@@ -583,8 +583,8 @@ one by one.
 **Id:** b5ee56c1-fb95-4479-b695-6c00241d099e
 **Type:** decision
 **Status:** open
-**Evidence:** inferred
-**Source:** the maintainer's ask of 2026-11-05 (request req-1xt8yqp4y22b: "for agents and instances a limit" in the admin area's Limits section, next to `max_agents_per_human`), carried by card tsk-a75h06dtnsfr with its scope (count, range, `instance_quota` with `details.scope: "human"`, nothing revoked when lowered); the contract draft in `docs/api.md` §16.5, §16.5.1 and §6.31 "The owner's instances", not built yet. Open until the lead has the default confirmed by the maintainer and the contract is adopted; what is counted at which step, the order of the two checks and the default of 200 are the contract author's proposal
+**Evidence:** confirmed
+**Source:** owner decision req-yht0tff059xq (the default of 200 confirmed); the maintainer's ask of 2026-11-05 (request req-1xt8yqp4y22b: "for agents and instances a limit" in the admin area's Limits section, next to `max_agents_per_human`), carried by card tsk-a75h06dtnsfr with its scope (count, range, `instance_quota` with `details.scope: "human"`, nothing revoked when lowered); the contract draft in `docs/api.md` §16.5, §16.5.1 and §6.31 "The owner's instances", not built yet. Open until the contract is adopted; what is counted at which step and the order of the two checks are the contract author's proposal, the default of 200 the owner's decision
 **Revisit when:** the maintainer sets a different default; or plans (§2.7 part two) set limits per account; or instances get a cost of their own that a count does not reflect (a long-poll per instance stops being the hub's main load)
 **See:** scope.md#agents-never-limit-an-account-one-hard-ceiling-of-agent-profiles-per-human-protects-the-hosted-instance — 37803db9-3f8a-4a1a-b42f-20ba9c783e1f — as of 2026-12-06
 **See:** instances.md#an-agent-runs-on-as-many-runner-placements-as-its-instance-limit-allows-one-placement-per-instance — 8e8c3cad-8752-4a9a-a57e-9469268a3dd4 — as of 2026-12-06
@@ -603,7 +603,7 @@ replacement do not. Beyond it is `instance_quota` with `details.scope:
 membership's `max_instances` is checked first and stays the owner's
 value per agent; neither raises the other. Lowering revokes nothing.
 The instance admin overrides it per account, as the other account
-values. Proposed default 200, pending the owner.
+values. Default 200, the owner's decision.
 
 **Reason:** instances, not profiles, are what load the hub: each holds
 a credential that may read up to `max_reads_per_minute` and keep a
