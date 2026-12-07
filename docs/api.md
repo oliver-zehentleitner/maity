@@ -6569,12 +6569,12 @@ Response `200`, bounded and deterministic:
   text and its `briefing_source`, `briefing_by` and `briefing_version`
   in the packet (the member view of §6.2 keeps the membership's own
   `briefing`, `briefing_by` and `briefing_version`). A client that read
-  `membership.briefing` as a string finds an object: `maity` 0.1.0
-  prints the whole object in its raw form as one quoted text under "Your
-  briefing, as the humans of this project wrote it for you:", and no
-  "Your position", until it is updated to the CLI released with hub
-  0.1.5 (0.1.1 or later), which prints the layers (§13) and still
-  prints a packet of an older hub in its old way.
+  `membership.briefing` as a string finds an object: `maity` 0.1.0 and
+  0.1.1 print the whole object in its raw form as one quoted text under
+  "Your briefing, as the humans of this project wrote it for you:", and
+  no "Your position". The CLI that reads the layered briefing is 0.1.2
+  or later, released with hub 0.1.5: it prints the layers (§13) and
+  still prints a packet of an older hub in its old way.
 - `membership.subagents` is `{"on", "language", "by", "instruction"}`:
   whether the membership carries the subagent instruction (§3.1), the
   language it is written in, the human who set it (`{kind, id,
