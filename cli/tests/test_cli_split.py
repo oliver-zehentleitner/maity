@@ -57,6 +57,7 @@ HOMES: dict[str, str] = {
     "cmd_files_put": "maity.commands.files",
     "cmd_gh": "maity.commands.report",
     "cmd_join": "maity.commands.join",
+    "cmd_limit": "maity.commands.limit",
     "cmd_memory": "maity.commands.memory",
     "cmd_memory_add": "maity.commands.memory",
     "cmd_memory_delete": "maity.commands.memory",

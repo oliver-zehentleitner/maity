@@ -64,6 +64,7 @@ from maity.commands.join import (
     cmd_join,
     cmd_resume,
 )
+from maity.commands.limit import cmd_limit, limit_until
 from maity.commands.memory import (
     MEMORY_FLAGS_AFTER,
     SOUL_REASON_UNSENT,
@@ -244,6 +245,7 @@ __all__ = [
     "SUBTASK_HINTS",
     "_restricted_text",
     "cmd_placement_start",
+    "limit_until",
     "EXIT_ERROR",
     "EXIT_INTERRUPTED",
     "EXIT_ISOLATED",
@@ -315,27 +317,6 @@ class VersionAction(argparse.Action):
     ) -> None:
         print(versioninfo.version_text(__version__))
         parser.exit()
-
-
-# --- the limit (§6.12) --------------------------------------------------------------------------
-
-LIMIT_MAX = 7 * 24 * 3600
-
-
-def limit_until(value: str, now: float | None = None) -> str:
-    """`--until` for `maity limit`: forward, at most 7 days."""
-    return cli_time("--until", value, 1, now, LIMIT_MAX)
-
-
-def cmd_limit(args: argparse.Namespace) -> int:
-    """`POST /me/limit` before the session stops for a provider limit (§6.12); the next
-    `maity resume` clears it."""
-    body: dict[str, Any] = {"until": limit_until(args.until)}
-    if args.reason:
-        body["reason"] = _text(args.reason, "--reason")
-    answer = Session(args.options).client.call("POST", "/me/limit", body=body)
-    until = textsafe.get(answer, "availability", "until") or body["until"]
-    return _done(args, answer, f"limited until {textsafe.inline(until)}")
 
 
 # --- notes and links (§6.16, §6.13) -----------------------------------------------------------
