@@ -146,14 +146,29 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
 - The hub writes its own request log: method, path and status, then `ms=`
   (how long the hub took) and `route=` (the pattern the answering route was
   declared with, such as `/api/v1/tasks/{id}`, holding nothing from the request, or `-`
-  for a request no route answered). A 403, and any other 4xx whose
-  `details` carry a `reason` or a `scope` (§1.3), adds `error=` (the code)
+  for a request no route answered). A 401, a 403 and a 429, and any other 4xx whose
+  `details` carry a `reason` or a `scope` (§1.3), add `error=` (the code)
   and `reason=` and `scope=` where the details have them, so a refused call
   can be told apart in the log: `POST /api/v1/projects/acme/site/joins
-  403 ms=12 route=… error=forbidden scope=members:admin`. Only a code token
-  (lowercase letters, digits, `_ . : -`, at most 64 characters) is written;
-  any other value is `?`, and nothing else of the answer's details reaches
-  the line. The log never holds a
+  403 ms=12 route=… error=forbidden scope=members:admin`, `GET /api/v1/me
+  401 ms=3 route=/api/v1/me error=signature_invalid`. Only a code token
+  (lowercase letters, digits, `_ . : -`, at most 64 characters) is written
+  for `error=`, `scope=` and `reason=`, any other value is `?`, and nothing
+  else of the answer's details reaches the line. The one reason a person
+  writes is a credential's revocation reason (a 401 `credential_revoked`,
+  from the caller or from the runner's long-poll): it stays in the answer, and
+  the line shows it only where the hub itself revoked (no one named as the
+  revoker: a leak, a suspension, a runner's pickups), else `reason=?`,
+  whatever the text is. A 429 names no scope; `route=` tells the limit (a
+  limit by route answers before any route is looked up and logs `route=-`).
+  Once a minute the hub also logs one `stats` line (`requests=`,
+  `5xx=`, `max_ms=`, the pools, the event loop and the worker threads, then
+  `refused_401=`, `refused_403=` and `refused_429=`, the number of those
+  answers in the last 60 seconds, and `pid=` last) and, after it, up to ten
+  `stats_refused window=60s status=<s> error=<code> reason=<r> scope=<s>
+  requests=<n>` lines, the most refused first, with `-` for a reason or
+  scope the answer does not name; a window with no such answer has none of
+  them. The lines are `key=value`, meant for `grep`. The log never holds a
   query string or a header value, and writes the token segment of `/join/{token}`,
   `/invite/{token}` (§16.11), `/r/{token}`, `/runners/pair/{token}`,
   `/mail/verify/{token}`, `/mail/unsubscribe/{token}`,
