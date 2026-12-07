@@ -1,6 +1,8 @@
-"""The hub word-list check of tools/check.py (check_hub_lists, tsk-808exssdj9wt): every element of
-a JavaScript list is read or reported, and the hub's declarations are read from their syntax
-trees, whatever their layout. Python standard library only: python3 web/tools/test_hub_lists_check.py
+"""The hub word-list check of tools/check.py (check_hub_lists, tsk-808exssdj9wt): literal canonical
+lists only. Each JavaScript copy is read in its one written form and every other shape is a
+finding with its line, one case per refused shape; the hub's declarations are read from their
+syntax trees, whatever their layout. Python standard library only:
+python3 web/tools/test_hub_lists_check.py
 """
 
 import ast
@@ -25,34 +27,74 @@ def expect(ok, what, got=None):
     print(("ok   " if ok else "FAIL ") + what + ("" if got is None else " " + repr(got)))
 
 
-# The JavaScript side: each element read or reported.
-items, line, problems = check._js_list('x();\nconst W = ["a", \'b\', `c`, "d\\"e"];\n', "W")
-expect(items == ["a", "b", "c", "d\"e"] and line == 2 and problems == [],
-       "a list of double-, single-quoted and template strings is read whole", (items, line, problems))
-
-items, line, problems = check._js_list('const W = [\n  "a",\n  ...OTHER,\n  y,\n  f("z"),\n  `t${n}`,\n];\n', "W")
-expect(items == ["a"] and [at for at, _ in problems] == [3, 4, 5, 6],
-       "a spread, a name, a call and a template with ${} are each reported at their own line", problems)
-
-items, _, problems = check._js_list('const W = [\n  "a", // "b" is gone\n  /* "c", */ "d",\n];\n', "W")
-expect(items == ["a", "d"] and problems == [], "a comment hides no entry: Node does not read it either", items)
-
-items, _, problems = check._js_list('const W = ["a", "b"', "W")
-expect(problems and problems[-1][1] == "the list is not closed", "a list left open is reported", problems)
-
-expect(check._js_list("const V = [];", "W") == (None, 1, []), "a script without the list says so")
-
-roles, line, problems = check._js_builtin_roles(
-    "const BUILTIN_ROLES = [\n"
-    "  { name: 'coder', description: \"name: not a key\", scopes: [\"a\", 'b'] },\n"
-    "  { name: \"ops\", scopes: [\"a\", MORE] },\n"
-    "];\n")
-expect(roles == {"coder": {"a", "b"}, "ops": {"a"}} and line == 1 and [at for at, _ in problems] == [3],
-       "built-in roles: quoted names and scopes read, a name inside a text is no key, a bare name reported",
-       (roles, problems))
+# --- JavaScript word lists: the canonical form, and one refusal per other shape.
+words, line, problem = check._js_list('  x();\n  const W = ["a", "b-c",\n    "d2"];\n', "W")
+expect(words == ["a", "b-c", "d2"] and line == 2 and problem is None,
+       "a canonical list over two lines is read whole", (words, line, problem))
+expect(check._js_list("  const V = [];", "W") == (None, 1, None), "a script without the list says so")
+expect(check._js_list("  const W = [];", "W")[0] == [], "an empty list is read as empty")
 
 
-# The hub side: the syntax tree, whatever the layout.
+def refused(src, what, at):
+    words, _, problem = check._js_list(src, "W")
+    expect(words is None and problem is not None and problem[0] == at, "refused: " + what, problem)
+
+
+refused('  const W = ["a",\n    "b\\-c"];\n', "an escape in an entry", 2)
+refused('  const W = ["a",\n    \'b\'];\n', "a single-quoted entry", 2)
+refused('  const W = ["a",\n    `b`];\n', "a template entry", 2)
+refused('  const W = ["a", ,\n    "b"];\n', "a sparse slot (two commas)", 1)
+refused('  const W = ["a",\n    "b",\n  ];\n', "a trailing comma", 3)
+refused('  const W = ["a",\n    ...OTHER];\n', "a spread", 2)
+refused('  const W = ["a",\n    f("z")];\n', "a call", 2)
+refused('  const W = ["a",\n    // "b" is gone\n    "c"];\n', "a comment", 2)
+refused('  const W = ["a", "B"];\n', "an upper-case word", 1)
+refused('  const W = ["a", "b"\n  const V = ["c"];\n', "a list left open", 1)
+# The one declaration, at the scripts' indentation: a commented-out copy that matches the hub above
+# a drifted live one, a second live one, or one off its line, each refused, never the first read.
+refused('  // const W = ["a"];\n  const W = ["b"];\n', "a commented-out copy above the live list", 2)
+refused('  const W = ["a"];\n  const W = ["b"];\n', "a second declaration", 2)
+refused('  x(); const W = ["a"];\n', "a declaration that is no line of its own", 1)
+
+# --- BUILTIN_ROLES: one role per object, one key per line, name first and scopes last.
+ROLES_OK = ('  const BUILTIN_ROLES = [\n'
+            '    {\n      name: "coder",\n      description: "name: not a key, \\"quoted\\"",\n'
+            '      scopes: ["project:read", "tasks:write"],\n    },\n'
+            '    {\n      name: "ops",\n      scopes: [],\n    },\n'
+            '  ];\n')
+roles, line, problems = check._js_builtin_roles(ROLES_OK)
+expect(roles == {"coder": {"project:read", "tasks:write"}, "ops": set()} and line == 1 and problems == [],
+       "built-in roles in their canonical layout are read, a description that says name: is text", (roles, problems))
+
+
+def roles_refused(src, what, at):
+    _, _, problems = check._js_builtin_roles(src)
+    expect(any(p[0] == at for p in problems), "built-in roles refused: " + what, problems)
+
+
+roles_refused(ROLES_OK.replace('      scopes: [],\n', ''), "a role without scopes", 9)
+roles_refused(ROLES_OK.replace('    {\n      name: "ops",', '    ...MORE,\n    {\n      name: "ops",'), "a spread", 7)
+roles_refused(ROLES_OK.replace('      scopes: [],\n', '      scopes: base(),\n'), "a call for the scopes", 9)
+roles_refused(ROLES_OK.replace('      scopes: [],\n', '      scopes: [...MORE],\n'), "a spread in the scopes", 9)
+roles_refused(ROLES_OK.replace('      scopes: [],\n', '      scopes: ["a",, "b"],\n'), "a sparse slot in the scopes", 9)
+roles_refused(ROLES_OK.replace('      scopes: [],\n', '      scopes: ["a\\:b"],\n'), "an escape in a scope", 9)
+roles_refused(ROLES_OK.replace('      name: "ops",\n      scopes: [],\n', '      scopes: [],\n      name: "ops",\n'),
+              "the name not first", 8)
+roles_refused(ROLES_OK.replace('      name: "ops",\n      scopes: [],\n', '      name: "ops",\n      scopes: [],\n      guide: "x",\n'),
+              "a key after the scopes", 10)
+roles_refused(ROLES_OK.replace('"ops"', '"coder"'), "a role listed twice", 8)
+roles_refused(ROLES_OK.replace('  ];\n', ''), "the list left open", 11)
+roles_refused(ROLES_OK.replace('      name: "ops",', '      name: OPS,'), "a role name that is no word literal", 8)
+roles_refused(ROLES_OK.replace('      name: "ops",\n', '      name: "ops",\n      name: "coder",\n'),
+              "a second name in one role (the page reads the last)", 9)
+roles_refused(ROLES_OK.replace('      name: "ops",\n', '      name: "ops",\n      title: "x",\n'),
+              "a text key other than description and guide", 9)
+roles_refused('  // const BUILTIN_ROLES = [\n' + ROLES_OK, "a commented-out copy of the list", 2)
+twice, _, _ = check._js_builtin_roles(ROLES_OK.replace('"ops"', '"coder"'))
+expect(twice.get("coder") == {"project:read", "tasks:write"}, "a role listed twice keeps the first, never read over", twice)
+
+
+# --- The hub side: the syntax tree, whatever the layout.
 def excluded(source):
     return check._excluded_roles(ast.parse(source).body[0].value)
 
@@ -103,61 +145,68 @@ def run(edit_hub=None, edit_api=None):
             check.findings[:] = saved[2]
 
 
-expect(run() == [], "the real lists of today pass", run())
+expect(run() == [], "the real lists of today pass, every copy equal to the hub's", run())
 
-got = run(edit_api=('const ROUTE_WORDS = ["agents", ', 'const ROUTE_WORDS = [\'calendar\', "agents", '))
-expect(any("ROUTE_WORDS differs" in f and "'calendar'" in f for f in got),
-       "a single-quoted route word is read and is a difference", got)
-
-got = run(edit_api=('const ROUTE_WORDS = ["agents", ', "const ROUTE_WORDS = [...EXTRA, \"agents\", "))
-expect(len(got) == 1 and "ROUTE_WORDS: unsupported element `...EXTRA`" in got[0] and got[0].startswith("js/api.js:"),
-       "an element that is no string literal is a finding, so a partial read cannot pass", got)
+ROUTE = 'const ROUTE_WORDS = ["agents", '
+got = run(edit_api=(ROUTE, 'const ROUTE_WORDS = [\'calendar\', "agents", '))
+expect(len(got) == 1 and "ROUTE_WORDS is not in the canonical form" in got[0] and "`'calendar'`" in got[0],
+       "a single-quoted route word is a finding, never dropped unread", got)
+got = run(edit_api=(ROUTE, 'const ROUTE_WORDS = ["calendar", "agents", '))
+expect(len(got) == 1 and "ROUTE_WORDS differs" in got[0] and "has ['calendar']" in got[0],
+       "a route word the hub does not have is a difference", got)
+got = run(edit_api=(ROUTE, 'const ROUTE_WORDS = [...EXTRA, "agents", '))
+expect(len(got) == 1 and "`...EXTRA` is not a double-quoted word" in got[0] and got[0].startswith("js/api.js:"),
+       "an element that is no word literal is a finding, so a partial read cannot pass", got)
+api_src = Path(check.ROOT, "js", "api.js").read_text(encoding="utf-8")
+live_line = api_src[:api_src.index("  " + ROUTE)].count("\n") + 1
+hub_copy = " ".join(api_src[api_src.index(ROUTE):api_src.index("];", api_src.index(ROUTE)) + 2].split())  # one line
+got = run(edit_api=("  " + ROUTE, "  // " + hub_copy + '\n  const ROUTE_WORDS = ["calendar", "agents", '))
+expect(len(got) == 1 and got[0].startswith("js/api.js:%d:" % (live_line + 1)) and "`const ROUTE_WORDS` stands 2 times" in got[0],
+       "a commented-out copy equal to the hub above a drifted live list is a finding, never the copy compared", got)
+got = run(edit_api=("const ORG_RESERVED = [\"account\", ", 'const ORG_RESERVED = ["p", "account", '))
+expect(len(got) == 1 and "ORG_RESERVED differs" in got[0] and "has ['p']" in got[0],
+       "a reserved handle the hub does not reserve is a difference (no drift is accepted any more)", got)
 
 scopes_src = Path(check.HUB_SRC_FILES["scopes"]).read_text(encoding="utf-8")
 old_work = 'WORK_ROLES = tuple(role for role in ROLES if role not in ("ops", "proxy", "manager"))'
 got = run(edit_hub=("scopes", old_work,
                     'WORK_ROLES = tuple(\n    role for role in ROLES\n    if role not in ("ops", "proxy", "manager")\n)'))
 expect(got == [], "WORK_ROLES reformatted over several lines in scopes.py changes nothing", got)
-
 line = scopes_src[:scopes_src.index(old_work)].count("\n") + 1
 got = run(edit_hub=("scopes", old_work, 'WORK_ROLES = ("coder",)'))
-expect(len(got) == 1 and got[0].endswith("check_hub_lists reads") and (":%d: WORK_ROLES" % line) in got[0]
-       and "scopes.py" in got[0], "WORK_ROLES in another form: a finding in scopes.py at its own line", got)
-
+expect(len(got) == 1 and (":%d: WORK_ROLES" % line) in got[0] and "scopes.py" in got[0],
+       "WORK_ROLES in another form: a finding in scopes.py at its own line", got)
 got = run(edit_hub=("scopes", old_work, 'WORK_ROLES_GONE = ()'))
 expect(len(got) == 1 and "scopes.py:1:" in got[0], "WORK_ROLES missing: a finding in scopes.py, line 1 (no declaration)", got)
-
 got = run(edit_hub=("paths", "RESERVED_FIRST = frozenset(", "RESERVED_GONE = frozenset("))
 expect(len(got) == 1 and "paths.py:1: no module-level `RESERVED_FIRST = ...`" in got[0],
        "RESERVED_FIRST missing: a finding in paths.py naming it", got)
 
-roles, _, problems = check._js_builtin_roles(
-    "const BUILTIN_ROLES = [\n"
-    "  { name: \"a\", scopes: [\"x\"] },\n"
-    "  { name: \"a\", scopes: [\"y\"] },\n"
-    "  { name: \"r&d.2 \\u00e9\", scopes: [] },\n"
-    "];\n")
-expect(roles.get("a") == {"x"} and [(at, t) for at, t in problems] == [(3, "role a listed twice")],
-       "built-in roles: a role listed twice is a finding, the first kept, never read over", (roles, problems))
-expect("r&d.2 u00e9" in roles,
-       "built-in roles: a name of any characters is read, none skipped for its character class", sorted(roles))
-
-# MAINTENANCE_OPEN: the whole regex held to its shape.
+# --- MAINTENANCE_OPEN: re.compile of one string, the two exceptions at their fixed places.
 MAIL = 'r"|/mail/sign-in/[^/]+"'
-got = run(edit_hub=("middleware", MAIL, 'r"|/mail/sign-in/[^/]+|/api/v1/admin/users"'))
-expect(len(got) == 1 and "middleware.py:142: MAINTENANCE_OPEN is not" in got[0] and "nothing after the mail sign-in branch" in got[0],
-       "an alternative appended after the mail sign-in branch is a finding at the declaration", got)
-got = run(edit_hub=("middleware", MAIL, 'r"|/api/v1/admin/users|/mail/sign-in/[^/]+"'))
-expect(len(got) == 1 and "middleware.py:142: MAINTENANCE_OPEN is not" in got[0],
-       "an alternative put between the API group and the mail branch closes the group early: a finding", got)
-got = run(edit_hub=("middleware", "maintenance|bootstrap|admin", "maintenance|admin"))
-expect(len(got) == 1 and "middleware.py:142: MAINTENANCE_OPEN lets no `bootstrap` through" in got[0],
-       "bootstrap missing from the hub's alternatives is a finding, not stripped from nothing", got)
+middleware_src = Path(check.HUB_SRC_FILES["middleware"]).read_text(encoding="utf-8")
+AT = "middleware.py:%d:" % (middleware_src[:middleware_src.index("MAINTENANCE_OPEN = re.compile(")].count("\n") + 1)
+for what, edit in (
+    ("an alternative appended after the mail sign-in branch", (MAIL, 'r"|/mail/sign-in/[^/]+|/api/v1/admin/users"')),
+    ("an alternative between the API group and the mail branch", (MAIL, 'r"|/api/v1/admin/users|/mail/sign-in/[^/]+"')),
+    ("bootstrap missing", ("maintenance|bootstrap|admin", "maintenance|admin")),
+    ("bootstrap moved from its place", ("maintenance|bootstrap|admin", "maintenance|admin|bootstrap")),
+    ("flags as a second argument", (MAIL + "\n)", MAIL + ",\n    re.I,\n)")),
+    ("flags as a keyword", (MAIL + "\n)", MAIL + ",\n    flags=re.I,\n)")),
+):
+    got = run(edit_hub=("middleware",) + edit)
+    expect(len(got) == 1 and AT in got[0], "MAINTENANCE_OPEN refused: " + what, got)
 got = run(edit_hub=("middleware", "maintenance|bootstrap|admin", "maintenance|bootstrap|users|admin"))
 expect(len(got) == 1 and got[0].startswith("js/api.js:") and "MAINTENANCE_OPEN is (" in got[0],
-       "an API alternative the fixture lacks is a difference", got)
-expect(check._top_level_alternatives("a|b(c|d)|e") == ["a", "b(c|d)", "e"] and check._top_level_alternatives("a)|b") is None
-       and check._top_level_alternatives("(a") is None, "alternatives split outside nested groups only")
+       "MAINTENANCE_OPEN: an API alternative the fixture lacks is a difference", got)
+got = run(edit_api=("const MAINTENANCE_OPEN = /^\\/(health|", "const MAINTENANCE_OPEN = /^\\/(health\\\\|"))
+expect(len(got) == 1 and got[0].startswith("js/api.js:") and "no escape but" in got[0],
+       "MAINTENANCE_OPEN: an escaped backslash in the fixture's regex is refused, not decoded", got)
+MO = "const MAINTENANCE_OPEN = /^\\/(health|"
+mo_line = api_src[:api_src.index(MO)].count("\n") + 1
+got = run(edit_api=("  " + MO, "  // const MAINTENANCE_OPEN = /^\\/(health|maintenance|other)$/;\n  " + MO))
+expect(len(got) == 1 and got[0].startswith("js/api.js:%d:" % (mo_line + 1)) and "`const MAINTENANCE_OPEN` stands 2 times" in got[0],
+       "MAINTENANCE_OPEN: a commented-out copy above the live regex is a finding, never the copy compared", got)
 
 print("all ok" if not failures else "%d failure(s)" % failures)
 sys.exit(1 if failures else 0)

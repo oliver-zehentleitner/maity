@@ -252,10 +252,13 @@ window.Maity = window.Maity || {};
     p.full_name = full;
     (nameChanges[p.id] = nameChanges[p.id] || []).push(Date.now());
   }
-  // The words that follow a project in a route (§6.25): never a slug.
-  const ROUTE_WORDS = ["agents", "attachments", "banner", "claim-requests", "contracts", "conversations", "credentials", "events", "forge", "group-chats",
-    "invitations", "joins", "jour-fixe", "keep-the-why", "logo", "members", "memory", "messages", "placements", "probe", "releases",
-    "requests", "rules", "runners", "swarm", "takeovers", "tasks", "ticker", "transfer"];
+  // The words a slug may not be (§6.25, §16.11): the hub's route words after a project
+  // (hub/src/maity_hub/namespace.py ROUTE_WORDS) and the dashboard's project views (paths.py
+  // PROJECT_VIEWS), as namespace.app_words joins them; tools/check.py holds the two to this list.
+  const ROUTE_WORDS = ["agents", "attachments", "banner", "board", "briefings", "chat", "claim-requests", "contract", "contribution",
+    "conversations", "credentials", "events", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
+    "me", "members", "memory", "message", "messages", "organisation", "outsiders", "overview", "placements", "probe", "repository",
+    "requests", "roles", "rules", "runners", "settings", "swarm", "takeovers", "tasks", "team", "ticker", "transfer", "why"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
   // one-segment path (/projects/maity/tasks) is refused as the hub refuses
   // it (410), never routed to another project.
@@ -1534,6 +1537,18 @@ window.Maity = window.Maity || {};
     landingText(x.label, path + ".label", 40, true, errors);
     if (!landingHref(x.href)) errors[path + ".href"] = "invalid_href";
   }
+  // §16.7: the default language is one of the page languages, a string tag (FRAME_NAMES' keys,
+  // the hub's landing.LANGUAGES; hub/src/maity_hub/landing.py check: `default_language`: invalid).
+  function landingDefaultLanguage(body, errors) {
+    if (!("default_language" in body)) return;
+    const tag = body.default_language;
+    if (typeof tag !== "string" || !Object.hasOwn(FRAME_NAMES, tag)) errors.default_language = "invalid";
+  }
+  // An enabled page needs a page in its default language, refused at that page's path as the
+  // hub refuses it (landing.py check: `pages.<tag>`: required), once nothing else is wrong.
+  function landingDefaultPage(v, errors) {
+    if (!Object.keys(errors).length && v.enabled && !Object.hasOwn(v.pages || {}, v.default_language)) errors["pages." + v.default_language] = "required";
+  }
   // §16.7.3: a text still holding a placeholder, by its path, as the hub refuses it.
   function landingPlaceholders(v, at, errors) {
     if (typeof v === "string") { if (/\{\{\s*[A-Za-z][A-Za-z0-9_-]*\s*\}\}/.test(v) && !errors[at]) errors[at] = "unresolved_placeholder"; return; }
@@ -1878,11 +1893,13 @@ window.Maity = window.Maity || {};
   }
   // /agents/{id}/avatar: the profile's owner only; any other is not_found.
   // §6.26 Organisations in fixture mode (fixtures/orgs.json).
-  // The hub's reserved handles: RESERVED_FIRST in hub/src/maity_hub/paths.py
-  // (docs/api.md §6.25 "Dashboard routes and handles", §16.11 with #601). tools/check.py
-  // compares the two; what they differ by today is its KNOWN_DRIFT (tsk-808exssdj9wt).
-  const ORG_RESERVED = ["account", "admin", "agents", "all", "chats", "components", "invite", "join", "login", "new", "notifications",
-    "observe", "p", "register", "requests", "runners", "s", "settings", "sign-in"];
+  // The hub's reserved first segments, which no handle may take: RESERVED_FIRST in
+  // hub/src/maity_hub/paths.py (docs/api.md §6.25 "Dashboard routes and handles", §16.11);
+  // tools/check.py holds the two equal. The hub also keeps short and product words from a new
+  // claim (paths.kept_from_new_claims), which the fixture does not play.
+  const ORG_RESERVED = ["account", "admin", "agents", "all", "api", "assets", "badge", "chats", "components", "explore", "for", "health",
+    "impressum", "imprint", "inbox", "invite", "join", "login", "mail", "new", "notifications", "observe", "privacy", "register",
+    "requests", "runners", "settings", "sign-in", "terms"];
   let orgInviteSerial = 0;
   const orgsData = () => {
     const all = fixtures();
@@ -5230,12 +5247,13 @@ window.Maity = window.Maity || {};
       const KEYS = ["enabled", "default_language", "pages", "footer", "variants", "campaigns"];
       Object.keys(body).forEach((k) => { if (!KEYS.includes(k)) errors[k] = "extra_forbidden"; });
       if ("enabled" in body && typeof body.enabled !== "boolean") errors.enabled = "invalid";
+      landingDefaultLanguage(body, errors);
       if ("pages" in body) Object.entries(body.pages || {}).forEach(([lang, pg]) => landingPage(pg, "pages." + lang, errors));
       if ("footer" in body) landingFooter(body.footer || {}, errors);
       if ("variants" in body) landingVariants(body.variants, errors);
       if ("campaigns" in body) landingCampaigns(body.campaigns, errors);
       KEYS.forEach((k) => { if (k in body) v[k] = body[k]; });
-      if (!Object.keys(errors).length && v.enabled && !(v.pages || {})[v.default_language]) errors.default_language = "default_language_missing";
+      landingDefaultPage(v, errors);
       // A variant's page in the default language is required while the page is on (§16.7.2).
       if (!Object.keys(errors).length && v.enabled) {
         Object.entries(v.variants || {}).forEach(([slug, x]) => { if (!(x.pages || {})[v.default_language]) errors["variants." + slug + ".pages." + v.default_language] = "required"; });
@@ -5326,10 +5344,15 @@ window.Maity = window.Maity || {};
     ["POST", /^\/admin\/settings\/landing\/preview$/, (m, body, path) => {
       if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path, { scope: "instance:admin" });
       const errors = {};
+      landingDefaultLanguage(body, errors);
       if ("pages" in body) Object.entries(body.pages || {}).forEach(([lang, pg]) => landingPage(pg, "pages." + lang, errors));
       if ("footer" in body) landingFooter(body.footer || {}, errors);
       if ("variants" in body) landingVariants(body.variants, errors);
       if ("campaigns" in body) landingCampaigns(body.campaigns, errors);
+      // Checked as an enabled page over the saved setting, as the hub checks a draft
+      // (routes/landing.py create_landing_preview): it needs a page in its default language.
+      const draft = Object.assign({}, fixtures()["landing.json"], body, { enabled: true });
+      landingDefaultPage(draft, errors);
       landingPlaceholders(body, "", errors);
       if (Object.keys(errors).length) fail(400, "invalid", "the request does not validate", path, { fields: errors });
       const id = localId("lpv");
