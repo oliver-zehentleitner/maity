@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import json
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,40 @@ def test_a_missing_tool_is_installed_at_start_and_offered(
     keep.step()  # update = "never": installed once, never looked at again
     assert fake.installed == ["1.0.0"]
     assert client.reads == 0  # nothing updates daily: Update now is never read
+
+
+@pytest.mark.parametrize(
+    "lacks, failure, named",
+    [(True, None, True), (True, "network", False), (False, "installer_failed", False)],
+)
+def test_the_keeper_names_the_agy_cpu_refusal_only_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lacks: bool, failure: str | None,
+    named: bool,
+) -> None:  # fmt: skip
+    """tools.take keeps only the reason code: the log names the CPU refusal when agy's
+    install failed on it (installer_failed on such a CPU), never for another failure."""
+    from maity_runner import installers
+
+    monkeypatch.setattr(installers, "pclmul", lambda: not lacks)
+
+    class Failing:
+        def latest(self) -> str:
+            raise tools.InstallError(failure or "installer_failed")
+
+        def install(self, version: str, into: Path) -> Path:
+            raise AssertionError("not reached")
+
+        def version_of(self, binary: Path) -> str | None:
+            return None
+
+    real = installers.Antigravity(lambda url: pytest.fail(f"fetched {url}"))
+    monkeypatch.setitem(
+        tools.INSTALLERS, "antigravity", (lambda: real) if failure is None else Failing
+    )
+    keep, _, published = make(tmp_path, "\n[harness.antigravity]\ninstall = true\n")
+    keep.take(keep.cfg.harnesses["antigravity"])
+    assert f"tools: antigravity: failed ({failure or 'installer_failed'})" in published
+    assert (f"tools: antigravity: {installers.AGY_CPU}" in published) is named
 
 
 def test_the_daily_check_runs_once_a_day(tmp_path: Path, fake: FakeInstaller) -> None:
@@ -173,7 +208,7 @@ def test_a_rollback_on_the_machine_reaches_new_sessions_and_the_hub(
 
 def test_a_managed_tool_never_updates_itself(tmp_path: Path) -> None:
     def ctx(harness_id: str, **managed: Any) -> adapters.Context:
-        harness = config.Harness(harness_id, ("supervised",), "supervised", (), **managed)
+        harness = config.Harness(harness_id, ("supervised",), "supervised", **managed)
         agent_dir = tmp_path / harness_id / str(len(managed)) / "agent"
         agent_dir.mkdir(parents=True)
         return adapters.Context(
@@ -188,6 +223,13 @@ def test_a_managed_tool_never_updates_itself(tmp_path: Path) -> None:
     on = adapters.launch(ctx("claude-code", install=True))
     assert on.env["DISABLE_UPDATES"] == "1"
     assert "DISABLE_UPDATES" not in adapters.launch(ctx("claude-code")).env
+    for managed, autoupdate in (({"install": True}, False), ({}, None)):
+        opencode = ctx("opencode", models=("xai/grok-4",), default_model="xai/grok-4", **managed)
+        launched = adapters.launch(opencode)
+        written = json.loads((opencode.agent_dir / "opencode.json").read_text(encoding="utf-8"))
+        assert written.get("autoupdate") is autoupdate
+        expected = "true" if managed else None  # the value OpenCode's own examples use
+        assert launched.env.get("OPENCODE_DISABLE_AUTOUPDATE") == expected
 
 
 def test_sessions_on_an_older_binary_are_counted(tmp_path: Path) -> None:

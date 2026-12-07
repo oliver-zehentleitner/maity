@@ -17,7 +17,6 @@ from __future__ import annotations
 import os
 import statistics
 import time
-import tracemalloc
 from collections.abc import Callable
 from typing import Any
 
@@ -27,6 +26,7 @@ from sqlalchemy import Engine, select
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
+from tests.statements import count_ok, peak_kib
 from tests.test_overview import (
     jour_fixe_rounds,
     listed_counts,
@@ -45,27 +45,6 @@ PROJECT = "/projects/maintainer/maity"
 # Per overview, whatever UNIT is: 18 for the owner, 23 for an agent, 25 to 26 for a proxy on
 # SQLite at 1000 and 3000 (16, 21 and 23 to 24 before the reads went keys first and grouped).
 STATEMENTS_MAX = 30
-
-
-def _statements(engine: Engine, call: Callable[[], Any]) -> int:
-    from tests.statements import listening
-
-    sent: list[str] = []
-    with listening(engine, lambda *a: sent.append(a[2])):
-        response = call()
-    assert response.status_code == 200, response.text
-    return len(sent)
-
-
-def _peak_kib(call: Callable[[], Any]) -> int:
-    tracemalloc.start()
-    try:
-        response = call()
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert response.status_code == 200, response.text
-    return peak // 1024
 
 
 def _quantiles(times: list[float]) -> tuple[float, float]:
@@ -134,8 +113,8 @@ def test_overview_timing(make_client: ClientFactory, migrated: Engine) -> None:
                     return who.get(path)
 
                 read: dict[str, Any] = {
-                    "statements": _statements(migrated, call),
-                    "peak_kib": _peak_kib(call),
+                    "statements": count_ok(migrated, call),
+                    "peak_kib": peak_kib(call),
                     "p50_p95_ms": _quantiles(_timed(call, ROUNDS)),
                 }
                 shown[f"{name}_{limit}"] = read

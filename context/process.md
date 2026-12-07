@@ -366,8 +366,9 @@ workflow refuses to build unless the tag, `cli/pyproject.toml` and
 `__version__` name the same version, requires a green ci on the
 tagged commit (ea58fdd2-6e3f-45df-ae48-4ce6825cafde), builds
 and checks sdist and wheel, and uploads them from a job that proves its
-identity to PyPI with a short-lived token. Versions start as
-pre-releases (`0.1.0a1`) while Maity is before its beta.
+identity to PyPI with a short-lived token. Versions were pre-releases
+(`0.1.0a1`, …) up to 0.1.0; after 0.1.0 only final versions ship
+(3c7cf11d-3633-4476-9862-71440d25c437).
 
 **Reason:** agents on fresh machines could not install the CLI without
 the Git URL, and the maintainer wants agents on the official path so it
@@ -382,6 +383,62 @@ long-lived PyPI token out of the repository's secrets.
   that can leak; trusted publishing needs none.
 - Publishing on the hub's `v*` tags: CLI and hub do not release
   together.
+
+## After 0.1.0, the hub, the CLI and the runner package ship final versions only
+
+**Id:** 3c7cf11d-3633-4476-9862-71440d25c437
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's decision, request req-ss41ca9bad8b, 2026-12-01
+**Revisit when:** a release needs a channel for testing before it is final, or the test system the decision announces is built
+**See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 1555765c-85df-41a5-9929-2ee3479ce1fc — as of 2026-12-01
+
+Up to 0.1.0, the hub, the CLI and the runner package were released as
+pre-releases (`0.1.0a1`, `0.1.0a2`, …). From 0.1.0 on, every release of
+the three is a final version (0.1.1, 0.2.0, …): no `aN`, no betas, no
+release candidates. A plain pip or pipx install or upgrade therefore gets
+the newest release without `--pre`. This replaces the pre-release
+statements in 227cd75c (the CLI) and 843b8d35 (the hub); both entries
+stay active for the rest of what they decide.
+
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. The only further part stated is that
+a test system will come later. That pre-releases are therefore not
+needed as a testing channel is inferred from that statement, not
+stated; that inferred part is why the entry's Evidence is `inferred`.
+
+**Rejected alternative:** continuing `aN` pre-releases after 0.1.0, or
+switching to betas or release candidates. No reason beyond the decision
+was stated for rejecting them.
+
+## From 0.1.0, Maity is classified Beta, not Alpha and not Production/Stable
+
+**Id:** 8687720e-abdd-4645-befe-58cdf78a1c21
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the maintainer's decision, request req-e9d0cmsbr2ws, 2026-12-01
+**Revisit when:** a release is to be classified Production/Stable, or the released rules of `docs/api.md` §6.1 change
+**See:** process.md#after-010-the-hub-the-cli-and-the-runner-package-ship-final-versions-only — 3c7cf11d-3633-4476-9862-71440d25c437 — as of 2026-12-01
+
+From 0.1.0 on, Maity's stated maturity is beta: the `maity` and runner
+packages carry `Development Status :: 4 - Beta`, and the contract's
+passages that said "Maity is alpha" now say it is beta and a released
+project, under the released rules (`docs/api.md` §6.1, "Released";
+§1.6). Beta is the stated maturity, not a version form: the releases
+stay final versions with no `b` suffix, as 3c7cf11d decides.
+
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. No reason beyond it was given, so
+why beta rather than either neighbour is unknown; that unknown reason
+is why the entry's Evidence is `unknown`.
+
+**Rejected alternatives:** `Development Status :: 3 - Alpha`, the
+classifier up to 0.1.0, and `Development Status :: 5 -
+Production/Stable`. No reason was stated for rejecting either.
 
 ## The CLI's sdist and wheel are built from hashed, pinned tools in a job apart from the checks
 
@@ -440,8 +497,8 @@ pinned uv instead of a second tool.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-qcsd79map0yq (the maintainer's approval, 2026-11-09, after the v0.1.0a1 release run spent most of its time rerunning the hub suite; the MariaDB rule, the hand-run title and gating the image approved by the team lead); card tsk-5cah3a82dv63 (the 11.8 job beside the 11.4 suite, #2022); card tsk-07hb18s4j47f (from the reviews of #2022 and #2025: the reader, then the table of introducing commits, the lead's decision of 2026-11-20 after three review rounds); `tools/release_gate.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `publish-image.yml`, `hub-mariadb.yml`
-**Revisit when:** ci stops running on every push to main, hub-mariadb comes back into the pull request gate, or GitHub's run list starts carrying a dispatch's inputs
+**Source:** card tsk-qcsd79map0yq (the maintainer's approval, 2026-11-09, after the v0.1.0a1 release run spent most of its time rerunning the hub suite; the MariaDB rule, the hand-run title and gating the image approved by the team lead); card tsk-5cah3a82dv63 (the 11.8 job beside the 11.4 suite, #2022); card tsk-07hb18s4j47f (from the reviews of #2022 and #2025: the reader, then the table of introducing commits, the lead's decision of 2026-11-20 after three review rounds); card tsk-jm1kgypy9rd7 (2026-12-01, the retry: at the v0.1.0 release the gate of publish-image run 46729852790 got `HTTP Error 502: Bad Gateway` at 20:12:05Z and ended, so `image` and `sign` were skipped; the lead counted two such 502s that night); `tools/release_gate.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `publish-image.yml`, `hub-mariadb.yml`
+**Revisit when:** ci stops running on every push to main, hub-mariadb comes back into the pull request gate, or GitHub's run list starts carrying a dispatch's inputs; or a release gate still ends on a 5xx after the 5 attempts, or a look's retries come near the 10 minutes between `--wait-minutes` and the job's `timeout-minutes`
 **See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-11-09
 **See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-09
 **See:** https://github.com/oliver-zehentleitner/maity — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-11-09
@@ -495,6 +552,35 @@ commit in its title (`hub-mariadb hand <sha>`, or `hand head`): its
 head_sha is the head of the ref it ran on, not the `sha` it tested, and
 the title is the only place the run list carries it.
 
+A request GitHub's API does not answer, a 5xx, no connection, a
+timeout, a connection closed or reset before the answer or a body cut
+short, is tried again before it stops the gate: 5 attempts, with 10,
+20, 30 and 60 seconds between them (2 minutes of waiting), each retry a
+`retry:` line in the log. When the last one fails too, the gate stops
+as before, exit 1, with an `::error::` line naming the request, the last
+error and the number of attempts. A 4xx is an answer (no access, no such
+run) and stops the gate at once, as does a body that is not JSON. The
+retries only decide whether a look gets its answer, never what the
+answer means. Their time counts against `--wait-minutes` like any other
+part of a look, since the deadline is read from the same clock between
+looks; it does not cut a retry short, so a look that starts before the
+deadline still ends with its verdict, as a slow look always did. The
+job's `timeout-minutes` leaves 10 minutes above the wait for that.
+
+(2026-12-07: the three gate jobs are one. `release-gate.yml` (`on:
+workflow_call`) holds the job; `check` in release-hub.yml and
+release-cli.yml and `gate` in publish-image.yml call it with `uses:`,
+`hub: true` for the hub's package and image (`--mariadb
+--upgrade-page`, the full history) and a `timeout-minutes` from which
+the gate's wait is the 10 minutes less, so the arguments that had to
+agree in three files live in one. Each caller still grants only
+`actions: read` and `contents: read`, and the job that publishes still
+`needs` it. Card tsk-0rt8f9ez1k7n, finding A15-5. A v* tag still runs
+the gate twice, once for the package and once for the image: one
+workflow for both was not taken, since the image's signature names
+publish-image.yml, which the documented check
+(deploy/helm/maity-hub/README.md) requires.)
+
 **Reason:** the tagged commit has already passed ci, PostgreSQL
 included; running the suite again on it only costs the release an hour
 and tests nothing new. What the rerun did guard was a tag on a commit
@@ -504,9 +590,24 @@ MariaDB is not in ci-ok and runs after main moves on, so its run is
 often on a later commit; a later commit counts only when the files the
 suite reads are the same, since a change there could be the very fix
 the tag lacks.
+The gate polls for up to four hours, so one bad answer from GitHub in
+that time is likely; without a retry a single 502 cost the release its
+image (v0.1.0, below), though nothing about the release was wrong.
 
 **Rejected alternatives:**
 - Keeping the rerun: the cost above, for a result ci already has.
+- No retry, re-running the job by hand after a 5xx: what v0.1.0 had; it
+  restarts the whole wait and leaves the image unbuilt until someone
+  notices.
+- Retrying a 4xx too: a 4xx is GitHub's answer (a token without access,
+  a run that does not exist, a rate limit), and asking again two minutes
+  later hides a real fault behind a delay.
+- Retrying until the gate's deadline, or without a bound: an outage
+  then holds the job for hours and ends in the job's timeout instead of
+  a message naming the request.
+- Cutting a retry short at the deadline: a passing release would then
+  fail on a 502 in its last minutes that one more attempt would have
+  answered; the job's timeout already bounds the overrun.
 - Any green hub-mariadb run on a later commit of main: it may have
   passed only because of a fix in hub files the tag does not have.
 - Only a hub-mariadb run on exactly the tagged commit: an hour with
@@ -1607,6 +1708,16 @@ keeps 90: its 15 green jobs in the same window (finished by 18:19 UTC) took 44 m
 and now runs in three shards like `hub-postgresql`, each shard with the 90 on its own; see the note of the same day on
 f150febd-ce19-4493-9a97-cfc3bc1c01fe.)
 
+(2026-12-07: the rule now reaches every job of every workflow, not only those `ci-ok` waits for and the MariaDB suites.
+The clean-up audit (card tsk-0rt8f9ez1k7n, finding A15-1) counted 13 jobs that still ran to GitHub's six hours: `ci-ok` and
+`mariadb` in ci.yml, `decide` and `report` in hub-mariadb.yml, `pip-audit`, `ktw-lint`, the two jobs of pages.yml,
+`image` and `sign` of publish-image.yml, and `build`, `publish` and `publish-runner` of release-cli.yml. They now carry 5
+(`ci-ok`, `mariadb`: one step each), 10 (`decide`, `report`: a full-history checkout and a few gh calls), 60 (`image`:
+two builds without a cache, where ci's `hub-image` makes one in its 30) and 30 for the rest, as release-hub.yml's jobs
+already had. No run history was read for them; the limits are set well above what each job does. The card's other
+option, narrowing this entry's title to the jobs `ci-ok` waits for, was not taken. `tools/test_workflows.py` holds every
+job to a `timeout-minutes`, except one that calls a reusable workflow, whose own job carries it.)
+
 ## The team lead or ops may cancel a hanging CI run after a fixed limit; the limit is open
 
 **Id:** 6fd85f09-8fe4-4941-98d2-fecafb969da4
@@ -1835,6 +1946,82 @@ alternative; an edit that drops the check, or a new job that checks out `inputs.
 - Changing the steps only so that the scanner stops reporting them: the steps are already safe, and the reason would
   still be unwritten.
 
+## A pull request that changes migrations, locks or race tests also gets the MariaDB suites, hosted and advisory
+
+**Id:** 273d7464-1bcc-42f3-ae9d-435ffa21d002
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-wq507j34fthg, from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg), and the team lead's order for it (a path filter in the workflow, not every pull request, main's runs as they are); lead's decision 2026-11-30 on the four points the implementing agent had proposed (advisory outside `ci-ok`, the wide rule-derived list, the pull request's merge commit, the 300-file limit accepted); the first run, hub-mariadb-pr 46733946835 at c94bdc83 (the 11.4 suite in one hosted job cancelled at 90 minutes, the 11.8 subset green in 6), and lotse's decision of 2026-12-01 to shard it (option A of three)
+**Revisit when:** MariaDB faults still reach main through files the list does not name, the run is made a required check or moved into `ci-ok`, rented runners take pull requests again, a hub pull request changes more than 300 files often, a shard nears its 90 minutes or the four take very different times, or main's `hub-mariadb` is sharded itself
+**See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-30
+**See:** process.md#the-mariadb-suites-check-out-only-a-validated-commit-of-main-and-a-test-holds-every-checkout-step-to-it — c4c37421-e251-4f98-840b-4754000692d9 — as of 2026-11-30
+**See:** process.md#only-a-push-to-main-goes-to-the-rented-runner-pull-requests-stay-hosted — 2f1a3417-3e68-4241-a9b2-c113b7d2b93b — as of 2026-11-30
+
+`.github/workflows/hub-mariadb-pr.yml` runs the two suites of `hub-mariadb.yml` (11.4 in full, the 11.8 subset) on a
+`pull_request` whose diff touches its `paths` list, on the pull request's merge commit as `ci.yml` checks it. The list
+is three kinds of file: the migrations (the whole `migrations/` directory, `tables.py` and the migration, schema and
+reserved-word tests); every module under `hub/src/maity_hub/` that calls `.with_for_update(` or `xact_lock(`, and the
+deadlock retry's test; and the race tests (`hub/tests/concurrency.py`, every test file that imports it, and those named
+for a race, a lock or concurrency); plus both MariaDB workflows, and the claim release (`isolation.py`) with its tests
+(`test_isolation.py`, `test_merged_closes.py`), whose UPDATE once read a column it set, which MariaDB's left-to-right
+SET got wrong (review A3105, tsk-swb2jdknx6ev). `tools/test_mariadb_pr_workflow.py` holds the list
+equal to what those rules find in the tree, so a new locking module fails the tools tests until it is listed, and holds
+the run's form: `pull_request` with `paths` only, a literal `ubuntu-*` runner in every job, no `self-hosted` and no
+repository variable anywhere, no cache, the default checkout without credentials, and each job equal to
+`hub-mariadb.yml`'s as a whole (its ordered steps in full, services, variables, defaults, timeout and conditions, and
+the top-level defaults and env) but for the runner, main's `decide` condition and the checkout's `ref`, which the test
+names as the only intended differences, and one named exception: the 11.4 suite runs here in four shards side by side,
+as `hub-postgresql` does (a matrix `shard: [1, 2, 3, 4]` with `fail-fast: false`, `MAITY_TEST_SHARD: ${{ matrix.shard }}/4`,
+`hub/tests/conftest.py` keeping a shard's test files by `hub/tests/shard.py`), each leg with its own MariaDB and main's
+90 minutes on its own. Only that test selection (the job's `strategy` and its shard variable) may differ from main's
+job; its steps, its other variables, its services and its timeout stay main's. The test runs `shard.py`'s function, the
+one conftest selects by, over the tree: every test file the full suite collects is in exactly one leg and no leg is
+empty, so the legs together run what main's one job runs. It is not in `ci.yml` and not in `ci-ok`: advisory, read before
+asking for a merge. A PostgreSQL-only lock (`pg_advisory_xact_lock` in `shared_counts.py`) is not a reason: MariaDB
+keeps those counters per process.
+
+**Reason:** the faults that only MariaDB finds (a migration it refuses, InnoDB's deadlocks and snapshots under a lock,
+a race that SQLite serialises away) sit in these files, and on main they show up an hour after the merge, as a ci-red
+issue for the next author. The suite is the slowest, so it runs only where those faults live. A file of its own keeps
+the guarantee of `hub-mariadb.yml` (every checkout a commit of main, its own test) untouched, keeps a pull request's code
+off the rented runners (only what runs on main goes there) and out of any cache main's runs read, and keeps `ci.yml`'s
+run, which `tools/ci_watch.py` and `tools/coverage.sh` wait for to complete, as long as it was. Advisory because the
+entry above took MariaDB out of the gate for its length; the lead kept it out of `ci-ok` (decision of 2026-11-30) and
+reads it as a merge check instead: when the run went red on the exact head of a pull request, that pull request is not
+merged. The wide list was chosen over a short one because it is exact and cannot go stale silently, and hosted minutes on
+this public repository are not the bottleneck; the merge commit is what `ci.yml` tests too.
+
+The shards (lotse's decision of 2026-12-01): the first run's 11.4 job, a copy of main's with its 90 minutes, was cancelled
+after exactly 90 on a hosted runner (hub-mariadb-pr 46733946835); main's job fits in 90 on the rented runner, where it
+took up to 29 (the entry on job timeouts). The same coverage in shards beats a longer job or a subset, and hosted minutes
+are not the constraint on a public repository. Four legs rather than `hub-postgresql`'s three because the cancel says
+only that the suite runs past 90, not by how much, while each leg keeps main's 90; the split is the one `hub-postgresql`
+and `hub-sqlite` use, by test file. The first sharded run is on the push that added the shards; its leg times are not
+known yet.
+
+**Rejected alternatives:**
+- A `pull_request` trigger in `hub-mariadb.yml`: its `decide` refuses any commit outside main, its suites may run on the
+  self-hosted machine, and the checkout guarantee (and the code-scanning findings dismissed on it) would have to be
+  argued again; its report job would open ci-red issues for a pull request.
+- A job in `ci.yml` behind the `changes` job: `ci-ok` would need an exception, and `ci_watch.py` and `coverage.sh`
+  wait for the whole `ci` run, so every such pull request would wait up to 90 more minutes for its green report.
+- A reusable workflow shared with `hub-mariadb.yml`: `tools/test_mariadb_workflow.py` refuses a job that calls one,
+  since it cannot see the called workflow's checkouts; the copy is held equal by the new test instead.
+- Only the central lock helpers (`db.py`, `events.py`, `write_guard.py`): a short list, but a new `with_for_update` in
+  any other module would change locks without the run; the rule-derived list is longer and cannot go stale silently.
+- Every pull request that touches `hub/`: the lead asked for a filter, not every pull request.
+- The 11.4 suite in one job with a longer timeout than main's 90 (option B): a pull request would wait for one long job,
+  and the timeout would no longer be main's; the shards give the same coverage sooner.
+- Only a subset on 11.4, as on 11.8 (option C): the faults this run is for (deadlocks, snapshots, a refused migration)
+  are not confined to a few test files, and a subset would cover less than main's run.
+- The same three shards as `hub-postgresql`: the cancel at 90 gives no upper bound for the whole suite on a hosted
+  runner, so the fourth leg is the margin.
+
+GitHub reads at most the first 300 changed files for a `paths` filter (its documentation), so a larger pull request
+may miss the run. The lead accepted that limit (2026-11-30); it rests on the documentation and has not been seen here
+yet, so it stays named as unverified.
+
 ## Before the launch the contract says what runs, and nothing is built only to fulfil it
 
 **Id:** 55dd3656-2dbe-4c9b-bca6-5b3505545b92
@@ -1880,6 +2067,113 @@ each command is checked only once.
   ten pages need.
 - Linking only to the Markdown on GitHub: no navigation of its own, and
   `docs/api.md` as one page of 17,000 lines.
+
+## The docs site moves a code fence indented under a list item to the line start before rendering; the sources keep GitHub's form
+
+**Id:** a24e632a-cfbd-41de-b4c8-c00a8a84bd1c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-ms1274h5yezf, found in the review of #2418 (card tsk-vg1yqpf586wq), 2026-12-05: the reviewers' renders of the site there (an indented fence shown as inline code that starts with its language, no Copy button; a fence at the line start a block with one); the lead's order to move the fences of #2418 back under their steps in the same pull request; the rules and the rejected alternatives are the implementer's
+**See:** process.md#the-docs-pages-on-maitydev-are-rendered-at-deploy-from-docs-and-docsnavyml-is-the-only-list-of-pages-and-the-navigation — 3b470500-85e0-4261-996e-425290e5d97b — as of 2026-12-05
+**See:** https://github.com/oliver-zehentleitner/maity — 77f557bb-a56c-42f1-aa7c-48da3c47ce54 — as of 2026-12-05
+**Revisit when:** the site's renderer changes or gets a fence extension that knows lists, a page needs a block that stays inside its list item on the site, or a page writes a fence in a block quote
+
+`tools/site_docs.py` passes every page through `dedent_fences` (`tools/site_fences.py`,
+standard library only) before Python-Markdown sees it. A fenced block whose opening fence
+is indented loses that indentation on each of its lines, at most that much and only spaces
+and tabs; a closing fence longer than the opening one is written as the opening one.
+After a block that stood four or more columns in, the rest of its list item moves with it
+(below); nothing else in the page changes. The docs keep their fences indented under the list item
+they belong to, which is how GitHub shows them as part of the step; `docs/runners.md` has
+the seven blocks that #2418 had moved to the line start back under their steps. When this
+was written, 37 blocks on five pages were indented: `docs/runners.md` (28 with the seven),
+`docs/install/README.md` (6), `docs/getting-started.md`, `docs/install/quickstart.md` and
+`docs/api.md` (1 each).
+
+What is confirmed and what is not: the fault is confirmed by the renders in the review of
+#2418, and so is that a fence at the line start between a step's paragraphs renders as a
+block with a Copy button and that the next step keeps its number. That the moved blocks
+render the same way is inferred from that and from `fenced_code`'s pattern: the
+implementer's session had no Markdown library, so the string rules are tested there
+(`tools/test_site_fences.py`), and the rendering tests in `tools/test_site_docs.py` were
+written without a run and left to CI. CI and the test team then ran the first version's
+tests with the pinned library and built the runners page: 40 blocks, languages kept.
+
+**Reason:** `fenced_code` reads a fence only at the start of a line, and `docs.js` gives a
+Copy button to a `pre` only. With Markdown's tab length of four, text indented by two or
+three spaces under `1. ` or `- ` is not inside the list item on the site anyway: it is a
+paragraph after the list, and `sane_lists` lets the next step keep its number. So a block
+at the line start lands where the step's other paragraphs already are, and the page loses
+nothing it had. The rules follow the two readers the block has: an opening line is what
+`fenced_code` takes, a fence at the line start closes as `fenced_code` closes it and is
+copied untouched with everything in it (so a fence shown inside an example is code), an
+indented fence closes as CommonMark closes it, one that never closes is left, and four or
+more columns under no list item stay the indented code block CommonMark makes of them.
+
+**Rejected alternatives:**
+- Writing every fence at the line start in the sources, as #2418 did for seven blocks as a
+  stopgap: on GitHub the block then ends the list item, the text after it is no longer
+  part of the step, and every author has to know a rule of the site's renderer.
+  `docs/upgrade/` keeps that rule for its own reason, the upgrade-page check (the entry on
+  upgrade pages below): its pages have no fence under a list item.
+- A fence extension that knows lists (`pymdownx.superfences`): a new package in the site's
+  hashed lock, and with it the fences' HTML and the list nesting of every page change at
+  once, for a fault that is one of indentation. Not needed while the pages' list
+  continuations are indented by two or three spaces.
+- A Python-Markdown preprocessor of our own that stores the block and leaves a placeholder
+  at the fence's indentation: it would keep a block inside an item indented by four or
+  more, but it ties the code to Markdown's internals, and none of it could be tested where
+  the library is missing.
+
+**The rest of the list item moves with a block that stood four or more columns in (review
+A3252 and A3253 of #2421, 2026-12-05):** `fenced_code` puts a line break before and after
+the placeholder it leaves for a block, so the block is set apart by a blank line on each
+side also where the page has none (the reviewers read that in `FencedBlockPreprocessor`
+and saw it in the build). The first version of this pass moved the block alone and said
+here that text right after it stays in its paragraph. That was wrong: in
+`docs/install/README.md` the text after the blocks of restore steps 4 and 6, indented by
+five columns, started a block of its own and rendered as an indented code block with a Copy
+button, backticks and all, one of them the instruction to check that the public address is
+closed. Now the lines of the block's list items that follow it lose the columns of their
+item's content, until a line stands left of the outermost item: the step's text is a
+paragraph at the line start, the next step stands where a list starts, and where a line
+leaves an item right after text one blank line is written, since Python-Markdown would
+otherwise read the next step or bullet into that paragraph. Rejected: not moving a block
+at four or more columns whose item goes on after it, which is safe but leaves the install
+guide's restore blocks as inline code without a Copy button, the fault the card is about.
+After a block at one to three columns nothing more is moved, as text indented that far is
+a paragraph anyway.
+
+**What the same reviews changed in the reading of a fence:** a fence in a list item ends
+with the item (the first line left of the item's content), so one left open in a step is
+left alone and never takes the next step's fence; before, the search ran to the end of the
+page and a step's block could hold the next step's label, fence and command. A fence four
+or more columns beyond its item's content is a line of an indented code block and stays;
+it is read like any other line and opens no search for a closing line (the closure review
+of A3252: read as a fence it took the closing line of the step's next real block, whose
+command then stayed inline code), and a list marker that far in opens no item. A thematic
+break (`- - -`) is no list marker. The lines inside an earlier block do not count when the
+items above a fence are sought. No block is moved under a fence at the line start that is
+left open with the same fence: `fenced_code` would close that one on the moved block's
+fence and read the block's body as text or raw HTML; and a fence in no list item ends at
+the next fence at the line start for the same reason. A line that starts with a fence
+reaches the line start only as part of a moved block. The page is read in one pass; the
+searches for a closing line read only lines that can close a fence, and the opening line's
+pattern reads a run of spaces once (20,000 spaces after a fence took the first version
+seconds).
+
+**Known limits:** on the site a moved block is a block of the page, not of its list item:
+Python-Markdown ends the list there, and the next step starts a new list that keeps its
+number (`<ol start="N">`; the test team saw the starts 6, 2, 4, 5, 2 on the built runners
+page). The numbers stay right, but the block and the item's text after it stand between
+two lists, for a screen reader too; keeping them inside the item needs a renderer that
+knows lists (the rejected extension above). In `docs/install/README.md` the restore steps
+1 and 2 stay running text of their bullet, as before this change, while steps 3 to 6 become
+numbered lists around the blocks. A line at column 0 inside a fence under a list item ends
+the item, as in CommonMark, so that fence counts as left open. A fence in a block quote is
+not read, as before; no page has one. How the moved text renders is inferred from the
+rules, like the rest of this entry: the implementer could not render.
 
 ## Docs images and diagrams live in `docs/img/`; screenshots are of fixture mode, and the site points a relative image at the deployed file
 
@@ -2197,7 +2491,7 @@ every line that was missed.
 **Type:** decision
 **Status:** needs-review
 **Evidence:** inferred
-**Source:** card tsk-3t1tvkd5ktxs (plan approved by the team lead, the reasons below are the author's); `.github/workflows/ci.yml` (`web-e2e`, `join-smoke`), `web/requirements/e2e.in`, `web/Makefile`
+**Source:** card tsk-3t1tvkd5ktxs (plan approved by the team lead, the reasons below are the author's); `.github/workflows/ci.yml` (`web-e2e`, `join-smoke`; since tsk-0rt8f9ez1k7n item 4 their install steps are `.github/actions/install-hub-locked` and `install-cli-isolated`), `web/requirements/e2e.in`, `web/Makefile`
 **Revisit when:** the CLI gets a hashed dev lock of its own (then that environment can serve), the hub's runtime lock stops constraining Playwright's dependencies (the e2e lock would then need its own environment), or pip installs from a standard lock (`pylock.toml`) without uv
 **See:** https://github.com/oliver-zehentleitner/maity — afbc9bc4-712e-4d6e-bf22-1a97ddb98c97 — as of 2026-11-30
 
@@ -2313,9 +2607,10 @@ own parts change (open: whether the paths filter should name the script for them
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
-**Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, or GitHub's REST list of pull requests changes its fields or paging
+**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; the saved list for placed sessions from card tsk-9gky71wychvj, its shape (the agent saves `maity gh pr list` and passes `--prs-file`, no file write in maity) from the lead's approved plan on card tsk-m7vpf3b3zfss, 2026-12-02, the empty-file rule the author's, confirmed by the lead's ruling on the go request, 2026-12-03 (fail closed, the message naming the case it costs); verifying every listed head before leaving out the branch's own, the NUL refusal and the limits of a saved list from review A3176 of #2389, the snapshot read from the closing reviews of those fixes (a second open, then a read error read as the end) and the lead's ruling on it, 2026-12-03; the unassigned variable after a read error and the cleared environment from Google's second closing review, 2026-12-03; the one open that never blocks from card tsk-0z240rf1ay77, a follow-up the review of #2389 left, which named the options, the choice among them the author's, 2026-12-03; the row check's branch name tested for named ASCII bytes from card tsk-enwdjj893ebj, a follow-up of tsk-m7vpf3b3zfss after Git for Windows' bash in the C locale refused a row beyond ASCII in that pull request's CI, the card's direction the lead's, the named bytes over the classes the author's, 2026-12-03, the Git for Windows cause an inference not run on Windows; the number and commit id matched against listed ASCII characters instead of ranges from review A3202 of #2396, which ran an Arabic-Indic digit and accented letters through the ranges under German and US English UTF-8 locales on Linux, 2026-12-03; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/lib/read_once.py`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
+**Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, GitHub's REST list of pull requests changes its fields or paging, `maity gh pr list` changes its line, prints something on an empty success, or can be run from inside a placed session's sandbox (the script could then list for itself and the saved list, with its freshness limit, could go), or a machine that runs the check with a saved list has no `python3` (the copy needs it), or bash gains an open that does not block on a pipe, or the tools' tests start running on Windows (the row check there is shown so far only by the CLI's test on its Windows leg), or a branch name GitHub lists needs a byte the row check names, or GitHub's pull request numbers or commit ids take characters beyond the ASCII digits and lower-case hex the row check lists
 **See:** process.md#the-shell-tools-read-origin-with-one-parser-on-prshs-strict-rules — aeb11112-e42f-4eec-b03a-60a1b41c83c4 — as of 2026-11-29
+**See:** https://github.com/oliver-zehentleitner/maity — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-12-03
 
 `tools/overlap.sh` checks a branch against every open pull request that changes one of its files. It
 fetches every open pull request's head and takes each one's files from git (`git diff --no-renames
@@ -2330,9 +2625,25 @@ It lists the open pull requests over GitHub's REST API, `gh api --paginate
 "repos/<owner>/<repo>/pulls?state=open&per_page=100"`, every page, with the owner and name read
 from origin's URL as configured by the shell tools' one parser (`tools/lib/origin.sh`: exactly
 owner/repo after the host, in the forms pr.sh reads), never from `gh`'s default, and from origin's
-host (`--hostname`; a proxy on the loopback stands for github.com). Each line of the list must have the shape it writes (number, a commit id, whether the head is
-in a fork, the branch name); a pull request whose fork was deleted has no head repository and counts
-as a fork.
+host (`--hostname`; a proxy on the loopback stands for github.com). Each line of the list must be
+exactly the four fields it writes, joined by one space each (number, a commit id, whether the head is
+in a fork, the branch name). Number, commit id and fork flag are matched by regexes that list
+their ASCII characters one by one (`[0123456789]`, not `[0-9]`); the branch name may hold any byte but the ASCII space and the ASCII control characters, named one by
+one, so a row reads the same in every locale. A pull request whose fork was deleted has no head
+repository and counts as a fork.
+
+Where gh does not run, in a runner's placed session, the list comes from a file instead
+(`--prs-file <file>`): what `maity gh pr list` printed, saved by the agent with its editor tool. That
+command prints the same line for each open pull request of the repository the runner pinned for the
+clone, all or none, so the file is read once and checked line by line as gh's answer is, and the
+output is the same as through gh. gh is then not needed; `python3` is, for the copy below. A file
+with no line, or with a NUL byte, stops the check, and so does a path that is not a regular file
+when it is opened (a pipe, a device, a directory), and a missing gh, or a gh that fails, without the
+file; the message names this route. The file is opened once, without blocking, by
+`tools/lib/read_once.py`, which checks that the file it opened is a regular file and copies that
+same open file into a private snapshot of the run; only the snapshot is parsed. The file is only as good as it is fresh and whole: every head it lists is verified
+against origin, but a pull request opened after it was saved is not in it and is not checked, so it
+is saved right before the run. The coordinating agent's check before every merge stays the gate.
 
 Exit 0 says "this branch adds no conflict", which is weaker than "this branch merges cleanly with every
 open pull request": a file that already conflicts between `main` and a pull request is not counted,
@@ -2342,10 +2653,11 @@ A check that did not run never ends in 0. Every command whose answer the check n
 exit 2 when it fails: the branch's files or a pull request's (no common history with `main` included,
 which would otherwise read as "changes no file"), the list of open pull requests (also when a page
 fails, when a line has another shape, when a list of a full page or more reads differently a second
-time, or when origin's URL names no host, owner and repository), the fetch of their heads (also when a fetched head is not the
-head `gh` listed), a merge, and each step that turns
-git's answer into a list. A pull request is left out as the branch's own by its head, or by its branch
-name only when it comes from the same repository, not from a fork.
+time, when origin's URL names no host, owner and repository, or when a saved list is missing,
+empty, not a regular file or fails to read, or holds a NUL byte), the fetch of their heads (also when a fetched head is not the head
+listed), a merge, and each step that turns git's answer into a list. A pull request is left out as
+the branch's own by its head, or by its branch name only when it comes from the same repository, not
+from a fork, and only after its listed head is fetched and verified like every other row.
 
 The check is a convenience before a push, not the gate: the coordinating agent's merge-base and
 merge-tree check before every merge is. Two matching reads of a list that GitHub pages by offset are
@@ -2414,6 +2726,91 @@ server, count as minor (the coordinator's scope for #1475).
   without a host (a local path, `file://` with or without `localhost`, the scheme in any case) names
   no server to ask and stops the check, as does any URL outside the forms the shared parser reads
   (process.md, the entry on the one origin parser).
+- A placed session's sandbox refuses gh, so the check ended in 2 there and coders on a runner could
+  not check before a push, which this section of CONTRIBUTING.md asks for (tsk-9gky71wychvj). `maity
+  gh` runs gh outside the sandbox, but a `maity` call runs there only as a command of its own in the
+  agent's tool call, not from inside a script (the CLI context's entry on `maity gh`), so the script
+  cannot ask it and reads what the agent saved.
+- An empty file stops the check: `maity gh pr list` prints nothing both when no pull request is open
+  and when it fails or refuses, so an empty file saved after a failure would otherwise read as "no
+  open pull request" and end in 0. The cost is that a repository with no open pull request cannot
+  be checked this way, and there is nothing to check then.
+- The file is not checked against origin's URL, as gh's host and repository are: `maity gh` lists the
+  repository the runner pinned for the clone, never one a caller names. Each listed head must still
+  be the head origin serves, so a row saved in another clone or before a push to that pull request
+  stops the check. That covers the rows listed only: a pull request missing from the file (opened
+  after it was saved, or cut from it) is not seen, which is why the list is saved fresh and whole
+  right before the run and the merge check stays the gate. The review of #2389 (A3176) found the
+  overstatement in an earlier wording of this point.
+- Every listed head is verified before a row is left out as the branch's own, on both paths: a row
+  whose listed head is the branch's commit may be another pull request that shared that commit and
+  has moved on since. Leaving it out first, as the check did on the gh path too, passed such a row
+  with exit 0 while its live head conflicted (review A3176, with a real git fixture). Now it stops
+  with the head-mismatch exit 2.
+- A NUL byte in the file stops the check: `$(<file)` drops it with only a warning, so a damaged
+  `fal\0se` read as `false` and a pull request could pass (review A3176). A control character in a
+  branch name stops it too; no git branch name holds one.
+- The branch name is tested for the bytes it may not hold, each named (the ASCII space, `\x01` to
+  `\x1f`, `\x7f`), not matched by `[^[:space:][:cntrl:]]`. Which bytes beyond ASCII a class takes
+  is the C library's and the locale's to say: under Git for Windows' bash with `LC_ALL=C` the class
+  refused the row of `日本/ブランチ` (exit 2) and took `feat/café` in the same run, where glibc's
+  bash takes both (the CI of the pull request for tsk-m7vpf3b3zfss). Exit 2 is fail closed, but
+  the check could not run on a valid list. Why Git for Windows refused it is inferred, not run
+  there: every byte of `café` lies outside 0x80 to 0x9f and `日本/ブランチ` holds eight inside,
+  which fits a C library that reads a high byte as the code point of the same value and counts
+  U+0080 to U+009F as controls. A named ASCII byte is the same byte in every locale, and a byte
+  beyond ASCII never equals one. The fields are split with `read` at spaces and the line must be
+  them joined by one space each, so the name never passes through a regex either: a regex engine
+  reads every byte of the line, which is where the class failed. In a UTF-8 locale a name with a
+  Unicode space or a C1 control (U+00A0, U+0085, U+2028) now passes where the class refused it.
+  The row check guards the row's shape (fields at ASCII spaces, rows at line feeds, the name
+  compared as a string), which such a character does not change, and `maity gh pr list` refuses
+  such names itself, for how they print. The tests run in the C locale and in UTF-8 on Linux; the
+  tools' tests do not run on the Windows CI leg.
+- The number and the commit id are matched against their ASCII characters listed one by one,
+  `[0123456789]` and `[0123456789abcdef]`, not the ranges `[0-9]` and `[0-9a-f]`. A range in a
+  bash regex is the C library's `regcomp` and follows the locale's collation (`globasciiranges`
+  covers globs only): under German and US English UTF-8 locales on Linux, `[0-9]+` took the
+  Arabic-Indic digit `١` as a pull request number and `[0-9a-f]{40}` took forty `é` as a commit id,
+  where C and C.UTF-8 refused both (review A3202). Such a row did not pass the check unnoticed, the
+  fetch or the head comparison stopped it later, but with a message that blamed origin or the
+  fetch, not the line. A listed character is the same byte in every locale. The tests run such rows
+  in C, in C.UTF-8 and in the UTF-8 locales whose `[0-9]` takes `١` among three named ones
+  (`de_DE`, `en_US`, `de_AT`), else in the first such locale that `locale -a` lists, and skip that
+  last part with its reason where none is installed.
+- The saved list is read in one snapshot: the file is copied once into a private temporary file
+  of the run (`mktemp`, removed on exit by the trap that also removes the run's refs), and only the
+  snapshot is read and parsed after that, with bash's `read -d ''`, which stops at a NUL or takes
+  every byte to the end. The closing reviews of #2389 shaped it, and the lead ruled the snapshot:
+  a first fix checked for a NUL in one open and parsed a second, so a file replaced in between was
+  parsed unchecked; the next read the file once with `read -d ''` alone, which returns 1 on a read
+  error as at the end, so the error went unseen. The copy reports a read error of the file by its
+  exit status (exit 2). bash's `read` drops what it read on a read error and leaves its variable
+  unassigned (shown with bash 5.2 by Google's second closing review), so `prs` is unset before the
+  snapshot's read and must be set after it, or the check stops with exit 2; an unset `prs` would
+  otherwise crash the run with exit 1, read as a conflict.
+- Only a regular file is read, and the check is made on the file the copy opened, from that one
+  open: a pipe or a device could block the read forever or answer each open differently. #2389
+  tested the path (`[ -f ]`) and then opened it again with `cat`, so a path replaced by a pipe
+  between the two made `cat` block instead of the check stopping with exit 2 (tsk-0z240rf1ay77).
+  That needs a concurrent change on the developer's own machine and costs only the local check's
+  availability, never its answer, but a check that hangs is one nobody trusts to finish. Bash cannot
+  open a path without blocking on a pipe that has no writer, so a small Python helper,
+  `tools/lib/read_once.py`, opens it with `O_NONBLOCK` (and `O_NOCTTY`, `O_CLOEXEC`), checks the
+  opened file with `fstat`, clears `O_NONBLOCK` and copies from that file to the snapshot. A path
+  replaced after the open changes nothing; a pipe in its place before the open is refused at once.
+  Its exit codes (3 not opened, 4 not a regular file, 5 a read error, 6 a write error) are none of
+  Python's own 1 and 2, so a crash or a missing helper is never read as one of them, and a missing
+  `python3` (127) is named. `python3` is already needed by the sibling `tools/pr.sh` and by every
+  test of these tools, and a placed session has it; only the saved-list path needs it, the gh path
+  does not. The flags it lacks on a platform (Windows has no `O_NONBLOCK`, and no pipe at a path to
+  block on) are left out there. A test swaps the list for a pipe right before the copy opens it and
+  gets exit 2 within a bound, and the helper is tested on its own with a pipe, a device, a
+  directory, a missing file and bytes that must come through unchanged.
+- Every working variable is cleared at the start (`unset -v`), and the arrays are declared fresh:
+  a `prs` exported by the caller was parsed as the list, exit 0 while a pull request conflicted
+  (the same review, with `--prs-file /proc/self/mem`), and a caller's `snap` or `tmp` would name
+  what the exit trap removes.
 
 **Rejected alternatives:**
 - `LC_ALL=C` for the whole script: it would also make git speak English and hide what the exit code
@@ -2434,8 +2831,51 @@ server, count as minor (the coordinator's scope for #1475).
   there, with the limit above: a best effort, not a snapshot.
 - `gh api`'s `{owner}/{repo}` placeholders: `gh` fills them from its own default repository, the same
   choice `--repo` was there to override.
+- The script calling `maity gh pr list` itself when gh is missing: run from inside the script it
+  would run in the sandbox, where gh does not run (above).
+- A file `maity` writes (`maity gh pr list --out <file>`): the lead refused a new write path in a
+  granted command; saving the output is one manual step.
+- An empty file as "no open pull request": a failed listing would end in 0 (above).
+- Leaving out the branch's own row by its listed head before fetching it, as before: fewer fetches,
+  but a stale row sharing the branch's commit ended in 0 (above).
+- Calling a saved list as safe as gh's live read: it is a snapshot the agent took, and nothing in the
+  file can show a pull request opened after it.
+- Reading the saved list with bash's `read -d ''` alone, without the snapshot: its status cannot
+  tell a read error from the end of the file (above).
+- `cat <file> | tr '\000' '\001'` into a variable, without a temporary file: it reports a read error
+  through pipefail too, but changes the bytes it checks, so a `\001` in the file reads as a NUL; the
+  lead chose the private snapshot.
+- Accepting a pipe as the saved list (it made the single read testable with a FIFO): a writer that
+  never closes blocks the check forever.
+- Testing the path (`[ -f ] && [ -r ]`) and then opening it with `cat`, as #2389 did: a path
+  replaced by a pipe between the test and the open blocks the copy (above).
+- Opening in bash (`exec {fd}<"$file"`) and testing the open descriptor (`[ -f /dev/fd/N ]`, or
+  `/proc/self/fd`): the open itself blocks on a pipe without a writer, before any test runs.
+- Opening in bash for reading and writing (`<>`), which does not block on a pipe on Linux: POSIX
+  leaves it undefined for a pipe, and it needs write permission on a list the check only reads.
+- A bounded wait (`timeout` around the copy): coreutils' `timeout` is not on macOS by default, a
+  bound turns "blocked" into a slow exit 2 rather than none, and a pipe with a writer still answers
+  differently on each open; one open that never blocks needs no bound.
+- The helper inline as `python3 -I -c` in the script, as `tools/pr.sh` does: it works, but a file of
+  its own is read and tested on its own, with a pipe passed to it directly.
+- Reading `maity gh pr list --json`: it needs a JSON parser the script does not have (no jq), and
+  the text line is the one gh's answer is already checked in.
 - `comm` with each list in a temporary file whose writing is checked: it works, but adds files to clean
   up and a program whose exit status still has to be read at every call; bash alone has neither.
+- `[^[:space:][:cntrl:]]+$` at the end of the anchored row regex, as before: its answer for a byte
+  beyond ASCII is the platform's and the locale's (above).
+- A negative glob with the same classes (`*[[:space:][:cntrl:]]*`), the card's first proposal:
+  bash's own matcher asks the same classes about the same bytes, whether Git for Windows answers
+  differently there could not be shown before CI, and between the C locale and UTF-8 it still
+  answers differently for U+0085 or U+00A0.
+- The name as `([^ ]+)$` in the regex: the regex engine still reads the bytes beyond ASCII, where
+  the class failed.
+- A range of control bytes in a bracket (`\x01` to `\x20`): a range follows the collation unless
+  `globasciiranges` is set, bash 5's default and not bash 4's.
+- `LC_ALL=C` around the row check: Git for Windows' C locale is where it failed.
+- `[0-9]` and `[0-9a-f]` for the number and the commit id, as before: the ranges follow the
+  collation and took `١` and `é` in German and US English UTF-8 (review A3202). `[[:digit:]]` and
+  `[[:xdigit:]]` were not taken either: a class is again the C library's and the locale's to answer.
 
 ## The coverage check before a MERGE-READY reads the main the ci-ok run tested from its checkout log
 
@@ -3212,3 +3652,97 @@ fix depends on.
   aim (see Revisit when), not a replacement for a cross-host record today.
 - CI per OS and harness: it needs signed-in harnesses and real hosts that
   CI does not have yet.
+
+## CI fails on invisible Unicode in the files a pull request changes, with a check of our own
+
+**Id:** 0f98f55a-7122-4348-a607-137fac80878f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-12-05 (req-me2yfy2v2x5m), written into card tsk-cjzsbyb57vsf; `tools/invisible_unicode.py`, `tools/test_invisible_unicode.py`, ci.yml's `invisible-unicode` job
+**Revisit when:** GitHub or the agents' harnesses show or strip these characters themselves, or a character class is found that hides text and the check does not name
+
+ci.yml has a job of its own, `invisible-unicode`, in ci-ok and on every pull
+request whatever it touches: `tools/invisible_unicode.py` reads every file the
+pull request changes (from its merge commit against the base) and its name, and
+fails with file, line, column and code point on tag characters U+E0000–U+E007F,
+bidi controls, zero-width characters and variation selectors. A byte order mark
+at the start of a file passes, and so do an emoji flag tag sequence (U+1F3F4, tag
+characters, U+E007F) and U+200D and U+FE0F inside an emoji sequence, by the rule
+`hub/src/maity_hub/plain_text.py` applies to names (`hub/context/plain-text.md`). Files that hold such
+characters on purpose (tests of the hub's and the CLI's escaping, the contract's
+example of the forge import's U+200B) are listed in the tool. A push to main runs
+it over every tracked file. Python standard library only; `CONTRIBUTING.md` says
+what it checks.
+
+**Reason:** many agents read pull request diffs and repository files directly
+through git and GitHub. An invisible character there can carry text a human
+reviewer does not see but a model reads: tag characters ("ASCII smuggling"),
+bidi controls (Trojan Source), zero-width characters, variation selectors used
+to hide bytes. The hub already refuses such characters in names and short texts
+(docs/api.md §1.7.1) and the CLI shows them escaped in messages; files and diffs
+were the gap.
+
+**Rejected alternatives:**
+- A third-party GitHub Action for the scan: the decision names a check of our own
+  on the standard library instead. Why, beyond that, is not written on the card;
+  inferred: no outside code in a job that reads every pull request, and nothing to
+  pin or update.
+
+## What the invisible-Unicode check counts as invisible beyond the decision's examples, and how it bounds the flag exception
+
+**Id:** 82ddaa4d-974d-4a6e-8bf1-1bcea27542cf
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the implementer's choices on card tsk-cjzsbyb57vsf, 2026-12-05, where the card names examples and no full list; `tools/invisible_unicode.py`; a `--all` run with an empty allowlist over the files tracked at c66ab3d5 (75 findings in 24 files, no tag character among them); reviews A3273 (seq 282819) and seq 284636 of #2426 for the rules on link targets, bytes that are not UTF-8, file names, escaped paths and the count
+**Revisit when:** the review or the lead rules on any of the points below, or the allowlist grows past about 30 files
+**See:** process.md#ci-fails-on-invisible-unicode-in-the-files-a-pull-request-changes-with-a-check-of-our-own — 0f98f55a-7122-4348-a607-137fac80878f — as of 2026-12-05
+
+The card lists examples. Where it is silent the check flags rather than passes:
+U+200E, U+200F and U+061C with the bidi controls; every variation selector
+(U+FE00–U+FE0F, U+E0100–U+E01EF, the Mongolian ones), U+FE0E included; control
+characters but tab, line feed and carriage return; U+2028 and U+2029; the
+characters that draw nothing but are letters or marks (the Hangul fillers,
+U+2800, U+034F, U+17B4, U+17B5); and every other format character (Cf, such as
+the soft hyphen). A flag tag sequence passes only when its tags spell a
+subdivision id (two tag letters or three tag digits, then one to four tag
+letters or digits): at most seven hidden lower-case characters, drawn as a flag.
+The allowlist names, per file, exactly the characters that file holds, and a
+test fails when an entry names a character its file no longer holds. A file with
+a NUL byte in its first 8 KiB is skipped as binary and named, as git itself calls
+it binary there; any other file is read, bytes that are not UTF-8 read as U+FFFD,
+which shows. A symbolic link is never followed, but its target, which git stores
+and a diff shows as text, is checked like a file name: file names and link targets
+get no byte-order-mark, tab or line-end exemption and no allowlist. The emoji rule
+is loaded from the hub's `plain_text.py` by its path, so the two never differ, and
+a test holds the tool's joiner and selector verdicts to `plain_name`'s. A path is
+printed with each flagged or unprintable character escaped, so a name with a line
+end cannot split or forge a finding line, and only files actually read count as
+checked.
+These three rules came from the reviews of #2426, which showed each one as a way
+past the first version: a link target with tag characters, one stray 0xFF byte that
+made a whole text file skipped, and a leading U+FEFF or a tab in a file name.
+
+**Reason:** a class left out is one an attacker uses next; the hub's own rule
+refuses every Cf, Zl and Zp in a name for the same reason. A tag run of any length
+after U+1F3F4 would pass smuggled text as a "flag"; the subdivision grammar is the
+shape Unicode gives a flag's tags. A per-file class list would let a planted
+character of the same class through an allowlisted file; a per-character list
+does not.
+
+**Rejected alternatives:**
+- Only the code points the card names: U+200E/U+200F, U+FE01–U+FE0E and
+  U+E0100–U+E01EF hide text the same way.
+- Any tag run between U+1F3F4 and U+E007F: unbounded smuggling dressed as a flag.
+- Only the three flags Unicode recommends (England, Scotland, Wales): stricter, and
+  open for the review; the card says "valid emoji tag sequences".
+- A copy of plain_text.py's emoji rule in the tool: two copies drift.
+- On main, only the files of the push: an existing file would surface only when a
+  later, unrelated pull request edits it; the whole tree on main keeps the
+  allowlist complete now.
+
+**Known gap:** a UTF-16 file (NUL bytes) is skipped as binary, not read; a file in
+another 8-bit encoding is read as UTF-8, so an invisible character written in that
+encoding's own bytes is not seen; an allowlisted file may hold more of its listed
+characters.

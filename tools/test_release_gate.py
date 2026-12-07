@@ -556,14 +556,60 @@ class Workflows(unittest.TestCase):
                 self.assertRegex(at.stdout, rf"(?m)^  {re.escape(job)}:$")
                 self.assertNotRegex(before.stdout, rf"(?m)^  {re.escape(job)}:$")
 
+    # The three release workflows run one gate, release-gate.yml, with `uses:`; `hub: true` (the
+    # hub's package and image) adds hub-mariadb and the upgrade page.
+    RELEASES = (
+        ("release-hub.yml", "check", True),
+        ("release-cli.yml", "check", False),
+        ("publish-image.yml", "gate", True),
+    )
+
+    def gate_job(self, name, job):
+        text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+        return re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \S)", text).group(1)
+
     def test_the_mariadb_gate_jobs_check_out_the_full_history(self):
-        # The ancestry test needs it; a shallow checkout makes the gate stop, never pass.
-        for name, job in (("release-hub.yml", "check"), ("publish-image.yml", "gate")):
+        # The ancestry test needs it; a shallow checkout makes the gate stop, never pass. The
+        # depth is a string: the number 0 is false in an expression, `hub && 0 || 1` gives 1.
+        gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("fetch-depth: ${{ inputs.hub && '0' || '1' }}", gate)
+        self.assertIn('if [ "$HUB" = true ]; then hub=(--mariadb --upgrade-page); fi', gate)
+        for name, job, hub in self.RELEASES:
             with self.subTest(name):
-                text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-                body = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \S)", text).group(1)
-                self.assertIn("--mariadb", body)
-                self.assertRegex(body, r"fetch-depth: 0\b")
+                self.assertIn(f"hub: {str(hub).lower()}\n", self.gate_job(name, job))
+
+    def test_the_gate_waits_ten_minutes_less_than_its_timeout(self):
+        # The 10 minutes are for a look that starts before the deadline and its retries
+        # (context/process.md); each caller names the timeout once.
+        gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("timeout-minutes: ${{ inputs.timeout-minutes }}", gate)
+        self.assertIn('--wait-minutes "$((MINUTES - 10))"', gate)
+        self.assertIn("MINUTES: ${{ inputs.timeout-minutes }}", gate)
+        for name, job, hub in self.RELEASES:
+            with self.subTest(name):
+                minutes = 240 if hub else 120
+                self.assertIn(f"timeout-minutes: {minutes}\n", self.gate_job(name, job))
+
+    # A permission the gate writes with, hyphenated keys (`id-token`) included.
+    WRITE = r"(?m)^ +([\w-]+): write"
+
+    def test_the_gate_is_called_only_and_reads_only(self):
+        gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
+        on = re.search(r"^on:\n((?:[ #].*\n|\n)*)", gate, re.M).group(1)
+        self.assertEqual(re.findall(r"(?m)^  (\S+):", on), ["workflow_call"])
+        self.assertEqual(re.findall(self.WRITE, gate), [])
+        for name, job, _ in self.RELEASES:
+            with self.subTest(name):
+                body = self.gate_job(name, job)
+                self.assertIn("uses: ./.github/workflows/release-gate.yml\n", body)
+                self.assertIn("actions: read", body)
+                self.assertNotRegex(body, r": write\b")
+                self.assertNotIn("secrets:", body)
+
+    def test_a_write_permission_in_the_gate_is_found(self):
+        gate = "jobs:\n  gate:\n    permissions:\n      actions: read\n      id-token: write\n      contents: write\n"
+        self.assertEqual(re.findall(self.WRITE, gate), ["id-token", "contents"])
+        self.assertEqual(re.findall(self.WRITE, "    permissions:\n      id-token: read\n"), [])
 
     def test_paths_match_decide_in_hub_mariadb(self):
         text = (ROOT / ".github/workflows/hub-mariadb.yml").read_text(encoding="utf-8")
@@ -571,20 +617,19 @@ class Workflows(unittest.TestCase):
         self.assertEqual(tuple(p.strip("'") for p in line.split()), g.MARIADB_PATHS)
 
     def test_every_release_runs_the_gate_before_it_builds_or_publishes(self):
-        for name, job, mariadb in (
-            ("release-hub.yml", "check", True),
-            ("release-cli.yml", "check", False),
-            ("publish-image.yml", "gate", True),
-        ):
+        gate = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
+        self.assertIn('python tools/release_gate.py --sha "$GITHUB_SHA" "${hub[@]}"', gate)
+        self.assertNotIn("make check", gate)
+        for name, job, _ in self.RELEASES:
             text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-            self.assertIn('python tools/release_gate.py --sha "$GITHUB_SHA"', text, name)
-            self.assertEqual("--mariadb" in text, mariadb, name)
-            # The hub's releases (package and image) ask for the version's upgrade page.
-            self.assertEqual("--upgrade-page" in text, mariadb, name)
+            # The gate's arguments live in release-gate.yml alone.
+            self.assertNotIn("python tools/release_gate.py", text, name)
             self.assertNotIn("make check", text, name)
             dependent = "publish" if name.startswith("release") else "image"
             block = text[text.index(f"\n  {dependent}:") :]
             self.assertRegex(block, rf"needs: (\[[^\]]*\b{job}\b[^\]]*\]|{job})", name)
+            # A failed or skipped gate publishes nothing: the dependent job runs on success only.
+            self.assertNotIn("always()", block.split("\n    steps:")[0], name)
 
     def test_the_image_is_built_only_for_a_v_tag(self):
         # No hand start and no branch: an image from main is signed as
@@ -598,7 +643,8 @@ class Workflows(unittest.TestCase):
         gate_job = text[text.index("\n  gate:") : text.index("\n  image:")]
         image_job = text[text.index("\n  image:") : text.index("\n  sign:")]
         for job in (gate_job, image_job):
-            condition = job[job.index("\n    if:") : job.index("\n    runs-on:")]
+            # The gate is a call of release-gate.yml (`uses:`), the image a job of its own (`runs-on:`).
+            condition = re.search(r"(?s)\n    if:(.*?)\n    (?:runs-on|uses):", job).group(1)
             self.assertIn("github.ref_type == 'tag' && startsWith(github.ref_name, 'v')", condition)
             self.assertNotIn("refs/heads", condition)
             self.assertNotIn("||", condition)
@@ -657,13 +703,14 @@ class ApiErrors(unittest.TestCase):
         import urllib.error
         from unittest import mock
 
-        api = g.Api("o/r", "t", base="https://example.test")
+        api = g.Api("o/r", "t", base="https://example.test", sleep=lambda s: None)
         for error in (
             urllib.error.HTTPError("u", 403, "Forbidden", None, None),
             urllib.error.URLError("down"),
         ):
             with (
                 mock.patch.object(g.urllib.request, "urlopen", side_effect=error),
+                contextlib.redirect_stdout(io.StringIO()),
                 self.assertRaises(type(error)),
             ):
                 api.get("actions/workflows/ci.yml/runs", head_sha=TAG)
@@ -672,6 +719,153 @@ class ApiErrors(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             api.get("actions/workflows/ci.yml/runs")
+
+
+def answer(body):
+    """What urlopen returns for a 200 with body as JSON."""
+    import json
+
+    return io.BytesIO(json.dumps(body).encode())
+
+
+class Retry(unittest.TestCase):
+    """A request GitHub does not answer is tried again, a bounded number of times."""
+
+    def get(self, effects, path="actions/workflows/ci.yml/runs"):
+        slept = []
+        api = g.Api("o/r", "t", base="https://example.test", sleep=slept.append)
+        with (
+            mock.patch.object(g.urllib.request, "urlopen", side_effect=effects) as urlopen,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            try:
+                result = api.get(path, head_sha=TAG)
+            except Exception as error:  # noqa: BLE001 - the test looks at it
+                result = error
+        return result, urlopen.call_count, slept, out.getvalue()
+
+    @staticmethod
+    def bad_gateway():
+        import urllib.error
+
+        return urllib.error.HTTPError("u", 502, "Bad Gateway", None, None)
+
+    def test_one_502_then_an_answer_passes(self):
+        result, calls, slept, out = self.get([self.bad_gateway(), answer({"workflow_runs": []})])
+        self.assertEqual(result, {"workflow_runs": []})
+        self.assertEqual((calls, slept), (2, [10]))
+        self.assertIn(
+            f"retry: GET actions/workflows/ci.yml/runs?head_sha={TAG} failed"
+            " (HTTP Error 502: Bad Gateway), attempt 1 of 5; next in 10s",
+            out,
+        )
+        self.assertNotIn("::error::", out)
+
+    def test_no_connection_or_a_timeout_then_an_answer_passes(self):
+        import urllib.error
+
+        for error in (urllib.error.URLError("down"), TimeoutError("timed out")):
+            with self.subTest(error=error):
+                result, calls, slept, _ = self.get([error, answer({"jobs": []})])
+                self.assertEqual(result, {"jobs": []})
+                self.assertEqual((calls, slept), (2, [10]))
+
+    def test_a_lasting_502_stops_after_five_attempts(self):
+        import urllib.error
+
+        result, calls, slept, out = self.get([self.bad_gateway() for _ in range(9)])
+        self.assertIsInstance(result, urllib.error.HTTPError)
+        self.assertEqual(result.code, 502)
+        self.assertEqual(calls, 5)
+        self.assertEqual(slept, list(g.RETRY_DELAYS))
+        self.assertEqual(sum(slept), 120)
+        self.assertEqual(out.count("retry: "), 4)
+        self.assertIn(
+            f"::error::GET actions/workflows/ci.yml/runs?head_sha={TAG} failed 5 times,"
+            " the last with HTTP Error 502: Bad Gateway: GitHub's API did not answer;"
+            " re-run this job",
+            out,
+        )
+
+    def test_a_4xx_stops_at_once(self):
+        import urllib.error
+
+        for code in (401, 403, 404, 422, 429):
+            with self.subTest(code=code):
+                error = urllib.error.HTTPError("u", code, "No", None, None)
+                result, calls, slept, out = self.get([error, answer({})])
+                self.assertIs(result, error)
+                self.assertEqual((calls, slept, out), (1, [], ""))
+
+    def test_a_connection_closed_or_reset_before_the_answer_then_an_answer_passes(self):
+        """urllib does not wrap these in URLError: they come from reading the response."""
+        import http.client
+
+        for error in (
+            http.client.RemoteDisconnected("Remote end closed connection without response"),
+            ConnectionResetError(104, "Connection reset by peer"),
+            http.client.IncompleteRead(b'{"jo', 8),
+        ):
+            with self.subTest(error=type(error).__name__):
+                result, calls, slept, out = self.get([error, answer({"jobs": []})])
+                self.assertEqual(result, {"jobs": []})
+                self.assertEqual((calls, slept), (2, [10]))
+                self.assertIn("attempt 1 of 5; next in 10s", out)
+
+    @staticmethod
+    def response(raw):
+        """http.client's own parser over raw bytes from the server, status line read."""
+        import http.client
+
+        class Sock:
+            def makefile(self, mode):
+                return io.BytesIO(raw)
+
+        resp = http.client.HTTPResponse(Sock())
+        resp.begin()
+        return resp
+
+    def test_the_real_parser_on_a_closed_or_cut_short_response_is_retried(self):
+        """The errors as http.client raises them, not as a test builds them."""
+        cut = b'HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{"jobs"'
+        for raw in (b"", cut):
+            with self.subTest(raw=raw):
+                effects = iter([lambda: self.response(raw), lambda: answer({"jobs": []})])
+                result, calls, slept, _ = self.get(lambda *a, **k: next(effects)())
+                self.assertEqual(result, {"jobs": []})
+                self.assertEqual((calls, slept), (2, [10]))
+
+    def test_a_body_that_is_not_json_is_not_retried(self):
+        result, calls, slept, _ = self.get([io.BytesIO(b"<html>"), answer({})])
+        self.assertIsInstance(result, ValueError)
+        self.assertEqual((calls, slept), (1, []))
+
+    def test_a_whole_body_that_is_not_json_is_not_retried_through_the_real_parser(self):
+        raw = b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>"
+        effects = iter([lambda: self.response(raw), lambda: answer({})])
+        result, calls, slept, _ = self.get(lambda *a, **k: next(effects)())
+        self.assertIsInstance(result, ValueError)
+        self.assertEqual((calls, slept), (1, []))
+
+    def test_the_verdict_after_a_retry_is_the_verdict_without_one(self):
+        """The gate's own lines and exit code are those of a look that had no 502."""
+        ci = {"workflow_runs": [run(1)]}
+        jobs = {"jobs": [{"name": "ci-ok", "conclusion": "success"}]}
+        outputs = []
+        for effects in (
+            [answer(ci), answer(jobs)],
+            [self.bad_gateway(), answer(ci), self.bad_gateway(), answer(jobs)],
+        ):
+            api = g.Api("o/r", "t", base="https://example.test", sleep=lambda s: None)
+            with (
+                mock.patch.object(g.urllib.request, "urlopen", side_effect=effects),
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                code = g.gate(api, TAG, False, 0, 60, sleep=lambda s: None)
+            lines = out.getvalue().splitlines()
+            outputs.append((code, [line for line in lines if not line.startswith("retry: ")]))
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[0][0], 0)
 
 
 class Main(unittest.TestCase):

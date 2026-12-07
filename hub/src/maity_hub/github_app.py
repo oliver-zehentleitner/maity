@@ -11,9 +11,9 @@ which follows no redirect (§11.4).
 
 from __future__ import annotations
 
-import base64
 import http.client
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -26,7 +26,7 @@ from typing import Any
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from maity_hub import forge
+from maity_hub import b64url, forge
 
 SETTINGS = (
     "MAITY_FORGE_GITHUB_APP_ID",
@@ -38,6 +38,7 @@ SETTINGS = (
 OAUTH_HOST = "github.com"
 JWT_SECONDS = 540  # GitHub takes at most 10 minutes; one minute back for clock skew
 TOKEN_MARGIN = 300  # an installation token is minted again 5 minutes before it expires
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")  # GitHub's App slug, matched in full; never a URL
 
 
 class AppConfigError(ValueError):
@@ -77,9 +78,7 @@ class GitHubApp:
         signing_input = f"{_b64(header)}.{_b64(payload)}".encode()
         key = _load_key(self.private_key)
         signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
-        return (
-            signing_input.decode() + "." + base64.urlsafe_b64encode(signature).rstrip(b"=").decode()
-        )
+        return signing_input.decode() + "." + b64url.encode(signature)
 
     # --- the App's reads (with its JWT) --------------------------------------------------
 
@@ -279,8 +278,9 @@ def forget_all_tokens() -> None:
 
 
 def parse(env: dict[str, str]) -> GitHubApp | None:
-    """The five settings, all or none; a partial set, or a key that is no RSA private
-    key, stops the hub (`AppConfigError`, naming settings only)."""
+    """The five settings, all or none; a partial set, a slug that is no slug (lower-case
+    letters, digits and `-`, not the App's URL) or a key that is no RSA private key stops
+    the hub (`AppConfigError`, naming settings only, never a value)."""
     values = {name: env.get(name, "").strip() for name in SETTINGS}
     given = [name for name, value in values.items() if value]
     if not given:
@@ -289,6 +289,12 @@ def parse(env: dict[str, str]) -> GitHubApp | None:
     if missing:
         raise AppConfigError(
             "the GitHub App needs all five settings or none; missing: " + ", ".join(missing)
+        )
+    # The raw value, not the stripped one: a slug padded with spaces or ending in a newline
+    # is no slug either (A3107); a value of whitespace only already counts as missing above.
+    if SLUG.fullmatch(env["MAITY_FORGE_GITHUB_APP_SLUG"]) is None:
+        raise AppConfigError(
+            "MAITY_FORGE_GITHUB_APP_SLUG is no GitHub App slug (lower-case letters, digits and -)"
         )
     key = values["MAITY_FORGE_GITHUB_APP_PRIVATE_KEY"].replace("\\n", "\n").strip()
     try:
@@ -313,7 +319,7 @@ def _load_key(pem: str) -> rsa.RSAPrivateKey:
 
 def _b64(value: dict[str, Any]) -> str:
     raw = json.dumps(value, separators=(",", ":")).encode()
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    return b64url.encode(raw)
 
 
 def _expiry(value: Any) -> float | None:

@@ -159,8 +159,9 @@ the exact test stays at read time.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §18.2 (the opaque position, #257); the implementation of tsk-32jx98jzne6z, part N1, 2026-10-23
-**Revisit when:** the contract's position rules change, or positions need to survive a change of `MAITY_SECRET_KEY`
+**Source:** docs/api.md §18.2 (the opaque position, #257); the implementation of tsk-32jx98jzne6z, part N1, 2026-10-23; re-checked when the key rotation came (card tsk-xa7wf47nw7r6): kept, the lead's decision, 2026-12-03 (seq 261060)
+**See:** secrets.md#the-instance-key-is-rotated-by-reading-with-the-old-key-next-to-the-new-one-and-maity-hub-rekey-reseals — bdbdb2e1-5ae2-4886-94ff-489b70425dbf — as of 2026-12-03
+**Revisit when:** the contract's position rules change
 
 A position is JSON `{v, p: {project id: seq}, a: record}` sealed with
 AES-256-GCM, a random nonce in front, the human's id and
@@ -172,7 +173,8 @@ an instance key is set (then it is removed, `secretbox.prepare_fallback`). That
 value is not sealed, since there is nothing to seal it with. Past 4096
 characters the vector is stored in `notification_position` and the
 position is a sealed `{v, h: handle}`, which looks like any other
-position.
+position. During a key rotation a position opens under either key
+(secrets.md bdbdb2e1).
 
 **Reason:** the contract makes positions independent of whether an
 instance key is set. A stored key protects what the seal is for, a
@@ -268,7 +270,8 @@ kinds passed over, not the kinds that count, so a kind added later counts until 
 A row written before the wait (an agent's join) lies below the seen position and is not read
 again. A relation change with no later move of the stamp stays unseen until the deadline, as it
 was before: only a moved stamp starts a look, and the position stays where it was seen until
-then. Supersession, a session's end, the shutdown and the deadline are where they were.
+then. (Since tsk-03bdryjrp9bt a move of the positions alone starts the look too, so such a
+change is seen at the next look: notifications.md db06e7c2.) Supersession, a session's end, the shutdown and the deadline are where they were.
 
 The look is safe on the same ground as the held events wait's: within one project `seq`
 follows commit order (`events.emit` inserts under `lock_project`), so no row below a visible
@@ -298,6 +301,161 @@ reads them.
   the stamp would read every request's cover on each look, and each new relation would need
   its own part; the list of kinds passed over fails safe for a kind nobody thought of.
 - Other alternatives were not weighed in this change.
+
+## A held bell answers its deadline from its last look, looks in one statement, and looks with nothing woken only at its deadline
+
+**Id:** db06e7c2-8170-4d13-b7f0-0d2489b744fe
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-03bdryjrp9bt (items B1, B2, B4) and analysis tsk-xgtzhy14nz2b, toward the owner's goal of 2026-12-04 of about 3,000 connected clients on the current production hardware; the owner accepted the slower bell that day; statement counts from the hub's timing lines in `tests/test_bell_statements.py`, before and after (SQLite, a 1-second wait with one look: idle 108 → 44, woken by an item 115 → 93, a look 12 → 2, a `BEGIN` included in each)
+**See:** notifications.md#a-held-long-poll-looks-past-the-moved-heads-before-it-derives-again — e98b2d42-4d1d-4cbe-89a8-4793db05205a — as of 2026-12-04
+**See:** replicas.md#wake-ups-cross-pods-through-notify-sent-in-the-writing-transaction-one-listen-connection-per-pod — 387c2409-1c68-4bf8-a9a0-8a56a4002545 — as of 2026-12-04
+**Revisit when:** the bell's `wait` may exceed `wakeups.BELL_SAFETY_SECONDS` (a longer bell wait, analysis item B6), the stamp gains a part that `listing.look` does not read, something that should answer a held bell moves no part of the stamp and sends no notice, or the load test shows the bell's deadline answers or its looks no longer matter
+
+Three changes to the held bell (`GET /me/notifications?wait`), all for the database's statements
+per connected client:
+
+1. **The deadline answers from the last look.** The loop's last look runs at the deadline. When
+   it found nothing an answer reads moved (or moved only quietly, `listing.quietly_moved`), the
+   bell answers its opening answer again with the current `server_time`: no item, the same
+   counts, `by_project`, `sessions_rev` and `next_after` (a re-derivation that did not answer had
+   the same counts, `by_project` and `sessions_rev`, or it would have answered). Before, the deadline derived the whole answer again, about 40 statements per idle
+   wait, and the analysis found that full answer twice in every idle 55-second cycle. A wait woken
+   by a change still derives and answers at once; nothing that sends a notice waits longer. The
+   opening's `next_after` is safe for the next wait: it lies at or below every row the loop passed
+   over as quiet, so a row a later relation change makes an item of is still past it, and the next
+   opening answer derives it. A fresh head, and the `next_after` of a later re-derivation, were
+   rejected for that reason: either can step past such rows. What moves no part of the stamp and no notice (a pending registration decided) shows in
+   the next request's answer, where it showed in the deadline's before; the client asks again at
+   once, so the delay is that round trip (docs/api.md §18.2). A seat that stands in by the clock
+   (`held_projects`' `by_clock`) and a stopping hub still derive the deadline answer, as the
+   analysis advised: the first follows the clock, the second's last look may lie a pause back.
+   The deadline answer needs a look after the registration: the wait's time runs from
+   `wakeups.opened`, not from before it, and the loop looks at least once whatever the clock
+   (`looked`). On PostgreSQL the announcement takes a pooled connection in a worker; with the
+   deadline set before it, a registration that outlasted `wait` left the loop no pass, and the
+   deadline answered the opening read with a 200 for a session ended meanwhile, and without
+   `superseded` for a wait superseded meanwhile (reviews A3223, A3224, both blocking;
+   `test_a_session_ended_during_a_slow_registration_gets_nothing`). Before this change the
+   deadline's derivation checked the session, so the gap came with answering from the look.
+   A look whose positions alone moved now reads the rows past the seen positions as well
+   (`quietly_moved`; quiet keeps holding with the new positions, not quiet derives). Before, it
+   counted as unchanged and a relation change with no head move (a cover, a role) waited for the
+   next move of a head or the deadline's full answer; with the deadline answering from the look
+   it would have been missed in that wait, and with the wake filter of tsk-g7q473gkannz no agent
+   chatter wakes the bell to a later look (the B3 coder's finding;
+   `test_a_cover_alone_makes_an_older_request_an_item_at_the_next_look`, red without it). It
+   costs one statement on such a look.
+2. **The bell's safety re-check is 60 s** (`wakeups.BELL_SAFETY_SECONDS`, `Held.safety`), longer
+   than its longest wait, so an idle bell looks at its deadline alone besides the look right after
+   it registers. The event waits keep 20 s. A change that sends no notice (a membership in a
+   project the bell did not watch when it opened, a session ended on another replica) now shows
+   at the deadline, within about 55 s instead of 20 s; the owner accepted that. A 30-second
+   period, which keeps one middle look, was in the analysis and not chosen.
+3. **A look is one statement** (`listing.look`): the session's liveness, `listing.stamp`'s parts,
+   the positions of any kind and the memberships with their projects come in one SELECT, the
+   aggregates as scalar subqueries, the memberships outer-joined to the session's one row with
+   each project's two heads as correlated subqueries. Who confirms stays the Python rule of
+   `claim_requests.confirms_in`, run over those rows, so the rule is not written twice; it costs a
+   statement only for a project that names the human its coordinator substitute. Each held answer
+   reads the look before it derives, in the snapshot the answer reads, and takes who confirms from
+   it, so the counts and the stamp agree as before (tsk-xgpebf72w2bc). A look went from about 11
+   statements to 1. An answer with items now reads the stamp too, inside that one statement that
+   replaced the session check and the two of who confirms (the review of #1623, gb8w, kept it from
+   reading a stamp it would not compare, a cost the merge removes). `listing.stamp` stays for the
+   mail pass, which stores it; `tests/test_bell_statements.py` and the stamp tests of the outside
+   chat and the claim requests compare the two field by field.
+   The chat marks are two pairs of scalar
+   subqueries added up in Python: the human's own marks by `reader IN (their memberships)`, the
+   marks of their agents with trust `outside` by a join from `agent_profile` (by `owner_id`)
+   through the agent's membership to `conversation_read`'s key `(reader, conversation_id)`. The
+   two never share a row, since a membership is a human's or an agent's (`one_principal`), so
+   the sums add up; the sum stays None when neither part has a row, as `stamp`'s does. The
+   first form put both under one OR, the second a correlated EXISTS, and that scanned the whole
+   `conversation_read`, every tenant's chats, twice per look (review A3224, by SQLite's query
+   plan); `stamp` had resolved the outside agents in Python first and searched by key.
+   `test_a_look_is_one_statement_that_searches_the_chat_marks` asserts one statement and a
+   search on the key in the plan (on PostgreSQL with sequential scans priced out, since a
+   test's few rows make any scan cheapest). The human's memberships are still found by
+   `membership.human_id`, which no index leads (SQLite's plan scans `membership` for them), as
+   `stamp` found them before; that is not this change's and stays for its own card.
+
+By the analysis's arithmetic an idle 55-second bell on PostgreSQL goes from about 145 statements
+to about 50. The tests measure on SQLite with one look per wait; the PostgreSQL figure adds the
+looks and the admission statements from the code, and the load test after the release measures it.
+
+**Reason:** the bell was about 5 times an event wait in statements, from two full answers per
+cycle and an 11-statement look; at the measured mix it was the largest single share of the hub's
+SQL per second, and SQL per second is the expected limit on the way to about 3,000 clients.
+
+**Rejected alternatives:** a fresh `head` and `positions.issue` for the deadline's `next_after`
+(about 3 statements; it steps past rows passed over as quiet, see 1); the 30-second safety (one
+middle look, about half the saving of 2); a stamp written as one SQL rule including who confirms
+(the rule would exist twice, in Python for the lists and in SQL for the bell). Which events wake
+the bell (B3) and agent sign-in (A1) are other cards.
+
+## A waiting claim request counts in its confirmer's inbox by the list's own rule, and its settlement answers a held call
+
+**Id:** 2e119c89-d60b-43a1-b53f-f25744bb5a0c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-ndmybdb2eeq7 and the lead's order of 2026-12-02 (count the waiting claim requests the human confirms into `counts.inbox` and `by_project`, the rule of `GET /claim-requests`; a settled request leaves the count at once), from a 0.1.0 report of a confirmer who saw no sign of an outsider's claim request; `docs/api.md` §18.1, §18.2, §6.5 "What waits for a confirmer"; `claim_requests.confirms_in`, `waiting_counts`, `_waiting`; `listing.counts`, `listing.stamp`; `routes/notifications.py` `moved`; `tests/test_claim_requests.py`, red without each part
+**See:** joins.md#who-confirms-is-asked-once-per-reader-the-filter-before-the-scope-and-read-by-two-routes — 6a31fae8-ca7f-483e-8b05-6afa3ba27924 — as of 2026-12-02
+**See:** notifications.md#a-held-long-poll-looks-past-the-moved-heads-before-it-derives-again — e98b2d42-4d1d-4cbe-89a8-4793db05205a — as of 2026-12-02
+**Revisit when:** §6.5 changes who confirms or what settles a request; the lapse comes to settle a request (it would then stop counting, and its decision would be the one count); the counts gain a key of their own for claim requests; agents come to read notifications
+
+A claim request of an outsider's agent counts in `counts.inbox` and in its project's
+`by_project` inbox while it waits and the human confirms it, read or not. The count is the
+length of `GET /claim-requests`: `confirms_in` is `confirming`'s rule over the memberships the
+bell already holds, and `waiting_counts` groups `_waiting`, the query `waiting_rows` pages, by
+project, one statement per chunk of projects. A lapsed request still waits and counts; its
+decision to `trust:admin` counts beside it for a member with trust `admin` as the open request
+it is.
+
+The stamp gains two parts: per human, the number of claim requests in its projects and how many
+of them wait. A filing moves the first, every settlement the second, so a held call derives
+again. The second part is who confirms them: the sorted ids of the projects where the human
+confirms now (`claim_requests.confirming_ids`, the rule `counts` asks through `confirms_in`).
+A promotion or demotion through the member `PATCH`, an isolation, and the coordinator
+substitute starting or ceasing to stand in change the count with no request moved; the last
+moves no row at all, since standing in follows the coordinator's presence. Without this part
+a held call promoted to admin held the old count to its deadline (review A3131; red in
+`tests/test_claim_requests.py` without it). A held call now also answers when its counts or `by_project` differ from its first
+answer's with no new item: before, it answered only on an item or a session record, and a
+confirm or decline, which makes no item of the confirmer, held the old count to the deadline.
+The rule is the counts', not the claim's: a read mark that lowers a count (a chat read in
+another tab) now answers a held call at that pass too, where it held to the deadline.
+
+**Reason:** the confirmer had no number anywhere: the bell item was counted in no count by
+§18.1, and the dashboard's pills and tab title read the counts. One rule for the list and the
+count keeps them from drifting, as the confirm route, `can_confirm` and the lists already share
+`confirmer_check`.
+
+The count and the early answer are the lead's order; the stamp's part in place of event heads
+is this change's reading of it, hence `inferred`.
+
+**Rejected alternatives:**
+- `claim_declined` and `task_claimed` among the stamp's heads (the order's wording): a confirm
+  writes `task_claimed`, one of `QUIET_KINDS`, so the look past the heads would pass over it
+  and the held call keep holding (read from the code; without the stamp's part the confirm
+  case of the test is red); taking it off
+  `QUIET_KINDS` would derive every held bell of the project on every agent's own claim, and the
+  mail pass, which stores the stamp, again as well.
+- Counting the bell items of kind `claim_requested`: an item counts until read, not while the
+  request waits, and the count would disagree with the list.
+- The inputs of who confirms in the stamp (each membership's trust, role and isolation, the
+  project's coordinator and substitute) in place of the computed set: it misses the substitute
+  standing in, which no row records, and has to follow every input the rule may gain, where the
+  computed set follows the rule itself. Its cost is the same two statements, plus the presence
+  read only in a project that names the human its substitute.
+- A web-only count (the dashboard adding the length of `GET /claim-requests`): one more call on
+  every counts read and on the long-poll, and a second source of the number.
+- Why §18.1 first said "counted in no `inbox` count" is unknown: the change that built the
+  item records no reason for it.
+- Leaving the lapse's decision out of the count beside its request: not decided here, open to
+  the lead.
 
 ## Deriving items reads each kind of lookup once per batch, not once per event
 
@@ -474,8 +632,9 @@ answered `False` and failed closed).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the schema check of #607, which found that `address_lock` and `registration_lock` kept a row per address after the account deletion, while docs/api.md §2.9 says the addresses are deleted; the coordinator's ruling on the card (an HMAC, a stored pepper without an instance key, made as similar keys are; migration 0085)
-**Revisit when:** something has to read the address back from a lock row, or the hub runs replicas that may hold different instance keys
+**Source:** the schema check of #607, which found that `address_lock` and `registration_lock` kept a row per address after the account deletion, while docs/api.md §2.9 says the addresses are deleted; the coordinator's ruling on the card (an HMAC, a stored pepper without an instance key, made as similar keys are; migration 0085); re-checked when the key rotation came (card tsk-xa7wf47nw7r6): kept, the lead's decision, 2026-12-03 (seq 261060)
+**See:** secrets.md#the-instance-key-is-rotated-by-reading-with-the-old-key-next-to-the-new-one-and-maity-hub-rekey-reseals — bdbdb2e1-5ae2-4886-94ff-489b70425dbf — as of 2026-12-03
+**Revisit when:** something has to read the address back from a lock row, or the hub runs replicas on different instance keys outside a rotation
 
 `address_lock` and `registration_lock` are keyed by `digest`, the
 HMAC-SHA256 of the normalized address (`addresses.lock_key`). The key is
@@ -486,6 +645,8 @@ transaction of its own, as the notification positions' key is made; the
 routes that lock call it before their transaction. Every caller passes the
 instance's `secret_key`, with no default: two callers on different keys
 would give one address two rows, and the lock would serialize nothing.
+How a key rotation keeps one lock per address while pods hold different
+keys is in secrets.md bdbdb2e1.
 The instance-wide registration budget's key (`BUDGET_LOCK`) goes through
 the same function. In addition, an account deletion removes the lock rows
 of the account's addresses (`addresses.forget_locks`): the `address_lock`
@@ -766,6 +927,55 @@ callable keeps `preferences` free of the caller and the hub settings.
   mail mode, which §2.8.4 does not list.
 - Asking only on approval of the held change and on the removal: a change with the password from a
   full session is the main way an address moves, and it is the first thing §2.8.4 lists.
+
+## Turning sign-in by mail or the password reset by mail back on takes good standing and the step-up, and is recorded; turning one off stays free
+
+**Id:** 56e33e18-c448-4b9a-9760-5e17f70d3250
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** maintainer order, 2026-12-06; docs/api.md §2.8.4, §18.4
+**Revisit when:** another account setting comes to decide whether a way into the account is open, or the proof a change of the verified address needs changes
+**See:** notifications.md#changing-or-removing-the-verified-address-and-approving-a-held-change-take-the-step-up-the-caller-gives-in — b4c0e7a3-61d8-4f29-9a5e-0d83f7b1c2e6 — as of 2026-12-06
+
+`preferences.patch` treats `email.sign_in_link` and `email.password_reset` by direction. A
+`PATCH` that sets one to `true` while it is `false` needs a session in good standing
+(`sessions.good_standing`, else `forbidden` with `not_in_good_standing`) and then the `step_up`
+callable the address change already uses; both are asked before anything is written, so a refusal
+changes nothing, the other fields of the same body included. Once applied, one account record
+`mail_path_enabled` per switch is written with the calling session's browser, system and IP
+address, a `security` item in the bell. Setting one to `false` asks for nothing, and so does a
+value sent as it already is. The dashboard sends the form through the step-up question it has for
+the address.
+
+What is confirmed and what is inferred: that turning one back on is protected like the address
+change and recorded, and that turning one off stays free, is the maintainer's order. The reasons
+below are read from the contract and the code, not stated with the order.
+
+**Reason:** the two switches are what §2.3 and §2.10 give a human to close the mailbox as a way
+into the account. Turning one back on opens such a way again, so it takes the proof the hub
+already asks before the sign-in address moves, and the account records it as it records an
+address change. Reusing `step_up` and `good_standing` keeps one mechanism: the route hands the
+same callable in, `test_step_up_routes` already lists the route, and a human who is not enrolled
+is not asked for a factor they do not have.
+
+**Rejected alternative:** ask for the current password instead of the step-up. It was named as
+an option beside the step-up; the order chose good standing and the step-up. Inferred: a human
+without a password has none to give, and the address change needs its held-change path for
+exactly that case, which a switch has no use for.
+
+**Rejected alternative:** protect both directions. The order keeps off free. Inferred: turning
+one off only closes a way in, and the human who wants it closed should not first need a session
+in good standing or a code.
+
+**Consequence:** for a human with no second factor, the protection is the session's standing
+alone; the address change asks such a human for the password as well, this does not. The record
+is an item in the bell and a record in the account export, and it has no mail of its own: the
+mailer sends a security record only as one of its dedicated mails or as a sign-in alert
+(`mailer.AT_ONCE`, `mailer.SIGN_IN_ALERT`), and this record is neither, at any mode of the
+`security` kind. Any session of the human may mark the item read (it is not in
+`listing.GUARDED`). A mail for it and a guarded read mark were not part of the order; they are
+left as built, not decided against an alternative.
 
 ## A change of the second factor and wrong second-factor codes are security items, each mailed on its own
 
@@ -1451,7 +1661,7 @@ module for it. `secretbox` already owns `MAITY_SECRET_KEY` and the
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** docs/api.md §18.4; tsk-q4zynccy5t0b and its review, counting in asking accounts decided by the maintainer on 2026-11-17, counting at request time on 2026-11-18; `hub/src/maity_hub/notifications/preferences.py` `apply_address`, `_recipient_over`; `hub/src/maity_hub/auth/email_links.py` `recipient_over`; `hub/tests/test_notification_address.py`, red when every mail counts
+**Source:** docs/api.md §18.4; tsk-q4zynccy5t0b and its review, counting in asking accounts decided by the maintainer on 2026-11-17, counting at request time on 2026-11-18; `hub/src/maity_hub/notifications/preferences.py` `apply_address`, `_recipient_over`; `hub/src/maity_hub/auth/single_use.py` `recipient_over`; `hub/tests/test_notification_address.py`, red when every mail counts
 **See:** mail.md#mails-anyone-can-send-to-an-address-have-budgets-of-their-own-and-wait-over-them-verification-and-invitation — d3113259-e9eb-4321-8a8a-70080feaf52b — as of 2026-11-14
 **See:** auth.md#anonymous-mail-requests-are-capped-per-recipient-in-source-networks-and-limits-per-source-address-count-an-ipv6-client-by-its-64 — ad4dc104-7b44-4049-a9e4-ebcf7aef9dd2 — as of 2026-11-17
 
@@ -1513,6 +1723,133 @@ items to someone removed from that project in the meantime.
 - Mark the projects and check for any active membership in them (the first version of #1807):
   a join after a leave passes with its new row, and a second query for the mark races a removal
   on READ COMMITTED.
+
+## A waiting notification mail is compared with what it quotes before it leaves, and rebuilt by the mailer when that changed
+
+**Id:** e16ac0fb-ffa6-486c-9622-63cefb0ff0d8
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-a2w4amwa5mte, its design approved by the lead before the work, the rows queued before the upgrade by the lead's ruling on the pull request, the personal requests' records, the end of the hold and the claim's fence from the pull request's review; `notifications/quotes.py`, `notifications/mailer.py` `_quotes_of`, `notifications/items.py` `quoted_from`, `mail/outbox.py` `_deliver`; tests in `tests/test_mail_quotes.py` and `tests/test_mail_quotes_claim.py`, each red without the send-time check
+**Revisit when:** a notification mail starts quoting text from a row other than its event, its request or its card (display names, project names, group chat titles and jour fixe topics are not covered); or the hub writes `event.payload` for anything but a redaction
+**See:** notifications.md#a-notification-mails-subject-is-defanged-and-cut-like-its-body-a-waiting-mail-is-dropped-once-a-membership-it-relies-on-ended — 64c0fbdf-0e1d-443e-af22-6bbc9c95df04 — as of 2026-12-06
+
+A notification mail is built as text and can wait in the outbox for a long time: an SMTP
+retry (up to 24 hours), mail switched off, a lapsed claim, a budget. The build leaves out a
+redacted item, but nothing looked at the items again before the send. A redaction reaches a
+mail's text in more ways than `event.redacted`: an event's tombstone sets it, but a note's
+redaction, a history entry's and a jour fixe proposal's rewrite event payloads in place
+(`mentioned` keeps `redacted` false), and a proposal's redaction replaces a request's and a
+card's title on their rows, which `request_forwarded`/`request_withdrawn` and
+`claim_requested` items quote.
+
+The mailer therefore marks a notification mail with `_quotes`: per event the mail shows
+(`DIGEST_MAX`), a short SHA-256 over what that event can put into the mail: its kind, its
+`redacted` flag, its whole payload, and the request's or card's title its item quotes. The
+digest is taken from the data the item was derived from (`Item.quoted_from`), not from a read of
+its own at build time, so a redaction that commits between the derive and the mail's commit
+also differs at send time. `_items` lists every item of the mail. Before delivery, beside the
+membership check of 64c0fbdf and before the build and the budget, the outbox computes the
+digests from the rows as they are now (`quotes.state`, one statement per 500 seqs). When one
+differs or its event is gone, the row is `dropped` and its items are handed back in the same
+transaction: their `mail_item_sent` rows are deleted and the human's mail state is set to
+`held_since` (if not set), `waiting`, no stamp. The next pass derives again and mails what is
+due at once, as a mail held over the instance budget does: a redacted item is left out by the
+build's rule, a rewritten one is shown with its current text, one read meanwhile is not mailed,
+and a mail whose every item was redacted is not sent at all. The marks need no column.
+
+A personal request's item comes from its account record, not an event, and quotes the
+request's title as its item shows it (`quotes.request_title`): a claim request's notice the
+card's current title while its recipient reads the card (`claim_requests.shown_notice`), every
+other request its own title. Its digest covers that (`record_source`, keyed `r:<record>` beside
+the events' `e:<seq>`), so a title or a visibility that changed, or a request that is gone,
+rebuilds the mail as for an event; its recipient may be outside the project, with no membership
+to check. A mark not in its form counts as changed (fails closed); an empty one quotes nothing.
+A pass after a give-back that finds nothing left to mail (every item redacted, read or turned
+off since) ends the hold and leaves the digests' clocks as they were, so the next item waits
+for its own mode and an idle human's passes rest on the stamp again; only items held for the
+human's presence keep the hold.
+
+Every write of a row after the SMTP conversation names its claim: `_claim` returns the claim's
+deadline as the database holds it, and `_settle` and `_failed` change the row only while it is
+`sending` with that deadline. The send runs outside a transaction; a claim that lapsed during it
+may have been taken by another process, which dropped the row for what it quotes, and a late
+retry of the first would otherwise bring the row back. The claim is handed to those writes only
+once its transaction committed: an error inside it rolls the claim back, and the row is then
+marked failed while it is still as the pass read it (its `status` and `not_before`), so one row
+still never stops the outbox and a claim another process took meanwhile is not overwritten.
+Rejected: catching the error inside the claim's transaction and marking the row there, which
+would hand failure handling a transaction an error may have left unusable. A row dropped before it is
+sent (for what it quotes, an ended membership, a disabled address, or as a legacy row) also
+loses its subject, which may quote the same text. A `_quotes` mark that is not a string counts
+as changed, as a string not in the mark's form or of blanks only does.
+
+A notification row queued by the release before has no `_quotes` (a new one always has the
+key, empty when it quotes no event) and no `_items`. It is never sent as built: it is dropped,
+and its items are found by its build's own sent marks where they are still kept. The release
+before wrote them right after it queued the row, in the same transaction, and builds at most one
+notification mail per human and pass (a pass a minute), so the human's marks from the row's
+`created_at` to `quotes.LEGACY_WINDOW` (5 s) after it are that mail's: every event item among
+them, and every record item but the types a pass mails on their own (`MAILED_ON_THEIR_OWN`, the
+mailer's at-once security mails and the sign-in alert, held equal to the mailer's by a test).
+Those stay marked, since giving one back would send a second security mail where a digest may
+lose one line. The items found are handed back as for a changed row; a row whose marks are gone
+(pruned after `retention.SENT_KEPT`) is dropped with its items left marked. Each pass that drops
+any says so in one INFO line of counts, no address and no id. Security and every other kind of
+row carry no marks and are sent as before.
+
+The lock order of a give-back: the human's `account_lock` shared before the claim of the row,
+then the human's `notification_settings` row `FOR UPDATE`. A give-back writes the human's rows,
+and an account's deletion takes `account_lock` exclusively before it empties the outbox rows;
+taken after the claim, the two could each hold what the other waits for. The settings row is the
+one `mailer.for_human` holds for a whole pass, so a give-back and a pass for the same human run
+one after the other. `test_a_give_back_takes_the_account_lock_before_the_claim_and_the_settings_after`
+holds the order of the statements; the locks themselves only show on PostgreSQL and MariaDB.
+
+What a send-time check cannot do: a mail handed to the SMTP server is beyond reach, and so is
+one whose check passed just before a redaction committed during its SMTP conversation. What it
+does not compare: the names a mail renders beside the quoted text (display names, project
+names, group chat names, jour fixe topics), which change apart from the event and the request
+and card titles; docs/api.md §18.5 says the same scope.
+
+**Reason:** comparing the digest catches every way a redaction reaches a mail's text, today's
+writers and later ones, with no list of redaction writers to keep in step. The outbox holds
+built text and does not render; handing the items back keeps the rebuild in the mailer, as
+64c0fbdf decided, and loses none of a digest's other items.
+
+**Accepted cost:** the digest changes on any change of what it covers, not only a redaction. A
+plain edit of a card's title under a waiting `claim_requested` mail, or of a request's title,
+rebuilds the mail with the new title. That costs a pass (about a minute) and never an item. The
+rebuilt mail goes with the next pass through `held_since`, so another kind's item that was not
+yet due may go with it early, as with the instance budget. A dropped retry keeps the budget
+place it was admitted with, and the rebuilt mail is admitted again; a dropped row counts towards
+the human's ten immediate mails of the hour. Each notification mail queued before the upgrade
+costs one rebuild, once, or is lost from mail (its items stay in the bell) where its build's
+marks are gone or its record items are security types mailed on their own.
+
+**Rejected alternatives:**
+- On a redaction, find the waiting mails that quote the event and drop or rebuild them: every
+  redaction writer (the event's tombstone, the note, history and jour fixe rewrites, the request
+  and card titles, any later one) would have to call it, a list to keep in step; finding the
+  mails needs an index from seq to outbox row (a new table) or matching JSON text; a redaction
+  runs under the project lock, and touching the human's mail rows there would take account-scoped
+  locks after it, against `write_guard`'s order; and a mailer pass that read the old text and
+  commits after the redaction's hook ran would not be seen by it.
+- Check only `event.redacted` at send time: misses every rewrite that keeps the flag false and
+  the titles on their rows.
+- Drop the whole mail without handing its items back, as the membership check does: one
+  redacted item of a digest would cost all the others for good, since they are marked mailed.
+- Hold `FOR SHARE` on the quoted events through the SMTP conversation to close the last window:
+  a database transaction open across network I/O, against the pool and
+  `idle_in_transaction_session_timeout`.
+- Take the digest from a read of its own when the mail is built: a redaction committing between
+  the derive and that read would leave the old text matched by the new digest.
+- Send a row queued before the upgrade as it was built (the first version of this change): such
+  a row can wait indefinitely while mail is off or its settings are incomplete, and would then
+  send text redacted in the meantime.
+- Give a legacy row's items back by every sent mark of its human, or by none: every mark would
+  send items again that other mails carried; none would lose the event items its build can still
+  name exactly.
 
 ## Account records and the mail's bookkeeping are deleted by an hourly sweep; an open inbox record stays until its matter closes
 
@@ -1612,3 +1949,50 @@ confirmed by its link.
   `ip` is cleared then) or be another device's; the request's own data is what the notice names.
 - Keeping the columns until the next request instead of clearing them at expiry: an IP address
   would stay for as long as nobody touches the address.
+
+## A request's item reads as read once the request is closed, from its status at read time; no mark is written
+
+**Id:** f6d03972-26c1-4981-a4a7-a7b385c59c87
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-04qy91xkb70v (bug report of 2026-12-01: three answered requests and a digest stayed unread in the bell); the lead's approval of the plan, 2026-12-01; docs/api.md §18.1, §18.3 ("A request that left the inbox"); `notifications/items.py` (`settled`); tests in `tests/test_bell_settled_requests.py`
+**Revisit when:** a request gets a status other than `open` that still waits for the human, the bell lists an item for a request no longer addressed to the human, or read marks become something other people can see
+
+The bell's `<who> asks: …` item (from `request_created` or `request_forwarded`) and a personal
+request's `<asker> asks you: …` item were read only by a read mark, and only `POST
+/me/notifications/read` wrote one: the web bell calls it when the entry itself is clicked or on
+"Mark all read". Answering in the inbox, a withdrawal and every close the hub makes itself left the
+mark unwritten, so the entry stayed unread after its matter was done. Now `_items_of` and
+`_record_items` read such an item as read when its request's status is not `open`, whatever the
+mark. The request row is already loaded for the item (the batch `Lookup`, `requests_by_id`), so
+the rule costs no statement. The asker's `answered` and `withdrew` items, mentions and chats keep
+their marks alone: those are news to read, not something waiting.
+
+An unread page (`unread=true`, which the web bell sends once the "unread only" filter is
+switched on) repeats the rule in SQL (`_still_open`): a closed request's
+`request_created`/`request_forwarded` rows and its `personal_request_created` record are left
+out of the candidates, not read and dropped after. Without it the page walked every closed
+request of the window in growing chunks to return few or no items (review A3065 of #2340). The
+outcome rows (`request_answered`, `request_withdrawn`) of a request the human did not ask, and the
+human's own events, are left out in SQL on every page (`request_sql.asked`, `actor_membership`),
+as `_request_concerns` and `_items_of` drop them anyway; the asker's own outcome rows stay
+(review A3078). `may_concern_member` keeps its wider test, which `listing.quietly_moved` shares.
+Both regressions count the statements of an unread page for 40 against 240 closed requests,
+above a whole chunk (`CHUNK`). The full listing applies `settled` in Python, the read call too,
+and the counts are not touched: `inbox` counts open requests (`open_requests`, `_open_personal`).
+
+**Reason:** a request closes along many paths: the answer and withdraw routes, and some thirty
+places that call `close_request` or `withdraw_hub_notice` (a takeover, a removed proposer, a member
+who left, the digest's refile). A rule on read covers all of them, and every item written before
+it, with one line, and it cannot drift from the request's status. It reveals nothing: the item is
+listed only while the request is addressed to the human, who reads that status in the inbox.
+
+**Rejected alternatives:**
+- Writing a read mark in each closing path: every path, present and future, must remember it, and
+  for a request held by the admins' pool it has to find every human who held it; one forgotten
+  path brings the bug back.
+- A migration that backfills marks for requests already closed, beside either rule: a second
+  mechanism for what the read rule already gives the old items.
+- Marking read from the web's inbox page after an answer: only that client and only answers; a
+  withdrawal or a close by the hub would still leave the item unread.

@@ -27,7 +27,9 @@ Under the round, each reader gets what they may do (`js/jour-fixe-act.js`):
   before anything is sent (§20.4). Afterwards they read their answer back
   and may withdraw it.
 - **The moderator and the humans of the admin team** read the answers
-  (an anonymous one names nobody) and remove one with a reason.
+  (an anonymous one names nobody) and remove one with a reason. In a
+  round of a series with circle `owner`, its circle owner reads them
+  instead of the admin team (§20.3), as the hub's `answer_reader` does.
 - **A human moderator** writes the statement (topics, who said what,
   proposals), adds a further step, and writes the report. In the report,
   each statement proposal goes to the owner, is decided with a reason, or
@@ -122,3 +124,82 @@ whole tab would fold the section back while a keeper works in it.
 - Removing it from Project settings without a link: the card allowed it;
   the link was kept for keepers who look for the series there.
 - The section open by default: the card asks for it folded.
+
+## The report form sends one report at a time, from the draft at the click, and nothing once the round is left
+
+**Id:** b8611418-f314-4ef4-b64d-0e27f1d98e35
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-v19hvsnd9xx5 (the review of #2428); the design go by the lead, 2026-12-06; the review of #2435 (a form drawn again while the POST is out); docs/api.md §20.6 (a second `POST …/report` is `jour_fixe_state`)
+**See:** jour-fixe.md#the-jour-fixe-is-a-tab-of-its-own-its-rounds-and-what-each-reader-may-do-under-one-its-series-are-the-next-entry — 8310dfc9-6e1c-48ed-a069-4579214194da — as of 2026-12-06
+**Revisit when:** the report form keeps a draft across leaving the page, or the hub accepts a report again (an edit of a sent report)
+
+A report with a decision first reads the moderator's preferences
+(`GET /me/preferences`), so the send waits for that read before its
+`POST`. While it waits (`js/jour-fixe-act.js`, `reportPart`):
+- What is sent is the draft as the form held it at the click: summary,
+  findings, and each row's triage and reason, read once before any wait.
+  A decision without its reason stops there, before the read.
+- A second Send does nothing, and the button is disabled, until the send
+  ends. A failed read or send enables it again and keeps the form.
+- If the round is left (another page, through the view's dispose) or
+  drawn again in the same view, nothing more happens: no `POST` after the
+  read, and no status or reload after a `POST` already sent.
+- A `POST` already sent stays known to the tab, by project and round
+  (`reportsOut`), until the hub answers. A report form drawn again for
+  that round meanwhile (left and opened again, while a fresh read still
+  shows it `reporting`) starts with Send disabled and waits for it. When
+  it went through, that form draws the round again, now reported. When
+  it failed, the form is freed with the draft it holds. The failure itself
+  is said only by the form that sent it, if that form still stands (review
+  of #2435).
+- The tab also counts the reports of each round that went through
+  (`reportsDone`). The count stays after the `POST`'s entry is gone. The
+  round view (`js/jour-fixe.js`) notes it before it reads the round. A
+  report form built when the count has grown since then comes from a read
+  that does not know of the success. The `POST` went through while the
+  round's read was on its way, served as `reporting` (3B in the review),
+  or while the answers' read was (3A). Such a form starts with Send
+  disabled, and the round is read again once that drawing is in the page
+  (a timer). The new drawing notes the new count, so a round the hub still
+  showed as `reporting` would get an ordinary form, not a loop.
+  A count rather than a "reported" mark kept per round: a mark would also
+  hold back a form drawn from a read made after the success.
+- Whether a form may still act is bound to its drawing. Each drawing of a
+  round in a root takes the next number (`js/jour-fixe.js`, `drawings`), so
+  a drawing started again in the same root supersedes the one before. That
+  includes a redaction's reload, which calls no dispose, and holds whether
+  or not the earlier drawing was ever attached.
+  - A superseded drawing appends nothing more.
+  - Its reload does nothing, and its forms count as gone.
+  - So one success draws the round once.
+  A form whose drawing stands but is not attached yet is not gone (3C in
+  the review). The app attaches a view's root only after the view has
+  drawn it (`js/app.js`), so a waiting form acts on the earlier `POST`'s
+  answer, and a stale form reads the round again, only on a timer.
+  Rejected (review round 3): telling gone from the form's place in the
+  page. That was first a latch set when the form was seen attached, then a
+  check at the timer. A waiting form never runs the code that would see it
+  attached, and a page check cannot tell a drawing superseded before
+  attachment, so two drawings could both draw the round into one root.
+
+**Reason:** the hub accepts one report per round. A second click would
+send a second report, which the hub refuses with `jour_fixe_state`, and
+that refusal would be shown over a report that did go out. A send after
+the round was left would put its success or refusal on a page nobody
+sees, so the person could not tell whether the report went out; with
+nothing sent, coming back shows the form, and the round still has no
+report.
+
+**Rejected alternatives:**
+- Sending anyway after the round is left: its outcome would be unseen.
+- Queuing the second Send to go after the first: it can only be refused.
+- Keeping the one-send guard in the form alone: a form drawn again while
+  the first `POST` is out would offer Send again, and the hub's refusal of
+  that second report would be shown as if nothing had been sent.
+- Reading triage and reasons after the preferences read, as before: a
+  change made while it waits would be sent without being seen as sent.
+
+The cost: a draft whose read is pending is lost when the round is left,
+as an unsent form is anywhere in the dashboard.

@@ -481,7 +481,7 @@ types and still does not give a phone its screen.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR; card tsk-zgs8yzjervkr (the maintainer on release a13, 2026-11-29, Android Firefox, two screenshots: with the keyboard open a blank band below the composer in full screen and below the product line in the page, about a third of what was seen); the band's top read from the code, not measured on a phone
+**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR; card tsk-zgs8yzjervkr (the maintainer on release a13, 2026-11-29, Android Firefox, two screenshots: with the keyboard open a blank band below the composer in full screen and below the product line in the page, about a third of what was seen); the band's top read from the code, not measured on a phone; card tsk-jnc2x70t1s1d (the maintainer, 2026-11-12, Firefox on Android at 1080 × 2340 with the keyboard open: no Send under the field now and then, only Attach and the meat-proxy switch); the wrap read from the stylesheet, not measured on a phone; review A3072 (2026-12-01: a long word spilling from the row's status line and widening the switch, read from the stylesheet)
 **Revisit when:** the chat stops sizing itself with `--chat-h`, the product line moves out of the page's flow, or the viewport meta takes `interactive-widget` (then the layout viewport, not the visual one, is what a keyboard shrinks)
 **See:** chat.md#a-chats-composer-hides-for-reading-on-a-phone-and-grows-on-a-wide-screen-both-are-the-browsers-choice — 5af3970c-0f6a-42e7-a211-13ba27fbae5d — as of 2026-11-05
 
@@ -512,6 +512,19 @@ while its view is still drawn, is measured once it is there, a few tries at most
 its listeners; the holder a pane is drawn into on Chats is not measured at all, Chats measures the
 layout the pane moves into. While a message is sent, "Sending…" and a failure stand in the composer's
 row, after the meat-proxy switch and before Send, so no line appears below the row and nothing moves.
+On a phone that row does not wrap either (tsk-jnc2x70t1s1d): Send keeps its size at the row's end, and
+what stands between Attach and Send (the switch with Follow my profile, the status line) gives way and
+wraps inside itself. A wrapping row put Send, its last part, on a line of its own under the others as
+soon as they were wider than the phone (German at 412 px with Follow my profile or a status line); that
+line was the composer's last, under the keyboard, and the maintainer saw no Send now and then.
+Giving way needs both parts to break a word inside themselves (`overflow-wrap: anywhere` on the row's
+status line and on the switch): in one row the status line is a few dozen pixels wide, and a word
+wider than that (German, an error code, a URL) ran out of its box behind Send; the switch keeps its
+own failure, and a flex item is never narrower than its longest word, so a long one there pushed
+Send past the screen's edge (review A3072). `min-width: 0` on the switch was suggested as well and
+left out: once a word can break, its narrowest is its 40 px button or a word of Follow my profile,
+and below that floor the button would spill over the status line. Hiding the rest of a long message
+(an ellipsis, `overflow: hidden`) was not an option: the reason a send failed would be cut off.
 
 **Reason:** the earlier measure took the header's bottom and 16 px. It left out what stands between
 the header and the chat and everything below it, so the product line pushed the composer past the
@@ -528,6 +541,9 @@ without a phone. The e2e step (`page_over_keyboard`, `full_over_keyboard`) moves
 visual viewport in a desktop browser.
 
 **Rejected alternatives:**
+- On a phone, a row that wraps with Send moved first (`order`) or Follow my profile hidden: Send then
+  leads a row the designer put at its end, and Follow my profile is the only way back to the profile's
+  choice in that chat; a row that stays one row keeps both where they are.
 - A blank band filled by a bottom padding or a spacer the size of the keyboard: the band is the
   page ending too early, not room the keyboard needs, and a padding would count the keyboard a
   second time where the browser already shrinks the band.
@@ -712,7 +728,7 @@ reports nothing).
 In a group chat's **In it:** line an agent with a non-empty `waiting_for`
 reads "(agent, waiting for its owner's yes to …)", the humans of the sides
 it waits for named as members; an admitted agent reads "(agent)" as before.
-Under the line, a hint names the reader's own waiting agents and links to
+Under the line, a warning names the reader's own waiting agents and links to
 the inbox (`/all`), where the request to chat with them is answered. It is
 drawn with the head, so a `conversation_updated` that changes
 `waiting_for` redraws it as any change of the participants does.
@@ -721,13 +737,41 @@ drawn with the head, so a `conversation_updated` that changes
 the one who decides, so the chat is where they see it; the other
 participants see why the agent says nothing. The chat view does not name
 the request, and one request holds every chat of a side, so the link leads
-to the inbox, not to one request. The hint stands outside the people line,
+to the inbox, not to one request. The warning stands outside the people line,
 which a phone hides, so the owner sees it there too.
 
 **Alternatives considered:**
 - A link to the request itself: rejected, its id is not in the chat's view.
 - The waiting mark in the Manage list only: rejected, only managers open it,
   and the owner of the waiting agent may not be one.
+
+## A waiting agent is a warning in a group chat; on a phone a line of the waiting agents stands in for the In it: line
+
+**Id:** 69323426-a9b8-47a2-9242-d40dc4939ebe
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-v8z45qae5627 and its note (the maintainer, 2026-11-28: a blocked agent should pop up as a warning in the chat); the coordinator's go on the build, 2026-12-03; card tsk-fnch2yxp2kk1 (the In it: line hidden on a phone)
+**Revisit when:** the In it: line is shown on a phone again, or the stylesheet gets a warning style other than `.flag`
+**See:** chat.md#a-waiting-agent-is-said-in-a-group-chats-people-line-ones-own-lead-to-the-inbox-not-to-the-request — 57ad0b3e-1846-4063-9315-0d4ecdfbb200 — as of 2026-12-03
+
+The line naming the reader's own waiting agents is drawn as a warning
+(`.flag`: the warning ground and left border, the text's own size), no
+longer as a muted 0.8rem hint. A second warning names only the waiting
+agents and whose yes each waits for; the stylesheet shows it at phone
+width (`max-width: 600px`) only. Both come from the participants'
+`waiting_for`, so they show whether or not a request exists yet.
+
+**Reason:** a waiting agent reads and writes nothing in the chat, and the
+hint was easy to overlook. On a phone the In it: line is hidden, so
+nothing there said whose yes an agent waits for.
+
+**Alternatives considered:**
+- Showing the In it: line on a phone again: rejected, it was hidden on
+  purpose to give the messages room (tsk-fnch2yxp2kk1); the waiting agents
+  alone are short.
+- A new warning style for the chat: rejected, `.flag` is the stylesheet's
+  warning already.
 
 ## A verdict is taken back with its own button, and a pressed Disagree opens its sentence again
 
@@ -917,3 +961,70 @@ second builder would drift from Chats'.
   from a project view the hub no longer gives, and would show stale or empty data instead of not
   found.
 - Falling back on any route: an outsider would get a tab of views the hub refuses.
+
+## Files dropped onto a chat's composer are attached like chosen ones; a drag counts as files by its types, and only the composer takes it
+
+**Id:** b4cfa8c6-d4fa-4bac-8c22-2f3cf866842b
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-2fcatmk0bwzm (the maintainer's yes to the request req-6t28rtzs80b5, 2026-11-17: drop files onto the chat composer besides the attach button, through the composer's one add-files path, a visible drop target, drops without files ignored, keyboard and button unchanged); how a drag is told apart, where the target ends and what happens where the chooser is not offered are the implementer's, 2026-12-05; the first review of the pull request, 2026-12-05 (a folded composer took a drop while hiding the words and the result; the mark stayed when the hub's answer took the chooser away during a drag)
+**See:** rendering.md#attachments-an-image-is-shown-from-the-hubs-own-path-every-other-file-is-only-ever-a-download-link-and-nothing-is-previewed-before-it-is-sent — 52e88bfb-69a5-4f6d-95e8-a2a3dd8acdd7 — as of 2026-12-05
+**Revisit when:** a project message's composer or another form is to take dropped files, the page gets a handler for files dropped beside a composer, or a browser is found whose file drags do not name `Files` among their types
+
+Files dropped onto the composer of a direct or a group chat (its form:
+the field, the pending list, the row of actions) go to the picker's
+`addFiles` in `js/attachments.js`, the function the chooser's `change`
+calls: the same 10 MiB and ten-per-message checks, the same upload at
+once, the same words for a refusal. There is no second path. A drag
+counts as files when `Files` is among its `dataTransfer.types`; while
+such a drag is over the form, the form gets a dashed edge and a line of
+words over it ("Drop the files here to attach them"), out of the page
+otherwise. Any other drag (text, a link) is not touched: no mark, no
+`preventDefault`, so text still drops into the field as the browser
+does it. The same holds where the chooser is not offered: a composer
+without a picker (a closed project, an outsider, the chat with an agent
+from outside) has no handler, and once the hub has attachments off the
+handler leaves every drag alone. The mark is set on every `dragover`
+and taken off by a `dragleave` whose `relatedTarget` is not inside the
+form, by the drop and by `dragend`, and when the chooser goes while
+files are over the form (the hub's answer that it keeps none arriving
+during the drag): the dragovers after that are the browser's and would
+never take it off. A composer folded away on a phone still takes a drop
+on its head, the one part of it shown: the words stay over the folded
+form during the drag (the stylesheet excepts them from the rule that
+hides a folded composer's parts), and a drop that is taken opens the
+composer through `composeOpen`, the way a quote opens it, before the
+files are checked, so the pending file or the refusal is seen. A drop
+that is not taken (text, no chooser) opens nothing. The card asked for
+the drop on the composer, the one path, the visible target and ignoring
+drops without files (confirmed); the rest is the implementer's and the
+review's (inferred).
+
+**Reason:** before the drop a page can read only the drag's types, not
+its files, so the target has to be decided by the types. Marking again
+on each `dragover` needs no count of entered children, which goes wrong
+when the pending list is redrawn under the pointer while an earlier
+upload ends, and would leave the mark standing. The composer as the
+target keeps the drop where the files then show, and adds no handler
+outside the form.
+
+**Rejected alternative:** text in the same drag wins, as it does for a
+paste: a file dragged from a file manager carries its path as text or a
+URI list beside `Files` in some browsers, so every such drop would be
+refused. The whole chat pane or the window as the target: a larger
+target, but it needs a handler outside the composer and takes drags
+meant for nothing, and the card names the composer. Stopping the
+browser's own handling of files dropped beside the composer (it opens
+the file): a page-wide handler the card did not ask for; the page did
+nothing there before either. A counter of `dragenter` and `dragleave`:
+see the reason. The project message's form: the card is about chats.
+A folded composer left folded on a drop, as the first version had it:
+the upload started behind the fold, and a refusal (a file over 10 MiB)
+was not seen until the composer was opened by hand; the words were
+hidden with the rest, so only the edge said where to drop. A folded
+composer taking no drop at all: its head is in sight and under the
+pointer, and a file dropped there would open in the browser instead.
+The mark left to the next leave or drop after the chooser went, also as
+the first version had it: the form went on inviting a drop the page no
+longer takes.

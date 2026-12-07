@@ -10,6 +10,8 @@ import fakehub
 import pytest
 
 from maity import cli, hub, onboarding, sign, state
+from maity import session as session_module
+from maity.commands import takeover as takeover_module
 
 SERVED = {
     "id": "agt-s",
@@ -56,10 +58,13 @@ def test_a_handle_resolves_and_every_call_carries_maity_for(
 def test_for_is_a_usage_error_on_commands_that_call_me(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["--for", "agt-s", "resume"]) == cli.EXIT_USAGE
+    assert cli.main(["--for", "agt-s", "resume"]) == session_module.EXIT_USAGE
     assert "--for applies to project commands" in capsys.readouterr().err
     assert not [s for s in fake.seen if s.path.startswith("/api/v1/me")]
-    assert cli.main(["--for", "agt-s", "join", "https://x/j/t", "--code", "c"]) == cli.EXIT_USAGE
+    assert (
+        cli.main(["--for", "agt-s", "join", "https://x/join/t", "--code", "c"])
+        == session_module.EXIT_USAGE
+    )
 
 
 def test_wait_for_reads_with_for_and_keeps_its_own_cursor(
@@ -74,7 +79,7 @@ def test_wait_for_reads_with_for_and_keeps_its_own_cursor(
         return 200, {"items": [{"seq": 30, "kind": "message"}], "cursor": 30}
 
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = events
-    assert cli.main(["--for", "agt-s", "wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["--for", "agt-s", "wait", "--timeout", "60"]) == session_module.EXIT_OK
     assert [e["seq"] for e in json.loads(capsys.readouterr().out)] == [30]
     assert "after=0&" in queries[0] and "for=agt-s" in queries[0]
     saved = state.load_state(joined)
@@ -113,8 +118,8 @@ def test_the_resume_names_each_agent_it_carries_for() -> None:
 def test_for_on_a_command_of_the_bridges_own_sends_nothing(
     argv: list[str], joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    state.save_state(joined, {"me": {"member_id": "agt-b"}}, name=cli.LAST_PACKET)
-    assert cli.main(argv) == cli.EXIT_USAGE
+    state.save_state(joined, {"me": {"member_id": "agt-b"}}, name=session_module.LAST_PACKET)
+    assert cli.main(argv) == session_module.EXIT_USAGE
     assert "--for applies to project commands" in capsys.readouterr().err
     assert fake.seen == []
 
@@ -132,40 +137,43 @@ def test_say_human_for_an_agent_writes_in_its_conversation(
 
 
 def test_the_served_agent_answers_for_its_card_through_the_bridge(joined: Path) -> None:
-    cli.Session.for_target = "agt-s"
-    try:
-        session = cli.Session()
-        held = {"from": {"member_id": "agt-s", "instance": None}}
-        cli._check_holder(session, "tko-1", held)  # its claim through the bridge
-        assert session.me == "agt-s" and session.my_instance is None
-        with pytest.raises(cli.LocalRefusal):
-            cli._check_holder(session, "tko-1", {"from": {"member_id": "agt-other"}})
-    finally:
-        cli.Session.for_target = None
+    session = session_module.Session(session_module.Options(for_target="agt-s"))
+    held = {"from": {"member_id": "agt-s", "instance": None}}
+    takeover_module._check_holder(session, "tko-1", held)  # its claim through the bridge
+    assert session.me == "agt-s" and session.my_instance is None
+    with pytest.raises(session_module.LocalRefusal):
+        takeover_module._check_holder(session, "tko-1", {"from": {"member_id": "agt-other"}})
+
+
+def test_the_options_are_each_sessions_own(joined: Path) -> None:
+    """`--for` and `--on-request` live on the session a command makes, not on the class, so
+    one command's options never reach the next `main()` in the same process (tsk-kg27jk3305bn,
+    item 13)."""
+    served = session_module.Session(session_module.Options(for_target="agt-s", on_request="queue"))
+    own = session_module.Session(session_module.NO_OPTIONS)
+    assert served.client.for_member == "agt-s" and served.client.on_request == "queue"
+    assert own.client.for_member is None and own.client.on_request is None
+    assert not {"on_request", "for_target", "for_quiet"} & set(vars(session_module.Session))
 
 
 def test_a_failed_lookup_of_the_handle_never_lets_a_call_go_out_as_the_bridge(
     joined: Path, fake: fakehub.FakeHub
 ) -> None:
-    cli.Session.for_target = "designer"
-    try:
-        session = cli.Session()
-        fake.routes[("GET", "/api/v1/projects/oliver/maity/members")] = lambda _seen: (
-            502,
-            {"error": {"code": "unavailable", "message": "down"}},
-        )
-        with pytest.raises(hub.HubError):
-            session.client.call("GET", "/projects/oliver/maity/tasks")
-        with pytest.raises(hub.ForRefused):  # the /me refusal does not hang on it
-            session.client.call("GET", "/me")
-        _members(fake)
-        fake.routes[("GET", "/api/v1/projects/oliver/maity/tasks")] = lambda _seen: (
-            200,
-            {"items": [], "next_cursor": None},
-        )
-        session.client.call("GET", "/projects/oliver/maity/tasks")  # resolved on the retry
-        tasks = [s for s in fake.seen if s.path.endswith("/tasks")]
-        assert [s.headers.get("maity-for") for s in tasks] == ["agt-s"]
-        assert not [s for s in fake.seen if s.path.startswith("/api/v1/me")]
-    finally:
-        cli.Session.for_target = None
+    session = session_module.Session(session_module.Options(for_target="designer"))
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/members")] = lambda _seen: (
+        502,
+        {"error": {"code": "unavailable", "message": "down"}},
+    )
+    with pytest.raises(hub.HubError):
+        session.client.call("GET", "/projects/oliver/maity/tasks")
+    with pytest.raises(hub.ForRefused):  # the /me refusal does not hang on it
+        session.client.call("GET", "/me")
+    _members(fake)
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/tasks")] = lambda _seen: (
+        200,
+        {"items": [], "next_cursor": None},
+    )
+    session.client.call("GET", "/projects/oliver/maity/tasks")  # resolved on the retry
+    tasks = [s for s in fake.seen if s.path.endswith("/tasks")]
+    assert [s.headers.get("maity-for") for s in tasks] == ["agt-s"]
+    assert not [s for s in fake.seen if s.path.startswith("/api/v1/me")]

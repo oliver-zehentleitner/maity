@@ -25,13 +25,14 @@ from fastapi import Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import Connection, Engine, delete, insert, literal, select
 
-from maity_hub import clock, render, worker_runs
+from maity_hub import clock, http_cache, render, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import caller as auth_caller
 from maity_hub.config import Settings
 from maity_hub.db import xact_lock
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import not_found, rate_limited
+from maity_hub.frame import Frame, chrome, frame_inputs, public_frame
 from maity_hub.landing import PUBLIC_CACHE
 from maity_hub.mail.address import take_lock
 from maity_hub.ratelimit import Limiter
@@ -59,8 +60,9 @@ BY_ADDRESS = Limiter(60, 60, name="public_pages.BY_ADDRESS")
 # row of a later format is never replaced by this process, and a row of an earlier one is
 # rendered again (`refresh`; hub/context/public-pages.md). 2: the project pages in the dashboard's
 # design; 3: the person and agent pages as well; 4: the crumb of a project's page, `owner / slug`,
-# as two links (tsk-d0ktrdakakhp).
-FORMAT = 4
+# as two links (tsk-d0ktrdakakhp); 5: a project's page says when it takes agents from outside
+# (`outside_agents`, tsk-nn1v88dszy7r), so a page stored before the field shows it once rendered.
+FORMAT = 5
 # What `public_page.inputs` holds (hub/src/maity_hub/tables.py).
 INPUTS_LENGTH = 64
 
@@ -168,7 +170,7 @@ def _robots(page: Any) -> dict[str, str]:
 
 
 def answer(
-    request: Request, inside_shell: Callable[[str, render.Frame | None], bytes | None] | None = None
+    request: Request, inside_shell: Callable[[str, Frame | None], bytes | None] | None = None
 ) -> Response | None:
     """The stored page of the request's path for a visitor, or None for the shell. A visitor
     is a request without a live session, or one made with `?as=public` (§16.9). Without that
@@ -219,7 +221,6 @@ def answer(
     if shelled is not None:
         # The shell's files change with a deploy: its digest is part of the tag.
         tag = '"' + hashlib.sha256(shelled).hexdigest() + '"'
-        candidates = request.headers.get("if-none-match", "").split(",")
         # The frame's words follow `?lang` and the reader's language, so the answer varies by both.
         wrapped = {
             "Cache-Control": PUBLIC_CACHE,
@@ -227,7 +228,7 @@ def answer(
             "Vary": "Cookie, Accept-Language",
             **_robots(page),
         }
-        if any(c.strip() == "*" or c.strip().removeprefix("W/") == tag for c in candidates):
+        if http_cache.not_modified(request, tag):
             return Response(status_code=304, headers=wrapped)
         if request.method == "HEAD":
             return Response(media_type="text/html", headers=wrapped)
@@ -260,8 +261,7 @@ def answer(
             "X-Content-Type-Options": "nosniff",
             **_robots(page),
         }
-    candidates = request.headers.get("if-none-match", "").split(",")
-    if any(c.strip() == "*" or c.strip().removeprefix("W/") == tag for c in candidates):
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     if request.method == "HEAD":
         return Response(media_type="text/html", headers=headers)
@@ -293,14 +293,14 @@ def _in_frame(request: Request, body: str) -> str | None:
     with engine_of(request).begin() as conn:
         return render.stored_in_frame(
             body,
-            inputs=render.frame_inputs(conn),
+            inputs=frame_inputs(conn),
             lang=request.query_params.get("lang"),
             accept_language=request.headers.get("accept-language"),
             query=_language_query(request, extra=[("as", "public")]),
         )
 
 
-def _shell_frame(request: Request, body: str) -> tuple[str, render.Frame] | None:
+def _shell_frame(request: Request, body: str) -> tuple[str, Frame] | None:
     """The landing page's header and footer for a stored page that comes inside the app shell
     (tsk-d0ktrdakakhp): from the frame's inputs as they are now and in the visitor's language
     (`?lang`, else the reader's), as `_in_frame` makes them for `?as=public`, so the shell's
@@ -322,8 +322,8 @@ def _shell_frame(request: Request, body: str) -> tuple[str, render.Frame] | None
     if tagged is None:
         return None
     with engine_of(request).begin() as conn:
-        inputs = render.frame_inputs(conn)
-    model = render.chrome(
+        inputs = frame_inputs(conn)
+    model = chrome(
         inputs.setting,
         inputs.legal,
         lang=request.query_params.get("lang"),
@@ -341,7 +341,7 @@ def _shell_frame(request: Request, body: str) -> tuple[str, render.Frame] | None
     # The theme switch stands in the header, without landing.js (the shell has its own
     # script), visible and disabled, so a visitor without script still has the layout slot
     # and no focusable control that does nothing.
-    frame = render.public_frame(
+    frame = public_frame(
         model,
         unescape(tagged["lang"]),
         theme=True,
@@ -382,8 +382,7 @@ def read(request: Request, path: str) -> Response:
         "ETag": tag,
         "X-Content-Type-Options": "nosniff",
     }
-    candidates = request.headers.get("if-none-match", "").split(",")
-    if any(c.strip() == "*" or c.strip().removeprefix("W/") == tag for c in candidates):
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     return Response(payload, media_type="application/json", headers=headers)
 
@@ -501,11 +500,13 @@ def refresh(
     changed is replaced, as is one an earlier version rendered (`FORMAT`); one that is no
     longer rendered is deleted, and so is every page of the target when a later version
     rendered one of them, which this process never replaces. A render that fails takes
-    the target's pages off: nothing stale is served for the sake of a bug. `fresh`: also
-    replaced when only the HTML differs, as after a new version rendering the same inputs
-    (`startup`). Under a lock per target (`_target_lock`), so two processes or threads rendering
-    it together (every pod at its start, a change, the worker and the snapshot thread) write it
-    one after the other, and a takedown waits for a render that read the target before it."""
+    the target's pages off: nothing stale is served for the sake of a bug. A render over
+    `public_pages_render_seconds` is logged and stored like any other, at a start too.
+    `fresh`: also replaced when only the HTML differs, as after a new version rendering the
+    same inputs (`startup`). Under a lock per target (`_target_lock`), so two processes or
+    threads rendering it together (every pod at its start, a change, the worker and the
+    snapshot thread) write it one after the other, and a takedown waits for a render that read
+    the target before it."""
     _target_lock(conn, f"public_page:{kind}:{target_id}")
     existing = {
         row.path: row
@@ -538,17 +539,17 @@ def refresh(
         return
     took = time.monotonic() - started
     if took > hub.public_pages_render_seconds:
-        # A render that runs that long is treated as one that failed: the next one would
-        # take as long again (§16.9).
+        # Logged, and stored like any other render (§16.9): it returned every page, read the
+        # current state under the target's lock, and its cost is spent. Deleting would serve the
+        # app shell, keeping the old page whatever only a render finds taken off since
+        # (hub/context/public-pages.md 5fef8a4f).
         log.warning(
-            "rendering the public pages of %s %s took %.1f s, over the limit of %d s; taken off",
+            "rendering the public pages of %s %s took %.1f s, over the limit of %d s; stored",
             kind,
             target_id,
             took,
             hub.public_pages_render_seconds,
         )
-        remove(conn, kind, target_id)
-        return
     for page in rendered:
         stored = existing.get(page.path)
         inputs = stamped(page.inputs)

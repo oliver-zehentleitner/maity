@@ -634,6 +634,63 @@ def world(make_client: ClientFactory, migrated: Engine, moment: Clock) -> dict[s
     }
 
 
+def test_the_held_decisions_are_looked_for_in_the_holders_projects(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """`_held` finds the open decision pat holds; a row naming pat's membership as holder in a
+    project pat is not in, or one no longer open, is not one (a holder is a member of the
+    request's project, §7)."""
+    w = world(make_client, migrated, moment)
+    owner = w["owner"]
+    other = flow.project(owner, "other")
+    elsewhere = owner.post(
+        "/projects/maintainer/other/requests", {"class": "decision", "title": "x"}
+    )
+    assert elsewhere.status_code == 201, elsewhere.text
+    closed = asked(owner, to="trust:admin")
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == elsewhere.json()["id"], t.request.c.project_id == other["id"])
+            .values(holder_member=w["pat_member"], holder_pool=None)
+        )
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == closed["id"])
+            .values(holder_member=w["pat_member"], holder_pool=None, status="withdrawn")
+        )
+        held = set(conn.execute(account_deletion._held(w["pat"].id)).scalars())
+    assert held == {w["held"]}
+
+
+def test_another_members_held_decision_in_the_same_project_stays_with_them(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """Deleting pat's account returns only what pat's memberships hold (§7): an open decision
+    another member of the same project holds stays theirs, untouched."""
+    from maity_hub import events
+
+    w = world(make_client, migrated, moment)
+    sam = flow.human(make_client, migrated, "sam")
+    sam_member = factory.membership(migrated, w["project_id"], "admin", human_id=sam.id)
+    theirs = asked(w["owner"], to="trust:admin")
+    claimed = sam.post(f"/projects/maintainer/maity/requests/{theirs['id']}/claim")
+    assert claimed.status_code == 200, claimed.text
+    with migrated.connect() as conn:
+        before = conn.execute(select(t.request).where(t.request.c.id == theirs["id"])).one()
+    assert (before.status, before.holder_member, before.holder_pool) == ("open", sam_member, None)
+    with events.transaction(migrated) as conn:
+        settings = w["owner"].client.app.state.settings
+        account_deletion.delete_account(conn, settings, w["pat"].id)
+    with migrated.connect() as conn:
+        after = conn.execute(select(t.request).where(t.request.c.id == theirs["id"])).one()
+        pats = conn.execute(select(t.request).where(t.request.c.id == w["held"])).one()
+    assert (after.status, after.holder_member, after.holder_pool) == ("open", sam_member, None)
+    assert after.forwarding == before.forwarding
+    # Pat's own held decision went back to the admins.
+    assert (pats.holder_member, pats.holder_pool) == (None, True)
+
+
 def test_the_deletion_does_what_the_contract_lists(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:
@@ -882,6 +939,44 @@ def test_old_event_payloads_show_the_deleted_account(
     with migrated.connect() as conn:
         stored = conn.execute(select(t.event.c.payload)).scalars().all()
     assert "Human pat" in str(stored)
+
+
+def test_the_soul_texts_in_requests_go_with_the_account(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """§19.1: the soul goes with the account, and so does every copy of its text in a
+    request: a seen notice, an open one, and a soul proposal."""
+    w = world(make_client, migrated, moment)
+    pat, agent = w["pat"], w["agent"]
+
+    def write(markdown: str, base: int) -> None:
+        answer = agent.client.put(
+            "/api/v1/me/soul",
+            json={"markdown": markdown, "base_version": base},
+            headers=agent.auth | agent.key(),
+        )
+        assert answer.status_code == 200, answer.text
+
+    write("secret soul one", 0)
+    seen = [r for r in pat.get("/requests").json()["items"] if r.get("filed_by") == "hub"]
+    assert pat.post(f"/requests/{seen[0]['id']}/answer", {"reply_id": "seen"}).status_code == 200
+    write("secret soul two", 1)
+    proposed = agent.post("/me/soul/proposals", {"markdown": "secret soul three", "reason": "r"})
+    assert proposed.status_code == 202, proposed.text
+    assert press(pat, requested(pat, migrated)).status_code == 200
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.request.c.status, t.request.c.proposal).where(
+                t.request.c.to_profile == agent.id
+            )
+        ).all()
+    kinds = sorted(row.proposal["kind"] for row in rows)
+    assert kinds == ["soul", "soul_notice", "soul_notice"]
+    assert {row.status for row in rows} >= {"answered", "withdrawn"}
+    for row in rows:
+        assert "secret soul" not in str(row.proposal)
+        keys = ("markdown",) if row.proposal["kind"] == "soul" else ("old", "new", "diff")
+        assert all(row.proposal[key] is None for key in keys)
 
 
 def test_tombstoned_profiles_lose_git_identity_and_soul(
@@ -1915,16 +2010,18 @@ def project_writer(
     from types import SimpleNamespace
 
     from maity_hub import chat_request, restricted
+    from maity_hub.auth.caller import Caller
     from maity_hub.jourfixe import moderators
     from maity_hub.routes.requests import file_to_human_outside
 
     if kind == "personal_request":
-        caller = SimpleNamespace(human_id=owner.id, via=None)
+        # A real caller: the request's actor is `Caller.nonmember_actor`, a human's alone.
+        caller = Caller(kind="human", via="cookie", human_id=owner.id)
 
         def file_personal(conn: Any) -> None:
             lock_project(conn, project)
             file_to_human_outside(
-                conn, project, caller, pat.id, "Boss", "-",  # type: ignore[arg-type]
+                conn, project, caller, pat.id, "Boss", "-",
                 {"kind": "cross_owner_reports_to", "requests": []},
             )  # fmt: skip
 
@@ -1971,6 +2068,30 @@ def project_writer(
 
 
 PROJECT_WRITERS = ["personal_request", "chat_request", "restricted_notice", "jour_fixe"]
+
+
+def test_the_personal_request_writer_runs_alone_on_every_backend(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """The personal request's writer of the race below, run alone, so SQLite runs it too: the
+    race runs only on PostgreSQL and MariaDB, and a stub caller there broke unseen once the
+    request's actor became `Caller.nonmember_actor` (tsk-jc3f15y1j8gy)."""
+    from maity_hub import events
+
+    admin_first(migrated, moment)
+    owner, _, second = two_projects(make_client, migrated)
+    pat = person(make_client, migrated, moment)
+    write = project_writer("personal_request", make_client, migrated, owner, pat, second)
+    with events.transaction(migrated) as conn:
+        write(conn)
+    e = t.event.c
+    with migrated.connect() as conn:
+        actors = conn.execute(
+            select(e.actor_human_id, e.actor_membership, e.actor_via).where(
+                e.kind == "request_created", e.project_id == second
+            )
+        ).all()
+    assert [tuple(r) for r in actors] == [(owner.id, None, "cookie")]
 
 
 @pytest.mark.parametrize("kind", PROJECT_WRITERS)

@@ -264,7 +264,8 @@ All settings come from the environment.
 | `MAITY_DIRECT_DATABASE_URL` | unset | PostgreSQL only: the URL for the one connection per hub process that listens (`LISTEN`) for the wake-ups other replicas send, so a long-poll wakes when another replica writes. Set it when `MAITY_DATABASE_URL` goes through a pooler in transaction mode, which cannot hold a `LISTEN`; unset, the listener uses `MAITY_DATABASE_URL`. |
 | (shared counters and forge budgets) | own pool | PostgreSQL only: two connections per serving process, no overflow, separate from the request pool; included in the connection-budget warning. SQLite and MariaDB keep process-local counters. |
 | (the health check) | own connection | Not a setting. On a server database `GET /api/v1/health` opens a connection of its own, outside the pool, for each check (connect timeout 5 s; PostgreSQL's statement timeout 5 s, MariaDB's read timeout 5 s), so a pool that is used up does not make the readiness probe fail. SQLite has one engine. |
-| `MAITY_SECRET_KEY` | unset | The instance key for secrets stored at rest (`docs/api.md` §16.2, §17.4): 32 random bytes, base64 (`head -c 32 /dev/urandom \| base64`). AES-256-GCM, a random nonce per value and the field's name as associated data. Never in the database, never logged or returned; a value that is not 32 base64 bytes stops the hub. Without it a forge webhook secret cannot be created (`secret_key_missing`) and agent and runner credential verifiers are stored plain (`docs/api.md` §2.2). A key that changes makes every stored secret unusable until it is set again, and every agent and runner joins again.
+| `MAITY_SECRET_KEY` | unset | The instance key for secrets stored at rest (`docs/api.md` §16.2, §17.4): 32 random bytes, base64 (`head -c 32 /dev/urandom \| base64`). AES-256-GCM, a random nonce per value and the field's name as associated data. Never in the database, never logged or returned; a value that is not 32 base64 bytes stops the hub. Without it a forge webhook secret cannot be created (`secret_key_missing`) and agent and runner credential verifiers are stored plain (`docs/api.md` §2.2). A key swapped for another makes every stored secret unusable until it is set again, and every agent and runner joins again; to change it, rotate it (`MAITY_SECRET_KEY_OLD`, below). |
+| `MAITY_SECRET_KEY_OLD` | unset | The instance key a rotation replaces, set only while it runs (`hub/context/secrets.md`); same format, never logged. Needs `MAITY_SECRET_KEY`, the new key, and must differ from it and from its key id (`secretbox.key_id`; two keys sharing one are rare, make another new key then), or the hub does not start. While it is set the hub reads what either key sealed or keyed and writes with the new one, and logs both key ids (`secretbox.key_id`, 12 hex characters, no part of the key) at startup. The order: set the new key as `MAITY_SECRET_KEY` and the old one here, roll out (with several replicas, a pod still on the old key alone cannot open what an updated pod sealed until the rollout is through; one replica avoids that), run `maity-hub rekey` until it prints `left with old key 0`, remove this setting and roll out, then run `maity-hub rekey` once more. `rekey` reseals the credential verifiers, second-factor secrets, forge tokens, webhook secrets and a stored SMTP password, deletes known sources and address lock rows not under the new key, and counts the humans whose recovery codes are under another key: those codes cannot be resealed (they are not stored) and stop working when this setting goes, so those humans make new ones first. Every start with this setting and every `rekey` run warns each of them once, with a notification and a security mail, also one whose codes a pod with the old key alone made after an earlier run, and the dashboard warns them on Security and in a banner until they have new codes (`docs/api.md` §2.8.1); keep the setting until `rekey` no longer names humans with codes on the old key, or accept that they lose their codes. Codes under a key an earlier rotation removed are named on a line of their own: they already do not work. A value that opens with neither key refuses the run and nothing is written (exit 1); one found so after the run (a pod on another key wrote meanwhile) is named and exits 1 too; `--dry-run` only counts. The chart's steps: `deploy/helm/maity-hub/README.md`, "Rotating the instance key". |
 | `MAITY_SEAL_VERIFIERS` | `0` | `1` seals the verifiers of agent and runner credentials at rest with `MAITY_SECRET_KEY` (`docs/api.md` §2.2); needs the key, or the hub does not start. Opt-in, default off: off, new verifiers are stored plain as before. Sealed verifiers are read either way while the key is set. After switching it on, `maity-hub seal-verifiers` seals the verifiers stored before (idempotent; prints `sealed N, already sealed M, plain left K` per table and in all, exits 1 while K is not 0; it refuses while the setting is off; `--dry-run` only counts and needs neither the setting nor the key). With the setting on, a plain verifier that verifies a call is sealed in that call's update of its last use (reseal on use); an idle credential, and an isolated agent's (its calls write nothing), are sealed only by `seal-verifiers`. No migration seals (`20261114020000_sealed_verifiers` only widens the column). The startup log counts plain verifiers and says whether sealing is on. |
 | `MAITY_SEALED_VERIFIERS_ONLY` | `0` | `1` refuses a plain verifier: the credential answers as one whose sealed verifier the key does not open (401). Needs `MAITY_SEAL_VERIFIERS=1`, or the hub does not start; nor does it start while a live (not revoked) plain verifier is left, naming the count and `maity-hub seal-verifiers`. Default off; switch it on only after `seal-verifiers` printed `plain left 0`, in a rollout of its own (`docs/install/README.md`). A leaked plain credential is still revoked. |
 | `MAITY_TRUSTED_PROXIES` | empty | Comma-separated addresses or CIDRs of reverse proxies whose `X-Forwarded-Proto` and `X-Forwarded-For` the hub believes. Empty: forwarded headers change nothing. |
@@ -272,7 +273,7 @@ All settings come from the environment.
 | `MAITY_HSTS_MAX_AGE` | `31536000` | `Strict-Transport-Security: max-age=<seconds>` on every answer that went out over TLS (as decided by `MAITY_TRUSTED_PROXIES`), 0 to 63072000; `0` sends none. A plain-HTTP answer never carries it, so a hub at home over `http://` is unaffected. No `includeSubDomains`. (`docs/api.md` §1.1, §2.5) |
 | `MAITY_FORGE_GITHUB_TOKEN` | unset | The read-only GitHub token of the forge probe: fine-grained, with read access to Contents, Pull requests, Checks and Commit statuses of the repositories the hub probes (without Checks or Commit statuses, `checks` reads `unknown`; a repository the token cannot see is `probe_unavailable`, never a missing pull request). It is sent only to `api.github.com`, never logged or returned. Without it no release is ever ready. It reads only for projects in `MAITY_FORGE_INSTANCE_NAMESPACES`. |
 | `MAITY_FORGE_INSTANCE_NAMESPACES` | empty | The operator's own namespaces, comma separated (a human's handle or an organisation's, compared in lower case): the only projects the token above reads for, and there only public repositories (`docs/api.md` §11.4). Empty: it serves no project; every other project is read through its namespace owner's GitHub App installation or token. A listed name nobody has is held for the operator (registration, `POST /orgs` and renames answer `reserved`; `maity-hub owner create` may take it), and the hub warns at start about such a name and about a listed former name. |
-| `MAITY_FORGE_GITHUB_APP_ID`, `MAITY_FORGE_GITHUB_APP_SLUG` | unset | The GitHub App of the instance (`docs/api.md` §11.4): its id and its URL name, for the installation link. All five `MAITY_FORGE_GITHUB_APP_*` or none; a partial set stops the hub. |
+| `MAITY_FORGE_GITHUB_APP_ID`, `MAITY_FORGE_GITHUB_APP_SLUG` | unset | The GitHub App of the instance (`docs/api.md` §11.4): its id and its URL name, for the installation link. All five `MAITY_FORGE_GITHUB_APP_*` or none; a partial set stops the hub. The slug is the name alone (lower-case letters, digits and `-`, not the App's URL); anything else stops the hub. |
 | `MAITY_FORGE_GITHUB_APP_PRIVATE_KEY` | unset | The App's private key (PEM), from a Secret; never logged, never in an answer. |
 | `MAITY_FORGE_GITHUB_APP_CLIENT_ID`, `MAITY_FORGE_GITHUB_APP_CLIENT_SECRET` | unset | The App's OAuth client, used once per link to confirm who installed it; the secret from a Secret. |
 | `MAITY_SMTP_HOST`, `MAITY_SMTP_PORT` | unset; port 587, 465 or 25 by `MAITY_SMTP_TLS` | The one SMTP server the hub sends through (`docs/api.md` §16.2). Every mail setting but `MAITY_MAIL_SIGNING_KEY`, `MAITY_SMTP_CA_FILE` and `MAITY_SMTP_ALLOW_PLAINTEXT`, which come from the environment only, may instead be set by the instance admin in the dashboard; a value set here wins and cannot be changed there. |
@@ -288,7 +289,9 @@ All settings come from the environment.
 | `MAITY_ON_RUNNER_REVOKE` | `keep` | What revoking or removing a runner does to its agents in projects whose policy says `inherit`: `keep`, `stop` or `stop_floor` (`docs/api.md` §15.3, §16). |
 | `MAITY_WEB_DIR` | `web/` beside `hub/` in a checkout; the dashboard the package carries (`maity_hub/web`) when installed | The static dashboard. Set and empty: no dashboard, the API is served alone. Set to a path: it must be a directory, or the hub does not start. Unset: the default, and if that directory is missing the API is served alone. Dotfiles, paths under `/api`, and web/'s `fixtures/` and `tools/` are never served from it. |
 
-Moving a volume's files into the bucket: `maity-hub attachments copy-to-s3` copies every file under `MAITY_ATTACHMENT_DIR` into the bucket of the `s3` settings, under the same key, and skips an object the bucket already holds with the same SHA-256; an object the hub wrote with other bytes is reported, not overwritten (exit 1), and a file whose attachment is deleted or has no row is not copied. With `--apply` it then removes from the bucket what was deleted since an earlier run (a deleted attachment's object at once, an object no row names once it is 30 minutes old), and leaves alone the objects of a project the database does not know. Without `--apply` it only counts, the removals too, and it never changes the files. There is no copy back: after the switch, new uploads are only in the bucket. Run it with `MAITY_ATTACHMENT_STORE=s3` before switching the store, and once more after (`deploy/helm/maity-hub/README.md`, *Moving attachments to S3*). With the bucket's versioning on, a deletion is final only once a lifecycle rule expires the noncurrent versions.
+Moving a volume's files into the bucket: `maity-hub attachments copy-to-s3` copies every file under `MAITY_ATTACHMENT_DIR` into the bucket of the `s3` settings, under the same key, and skips an object the bucket already holds with the same SHA-256; an object the hub wrote with other bytes is reported, not overwritten (exit 1), and a file whose attachment is deleted or has no row is not copied. A file larger than an upload may be (10 MiB) is not copied either: it counts as failed and its key is logged. With `--apply` it then removes from the bucket what was deleted since an earlier run (a deleted attachment's object at once, an object no row names once it is 30 minutes old), and leaves alone the objects of a project the database does not know. Without `--apply` it only counts, the removals too, and it never changes the files. There is no copy back: after the switch, new uploads are only in the bucket. Run it with `MAITY_ATTACHMENT_STORE=s3` before switching the store, and once more after (`deploy/helm/maity-hub/README.md`, *Moving attachments to S3*). With the bucket's versioning on, a deletion is final only once a lifecycle rule expires the noncurrent versions.
+
+On Linux, `maity-hub serve` (and `quickstart`) marks its serving processes not dumpable (the supervisor and each of several `MAITY_WORKERS`), which narrows what other processes running as the hub's user can read of them. Keep Yama's `kernel.yama.ptrace_scope` at its default of 1 or higher. The hub then writes no core dump, and a debugger or profiler (`gdb`, `py-spy`) attached as the hub's user is refused: attach as root (or with `CAP_SYS_PTRACE`) instead. This is intended, and there is no setting that switches it off. To debug a running hub, run the tool as root on the host (`sudo py-spy dump --pid <pid>`), or in Kubernetes from an ephemeral container that shares the hub container's processes and runs as root with `SYS_PTRACE`, e.g. `kubectl debug -it <pod> --target=hub --profile=sysadmin --image=<an image with py-spy or gdb>` (a namespace that enforces the restricted Pod Security Standard refuses that container; the hub's own container stays non-root without capabilities). Where a seccomp profile refuses `prctl`, the hub logs a warning and serves without the flag. Once a serving process has read its settings, it removes the secret ones (those `GET /api/v1/admin/instance` shows only as set or not set) from its own environment, so no process it starts inherits them; with several `MAITY_WORKERS` the supervisor passes them to each worker privately. The image decoder also asks for `no_new_privs`. Where the kernel refuses it (a seccomp profile that forbids `prctl`), the decoder processes no image: avatar and attachment image uploads fail with `503 decoder_unavailable`, smaller sizes of a picture are served at the stored 256 pixels, and the hub logs an ERROR `image decoder refused (…): no_new_privs not set (errno …)`, once when a serving process starts (each of several `MAITY_WORKERS`) and again for each refused upload; the start itself goes on. Allow `prctl` in the profile. That line in the log tells you this is the cause.
 
 ### Settings for a public instance
 
@@ -331,7 +334,7 @@ dashboard; the environment wins.
 | `MAITY_PUBLIC_PAGES_RENDER`, `MAITY_PUBLIC_PAGES_INTERVAL_HOURS` | `on_change`, `6` | Pages render on change and at least every interval. | §16.9 |
 | `MAITY_PUBLIC_PAGES_SNAPSHOT_MINUTES` | `5` | How often a project's page is rendered again for its ticker and online snapshot (1–60). | §16.9 |
 | `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` | `30` | After how long a starting process takes up no further public page target before it serves (1–600); the targets it took up are rendered to the end, and the rest are deleted and rendered right after the start. It does not bound the whole start: size the startup probe from the observed start. | §16.9 |
-| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | The longest render of one target's public pages (1–60); a longer one takes them off, as a failed render does. | §16.9 |
+| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | How long a render of one target's public pages may take before it is logged (1–60); a longer one is stored like any other, while a render that fails takes the pages off until a later one succeeds. | §16.9 |
 | `MAITY_ROUTE_LIMITS` | empty | No route has a limit beyond its own; the ingress holds the general limit per client. For an emergency, entries `<METHOD> <route> = <count>/<seconds>`, one per line or separated by `;`, the route as `/api/v1/openapi.json` lists it. Counted per client address in each process, so with several replicas each counts its own share. A route the hub lacks stops it at the start; a change takes a restart, and a restart is slow while the hub renders its public pages. Examples below. | §1.7 |
 | `MAITY_PUBLIC_PAGE_LIMIT`, `MAITY_BADGE_LIMIT` | `60/60` | Reads of the public pages and of the badges, each per client address: `<count>/<seconds>`. An office behind one address may need more. | §1.7, §16.9, §6.20 |
 
@@ -467,7 +470,11 @@ the image and migrates with it, and runs the join smoke script — all on the
 locked dependencies below. The suite on MariaDB 11.4 runs hourly on main
 (`.github/workflows/hub-mariadb.yml`), not per pull request; beside it, the
 migrations, the schema checks and the notification tests run on MariaDB
-11.8. The supported database versions are in
+11.8. A pull request that changes the migrations, a file that takes a row or
+advisory lock, or a race test gets both on hosted runners too, the 11.4
+suite split by test file into four shards side by side
+(`.github/workflows/hub-mariadb-pr.yml`), as an advisory check outside
+`ci-ok`. The supported database versions are in
 [Database versions](../docs/install/README.md#database-versions).
 
 ### Dependencies
@@ -495,8 +502,13 @@ make lock-upgrade   # moves everything to the newest versions that resolve
 make lock-check     # what CI runs: fails when the files do not follow pyproject.toml
 ```
 
-The locking needs uv, in the pinned version:
-`pip install --require-hashes -r requirements/tools.txt`.
+The locking needs uv, in the pinned version: `make tools-env` installs
+`requirements/tools.txt` into an environment of its own, `.tools-env`
+(`TOOLS_ENV=<dir>` names another), as CI does; then
+`make lock UV=.tools-env/bin/uv`. It empties and refills the environment
+on every run, so it refuses a directory that is not empty and holds no
+environment (no `pyvenv.cfg`) and leaves it as it is: name a new or empty
+directory, or one an earlier run made.
 
 To bump: run `make lock-upgrade`, commit the five `.txt` files, and let CI
 prove the new set on SQLite, PostgreSQL, MariaDB, the wheel and the image
@@ -530,8 +542,8 @@ To run it locally, in an environment of its own (`tools.txt` is compiled
 without the hub's pins):
 
 ```sh
-python3 -m venv /tmp/audit && /tmp/audit/bin/pip install --require-hashes -r requirements/tools.txt
-/tmp/audit/bin/pip-audit -r requirements/runtime.txt --require-hashes --disable-pip
+make tools-env
+.tools-env/bin/pip-audit -r requirements/runtime.txt --require-hashes --disable-pip
 ```
 
 ### Releases
@@ -539,8 +551,8 @@ python3 -m venv /tmp/audit && /tmp/audit/bin/pip install --require-hashes -r req
 A tag `v<version>` publishes the hub: `release-hub.yml` uploads the sdist
 and wheel to PyPI as `maity-hub`, and `publish-image.yml` pushes the image,
 so both carry the same version. The tag must name the version in
-`pyproject.toml` (`v0.1.0a1` for `0.1.0a1`), or nothing is uploaded.
-Versions are pre-releases (`0.1.0aN`) before the beta, as the CLI's are. The
+`pyproject.toml` (`v0.1.0` for `0.1.0`), or nothing is uploaded.
+Versions are final versions only (`0.1.1`, `0.2.0` …), as the CLI's are. The
 wheel carries the dashboard (`web/`) and the join page (`docs/join-page.md`);
 `hatch_build.py` takes them from the checkout, and an sdist carries a copy
 under `bundled/`, so a wheel built from it has them too. The same build and
@@ -555,7 +567,7 @@ Every deploy of maity.team is a release, so what runs there can be installed
 under the same version. Per deploy:
 
 1. A pull request raises `version` in `pyproject.toml` to the next
-   pre-release (`0.1.0a2` after `0.1.0a1`) and folds the changelog: in a
+   version (`0.1.1` after `0.1.0`) and folds the changelog: in a
    commit of its own, `python3 tools/changelog.py release <version>` from the
    repository root, its output unchanged, with the command in the commit
    message. It is the last merge before the deploy. A pull request merged
@@ -618,7 +630,13 @@ branch with two new migrations, or one that lacks a migration of `main`, is
 refused with what to do.
 Run `make format` on it before `make check` (the template imports `op` and
 `sa` whether the revision uses them or not), and review the result:
-autogenerate does not detect renames and writes nothing for data changes. Revisions must run on all three engines: use
+autogenerate does not detect renames and writes nothing for data changes.
+A data migration imports `json_value` (a JSON object or array column as
+read, raw text or typed, on every engine; anything else is refused, as a
+column that may hold a scalar cannot tell its text from a decoded string)
+and `each_batch_commits` (a batch that commits on its own on
+MariaDB) from `maity_hub.migrations.helpers` instead of copying them; the
+revisions written before it keep their own copies. Revisions must run on all three engines: use
 `op.*` operations and SQLAlchemy types, no raw engine-specific SQL, and
 name every constraint (the metadata's naming convention does that for
 tables defined in code). A table or column name that MySQL or MariaDB

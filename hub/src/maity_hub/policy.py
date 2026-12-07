@@ -68,6 +68,7 @@ FIELDS = (
     "own_approvals",
     "own_agents",
     "outside_claims_max",
+    "outside_claim_requests_open_max",
 )
 # Kept when a preset changes: a preset must not quietly loosen signing or who may start
 # agents, reset the placement limit, the coordinator seats or the takeover window, or
@@ -96,6 +97,7 @@ KEPT_ON_PRESET = (
     "looking_for_coders",
     "outside_claims",
     "outside_claims_max",
+    "outside_claim_requests_open_max",
 )
 # A project that requires a test keeps requiring it (§6.1): no preset names these.
 DONE_KEPT_ON_PRESET = ("tester", "reviewer_and_tester")
@@ -132,6 +134,12 @@ OUTSIDE_CLAIMS_DEFAULT = "human"
 OUTSIDE_CLAIMS_OWNER_ONLY = ("agent", "direct")
 # `outside_claims_max`: from one up to the column's width, as `own_approvals`; null is no cap.
 OUTSIDE_CLAIMS_MAX_MAX = OWN_APPROVALS_MAX
+# `outside_claim_requests_open_max`: the claim requests one outsider's agent may have waiting
+# in the project at once, 1 to 100, never null (§6.5, the maintainer's decision of 2026-12-01,
+# req-yac2jw230yjj). A project that predates it reads the column's default.
+OUTSIDE_CLAIM_REQUESTS_OPEN_MIN = 1
+OUTSIDE_CLAIM_REQUESTS_OPEN_MAX = 100
+OUTSIDE_CLAIM_REQUESTS_OPEN_DEFAULT = 3
 
 
 def keep_the_why_effective(project: Any) -> str:
@@ -166,6 +174,7 @@ def filled(preset: str, owner_id: str) -> dict[str, Any]:
         "looking_for_coders": LOOKING_FOR_CODERS_DEFAULT,
         "outside_claims": OUTSIDE_CLAIMS_DEFAULT,
         "outside_claims_max": None,  # no cap
+        "outside_claim_requests_open_max": OUTSIDE_CLAIM_REQUESTS_OPEN_DEFAULT,
     }
     if preset == "solo":
         policy["contract_arbiter"] = owner_id
@@ -204,6 +213,7 @@ def of(project: Any) -> dict[str, Any]:
         "looking_for_coders": looking_for_coders(project),
         "outside_claims": outside_claims(project),
         "outside_claims_max": project.outside_claims_max,
+        "outside_claim_requests_open_max": project.outside_claim_requests_open_max,
     }
 
 
@@ -250,13 +260,9 @@ def own_agents_shown(conn: Any, value: Any) -> Any:
     ids = list(value.get(OWNERS_OF) or [])
     if not ids:
         return {OWNERS_OF: []}
-    from sqlalchemy import select
+    from maity_hub.views import handles_of  # views imports this module
 
-    from maity_hub import tables as t
-
-    found = dict(
-        conn.execute(select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(ids))).all()
-    )
+    found = handles_of(conn, ids)
     return {OWNERS_OF: [found[i] for i in ids if i in found]}
 
 
@@ -304,6 +310,7 @@ def columns(policy: dict[str, Any]) -> dict[str, Any]:
         "looking_for_coders": policy["looking_for_coders"],
         "outside_claims": policy["outside_claims"],
         "outside_claims_max": policy["outside_claims_max"],
+        "outside_claim_requests_open_max": policy["outside_claim_requests_open_max"],
     }
 
 

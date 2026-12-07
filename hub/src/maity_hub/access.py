@@ -61,12 +61,13 @@ class Membership:
     bridged: bool = False  # a bridge calls as this agent, with `Maity-For` (§2.3)
     go: proxy_go.ProxyGo | None = None  # a proxy's call: the owner's go for it (§2.3)
     # A bridge's call: its own membership's hidden windows (§6.2), which the reads hide beside
-    # the served agent's. `row` is then the agent's row with both (`events.carried_row`), also
-    # after a `replace` with a row read again.
+    # the served agent's. `row` is then the agent's row as the bridge reads it, with both
+    # windows and without what `owner` and `admin` add (`events.carried_row`), also after a
+    # `replace` with a row read again.
     bridge_windows: tuple[dict[str, int], ...] = ()
 
     def __post_init__(self) -> None:
-        if self.bridge_windows:
+        if self.bridged:
             from maity_hub.events import carried_row
 
             object.__setattr__(self, "row", carried_row(self.row, self.bridge_windows))
@@ -141,8 +142,14 @@ class Membership:
 
 def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
     """The caller's active membership in the project `slug` names: its full name
-    `<owner>/<slug>`, current or an alias (§6.25), as `ProjectRoute` hands it to a route."""
-    project = namespace.resolve(conn, slug)
+    `<owner>/<slug>`, current or an alias (§6.25), as `ProjectRoute` hands it to a route. The
+    project's row is read here, on `conn`, on every call: what a route admits is decided on
+    the project's settings as its own transaction finds them (the restricted-access set, the
+    state), never on a row an earlier transaction read. An agent's call on a project route
+    resolved that very name when it was authenticated, and the id it found makes the read one
+    statement (`Caller.project_id_named`, `namespace.resolve_known`); the name is still
+    checked with it, and any other name is resolved in full."""
+    project = namespace.resolve_known(conn, slug, caller.project_id_named(slug))
     if project is None or caller.kind == "runner":  # a runner is no member (§15.1)
         raise not_found()
     # An agent acts in the membership its call resolved (§2.2, §6.17): on a project route the
@@ -234,8 +241,9 @@ OUTSIDE_READS = frozenset(
 
 # The project routes an agent with trust `outside` reads (§2.3 "Outside"), as (method, path
 # template): an outsider's reads, and beyond them only its own credentials, the events it
-# reads (§8.2, `events.readable_by`) and its direct conversation with its owner
-# (`OUTSIDE_AGENT_CHAT`). A list, closed by construction as `OUTSIDE_READS` is: a
+# reads (§8.2, `events.readable_by`), its direct conversation with its owner
+# (`OUTSIDE_AGENT_CHAT`) and its own asks of its owner (`OUTSIDE_AGENT_REQUESTS`, §7). A list,
+# closed by construction as `OUTSIDE_READS` is: a
 # read of the project not named here, a route added later included, answers such an agent
 # `not_found` (`refuse_outside_call`).
 # The conversations routes of an agent with trust `outside`: its direct conversation with its own
@@ -252,6 +260,20 @@ OUTSIDE_AGENT_CHAT = frozenset(
     }
 )
 
+# The requests routes of an agent with trust `outside`: it asks its own owner, always as a
+# personal request, reads what it asked and withdraws it (§7, "An outside asker"; card
+# tsk-rgx0h4k2gzjx). Named in its reads and writes below and, like its chat, never through a
+# bridge (`refuse_outside_call`). The routes themselves answer it `not_found` for every request
+# but its own asked ones (`inbox.outside_ask`): not the project's list, not another's request,
+# not an answer, a forward or a claim.
+OUTSIDE_AGENT_REQUESTS = frozenset(
+    {
+        ("POST", f"{API_PROJECT}/requests"),
+        ("GET", f"{API_PROJECT}/requests/{{request_id}}"),
+        ("POST", f"{API_PROJECT}/requests/{{request_id}}/withdraw"),
+    }
+)
+
 OUTSIDE_AGENT_READS = OUTSIDE_READS | frozenset(
     {
         ("GET", f"{API_PROJECT}/events"),
@@ -260,6 +282,7 @@ OUTSIDE_AGENT_READS = OUTSIDE_READS | frozenset(
         ("GET", f"{API_PROJECT}/ticker"),
         ("GET", f"{API_PROJECT}/members/{{member_id}}/credentials"),
         *((m, p) for m, p in OUTSIDE_AGENT_CHAT if m == "GET"),
+        *((m, p) for m, p in OUTSIDE_AGENT_REQUESTS if m == "GET"),
     }
 )
 
@@ -270,9 +293,11 @@ OUTSIDE_AGENT_READS = OUTSIDE_READS | frozenset(
 # visibility, `outsiders.refuse_taking`, the memory's `outside_trust`). What it works with: the
 # cards it reads and their notes, its claim's answers to a takeover, its watch, its messages
 # (`POST …/events`, whose recipients and mentions are the members it reads), its own membership
-# and credentials, and the memory routes, which answer it as §2.3 says. Not here, so not found:
-# the import and a card's links (the forge would read what it may not), the jour fixe, group
-# chats, attachments, the ticker, requests, restricted texts and every governance write.
+# and credentials, the memory routes, which answer it as §2.3 says, and a request to its own
+# owner and its withdrawal (`OUTSIDE_AGENT_REQUESTS`). Not here, so not found: the import and a
+# card's links (the forge would read what it may not), the jour fixe, group chats, attachments,
+# the ticker, every other request write (an answer, a forward, a claim), restricted texts and
+# every governance write.
 OUTSIDE_AGENT_WRITES = frozenset(
     {
         ("POST", f"{API_PROJECT}/tasks"),
@@ -300,6 +325,7 @@ OUTSIDE_AGENT_WRITES = frozenset(
         ("POST", f"{API_PROJECT}/memory"),
         ("DELETE", f"{API_PROJECT}/memory/{{entry_id}}"),
         *((m, p) for m, p in OUTSIDE_AGENT_CHAT if m != "GET"),
+        *((m, p) for m, p in OUTSIDE_AGENT_REQUESTS if m != "GET"),
     }
 )
 
@@ -566,9 +592,12 @@ def refuse_outside_call(
     either with trust `outside` closes the call. One read, only for a call not on the lists
     and for one of `OUTSIDE_AGENT_CHAT`, which such an agent makes for its own direct
     conversation alone (`conversation_id`, the route's, must be its own member id) and never
-    through a bridge (§9.1)."""
-    chat = ("GET" if method == "HEAD" else method, route) in OUTSIDE_AGENT_CHAT
-    if not chat and outside_agent_may_call(method, route):
+    through a bridge (§9.1), and for one of `OUTSIDE_AGENT_REQUESTS`, which it never makes
+    through a bridge either (§7, "An outside asker")."""
+    called = ("GET" if method == "HEAD" else method, route)
+    chat = called in OUTSIDE_AGENT_CHAT
+    scoped = chat or called in OUTSIDE_AGENT_REQUESTS
+    if not scoped and outside_agent_may_call(method, route):
         return
     own, bridge = (list(membership_ids) + [None, None])[:2]
     ids = [i for i in (own, bridge) if i is not None]
@@ -581,11 +610,11 @@ def refuse_outside_call(
     ).all()
     if not outside:
         return
-    if not chat:
+    if not scoped:
         raise not_found()
     if bridge is not None:
-        raise not_found()  # no bridge reads or writes the outsider's chat (§9.1)
-    if conversation_id is not None and conversation_id != outside[0].agent_id:
+        raise not_found()  # no bridge reads or writes the outsider's chat or requests (§9.1, §7)
+    if chat and conversation_id is not None and conversation_id != outside[0].agent_id:
         raise not_found()  # another conversation, a group chat's included (§2.3)
 
 
@@ -883,6 +912,25 @@ def member_row(conn: Connection, project_id: str, principal_id: str) -> Any:
     if row is None:
         raise not_found()
     return row
+
+
+def admin_humans(conn: Connection, project_id: str) -> list[str]:
+    """`member:<id>` of every active human of the admin team (§2.3, `scopes.in_admin_team`):
+    trust `owner` or `admin`, never a proxy, who holds no `members:admin`, no seat and names
+    none. In the order they joined. The audience of an invitation's events (§3.4), of a
+    seat's reset (`seats`) and of a jour fixe answer's readers (§20.3)."""
+    humans = conn.execute(
+        select(t.membership.c.human_id)
+        .where(
+            t.membership.c.project_id == project_id,
+            t.membership.c.human_id.is_not(None),
+            t.membership.c.trust.in_(("owner", "admin")),
+            t.membership.c.role != "proxy",
+            t.membership.c.active.is_(True),
+        )
+        .order_by(t.membership.c.joined_at)
+    ).scalars()
+    return [f"member:{human_id}" for human_id in humans]
 
 
 def owns_agent(conn: Connection, caller: Caller, agent_id: str) -> bool:

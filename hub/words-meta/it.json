@@ -239,6 +239,10 @@
     "en": "dfaef747e184ddf6",
     "text": "ef7c918862d0883d"
   },
+  "mail.two_factor_codes_expiring": {
+    "en": "d40a9ec375d0b0ba",
+    "text": "9a8f6954b6092c3a"
+  },
   "mail.two_factor_unlock": {
     "en": "995dd8064280fd52",
     "text": "e737f8d1da998a02"
@@ -431,6 +435,14 @@
     "en": "9bb8fee2e033a643",
     "text": "30bfeb787aeea962"
   },
+  "notify.mail_path_password_reset": {
+    "en": "8ba1ba8754b0516e",
+    "text": "c1e4ff4821270e3d"
+  },
+  "notify.mail_path_sign_in_link": {
+    "en": "8250ab3c6d25e25f",
+    "text": "011155bde306b52c"
+  },
   "notify.mentioned": {
     "en": "1c63ac02a50bed90",
     "text": "448eda4a94ea8c48"
@@ -502,6 +514,10 @@
   "notify.tf_recovery_codes": {
     "en": "28a03d5b74eeee24",
     "text": "77d1be2330e99c11"
+  },
+  "notify.tf_recovery_codes_expiring": {
+    "en": "27d9cfa0ee1efd54",
+    "text": "5eba633825835ffe"
   },
   "notify.tf_reset": {
     "en": "515f3177da9bc9f0",
@@ -647,6 +663,14 @@
     "en": "d2e0791af554a4da",
     "text": "f303e10d380d6f08"
   },
+  "registration_mail.approved": {
+    "en": "0bd4d152b212eafa",
+    "text": "05037c4065500a18"
+  },
+  "registration_mail.approved_subject": {
+    "en": "5f4f2210d0432b1c",
+    "text": "748deed1e8094dbc"
+  },
   "registration_mail.confirm": {
     "en": "4ba145193ee90c2f",
     "text": "670ba8042eee116a"
@@ -655,6 +679,14 @@
     "en": "014f0bfcc0649e56",
     "text": "f1a87c652e446e72"
   },
+  "registration_mail.expired": {
+    "en": "dbfcf448b6cc9c30",
+    "text": "76f6e835dd2b3bd7"
+  },
+  "registration_mail.expired_subject": {
+    "en": "4b58358107e40b10",
+    "text": "ade4fa467f6194e0"
+  },
   "registration_mail.known": {
     "en": "f3671b10cd1eec10",
     "text": "32ff9b783c9e6b2c"
@@ -662,6 +694,18 @@
   "registration_mail.known_subject": {
     "en": "398f5a20461a5e60",
     "text": "aa8b6cfd0ddb5ffb"
+  },
+  "registration_mail.rejected": {
+    "en": "550dbf02a2b44944",
+    "text": "040f32e6775a1757"
+  },
+  "registration_mail.rejected_no_reason": {
+    "en": "915db851ff131e1d",
+    "text": "e6094f3982e73a1f"
+  },
+  "registration_mail.rejected_subject": {
+    "en": "181f85727c95569e",
+    "text": "e5fe6528c68d5f56"
   },
   "second_factor_reset.subject": {
     "en": "7b77b043ef40b02d",

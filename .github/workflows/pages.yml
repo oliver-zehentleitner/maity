@@ -21,6 +21,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
     permissions:
       contents: read
     steps:
@@ -69,6 +70,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # deploy-pages waits for the deployment, 10 minutes by default; the rest is headroom
     permissions:
       pages: write
       id-token: write

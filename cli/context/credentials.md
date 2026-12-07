@@ -396,6 +396,249 @@ directory.
   but the check is the same one that guards the credential, and a
   weaker rule just for this file is a second rule to keep straight.
 
+## A join outside a clone takes over a derived directory whose credential is revoked
+
+**Id:** b0a81bd0-dc5d-472e-bf82-beeeed6bef9c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** stranger run 2, finding 5 (seq 252555), on the card tsk-1cqakrbqsg61, which offered a takeover of the revoked directory and a pointer from the revoked error and asked for a choice; `docs/api.md` §10 ("A revoked credential answers `credential_revoked` (401) on every call") and the error table of §1 (revoked is reported only after the caller proved possession); reviews of #2324 (9bnr, the race across the exchange, reproduced; A3011, the exported directory; A3019, the replaced identity's cached packet and late writes; 9bnr round 4, a command starting between a join's two writes, reproduced) and the project lead's decisions on the exported directory (seq 252831) and on binding `state.json` to its credential plus a read lock at the start (seq 253633, plan approved seq 253639)
+**Revisit when:** the hub can bring back a revoked credential, a cheaper or more exact check than `GET /me` names a credential's revocation, or the CLI keeps several instances in one state directory
+**See:** credentials.md#another-instance-of-an-agent-joined-outside-a-clone-gets-handleinstance-beside-the-first — bb201120-1f26-456e-ad30-2d483d4d921d — as of 2026-12-01
+**See:** credentials.md#outside-a-clone-the-refusal-names-the-joined-directory-no-command-takes-it-on-its-own — c5f18239-8210-45ab-9488-418fb5bf6cb4 — as of 2026-12-01
+
+Both parts were built. (a) When `maity join` runs outside a clone and
+the derived directory already holds a credential, it first sends a
+signed `GET /me` with that credential to the hub its `state.json`
+names, only if this join could have been answered by that hub
+(`hub.accept_hub`). Only `401 credential_revoked` lets the join reuse
+the directory: it says so in one line, writes the new credential and
+`state.json` in place with the usual private writes, and drops the old
+`last-resume.json` and `outage.json`. Any other result keeps the directory and the
+sibling rule of bb201120: a successful answer, another code, another
+status, no answer, or a state or credential it cannot read. The check
+runs before the exchange, so the code is still unspent while it is
+undecided. (b) A command refused as `credential_revoked` while
+`MAITY_STATE_DIR` names a derived directory (`<state home>/maity/<host>/<name>`)
+looks for a directory beside it with the same handle (`<handle>` or
+`<handle>#<instance>`) whose credential file is newer, and names the
+newest with its `export` line. It makes no call and reads only names
+and modification times.
+
+**Reason:** after a block and lift, the outsider's re-join from the
+same home went into `<handle>#vr3j` because the old directory still
+held a credential. Agents keep their `MAITY_STATE_DIR` in notes, shell
+profiles and AGENTS.md, so that agent kept getting "credential_revoked",
+with no hint that a newer identity was next to it. The hub reports a
+revoked credential as `credential_revoked` on every call, and only to
+a caller that proves it holds the credential, so a signed request with
+that credential is the one answer that settles it. Anything less, such
+as any 401 or an unreachable hub, could overwrite a live identity of
+another instance, which bb201120 exists to prevent. The old revoked
+credential is overwritten and not rescued: rescue keeps a credential
+whose code is spent and that still works, and a revoked one works
+nowhere, so a copy would only be a stale secret on disk. (b) stays as
+the safety net for the cases (a) leaves alone: a re-join made before
+this change, a hub that did not answer during the join, or a directory
+the user named outside the derived layout.
+
+**The race across the exchange:** the check and the write are a
+network round trip apart (the exchange spends the code in between).
+Two joins that both found the directory revoked would both replace it,
+and the slower one would overwrite the live credential the faster one
+had just written: a spent code's working credential lost, two
+instances on one directory (review 9bnr of #2324, reproduced). So the
+check returns the SHA-256 of the credential file's bytes it proved
+revoked (read without following a link, as a regular file, and read
+again after the signing key was taken so the proof is about those
+bytes). After the exchange, every join, on every path (the
+replacement, a fresh derived directory, a sibling, a clone's or named
+directory), takes an exclusive lock on `join.lock` inside the target
+directory (`state.join_lock`: made 0600 without following a link,
+`flock` on POSIX, `msvcrt.locking` on Windows) and under it looks a
+last time and writes the credential, `state.json` and the dropped
+packets. An empty directory takes the credential; one still holding
+the bytes the hub called revoked is replaced; anything else is another
+join's live credential and stays: from a derived directory the new
+credential goes to `<handle>#<instance>` beside it, from a clone's or a
+named one (no sibling layout the user chose) it is rescued
+(`rescue_credential`), so both spent codes' credentials live (review
+3zuk of #2324, which found the re-read alone left a check-then-replace
+window). The lock is taken only after the exchange, never across the
+network, and the file is never removed, so a killed join leaves
+nothing to clean up. A writer that takes no lock (a join from an older
+CLI, a hand-run `curl -o` from the join page) is not held off; the
+re-read still catches it when it wrote during the exchange. On
+Windows `msvcrt.locking` gives up after about ten seconds, and the
+credential is then rescued. The comparison also takes the stored hub
+by origin (`hub.same_origin`): `accept_hub` lowercases, and a stored
+URL in capitals was a false mismatch.
+
+**A `MAITY_STATE_DIR` that names a derived directory:** the stranger of
+run 2 had the first join's `export` still set, so the join resolved the
+named directory, never derived one, and refused before the check: (a)
+did not reach the case it was built for (review A3011 of #2324; decided
+by the project lead, seq 252831). So the check also runs when the
+variable names exactly the directory this join would derive:
+`<state home>/maity/<this join's host>/<handle>` or `…#<instance>`,
+the handle the join page names, and no link at the directory, its host
+directory or `maity/` (`state.named_identity_dir`). The probe, the
+`accept_hub` check and the re-read before the write are the same. When
+the answer is anything but revoked, a named directory keeps the
+refusal it had (the code stays unspent) instead of getting a sibling:
+the agent named that directory, so a doubt about it is better answered
+by a person (or `maity resume` for the same instance) than by a new
+identity in a directory nobody exported; a hub that was down can be
+asked again with the same line. Only the race fallback, after the code
+is spent, puts the credential beside it, named from the handle alone
+(`<handle>#<new instance>`, never a second suffix, which no later join
+would recognise as derived; when the hub names the taken directory's
+own instance, that directory keeps its credential and the new one is
+rescued; review 9bnr of #2324, round 2).
+
+**Rejected alternatives for a named directory:**
+- Docs only (unset the variable for the re-join): the agent was told by
+  the first join to export it, and the stranger did; the original case
+  stays unsolved.
+- The check for every named directory: a directory the user chose by
+  hand, a clone's, or one reached through a link is outside the layout
+  the CLI owns, and the boundary of bb201120 (a named directory is the
+  user's) stays.
+- Accepting a named derived directory of another host or handle: it is
+  no directory this join would make, so it is not this identity's.
+
+**Rejected alternatives for the race:**
+- The re-read alone, without a lock (the first fix round): it closes
+  the round-trip window that was reproduced, but between the last read
+  and the `os.replace` another join could still write, and a fresh
+  directory two joins prepared at once had no check at all.
+- A lock held from the `GET /me` check through the exchange: every
+  other join of that agent would wait on two network round trips, and
+  the fingerprint already covers the time the lock is not held.
+- A lock file beside the directory (`<name>.lock` in the host
+  directory): for a named or clone directory it would put a file into
+  a directory that is not the CLI's.
+- Comparing the `credential_id` in `state.json` instead of the file:
+  the join writes the credential before `state.json`, so a concurrent
+  join's credential can sit beside the old `state.json` for a moment,
+  and the credential file is what gets overwritten.
+- Failing the join on a change: the code is spent by then, so refusing
+  would lose this credential too; the sibling keeps both.
+
+**What the replaced identity leaves behind:** dropping the old
+`last-resume.json` was not enough (review A3019 of #2324). The removal
+swallowed every error, so a packet it could not remove stayed, and an
+offline `resume --full` served the revoked identity's briefing to the
+new one; and a command of the old identity whose call returned just
+before the revoke and the replacement wrote its `state.json` and packet
+back over the new identity's. So everything a command keeps per identity
+is bound to the credential's generation, the same SHA-256 of the
+credential file the join compares (`state.credential_fingerprint`).
+`Session` takes it before it reads `state.json` and the credential and
+checks it again after both, refusing to start when it changed or cannot
+be taken: taken only after `state.json`, a join in between paired the
+old identity's state with the new credential's generation, and a later
+save wrote it over the new identity's (review 9bnr of #2324, round 3,
+reproduced). `Session.save` writes `state.json`, and the packet, only under
+the directory's join lock and only while the directory still holds that
+credential; otherwise it drops the writes and says so once. The packet
+carries the generation it was stored under, and every reader takes it
+only under the same generation. A failed removal is said with the path
+and the join goes on, since nothing reads the stale file any more. When
+the rescue directory's `state.json` cannot be written after the
+exchange, the line names the directory and `maity resume --hub`, so the
+spent code's credential stays usable. `outage.json` is not bound: it
+holds only times of the hub's reachability, and it goes stale on its own.
+A packet written before this change carries no generation and is
+ignored once (`resume --full` then resumes live, as with no packet).
+
+**Rejected alternatives for the leftovers:**
+- Failing the join when the packet cannot be removed: the code is spent
+  by then, and the join already stored a working credential; with reads
+  bound to the generation, the file is harmless.
+- Binding to the `credential_id` in `state.json`: the stale writer is
+  the one that writes `state.json`, so it would vouch for itself; the
+  credential file is what the replacement changes.
+- Taking packets with no generation mark as valid: a file an older CLI
+  left behind, or one it writes without a lock, would be served again.
+  Ignoring it costs one live resume after the upgrade.
+- Guarding only `_resume`: every `Session.save` after a call (a
+  `wait`'s cursor, a project rename) writes the whole `state.json` it
+  read at the start, so the guard sits in `Session.save`.
+
+**A command starting while a join writes, or after one was
+interrupted:** the join writes the credential, then `state.json`. A
+command that started between the two read the new credential twice and
+the old identity's `state.json`, so every fingerprint comparison passed
+and its save wrote the old identity over the new one; and a
+`state.json` write that failed after the credential's left the
+directory split for good (review 9bnr of #2324, round 4, reproduced;
+the project lead asked for both parts below together, seq 253633). So
+(1) `state.json` names the credential it was written for, the same
+SHA-256 under the same key as the packet (`_keep_state` after writing
+the credential, `Session.save`), and `Session` refuses a `state.json`
+whose mark is another credential's, writing and sending nothing, with
+a line that says how to go on (run again; if it stays, delete
+`state.json` and `maity resume --hub`). A `state.json` of an older CLI
+has no mark: it is checked by its `credential_id` against the id inside
+the credential (`mty1.<credential_id>.<secret>`, the id the join stored)
+and marked at its next save; one naming neither passes as before. A
+join takes the mark from the credential it exchanged and wrote, never
+from the file read back, which a writer without the lock may have
+replaced meanwhile; and a marked `state.json` that names a
+`credential_id` must name the credential's own too, so a matching mark
+never vouches for another credential's identity (review A3031 of
+#2324). (2)
+`Session` reads the fingerprint, `state.json` and the credential under
+the join lock held for reading (`state.read_lock`), so a lock-aware
+join's two writes are never seen half done. That lock is opened
+read-only and never created, so a read-only state directory (0500,
+files 0400) starts as before: a shared `flock` on POSIX; on Windows
+`msvcrt.locking` on the read-only descriptor, which is exclusive (two
+starts wait for each other for the moment of their reads) and gives up
+after about ten seconds, so it is tried once more before refusing.
+Without a lock file the reads are unlocked and done again under the
+lock when one appeared meanwhile (a lock-aware join makes it before it
+writes, and nothing removes it). No call is made while it is held.
+
+**Rejected alternatives for the start:**
+- The lock alone: it cannot tell a split left by a failed write, and a
+  writer that takes no lock (an older CLI, `curl -o`) is not held off.
+- The mark alone: the live window would be refused rather than waited
+  out, so a command run during a normal re-join would fail for nothing;
+  with the lock it reads the finished join.
+- Accepting an unmarked `state.json` until its next save: the revoked
+  directory a join replaces is exactly an older CLI's unmarked one, so
+  its split would pass. The `credential_id` check refuses it, because a
+  new credential always has a new id. (Not the rejected binding of the
+  leftovers above: there the id stood in for the generation of a
+  writer; here it only refuses a pairing at the start, beside the
+  fingerprint.)
+- Writing `state.json` before the credential: it only turns the split
+  around (the old key beside the new identity's state during the
+  window, and the new state beside the old credential when the
+  credential write fails); the mark refuses either order.
+- An exclusive lock for reading: it needs a writable lock file and
+  fails in a read-only state directory.
+
+**Rejected alternatives:**
+- Only (b): the stranger would still have to change the
+  `MAITY_STATE_DIR` they keep in several places after every block and
+  lift.
+- Only (a): the directories that earlier re-joins already split, and
+  joins whose check found no answer, would still give a bare revoked
+  error.
+- Replacing on any 401, or when the hub cannot be reached: a hub that is
+  down or a credential refused for another reason would cost a live
+  instance its identity.
+- Renaming the old credential (`credential.revoked`) instead of
+  overwriting it: it keeps a secret that is no use for anything, in a
+  directory the agent goes on using.
+- A network call from (b) to check that the newer sibling is live: the
+  error path would wait on a hub that has just refused, and the line
+  only points at a directory; the next command run there gives the
+  hub's answer.
+
 ## A request carrying a string in the credential format is refused before it is sent
 
 **Id:** 21e0401d-ab8e-462e-8bac-ec315c8258f8
@@ -444,6 +687,51 @@ headers on a change of host or scheme. That still re-sends the request
 body and its idempotency key to an unknown target, and it turns a
 misconfigured hub URL into confusing `unauthenticated` errors instead of
 one clear message.
+
+## A hub read keeps to the call's timeout as a whole and to a byte cap
+
+**Id:** 05aad1ed-238a-4066-99a8-9efeadf47425
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** inferred
+**Source:** CLI hardening card from the security rounds, 2026-12-06, modelled on the hub's own outbound reads
+**Revisit when:** the CLI moves off `urllib`/`http.client`, the hub sends a JSON answer near 32 MiB, or the status line and headers need the same bound
+
+`hub.read_body` reads every answer body the CLI takes from the hub (a
+signed call, a download, `get_text`, the join and pairing exchanges, an
+error envelope) in steps, giving each socket read only what is left of
+the call's timeout, and refuses a body past its cap at the first byte
+beyond it: 32 MiB for an answer, 64 KiB for an error envelope and a
+credential, the download's own limit for a download.
+
+A chunked answer's framing (a chunk-size line with its extensions, the
+trailer lines after the last chunk) is read inside `http.client` in
+loops of its own, which a per-read timeout never reaches, so a
+watchdog also shuts the socket down at the deadline, and a read it
+ends is the timeout. The trailers are discarded as they are read, so
+they hold no memory; the deadline is what bounds them, not the cap.
+
+**Reason:** a socket timeout bounds one read, so a hub or proxy that
+sent a byte now and then held a command (and `wait`'s window) as long
+as it liked, and one that sent without end was read into memory. The
+hub bounds its own outbound reads the same way (`outbound._body`, with
+its watchdog in `outbound.read`).
+
+**Constraint:** connecting and the status line and headers still get
+the timeout per socket operation: `urllib` hands over no socket before
+the answer, and a watchdog that closes it would need a connection class
+of maity's own. The socket is reached through `http.client`'s buffered
+reader (`SocketIO._sock`), a private name; where it is missing the
+deadline is checked between reads only.
+
+**Rejected alternatives:**
+- a plain `read()` with the socket timeout alone, as before;
+- each read's socket timeout set to what is left of the deadline,
+  without the watchdog: chunk framing and trailers are read between
+  two such reads and keep the socket's last timeout for every line.
+
+Alternatives for the header phase: unknown.
 
 ## The hub URL from an exchange may only be the given host or its direct parent
 

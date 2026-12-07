@@ -133,6 +133,8 @@ for text, before in [
     ("sudo systemctl stop maity-runner", ""),
     ("sudo -u maity-runner -H maity-runner pair", ""),
     ("cd / && sudo -u maity-runner -H gh auth login", ""),
+    # One package, so not by its shape: the exact line is named in NOT_PROSE.
+    ("sudo apt install gh", ""),
     ("{ sudo test -e ", ""),
     (".install || sudo cp -p ", ""),
     ("mv ~/.local/state/maity-runner/credential ~/.local/state/maity-runner/credential.old", ""),
@@ -183,6 +185,70 @@ with _tempfile.TemporaryDirectory() as tree:
            "glossary: an address check.py does not know is a finding")
     check.findings.clear()
     check.I18N, check.ROOT = saved_i18n, saved_root
+
+# --family: one key family's words per language, English first, plural forms on one line.
+FAMILY = {
+    "de": {"a.security": "Sicherheit", "b.security": "Schutz", "a.plain": "Schlicht"},
+    "en": {"a.security": "Security", "b.security": "Security", "a.plain": "Plain",
+           "c.security": {"one": "{count} key", "other": "{count} keys"}},
+    "ja": {"a.plain": "プレーン"},
+}
+expect(check.family_lines("*.security", FAMILY) == [
+    "en", "  a.security  Security", "  b.security  Security", "  c.security  {count} key | {count} keys",
+    "de", "  a.security  Sicherheit", "  b.security  Schutz"], "--family: each language's words of the family, English first")
+expect(check.family_lines("*.nothing", FAMILY) == [], "--family: a glob nothing matches lists nothing")
+import contextlib as _contextlib  # noqa: E402
+import io as _io  # noqa: E402
+import json as _json  # noqa: E402
+
+with _tempfile.TemporaryDirectory() as tree:
+    saved_i18n = check.I18N
+    check.I18N = tree
+    for _lang, _data in FAMILY.items():
+        Path(tree, _lang + ".json").write_text(_json.dumps(_data), encoding="utf-8")
+    Path(tree, "de.meta.json").write_text("{}", encoding="utf-8")
+    check.findings.clear()
+    _out = _io.StringIO()
+    with _contextlib.redirect_stdout(_out):
+        _found, _none, _bare = check.main(["--family", "*.security"]), check.main(["--family", "x.*"]), check.main(["--family"])
+    expect((_found, _none, _bare) == (0, 1, 2) and "  b.security  Schutz" in _out.getvalue() and not check.findings,
+           "--family: reads the catalogs, not their meta files; 1 when nothing matches, 2 without a glob")
+    check.I18N = saved_i18n
+
+
+def family_run(catalogs, argv):
+    """check.main(argv) on a stand-in i18n folder of raw catalog texts: (exit code, output),
+    or (the exception's name, output) when it raises."""
+    with _tempfile.TemporaryDirectory() as tree:
+        saved_i18n = check.I18N
+        check.I18N = tree
+        for name, text in catalogs.items():
+            Path(tree, name).write_text(text, encoding="utf-8")
+        check.findings.clear()
+        out = _io.StringIO()
+        try:
+            with _contextlib.redirect_stdout(out):
+                code = check.main(argv)
+        except Exception as e:  # the old --family raised on an entry that is no text
+            code = type(e).__name__
+        finally:
+            check.I18N = saved_i18n
+            check.findings.clear()
+        return code, out.getvalue()
+
+
+_good = {"en.json": _json.dumps(FAMILY["en"]), "de.json": _json.dumps(FAMILY["de"])}
+_code, _out = family_run({**_good, "fr.json": '{"a.security": "Sécurité",}'}, ["--family", "*.security"])
+expect(_code == 1 and "fr.json:1: invalid JSON" in _out and "a.security" not in _out,
+       "--family: a catalog that does not parse fails with its parser finding, before any listing")
+_code, _out = family_run({**_good, "fr.json": _json.dumps({"a.security": 7})}, ["--family", "*.security"])
+expect(_code == 1 and "fr.json:1: key 'a.security'" in _out and "Sicherheit" not in _out,
+       "--family: an entry that is no text fails naming the catalog and the key, without a traceback")
+for _mode in ("--release", "--write", "--missing"):
+    _code, _out = family_run(_good, [_mode, "de", "--family", "*.security"] if _mode == "--missing"
+                             else [_mode, "--family", "*.security"])
+    expect(_code == 2 and "--family" in _out and _mode in _out and "Sicherheit" not in _out,
+           "--family with %s is a usage error, exit 2" % _mode)
 
 
 def glossary(lang, text, english):
@@ -446,5 +512,82 @@ expect(keys_of("({ name /* reason: x */ })") is None, "a comment after a name, w
 expect(keys_of("({ a: 1, /* b, c */ d })") is None, "a comma inside a comment does not split the literal into names")
 expect(keys_of("({ name: /* reason */ 1 })") == {"name"} and keys_of("({ name: 1 /* reason */ })") == {"name"},
        "a comment in a named property's value leaves the name read")
+
+# The written-out guard of the hub's field refusal (tsk-fxdv2skj4gf6): js/ reads it through
+# Maity.dom.invalidFields; check_js reports every other spelling outside js/dom.js, on one line or two.
+G = check.invalid_field_guards
+expect(G('const f = err.code === "invalid" && err.details && err.details.fields;') == [1],
+       "invalid guard: on one line")
+expect(G("const f = err.details?.fields;\nif (err.code === 'invalid' && f) x();") == [1],
+       "invalid guard: split over two lines, the fields first, reported once at its first line")
+expect(G('if (err.code === "invalid"\n    && err.details && err.details.fields) x();') == [1],
+       "invalid guard: split over two lines, the code first")
+expect(G('a();\nconst f = err.code === "invalid" && err.details && err.details.fields;\nb();') == [2],
+       "invalid guard: one line, reported once though the line before joins it")
+expect(G("const f = M.dom.invalidFields(err);\nconst g = (err.details || {}).fields || {};") == []
+       and G('if (err.code !== "invalid" && d.fields) x();') == [],
+       "invalid guard: the helper, and a read of any code's fields, are no finding")
+expect(G('if (a.code === "invalid") return;\nrender(b.details.fields);') == [],
+       "invalid guard: one error's code tested, another's fields read in the next statement, is no finding")
+expect(G('a();\nconst f = err.code === "invalid"\n  && err.details\n  && err.details.fields;\nb();') == [2],
+       "invalid guard: one statement over three lines, reported once at its first line")
+expect(G('const f = err.code === "invalid" && other.details && other.details.fields;') == [],
+       "invalid guard: the code of one error and the fields of another in one statement is no finding")
+# tsk-0qza9x7vjtaf: a comparison only in a comment counts for nothing, and an error is its whole path.
+expect(G('const f = err.details.fields;\nif (/* err.code === "invalid" */ f) x();') == [],
+       "invalid guard: an alias whose code check stands only in a comment is no finding")
+expect(G('const f = err.details.fields;\nif (x === "err.code === \'invalid\'" && f) x();') == [],
+       "invalid guard: an alias whose code check stands only in a string is no finding")
+expect(G('if (a.err.code === "invalid" && b.err.details.fields) x();') == []
+       and G('if (this.err.code === "invalid" && err.details.fields) x();') == [],
+       "invalid guard: two paths ending in the same name are two errors")
+expect(G('if (this.err.code === "invalid" && this.err.details.fields) x();') == [1]
+       and G('const f = a.err.details.fields;\nif (a.err.code === "invalid" && f) x();') == [1],
+       "invalid guard: the same whole path is one error, in a statement and through an alias")
+# tsk-m9gsk0tzk4kq: spaces around a dot, a longer name after `fields`, a `$` after an alias name.
+expect(G('if (a . err.code === "invalid" && b . err.details.fields) x();') == [],
+       "invalid guard: two paths with spaces around their dots are still two errors")
+expect(G('if (a . err.code === "invalid" && a.err . details.fields) x();') == [1],
+       "invalid guard: one path written with and without spaces around its dots is one error")
+expect(G('if (err.code === "invalid" && err.details.fieldsSeen) x();') == [],
+       "invalid guard: a longer name that begins with fields is not the fields")
+expect(G('const f = err.details.fields;\nif (err.code === "invalid" && f$) x();') == [],
+       "invalid guard: an alias name with a $ after it is another name, no use of the alias")
+expect(G('if (err.code === "invalid\'" && err.details.fields) x();') == [],
+       "invalid guard: a string that is not invalid (a quote of one kind inside the other) is no comparison")
+# A path starts where no dot stands before its first name (review of #2461): after a keyword,
+# a `)` or an operator it is found; after a dot with no name before it, it is not.
+for src, what in [
+    ('function f(err) { return err.code === "invalid" && err.details && err.details.fields; }', "after return, in a function body"),
+    ('return err.code === "invalid" && err.details.fields;', "after return"),
+    ('const f = err.details.fields;\nreturn err.code === "invalid" && f;', "an alias tested after return"),
+    ('if (err.code === "invalid" && typeof err.details.fields === "object") x();', "the fields after typeof"),
+    ('if (err.code === "invalid" && err.details && "a" in err.details.fields) x();', "the fields after in"),
+    ('if (ok) err.code === "invalid" && err.details.fields && x();', "after a brace-less if"),
+    ('if (x) err.code === "invalid" && err.details.fields && y();', "after if (x)"),
+    ('while (go()) err.code === "invalid" && err.details.fields && x();', "after a closing parenthesis"),
+]:
+    expect(G(src) == [1], "invalid guard: found " + what)
+expect(G('if (erreuré.code === "invalid" && erreuré.details.fields) x();') == [1],
+       "invalid guard: found on a name with a non-ASCII letter")
+expect(G('if (caféErr.code === "invalid" && privéErr.details.fields) x();') == [],
+       "invalid guard: two names that differ before a non-ASCII letter are two errors")
+expect(G('const f = err.details.fields;\nif (err.code === "invalid" && obj . f) x();') == [],
+       "invalid guard: a member named like the alias (obj . f) is no use of it")
+expect(G('if (g().err.code === "invalid" && g().err.details.fields) x();') == [],
+       "invalid guard: a path behind a call is not read")
+# Linear time (security review of #2461): the tail is found first and the path read backwards.
+import time as _time  # noqa: E402
+_chain = ".".join(["a"] * 5000)
+for src, want, what in [
+    ("x = " + "a" * 20000 + ";", [], "a 20,000-character name"),
+    ("x = " + _chain + ";", [], "a 5,000-segment path"),
+    ("x = " + " . ".join(["a"] * 5000) + ";", [], "a 5,000-segment path with spaces"),
+    ("if (" + _chain + '.code === "invalid" && ' + _chain + ".details.fields) y();", [1], "a guard on 5,000-segment paths"),
+]:
+    _t = _time.perf_counter()
+    _got = G(src)
+    _ms = (_time.perf_counter() - _t) * 1000
+    expect(_got == want and _ms < 1000, "invalid guard: %s in %.1f ms (under 1000)" % (what, _ms))
 
 raise SystemExit(1 if failures else 0)

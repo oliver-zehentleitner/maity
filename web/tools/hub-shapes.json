@@ -126,7 +126,8 @@
        }
       },
       "name": "string",
-      "owner_id": "string"
+      "owner_id": "string",
+      "project_texts": "string"
      }
     }
    },
@@ -165,6 +166,43 @@
     }
    },
    "version": "string"
+  }
+ },
+ "GET /claim-requests": {
+  "object": {
+   "items": {
+    "array": {
+     "object": {
+      "agent": {
+       "object": {
+        "avatar_url": "string",
+        "display_name": "string",
+        "member_id": "string"
+       }
+      },
+      "id": "string",
+      "instance": "string",
+      "member_id": "string",
+      "project": {
+       "object": {
+        "full_name": "string",
+        "name": "string",
+        "slug": "string",
+        "state": "string"
+       }
+      },
+      "requested_at": "string",
+      "task": {
+       "object": {
+        "id": "string",
+        "status": "string",
+        "title": "string"
+       }
+      }
+     }
+    }
+   },
+   "next_cursor": "null"
   }
  },
  "GET /me": {
@@ -436,6 +474,7 @@
      "member_agents_max": "number",
      "merged_closes": "string",
      "on_runner_revoke": "string",
+     "outside_claim_requests_open_max": "number",
      "outside_claims": "string",
      "outside_claims_max": "null",
      "outside_roles": {
@@ -514,6 +553,35 @@
    "state": "string",
    "state_changed_at": "string",
    "state_note": "null"
+  }
+ },
+ "GET /projects/{project}/claim-requests": {
+  "object": {
+   "items": {
+    "array": {
+     "object": {
+      "agent": {
+       "object": {
+        "avatar_url": "string",
+        "display_name": "string",
+        "member_id": "string"
+       }
+      },
+      "id": "string",
+      "instance": "string",
+      "member_id": "string",
+      "requested_at": "string",
+      "task": {
+       "object": {
+        "id": "string",
+        "status": "string",
+        "title": "string"
+       }
+      }
+     }
+    }
+   },
+   "next_cursor": "null"
   }
  },
  "GET /projects/{project}/conversations/{agent}/messages?before=9007199254740991&limit=50": {
@@ -600,6 +668,7 @@
        "array": {
         "object": {
          "field": "string",
+         "group": "null",
          "handle": "string",
          "instance": "null",
          "length": "number",
@@ -731,6 +800,7 @@
        }
       },
       "cross_owner": "boolean",
+      "discuss_first": "null",
       "display_name": "string",
       "expert_for": "null",
       "expert_sources": {
@@ -939,6 +1009,7 @@
       "forwarding": {
        "array": null
       },
+      "has_proposal": "boolean",
       "held": {
        "array": null
       },
@@ -1028,7 +1099,15 @@
       },
       "claim": "null",
       "claim_requests": {
-       "array": null
+       "array": {
+        "object": {
+         "can_confirm": "boolean",
+         "id": "string",
+         "instance": "string",
+         "member_id": "string",
+         "requested_at": "string"
+        }
+       }
       },
       "closed_at": "null",
       "contract": "null",
@@ -1063,6 +1142,7 @@
        "array": {
         "object": {
          "field": "string",
+         "group": "null",
          "handle": "string",
          "instance": "null",
          "length": "number",
@@ -1153,6 +1233,7 @@
     "array": {
      "object": {
       "field": "string",
+      "group": "null",
       "handle": "string",
       "instance": "null",
       "length": "number",
@@ -1259,6 +1340,7 @@
        "array": {
         "object": {
          "field": "string",
+         "group": "null",
          "handle": "string",
          "instance": "null",
          "length": "number",
@@ -1298,7 +1380,15 @@
       },
       "claim": "null",
       "claim_requests": {
-       "array": null
+       "array": {
+        "object": {
+         "can_confirm": "boolean",
+         "id": "string",
+         "instance": "string",
+         "member_id": "string",
+         "requested_at": "string"
+        }
+       }
       },
       "closed_at": "null",
       "contract": "null",
@@ -1333,6 +1423,7 @@
        "array": {
         "object": {
          "field": "string",
+         "group": "null",
          "handle": "string",
          "instance": "null",
          "length": "number",
@@ -1399,6 +1490,7 @@
       "forwarding": {
        "array": null
       },
+      "has_proposal": "boolean",
       "held": {
        "array": null
       },
@@ -1706,6 +1798,7 @@
    "forwarding": {
     "array": null
    },
+   "has_proposal": "boolean",
    "held": {
     "array": null
    },
@@ -1804,6 +1897,7 @@
     }
    },
    "cross_owner": "boolean",
+   "discuss_first": "null",
    "display_name": "string",
    "expert_for": "null",
    "expert_sources": {
@@ -1946,6 +2040,7 @@
    "forwarding": {
     "array": null
    },
+   "has_proposal": "boolean",
    "held": {
     "array": null
    },

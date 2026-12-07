@@ -53,7 +53,10 @@ def _reads(engine: Engine, call: Any) -> Counter[str]:
 def test_a_project_read_resolves_project_membership_and_owner_once(
     make_client: ClientFactory, migrated: Engine, role: str
 ) -> None:
-    # The owner has project:admin (the storage figures are read); an agent member has not.
+    # The owner has project:admin (the storage figures are read); an agent member has not. An
+    # agent's call resolved the project's name when it was authenticated; the route reads the
+    # project's row itself, once, by the id that found (`namespace.resolve_known`,
+    # tsk-gccb30n012ea): one read of the project for both, in the route's transaction.
     owner = flow.human(make_client, migrated)
     flow.project(owner)
     reader: Any = owner if role == "owner" else flow.agent(make_client, owner)

@@ -83,11 +83,14 @@ window.Maity = window.Maity || {};
     "PATCH /admin/settings/sign-in",
     "PATCH /admin/settings/site-values",
   ];
-  // Where the hub asks only in some cases: a change of restricted_access, of the address, a go
-  // (the hub on a project transfer's go only), never on a reject.
+  // Where the hub asks only in some cases: a change of restricted_access, of the address, a mail
+  // path (sign_in_link, password_reset) that is off turned back on, a go (the hub on a project
+  // transfer's go only), never on a reject.
+  const mailPathOn = (e) => ["sign_in_link", "password_reset"].some((k) => e[k] === true
+    && fixtures()["notifications.json"].settings.email[k] === false);
   const STEP_UP_WHEN = {
     "PATCH /projects/{owner}/{slug}": (b) => !!(b.settings && "restricted_access" in b.settings),
-    "PATCH /me/notification-settings": (b) => !!(b.email && "address" in b.email),
+    "PATCH /me/notification-settings": (b) => !!(b.email && ("address" in b.email || mailPathOn(b.email))),
     "POST /me/notification-settings/email/address-change/reject": () => false,
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer": (b) => b.reply_id === "go",
     "POST /requests/{request_id}/answer": (b) => b.reply_id === "go",
@@ -248,7 +251,7 @@ window.Maity = window.Maity || {};
     (nameChanges[p.id] = nameChanges[p.id] || []).push(Date.now());
   }
   // The words that follow a project in a route (§6.25): never a slug.
-  const ROUTE_WORDS = ["agents", "attachments", "banner", "contracts", "conversations", "credentials", "events", "forge", "group-chats",
+  const ROUTE_WORDS = ["agents", "attachments", "banner", "claim-requests", "contracts", "conversations", "credentials", "events", "forge", "group-chats",
     "invitations", "joins", "jour-fixe", "keep-the-why", "logo", "members", "memory", "messages", "placements", "probe", "releases",
     "requests", "rules", "runners", "swarm", "takeovers", "tasks", "ticker", "transfer"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
@@ -550,7 +553,7 @@ window.Maity = window.Maity || {};
       } else if (!body.new_instance) {
         fail(400, "invalid", "the agent is a member: new_instance or replaces", path, { fields: { instance: "required" } });
       } else if (active.length >= ((member.team && member.team.max_instances) || 1)) {
-        fail(409, "instance_quota", "the team has as many instances as its rulebook allows", path, { max: (member.team && member.team.max_instances) || 1 });
+        fail(409, "instance_quota", "the agent runs as many instances as its rulebook allows", path, { max: (member.team && member.team.max_instances) || 1 });
       }
     }
     // H1's `_check_handover` for an outsider: a card it reads only, one it does not read answered as
@@ -997,6 +1000,67 @@ window.Maity = window.Maity || {};
   // Trust owner or admin, never a proxy (§2.3, hub/scopes.py).
   const governing = (x) => !!x && ["owner", "admin"].includes(x.trust) && x.role !== "proxy";
   const tasksAdmin = (slug) => governing(mineIn(slug));
+  // §6.5 "Who confirms", as the fixture hub plays it: a human member, not from outside, with
+  // tasks:admin or seated as policy.coordinator, and never the human who owns the requesting agent
+  // (one the member list does not hold is taken as another owner's). The one check behind
+  // `not_a_confirmer`, a card's `can_confirm` (§6.4) and the lists of "What waits for a confirmer".
+  function confirmsClaim(slug, asked) {
+    if (!asked || me().member.kind !== "human" || trustIn(slug) === "outside" || !trustIn(slug)) return false;
+    const policy = (fixtures()[slug + "/project.json"] || {}).policy || {};
+    if (!tasksAdmin(slug) && policy.coordinator !== me().member.id) return false;
+    const requester = ((fixtures()[slug + "/members.json"] || {}).items || []).find((x) => x.id === asked.member_id);
+    return !(requester && requester.owner_id === me().member.id);
+  }
+  // §6.5 "What waits for a confirmer": a project's waiting claim requests this caller confirms, as
+  // the lists give them: the request without can_confirm, its agent as a bell item's actor, its card
+  // as {id, title, status}.
+  function waitingIn(slug, path) {
+    const members = (fixtures()[slug + "/members.json"] || { items: [] }).items;
+    return file(slug, "tasks.json", path).items.filter((c) => (c.claim_requests || []).length && confirmsClaim(slug, c.claim_requests[0]))
+      .map((c) => {
+        const r = c.claim_requests[0];
+        const agent = members.find((x) => x.id === r.member_id) || {};
+        return { id: r.id, member_id: r.member_id, instance: r.instance || null, requested_at: r.requested_at,
+          agent: { member_id: r.member_id, display_name: agent.display_name || r.member_id, avatar_url: agent.avatar_url || null },
+          task: { id: c.id, title: c.title, status: c.status } };
+      });
+  }
+  // Oldest requested_at first, then by id, across projects too; `limit` as §1.4 (a test reads a
+  // short page with limit=). The cursor is the hub's (routes/tasks.py _waiting_page, paging.cursor):
+  // the last row's (requested_at, id) and the list's scope, `project <slug>` or `all`, so the next
+  // page resumes after that row however many before it were settled meanwhile, and a cursor of
+  // another list, or none this list gave, is `invalid` (read before the list, as the hub does).
+  function waitingPage(items, query, path, scope) {
+    const limit = pageLimit(query, path);
+    const given = query.get("cursor");
+    let after = null;
+    if (given !== null) {
+      try {
+        after = JSON.parse(atob(given.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (given.length % 4)) % 4)));
+      } catch (e) { after = null; }
+      if (!Array.isArray(after) || after.length !== 3 || after[2] !== scope || typeof after[0] !== "string" || typeof after[1] !== "string") {
+        fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
+      }
+    }
+    const key = (r) => [r.requested_at, r.id];
+    const before = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+    const sorted = items.slice().sort((a, b) => (before(key(a), key(b)) ? -1 : before(key(b), key(a)) ? 1 : 0));
+    const rest = after ? sorted.filter((r) => before(after, key(r))) : sorted;
+    const page = rest.slice(0, limit);
+    const last = page[page.length - 1];
+    return { items: page, next_cursor: rest.length > limit ? cursorText(last.requested_at, last.id, scope) : null };
+  }
+  // §6.4 can_confirm: the reader's own, put on every item of a card's claim_requests in an answer
+  // (a card, or a page of cards), computed at the read and never stored. From outside (fromOutside)
+  // it is false.
+  function withCanConfirm(slug, answer, fromOutside) {
+    const mark = (c) => {
+      if (c && Array.isArray(c.claim_requests)) c.claim_requests.forEach((r) => { r.can_confirm = !fromOutside && confirmsClaim(slug, r); });
+    };
+    mark(answer);
+    if (answer && Array.isArray(answer.items)) answer.items.forEach(mark);
+    return answer;
+  }
   // tasks:review: a reviewer or the purple team (§2.3), or the governance scopes.
   const tasksReview = (slug) => tasksAdmin(slug) || (mineIn(slug).trust !== "guest" && ["reviewer", "purple-team"].includes(mineIn(slug).role));
 
@@ -1264,7 +1328,7 @@ window.Maity = window.Maity || {};
       asked_by: { member_id: who.id, display_name: who.display_name, role: mine.role || "member", trust: mine.trust || "member",
         instance: null, session_id: null, avatar_url: null },
       action: null, answer: null, answered_at: null, cover: null, filed_by: null, forwarding: [], held: [], jour_fixe: null, ktw_ref: null,
-      mentions: [], needs_in_session: null, on_behalf_of: null, placement: null, report: null, takeover_id: null, task: null, task_id: null,
+      mentions: [], needs_in_session: null, on_behalf_of: null, placement: null, has_proposal: true, report: null, takeover_id: null, task: null, task_id: null,
       tried: null, while_open: "wait", created_at: nowIso() };
   }
   // Changing the role of or pausing a reviewer or the contract arbiter, and
@@ -1780,8 +1844,6 @@ window.Maity = window.Maity || {};
   const selfRenames = [];
   // The reports filed from this tab (§16.8, POST /reports), newest first, for GET /me/reports.
   const ownReports = [];
-  // A text's length in UTF-8 bytes, as the hub counts a report's text (§16.8: at most 2 KiB).
-  const utf8Length = (s) => { let n = 0; for (const ch of s) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return n; };
   function renameSelf(mm, wanted, path) {
     if (typeof wanted !== "string" || !/^[a-z0-9][a-z0-9-]{1,30}$/.test(wanted)) fail(400, "invalid", "handle", path, { fields: { handle: "format" } });
     if (wanted === mm.handle) return;
@@ -1865,6 +1927,9 @@ window.Maity = window.Maity || {};
   // The owners' requests of one transfer into an organisation, by request id (§6.26).
   const transferGroups = {};
   const prefs = () => fixtures()["preferences.json"];
+  // A text's length in UTF-8 bytes, as the hub counts its limits in bytes: the fixture hub's one
+  // copy of M.fmt.utf8Length (js/i18n.js), since this file also runs without the page's other
+  // scripts (tools/fixture_answers.js).
   function utf8Bytes(text) {
     let n = 0;
     for (const ch of text) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
@@ -2178,7 +2243,8 @@ window.Maity = window.Maity || {};
           participants: g.participants.map((x) => withMeat(m[1], g.id, { member_id: x.member_id, kind: x.kind, handle: x.handle }, path)),
           last_message_at: last ? last.sent_at : null, last_message: preview(last),
           unread: g.access === "observer" ? null : theirs.length,
-          mentions_unread: g.access === "observer" ? null : theirs.filter((x) => (x.mentions || []).some((mm) => mm.member_id === me().member.id)).length,
+          // An @all reached every participant but its writer (§8.6); `theirs` holds no own message.
+          mentions_unread: g.access === "observer" ? null : theirs.filter((x) => (x.mentions || []).some((mm) => mm.member_id === me().member.id || mm.group === "all")).length,
         });
       });
     const at = (c) => c.last_message_at || c.created_at || c.joined_at || "";
@@ -2358,6 +2424,14 @@ window.Maity = window.Maity || {};
     const byProject = {};
     const of = (slug) => byProject[slug] || (byProject[slug] = Object.assign({ member: true }, ...KINDS.filter((k) => k !== "security").map((k) => ({ [k]: 0 }))));
     me().projects.forEach((p) => { const n = openFor(p.slug).length; counts.inbox += n; if (n) of(p.full_name).inbox += n; });
+    // The waiting claim requests the human confirms (§6.5, §18.2): the length of the project's
+    // list "What waits for a confirmer" (`waitingIn`), as the hub counts it.
+    me().projects.forEach((p) => {
+      if (!fixtures()[p.slug + "/tasks.json"]) return;
+      const n = waitingIn(p.slug, "/me/notifications").length;
+      counts.inbox += n;
+      if (n) of(p.full_name).inbox += n;
+    });
     // Every open personal request addressed to the human (§7, §18.2), member of its project or
     // not, counts once in inbox and on its project's entry, member false when one is no member
     // of it: the fixtures hold them in personal-requests.json, and /me never carries them. It
@@ -3267,7 +3341,7 @@ window.Maity = window.Maity || {};
         if (typeof body.public_stats !== "boolean") fail(400, "invalid", "the request does not validate", path, { fields: { public_stats: "required" } });
         mm.public_stats = body.public_stats;
       }
-      // Which agents the person's agents tab lists (§16.9): one of two words, `null` included invalid.
+      // Which agents the person's page lists (§16.9): one of two words, `null` included invalid.
       if ("public_agents" in body) {
         if (body.public_agents === null) fail(400, "invalid", "the request does not validate", path, { fields: { public_agents: "required" } });
         if (!["public_projects", "all"].includes(body.public_agents)) fail(400, "invalid", "the request does not validate", path, { fields: { public_agents: "unknown" } });
@@ -3491,10 +3565,11 @@ window.Maity = window.Maity || {};
       return { valid_until: new Date(Date.now() + 600000).toISOString().replace(/\.\d{3}Z$/, "Z") };
     }],
     // §2.8.1: enrolled with TOTP, so a step-up asks for the app's code.
+    // No key rotation in the mock: no code expires (`recovery_codes_expiring`, §2.8.1).
     ["GET", /^\/auth\/second-factor$/, () => (mockFactorOn ? { enrolled: true, enrolled_at: "2026-10-20T09:00:00Z", recovery_codes_left: 8,
-      last_used_at: "2026-10-21T13:00:00Z", required: false, via: "totp" }
+      recovery_codes_expiring: 0, last_used_at: "2026-10-21T13:00:00Z", required: false, via: "totp" }
       // Not enrolled under the instance's mail factor (§2.8.8): the mail is the factor.
-      : { enrolled: false, enrolled_at: null, recovery_codes_left: 0, last_used_at: null, required: false, via: signInSetting.second_factor.value === "email" ? "email" : null })],
+      : { enrolled: false, enrolled_at: null, recovery_codes_left: 0, recovery_codes_expiring: 0, last_used_at: null, required: false, via: signInSetting.second_factor.value === "email" ? "email" : null })],
     ["POST", /^\/auth\/second-factor\/totp$/, () => ({ secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
       otpauth_uri: "otpauth://totp/Maity:maintainer?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Maity&digits=6&period=30", expires_in: 600 })],
     ["POST", /^\/auth\/second-factor\/totp\/confirm$/, (m, body, path) => {
@@ -3504,7 +3579,7 @@ window.Maity = window.Maity || {};
       return { recovery_codes: Array.from({ length: 10 }, (_, i) => "abcde-fghi" + i) };
     }],
     ["POST", /^\/auth\/second-factor\/recovery-codes$/, () => ({ recovery_codes: Array.from({ length: 10 }, (_, i) => "klmno-pqrs" + i) })],
-    ["DELETE", /^\/auth\/second-factor$/, () => { mockFactorOn = false; return { enrolled: false, enrolled_at: null, recovery_codes_left: 0, last_used_at: null, required: false, via: null }; }],
+    ["DELETE", /^\/auth\/second-factor$/, () => { mockFactorOn = false; return { enrolled: false, enrolled_at: null, recovery_codes_left: 0, recovery_codes_expiring: 0, last_used_at: null, required: false, via: null }; }],
     // §2.8.8: the mail factor's code ("654321") or link ("mailtoken") besides the app's code and a recovery code.
     // The hub answers a step-up with valid_until and a sign-in's step with {member, next}, next "/"
     // without a stored one (§2.8.2); the mock cannot tell the two apart and answers both.
@@ -3575,12 +3650,13 @@ window.Maity = window.Maity || {};
       });
       return set;
     }],
-    // A deleted profile (tombstone) is never listed (§6.3).
+    // The caller's own profiles, as the hub lists them (hub routes/agents.py); a deleted profile
+    // (tombstone) is never listed (§6.3).
     ["GET", /^\/agents$/, (m, body, path, query) => {
       // ?allowed_in= (§6.3): only the profiles whose list admits the project.
       const inProject = query && query.get("allowed_in");
       if (inProject !== null && inProject !== undefined && !/^[^/]+\/[^/]+$/.test(inProject)) fail(400, "invalid", "allowed_in is a project's full name", path, { fields: { allowed_in: "format" } });
-      return Object.assign({}, fixtures()["agents.json"], { items: fixtures()["agents.json"].items.filter((a) => !a.deleted_at
+      return Object.assign({}, fixtures()["agents.json"], { items: fixtures()["agents.json"].items.filter((a) => !a.deleted_at && a.owner_id === me().member.id
         && (!inProject || !a.allowed_projects || a.allowed_projects.includes(inProject))) });
     }],
     // §6.3: a human's new profile; its handle unique among the owner's profiles.
@@ -3669,7 +3745,7 @@ window.Maity = window.Maity || {};
       if (typeof t.id !== "string" || !t.id) fail(400, "invalid", "the request does not validate", path, { fields: { "target.id": "missing" } });
       if (["message", "card"].includes(t.type) && typeof t.project !== "string") fail(400, "invalid", "the request does not validate", path, { fields: { "target.project": "missing" } });
       if (!["spam", "abuse", "illegal", "prompt_injection", "impersonation", "other"].includes(body.reason)) fail(400, "invalid", "the request does not validate", path, { fields: { reason: "unknown" } });
-      if ("text" in body && (typeof body.text !== "string" || utf8Length(body.text) > 2048)) fail(400, "invalid", "the request does not validate", path, { fields: { text: "too_long" } });
+      if ("text" in body && (typeof body.text !== "string" || utf8Bytes(body.text) > 2048)) fail(400, "invalid", "the request does not validate", path, { fields: { text: "too_long" } });
       outsideReportTarget(t, path);
       const key = t.type + " " + t.id + " " + (t.project || "");
       if (ownReports.filter((r) => r.key === key).length >= 3) fail(429, "rate_limited", "this target was reported 3 times already", path, {});
@@ -4137,7 +4213,7 @@ window.Maity = window.Maity || {};
         const cid = latest && latest.credential_id;
         const liveOne = cid && (room.liveCredentials.size ? room.liveCredentials.has(cid) : !!latest.instance && room.liveIds.has(latest.instance));
         if (liveOne && !live.some((x) => x.credential_id === cid)) carried = latest;
-        if (room.held + (carried ? 0 : 1) > room.max) fail(409, "instance_quota", "the team has as many instances as its rulebook allows", path, { max: room.max });
+        if (room.held + (carried ? 0 : 1) > room.max) fail(409, "instance_quota", "the agent runs as many instances as its rulebook allows", path, { max: room.max });
       }
       const c = r.capabilities || {};
       const tool = (c.harnesses || []).find((x) => x.id === body.harness && x.available !== false && (!body.target || (x.targets || []).includes(body.target)));
@@ -4648,7 +4724,7 @@ window.Maity = window.Maity || {};
       }
       if ("public_about" in body) {
         // Bytes, as the hub counts them.
-        if (body.public_about && encodeURIComponent(body.public_about).replace(/%../g, "x").length > 4096) fail(400, "invalid", "the request does not validate", path, { fields: { public_about: "too_long" } });
+        if (body.public_about && utf8Bytes(String(body.public_about)) > 4096) fail(400, "invalid", "the request does not validate", path, { fields: { public_about: "too_long" } });
         p.public_about = body.public_about || null;
       }
       if ("policy" in body) {
@@ -4718,6 +4794,11 @@ window.Maity = window.Maity || {};
         if ("outside_claims_max" in body.policy && body.policy.outside_claims_max !== null
           && !(Number.isInteger(body.policy.outside_claims_max) && body.policy.outside_claims_max >= 1 && body.policy.outside_claims_max <= 2147483647)) {
           fail(400, "invalid", "outside_claims_max is null or 1 to 2147483647", path, { fields: { outside_claims_max: "out_of_range" } });
+        }
+        // §6.1 outside_claim_requests_open_max: 1 to 100, never null.
+        if ("outside_claim_requests_open_max" in body.policy
+          && !(Number.isInteger(body.policy.outside_claim_requests_open_max) && body.policy.outside_claim_requests_open_max >= 1 && body.policy.outside_claim_requests_open_max <= 100)) {
+          fail(400, "invalid", "outside_claim_requests_open_max is 1 to 100", path, { fields: { outside_claim_requests_open_max: "out_of_range" } });
         }
         p.policy = Object.assign({}, p.policy, body.policy);
         if ("keep_the_why" in body.policy) ktwSet.set(p, body.policy.keep_the_why);
@@ -5842,10 +5923,8 @@ window.Maity = window.Maity || {};
       const card = file(m[1], "tasks.json", path).items.find((x) => x.id === m[2]);
       if (!card) fail(404, "not_found", "no such card", path);
       const asked = (card.claim_requests || [])[0] || null;
-      const requester = asked ? file(m[1], "members.json", path).items.find((x) => x.id === asked.member_id) : null;
-      const policy = project(m[1], path).policy || {};
-      const seated = tasksAdmin(m[1]) || policy.coordinator === me().member.id;
-      if (me().member.kind !== "human" || !seated || (requester && requester.owner_id === me().member.id)) {
+      // Before the request is looked up (step 3): with none waiting, the caller's standing alone.
+      if (!confirmsClaim(m[1], asked || { member_id: null })) {
         fail(403, "forbidden", "only a confirmer of the project confirms or declines an outsider's claim", path, { reason: "not_a_confirmer" });
       }
       if (!asked || asked.id !== body.request_id) fail(404, "not_found", "no such claim request", path);
@@ -5866,6 +5945,22 @@ window.Maity = window.Maity || {};
       card.claim_requests = [];
       card.updated_at = at;
       return card;
+    }],
+    // §6.5 "What waits for a confirmer": the project's waiting claim requests the caller confirms
+    // (a member's list, `not_found` from outside, `[]` for a member who confirms nothing), and the
+    // same across the human's memberships with each item's `project` (an agent `forbidden`).
+    ["GET", /^\/projects\/([^/]+)\/claim-requests$/, (m, body, path, query) => {
+      if (!trustIn(m[1]) || trustIn(m[1]) === "outside") fail(404, "not_found", "Not found", path);
+      return waitingPage(waitingIn(m[1], path), query, path, "project " + m[1]);
+    }],
+    ["GET", /^\/claim-requests$/, (m, body, path, query) => {
+      if (me().member.kind !== "human") fail(403, "forbidden", "only a human lists this", path, { reason: "humans_only" });
+      const all = me().projects.filter((p) => p.trust && p.trust !== "outside" && fixtures()[p.slug + "/tasks.json"])
+        .flatMap((p) => {
+          const pr = (fixtures()[p.slug + "/project.json"] || {});
+          return waitingIn(p.slug, path).map((x) => Object.assign(x, { project: { slug: p.slug, full_name: p.full_name, name: pr.name || p.name || p.slug, state: pr.state || "build" } }));
+        });
+      return waitingPage(all, query, path, "all");
     }],
     // §6.5: a claim, the caller's own or an admin's with `holder` naming a member (by its id, or an
     // instance as `<id>#<instance>`), with the refusals of "Only a human, or a confirmation, puts an
@@ -6466,7 +6561,7 @@ window.Maity = window.Maity || {};
         } else if (!body.new_instance) {
           fail(400, "invalid", "the agent is a member: new_instance or replaces", path, { fields: { instance: "required" } });
         } else if (active.length >= ((member.team && member.team.max_instances) || 1)) {
-          fail(409, "instance_quota", "the team has as many instances as its rulebook allows", path, { max: (member.team && member.team.max_instances) || 1 });
+          fail(409, "instance_quota", "the agent runs as many instances as its rulebook allows", path, { max: (member.team && member.team.max_instances) || 1 });
         }
       }
       // §3.1: takes_over for a first join only, naming another active agent member;
@@ -6933,7 +7028,13 @@ window.Maity = window.Maity || {};
       const last = Math.max(5000, ...Object.values(groupChats(m[1])).flatMap((x) => x.items.map((y) => y.seq)),
         ...Object.values(file(m[1], "conversations.json", path)).flatMap((x) => x.items.map((y) => y.seq)));
       if ((!body.body || !String(body.body).trim()) && !(body.attachments || []).length) fail(400, "invalid", "the message is empty", path, { fields: { body: "missing" } });
-      const msg = { id: "evt-" + (last + 1), seq: last + 1, conversation_id: m[2], from: me().member.id, to: m[2], body: body.body || "", sent_at: nowIso(), mentions: [],
+      // §8.6: of the mentions the fixture resolves @all alone, a group chat's group word: one
+      // entry per occurrence outside code, `group: "all"` and no member, read as the hub reads
+      // a whole candidate (js/mentions.js).
+      const said = String(body.body || "");
+      const everyone = (M.mentionAll ? M.mentionAll(said) : [])
+        .map((at) => ({ member_id: null, handle: null, name: null, instance: null, group: "all", field: "body", offset: Array.from(said.slice(0, at)).length, length: 4 }));
+      const msg = { id: "evt-" + (last + 1), seq: last + 1, conversation_id: m[2], from: me().member.id, to: m[2], body: body.body || "", sent_at: nowIso(), mentions: everyone,
         attachments: bindAttachments(m[1], body.attachments, last + 1, path) };
       c.items.push(msg);
       c.read[me().member.id] = msg.seq;
@@ -7096,13 +7197,17 @@ window.Maity = window.Maity || {};
       if (stepUpOwed(method, path, body)) fail(403, "forbidden", "this call needs your second factor first", fullPath, { reason: "step_up_required" });
       // A public project read from outside (§2.3): its own routes, before any other.
       const outside = outsideRead(method, path, query, fullPath, body);
-      if (outside !== undefined) return JSON.parse(JSON.stringify(outside));
+      if (outside !== undefined) return withCanConfirm(null, JSON.parse(JSON.stringify(outside)), true);
       path = namespaced(path, fullPath);
       for (const [verb, pattern, handler] of routes) {
         if (verb !== method) continue;
         const match = pattern.exec(path);
-        // Hand out copies, like a network answer would.
-        if (match) return JSON.parse(JSON.stringify(handler(match, body || {}, fullPath, query, headers || null)));
+        // Hand out copies, like a network answer would; a card's can_confirm is the reader's (§6.4).
+        if (match) {
+          const answer = JSON.parse(JSON.stringify(handler(match, body || {}, fullPath, query, headers || null)));
+          const cards = /^\/projects\/([^/]+)\/tasks(\/|$)/.exec(path);
+          return cards ? withCanConfirm(cards[1], answer, false) : answer;
+        }
       }
       return fail(404, "not_found", "No fixture for " + method + " " + path, fullPath);
     });

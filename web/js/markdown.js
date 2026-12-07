@@ -44,13 +44,9 @@ window.Maity = window.Maity || {};
   }
 
   // The clipboard, and what is said after it: "Copied", or how to copy by hand.
+  // Through the one clipboard helper (M.dom.copy); inline code says it beside itself, a block on its button.
   async function copied(text) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return M.t("md.copied");
-    } catch (err) {
-      return M.t("md.copy_failed");
-    }
+    return (await M.dom.copy(text)) ? M.t("md.copy_failed") : M.t("md.copied");
   }
 
   // Inline code copies itself on a click, or Enter or Space (the maintainer,
@@ -239,6 +235,8 @@ window.Maity = window.Maity || {};
     marks = spans.map((x, n) => {
       marked += chars.slice(from, x.offset).join("") + "\uE000" + n + "\uE001";
       from = x.offset + x.length;
+      // @all (§8.6) is highlighted as a mention and links to no member.
+      if (x.group) return { said: x.said, href: null, instance: null, instanceHref: null, title: M.t("mentions.all") };
       const href = o.hrefOf ? o.hrefOf(x.member_id) : null;
       // The instance's own link where the member's is one and the text says its #id.
       const instanceHref = href && x.instance && o.ctx && typeof o.ctx.link === "function" && x.said.endsWith("#" + x.instance)

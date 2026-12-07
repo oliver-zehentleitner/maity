@@ -93,7 +93,33 @@ design:
    every waiter and reconnects with backoff, so a missed notification costs one re-read, not an
    event. The waiters re-read spread over a random 0–2 s, not all at once: a pod holding 10 000
    waits must not send 10 000 reads in the same instant. The 2-second fallback stays as the safety net and
-   can be raised to about 10 s once the load test shows the listener reliable.
+   can be raised to about 10 s once the load test shows the listener reliable. Raised on
+   2026-12-03 (card tsk-pekzwky49pa8), after the load test's `idle` run measured the fallback
+   as the whole cost of an idle wait (a bell wait 378 statements per 56 s, an event wait 51):
+   while the process's listener has `LISTEN` in effect, a held event or bell wait looks again
+   with nothing woken every `wakeups.SAFETY_SECONDS` (20 s, `wakeups.fallback`). When a
+   connection that listened drops, `wakeups.lost` clears the flag and wakes every wait of the
+   process once, spread over `RESPREAD_SECONDS` (2 s), so a wait sleeping a safety pause looks
+   within the poll that notices the drop (`POLL_SECONDS`, 1 s) and that spread, and from then on
+   every 2 s until a `LISTEN` is in effect again, whose catch-up wakes them all once more. Failed
+   reconnects wake nobody (only a connection that listened calls `lost`), and a stop wakes
+   nobody. The bounds while listening: what sends a notice wakes at once; what sends none (a
+   membership in a project the bell did not watch when it opened, a credential revoked or a
+   session ended on another replica) shows at most 20 s late, in a bell at its deadline (about
+   55 s): since tsk-03bdryjrp9bt the bell's own safety re-check is `wakeups.BELL_SAFETY_SECONDS`
+   (60 s, longer than its wait; notifications.md db06e7c2); during an outage of the listener,
+   at most about 3 s after the drop is noticed and then 2 s. A held bell reads its opening
+   answer before its ring is registered: a change committed after that answer's snapshot whose
+   notice is delivered before the registration wakes nobody (one delivered after it wakes the
+   wait as usual); it therefore looks once right after registering, from the opening stamp
+   (card tsk-qwvz5t1ghkh1;
+   the event wait registers before its first read and has no such gap). A held wait of a revoked
+   credential or an ended session delivers nothing meanwhile: every pass that could deliver
+   checks them first, in the read's own transaction (`routes/events.read`'s `gone`, the bell's
+   `_require_live`). The device-code waits and the runner's stream keep the 2 s. The flag is
+   one per process, as production runs one listener per process (each worker its own); two
+   listeners in one process, which only tests make, share it, and the one that stops first
+   clears it, which errs toward the 2 s.
 3. **Superseding across pods:** a new long-poll of a key (`credential_id`, `session:<id_hash>`,
    runner key) announces itself when it opens, in a short transaction of its own:
    `pg_notify('maity_supersede', '<sha256 of kind:key>:<start>')`, the start read from the
@@ -170,7 +196,8 @@ design:
      human's member projects, so every event in them wakes it, locally and across replicas
      (`maity_events`, point 1). That wakes more bells than needed, every event of the project
      and not only those that make an item for this human; the stamp comparison absorbs it, at
-     a few aggregate reads per wake. `maity_bell` (the SHA-256 of the human id) is rung only by
+     a few aggregate reads per wake. Since card tsk-g7q473gkannz an event that wakes no bell
+     leaves it asleep, on every replica (7030a981). `maity_bell` (the SHA-256 of the human id) is rung only by
      the human's own rows that no event announces: a new account record (`records.write`), a
      mark read (`listing.mark`) and a chat read mark (`routes/events.remember_read`).
      Rejected: ringing `maity_bell` for every reached human on each `emit`, as first written,
@@ -181,6 +208,16 @@ design:
      ended), and expiry, which nothing writes, are left to the fallback.
    - What wakes nothing, such as a membership that changes the bell's projects (written in many
      places), shows at the fallback, at most 2 s late. SQLite and MariaDB keep the polls.
+     Since tsk-pekzwky49pa8 the bell's fallback is the safety re-check of point 2 (20 s, the
+     bell's own 60 s since tsk-03bdryjrp9bt, so an idle bell looks at its deadline alone) while
+     the listener listens, except for a human whom one of their projects names its coordinator
+     substitute: that seat stands in when the coordinator's grace runs out, by the clock, with
+     no row and no notice, so such a bell keeps the 2 s (`routes/notifications.projects`).
+     That qualification is decided once, when the wait is admitted: a human named substitute,
+     or taking up a membership in a project that names them, during a wait gets the 2 s from
+     the next wait on, so within the current one such a change shows at most at the safety
+     re-check or at the wait's deadline, whichever comes first (since tsk-03bdryjrp9bt the
+     deadline: the bell's re-check is longer than its wait).
    - Built in card tsk-az67x29mc2yg, 2026-10-31.
 
 **Constraint:** PostgreSQL keeps notices in one queue (8 GB by default) until every listening
@@ -202,6 +239,87 @@ would read the database every 2 seconds.
 - **NOTIFY after commit from the application:** simpler to place, but lost when the process dies
   between commit and send, and it would need its own connection round trip per commit.
 - **A table of pending wake-ups that pods poll:** durable, but polling again, and rows to delete.
+
+## A held bell is woken only by events that wake bells; the verdict rides on the notice as a leading zero
+
+**Id:** 7030a981-0ddf-44b6-adfb-18fc1985b019
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-g7q473gkannz (item B3 of the analysis on card tsk-xgtzhy14nz2b, from the load test of 0.1.2 recorded 2026-12-04: a held bell call 145.5 statements in the mixed run against 128 idle, the difference about 1.5 woken looks per wait); `notifications/bell_wake.py`, `events.notice`, `events.parse_notice`, `longpoll.Registry.notify`, `wakeups.handle`; `tests/test_bell_wake_filter.py`; implementation session, 2026-12-04
+**See:** replicas.md#wake-ups-cross-pods-through-notify-sent-in-the-writing-transaction-one-listen-connection-per-pod — 387c2409-1c68-4bf8-a9a0-8a56a4002545 — as of 2026-12-04
+**See:** notifications.md#a-held-long-poll-looks-past-the-moved-heads-before-it-derives-again — e98b2d42-4d1d-4cbe-89a8-4793db05205a — as of 2026-12-04
+**See:** notifications.md#a-waiting-claim-request-counts-in-its-confirmers-inbox-by-the-lists-own-rule-and-its-settlement-answers-a-held-call — 2e119c89-d60b-43a1-b53f-f25744bb5a0c — as of 2026-12-04
+**Revisit when:** the held bell's look stops reading the rows past its seen positions when only they moved; a kind on `listing.QUIET_KINDS` comes to move something a held bell answers on (then its writer passes `moves_bell_counts`, or the kind leaves the list); the derive comes to read a message by anything but its `notification_recipient` rows; every replica in service reads the mark and the payload can take a plainer form; the bell's wakes still show in a load test (then the verdict per human, below)
+
+Every event of a human's member projects woke every held bell of that human (point 5 of
+387c2409), and each wake cost a look that then found the move quiet (e98b2d42); the analysis
+counted about 12 statements per such look on 0.1.2, before the look became one statement
+(card tsk-03bdryjrp9bt, on which this change builds). Now `events.emit` asks once per event whether it wakes bells
+(`notifications.bell_wake.wakes`) and a held bell stays asleep for one that does not. An event
+wakes no bell when its kind is on `listing.QUIET_KINDS`, the kinds the look itself passes over
+(today the card and note events, checkpoints, session events, and placement, probe and link
+observations), or when it is a message that names no
+human, neither as a chat's addressee nor in a mention (no `notification_recipient` row, the
+rows the derive reads its messages by). Every other kind wakes, a kind added later included.
+The verdict is one per event, the same for every bell of the project: a message that names
+one human wakes the bells of the project's other humans too, whose look then finds it quiet.
+
+The verdict reaches the bells two ways. In the writing process it is a field of the
+`WakeHint` (`bell`). To the other replicas it is a mark on the notice: the payload stays
+`<project_id>:<seq>`, and the seq is written with a leading `0` when the event wakes no bell
+(`events.notice`). A replica that does not know the mark reads `0412` as 412 and wakes every
+waiter, as it did before; a payload written by such a replica has no mark and wakes the bells
+here. So replicas of both releases run side by side during a rolling update with no wake lost
+in either direction. The mark names nobody and nothing that happened. A payload's number is
+read only when a `bigint` column can hold it, with one digit more for the mark
+(`events.bigint`), here and in the supersede and forget notices: a digit string past Python's
+limit for `int()` raised in the listener, which then reconnected and woke every wait of the
+process (review of this change). Every waiter that is no
+bell (an events wait, a runner's stream, a device-code wait) wakes for a marked notice as for
+an unmarked one.
+
+One write is outside the list's knowledge: a claim request's confirmation writes
+`task_claimed` and `task_updated`, both quiet kinds, and lowers `counts.inbox` of the
+confirmers, on which a held bell answers (§18.2, 2e119c89). Its `task_claimed` is written
+with `emit(moves_bell_counts=True)` and wakes the bells. A decline needs nothing: its
+`claim_declined` is on no list.
+
+What the filter leaves as it was: the human's own rows still ring `maity_bell`, a bell still
+looks once right after it registers and at its safety re-check or deadline, and SQLite and
+MariaDB still poll.
+
+The filter rests on the look reading the rows past its seen positions whenever they moved,
+not only when an item head moved (`routes/notifications.py` `unchanged`, card
+tsk-03bdryjrp9bt). A cover or a role change wakes the bell and moves no item head; before,
+the agents' chatter after it woke the bell again and that look found the change. That chatter
+wakes nothing now, so the look the change itself causes has to read it.
+
+**Reason:** the wake is where the cost starts: a look that is never made costs nothing, where
+a cheaper look still runs once per event and bell. Using the look's own list means the wake
+and the look cannot disagree about a kind: whatever the wake passes over, the look would have
+found quiet. The list names what is passed over, so a kind nobody listed wakes, and
+`tests/test_bell_wake_filter.py` fails when a notification kind (`items.EVENT_KINDS`) would
+wake no bell.
+
+**Rejected alternatives:**
+- **A list of the kinds that wake (the notification kinds alone):** shortest to state, but a
+  cover, a role, a membership's trust or a chat's participants changes which older rows are
+  the human's items, and a new kind would wake nobody until someone remembered the list; such
+  changes would show only at the safety re-check.
+- **A suffix or a third field on the payload:** a replica of the release before reads
+  `<project>:<seq>` with the seq as digits and drops anything else with a warning, so during a
+  rolling update its events waits would miss every marked event until their fallback.
+- **A second channel for the events that wake bells:** one more statement on every such
+  write, and a new replica's bells would hear nothing of what an old replica writes during an
+  update.
+- **The verdict per human (the recipients' hashes on the notice, or `maity_bell` rung per
+  reached human):** it would also spare the bells of the humans a message does not name, but
+  the payload grows with the audience, and ringing per human was rejected in 387c2409 for
+  resolving every audience twice. Messages that name a human are rare beside the
+  traffic the filter removes.
+- **Debouncing the look for a few seconds after a wake:** it delays every notification by
+  that time and, at the measured rate, joins about one wake in ten.
 
 ## Nonces in an UNLOGGED table claimed by INSERT … ON CONFLICT DO NOTHING
 
@@ -577,7 +695,7 @@ hub has to keep.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the card's scope (tsk-enpbgadqgmbr: "a command or documented step that copies the existing files from the volume into the bucket, idempotent"), the coordinator's request of 2026-11-03 for a one-off copy that checks the digest, the operator's question of 2026-11-03 whether the hub would read through instead, the reviews of #1282 on 2026-11-03 (an overwritten object, an unreadable folder, deleted attachments copied back, what the check after a put compares, a deletion while the hub still serves from the volume); `attachment_store.copy_local_to_s3`, `cli._copy_to_s3`
+**Source:** the card's scope (tsk-enpbgadqgmbr: "a command or documented step that copies the existing files from the volume into the bucket, idempotent"), the coordinator's request of 2026-11-03 for a one-off copy that checks the digest, the operator's question of 2026-11-03 whether the hub would read through instead, the reviews of #1282 on 2026-11-03 (an overwritten object, an unreadable folder, deleted attachments copied back, what the check after a put compares, a deletion while the hub still serves from the volume); the lead's decision on tsk-8axntrksjmwx (2026-12-06: the copy enforces the upload's cap and stays, since self-hosted hubs may still move from a volume to a bucket); `attachment_store.copy_local_to_s3`, `cli._copy_to_s3`
 **Revisit when:** a deployment's volume is too large to copy while the hub serves, or a second migration (between buckets) is needed
 **See:** replicas.md#attachments-move-to-s3-compatible-object-storage — a70d7269-a0a9-45aa-94c5-54715f112c10 — as of 2026-11-03
 
@@ -609,7 +727,10 @@ the last run left it: one more run with `--apply` cleans it, or the bucket's pre
 upload past its 24 hours that the sweep has not removed yet still has its row and is copied;
 once the hub's sweep has expired the row, the object has no row and goes like any other. After each put one HEAD
 compares the size and the metadata the put wrote, not the bytes: reading every object back would
-double the traffic. Each file is read whole, at most `FILE_CAP` like an upload. A folder no
+double the traffic. Each file is read whole, at most the cap an upload has (`ATTACHMENT_CAP`,
+10 MiB): its size is checked on the open file before a byte is read, and a larger file, or one
+that grows past the cap while it is read, is not copied but counted as failed and named in the
+log by its key; no upload could have stored it, and once in the bucket the hub would serve it. A folder no
 project has (`lost+found` on an ext4 volume) is left alone before its keys are read, as the sweep
 does, and named in the log: counted as failed, it ended every clean run with exit 1. A project's
 folder or a file the pod cannot read counts as failed, and the copy goes on.
@@ -639,6 +760,8 @@ bucket is what the hub serves.
   path two removals; the copy's own clean-up reaches the same state at each run.
 - **Comparing by the ETag:** it is an MD5 of the bytes only for a single-part upload without
   server-side encryption by a managed key, which not every bucket guarantees.
+- **Removing the copy once production serves from the bucket:** self-hosted hubs
+  may still move from a volume to a bucket, and the copy is their way there (2026-12-06).
 
 ## Connections: a per-pod pool sized to the database, PgBouncer only in session mode until prepared statements are off
 
@@ -976,7 +1099,8 @@ only about processes.
 - **What stays per process** is what stays per pod (the "Weaker" list at the top): caches,
   `registration.DROPPED`, the forge budget's in-flight count, the stats. An isolation ends the
   isolated agent's waits at once in the process that ran it; a wait held by another process
-  ends at its next read, within the two-second fallback.
+  ends at its next read: the isolation's event wakes it, else the fallback (2 s, or the 20 s
+  safety re-check while that process listens, 387c2409 point 2).
 - A worker that dies leaves its `hub_pod` row until it goes stale, as a dead pod does; the
   supervisor starts a new one. uvicorn's SIGTTIN adds a process past `MAITY_WORKERS` and past
   the pool's split: not a way to scale the hub.

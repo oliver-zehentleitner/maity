@@ -325,7 +325,7 @@ def test_claude_code_grant(tmp_path: Path) -> None:
     assert strict["enabled"] and strict["failIfUnavailable"]
     assert strict["allowUnsandboxedCommands"] is False
     assert strict["autoAllowBashIfSandboxed"] is False  # the allowlist still decides
-    assert strict["filesystem"]["denyRead"][0].endswith("/.git/maity")
+    assert strict["filesystem"]["denyRead"][-1].endswith("/.git/maity")  # last, by design
     sandboxed = str(tmp_path / "s" / "ws" / "maity" / "agent-3" / ".git")
     assert strict["filesystem"]["denyWrite"] == [
         f"{sandboxed}/{name}"
@@ -1675,10 +1675,295 @@ def test_claude_code_denies_reading_the_runner_state_and_home_secrets(tmp_path: 
     ctx = context(tmp_path, private=secrets, workspaces=tmp_path / "ws", sandbox=True)
     fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
     deny = fs["denyRead"]
-    assert deny == [f"{ctx.clone}/.git/maity", *(str(p) for p in secrets)]
-    assert str(tmp_path / "ws") not in deny  # it holds the clone; see the context entry
+    # The workspaces root first, the clone's own state directory last (the tests below).
+    assert deny == [str(tmp_path / "ws"), *(str(p) for p in secrets), f"{ctx.clone}/.git/maity"]
     # Not writable either: the runner's files on the agents' side are among them (S201/S202).
     assert all(str(p) in fs["denyWrite"] for p in secrets)
+
+
+def _rooted(tmp_path: Path, **overrides: Any) -> adapters.Context:
+    """A sandboxed Claude Code placement as the supervisor starts one: its clone under the
+    workspaces root, its scratch under the root's holder."""
+    ws = tmp_path / "ws"
+    data: dict[str, Any] = {
+        "sandbox": True, "workspaces": ws, "scratch": ws / ".scratch" / "maity" / "plc-0003",
+    }  # fmt: skip
+    data.update(overrides)
+    return context(tmp_path, **data)
+
+
+def _under(path: Path, parents: list[str]) -> bool:
+    return any(path == Path(p) or Path(p) in path.parents for p in parents)
+
+
+def test_claude_code_reads_its_own_clone_and_scratch_under_the_workspaces_root_only(
+    tmp_path: Path,
+) -> None:
+    """tsk-667qbcp9ea4e: the workspaces root is denied for reading only, and exactly the
+    clone, the own scratch and the own TMPDIR are opened again inside what is denied."""
+    ws = tmp_path / "ws"
+    ctx = _rooted(tmp_path)
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    assert str(ws) in fs["denyRead"] and str(ws) not in fs["denyWrite"]
+    assert fs["allowRead"] == [str(ctx.clone), str(ctx.scratch)]
+    # With a short TMPDIR of its own under the per-user parent: that `tmp` as well.
+    parent = Path("/tmp/maity-scratch-1002")  # noqa: S108 - a path only
+    deep = ws / ".scratch" / "maity" / ("p" * 80)
+    own = parent / ("a" * 32) / "tmp"
+    ctx = _rooted(tmp_path / "t", workspaces=ws, clone=ws / "maity" / "agent-3", scratch=deep,
+                  tmpdir=own, tmp_scratch_parent=parent)  # fmt: skip
+    assert adapters.session_tmpdir(ctx) == own
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    assert fs["allowRead"] == [str(ctx.clone), str(deep), str(own)]
+    assert str(ws) not in fs["denyWrite"]
+
+
+def test_the_own_state_directory_is_denied_after_the_root_and_never_opened_again(
+    tmp_path: Path,
+) -> None:
+    """tsk-667qbcp9ea4e: the order of denyRead is deliberate. The root comes first and the
+    clone's own `.git/maity` last, after every other entry, so that its deny applies inside
+    the clone opened again; it is denied for writing too, and no opened path is it or lies
+    inside it."""
+    other = tmp_path / "ws" / "maity" / "agent-4" / ".git" / "maity"
+    ctx = _rooted(tmp_path, private=(tmp_path / "st", other))
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    own = f"{ctx.clone}/.git/maity"
+    deny = fs["denyRead"]
+    assert deny[0] == str(tmp_path / "ws") and deny[-1] == own
+    assert deny.index(str(tmp_path / "ws")) < deny.index(str(other)) < deny.index(own)
+    assert deny.count(own) == 1 and own in fs["denyWrite"]
+    for opened in (*fs["allowRead"], *fs["allowWrite"]):
+        assert not _under(Path(opened), [own]), opened
+    # The entries by name stay beside the root.
+    assert {str(tmp_path / "st"), str(other)} <= set(deny)
+
+
+def test_a_clone_made_after_the_settings_were_built_is_under_a_denied_path_only(
+    tmp_path: Path,
+) -> None:
+    """tsk-667qbcp9ea4e: a clone that does not exist when the settings are built, in the
+    same project or in a new one, lies under a path denied for reading and under none opened
+    again."""
+    ctx = _rooted(tmp_path)
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    ws = tmp_path / "ws"
+    for later in (ws / "maity" / "agent-9", ws / "new-project" / "agent-1"):
+        for path in (later, later / ".git" / "maity", later / "README.md"):
+            assert _under(path, fs["denyRead"]), path
+            assert not _under(path, fs["allowRead"]), path
+            assert not _under(path, fs.get("allowWrite", [])), path
+
+
+def test_the_reopened_clone_is_named_for_writing_only_by_the_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether the clone opened again needs a write allow is the live probe's to decide
+    (CLONE_IN_ALLOW_WRITE): off, allowWrite is the scratch and the own TMPDIR as before."""
+    ctx = _rooted(tmp_path)
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    assert fs["allowWrite"] == [str(ctx.scratch)]
+    monkeypatch.setattr(adapters, "CLONE_IN_ALLOW_WRITE", True)
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    assert fs["allowWrite"] == [str(ctx.clone), str(ctx.scratch)]
+    assert str(tmp_path / "ws") not in fs["denyWrite"]
+
+
+def test_a_sandboxed_claude_code_start_is_refused_where_the_root_cannot_be_hidden(
+    tmp_path: Path,
+) -> None:
+    """tsk-667qbcp9ea4e: the root is hidden only where nothing the session's commands need
+    lies under it; otherwise the start is refused, with the cause for the log."""
+    ws = tmp_path / "ws"
+    assert adapters.root_refusal(_rooted(tmp_path / "ok")) is None
+    assert adapters.read_rules(_rooted(tmp_path / "ok2")) == adapters.ROOT_RULES
+    cases: dict[str, dict[str, Any]] = {
+        "the agents' home": {"agents_home": ws / "home"},
+        "the agent_path entry": {"agent_path": f"/usr/bin:{ws / 'bin'}"},
+        "the harness binary": {"binary": str(ws / "tools" / "claude")},
+        "the Keep the Why skill": {"skill": ws / "skills" / "keep-the-why"},
+        "the dev venv": {"venvs": (ws / "venvs" / "a",)},
+    }
+    for number, (what, extra) in enumerate(cases.items()):
+        ctx = _rooted(tmp_path / str(number), workspaces=ws, clone=ws / "maity" / "agent-3",
+                      scratch=ws / ".scratch" / "maity" / "plc-0003", **extra)  # fmt: skip
+        why = adapters.root_refusal(ctx)
+        assert why is not None and what in why and "not started" in why, what
+        assert not adapters.hides_root(ctx) and adapters.read_rules(ctx) is None
+        # The settings of such a context name no root and open no clone: nothing half-built.
+        fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+        assert str(ws) not in fs["denyRead"] and str(ctx.clone) not in fs.get("allowRead", [])
+    # A root that is not known for the target, or one the clone does not lie under.
+    unknown = adapters.root_refusal(_rooted(tmp_path / "u", workspaces=None))
+    assert unknown is not None and "not known" in unknown
+    apart = adapters.root_refusal(_rooted(tmp_path / "a", workspaces=tmp_path / "elsewhere"))
+    assert apart is not None and "does not lie under" in apart
+    # What lies in the clone or the scratch is opened again with them: no refusal.
+    inside = _rooted(tmp_path / "i", workspaces=ws, clone=ws / "maity" / "agent-3",
+                     scratch=ws / ".scratch" / "maity" / "plc-0003",
+                     agent_path=str(ws / "maity" / "agent-3" / "bin"))  # fmt: skip
+    assert adapters.root_refusal(inside) is None
+    # Outside the root: the usual layout, a home that holds the root.
+    usual = _rooted(tmp_path / "h", workspaces=ws, clone=ws / "maity" / "agent-3",
+                    scratch=ws / ".scratch" / "maity" / "plc-0003", agents_home=tmp_path,
+                    agent_path="/usr/local/bin:/usr/bin:/bin")  # fmt: skip
+    assert adapters.root_refusal(usual) is None
+
+
+@pytest.mark.parametrize("harness_id", ["codex", "antigravity", "opencode", "stub"])
+def test_only_a_sandboxed_claude_code_start_is_refused_for_the_root(
+    tmp_path: Path, harness_id: str
+) -> None:
+    """The other harnesses, and Claude Code without its sandbox, are not refused and carry no
+    read rules in their record."""
+    ws = tmp_path / "ws"
+    ctx = context(tmp_path, harness_id, sandbox=True, workspaces=ws, agents_home=ws / "home")
+    assert adapters.root_refusal(ctx) is None and adapters.read_rules(ctx) is None
+    bare = context(tmp_path / "c", sandbox=False, workspaces=ws, agents_home=ws / "home")
+    assert adapters.root_refusal(bare) is None and adapters.read_rules(bare) is None
+
+
+def test_a_root_on_an_ssh_host_is_denied_as_given_and_never_resolved_here(
+    tmp_path: Path,
+) -> None:
+    """An ssh host's paths are the host's: the root is denied as the configuration names it,
+    and what the session needs is compared as given, not resolved on this machine."""
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path)  # would resolve away on this machine
+    ws = link / "srv" / "ws"
+    ssh = Ssh(name="h1", address="h1.example", login="agent", known_hosts=tmp_path / "known")
+    assert not ssh.here
+    ctx = _rooted(tmp_path, workspaces=ws, clone=ws / "maity" / "agent-3",
+                  scratch=ws / ".scratch" / "maity" / "plc-0003", as_user=ssh,
+                  agents_home=link / "home" / "agent", agent_path="/usr/bin:/bin")  # fmt: skip
+    assert adapters.root_refusal(ctx) is None
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    assert fs["denyRead"][0] == str(ws) and fs["allowRead"][0] == str(ctx.clone)
+    hidden = dataclasses.replace(ctx, agents_home=ws / "home")
+    assert adapters.root_refusal(hidden) is not None
+
+
+def test_a_parent_segment_in_a_path_is_folded_before_it_is_compared_with_the_root(
+    tmp_path: Path,
+) -> None:
+    """A `..` segment is folded by the path's text before the comparison, on an ssh host too,
+    where nothing is resolved: a directory that reaches the root through `..` lies under it,
+    one that leaves the root through `..` does not, and the same holds for the clone and for a
+    root given with such a segment. The log line names the path as it was given."""
+    assert adapters.folded(Path("/opt/../srv/ws/bin")) == Path("/srv/ws/bin")
+    assert adapters.folded(Path("/srv/ws/./a/../b")) == Path("/srv/ws/b")
+    root = Path("/srv/ws")
+    needs = [("the agent_path entry", Path("/opt/../srv/ws/bin"))]
+    assert adapters.lying_under(root, needs) == ["the agent_path entry /opt/../srv/ws/bin"]
+    assert adapters.lying_under(Path("/srv/x/../ws"), [("it", Path("/srv/ws/bin"))])
+    assert adapters.lying_under(root, [("it", Path("/srv/ws/../tools/bin"))]) == []
+    reopened = [Path("/srv/ws/p/../p/agent-1")]
+    assert adapters.lying_under(root, [("it", Path("/srv/ws/p/agent-1/bin"))], reopened) == []
+    assert adapters.lying_under(root, [("it", Path("/srv/ws/p/agent-1/../agent-2"))], reopened)
+    ssh = Ssh(name="h1", address="h1.example", login="agent", known_hosts=tmp_path / "known")
+    ctx = _rooted(tmp_path, workspaces=root, clone=root / "maity" / "agent-3",
+                  scratch=root / ".scratch" / "maity" / "plc-0003", as_user=ssh,
+                  agents_home=Path("/home/agent"), agent_path="/usr/bin:/bin")  # fmt: skip
+    assert adapters.root_refusal(ctx) is None
+    dotted = dataclasses.replace(ctx, agent_path="/usr/bin:/opt/../srv/ws/bin")
+    why = adapters.root_refusal(dotted)
+    assert why is not None and "the agent_path entry /opt/../srv/ws/bin" in why
+    assert not adapters.hides_root(dotted)
+    leaving = dataclasses.replace(ctx, agent_path="/usr/bin:/srv/ws/../tools/bin")
+    assert adapters.root_refusal(leaving) is None
+    apart = adapters.root_refusal(dataclasses.replace(ctx, clone=root / ".." / "other" / "a"))
+    assert apart is not None and "does not lie under" in apart
+    # On this machine the same, beside the resolved form.
+    here = _rooted(tmp_path / "here", agent_path=f"/usr/bin:{tmp_path}/none/../here/ws/bin")
+    why = adapters.root_refusal(here)
+    assert why is not None and "/none/../here/ws/bin" in why
+
+
+def test_two_leading_slashes_in_a_path_are_compared_as_one(tmp_path: Path) -> None:
+    """POSIX keeps exactly two leading slashes apart from one, and nothing is resolved on an
+    ssh host, so the comparison takes them as one: a need given as `//srv/ws/bin` lies under
+    the root `/srv/ws`, and a root given as `//srv/ws` holds a need under `/srv/ws`. A path
+    outside the root stays allowed, and the log line names the path as it was given."""
+    assert adapters.folded(Path("//srv/ws/bin")) == Path("/srv/ws/bin")
+    assert adapters.folded(Path("//srv/x/../ws")) == Path("/srv/ws")
+    assert adapters.folded(Path("//")) == Path("/")
+    root = Path("/srv/ws")
+    needs = [("the agent_path entry", Path("//srv/ws/bin"))]
+    assert adapters.lying_under(root, needs) == ["the agent_path entry //srv/ws/bin"]
+    assert adapters.lying_under(Path("//srv/ws"), [("it", Path("/srv/ws/bin"))])
+    assert adapters.lying_under(Path("//srv/ws"), [("it", Path("/srv/ws"))])
+    assert adapters.lying_under(root, [("it", Path("//srv/tools/bin"))]) == []
+    assert adapters.lying_under(Path("//srv/ws"), [("it", Path("/srv/tools/bin"))]) == []
+    reopened = [Path("//srv/ws/p/agent-1")]
+    assert adapters.lying_under(root, [("it", Path("/srv/ws/p/agent-1/bin"))], reopened) == []
+    ssh = Ssh(name="h1", address="h1.example", login="agent", known_hosts=tmp_path / "known")
+    ctx = _rooted(tmp_path, workspaces=root, clone=root / "maity" / "agent-3",
+                  scratch=root / ".scratch" / "maity" / "plc-0003", as_user=ssh,
+                  agents_home=Path("/home/agent"), agent_path="/usr/bin:/bin")  # fmt: skip
+    assert adapters.root_refusal(ctx) is None
+    doubled = dataclasses.replace(ctx, agent_path="/usr/bin://srv/ws/bin")
+    why = adapters.root_refusal(doubled)
+    assert why is not None and "the agent_path entry //srv/ws/bin" in why
+    assert not adapters.hides_root(doubled)
+    # The root given with two slashes: the clone still lies under it, and so does the need.
+    given = dataclasses.replace(ctx, workspaces=Path("//srv/ws"))
+    assert adapters.root_refusal(given) is None
+    under = adapters.root_refusal(dataclasses.replace(given, agent_path="/usr/bin:/srv/ws/bin"))
+    assert under is not None and "the agent_path entry /srv/ws/bin" in under
+    outside = dataclasses.replace(ctx, agent_path="/usr/bin://srv/tools/bin")
+    assert adapters.root_refusal(outside) is None
+
+
+def test_codex_agy_and_opencode_settings_do_not_change_with_the_claude_code_root_rules(
+    tmp_path: Path,
+) -> None:
+    """tsk-667qbcp9ea4e changes Claude Code's settings alone: Codex's profile hides the root
+    and opens the clone as before, agy's denies are the clone's state directory and the private
+    paths as before, and opencode's configuration names no path of the root."""
+    ws = tmp_path / "ws"
+    secrets = (tmp_path / "st", tmp_path / "home" / ".ssh")
+    codex = context(tmp_path / "x", "codex", sandbox=True, private=secrets, workspaces=ws,
+                    clone=ws / "maity" / "agent-3")  # fmt: skip
+    fs = tomllib.loads(adapters.codex_config(codex))["permissions"]["maity"]["filesystem"]
+    assert fs == {
+        str(ws): "none", **{str(p): "none" for p in secrets},
+        str(codex.clone): "write", str(codex.clone / ".git"): "write",
+        str(codex.clone / ".git" / "hooks"): "read", str(codex.clone / ".git" / "config"): "read",
+    }  # fmt: skip
+    folder = ws / "maity" / "agent-3"
+    agy = context(tmp_path / "g", "antigravity", sandbox=True, private=secrets, workspaces=ws,
+                  clone=folder / "repo", folder=folder)  # fmt: skip
+    deny = adapters.antigravity_settings(agy)["permissions"]["deny"]
+    files = [rule for rule in deny if rule.startswith(("read_file(", "write_file("))]
+    git = agy.clone / ".git"
+    assert files == [
+        *(f"{tool}({path})" for path in (git / "maity", *secrets)
+          for tool in ("read_file", "write_file")),
+        *(f"write_file({git / name})" for name in adapters.GIT_PROTECTED),
+    ]  # fmt: skip
+    assert not any(f"({ws})" in rule for rule in deny)
+    opencode = context(tmp_path / "o", "opencode", sandbox=True, private=secrets, workspaces=ws,
+                       clone=ws / "maity" / "agent-3")  # fmt: skip
+    assert json.dumps(str(ws))[1:-1] + '"' not in json.dumps(adapters.opencode_config(opencode))
+
+
+def test_maitys_own_state_in_the_home_is_private_where_maity_runs_outside_the_sandbox(
+    tmp_path: Path,
+) -> None:
+    """`~/.local/state/maity` is among the private paths of a harness whose `maity` runs
+    outside its sandbox (Claude Code), and of no other: Codex's `maity` runs inside its sandbox
+    and reads the home's own file there."""
+    home, clone = tmp_path / "home", tmp_path / "ws" / "p" / "agent-3"
+    kept = home / ".local" / "state" / "maity"
+    assert supervisor.MAITY_HOME_STATE == (".local/state/maity",)
+    assert kept in supervisor.private_paths(None, home, clone, maity_outside=True)
+    assert kept not in supervisor.private_paths(None, home, clone)
+    assert supervisor.MAITY_OUTSIDE_HARNESSES == ("claude-code",)
+    # A directory entry is denied like the file entries: whole, for reading and writing.
+    private = supervisor.private_paths(None, home, clone, maity_outside=True)
+    ctx = context(tmp_path, sandbox=True, private=private)
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    assert str(kept) in fs["denyRead"] and str(kept) in fs["denyWrite"]
 
 
 def test_other_clones_credentials_are_private_as_they_stand_at_start(tmp_path: Path) -> None:
@@ -1798,6 +2083,8 @@ def test_launch_records_the_repository_and_the_runners_path_for_a_grant_with_pul
     assert not (ctx.clone / ".git" / "maity" / "pull_requests").exists()
     assert launch.argv[-1] == adapters.START_PROMPT + SANDBOXED + adapters.PULL_REQUEST_PROMPT
     assert "maity gh pr create" in adapters.PULL_REQUEST_PROMPT
+    # tsk-m7vpf3b3zfss: the open pull requests are listed through maity too, never gh.
+    assert "`maity gh pr list`" in launch.argv[-1]
 
 
 def test_without_pull_requests_the_record_is_empty_and_the_prompt_silent(
@@ -1826,6 +2113,7 @@ def test_codex_gets_no_pull_requests_record_and_no_word_of_maity_gh(
     ctx = context(tmp_path, "codex", grant=PULLS, placement=placed)
     assert adapters.pull_requests_record(ctx) == ""
     assert "maity gh" not in adapters._sandbox_prompt(ctx)
+    assert "pr list" not in adapters._sandbox_prompt(ctx)
     assert adapters.codex_left_out(PULLS) == [
         "allow 'make test' is not applied to codex: Codex has no command allowlist, so every"
         " command runs in its sandbox, listed or not (refused without the sandbox)",

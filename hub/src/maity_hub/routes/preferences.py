@@ -34,6 +34,10 @@ class IncludeIn(Strict):
     include: bool
 
 
+class DiscussFirstIn(Strict):
+    discuss_first: bool
+
+
 class ProposalIn(Strict):
     markdown: str = Field(max_length=16384)
     base_version: int = Field(ge=0)
@@ -65,7 +69,11 @@ def _mine(conn: Connection, human_id: str) -> dict[str, Any]:
         {"slug": r.slug, "full_name": f"{r.handle}/{r.slug}", "include": r.preferences_include}
         for r in rows
     ]
-    return {**shown, "projects": projects}
+    return {
+        **shown,
+        "discuss_first": preferences.discuss_first_of(conn, human_id),
+        "projects": projects,
+    }
 
 
 def load_preferences(conn: Connection, human_id: str) -> dict[str, Any]:
@@ -97,6 +105,18 @@ def put_mine(body: PreferencesIn, request: Request, caller: AnyCaller) -> JSONRe
             base_version=body.base_version,
             actor_of=caller.actor,
         )
+        return idempotency.Outcome(200, "preferences", human_id, _mine(conn, human_id))
+
+    return idempotency.run(engine_of(request), request, caller, action)
+
+
+@router.patch("/me/preferences")
+def patch_mine(body: DiscussFirstIn, request: Request, caller: AnyCaller) -> JSONResponse:
+    """The "discuss first" switch (§19.4): no new version, since the text is unchanged."""
+    human_id = _human(caller)
+
+    def action(conn: Connection) -> idempotency.Outcome:
+        preferences.set_discuss_first(conn, human_id, body.discuss_first, caller.actor)
         return idempotency.Outcome(200, "preferences", human_id, _mine(conn, human_id))
 
     return idempotency.run(engine_of(request), request, caller, action)

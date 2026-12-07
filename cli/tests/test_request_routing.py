@@ -9,6 +9,7 @@ import fakehub
 import pytest
 
 from maity import cli
+from maity import session as session_module
 
 BASE = "/api/v1/projects/oliver/maity/requests/req-4"
 REQUEST = {"id": "req-4", "status": "open", "title": "Review \u202ethis\x85 request"}
@@ -34,7 +35,7 @@ def test_forward_resolves_the_target_and_posts_once(
     argv = ["request", "forward", "req-4", "--to", target]
     if reason is not None:
         argv += ["--reason", reason]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     writes = [s for s in fake.signed() if s.method == "POST"]
     assert len(writes) == 1
     assert writes[0].json() == {"to": resolved, **({} if reason is None else {"reason": reason})}
@@ -46,7 +47,7 @@ def test_claim_posts_an_empty_body_once(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("POST", f"{BASE}/claim")] = lambda s: (200, REQUEST)
-    assert cli.main(["request", "claim", "req-4"]) == cli.EXIT_OK
+    assert cli.main(["request", "claim", "req-4"]) == session_module.EXIT_OK
     assert len(fake.signed()) == 1
     assert fake.signed()[0].json() == {}
     assert fake.signed()[0].headers.get("idempotency-key")
@@ -61,7 +62,7 @@ def test_json_preserves_the_answer_and_escapes_terminal_controls(
     argv = ["request", action, "req-4", "--json"]
     if action == "forward":
         argv += ["--to", "trust:admin"]
-    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert out.isascii() and json.loads(out) == REQUEST
 
@@ -93,7 +94,7 @@ def test_hub_refusals_are_preserved_without_another_write(
     argv = ["request", action, "req-4"]
     if action == "forward":
         argv += ["--to", "trust:admin"]
-    assert cli.main(argv) == cli.EXIT_ERROR
+    assert cli.main(argv) == session_module.EXIT_ERROR
     assert f"{code}: {reason}" in capsys.readouterr().err
     assert [s.path for s in fake.signed() if s.method == "POST"] == [path]
 
@@ -112,11 +113,11 @@ def test_missing_or_inapplicable_arguments_send_nothing(
 ) -> None:
     with pytest.raises(SystemExit) as exited:
         cli.main(["request", *argv])
-    assert exited.value.code == cli.EXIT_USAGE
+    assert exited.value.code == session_module.EXIT_USAGE
     assert fake.signed() == []
 
 
 def test_an_empty_forwarding_reason_sends_nothing(joined: Path, fake: fakehub.FakeHub) -> None:
     argv = ["request", "forward", "req-4", "--to", "trust:admin", "--reason", " "]
-    assert cli.main(argv) == cli.EXIT_USAGE
+    assert cli.main(argv) == session_module.EXIT_USAGE
     assert fake.signed() == []

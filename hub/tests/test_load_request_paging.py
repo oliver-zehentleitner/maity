@@ -18,7 +18,6 @@ from __future__ import annotations
 import os
 import statistics
 import time
-import tracemalloc
 from collections.abc import Callable
 from typing import Any
 
@@ -28,6 +27,7 @@ from sqlalchemy import Engine, insert, select
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import count_ok, peak_kib
 from tests.test_overview import Person, jour_fixe_rounds, listed_open, person, seed_requests
 
 pytestmark = pytest.mark.load
@@ -42,27 +42,6 @@ STATEMENTS_MAX = 25
 # `GET /requests` per page for a caller in three projects: O(projects), whatever UNIT is
 # (40 on the old path, 33 to 35 paged in SQL, at 1000 requests per project on SQLite).
 ALL_STATEMENTS_MAX = 45
-
-
-def _statements(engine: Engine, call: Callable[[], Any]) -> int:
-    from tests.statements import listening
-
-    sent: list[str] = []
-    with listening(engine, lambda *a: sent.append(a[2])):
-        response = call()
-    assert response.status_code == 200, response.text
-    return len(sent)
-
-
-def _peak_kib(call: Callable[[], Any]) -> int:
-    tracemalloc.start()
-    try:
-        response = call()
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert response.status_code == 200, response.text
-    return peak // 1024
 
 
 def _quantiles(times: list[float]) -> tuple[float, float]:
@@ -149,19 +128,19 @@ def test_request_list_timing(make_client: ClientFactory, migrated: Engine) -> No
     shown: dict[str, Any] = {"engine": migrated.dialect.name, "requests": UNIT, "rounds": ROUNDS}
     over_budget = []
     for name, call in reads.items():
-        sent = _statements(migrated, call)
+        sent = count_ok(migrated, call)
         shown[name] = {
             "statements": sent,
-            "peak_kib": _peak_kib(call),
+            "peak_kib": peak_kib(call),
             "p50_p95_ms": _quantiles(_timed(call, ROUNDS)),
         }
         if sent > STATEMENTS_MAX:
             over_budget.append((name, sent))
-    statements = _statements(migrated, walk)
+    statements = count_ok(migrated, walk)
     shown["owner_all_walk_200"] = {
         "pages": walk.pages,
         "statements": statements,
-        "peak_kib": _peak_kib(walk),
+        "peak_kib": peak_kib(walk),
         "p50_p95_ms": _quantiles(_timed(walk, max(1, ROUNDS // 4))),
     }
     if statements > STATEMENTS_MAX * walk.pages:
@@ -231,19 +210,19 @@ def test_all_requests_timing(make_client: ClientFactory, migrated: Engine) -> No
     shown: dict[str, Any] = {"engine": migrated.dialect.name, "requests": 3 * UNIT}
     over_budget = []
     for name, call in reads.items():
-        sent = _statements(migrated, call)
+        sent = count_ok(migrated, call)
         shown[name] = {
             "statements": sent,
-            "peak_kib": _peak_kib(call),
+            "peak_kib": peak_kib(call),
             "p50_p95_ms": _quantiles(_timed(call, ROUNDS)),
         }
         if sent > ALL_STATEMENTS_MAX:
             over_budget.append((name, sent))
-    statements = _statements(migrated, walk)
+    statements = count_ok(migrated, walk)
     shown["all_walk_200"] = {
         "pages": walk.pages,
         "statements": statements,
-        "peak_kib": _peak_kib(walk),
+        "peak_kib": peak_kib(walk),
         "p50_p95_ms": _quantiles(_timed(walk, max(1, ROUNDS // 4))),
     }
     if statements > ALL_STATEMENTS_MAX * walk.pages:
@@ -288,7 +267,7 @@ def test_all_requests_selective_asker(make_client: ClientFactory, migrated: Engi
             conn.execute(insert(t.request), rows)
         added = backlog
         assert read().json()["items"] == []  # the asker asked none of them
-        sent.append(_statements(migrated, read))
+        sent.append(count_ok(migrated, read))
         shown[f"backlog_{backlog}"] = {
             "statements": sent[-1],
             "p50_p95_ms": _quantiles(_timed(read, ROUNDS)),

@@ -212,6 +212,24 @@ def _announce(
         )
 
 
+def discuss_first_of(conn: Connection, human_id: str) -> bool:
+    """The human's "discuss first" switch (§19.4): false for a new account."""
+    return bool(
+        conn.execute(select(t.human.c.discuss_first).where(t.human.c.id == human_id)).scalar()
+    )
+
+
+def set_discuss_first(conn: Connection, human_id: str, on: bool, actor_of: Any) -> None:
+    """`PATCH /me/preferences` `{discuss_first}`: no new version, since the text is unchanged;
+    a change emits `preferences_changed` with `{human_id, discuss_first}`, to the audience of a
+    change of the text."""
+    conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
+    if discuss_first_of(conn, human_id) == on:
+        return
+    conn.execute(update(t.human).where(t.human.c.id == human_id).values(discuss_first=on))
+    _announce(conn, human_id, {"human_id": human_id, "discuss_first": on}, actor_of)
+
+
 def switch(conn: Connection, membership: Any, include: bool, actor: Any) -> None:
     """`PUT /me/preferences/projects/{slug}`: the project reads the text or not."""
     if membership.preferences_include == include:

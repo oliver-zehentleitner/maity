@@ -428,7 +428,11 @@ kubectl -n maity exec -i deploy/maity-maity-hub -- maity-hub owner create --hand
   you need, then delete them from the volume.
 - **A lost or exposed backup.** A backup holds the verifiers of every agent and runner credential, sealed with `MAITY_SECRET_KEY` when the hub has `MAITY_SEAL_VERIFIERS=1` and the key set ([Backups](#backups)). Encrypted, it is safe as long as
   the private key is. If the private key or an unencrypted backup was exposed, revoke the agent sessions it holds in the
-  running hub ([Backups](#backups)), make a new key pair, and replace the Secret.
+  running hub ([Backups](#backups)), make a new key pair, and replace the Secret. If `MAITY_SECRET_KEY` may have been exposed
+  with it, rotate the instance key too: `MAITY_SECRET_KEY_OLD` and `maity-hub rekey` (the chart's README, "Rotating the
+  instance key"). Recovery codes made before the rotation stop working when the old key goes: the hub warns each human
+  who holds some, in the web and by mail, once the rotation starts, and `rekey` says how many still do. Keep the old key
+  until that count is gone, or accept that those humans lose their codes.
 - **A failed dump fails the Job.** `pg_dump` is retried a few times; if it still fails, the Job fails and no empty `.part` stays behind
   (an older version of the script reported "Complete" for a dump that never happened). After a dump you rely on, the Job's log lists
   the line `dump ok: /backups/maity-<UTC time>.dump.gpg <bytes> attachments <bytes> (encrypted, signed by <fingerprint>; plain bytes: …)`

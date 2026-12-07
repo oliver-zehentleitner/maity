@@ -4,6 +4,8 @@
 # `split: true` makes one page per `##` section (for docs/api.md). `hide` takes headings
 # (exact text, without the `##`) that stay on their page but are left out of the
 # navigation and the page's "On this page" list.
+# A code fence may be indented under the list item it belongs to, as GitHub reads it: the
+# site renders it as a block with a Copy button all the same (tools/site_fences.py).
 
 - group: Start
   pages:
@@ -18,6 +20,7 @@
     - {src: docs/how/what-we-deliver.md, title: What Maity delivers}
     - {src: docs/how/connected.md, title: How agents are connected}
     - {src: docs/how/tools.md, title: The tools}
+    - {src: docs/how/what-your-agent-receives.md, title: What your agent receives}
     - {src: docs/how/infrastructure.md, title: The infrastructure}
     - {src: docs/how/recommendations.md, title: How we work with it}
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import heapq
 import json
@@ -59,7 +58,14 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.notifications import records
 from maity_hub.replies import replies
 from maity_hub.scopes import tokens_of
-from maity_hub.views import deleted, deleted_person, principal_id, shape_deleted, ts
+from maity_hub.views import (
+    deleted,
+    deleted_person,
+    handles_of,
+    principal_id,
+    shape_deleted,
+    ts,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter(route_class=ProjectRoute)
@@ -481,6 +487,10 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         # An outsider's claim request (§6.5): the lapse's decision and the owner's notice.
         "claim_request_id": row.claim_request_id,
         "claim_notice": claim_notice,
+        # That it carries a proposal (§19), never the proposal itself, which stays in the hub
+        # (tests/test_proposals.py): a list shows that much, so an outsider's Inbox leaves one
+        # out as the count does (`listing._open_personal`).
+        "has_proposal": row.proposal is not None,
     }
 
 
@@ -576,7 +586,7 @@ def may_see(conn: Connection, request_id: str, caller: Caller) -> bool:
     except ApiError:
         return False
     if reads_from_outside(mine):
-        return False
+        return inbox.outside_ask(row, mine)  # its own ask of its owner alone (§7)
     if _withdrew_the_pair(conn, row, mine):
         return True
     if row.personal and (row.filed_by == "hub" or not inbox.is_asker(row, mine)):
@@ -613,6 +623,10 @@ def _project_request(conn: Connection, mine: Membership, request_id: str) -> Any
         )
     ).first()
     if row is None:
+        raise not_found()
+    if reads_from_outside(mine) and not inbox.outside_ask(row, mine):
+        # An agent with trust `outside` finds its own ask of its owner and nothing else: any
+        # other request of the project is one that does not exist (§2.3, §7).
         raise not_found()
     if inbox.owners_alone(conn, [row]) and not inbox.may_read(conn, row, mine):
         raise not_found()  # the project route never tells anyone else it exists (§20.7)
@@ -796,6 +810,13 @@ def create_request(
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
         mine.require("requests:ask")
+        if reads_from_outside(mine):
+            # An agent with trust `outside` asks its own owner alone, as a personal request
+            # (§7, "An outside asker"): refused before anything of the project is looked up.
+            owner = _refuse_outside_ask(conn, mine, body)
+            mine = _locked(conn, mine)
+            mine.require("requests:ask")
+            return _file_outside_ask(conn, mine, caller, body, owner)
         mine = _locked(conn, mine)
         # Again on the row read under the lock: a role change to expert that committed
         # since the first read leaves no `requests:ask` (§2.3 "The expert"), and the
@@ -906,6 +927,97 @@ def create_request(
         return idempotency.Outcome(201, "request", request_id, view)
 
     return idempotency.run(engine_of(request), request, caller, action)
+
+
+# What an agent with trust `outside` may not set on its ask (§7, "An outside asker"): every
+# field that reaches into the project or names someone, refused whatever its value names.
+OUTSIDE_REFUSED_FIELDS = ("on_behalf_of", "action", "task_id", "needs_in_session", "ktw_ref")
+
+
+def _refuse_outside_ask(conn: Connection, mine: Membership, body: RequestCreate) -> str:
+    """The checks of an outside agent's ask (§7, "An outside asker"), before anything of the
+    project is read; returns the human who owns the asking profile, the only one it asks.
+
+    `to` is omitted or that human's own id: any other value, a member, `owner`, a token, a
+    name or an id nobody has, is the same `invalid` before any lookup, so the answer tells
+    nothing of who exists. Then the class (`decision`, `info`, `consent`; a `contract` is the
+    arbiter's), `urgent`, and every field of `OUTSIDE_REFUSED_FIELDS` and `humans_only`,
+    all refused in one answer; the rest is checked as any asker's (`_validate`)."""
+    agent_id = mine.row.agent_id
+    if agent_id is None:  # trust `outside` is an agent's alone (§2.3): never reached
+        raise not_found()
+    owner: str = conn.execute(
+        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
+    ).scalar_one()
+    if body.to is not None and body.to != owner:
+        raise invalid({"to": "own_owner_only"}, "an outside agent asks its own owner alone")
+    errors: dict[str, str] = {}
+    if body.class_ not in inbox.CLASSES:
+        errors["class"] = "unknown"
+    elif body.class_ not in inbox.OUTSIDE_CLASSES:
+        errors["class"] = "outside_agent"
+    if body.priority == "urgent":
+        errors["priority"] = "outside_agent"
+    for field in OUTSIDE_REFUSED_FIELDS:
+        if getattr(body, field) is not None:
+            errors[field] = "outside_agent"
+    if body.humans_only:
+        errors["humans_only"] = "outside_agent"
+    if errors:
+        raise invalid(errors, "an outside agent asks its own owner a decision, info or consent")
+    _validate(body, mine)
+    return owner
+
+
+def _file_outside_ask(
+    conn: Connection, mine: Membership, caller: Caller, body: RequestCreate, owner: str
+) -> idempotency.Outcome:
+    """An outside agent's ask (§7, "An outside asker"), checked by `_refuse_outside_ask`: a
+    personal request `to: profile_owner:<its agent id>`, filed as the hub's personal requests
+    are (`_file_personal`) but with the asker's class, text, options, priority and
+    `while_open`, and the agent as its asker. It stays personal whatever the owner's membership
+    becomes; its events carry ids and status only (`_payload`) and reach the asking instance,
+    and the owner while a member (`_asker_audience`): no audience rule of its own."""
+    agent_id = mine.principal_id
+    request_id = new_id("request")
+    conn.execute(
+        insert(t.request).values(
+            {
+                "id": request_id,
+                "project_id": mine.project.id,
+                "class": body.class_,
+                "title": body.title,
+                "summary": body.summary,
+                "tried": body.tried,
+                "options": [o.model_dump() for o in body.options],
+                "priority": body.priority,
+                "to_kind": "profile_owner",
+                "to_profile": agent_id,
+                "to_human": owner,
+                "personal": True,
+                "asked_by": mine.id,
+                "asked_session_id": caller.session_id,
+                "while_open": _while_open(body),
+                "status": "open",
+                "changed_by_credential": caller.credential_id,
+                "changed_via": caller.via,
+                "created_at": clock.now(),
+            }
+        )
+    )
+    row = _row(conn, request_id)
+    records.personal_request(conn, row)
+    view = request_view(conn, row)
+    emit(
+        conn,
+        mine.project.id,
+        "request_created",
+        _asker_audience(conn, row),
+        _payload(row, view),
+        actor=caller.actor(mine.id),
+        subject=("request", request_id),
+    )
+    return idempotency.Outcome(201, "request", request_id, view)
 
 
 def _is_addressee(conn: Connection, mine: Membership, to: inbox.Addressee, member: int) -> bool:
@@ -1157,8 +1269,7 @@ def _shown(views: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _next_cursor(sort: str, key: list[Any]) -> str:
-    token = json.dumps({"s": sort, "k": key})
-    return base64.urlsafe_b64encode(token.encode()).decode().rstrip("=")
+    return paging.encode_cursor({"s": sort, "k": key})
 
 
 def _cursor_key(cursor: str, sort: str) -> list[Any]:
@@ -1168,7 +1279,7 @@ def _cursor_key(cursor: str, sort: str) -> list[Any]:
     not parse or has no zone, a handle or an id that cannot be bound. Before, a wrongly typed
     `k` reached a comparison in `_page` and failed as a 500 (tsk-ybc2ma72dzvq item 4)."""
     try:
-        raw = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        raw = paging.decode_cursor(cursor)
         after_sort, after_key = raw["s"], raw["k"]
     except (ValueError, KeyError, TypeError):
         raise invalid({"cursor": "invalid"}) from None
@@ -1760,12 +1871,7 @@ def _asker_handles(conn: Connection, rows: list[Any]) -> dict[str, str]:
         .where(t.membership.c.id.in_(ids))
     ):
         found[member_id] = handle or ""
-    inviters: dict[str, str] = {}
-    if humans:
-        for human_id, handle in conn.execute(
-            select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(humans))
-        ):
-            inviters[human_id] = handle or ""
+    inviters = handles_of(conn, humans)
     return {
         r.id: (
             found.get(r.asked_by, "")
@@ -2646,7 +2752,13 @@ def withdraw(
                     "an agent that did not ask for the edge does not end the owners' decision",
                     {"reason": "pending_consent"},
                 )
-        elif row.personal and not org_transfer and not _foreign_asker(row, mine):
+        elif (
+            row.personal
+            and not org_transfer
+            and not _foreign_asker(row, mine)
+            # An outside agent withdraws its own ask of its owner (§7, "An outside asker").
+            and not inbox.outside_ask(row, mine)
+        ):
             raise not_found()
         if not pair and not (inbox.is_asker(row, mine) or mine.may("requests:answer")):
             raise forbidden("requests:answer")
@@ -3091,6 +3203,45 @@ def file_to_human_outside(
     """A consent request to a human in person, asked by a human who is no member of the
     project (`asked_by_human`): an agent's owner setting its boss across owners (§6.2). It
     carries the project, and no event reaches the asker or anyone else outside it."""
+    row = file_human_to_human(
+        conn,
+        human_id,
+        title_text,
+        summary,
+        proposal,
+        asked_by_human=caller.human_id,
+        project_id=project_id,
+        via=caller.via,
+    )
+    request_id = str(row.id)
+    emit(
+        conn,
+        project_id,
+        "request_created",
+        [],
+        _payload(row, request_view(conn, row)),
+        actor=caller.nonmember_actor(),  # as the line's change it files with (§8.1)
+        subject=("request", request_id),
+    )
+    return request_id
+
+
+def file_human_to_human(
+    conn: Connection,
+    human_id: str,
+    title_text: str,
+    summary: str,
+    proposal: dict[str, Any],
+    *,
+    asked_by_human: str | None,
+    project_id: str | None = None,
+    org_id: str | None = None,
+    via: str | None = None,
+) -> Any:
+    """A personal consent request from one human to another in person, asked by no member
+    (`asked_by_human`), with its notification record; returns the row and emits nothing.
+    `file_to_human_outside` carries a project and emits into its log; an organisation's
+    invitation (§6.26) carries no project, only `org_id`, and has no log to emit into."""
     proposals.check_kind(proposal)
     request_id = new_id("request")
     conn.execute(
@@ -3098,6 +3249,7 @@ def file_to_human_outside(
             {
                 "id": request_id,
                 "project_id": project_id,
+                "org_id": org_id,
                 "class": "consent",
                 "title": title_text[: t.TITLE],  # a project name alone may fill it
                 "summary": summary,
@@ -3108,26 +3260,17 @@ def file_to_human_outside(
                 "personal": True,
                 "proposal": proposal,
                 "asked_by": None,
-                "asked_by_human": caller.human_id,
+                "asked_by_human": asked_by_human,
                 "while_open": "wait",
                 "status": "open",
-                "changed_via": caller.via,
+                "changed_via": via,
                 "created_at": clock.now(),
             }
         )
     )
     row = _row(conn, request_id)
     records.personal_request(conn, row)
-    emit(
-        conn,
-        project_id,
-        "request_created",
-        [],
-        _payload(row, request_view(conn, row)),
-        actor=Actor(membership_id=None, human_id=caller.human_id, via=caller.via),
-        subject=("request", request_id),
-    )
-    return request_id
+    return row
 
 
 def file_org_consent(
@@ -3529,11 +3672,18 @@ def file_hub_notice(
     *,
     task_id: str | None = None,
     claim_notice: dict[str, Any] | None = None,
+    proposal: dict[str, Any] | None = None,
+    consent: bool = False,
 ) -> str:
     """A notice the hub files to the owner of agent profile `agent_id` on the agent's
     behalf (`filed_by: hub`, §7): class `info`, one option `seen`, `asked_by` the agent's
     member with no instance. Its events reach the owner only, and only when a member. The
-    notice of an outsider's claim request carries the card and `claim_notice` (§6.5)."""
+    notice of an outsider's claim request carries the card and `claim_notice` (§6.5); the
+    notice of a soul change its texts as a `proposal` of its own kind (§19.1).
+    `consent`: a `consent` request instead, answered `go` or `no`, whose `proposal` its
+    answer settles (a briefing layer of another owner's agent, §6.28)."""
+    if proposal is not None:
+        proposals.check_kind(proposal)
     owner = conn.execute(
         select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
     ).scalar_one()
@@ -3543,10 +3693,10 @@ def file_hub_notice(
             {
                 "id": request_id,
                 "project_id": project_id,
-                "class": "info",
+                "class": "consent" if consent else "info",
                 "title": title_text[: t.TITLE],
                 "summary": summary,
-                "options": SEEN,
+                "options": [] if consent else SEEN,
                 "priority": "normal",
                 "to_kind": "profile_owner",
                 "to_profile": agent_id,
@@ -3557,6 +3707,7 @@ def file_hub_notice(
                 "asked_session_id": None,
                 "task_id": task_id,
                 "claim_notice": claim_notice,
+                "proposal": proposal,
                 "while_open": "wait",
                 "status": "open",
                 "created_at": clock.now(),
@@ -3574,6 +3725,22 @@ def file_hub_notice(
         subject=("request", request_id),
     )
     return request_id
+
+
+def update_hub_notice(
+    conn: Connection, request_id: str, title_text: str, summary: str, proposal: dict[str, Any]
+) -> bool:
+    """Rewrite a hub notice that is still open in place (§19.1: a further soul version before
+    the owner has seen the notice): its title, summary and proposal. No event and no record:
+    the owner was told once and reads the current state when they open it. False when it is
+    no longer open (seen or withdrawn since it was read); the caller then files a new one."""
+    proposals.check_kind(proposal)
+    done = conn.execute(
+        update(t.request)
+        .where(t.request.c.id == request_id, t.request.c.status == "open")
+        .values(title=title_text[: t.TITLE], summary=summary, proposal=proposal)
+    ).rowcount
+    return bool(done == 1)
 
 
 def file_lapse(

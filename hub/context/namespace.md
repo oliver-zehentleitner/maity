@@ -331,3 +331,108 @@ project row at all.
 - A jour-fixe filter of its own for archived projects: it broke §20.1 and §20.6, a round open at
   archiving stood still (in `reporting`, for one) and the slots turned into `missed`/`hub_down`
   after unarchiving (review round 2 of the card).
+
+## For 0.1.0 the operator deletes by hand an alias that is `outsiders` or `claim-requests`
+
+**Id:** 5486f02f-487e-44b4-9e21-2a1741e6327d
+**Type:** decision
+**Status:** superseded
+**Superseded by:** de128cf9-8e88-47b0-9e0d-eefa5e874cf9
+**Evidence:** confirmed
+**Source:** the lead's ruling of 2026-12-01 on the 0.1.0 upgrade page; `namespace.reserved_holders` and `maity-hub migrate` at main 35f54f8d (#2317); the reviewer's second read of 637da004; review A3047 of PR #2332 (the delete only with the old hub stopped); `ROUTE_WORDS` at the tag `v0.1.0a13` (`hub/src/maity_hub/namespace.py:103-110`, neither word); at origin/main `namespace.route_words` and `ROUTE_WORDS` (`hub/src/maity_hub/namespace.py:87-111`), `namespace.resolve` (`namespace.py:163-186`), the dashboard's `movedTo` (`web/js/app.js:2726-2733`), `paths.PROJECT_VIEWS` (`hub/src/maity_hub/paths.py:124-130`), the create's and the rename's refusal (`hub/src/maity_hub/routes/projects.py:1064-1065`, `hub/src/maity_hub/project_names.py:155-156`), docs/api.md §6.25 "The slug" (lines 14456-14464) and `test_a_rename_needs_a_free_slug_that_is_no_route_word` with its comment (`hub/tests/test_project_names.py:87-96`)
+**Verification:** corroborated — code read: `namespace.resolve` answers an alias with the project it belongs to and checks no reserved word, the dashboard links an old name on to the current `full_name`, and a create, a rename or a transfer to a route word is refused as `reserved`; a probe on another branch (f52cd544, not main) gave 200 with the current `full_name` for both words, no run on main
+**See:** https://github.com/oliver-zehentleitner/maity — 281820c9-2286-45c4-9389-603b7e8a3923 — as of 2026-12-01
+**Revisit when:** the hub handles reserved aliases itself (migrate drops them, or a rename away from a reserved word writes no alias)
+
+#2317 reserves `claim-requests` beside `outsiders` as a route word. `maity-hub migrate` stops
+while a project's slug or alias holds such a word (`reserved_holders` reads `project_alias`
+too), and a rename away from the word keeps it as an alias, which no API drops. For 0.1.0 the
+upgrade page (`docs/upgrade/0.1.0.md`, "Before you upgrade") has the operator rename the
+project through the a13 API before the stop and then delete that alias by hand, only for these
+two words, only once the project no longer carries the word as its slug, and only while the old
+hub is stopped: after the hub is scaled to 0 and the backup is checked, before migrate ("Stop
+the hub for the upgrade", step 6), with writes stopped from the delete until 0.1.0 runs. This is
+a narrow exception to "a full name, once used, belongs to one project forever" (§6.25,
+"Uniqueness").
+
+**Reason:** the alias's redirect is lost; the name cannot pass to another project because the
+word is reserved. So an old link never leads elsewhere, which is what the rule that a full name
+stays with its project protects. a13 reserves neither word (its `ROUTE_WORDS` at `v0.1.0a13`,
+`namespace.py:103-110`), so the delete waits until no a13 hub runs: an a13 hub still serving
+after it could give the freed name to another project. Without the step the upgrade cannot pass
+migrate.
+
+**Alternatives considered (deferred, not rejected):**
+- A hub change so that migrate drops a reserved alias itself, or a rename away from a reserved
+  word writes no alias: left for a card after the launch, not decided against.
+- Waiting for tsk-ta7n3grzyfmg before the upgrade, which would keep the redirect: deferred, not
+  rejected; the step keeps the 0.1.0 upgrade moving now.
+
+## A project alias stops migrate only over a word that owns the second segment
+
+**Id:** de128cf9-8e88-47b0-9e0d-eefa5e874cf9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling on card tsk-ta7n3grzyfmg (option (d) of the plan, with (a), (b) and (c) rejected for the reasons below), 2026-12-02; the lead's second ruling on the card, 2026-12-03, after review A3187: an alias keeps blocking for the words that own a second segment (today `agents`); the contract text in `docs/api.md` §16.11 "When the list grows" and §6.25 "Aliases", proposed in this change and to be adopted by the maintainer at merge-ready, as the earlier contract changes were; until that merge it is the proposal, not the adopted contract; the routes `GET /projects/{owner}/{slug}/outsiders` and `GET /projects/{owner}/{slug}/claim-requests`, `namespace.resolve` and the rename's `reserved` refusal (`project_names.py`), read at origin/main 4a462c05; for `agents`, `paths.never_a_page` (`hub/src/maity_hub/paths.py`, the `/<handle>/agents` case and the skip of `/<owner>/agents/…`) and the dashboard's route parser (`web/js/app.js`, the person scope for `/<handle>/agents` and the agent page under `/<owner>/agents/<handle>`, dispatched before `movedTo`), read at d76a8719; reviews A3186 and A3187 of the first head, which found the `agents` case
+**Verification:** corroborated — `test_a_project_renamed_away_from_a_reserved_word_passes_migrate_and_its_alias_still_resolves` (`hub/tests/test_namespace.py`), for `outsiders` and `claim-requests`: after a real rename `reserved_holders` is empty, `maity-hub migrate` exits 0, the old name answers 200 with the current `full_name` and its dashboard address the shell's 200, and the word is still `reserved` for a create and a rename; `test_an_alias_that_holds_agents_still_stops_migrate_and_is_named_with_its_remedy`: after a real rename of a project `agents` the alias is named, migrate exits non-zero naming it and the hand delete, `/maintainer/agents` answers 404, and after the delete migrate exits 0; `test_the_words_that_own_the_second_segment_are_the_ones_never_a_page_reads_there` (`hub/tests/test_paths.py`): of the reserved slugs only `agents` reads otherwise than a free slug in `never_a_page`
+**See:** serving.md#the-app-shell-is-one-route-that-matches-last-the-hubs-own-paths-and-the-reserved-words-have-one-list-in-code — 261f1ce2-819b-4aac-ae4a-387bb83d0907 — as of 2026-12-02
+**See:** namespace.md#for-010-the-operator-deletes-by-hand-an-alias-that-is-outsiders-or-claim-requests — 5486f02f-487e-44b4-9e21-2a1741e6327d — as of 2026-12-03
+**Revisit when:** a change gives a further reserved word a page or a route of its own at the second segment (`/<owner>/<word>` in the dashboard, `/projects/{owner}/<word>` in the API): it adds the word to `paths.SECOND_SEGMENT_WORDS`, so its aliases stop migrate; or the hub gets a way to clear such an alias itself, which would replace the hand delete
+
+`namespace.reserved_holders` names handles that are reserved first segments, slugs that are route
+words or project views, and project aliases that are a word owning the second segment
+(`paths.SECOND_SEGMENT_WORDS`, today `agents`). An alias that holds any other reserved word, one
+that is a third segment only, does not stop `maity-hub migrate`, and the start's log does not
+name it. `resolve`, the rename and transfer
+(`move`) and `taken` are unchanged: a rename away from a reserved word still writes the old slug
+as an alias, the alias still leads to its project (200, the current `full_name`; for a
+third-segment word the dashboard replaces the address too), it counts toward `max_aliases` as every alias does, and nothing in the
+hub deletes it. The word stays reserved for every new slug, the project's own rename back included (the
+reserved check comes before taking an alias back). On an instance where the 0.1.0 hand delete
+(5486f02f) already ran, those names stay `not_found`; nothing restores them. No data is written
+and there is no migration.
+
+`agents` differs because the dashboard already owns the second segment under it:
+`/<owner>/agents` names nothing (`404` with the shell, the person scope's "not found") and
+`/<owner>/agents/<handle>` is an agent's public page, dispatched before the dashboard leads an
+alias on, and an agent's handle may be a view word such as `overview`. So an old link to a
+project once named `agents` (`/<owner>/agents/overview`) opens an agent's page, while the API
+would still resolve the alias: the old link leads somewhere else, which §6.25 rules out. Such an
+alias stays a holder: migrate names it as `project alias 'agents'` and says that an alias cannot
+be renamed and is deleted by hand with the hub stopped, as 5486f02f had the 0.1.0 upgrade do for
+`outsiders` and `claim-requests` (`docs/upgrade/0.1.0.md`, step 6 of "Stop the hub for the
+upgrade"). After the delete the name answers `not_found` and no project can take it. So this
+entry supersedes 5486f02f only in part: the hand delete is no longer needed for the two
+third-segment words it named, and stays the remedy for an alias over a second-segment word.
+`tests/test_paths.py` checks `SECOND_SEGMENT_WORDS` against `never_a_page`, so a word that gets
+a page at the second segment later cannot slip past the check.
+
+**Reason:** the refusal asks the operator to "rename it first", which is impossible for an
+alias; the only way out was a hand delete, which breaks the rule that an alias is never released
+(§6.25). For a third-segment word a blocking alias protects nothing: the words that §16.11
+reserves for a slug are third segments (`/projects/{owner}/{slug}/outsiders`,
+`/<owner>/<slug>/board`), so no page or route answers `/<owner>/<word>` in the alias's place, and
+no project can take the word, so an old link can never lead somewhere else. For a word that owns
+the second segment the alias cannot keep that promise in the dashboard, whatever the hub does with
+it, so the hand delete, which ends the alias in the API too, is the lesser break: an old link then
+answers `not_found` everywhere instead of an agent's page in one place and the project in the
+other. Why the earlier rule counted project aliases at all is unknown: it came
+in with #613 (f1f5df50) and the contract sentence that names them, with no reason recorded
+beside them; 261f1ce2 records why the gate sits at migrate, not why it reads aliases. The
+contract's wording that a handle alias stops migrate is left as it was; `reserved_holders` has
+never read handle aliases, and that difference is an open point outside this decision.
+
+**Rejected alternatives:**
+- (a) `resolve` skips aliases that are reserved words, and migrate stops counting them: the
+  redirect is lost and nothing is gained, since the reserved words are third segments and never
+  collide; a later release reserving a word a live alias holds would break its links silently.
+- (b) migrate deletes reserved aliases itself, before alembic runs: it writes and deletes data in
+  the migrate run, for every future reserved word, with no way back, and needs the old hub stopped,
+  which migrate does not enforce.
+- (c) migrate keeps blocking and `resolve` ignores reserved aliases: it does not fix the card,
+  because migrate still stops while no rename can clear an alias.
+- No alias blocks migrate, `agents` included (the first head of the change, d76a8719, with the
+  dashboard 404 accepted in a5df20ca): an old `/<owner>/agents/…` link would open an agent's
+  page while the API still resolved the alias, a split the reviews of that head flagged as
+  breaking §6.25; rejected in the lead's second ruling.

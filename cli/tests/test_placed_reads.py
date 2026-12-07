@@ -16,6 +16,9 @@ from conftest import posix
 from maity_runner import workspace
 
 from maity import cli, clonecheck, inclone
+from maity import session as session_module
+from maity.commands import common as common_module
+from maity.commands import restricted as restricted_module
 from maity.runner import scratchop
 
 makes_tmp = pytest.mark.skipif(
@@ -23,11 +26,11 @@ makes_tmp = pytest.mark.skipif(
 )
 
 P = "/api/v1/projects/oliver/maity"
-SECRET = b"SECRET-OUTSIDE-THE-CLONE"
+MARKER = b"MARKER-OUTSIDE-THE-CLONE"
 # A body each command would take, with the marker in it, so a read that was not confined
 # would carry it on to the hub.
-CONTENT = json.dumps({"went_well": SECRET.decode(), "topics": []}).encode()
-PNG = b"\x89PNG\r\n\x1a\n" + SECRET
+CONTENT = json.dumps({"went_well": MARKER.decode(), "topics": []}).encode()
+PNG = b"\x89PNG\r\n\x1a\n" + MARKER
 
 # Each read flag, as a command line around the path; the stdin form where the flag has one.
 COMMANDS: dict[str, Callable[[str], list[str]]] = {
@@ -56,7 +59,7 @@ COMMANDS: dict[str, Callable[[str], list[str]]] = {
 walks = pytest.mark.skipif(not inclone.WALKS, reason="no dir_fd or O_NOFOLLOW: refused here")
 
 
-def secret(tmp_path: Path, name: str = "secret.txt") -> Path:
+def outside_file(tmp_path: Path, name: str = "marked.txt") -> Path:
     """A file outside the clone, with the marker."""
     outside = tmp_path / "outside"
     outside.mkdir(exist_ok=True)
@@ -67,23 +70,23 @@ def secret(tmp_path: Path, name: str = "secret.txt") -> Path:
 
 def refused_paths(clone: Path, tmp_path: Path) -> dict[str, tuple[str, str]]:
     """Each way out of the clone, as the path given and the refusal's reason."""
-    target = secret(tmp_path)
+    target = outside_file(tmp_path)
     (clone / "via-link").symlink_to(target)
     os.link(target, clone / "via-hard-link")
     inner = clone / ".git" / "maity"
     inner.mkdir(exist_ok=True)
-    (inner / "secret.txt").write_bytes(CONTENT)
+    (inner / "marked.txt").write_bytes(CONTENT)
     return {
         "absolute": (str(target), "not a file in this clone"),
-        "parent": (os.path.join("..", "outside", "secret.txt"), "not a file in this clone"),
-        "git": (os.path.join(".git", "maity", "secret.txt"), "under the clone's .git"),
+        "parent": (os.path.join("..", "outside", "marked.txt"), "not a file in this clone"),
+        "git": (os.path.join(".git", "maity", "marked.txt"), "under the clone's .git"),
         "symlink": ("via-link", "a link"),
         "hard link": ("via-hard-link", "other hard links"),
     }
 
 
 def leaked(fake: fakehub.FakeHub) -> bool:
-    return any(SECRET in seen.body or SECRET in seen.query.encode() for seen in fake.seen)
+    return any(MARKER in seen.body or MARKER in seen.query.encode() for seen in fake.seen)
 
 
 @posix
@@ -97,10 +100,10 @@ def test_every_read_flag_refuses_every_way_out_of_the_clone(
     command: str,
 ) -> None:
     for way, (given, reason) in refused_paths(placed, tmp_path).items():
-        assert cli.main(COMMANDS[command](given)) == cli.EXIT_USAGE, (command, way)
+        assert cli.main(COMMANDS[command](given)) == session_module.EXIT_USAGE, (command, way)
         err = capsys.readouterr().err
         restricted = command == "task restricted set --file"
-        assert (cli.QUIET_REFUSAL if restricted else reason) in err, (command, way, err)
+        assert (common_module.QUIET_REFUSAL if restricted else reason) in err, (command, way, err)
         assert not leaked(fake), (command, way)
         if restricted:  # a text given there by mistake stays unsaid
             assert given not in err and os.path.basename(given) not in err
@@ -115,12 +118,12 @@ def test_a_file_in_the_clone_is_read_and_sent(
     (placed / "work").mkdir()
     (placed / "work" / "body.json").write_bytes(b'{"title": "from the clone"}')
     assert cli.main(["api", "POST", "/projects/oliver/maity/tasks", "--json",
-                     "work/body.json"]) == cli.EXIT_OK  # fmt: skip
+                     "work/body.json"]) == session_module.EXIT_OK  # fmt: skip
     assert fake.seen[-1].json() == {"title": "from the clone"}
     capsys.readouterr()
     body = placed / "note.md"
     body.write_bytes(b"\xef\xbb\xbfline one\r\nline two\n")
-    assert cli._read_text_file(str(body), "--body-file") == "line one\nline two\n"
+    assert common_module._read_text_file(str(body), "--body-file") == "line one\nline two\n"
 
 
 @posix
@@ -145,7 +148,7 @@ def test_a_directory_or_a_fifo_is_not_a_file(
     (placed / "folder").mkdir()
     os.mkfifo(placed / "pipe")
     for given in ("folder", "pipe"):
-        assert cli.main(["files", "put", given]) == cli.EXIT_USAGE
+        assert cli.main(["files", "put", given]) == session_module.EXIT_USAGE
         assert "not a plain file" in capsys.readouterr().err
 
 
@@ -171,16 +174,16 @@ def test_a_session_without_the_runners_git_inode_reads_nothing(
 def test_outside_a_placement_every_path_is_read_as_before(
     joined: Path, fake: fakehub.FakeHub, tmp_path: Path
 ) -> None:
-    target = secret(tmp_path)
+    target = outside_file(tmp_path)
     clone = Path.cwd()
     (clone / "via-link").symlink_to(target)
     os.link(target, clone / "via-hard-link")
-    for given in (str(target), os.path.join("..", "outside", "secret.txt"), "via-link",
+    for given in (str(target), os.path.join("..", "outside", "marked.txt"), "via-link",
                   "via-hard-link"):  # fmt: skip
-        assert cli._read_bytes(given, "--json") == CONTENT
-        assert cli._read_text_file(given, "--body-file") == CONTENT.decode()
-        assert cli._read_upload(given) == CONTENT
-        assert cli._restricted_text(given) == CONTENT.decode()
+        assert common_module._read_bytes(given, "--json") == CONTENT
+        assert common_module._read_text_file(given, "--body-file") == CONTENT.decode()
+        assert common_module._read_upload(given) == CONTENT
+        assert restricted_module._restricted_text(given) == CONTENT.decode()
     fake.routes[("POST", f"{P}/tasks")] = lambda s: (201, {"id": "tsk-0009", **s.json()})
     assert cli.main(["api", "POST", "/projects/oliver/maity/tasks", "--json", str(target)]) == 0
     assert leaked(fake)  # unchanged: no placement, no confinement
@@ -237,16 +240,18 @@ def test_a_body_file_in_a_scratch_subdirectory_beside_tmpdir_is_read(
     (room / "sub" / "body.md").write_bytes(b"from a scratch subdirectory\n")
     (room / "tmp" / "body.md").write_bytes(b"from TMPDIR\n")
     for flag in ("--body-file", "--review-file"):
-        assert cli._read_text_file(str(room / "sub" / "body.md"), flag) == (
+        assert common_module._read_text_file(str(room / "sub" / "body.md"), flag) == (
             "from a scratch subdirectory\n"
         )
-        assert cli._read_text_file(str(room / "tmp" / "body.md"), flag) == "from TMPDIR\n"
-    assert cli._read_upload(str(room / "sub" / "body.md"), "--attach") == (
+        assert common_module._read_text_file(str(room / "tmp" / "body.md"), flag) == "from TMPDIR\n"
+    assert common_module._read_upload(str(room / "sub" / "body.md"), "--attach") == (
         b"from a scratch subdirectory\n"
     )
     # Relative to a working directory inside the scratch, as `cd $MAITY_SCRATCH` leaves it.
     monkeypatch.chdir(room / "sub")
-    assert cli._read_text_file("body.md", "--body-file") == "from a scratch subdirectory\n"
+    assert (
+        common_module._read_text_file("body.md", "--body-file") == "from a scratch subdirectory\n"
+    )
 
 
 # Codex's profile hides the workspaces root and the scratch's holder from reading ("none") and
@@ -279,8 +284,8 @@ def test_a_scratch_whose_parents_cannot_be_read_is_still_read(
     try:
         given = str(room / "sub" / "body.md")
         for flag in ("--body-file", "--review-file"):
-            assert cli._read_text_file(given, flag) == "behind a parent nobody may read\n"
-        assert cli._read_upload(given, "--attach") == b"behind a parent nobody may read\n"
+            assert common_module._read_text_file(given, flag) == "behind a parent nobody may read\n"
+        assert common_module._read_upload(given, "--attach") == b"behind a parent nobody may read\n"
     finally:
         for directory in shut:
             directory.chmod(0o755)
@@ -305,8 +310,8 @@ def test_a_link_on_the_way_is_refused_behind_a_parent_that_cannot_be_read(
     (private / clonecheck.SCRATCH_RECORD).write_text(f"{room}\n")
     workspaces.chmod(0o111)
     try:
-        with pytest.raises(cli.UsageError, match="not plain directories"):
-            cli._read_text_file(str(room / "body.json"), "--body-file")
+        with pytest.raises(session_module.UsageError, match="not plain directories"):
+            common_module._read_text_file(str(room / "body.json"), "--body-file")
     finally:
         workspaces.chmod(0o755)
 
@@ -331,8 +336,8 @@ def test_a_failed_look_on_the_way_to_the_scratch_is_refused_and_leaks_no_descrip
 
     before = set(os.listdir("/proc/self/fd"))
     monkeypatch.setattr(os, "fstat", fstat)
-    with pytest.raises(cli.UsageError, match="not plain directories"):
-        cli._read_text_file(str(room / "body.md"), "--body-file")
+    with pytest.raises(session_module.UsageError, match="not plain directories"):
+        common_module._read_text_file(str(room / "body.md"), "--body-file")
     monkeypatch.undo()
     assert set(os.listdir("/proc/self/fd")) <= before
 
@@ -373,7 +378,7 @@ def test_only_the_recorded_scratch_is_read_and_never_through_a_link(
         given = room / "body.json"
     else:
         room = scratch_recorded(tmp_path)
-        target = secret(tmp_path)
+        target = outside_file(tmp_path)
         if way == "link":
             (room / "via-link").symlink_to(target)
             given = room / "via-link"
@@ -403,12 +408,12 @@ def test_a_review_file_under_the_agy_scratch_is_accepted_and_one_outside_is_refu
     private = Path(os.environ[clonecheck.GIT_PRIVATE_ENV])
     (private / clonecheck.SCRATCH_RECORD).write_text(f"{room}\n")
     (room / "review.json").write_bytes(b'{"verdict": "approve"}')
-    accepted = cli._read_text_file(str(room / "review.json"), "--review-file")
+    accepted = common_module._read_text_file(str(room / "review.json"), "--review-file")
     assert accepted == '{"verdict": "approve"}'
-    outside = secret(tmp_path)  # a file beside the scratch, not in it (nor in the clone)
-    with pytest.raises(cli.UsageError, match="not a file in this clone"):
-        cli._read_text_file(str(outside), "--review-file")
-    assert SECRET not in capsys.readouterr().out.encode()  # nothing of it was read out
+    outside = outside_file(tmp_path)  # a file beside the scratch, not in it (nor in the clone)
+    with pytest.raises(session_module.UsageError, match="not a file in this clone"):
+        common_module._read_text_file(str(outside), "--review-file")
+    assert MARKER not in capsys.readouterr().out.encode()  # nothing of it was read out
 
 
 def test_the_changelog_states_the_agy_scratch_residual_honestly() -> None:
@@ -451,7 +456,7 @@ def test_a_review_file_in_a_production_made_agy_scratch_is_read(
     (room / "review.json").write_bytes(b'{"verdict": "approve"}')
     private = Path(os.environ[clonecheck.GIT_PRIVATE_ENV])
     (private / clonecheck.SCRATCH_RECORD).write_text(f"{room}\n")
-    assert cli._read_text_file(str(room / "review.json"), "--review-file") == (
+    assert common_module._read_text_file(str(room / "review.json"), "--review-file") == (
         '{"verdict": "approve"}'
     )
 
@@ -478,11 +483,11 @@ def test_the_agy_scratch_root_is_resolved_so_a_symlinked_temp_dir_still_reads(
     private = Path(os.environ[clonecheck.GIT_PRIVATE_ENV])
     (private / clonecheck.SCRATCH_RECORD).write_text(f"{recorded}\n")
     (recorded / "review.json").write_bytes(b'{"verdict": "approve"}')
-    assert cli._read_text_file(str(recorded / "review.json"), "--review-file") == (
+    assert common_module._read_text_file(str(recorded / "review.json"), "--review-file") == (
         '{"verdict": "approve"}'
     )
     # Had the runner recorded the unresolved (symlinked) spelling, the read would be refused.
     through_link = link / f"maity-scratch-{os.getuid()}" / leaf
     (private / clonecheck.SCRATCH_RECORD).write_text(f"{through_link}\n")
-    with pytest.raises(cli.UsageError):
-        cli._read_text_file(str(through_link / "review.json"), "--review-file")
+    with pytest.raises(session_module.UsageError):
+        common_module._read_text_file(str(through_link / "review.json"), "--review-file")

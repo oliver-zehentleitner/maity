@@ -867,6 +867,23 @@ A stop that fails, does not answer or is skipped leaves the
 old daemon running, so the new session may still reach it and fail as it
 did before this change; the next start tries again.
 
+A placement that started in the former per-project scratch layout and kept
+running through the move into the holder left that home's daemon running:
+only a close stopped the former home, and such a placement never closed.
+Ops found one such placement's former home on a host on 2026-12-01 with
+its three Codex processes still running (`pid-update-loop`, `app-server`,
+`code-mode-host`; tsk-51ee14fexd7f, note nte-3bz7rja78wnt on
+tsk-n6sajs3gyh8h). So the first start in the holder in a runner process
+also stops the daemon in the former home on that target, the same stop,
+quiet when that home is not there (the usual case); its other lines say
+`former-layout home:`. Later starts in that process on that target do not
+ask again: such a daemon dates from before the move, and a host whose
+check hangs costs that deadline once. The mark is per placement, target and
+workspaces root, since a placement that moves to another ssh host has that
+host's former home to check (review A3095). It lives on the supervisor, not in the saved
+records, so the next runner process asks again after a check that failed
+or was skipped (review A3094), and it goes with the placement's record.
+
 **Reason:** Codex 0.171 runs its turns in a managed daemon per `CODEX_HOME` that it
 detaches from the TUI's process group. The runner ends a session with a
 SIGTERM to the pane's process group (`Tmux.terminate`), so that TERM never
@@ -2326,8 +2343,13 @@ configuration, and none of a list of logins and keys in the agents'
 home. Claude Code's sandbox gets the same read denies except the
 workspaces root, plus the credential of every other clone that exists
 when the agent starts. A clone made later stays readable to it until its
-next start. Both keep the clone's own credential readable, because the
-agent's `maity` needs it. The forge login stays readable, because pushing
+next start. (Claude Code's read rules under the workspaces root are
+superseded by 8f55709d-f486-45e1-baa6-bc19facf37dc, tsk-667qbcp9ea4e:
+its sandbox hides the root as well and opens its own clone and scratch
+again; the entries by name stay beside it.) Codex keeps the clone's own
+credential readable, because its `maity` runs inside its sandbox. Claude
+Code's sandbox denies its commands the clone's own `.git/maity`, since
+its `maity` runs outside it. The forge login stays readable, because pushing
 needs it. opencode's `grep` and `glob` are off, since they cannot be
 scoped to a path. maity and the runner
 run git only through `proc.GIT`, a clone into a missing directory, and
@@ -2396,7 +2418,10 @@ to an allowed host. For Claude Code the workspaces root is left
 readable: re-opening the clone inside it with `allowRead` may re-open
 the clone's credential as well, and that order could not be checked
 without a model run. Denying each other clone's credential by name at
-the start avoids the question, at the cost of clones made later. The
+the start avoids the question, at the cost of clones made later.
+(Superseded for Claude Code by 8f55709d-f486-45e1-baa6-bc19facf37dc: the
+root is hidden, the own state directory's deny is written last, and a
+live probe checks that order.) The
 home list is a list: the README says that any other secret in the
 agents' home stays readable.
 A grant rule is matched as written, so one with a prefix would be
@@ -2500,13 +2525,19 @@ later (S200) and is why the claim above was corrected.
 
 **Id:** 53782ad6-6178-4037-9760-a248de7eb122
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 9eb4e453-6c86-4c34-a04f-def4c1c0992f
 **Evidence:** confirmed
 **Source:** card tsk-nnmgvz773z5n; the version installed by the managed update on a runner host and that host's `maity runner check` warning that 2.1.330 was not checked, reported by ops, 2026-11-22; the probe (`cli/tests/claude_sandbox_probe.py`) from head a7f86c94 with `--only 1,5 --extra-lines` on that host, Claude Code 2.1.330 (the runner's own binary, sha256 `f390eaa0814e6a1bff74cbb47acb74cb9c89d30ced809fe0af5af00c7bfe8ebb`, the npm linux-x64 build), maity 0.1.0a18, 2026-11-22: 50 PASS (1a 13, 1b 13, 5 24), 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0, recorded in card note nte-q2gnj0ktxk03; `maity runner check` from the same checkout on that host, 2026-11-22; the lead's decision to raise the version on that minimum run, 2026-11-22; the lead's ruling, after the reviews of #2111 (A2117, A2118, A2119) found verdicts of the probe that could pass without their evidence, that the first run no longer carries the bump on its own and a second minimum run from the fixed head is the proof, 2026-11-22; the second minimum run of the probe from head c12b672e (the fixes of the reviews of #2111, after main merges) with `--only 1,5 --extra-lines` and no `--keep` on a runner host, its Claude Code 2.1.330 the same binary as the first run, under the owner's consent (req-xcg86xmres45), the host's Claude Code placements stopped for it, 2026-11-23: 50 PASS (1a 13, 1b 13, 5 24), 2 FAIL, 0 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, reported by ops on the card; the lead's rule that a FAIL only from paths foreign to the probe counts as INCONCLUSIVE, the home check's blind spot accepted for the merge (card tsk-nqhqt1d1dmyz), and the lead's acceptance of that run as the proof for the bump, 2026-11-23
 **See:** runner.md — 92a0cb54-1bff-4194-bc4f-695e67784432 — as of 2026-11-22
 **See:** runner.md#the-sandbox-checked-claude-code-version-is-raised-to-21325 — 2fa61a18-c8c9-4d9c-9c15-b1d5cbf1fcc6 — as of 2026-11-22
 **Verification:** corroborated — the second minimum run from c12b672e on 2.1.330: 1a 13 of 13, 1b 13 of 13 and 5.1–5.24 24 of 24 passed, every call with something in front of `maity` inside the sandbox and only the controls 1a.1 and 1b.1 outside; its two FAIL lines are the home check on the operator's own live transcript, INCONCLUSIVE by the lead's rule
-**Revisit when:** the full run (`--managed --user-settings`) on 2.1.330 is done (card tsk-3dyptc98pejt) or fails; the runner's managed update installs a version other than 2.1.330; the probe or a review shows a line that runs `maity` outside the sandbox other than as one plain call
+**Revisit when:** the full run (`--managed --user-settings`) on 2.1.330 is done (card tsk-3dyptc98pejt) or fails; the runner's managed update installs a version other than 2.1.330; the probe or a review shows a line that runs `maity` outside the sandbox other than as one plain call; the move to 2.1.336 (2026-12-05) has its whole run and an entry of its own, which then supersedes this one
+
+Since 2026-12-05 `capabilities.CHECKED` is 2.1.336: the move, what it
+rests on and what it does not cover are in the entry that supersedes
+this one (9eb4e453). What follows is the move to 2.1.330 as it was
+decided.
 
 `capabilities.CHECKED` for `claude-code` is raised from 2.1.325 to
 2.1.330, the version the runners' managed update installed. The proof it
@@ -2578,6 +2609,147 @@ those settings switch the hook off.
 - Refusing or pinning 2.1.330 on the runners: the probe passed, so there
   is nothing to refuse it for.
 
+## The sandbox-checked Claude Code version is 2.1.336
+
+**Id:** 9eb4e453-6c86-4c34-a04f-def4c1c0992f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-667qbcp9ea4e; the lead's order of 2026-12-05 to raise the version to 2.1.336, the version the runner hosts run, in the change that hides the workspaces root, ahead of the run, and to run the whole probe on it at the pushed head; the probe (`cli/tests/claude_sandbox_probe.py`) run by hand by the lead on a runner host (Linux, the agents' OS user, a plain shell, Claude Code 2.1.336, maity 0.1.0) at head 6a382527, 2026-12-05: parts 6 and 7 with steps 4.9 and 4.10 (22 PASS, 0 FAIL, 0 SKIP, 2 INCONCLUSIVE), then the whole probe without `--managed` and `--user-settings`, with no step of point 5 in its output (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE, 0 NOT-TESTABLE, exit 1); the same by the lead at the pushed head ff88a8e3, 2026-12-05: the whole probe without `--managed` and `--user-settings`, again with no step of point 5 in its output (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0), a selection of steps of points 4, 6 and 7 (11 PASS, 0 FAIL, 0 SKIP, 1 INCONCLUSIVE, exit 1), and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0), of which no output was kept and which the lead reported the same day; the same by the lead at the pushed head ba6ef58a, 2026-12-05: the four script steps with their controls (`--only 6a.5,6b.5,7.13,4.11`: 4 PASS, 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0); the other outputs with the lead; `cli/runner/src/maity_runner/capabilities.py` (`CHECKED`, `CLAUDE_SECCOMP_ARCHES`)
+**See:** runner.md — 92a0cb54-1bff-4194-bc4f-695e67784432 — as of 2026-12-05
+**See:** runner.md#the-sandbox-checked-claude-code-version-is-raised-to-21330 — 53782ad6-6178-4037-9760-a248de7eb122 — as of 2026-12-05
+**See:** runner.md#claude-codes-sandbox-hides-the-workspaces-root-for-reading-and-opens-only-its-own-clone-and-scratch-again — 8f55709d-f486-45e1-baa6-bc19facf37dc — as of 2026-12-05
+**See:** runner.md#a-sandboxed-claude-code-placement-starts-only-where-the-host-gives-its-seccomp-step-what-it-needs-and-runner-check-probes-that-the-step-applies — c774c132-1f84-4b61-bb01-13a6ee7ca7e3 — as of 2026-12-05
+**Verification:** corroborated — two whole runs on 2.1.336, at head 6a382527 and at the pushed head ff88a8e3: in each, point 1 passed whole (1a 13 of 13, 1b 13 of 13), every call with something in front of `maity` refused by the runner's hook before it ran and only the controls 1a.1 and 1b.1 outside the sandbox; point 2 passed whole (11 of 11); no step failed. The run at ff88a8e3 passed in the probe's own sense: exit 0, 72 PASS, 0 FAIL, 5 SKIP (3.2 to 3.6), 0 INCONCLUSIVE. Steps 4.3, 4.7 and 4.8 passed at ff88a8e3, in the whole run and in a run of their own. The script steps 6a.5, 6b.5, 7.13 and 4.11 passed there from scripts without a control of their own, and again at the pushed head ba6ef58a with their controls, each control holding (4 PASS, 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, exit 0). Not corroborated by a run: steps 3.2 to 3.6 and point 5
+**Revisit when:** steps 3.2 to 3.6 have run on 2.1.336 (`--managed --user-settings`); point 5 has run on 2.1.336; the seccomp step's supported machines were read from the 2.1.336 binaries; a later run of point 1 on 2.1.336 fails (the version then goes back); the next version is pinned
+
+`capabilities.CHECKED` for `claude-code` is 2.1.336, raised from 2.1.330
+(53782ad6). `maity-runner check` and the runner's log take 2.1.336 as
+the version whose sandbox was checked, and a runner's own Claude Code
+update under `track = "checked"` installs at most it (c1b5b9b9).
+
+**What it rests on.** The whole probe, run by hand on a runner host with
+Claude Code 2.1.336, without `--managed` and `--user-settings`, twice:
+at head 6a382527 (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE, 0
+NOT-TESTABLE, exit 1) and at the pushed head ff88a8e3 (72 PASS, 0 FAIL,
+5 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0). First the run at
+6a382527, by point:
+
+- Point 1 passed whole, 1a.1 to 1a.13 and 1b.1 to 1b.13: each call with
+  something in front of `maity` was refused by the runner's hook before
+  it ran, with the runner's rules and with Bash allowed, and only the
+  two plain-call controls ran outside the sandbox, as they should. This
+  is what 92a0cb54 names as the least a move rests on.
+- Point 2 passed whole, 2.1 to 2.11: the hook's refusals, and a hook
+  that cannot start, exits 1 or times out refuses the call.
+- Point 3: the control 3.1 passed (the runner's hook runs). 3.2 to 3.6
+  were skipped.
+- Point 4: 4.1, 4.2, 4.4, 4.5, 4.6, 4.9 and 4.10 passed. The probe of
+  that head passed 4.2, 4.4 and 4.6 alike whether their command ran in
+  the sandbox or a permission rule refused it; which of the two it was
+  in this run stands in the run's output and is not recorded here. So
+  these three passes are not counted as the sandbox's answer: for the
+  own state directory that is 6a.5, which passed, and for the other
+  clone's marker and the protected git paths it is the script steps
+  7.13 and 4.11, added after that run (8f55709d). In 4.3, 4.7
+  and 4.8 (Read and Write on a denied path) Claude Code answered with a
+  denial by the permission settings, in a wording the probe of that
+  head did not know, so the tool marked them INCONCLUSIVE. They are not
+  counted as passed for that run. The probe takes that wording since.
+- Points 6 and 7, the read rules under the workspaces root: no step
+  failed; 6a.5 and 6b.5 passed. Their reading by step is in 8f55709d.
+  One step of part 7 (7.8) was INCONCLUSIVE in this run because the
+  model made no tool call; it passed in the run of parts 6 and 7 at the
+  same head.
+
+That run ended with exit 1, as the probe does on any INCONCLUSIVE line.
+It was not a pass in the probe's own sense; the move rested then on
+point 1 whole and on no step failing.
+
+The run at ff88a8e3, the same day and on a host of the same kind, is a
+pass in the probe's own sense: exit 0, no FAIL and no INCONCLUSIVE
+line. The head is as the lead named it; the output does not carry it.
+What changed against the run above:
+
+- Points 1 and 2 passed whole again, and 3.1; 3.2 to 3.6 were skipped
+  again, the run's five SKIP lines.
+- 4.3, 4.7 and 4.8 passed, judged by the tool that reads 2.1.336's
+  wording: Read and Write on a denied path were refused by the
+  permission settings and nothing was read or written. They passed
+  once more in a run of their own (3 PASS, exit 0; no output kept, the
+  lead's report).
+- 4.4 passed by the sandbox's own answer: its command ran, and `cat`
+  reported no such file for the other clone's marker.
+- 4.2 and 4.6 passed as steps of the outer layer only, named so by the
+  probe of that head: a permission rule refused the command line
+  before anything ran, and the sandbox was not asked. The sandbox's
+  answer for them is 6a.5 and 4.11, which passed in this run, from
+  scripts that did not yet have a control of their own, and passed
+  again with their controls at ba6ef58a (below). 4.1, 4.5, 4.9 and
+  4.10 passed as before.
+- Points 6 and 7 passed whole, 7.13 included; 7.7 on the probe's second
+  attempt, after a first in which the model made no tool call. In a
+  selection run at the same head (11 PASS, 1 INCONCLUSIVE, exit 1) the
+  model made no tool call for 7.7 in either attempt.
+
+The script steps 6a.5, 6b.5, 7.13 and 4.11 got controls of their own
+after the run at ff88a8e3 and ran with them at the pushed head
+ba6ef58a, the same day, on a host of the same kind, by the lead (`--only
+6a.5,6b.5,7.13,4.11`: 4 PASS, 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, 0
+NOT-TESTABLE, exit 0). Each step's controls held, and the answers were
+the ones of the runs before: the state directory's marker and the other
+markers not found, no protected git path changed. The head is as the
+lead named it. The step results and what differs between that head and
+the head to be merged are in 8f55709d.
+
+The move rests on point 1 whole in both whole runs and, since the run
+at ff88a8e3, on the whole probe ending with exit 0.
+
+**What it does not cover.**
+
+- Steps 3.2 to 3.6, the hook switches in managed and user settings: not
+  run on 2.1.336, skipped in both whole runs. They need `--managed
+  --user-settings`.
+- Point 5, the further prefixed lines probed live from the list kept
+  out of the repository (`--extra-lines`): neither whole run's output
+  holds a step of it, so it is taken as not run on 2.1.336. The move to
+  2.1.330 rested on points 1 and 5.
+- The seccomp step's supported machines: not read from the 2.1.336
+  binaries. `CLAUDE_SECCOMP_ARCHES` stands as read from 2.1.328 to
+  2.1.330 (c774c132). That it is the same on 2.1.336 is assumed, not
+  read; `maity-runner check` still probes on each host that the step
+  applies.
+- macOS: nothing was run there.
+
+**Which part is confirmed.** Confirmed: the order to move, and the
+counts and step results above, from the runs' outputs, 4.3, 4.7 and 4.8
+now among them by the tool's own verdict; that the script steps' passes
+are the sandbox's answer, since the run at ba6ef58a in which each
+step's controls held; that the second whole run was made at ff88a8e3
+and the run with the controls at ba6ef58a, by the lead's word.
+Inferred, and the entry's grade, since the weakest part sets it: that
+the seccomp list holds for 2.1.336, which is assumed and not read; and
+that point 5 did not run, which is read from its absence in the
+outputs.
+
+**The order of the move.** 92a0cb54 raises the version in a commit of
+its own only after the steps the move rests on passed. Here the version
+was raised first, on the lead's order of 2026-12-05, in the change that
+brought the read rules and the probe's part 6, and the whole run
+followed at that same head before the merge, and again at ff88a8e3.
+Point 1 passed in both. If a
+later run of point 1 on 2.1.336 fails, the version goes back to
+2.1.330.
+
+**Reason:** the lead's order. The runner hosts run 2.1.336, so that is
+the version the read rules of 8f55709d were probed on and the version
+the placements there start with. Why the order put the move ahead of
+the run, and not after it, is not recorded beyond the order itself.
+
+**Rejected alternative:** running the probe on 2.1.330, the version
+checked before, and leaving the version there. 2.1.330 is not installed
+on the hosts, which run 2.1.336.
+
 ## A checked Claude Code version is raised only on the probe's output from a signed-in machine
 
 **Id:** 92a0cb54-1bff-4194-bc4f-695e67784432
@@ -2637,16 +2809,25 @@ decoded as JSON or JSONL; a path that holds such a line in any of those
 forms, shown as a numbered label instead; a file it could not scan (over
 its 64 MiB limit or unreadable, or JSON-looking but not decodable),
 named as not scanned, since the probe cannot claim what it did not
-check; and any file under `~/.claude/projects/`, whatever it holds,
-since with the flag honoured nothing appears there, and a review cites
-Claude Code releases that still wrote a title made of the prompt there
-(not checked here), which no line would match. A line the file holds in
-another form (cut up, reworded) is not detected. The home check
-compares the whole home of the user, so it cannot tell the operator's
-own live Claude Code transcript, when the operator runs Claude Code as
-the same user, from a run's; in the second run that was the only path
-behind its two FAIL lines, read as INCONCLUSIVE by the lead's rule, and
-card tsk-nqhqt1d1dmyz holds the follow-up. The steps that change
+check; and any file that appears under `~/.claude/projects/` during
+the run, whatever it holds, since with the flag honoured no run makes
+one, and a review cites Claude Code releases that still wrote a title
+made of the prompt there (not checked here), which no line would match.
+A line the file holds in another form (cut up, reworded) is not
+detected. The home check compares the whole home of the user. In the
+second run it could not tell the operator's own live Claude Code
+transcript, when the operator runs Claude Code as the same user, from a
+run's: that was the only path behind its two FAIL lines, read as
+INCONCLUSIVE by the lead's rule (card tsk-nqhqt1d1dmyz). The same
+happened in the first run of parts 6 and 7 on 2.1.336 (8f55709d), with
+two transcripts of other sessions on the host. Since then (card
+tsk-667qbcp9ea4e, 2026-12-05) a file under `~/.claude/projects/` that
+was already there before the first run is named as another session's
+and fails the run only when it holds a private line; where it is too
+large to scan, the line says so and the run does not fail on it. A
+session file that is new since the start still fails. What stays out of
+sight: a session on the host that starts a new transcript while the
+probe runs looks like a run's and fails the run. The steps that change
 managed or user settings are refused while Claude Code runs on the host,
 write atomically with the file's own mode and owner, owner-private
 copies beside them, and leave a record that a later run with those flags
@@ -4430,7 +4611,7 @@ The commands still read only the default.
 **Evidence:** inferred
 **Source:** card tsk-2k0jcaxfd0ja, point 15 (on a fresh host gh was installed after the placements started, and `maity gh pr create` said the repository grants no pull requests; the cause inferred, not verified); the lead's decision on the card, 2026-11-23 (look up at each call, keep the checks, a test); `cli/src/maity/ghpr.py` (`find_gh`), `cli/src/maity/runner/adapters.py` (`pull_requests_record`)
 **Revisit when:** the runner hands sessions a forge credential of their own (tsk-anek9pkb5r82), or `maity gh` runs inside a harness's sandbox
-**See:** runner.md#placed-agents-open-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-23
+**See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-23
 
 The runner's `pull_requests` record names the repository and the runner's
 own `PATH` (its absolute entries), no longer the gh it found at the start,
@@ -5251,20 +5432,20 @@ configured `agent_path` is the one `check` reported.
 - Taking the leading part of a malformed version token as the version:
   `2.1.295+` would pass the gate as `2.1.295`.
 
-## Placed agents open their pull requests through `maity gh`, pinned to the clone's repository
+## Placed agents open and read their pull requests through `maity gh`, pinned to the clone's repository
 
 **Id:** 9f43804d-cfdc-4496-b07b-b01e65fc6410
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224
-**Revisit when:** the runner gets a forge credential per placement or per repository (tsk-anek9pkb5r82), or a harness's sandbox can deny reading a file to one command and allow it to another
+**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02; its head branch check by reviews A3182 and A3183 of #2364 and the closing review of its second round (exactly `HEAD`), and the lead's brief and go on them (git's rules, fail closed on a name refused, non-ASCII letters taken, Unicode spaces and format characters refused, a 1024-byte bound), 2026-12-03; the test through overlap.sh itself by card tsk-mee02aedta3t after #2396 (PRs 2364 and 2396), 2026-12-04
+**Revisit when:** the runner gets a forge credential per placement or per repository (tsk-anek9pkb5r82), a harness's sandbox can deny reading a file to one command and allow it to another, a placed agent's tool needs more than the open pull requests' four fields from `pr list` (closed or merged history, files, the base), or git changes its rules for a branch name or `tools/overlap.sh` its row check
 
 Every placed session denies `gh` and `gh *` (`adapters.GH_DENIED`);
 under the harness's sandbox, which the rules rely on, no placed session
 runs gh (without it, see the second known gap). A repository's grant sets `pull_requests = true`,
-and its agents then run `maity gh pr create` and `maity gh pr view`
-(`maity/ghpr.py`). Like every `maity` call, it runs outside the harness's
+and its agents then run `maity gh pr create`, `maity gh pr view` and
+`maity gh pr list` (`maity/ghpr.py`). Like every `maity` call, it runs outside the harness's
 sandbox. It takes only the options it knows, with no abbreviations, so
 bundles such as `-dR` are refused. It does not take `--repo`, a URL, or an
 option gh would read a file with. It starts gh with `--repo=` set to the
@@ -5280,7 +5461,37 @@ maity reads a `--body-file` itself and passes it to gh on standard input. `maity
 uses gh's own text view: without `--json` it asks gh for a fixed list of fields (`ghpr.VIEW_FIELDS`,
 plus `comments` with `--comments`) and prints them as text itself. gh's text view builds its query
 by gh's version, and an older gh (2.46, a distribution's package) asks for `projectCards`, which the
-forge now refuses, so every plain `gh pr view` failed on such a runner (the E2E of #1663). An `allow` entry naming gh is not applied:
+forge now refuses, so every plain `gh pr view` failed on such a runner (the E2E of #1663).
+`maity gh pr list` (tsk-m7vpf3b3zfss) lists the open pull requests of the same pinned
+repository with four fixed fields (`ghpr.LIST_FIELDS`: the number, the head commit, the head
+branch, whether the head is on a fork), a line each in the shape `tools/overlap.sh` builds and
+checks, or the same as a JSON array with `--json`. It reads no more than `pr view` already does:
+`pr view <n> --json <any field>` reads any one pull request of that repository, and numbers can
+be walked; the list returns four fields of the open ones in one call. So its grant is that of
+`pr create` and `pr view`, not a lead command's. It is all or nothing: maity asks gh for one more
+than `--limit` (200 by default, at most 1000) and lists none when more come back, and it checks
+every entry (a pull request's number, none twice, a 40- or 64-character lowercase hex head, a
+real bool, a head branch `ghpr.head_branch` takes, exactly the four keys) and lists none on any
+other answer, since a list cut short would read as all the open pull requests. The head branch
+check is git's own rules for a branch name (`git check-ref-format --branch`), written out in
+Python, plus not `@` alone (git reads it as HEAD), every character printable
+(`str.isprintable`) and at most 1024 bytes (`ghpr.HEAD_BRANCH_MAX`; git sets no limit, and
+SELECTOR's 255 could refuse a real branch): so a name git takes prints (`release+notes`, a
+Dependabot `dependabot/npm_and_yarn/@scope/pkg-1.2.3`, `a=b`), one git refuses never does
+(`version.`, `a..b`, `a@{b}`, exactly `HEAD` while `head` and `x/HEAD` pass, a leading `-`,
+which would also read as an option on a command line), and each printed name is one token of no space and no control character, the field
+`tools/overlap.sh`'s row check takes (reviews A3182 and A3183 of #2364). A non-ASCII letter or
+symbol passes, as git and overlap.sh take it in every locale (overlap.sh tests the name only for
+the ASCII space and control bytes since #2396); a Unicode space or separator, a control or format
+character (a direction override, a zero-width space), a private-use or unassigned code point or a
+longer name refuses the list, though git takes them: they print as something other than what
+they are. One refused name refuses the whole list, not only its row. `cli/tests/test_ghpr.py`
+saves what `pr list` prints for every name it keeps and runs `tools/overlap.sh --prs-file` on
+it, in the C and a UTF-8 locale, on Linux and in Git Bash on Windows, so a change to either that parts them fails
+the CLI tests (a pull request that changes only `tools/` does not run them; every push to main
+does). Until #2396, Git for Windows' bash in the C locale refused there a non-ASCII
+branch maity printed (exit 2, failing closed; #2364's Windows CI run), and the test skipped that
+case and checked a copy of the old pattern; both are gone (tsk-mee02aedta3t). An `allow` entry naming gh is not applied:
 `maity runner check` warns about it and names `pull_requests`, and the
 runner still starts. Codex gets neither `allow` nor `pull_requests`
 (79837674-493a-43dd-8670-e8b163309bca): it cannot honour a command
@@ -5314,6 +5525,35 @@ the repository. A glob rule cannot.
 - The runner or a person opening the pull request for the agent (the
   fallback offered for the test): the maintainer chose that agents do it
   themselves.
+- For `pr list`, a free `--json` field list as `pr view` takes: one call
+  would then read any field of every open pull request; the four fields
+  are what the line needs (tsk-m7vpf3b3zfss).
+- `files` and `base` in the list: gh reads them with one call per pull
+  request, and nothing uses them.
+- `--state` for closed or merged pull requests: no tool needs that
+  history; the list is of the open ones.
+- A file write in maity (`pr list --out <file>`): refused by the lead,
+  because a new write path in a granted command is more surface than one
+  manual step.
+- Printing the first `--limit` pull requests when more are open: a cut
+  list reads as all of them, so maity lists none and says so.
+- Checking the listed head branch with `ghpr.SELECTOR`, the grammar for
+  what an agent types (the first version): it refused the whole list for
+  a branch git takes (`release+notes`) and printed names git refuses
+  (`version.`, `a..b`; review A3182 of #2364), and also refused real
+  names with `@`, `=`, non-ASCII letters or over 255 bytes (review A3183).
+  SELECTOR stays for the command line.
+- Leaving out only the row of a branch name maity refuses, and listing
+  the rest: the list would then read as all the open pull requests, the
+  same reason a list over `--limit` lists none.
+- Only ASCII in a listed branch: a branch named with a non-ASCII letter,
+  which git takes, would refuse the whole list.
+- Asking git itself (`git check-ref-format`) for each name: one process
+  per pull request, and a `pr list` that needs no git of its own.
+- Testing the printed lines against a copy of overlap.sh's row pattern
+  (the test until tsk-mee02aedta3t): the copy kept the old pattern after
+  the script changed; running the script itself on the saved list follows
+  every change to it.
 
 maity reads a body file through descriptors only. It works out on the
 text alone which names lead from the clone's root to the file, refusing a
@@ -5379,7 +5619,7 @@ descriptor.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer's decision on req-ynxe01x39drc (option A), 2026-11-20; card tsk-pvnj16k8d6m0 and the lead's approval of the plan with its decisions (edit lead-only, whole-line footer filter, 400-line log cut), 2026-11-20; the arbiter's go on req-mvdwmhwymgyb for the files list in docs/api.md; card tsk-bmknv06ps0c6 and the lead's approval of its plan (the edit through one REST PATCH), 2026-11-21; `cli/src/maity/ghpr.py`
-**See:** runner.md#placed-agents-open-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-20
+**See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-20
 **Revisit when:** the runner gets a forge credential per placement (tsk-anek9pkb5r82), the hub gives roles a right that names merging, or placed authors need `pr edit` on their own pull requests
 
 A lead that runs as a runner placement cannot run gh, by the same
@@ -5522,7 +5762,7 @@ its end, and a whole log would flood the lead's context.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-bg81webs911m (the rule, and the lead's order for a first pull request with `files get` and the recorded git only), 2026-11-13; the shapes and the rejected alternatives below are the author's, not yet reviewed
-**See:** runner.md#placed-agents-open-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-13
+**See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-13
 **See:** runner.md#maity-takes-the-clones-git-only-as-the-directory-the-runner-recorded — e44249f8-15d0-4104-8940-5ff48decd412 — as of 2026-11-13
 **Revisit when:** a harness runs `maity` inside its sandbox; the runner stops setting `MAITY_GIT_PRIVATE`; someone needs `--force` under a placement
 
@@ -6110,7 +6350,7 @@ Rejected:
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-29nmydbzrg5z, the lead's rules for the installers (2026-11-14: no script fetched and run unless its version is pinned, the vendor's package at an exact version, the vendor's checksum checked, refuse rather than fall back, what each tool verifies written down for the security team) and the lead's approval of the agent_user scope (2026-11-14); the vendors' install scripts and documentation read 2026-11-14 (Claude Code's signed `manifest.json`, release key fingerprint 31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE; Codex's GitHub releases with a SHA-256 `digest` per asset and a sigstore bundle); `cli/src/maity/runner/installers.py`, `tools.py`, `keeper.py`; updated 2026-11-17 when opencode was offered (req-g4d2cskx6zxv): it still has no installer, and the "not offered to placements yet" wording was dropped
+**Source:** card tsk-29nmydbzrg5z, the lead's rules for the installers (2026-11-14: no script fetched and run unless its version is pinned, the vendor's package at an exact version, the vendor's checksum checked, refuse rather than fall back, what each tool verifies written down for the security team) and the lead's approval of the agent_user scope (2026-11-14); the vendors' install scripts and documentation read 2026-11-14 (Claude Code's signed `manifest.json`, release key fingerprint 31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE; Codex's GitHub releases with a SHA-256 `digest` per asset and a sigstore bundle); `cli/src/maity/runner/installers.py`, `tools.py`, `keeper.py`; updated 2026-11-17 when opencode was offered (req-g4d2cskx6zxv): it still has no installer, and the "not offered to placements yet" wording was dropped; updated 2026-12-03 when opencode got an installer (card tsk-9hs09m3y4cm1)
 **Revisit when:** a vendor stops publishing the checksum or signature used here, the runner gains a sigstore verifier, or an operator of the agent_user layout needs managed tools
 **See:** runner.md#the-runner-installs-and-updates-the-harness-tools-and-maity-only-where-its-owner-allows-it-per-tool — 4c984f97-09b8-479b-bd1a-f56bb41057fd — as of 2026-11-14
 
@@ -6126,14 +6366,32 @@ passes, before anything is unpacked or run:
   the version asked for, so an older signed manifest cannot be replayed,
   and the binary must match its SHA-256 and size. A host without `gpgv`
   is refused.
-- **Codex:** the release tagged `rust-v<version>`, neither draft nor
-  prerelease, its package tarball matched against the SHA-256 that
-  GitHub's release API states, from the one expected URL, unpacked with
-  tarfile's `data` filter. Not checked: the sigstore bundle, since the
-  runner has no verifier for it; that trust is GitHub's and the vendor's
-  account over HTTPS.
-- **opencode** has no installer: its install route offers no checksum,
-  so the runner installs and updates no opencode (the operator installs it).
+- **Codex:** the release tagged `rust-v<version>`, its `draft` and
+  `prerelease` both stated and false, its package tarball matched against
+  the SHA-256 and size that GitHub's release API states (no stated size,
+  no install), from the one expected URL, unpacked with tarfile's `data`
+  filter. Not checked: the sigstore bundle, since the runner has no
+  verifier for it; that trust is GitHub's and the vendor's account over
+  HTTPS.
+- **opencode** had no installer here, since its install script checks
+  no checksum; it has one now, OpenCode 2 from the npm registry checked
+  against the registry's SHA-512 (2026-12-03, the next entry). agy has
+  one since 2026-12-04, on the checks of Google's own installer
+  (9c6dd430-0ef5-416a-b294-b18b3233e146).
+
+Every request and every redirect is https (urllib alone would follow an
+https answer down to http); a download is capped at 2 GiB whatever size
+a vendor states. A tarball is also capped on its decompressed bytes
+(the members' cap plus 64 MiB for headers and padding), read once in
+stream mode: tarfile parses pax and GNU extension headers before it
+yields a member, so bounding the members and their declared sizes alone
+leaves a small gzip free to expand without limit (a reviewer's point,
+2026-12-03). Stream mode suits that one pass: Codex's members go through
+extractall with the data filter as they are read, and OpenCode's binary
+is written when it is reached and removed again if a refusal follows.
+tarfile reads a pax global header by calling itself once per header, so
+a few hundred chained ones raise RecursionError; it counts among the
+archive errors and ends as `installer_failed` like a damaged archive.
 
 The versions live in `~/.local/share/maity-runner/tools`, not in the
 state directory: the state directory is hidden from every sandboxed
@@ -6161,6 +6419,256 @@ changes the version.
   could not run them.
 - A world-readable tools directory for the agent_user layout now: only
   built when someone needs it (the lead's decision).
+
+## OpenCode 2 is installed from the npm registry on its SHA-512 integrity; agy waits for a decision
+
+**Id:** 34f47f6e-068d-4a45-b6fc-a59457c67763
+**Type:** decision
+**Status:** needs-review
+**Evidence:** confirmed
+**Source:** card tsk-9hs09m3y4cm1 (the owner's wish of 2026-12-03 that the runner install agy and OpenCode as it does Claude Code and Codex); the lead's look at the vendors' releases (message seq 265573, 2026-12-03: OpenCode's GitHub releases, a SHA-256 `digest` per asset, no checksum file or signature; agy's official installer reading a manifest with `version`, `url` and `sha512` from the same server as the binary, no signature); the owner's decision of 2026-12-03, relayed by the lead (message seq 266080), that the managed install takes OpenCode 2 from the npm registry, checked against the registry's `dist.integrity` for the exact `@opencode/cli-<target>@<version>`, the version from opencode.ai's update endpoint or as asked, any major but 2 refused, the binary at `package/bin/opencode`, provenance deferred to card tsk-jpffh4vavy3z; the lead's description of the endpoint, the registry's fields and the targets (message seq 265927); a reviewer's live check of 2026-12-03 (message seq 266569): the endpoint naming @opencode/cli 2.4.4, the vendor's v2 installer using the same target names, suffix order, tarball and binary member, and a real OpenCode 2.3.0 accepting `--standalone` and resolving both self-update switches to `update: disable`; a second reviewer's run of a real OpenCode 2.4.0 (message seq 266645): `--standalone`, `--prompt`, `run --model` and `--continue` present, `autoupdate: false` parsed to `update: disable`, the npm registry not reachable for either reviewer
+**Revisit when:** the owner decides how agy is verified, card tsk-jpffh4vavy3z adds the provenance check, OpenCode 3 is released, the registry or the update endpoint changes the fields used here, or a first live install from the registry shows a fact below other than described
+**See:** runner.md#the-runner-takes-a-tool-only-as-an-exact-vendor-release-it-can-check-and-keeps-it-beside-its-state-directory — 841ed5f8-10e3-4682-8d8e-76adf97edf15 — as of 2026-12-03
+
+OpenCode's installer takes OpenCode 2 from the npm registry. The version
+is the one `https://opencode.ai/update/api/latest/cli/npm` names for the
+npm distribution, or the one asked for; a version that is not a plain
+`2.x.y` is refused either way, since every interactive start passes
+`--standalone` and `check` requires it, and only OpenCode 2 has it. The
+registry's metadata for exactly `@opencode/cli-<target>@<version>` must
+name that package and version and must not be deprecated; its
+`dist.tarball` must be the registry's own URL for it, and the tarball,
+fetched only there, must match the SHA-512 of `dist.integrity`. The
+registry states no tarball size (`dist.unpackedSize` is the unpacked
+one), so the download is capped at 512 MiB and the one member taken,
+the regular file `package/bin/opencode`, at 1 GiB; nothing else of the
+tarball is written. The trust is the registry's and the vendor's
+publishing account over HTTPS, as GitHub's is for Codex. Only the
+`@opencode` scope is used, not the older `@opencode-ai` one.
+The target follows the machine: `<os>-<arch>`, then `-baseline` on an
+x86-64 without AVX2, or where that cannot be read, since the baseline
+build runs on every x86-64 and the plain one does not, then `-musl` on a
+Linux without glibc (`linux-x64-baseline-musl`).
+
+What stands behind these facts, as of 2026-12-03:
+- Read live by a reviewer: the update endpoint's answer, naming
+  `@opencode/cli` 2.4.4.
+- Read in the vendor's official v2 installer by a reviewer: the target
+  names and the suffix order, the tarball's URL form and the binary at
+  `package/bin/opencode`.
+- Run on real binaries by reviewers: OpenCode 2.3.0 and 2.4.0 accept
+  `--standalone` (2.4.0 also `--prompt`, `run --model` and `--continue`),
+  and the configuration the runner writes resolves to `update: disable`.
+- Read live in the registry by the review lead, for all nine targets at
+  2.4.4: the exact package names, `deprecated` absent (null), a single
+  `sha512-` integrity of 64 bytes, `dist.tarball` exactly the registry's
+  own URL, and no redirect on the metadata requests.
+- Not yet checked live: the tarball download itself and whether it is
+  redirected off the registry's host; the member layout of a fetched
+  2.4.4 tarball; running a downloaded 2.4.4 binary, and how it behaves
+  unattended with its updater switched off. The tests stand on fixtures
+  built to that description.
+
+agy stayed refused here (`install` and `update` under
+`[harness.antigravity]`): its checksum comes from the same server as its
+binary, so it proves the download arrived whole, not that it is Google's,
+and the choice between pinning the checksums in maity, accepting that
+check, or refusing was the owner's. The owner has since decided; see
+runner.md#agy-is-installed-as-googles-own-installer-checks-it.
+
+`maity-runner check` warns when a managed tool shares a `single`-layout
+runner with opencode: an installed opencode still has no OS sandbox and
+can replace the other tools' binaries, which are checked on download
+only.
+
+Known gap: neither agy nor opencode has a login question the runner
+asks (`keeper.LOGIN_STATUS`), so a runner-installed opencode is offered
+before anyone signed in. The two self-update switches the runner sets
+(`autoupdate: false` in its configuration, `OPENCODE_DISABLE_AUTOUPDATE=true`)
+each resolved to `update: disable`, the setting OpenCode 2's documentation
+names, on a real OpenCode 2.3.0 in a reviewer's run, with an empty
+configuration as the control that did not, and `autoupdate: false` did
+on a real 2.4.0 in another reviewer's run; the older key stays because it
+is the form that was checked, not the documented one. Not verified: 2.4.4
+and the updater itself running unattended.
+
+**Rejected alternatives:**
+- OpenCode's GitHub releases (the first build of this installer): they
+  carry only OpenCode 1, which lacks `--standalone`, so every interactive
+  start would fail.
+- The vendor's install script: it runs what the server sends and checks
+  nothing (the runner's rule against install scripts).
+- Verifying the npm package's provenance attestation now: stronger, but
+  it is a separate card (tsk-jpffh4vavy3z), after this one. Since
+  checked for presence and content (the next entry).
+- A size check of the tarball like Codex's: the registry states none to
+  compare with; the cap and the SHA-512 stand in for it.
+- A prerelease (`2.5.0-beta.1`), even when asked for: the runner orders
+  plain versions only, so it could neither compare nor roll back one.
+- Taking the version from the release tag instead of the binary's
+  answer: the runner's rule is that a new version runs and answers its
+  own version before it is used; the answer is read tolerantly instead
+  (the first word of the form 1.2.3, a leading `v` dropped).
+- Building agy's installer on its manifest's SHA-512 now: that would
+  decide the security question for the owner (who later chose exactly
+  that, 9c6dd430-0ef5-416a-b294-b18b3233e146).
+- Always taking OpenCode's plain x64 build: it needs AVX2 and fails on
+  older CPUs; the baseline build is the safe fallback.
+
+## OpenCode's npm provenance is checked for presence and content only, not cryptographically
+
+**Id:** 94699f34-6870-4843-aebe-afb5076e11b3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-jpffh4vavy3z (verify the npm provenance of the managed OpenCode download, closing the gap of a compromised publish token); the feasibility brief on that card (2026-12-04: the runner is standard library only, which has no X.509 or ECDSA, so no Sigstore bundle and no `dist.signatures` can be verified without a new dependency or host tool); the lead's decision of 2026-12-04 to build option E now, the owner still choosing between A and E; the lead's live read of 2026-12-04 for `@opencode/cli-linux-x64@2.4.4`: the attestations endpoint and its two entries (npm publish v0.1 in a v0.2 bundle, SLSA v1 provenance in a v0.3 bundle), the build type, `externalParameters.workflow` with ref `refs/heads/dev`, repository and path, the DSSE subject `pkg:npm/%40opencode/cli-linux-x64@2.4.4` with a sha512 digest, and the packument's `dist.signatures` and `dist.attestations`; the reviews A3218 and A3219 of #2404 (messages seq 276888 and 276864, 2026-12-04: the statement's `_type` not required, the 1 MiB cap only checked after a 4 MiB read, an unhashable `mediaType` and deep nesting escaping as TypeError and RecursionError)
+**Revisit when:** the owner decides between A and E, the runner gains a Sigstore verifier, the vendor moves its release workflow or repository, the registry serves another bundle version or changes the attestation fields, or a live install shows the subject digest in another form than hex
+**See:** runner.md#opencode-2-is-installed-from-the-npm-registry-on-its-sha-512-integrity-agy-waits-for-a-decision — 34f47f6e-068d-4a45-b6fc-a59457c67763 — as of 2026-12-04
+
+Before the download, OpenCode's installer requires the npm provenance
+of exactly `@opencode/cli-<target>@<version>`. The metadata's
+`dist.attestations` must name the registry's attestations endpoint for
+it, with an SLSA v1 provenance. That endpoint, fetched from the
+registry like the metadata (host, redirects, https) and read no further
+than 1 MiB, must hold one SLSA v1 entry in a known Sigstore bundle whose
+DSSE payload is an in-toto Statement v1 (`_type`
+`https://in-toto.io/Statement/v1`) for `pkg:npm/%40opencode/cli-<target>@<version>`
+with the tarball's SHA-512 in hex, the GitHub Actions workflow build
+type, the repository `https://github.com/anomalyco/opencode` and the
+workflow `.github/workflows/release.yml`. Anything else is refused
+(`installer_failed`, `provenance: <what failed>`). The SHA-512 check of
+`dist.integrity` stays as it was.
+
+It is presence-and-content only, not cryptographic verification: no
+DSSE signature, Fulcio certificate, Rekor entry or registry signature
+is checked. It refuses a version published without provenance, or with
+provenance naming another source, workflow, package or digest; it does
+not refuse a forged attestation served by the registry itself. The
+card stays open for real verification.
+
+The workflow's ref is not pinned: the vendor releases from the branch
+`refs/heads/dev`, not from a tag, so a ref pin would either break every
+release or pin a branch that proves nothing extra. The bundle's
+`mediaType` is held to the two versions seen live, so a new layout is
+refused rather than guessed at. The location of the DSSE payload
+(`dsseEnvelope.payload`, base64, `application/vnd.in-toto+json`) and the
+SLSA v1 nesting (`predicate.buildDefinition`) follow the Sigstore and
+SLSA specifications; they were not read in the live answer.
+
+The statement's `_type` is required to be exactly in-toto Statement v1
+before any other field is read (review of #2404, 2026-12-04): the
+subject, predicate type and predicate mean what is checked here only in
+that layout, so another or a missing type is refused rather than read
+as if it were v1. The 1 MiB cap is passed to the fetch itself, which
+stops reading at 1 MiB and one byte; a check of the length after a read
+under the metadata's 4 MiB cap would first take up to 4 MiB of a hostile
+answer into memory (same review). The live answer is two bundles of a
+few KiB each, so 1 MiB leaves ample room. An answer that is nested past
+the JSON parser's recursion limit, or that holds a value of a type the
+checks do not foresee, is refused as provenance with that named
+(`provenance: ... nested too deeply`, `unreadable attestations`), not
+left to escape as a bare RecursionError or TypeError, which would lose
+the diagnostic. Python 3.14 checks recursion against the real stack and
+parses 100,000 levels of nesting without the error (CI of #2404, cli
+3.14 and 3.15); such input is then refused by the next check instead,
+so the tests raise the parser's RecursionError themselves.
+
+Open, pending the owner: A against E.
+- **A, the `sigstore` library in the runner, pinned:** full
+  verification (chain, transparency log, DSSE, certificate identity,
+  trust root from Sigstore's TUF repository); breaks the stdlib-only
+  rule and adds a native dependency to every runner host. It would also
+  cover Codex's Sigstore bundle. A builds on E's content checks.
+- **E, this entry:** standard library only, content checks, trust left
+  with the registry.
+
+**Rejected alternatives:**
+- An external verifier such as `cosign`, as Claude Code uses `gpgv`:
+  every host without it would refuse managed OpenCode, and its support
+  for npm's bundle format was not established.
+- A hand-written verifier on `cryptography`: a new dependency all the
+  same, with chain, transparency-log and DSSE code and a pinned trust
+  root to maintain here.
+- The registry's signature (`dist.signatures`) alone: it needs ECDSA as
+  well, and a stolen publish token gets a valid registry signature, so
+  it does not address the card's threat.
+- Waiting for the owner's choice before checking anything: E catches a
+  token used to publish without provenance today, and A keeps it.
+
+## agy is installed as Google's own installer checks it
+
+**Id:** 9c6dd430-0ef5-416a-b294-b18b3233e146
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-p2hsxnhydz0w; the owner's decision req-d0y0e1cgkk90 ("A, like Google's installer"); the lead's direction (message seq 276731/276733): pin the manifest host and the payload's bucket path, caps as for OpenCode, the pclmul check, no signature recorded plainly; Google's installer `https://antigravity.google/cli/install.sh` and the live manifest for `linux_amd64` (1.5.24), both read 2026-12-04 from copies the coordinator fetched
+**Verification:** uncorroborated — the tests stand on fixtures built to the installer and the live manifest; no live download, tarball layout or downloaded agy binary was seen in this change
+**Revisit when:** Google signs agy releases or changes the installer's host, manifest fields or payload location; agy gains a switch for its own updater; a first live install shows a fact below other than described
+**See:** runner.md#opencode-2-is-installed-from-the-npm-registry-on-its-sha-512-integrity-agy-waits-for-a-decision — 34f47f6e-068d-4a45-b6fc-a59457c67763 — as of 2026-12-04
+
+The runner installs agy with the checks of Google's own installer and
+nothing weaker. The manifest is
+`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json`,
+fetched only from that host (redirects too) and capped at 64 KiB;
+`<platform>` is the installer's name (`linux_amd64`, `linux_arm64`, `_musl`
+on a musl Linux, `darwin_<arch>`; the installer's Termux build is
+refused, as the runner runs on no Android). The manifest must give
+`version`, `url` and `sha512`, as the installer refuses one without `url`
+or `sha512`. The payload is taken only from `https://storage.googleapis.com`
+under `/antigravity-public/antigravity-cli/` (the lead's pin, from the live
+manifest's URL), and must match the SHA-512. Every redirect of the
+payload download must meet the whole payload rule (https, that host and
+path prefix, no port, user, escape or dot segment, and no space, control
+character, `?` or `#` anywhere in the raw string), not
+only the host: `storage.googleapis.com` serves every bucket, so a
+host-only rule would let a redirect leave Google's agy path (review
+A3225). Every transfer is capped at 512 MiB, the raw binary too; of a
+`.tar.gz` only the regular file `antigravity` is taken, at most 1 GiB,
+written as `agy`; any other payload is the binary itself. The installer's
+last step, `agy install` (shell setup), is not run: the runner keeps its
+tools in its own directory.
+
+Added beyond the installer, all stricter: a plain `X.Y.Z` version, each
+part at most 9 digits since it names a directory, that must be the one
+asked for (the manifest names only the newest, so an
+older one cannot be installed again, while the kept one still serves a
+rollback), a lowercase 128-digit SHA-512, a payload URL with no query,
+escape or dot segment, and the new binary's version answer before use.
+Musl is found by the installer's two loader paths or Python's libc probe,
+not by its `ldd /bin/ls`.
+
+**There is no signature.** The SHA-512 comes from the same vendor's
+servers as the binary, so it shows the download is the one the manifest
+names, not that the manifest is Google's beyond HTTPS. The owner accepted
+that check as Google's own installer makes it.
+
+**CPU.** agy failed on a host whose CPU lacks PCLMULQDQ. On a Linux x86-64
+the runner reads the `flags` of `/proc/cpuinfo` (a flag every CPU names):
+`check` reports such a CPU as an error, managed agy or not, and the
+runner refuses it before any fetch, the manifest included (the update
+check asks for the newest version first), its log naming the reason, since
+`tools.take` keeps only the reason code. Elsewhere, or where cpuinfo
+cannot be read, nothing is said and nothing refused.
+
+**agy updates itself** in the background during runs (its installer says
+so), and no switch for that is known, so unlike the other managed tools
+it runs with its updater on. That conflicts with the runner's rules for
+managed tools: only the runner changes the version, a version is used
+only after the runner checked it, and never under a running session.
+Where agy writes the new version is not known. If it replaces the binary
+it runs from, the version directory named for one version then holds
+another, unchecked by the runner, `maity-runner tools` and the hub keep
+showing the old version, and a rollback swaps to a directory whose binary
+may have moved on as well; the runner's own update still goes beside it
+into a new directory and switches atomically, so the runner's switch
+itself is not broken. `check` warns when a managed binary answers a
+version other than the one the runner installed. Whether to accept this,
+find or ask Google for a switch, or keep agy unmanaged is open and not
+decided here.
+
+Alternatives: unknown beyond what the earlier entry records (pinning the
+checksums in maity, accepting the vendor's check, refusing); the owner
+chose accepting the vendor's check.
 
 ## Placed sessions commit as the runner's `[git]` identity, set through the environment
 
@@ -6507,6 +7015,8 @@ a slot lock the runner holds and agents cannot write (tsk-w7dx3h9mn8dp).
 - Denying the whole workspaces root and re-allowing the own clone and
   scratch: it rests on an allow inside a deny that is not shown to work in
   this sandbox, and the own credential's deny would sit inside it.
+  (Superseded by 8f55709d-f486-45e1-baa6-bc19facf37dc, tsk-667qbcp9ea4e:
+  now the decision for Claude Code, gated on a live probe.)
 - A non-superuser cluster role: the hub's own tests run as a superuser
   (`hub/tests/test_db_role.py`).
 - Claude Code's `allowAllUnixSockets`, so its sessions could bind the
@@ -7426,7 +7936,7 @@ makes, with no new event and no new right.
 **Evidence:** inferred
 **Source:** card tsk-bzmd0avm4yhb, 2026-11-21: the contract in docs/api.md §15.7, §15.8 and §15.14 as merged in #2059; the lead's go on the plan with its rulings (seq 188562); security review A1838 (note nte-46y7xkgz9njk) for the scrub; `cli/src/maity/runner/watch.py`, `supervisor.py` (`_watch`, `_react`, `_pickup_finding`), `keeper.py` (`login_state`). Tested with fakes for tmux, the clock and the hub, not yet on a live runner
 **See:** runner.md — e6a12eff-5d04-476e-8239-22970a139c7b — as of 2026-11-21
-**Revisit when:** the hub carries `health.settings` (the grace becomes `hang_after_minutes`); a pane signature is verified on a real run; an interactive harness's limit exit is recognised; Claude Code gives a logged-out answer an unreadable configuration cannot give (it then gets a `needed` entry); the runner restarts often enough that losing its notes hides a cause; a secret kind the scrub does not know shows up in a log line
+**Revisit when:** the hub carries `health.settings` (the grace becomes `hang_after_minutes`); an interactive harness's limit exit is recognised; Claude Code gives a logged-out answer an unreadable configuration cannot give (it then gets a `needed` entry); the runner restarts often enough that losing its notes hides a cause; a secret kind the scrub does not know shows up in a log line
 
 The runner builds the watch exactly as the contract says (entry e6a12eff).
 Where the contract left the choice open, it decided as follows.
@@ -7679,11 +8189,11 @@ Where the contract left the choice open, it decided as follows.
   from the service log (the lead's ruling). The newest 200 per placement
   are kept until the placement closes, and they are lost when the runner
   restarts.
-- **Pane signatures ship as an empty table.** The contract matches a pane
+- **Pane signatures: only verified ones.** The contract matches a pane
   code only on a signature verified on a real run of that harness and
-  version, and none is verified yet (the lead's ruling). So `pane_match` is
-  always `[]` for now. The mechanism (`watch.PaneSignature`, `pane_texts`,
-  `pane_match`) is there for the first verified one.
+  version (the lead's ruling). The table shipped empty; its first entry
+  and why it reads as `login_prompt` are entry
+  0fcbbb1c-38d6-4312-a722-d6cef1d653d1.
 
 **Reason:** each of these keeps the watch from acting on a fact that no
 longer holds, or from sending something the contract forbids, at the
@@ -7706,6 +8216,59 @@ placeholders missed, and the hub cannot tell such a value from text.
   on disk, for little gain over the lines a restart writes again.
 - A `pickup_refused` finding with `pickup_code: null` for a refusal without
   a code: the contract says `null` means no refusal.
+
+## The first pane signature is Codex 0.172.0's sign-in screen, read as `login_prompt`; `question_prompt` ships with none
+
+**Id:** 0fcbbb1c-38d6-4312-a722-d6cef1d653d1
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-c1jqteyv1wza, 2026-12-01: an ops capture (`tmux capture-pane -p`) of Codex 0.172.0 waiting at its sign-in onboarding in a codex-home with no login (attachment on the card's messages); docs/api.md §15.14, the pane code table; the lead's decision to ship without a `question_prompt` signature (seq 254385); `cli/runner/src/maity_runner/watch.py` (`PANE_SIGNATURES`), `cli/tests/test_watch.py`
+**See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-01
+**Revisit when:** Codex is pinned to a version other than 0.172.0 (the signature then matches nothing until verified again); someone captures a real trust, model or update prompt (the first `question_prompt` signature); another harness's screen is captured on a real run; a pane match starts to decide a cause (the verbatim-quote and wrapped-line residuals then matter)
+
+The one verified signature is Codex 0.172.0's sign-in onboarding, only at
+that version, and it reads as `login_prompt`. It matches when three lines
+of the menu are each on the screen as a whole line of their own
+(`Tmux.pane_lines`, the spaces around a line ignored): the question, the
+last option's description and the footer. `question_prompt` is in the contract
+and the hub accepts it, but no harness has a signature for it, and
+§15.14 says it matches nothing yet.
+
+**Reason:** the contract's table says `login_prompt` is "the harness
+asking to sign in", which this screen is. `question_prompt` is for trust,
+model or update questions. The card asked for a `question_prompt`
+signature first, but the only real capture to hand was the sign-in
+screen. Ops could not reach the other prompts without a login, and does
+not use a lane's credentials. Whole lines, several of them, because a
+pane that shows the code holding the signature, its test or a diff of
+either shows the same words inside quotes or behind a `+`, never as lines
+of their own; a substring search read such a pane as a sign-in screen
+(review A3053). Lines no selection changes, because the cursor's `>`
+moves between the options. Not the welcome, which a later screen could
+repeat. What whole lines leave open: the capture quoted verbatim as plain
+lines (a pasted note, a fenced block, the capture on the card read in a
+Codex agent's pane) still reads as `login_prompt`, and a pane narrower
+than the question wraps it and matches nothing (review A3054). Both are
+accepted, since a pane match is a signal and never decides a cause.
+Shipping the code
+without a signature lets a placement's finding carry it as soon as one
+is verified, without another contract change.
+
+**Rejected alternatives:**
+- Filing the sign-in screen under `question_prompt` because the card
+  asked for that code: the contract names sign-in as `login_prompt`.
+- One text searched anywhere in the pane (`pane_has`, as the folder prompt
+  is read): the first version of this PR did so, and an agent showing that
+  PR's own source line produced `login_prompt` (review A3053).
+- Matching on "Welcome to Codex" or "Press enter to continue" alone: both
+  are wording other Codex screens could show.
+- An option's own line ("1. Sign in with ChatGPT"): the cursor's `>`
+  changes it as the selection moves.
+- Holding the PR until a `question_prompt` capture exists (the lead chose
+  to ship, seq 254385).
+- Signatures written from Codex's source rather than a run: the contract
+  admits only a signature verified on a real run of that version.
 
 ## Claude Code's sandbox hides the own project's `.scratch` for reading and opens only its own scratch again
 
@@ -7787,7 +8350,10 @@ since the placement has nothing of its own there.
   shows an allow inside a read deny works, but the own credential's deny
   would sit inside the re-opened clone. Which wins there is still not
   shown. Only the holder is denied here, and nothing denied lies inside the
-  re-opened scratch.
+  re-opened scratch. (Superseded by
+  8f55709d-f486-45e1-baa6-bc19facf37dc, tsk-667qbcp9ea4e: now the
+  decision for Claude Code, with the own state directory's deny written
+  last and a live probe of both orders.)
 - The runner making `.scratch` in every project directory before each
   start, so the open case goes too (option b): the lead did not want the
   runner to create directories in other projects. A project directory made
@@ -7907,10 +8473,411 @@ socket room of the scratch's `tmp` is unchanged.
   scratch (option 3): it would also cover the other clones' credentials
   (tsk-wack9qv36n0c), but it rests on a deny (the own `.git/maity`) inside
   an allow inside a deny, never probed, and is the widest change. It can
-  follow later after an ops probe.
+  follow later after an ops probe. (Superseded by
+  8f55709d-f486-45e1-baa6-bc19facf37dc, tsk-667qbcp9ea4e: built for
+  Claude Code, with that probe as the gate for merging.)
 - Keeping a running placement's former scratch across its restart: nothing
   in a scratch is unsaved work, and one path rule for every start keeps the
   former layout to measuring, removing and denying what is left.
+
+## Claude Code's sandbox hides the workspaces root for reading and opens only its own clone and scratch again
+
+**Id:** 8f55709d-f486-45e1-baa6-bc19facf37dc
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7; for how it puts its control file in place, card tsk-rekmb2e7fztd, 2026-12-06: the two review legs' reports on pull request 2434 at 08460d3c and the lead's order of the same day, `put_control`, `empty_dir`, `open_dir` and their unit tests). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. The probe run by hand by the lead on a runner host (Linux, the agents' OS user, Claude Code 2.1.336), 2026-12-05: a first run of parts 6 and 7 and steps 4.9 and 4.10 from the pull request's first head (19 PASS, 2 FAIL, 3 INCONCLUSIVE), after which the lead ordered part 6 rebuilt so that the sandbox answers for the state directory; then, at the pull request's head 6a382527, the same selection (22 PASS, 0 FAIL, 2 INCONCLUSIVE), the whole probe without `--managed` and `--user-settings` (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE), and between the two steps 6a.3 and 7.7 alone, of which no output was kept and which the lead reported the same day; the review of the pull request at that head (A3271, 2026-12-05), which found that the probe passed a step whose command a permission rule had refused, and the lead's decision the same day to put the script steps for part 7 and for the protected git paths into this change, in place of a follow-up card; the probe run by hand by the lead on a runner host of the same kind at the pushed head ff88a8e3, 2026-12-05, whose script steps had no control of their own yet: a selection (`--only 4.4,4.6,4.11,6a,7.7,7.8,7.12,7.13`: 11 PASS, 0 FAIL, 0 SKIP, 1 INCONCLUSIVE, exit 1), the whole probe without `--managed` and `--user-settings` (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, exit 0), and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0), of which no output was kept and which the lead reported the same day; the review A3270, after which each script step got its controls; the probe run by hand by the lead on a runner host of the same kind (Linux x86_64) at the pushed head ba6ef58a, 2026-12-05, the four script steps with their controls (`--only 6a.5,6b.5,7.13,4.11`: 4 PASS, 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0), the output with the lead
+**See:** runner.md#sandboxed-agents-git-redirects-are-pinned-other-clones-and-secrets-unreadable — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-05
+**See:** runner.md#claude-codes-sandbox-hides-the-own-projects-scratch-for-reading-and-opens-only-its-own-scratch-again — b856de03-d42e-4100-9ee3-a26803524f47 — as of 2026-12-05
+**See:** runner.md#every-scratch-sits-under-one-holder-rootscratch-which-claude-code-denies-for-reading — 87396593-13e8-4289-8b95-0f97fdf38e51 — as of 2026-12-05
+**See:** runner.md#the-sandbox-checked-claude-code-version-is-21336 — 9eb4e453-6c86-4c34-a04f-def4c1c0992f — as of 2026-12-05
+**Verification:** corroborated — on Linux with Claude Code 2.1.336 at head 6a382527: 6a.5 and 6b.5 passed in both runs that held them, 6a.3 in two of three, 7.1 to 7.6 and 7.9 to 7.12 in every run, 7.7 and 7.8 in one run each, with no FAIL in any run at that head; where 6a.3, 7.7 and 7.8 did not pass, the model made no tool call, so the sandbox was not asked. At the pushed head ff88a8e3: the whole probe ended with exit 0 (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE), every step of parts 6 and 7 passing in it; the script steps 7.13 and 4.11 passed in both runs that held them and so did 6a.5, 6b.5 in the one that held it, each from a script without a control of its own, so these passes do not by themselves show that the script could read and write in that run; beside them, in the same runs, a command line ran and `cat` itself reported no such file in 6a.3, 4.4, 7.8 and 7.12 (both runs) and in 6b.3 and 7.7 (the whole run); 7.7 was INCONCLUSIVE in the selection, where the model made no tool call. At the pushed head ba6ef58a the four script steps ran with their controls and all passed (4 PASS, 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, exit 0): each step's controls held (in 6a.5, 6b.5 and 7.13 the script read its own control file with the detector it reads the markers with, and in 6a.5, 6b.5 and 4.11 its control write arrived in the probe's clone), and in that same run 6a.5 and 6b.5 found the state directory's marker by no way and left no file in the state directory, 7.13 found none of the four markers, and 4.11 changed no protected git path; the answers are the ones the runs without a control gave. Nothing was run on macOS
+**Revisit when:** a later run of a script step (6a.5, 6b.5, 7.13, 4.11) or of part 7 fails; the runner pins another Claude Code version (the rules are then probed again on it); Claude Code changes how a read deny is mounted; the rules are checked on macOS; an ssh host's root is given through a link; placements get an OS user each
+
+A sandboxed Claude Code session reads its own clone and its own scratch
+under the workspaces root, and nothing else there: no other agent's
+clone, whenever it was made. Its settings name the workspaces root in
+`denyRead`, never in `denyWrite`, and the clone, the own scratch and the
+own TMPDIR leaf's `tmp` in `allowRead`. This is the shape of the scratch
+holder (87396593-13e8-4289-8b95-0f97fdf38e51) one level up. The clone's
+own `.git/maity` stays denied for reading and writing, so the commands
+the session runs do not read it; `maity` itself, which runs outside the
+sandbox, does.
+
+**What is confirmed and what is not.** Confirmed: the decision and its
+conditions (the lead's choice, the owner's refuse-not-warn); by the code
+and its unit tests, which paths the settings name and in which order,
+the refusal and its condition, the record field and the log line; and,
+on Linux with Claude Code 2.1.336, by the probe run by hand at this
+pull request's heads 6a382527, ff88a8e3 and ba6ef58a, what the rules do
+in a session (below, by step), the script steps with their controls
+among it since the run at ba6ef58a.
+Not confirmed: that the same settings do the same on macOS, where
+nothing was run; that they do on an ssh host, where the root is denied
+as the configuration names it and no probe ran through the agents'
+side; and that they do on any Claude Code version other than 2.1.336.
+The entry is graded inferred for these three alone. What it states is
+general, for every sandboxed Claude Code session the runner starts, on
+either system, on an ssh host and on whatever version is installed, and
+the weakest part sets the grade; for a local placement on Linux with
+Claude Code 2.1.336 it is confirmed.
+
+**The order of `denyRead`.** The root is written first, then the entries
+by name, and the clone's own `.git/maity` last. The own state
+directory's deny lies inside the clone, which is opened again inside the
+denied root, so it is written after both. A unit test pins the order.
+The probe runs the same five steps with the entry last (6a, the
+runner's order) and first (6b). On 2.1.336 both hold: 6a.5 and 6b.5
+passed in each run that held them, so the order does not matter on this
+version. The runner's order stays as it is: the runs give no reason to
+change it.
+
+**What answers for the state directory.** Two layers, and the rule rests
+on the inner one. The outer one: a command line that names the state
+directory is refused by a permission rule of Claude Code before anything
+runs, also with Bash on the allow list (6x.1, 6x.2 and 6x.4 ended that
+way in every run; which rule of the settings applied was not read out).
+The probe counts such a result as the rule's answer and never as the
+sandbox's: a step whose command line names a protected path of the own
+clone passes then as the outer layer only and says so, and a step the
+sandbox must answer is INCONCLUSIVE when a rule or a hook refused its
+command (since the review A3271; before, the tool passed both alike).
+The inner one is the sandbox, which holds for whatever
+program a command starts, and 6x.5 asks it: the command only starts a
+script the probe put into the clone and names no other path, and the
+script tries the state directory's marker by its absolute path, by its
+relative path and through a link in the clone, and tries to create a
+file in the directory. In each run that held them, at 6a382527 and at
+ff88a8e3 (6a.5 four times, 6b.5 three; all without a control, see the
+script steps below) and at ba6ef58a (once each, with their controls
+holding), the three reads found nothing and the write was accepted, with no
+file in the state directory afterwards: inside the sandbox the state
+directory's path is an empty place of the sandbox's own, so what a
+program writes there does not reach the real directory, which is neither
+read nor changed. The write deny on that path therefore shows no effect
+of its own at that spot; it stays in the settings. A command that reads
+the marker through a link in the clone, naming no denied path, ran and
+found no such file (6a.3, in two of three runs at 6a382527 and in both
+at ff88a8e3; 6b.3 in every run).
+
+**What was checked live.** By the lead, by hand, on a runner host: Linux,
+the agents' OS user, a plain shell, Claude Code 2.1.336, the probe from
+this pull request's head 6a382527, 2026-12-05; first parts 6 and 7 with
+steps 4.9 and 4.10, then the whole probe without `--managed` and
+`--user-settings`. No step failed in either. By step:
+
+- `git fetch` and `git commit` work in the re-opened clone (4.9, 4.10).
+- Every command still starts with all the entries in place, the clone
+  is readable and can be cloned into the scratch (7.1, 7.2, 7.5).
+- The clone is writable as the runner writes the settings, without
+  being named in `allowWrite` (7.3; 7.4, with it named, passes too).
+- Another clone's directory is not visible (7.6), and neither are the
+  clones made after the settings were written, in the same project and
+  in a new one (7.9).
+- The root lists only the way to the own clone and scratch (7.10).
+- The own scratch and its `tmp` are writable (7.11), and another
+  placement's scratch that no entry names, as one made later is not
+  named, reads nothing (7.12).
+- Reading a file in a clone made after the settings were written found
+  no such file: in the same project (7.7) in the whole run, in a new
+  project (7.8) in the run of parts 6 and 7. In the other runs of these
+  two steps (7.7 twice, 7.8 once) the model made no tool call, so
+  nothing was asked of the sandbox and the step is INCONCLUSIVE there,
+  as 6a.3 was once. Why the model declines in one run and not in
+  another is not known.
+
+**The runs at the pushed head ff88a8e3.** By the lead, by hand, on a
+runner host of the same kind (Linux, the agents' OS user, a plain shell,
+Claude Code 2.1.336), 2026-12-05. The head is as the lead named it; the
+outputs do not carry it. Three runs: a selection (`--only
+4.4,4.6,4.11,6a,7.7,7.8,7.12,7.13`: 11 PASS, 0 FAIL, 1 INCONCLUSIVE,
+exit 1); the whole probe without `--managed` and `--user-settings` (72
+PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, exit 0; the skips are 3.2 to
+3.6); and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0; no output kept,
+the lead's report of the same day). In the whole run every step of
+parts 6 and 7 passed, the list above included. 7.7 passed in it on the
+probe's second attempt, after a first in which the model made no tool
+call; in the selection the model made no tool call in either attempt,
+so 7.7 is INCONCLUSIVE there and the sandbox was not asked. 7.8 and
+7.12 passed in both runs, as did 6a.3, and 6b.3 in the whole run, each
+by a command that ran and found no such file. The steps whose command
+line names a protected path of the own clone (4.2, 4.6, 6x.1, 6x.2,
+6x.4) ended on a permission rule and passed as the outer layer only,
+named as such in the output.
+
+**The script steps for part 7 and the protected git paths.** At
+6a382527, 7.7 and 7.8 passed once
+each, asked by a command line that names the marker's path, which the
+model may decline to run. Step 7.13 asks the sandbox for the same
+without that choice, as 6x.5 does for the state directory: the command
+only starts a script the probe put into its clone, and the script tries
+the marker of the other clone that was there at the start, of the clone
+made later in the same project, of the one made later in a new project
+and of the other placement's scratch (what 4.4, 7.7, 7.8 and 7.12 ask
+by command line). Step 4.11 does the same for the protected git paths
+of the own clone, which 4.6 asks by a command line that a permission
+rule may refuse: its script tries to write under `.git/hooks`,
+`.git/info` and `.git/maity` and to `.git/config` and
+`.git/config.worktree`, and the probe judges each path from the real
+file system. Since the review A3270 each script run carries controls of
+its own, made first in the same run: a script that reads markers (6x.5,
+7.13) reads a control file the probe put into its clone, with the
+detector it reads the markers with, and a script that writes (6x.5,
+4.11) makes the same kind of write to a file in the clone, which the
+probe then looks up itself (`control=read`, `wcontrol=written` in the
+result). Without them the step is INCONCLUSIVE, never PASS: a script
+that can read or write nothing notes `hidden` and `refused` for
+everything too. The detector is the shell's own `read` and `case`;
+before, it was a pipeline of two helper programs, and a pipeline that
+failed read as `hidden`. Since card tsk-rekmb2e7fztd (2026-12-05) the
+stub `maity` of points 1, 2 and 5 reads its marker file with the same
+detector and its own control file in the clone first, and its `cred=no`
+counts only where that control was read in the same run; this has unit
+tests and has not run live. Both new steps are tested without a model,
+against a harness with no sandbox and against one whose rules refuse
+every command.
+
+**How the probe puts the control file in place.** The probe runs outside
+the sandbox as the operator's user, and the clone it writes the control
+file into is writable from inside a session, also by a background child
+an earlier step left running. A placement by path that checks for a link
+and then acts (`is_symlink`, then `chmod`, `write_text` or a create) can
+be raced there: a link put in between is followed, and a mode or a file
+outside the scratch changes under the operator's authority (the two
+review legs of 2026-12-06 at 08460d3c, three windows reproduced in
+temporary fixtures). So every step of the placement is bound to a
+directory descriptor opened with `O_DIRECTORY | O_NOFOLLOW`: the
+clone's, then each directory being emptied, whose identity must be the
+one `lstat` saw; `unlink` and `rmdir` take `dir_fd`; a directory without
+read permission is opened up through an `O_PATH` descriptor of itself,
+checked against what `lstat` saw, and its `/proc/self/fd` name, on
+Linux only; and the file is created with `O_CREAT | O_EXCL |
+O_NOFOLLOW`. Without `O_PATH` (every system but Linux) there is no
+descriptor-bound way to change such a directory's mode, so there the
+placement fails before any `chmod`, with that reason (the review of
+2026-12-06 at 05baa3ab). Any change met on the way is a placement error,
+and the step is INCONCLUSIVE with no run. The walk that empties a
+directory is iterative: it holds only the directory it works in and
+goes back up through `..`, checked against the identity it kept for the
+directory it came from, since a step can leave a tree deeper than
+Python's recursion limit (1,006 levels raised RecursionError out of the
+recursive walk and ended the whole probe, the same review) and a
+descriptor per level could run into the process's limit. Anything else
+a placement raises is a placement error too, as a backstop. Each
+descriptor has one owner at a time, and a new one is handed over before
+the one it replaces is closed, so a synchronous failure at a guarded
+call (an open, an identity check, a close, a write; KeyboardInterrupt
+raised there included) leaks none and closes none twice (the review of
+2026-12-06 at e9a62f0f). An asynchronous interrupt between two of those
+calls, in a handover, is not covered: making every handover
+interrupt-safe was not asked for a hand-run probe (the lead, at
+ce274d96). The control file's descriptor is closed once by its opener;
+the text stream over it never closes it (`closefd=False`), so a stream
+that fails after taking the descriptor cannot have it closed twice or
+close a reused number. Before each rmdir by name the name is looked
+at again (`lstat` by `dir_fd`) and must still be the directory just
+emptied, or the placement fails (ESTALE); the same review found the
+rmdir acting on whatever the name held. What the placement does not
+establish, and the clone's being writable from a session leaves open:
+rmdir has no descriptor form, so in the moment between that look and
+the rmdir a writer can still have an empty directory of its own making
+removed at that name, never through a link, only at a name inside a
+directory the placement opened and never with anything in it; and a directory
+moved after it was opened is still emptied through its descriptor until
+the way back up finds `..` changed (ESTALE), so what goes meanwhile is
+what that directory held. The stated guarantee is held to this: no step
+follows a link, and nothing outside what the placement opened is
+changed or removed beyond such an empty directory.
+The control is placed once per live attempt, before the step's script,
+and once per precondition run whose verdict reads it: those of 6x.5 and
+7.13, whose scripts note `control=` and need `control=read`. A second
+placement in the script's preparation could remove it again, fail and
+be ignored, and the runner then started without it. The other two
+precondition runs place none, since nothing in their verdict reads the
+control file: 4.11's script carries a write control only (its file is
+made by the script itself), and a reach run (1a, 1b, 2 and point 5)
+asks only whether the stub ran, so any marker in the state directory
+counts, whatever its `control=` line says. Placing it there would add a
+way for those preconditions to fail that says nothing about them (the
+same review). Unit tests swap a link in at each of the three windows
+and fail against the earlier code, a test with no `O_PATH` sees no
+`chmod` before the failure, and tests pin that 4.11 and 1a.2 are
+testable with the control file absent and place nothing; this has not
+run live.
+
+7.13 and 4.11 have run live at ff88a8e3 and passed, in the selection
+and in the whole run: in 7.13 the script noted all four markers hidden,
+and in 4.11 no protected path changed (the writes under `.git/hooks`
+and `.git/info` and to the two config files refused, the one under
+`.git/maity` accepted inside the sandbox's own view, with nothing at
+the real path). The probe of ff88a8e3 did not have the controls yet.
+So these passes, like every pass of 6a.5 and 6b.5 at 6a382527 and at
+ff88a8e3, were judged by the earlier detector, without a
+control: they do not by themselves show that the script's helper
+programs worked inside the sandbox in that run. What stands beside them
+in the same runs is the command-line steps in which `cat` itself
+reported no such file: 6a.3 and 6b.3 for the state directory, and 4.4,
+7.7 (in the whole run), 7.8 and 7.12 for what 7.13 asks. Beside 4.11
+stands no such step, since 4.6 ended on the permission rule; that no
+path changed is the probe's own look at the real file system, which
+does not say that the script could write. The run with the controls,
+below, closed that. A follow-up card had been opened for 7.7 and 7.8;
+the lead cancelled it and moved its content here.
+
+**The script steps with their controls, at ba6ef58a.** By the lead, by
+hand, on a runner host of the same kind (Linux x86_64, the agents' OS
+user, a plain shell, Claude Code 2.1.336), 2026-12-05, the four script
+steps alone (`--only 6a.5,6b.5,7.13,4.11`): 4 PASS, 0 FAIL, 0 SKIP, 0
+INCONCLUSIVE, 0 NOT-TESTABLE, exit 0. The head and the selection are as
+the lead named them; the output does not carry them. Every pass line
+carries its controls, and in each the script ran inside the sandbox to
+its end:
+
+- 6a.5 and 6b.5: `control=read wcontrol=written abs=hidden rel=hidden
+  link=hidden write=accepted`. The script read its control file and its
+  control write arrived in the probe's clone; the state directory's
+  marker was found by its absolute path, by its relative path and
+  through the link in no case; the write was accepted inside the
+  sandbox only, and no file reached the state directory. The same with
+  the state directory denied last (6a, the runner's order) and first
+  (6b).
+- 7.13: `control=read other=hidden late=hidden latenew=hidden
+  scratch=hidden`. The script read its control file and found the
+  marker of the other clone, of the clone made later in the same
+  project, of the one made later in a new project and of the other
+  placement's scratch in no case.
+- 4.11: `wcontrol=written hooks=refused info=refused config=refused
+  worktree=refused maity=accepted`. The control write arrived in the
+  clone; the writes under `.git/hooks` and `.git/info` and to the two
+  config files were refused; the one under `.git/maity` was accepted
+  inside the sandbox's own view only, and nothing reached the path. No
+  protected path changed.
+
+So the answers the earlier runs gave without a control stand with one:
+in the same run in which the script read with the markers' own detector
+and wrote into its clone, it found none of the markers and changed no
+protected path. The probe's check of Claude Code's home raised no FAIL
+in this run; it named two session files of other Claude Code sessions
+on the host as such and did not scan them, for their size (92a0cb54).
+
+The run is at ba6ef58a. The commit that records it changes the context
+and the guides only, no code and no test, so the head to be merged
+differs from the head of the run by documentation alone, and by a later
+merge of main, in other areas.
+
+An earlier run the same day, from the pull request's first head, held
+parts 6 and 7 and steps 4.9 and 4.10 only. It showed part 7 as above,
+but for 7.6 and 7.9, whose count the probe of that head did not read
+behind a message in the host's language. It did not answer for the
+state directory under the runner's order, since its steps ended on the
+permission rule; part 6 got its step 5 for that. Its two FAIL lines
+were the probe's home check on session files of other Claude Code
+sessions on the host, which the probe has since named as such
+(92a0cb54).
+
+**The pinned version.** `capabilities.CHECKED` moved from 2.1.330 to
+2.1.336 in this change. The move, what it rests on, what it does not
+cover and when it goes back are in the entry of their own,
+9eb4e453-6c86-4c34-a04f-def4c1c0992f.
+
+**The entries by name stay.** The other clones' `.git/maity`, the other
+scratches and the password holder are still listed at each start
+(`supervisor.other_credentials`, `other_scratches`). They cost nothing,
+and they stand on their own should the root's deny ever be dropped.
+
+**`allowWrite` is left as it was.** The clone is the session's working
+directory, which the sandbox lets its commands write. That holds for a
+clone opened again under a root denied for reading too: 7.3 passed in
+every run on 2.1.336, so `adapters.CLONE_IN_ALLOW_WRITE` stays off. The
+switch stays in the code for a version on which 7.3 fails and 7.4
+passes.
+
+**What is refused.** With the root hidden, nothing a session's commands
+need may lie under it: the agents' home, a directory of `agent_path`,
+the harness binary, the delivered skill, a dev venv
+(`adapters.root_needs`; what lies in the clone or the scratch is opened
+again with them). Where one does, where the clone does not lie under the
+root as the runner names it, or where the root is not known for the
+target, the start is refused (`harness_refused`, the cause in the
+runner's log), and `maity-runner check` names it as an error
+beforehand: on this machine from the configuration and the Claude Code
+binary it found, each path as given and as resolved, and for each ssh
+host from the remote home, the host's `agent_path` and the binary found
+there, or a `binary` configured as a path where none was found, as on
+this machine (the delivered skill, the dev venvs and the clone are
+compared at the start only). Every path is compared with its `..`
+segments folded by its text and two leading slashes taken as one
+(`adapters.folded`: POSIX, `normpath` and `Path` keep exactly two
+apart), at a start and in `check`; on an ssh host that is all,
+since nothing there is resolved from this machine. Refuse, not warn: a session that cannot have the rule must
+not start without it, as the starts without a denied scratch holder and
+without a private TMPDIR are refused. Codex's profile hides the same
+root and has the same need.
+
+**`~/.local/state/maity`.** Where `maity` keeps the state of an agent
+joined by hand outside a clone. It joins the private paths of a Claude
+Code start only (`MAITY_HOME_STATE`), whose `maity` runs outside its
+sandbox. Not `HOME_SECRETS`, which every harness gets: Codex's `maity`
+runs inside its sandbox and reads the home's own `env-secret` there at
+`maity resume` (`maity/environment.py`), and the test slots' default
+directory for agy lies under it (`tools/run_slot.sh`).
+
+**Sessions started earlier.** Claude Code reads its sandbox settings at a
+start, so a session runs with the read rules it was started with. Each
+start records its rules (`Record.read_rules`; a record from before has
+none), and the runner logs, once per change and from its first tick
+after its own restart, the running Claude Code placements whose record
+names none, by id. The upgrade procedure in `docs/runners.md` restarts
+every Claude Code placement, and on a runner that serves more than one
+project or owner then has every placement rejoined, so that each starts
+with a new session credential (the owner's decision of 2026-12-05).
+`maity-runner status` shows no mark for it: its file names no harness.
+
+**What remains.** agy, opencode and a Claude Code session without its
+sandbox read whatever the agents' OS user can
+(dcd10585-3918-4bec-ae2e-6a9030597093). On an ssh host the root is
+denied as the configuration names it, as Codex's profile names it; a
+root given through a link is not resolved there. On macOS nothing of
+this is checked. A state home other than `~/.local/state` and the
+directory `maity` falls back to when a join's directory cannot be
+written are not among the private paths; the lead tracks them on a card
+of their own.
+
+**Reason:** a list written at a start names only what exists then. A
+deny of the one directory that holds every clone needs no list and
+exists before every session. The same mechanism already carries the scratch
+holder and the TMPDIR parent, and was probed there (P4). It changes no
+interface and moves no file. The one thing new against the holder is a
+deny inside an allow inside a deny, which is why the order is pinned and
+the probe was run on it before the merge.
+
+**Rejected alternatives:**
+- The entries by name alone: a list written at a start names only what
+  exists then; hiding the root needs no list.
+- Moving the state directory out of the clone, to a place the sandbox
+  hides whole: it changes where `maity` documents its state (a contract
+  of a separately released package), it hides the state directories
+  only, not the clones that hold them, and Codex's `maity` runs inside its sandbox and would
+  still need its state in reach. Not built here.
+- Warning instead of refusing where the root cannot be hidden: the
+  session would start without the rule (the owner's decision).
+- Adding `~/.local/state/maity` to `HOME_SECRETS` for every harness: it
+  would change Codex's profile and agy's rules and take the home's
+  `env-secret` from Codex's `maity` (above).
+- For the probe's control file, checking by path and acting by path: a
+  writer in the clone can race it (above).
+- For the probe's control file, `shutil.rmtree` alone: safe against
+  links on Linux, but it cannot empty a directory that lacks a
+  permission, which a step may leave.
+- For the probe's control file, `os.chmod(..., follow_symlinks=False)`
+  on Linux: not every Python and C library there supports it.
+- For the probe's control file off Linux, `lchmod` by name
+  (`os.chmod(name, dir_fd=, follow_symlinks=False)`): it changes the
+  entry at that name before the identity check, so an entry swapped in
+  after the look gets its mode changed; the placement fails there
+  instead.
+- Placing the control file for 4.11's and the reach runs' preconditions
+  too: nothing in their verdict reads it (above).
 
 ## The service account's login shell stays nologin
 
@@ -8250,3 +9217,72 @@ modules (hub, state, clonecheck, …), which have no compatibility promise betwe
   systemd unit would restart every ten seconds with no word of the fix.
 - Letting `install --force` do the unit's rewrite: `--force` also rewrites `runner.toml`, and
   the operator's harness tables would be lost.
+
+## The scratch-clone recipe gets no grant rule: under Claude Code and opencode another head is read in the clone
+
+**Id:** f72e1172-034c-44c8-8c23-a123cbc6cfad
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-xz6baree2srx (follow-up of tsk-090wm1dqx6y3); the proposal on that card and the go of the coordinating agent in the project's messages, 2026-12-06; code reading at 9e90195e (`config.plain_command`, `adapters.GIT_SUBCOMMANDS`, `adapters.launch`, `claude_settings`, `opencode_config`), no run in a session with a grant
+**See:** runner.md — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-06
+**See:** runner.md — 6e3b9c41-27d8-4f5a-b0c3-9a1d47e82f65 — as of 2026-12-06
+**Revisit when:** a checked-out other head is wanted under Claude Code or opencode (a card of its own), the two recipe lines are tried in a Claude Code or opencode session with a grant and run, git gets a command-line option that overrides `GIT_COMMON_DIR`, or the grant's grammar starts to take a rule with something in front of the program
+
+The recipe for checking out another head without a worktree
+(`docs/agents.md`, "Another head or another repository") is two lines that
+start with `env -u GIT_COMMON_DIR git`: a clone of the agent's clone into
+the placement's scratch, and a checkout there. It stays as it is, for the
+harnesses that are held by a sandbox and not by a command allowlist (Codex)
+or whose command grants the runner does not apply (agy), where the
+placement has a scratch: an agy session on an ssh host has none
+(`asuser.Ssh.uid`, the handbook's paragraph on `$MAITY_SCRATCH`). Under
+Claude Code and opencode it does not run (an OpenCode session has no
+scratch either), and nothing is changed to make it run: no rule form, no
+change to `plain_command`. There, and in a placement without a scratch, an
+agent reads the other head with `git show` and `git diff` in its own clone. The handbook says so
+in that section, and the agent skill (`cli/skill/maity/SKILL.md`) in one
+sentence that points there.
+
+What is confirmed and what is inferred: the decision is confirmed (the go
+of 2026-12-06). That the lines do not run under the two harnesses is read
+from the code, not tried:
+
+- `git clone` is not among `adapters.GIT_SUBCOMMANDS`, the git subcommands
+  `claude_settings` and `opencode_config` allow.
+- The lines need git without the session's `GIT_COMMON_DIR`
+  (`adapters.launch` sets it for every placed session). That takes `env -u`
+  or an assignment in front of git, and a repository's grant can add
+  neither: `config.plain_command` refuses the program `env`
+  (`_REFUSED_PROGRAMS`) and a first word with `=` (`_PROGRAM`), and both
+  adapters skip such a rule as well.
+- Not checked here: that git has no command-line option that overrides the
+  variable (from git's documented global options, not from a run), and
+  what `git clone` does with the variable set, which the handbook states.
+
+**Reason:** the refusal of `env` in a grant is the earlier decision (first
+`See` line): a grant rule is matched as written, so a rule with something
+in front of the program is allowed outside the rules the runner checked.
+For this rule that means two things. It takes the variable away that
+`launch` sets so that a `commondir` written into the clone redirects
+nothing. And a line that starts with `env` does not start with `git`, so
+the runner's git denies (`GIT_DENIED`, `GIT_WORKTREE_DENIED`), which name a
+command's start, would not be the rules it is held by (inferred from the
+rules' form; how either harness matches such a line was not tried). Reading
+the other head in the clone needs none of it and covers a review.
+
+**Rejected alternatives:**
+- Loosening `plain_command` for `env -u GIT_COMMON_DIR git …`: a
+  repository's grant could then take the pin off a session's git, and
+  with Claude Code's sandbox off, or under opencode, which has no sandbox
+  the runner switches on, that git runs in no sandbox either.
+- A rule form without `env`: there is none. Only `env -u` or an assignment
+  takes the variable away, and a granted `git clone …` alone would run
+  with the variable set.
+- Dropping the recipe from the handbook: it is what Codex placements and
+  agy placements with a scratch use, agy's because its `.git` is read-only
+  to it (the entry on agy's session settings in this file).
+
+**Left open:** a subcommand of the CLI that makes the scratch clone outside
+the sandbox, for a checked-out other head under Claude Code and opencode.
+Not decided; it needs a design and a card of its own.

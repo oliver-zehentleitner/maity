@@ -24,7 +24,7 @@ window.Maity = window.Maity || {};
     get invalid() { return M.t("agents.field.git"); },
   };
   function said(err) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields) {
       return { message: Object.entries(fields).map(([k, v]) => M.t("agents.refused.field", { field: k.replace("_", " "),
         why: Object.hasOwn(FIELD_WORDS, v) ? FIELD_WORDS[v] : v })).join("; ") };
@@ -154,7 +154,7 @@ window.Maity = window.Maity || {};
         if (wanted !== a.handle) body.handle = wanted;
         const git = gitName.value.trim() || gitMail.value.trim() ? { name: gitName.value.trim(), email: gitMail.value.trim() } : null;
         if (JSON.stringify(git) !== JSON.stringify(a.git_identity || null)) body.git_identity = git;
-        if (!Object.keys(body).length) { status.busy(M.t("agents.edit.unchanged")); return; }
+        if (!Object.keys(body).length) { status.ok(M.t("agents.edit.unchanged")); return; }
         go.disabled = true;
         status.busy(M.t("agents.edit.saving"));
         try {
@@ -223,7 +223,7 @@ window.Maity = window.Maity || {};
       onsubmit: async (e) => {
         e.preventDefault();
         const value = any.checked ? null : [...boxes.keys()].filter((full) => boxes.get(full).checked);
-        if (JSON.stringify(value) === JSON.stringify(stored)) { status.busy(M.t("agents.edit.unchanged")); return; }
+        if (JSON.stringify(value) === JSON.stringify(stored)) { status.ok(M.t("agents.edit.unchanged")); return; }
         go.disabled = true;
         status.busy(M.t("agents.edit.saving"));
         try {
@@ -259,11 +259,16 @@ window.Maity = window.Maity || {};
   }
   M.outsideAgents = { section: outsideSection };
 
-  // The members of each project a profile is in, read once per project.
-  async function memberViews(profiles) {
+  // The members of each project a profile is in, read once per project and drawing (M.membersOnce),
+  // so a row opened later takes them from there. o (optional): `again` reads each anew, for a draw
+  // after a write; `here` is one project's list the caller just read ({ full, items }), not read
+  // again: on a project's Agents page a save changes that project's members only, so the others
+  // are read once for the page and only its own after each save.
+  async function memberViews(ctx, profiles, o) {
+    const opts = o || {};
     const projects = [...new Set(profiles.flatMap((a) => (a.memberships || []).map((m) => m.project)))];
-    const lists = await Promise.all(projects.map((full) => M.api.getAll("/projects/" + M.api.projectPath(full) + "/members")
-      .then((r) => r.items, () => null)));
+    const lists = await Promise.all(projects.map((full) => (opts.here && opts.here.full === full ? Promise.resolve(opts.here.items)
+      : (opts.again ? M.membersAgain : M.membersOnce)(ctx, full).then((r) => r.items, () => null))));
     const views = {};
     projects.forEach((full, i) => { (lists[i] || []).forEach((x) => { views[full + " " + x.id] = x; }); });
     return views;
@@ -293,14 +298,20 @@ window.Maity = window.Maity || {};
 
   // The instances of one membership (§6.17), with their credentials and
   // revocation as Members' Manage has them (js/members.js credentialsPart),
-  // read in that project's context once the row is opened.
+  // read in that project's context once the row is opened, its members those the list was drawn from.
   // onRevoked(): an instance was revoked here, so a count shown elsewhere is stale.
   function instancesPart(ctx, full, view, pctxs, onRevoked) {
     const slot = h("div", { class: "agent-instances", "data-project": full });
     const name = (ctx.projects.find((p) => p.full_name === full) || {}).name || full;
     append(slot, h("h4", null, M.t("agents.instances.in", { project: name })),
       h("p", { class: "muted" }, M.t("agents.instances.reading")));
-    (pctxs[full] = pctxs[full] || M.projectContext(ctx, full, (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : "")))
+    // Kept for the next row of that project until a write drops it; a read that fails is not kept.
+    let made = pctxs[full];
+    if (!made) {
+      made = pctxs[full] = M.projectContext(ctx, full, M.projectChatLink, M.membersOnce(ctx, full));
+      made.catch(() => { if (pctxs[full] === made) delete pctxs[full]; });
+    }
+    made
       .then((pctx) => {
         const status = M.statusLine();
         const P = M.memberParts(pctx, { status, keyed: (k, el) => el, edits: new Map(), open: new Set(),
@@ -333,6 +344,8 @@ window.Maity = window.Maity || {};
     const slot = h("div", { class: "join-panel-slot" });
     const status = M.statusLine();
     let mounted = null, mountedFor = null, seq = 0;
+    // The projects a join was made or withdrawn in: the next panel there reads their members anew.
+    const joinedIn = new Set();
     async function mount() {
       const full = pick.value;
       opening();
@@ -342,11 +355,12 @@ window.Maity = window.Maity || {};
       button.disabled = true;
       status.busy(M.t("agents.join.reading"));
       try {
-        const pctx = await M.projectContext(ctx, full, (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : ""));
+        const pctx = await M.projectContext(ctx, full, M.projectChatLink,
+          joinedIn.delete(full) ? M.membersAgain(ctx, full) : M.membersOnce(ctx, full));
         const p = able.find((x) => x.full_name === full);
         const J = await M.join.mount(pctx, {
           member: !M.trust.governs(p),
-          changed: () => onJoined(),
+          changed: () => { joinedIn.add(full); onJoined(); },
           opened: (yes) => {
             button.hidden = yes;
             box.hidden = !yes;
@@ -386,7 +400,9 @@ window.Maity = window.Maity || {};
     [["list", "/agents", M.t("agents.tab.list")], ["placements", "/agents/placements", M.t("placements.title")],
       M.broadcasts ? ["maintenance", "/agents/maintenance", M.t("broadcasts.title")] : null,
       M.chatAccess ? ["chat-access", "/agents/chat-access", M.t("chat_access.title")] : null], chosen);
-  const ownProfiles = async (ctx) => (await M.api.getAll("/agents")).items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at);
+  // One's own agent profiles: GET /agents lists the caller's profiles that are not deleted, and
+  // only those (§6.3), so nothing is filtered here.
+  const ownProfiles = async () => (await M.api.getAll("/agents")).items;
 
   // Where they run across projects: one section per project the human reads where one of their
   // agents is a member, each listing their own agents' placements there (GET …/placements per
@@ -398,16 +414,20 @@ window.Maity = window.Maity || {};
       h("p", { class: "hint" }, M.t("placements.own.hint")), status.el, list);
     if (!M.placements) return;
     let profiles;
-    try { profiles = await ownProfiles(ctx); } catch (err) { status.fail(M.t("agents.reread_failed"), err); return; }
+    try { profiles = await ownProfiles(); } catch (err) { status.fail(M.t("agents.reread_failed"), err); return; }
     const where = new Set(profiles.flatMap((a) => (a.memberships || []).map((m) => m.project)));
     const projects = ctx.projects.filter((p) => where.has(p.full_name));
     if (!projects.length) { append(list, h("p", { class: "muted" }, M.t("placements.own.none"))); return; }
-    const chatLink = (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : "");
+    // One's runners, read once for every section (GET /runners is not per project). No write on
+    // this tab changes them (its actions write placements, which each section reads again); the
+    // tab drawn again reads them anew.
+    const runners = M.api.getAll("/runners");
+    runners.catch(() => {});
     const sections = await Promise.all(projects.map(async (p, i) => {
       const title = [p.name || p.full_name, h("span", { class: "muted" }, " " + p.full_name)];
       try {
-        const pctx = await M.projectContext(ctx, p.full_name, chatLink);
-        return await M.placements.section(pctx, M.agentParts ? ownCredentials(pctx) : null, { own: true, title, id: String(i) });
+        const pctx = await M.projectContext(ctx, p.full_name, M.projectChatLink);
+        return await M.placements.section(pctx, M.agentParts ? ownCredentials(pctx) : null, { own: true, title, id: String(i), runners });
       } catch (err) {
         return h("section", { class: "placements" }, h("h3", null, title), M.errorBox(err));
       }
@@ -424,7 +444,7 @@ window.Maity = window.Maity || {};
     if (args && args[0] === "maintenance" && !args[1] && M.broadcasts) {
       append(root, pageTabs("maintenance"));
       let profiles = [];
-      try { profiles = await ownProfiles(ctx); } catch (err) { append(root, M.errorBox(err)); return; }
+      try { profiles = await ownProfiles(); } catch (err) { append(root, M.errorBox(err)); return; }
       append(root, M.broadcasts.part(ctx, profiles, "h2"));
       return;
     }
@@ -432,7 +452,7 @@ window.Maity = window.Maity || {};
     if (args && args[0] === "chat-access" && !args[1] && M.chatAccess) {
       append(root, pageTabs("chat-access"));
       let profiles = [];
-      try { profiles = await ownProfiles(ctx); } catch (err) { append(root, M.errorBox(err)); return; }
+      try { profiles = await ownProfiles(); } catch (err) { append(root, M.errorBox(err)); return; }
       append(root, M.chatAccess.part(ctx, profiles));
       return;
     }
@@ -442,13 +462,18 @@ window.Maity = window.Maity || {};
     const heading = h("h2", { id: "agents-heading", tabindex: "-1" }, M.t("agents.title"));
     // Rows opened stay open across a redraw; a profile asked for opens.
     const opened = new Set(wanted ? [wanted] : []);
-    const pctxs = {};
-    let redrawing = null;
+    // Each project's context for the open rows' instances, read once until a write: a draw that
+    // follows one (again) and a recount drop it, so a renamed or newly joined agent shows as it is now.
+    let pctxs = {};
     // What was read last: opening or closing a row draws from it, without reading again.
     let read = null;
+    // Every draw after the first follows a write (a save, a deletion, a profile made, a join):
+    // it reads the members anew, and a row opened after it takes those (M.membersOnce).
     const draw = async (words) => {
-      const profiles = (await M.api.getAll("/agents")).items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at);
-      const views = await memberViews(profiles);
+      const again = read !== null;
+      const profiles = await ownProfiles();
+      const views = await memberViews(ctx, profiles, { again });
+      if (again) pctxs = {};
       read = { profiles, views };
       render(words);
     };
@@ -463,9 +488,15 @@ window.Maity = window.Maity || {};
       }
       return draw(said).catch((err) => append(clear(body), h("p", { class: "send-status failed" }, M.t("agents.reread_failed", { reason: err.message }))));
     };
-    redrawing = redraw;
+    // The instance counts read again after a revocation (recount below): the newest read per
+    // row and project, the draw it started from, and whose failure the note says.
+    const recounts = {};
+    let renders = 0;
+    let failedBy = null;
     function render(words) {
       const { profiles, views } = read;
+      renders++;
+      failedBy = null;
       clear(note);
       if (words) append(note, h("p", { class: "ok", role: "status" }, words));
       const instancesOf = (a) => (a.memberships || []).reduce((n, m) => {
@@ -497,12 +528,30 @@ window.Maity = window.Maity || {};
         });
         const names = (a.memberships || []).map((m) => (ctx.projects.find((p) => p.full_name === m.project) || {}).name || m.project);
         const countCell = h("td", { "data-label": M.t("agents.list.instances") }, M.t("agents.list.instances_count", { count: instancesOf(a) }));
-        // A revocation in the open row: that project's member list read again, this row's count with it.
-        const recount = (full) => M.api.getAll("/projects/" + M.api.projectPath(full) + "/members").then((r) => {
-          const fresh = r.items.find((x) => x.id === a.id);
-          if (fresh) views[full + " " + a.id] = fresh;
-          countCell.textContent = M.t("agents.list.instances_count", { count: instancesOf(a) });
-        }, () => {});
+        // A revocation in the open row: that project's member list read again (and kept for this
+        // drawing, M.membersAgain), this row's count with it.
+        // A failed read leaves the count as it was and says so above the list.
+        // Only the newest read of a row's project writes, and its failure only while the list it
+        // started from is still the one shown: an older one answering late never overwrites a
+        // newer count, nor what a later draw says above the list. A read that goes through
+        // takes back the failure its row said.
+        const recount = (full) => {
+          const key = full + " " + a.id;
+          const gen = recounts[key] = (recounts[key] || 0) + 1;
+          const drawn = renders;
+          delete pctxs[full];
+          return M.membersAgain(ctx, full).then((r) => {
+            if (gen !== recounts[key]) return;
+            const fresh = r.items.find((x) => x.id === a.id);
+            if (fresh) views[key] = fresh;
+            countCell.textContent = M.t("agents.list.instances_count", { count: instancesOf(a) });
+            if (drawn === renders && failedBy === key) { clear(note); failedBy = null; }
+          }, (err) => {
+            if (gen !== recounts[key] || drawn !== renders) return;
+            append(clear(note), h("p", { class: "send-status failed", role: "status" }, M.t("agents.reread_failed", { reason: err.message })));
+            failedBy = key;
+          });
+        };
         const head = h("tr", { class: "agent-row" + (wanted === a.id ? " wanted" : ""), "data-agent": a.id },
           h("th", { scope: "row" }, M.avatar(a, 24), " ", h("span", { class: "agent-row-name" }, a.display_name), h("span", { class: "muted" }, " @" + (a.name || a.handle))),
           h("td", { "data-label": M.t("agents.list.projects") }, names.length ? M.fmt.list(names) : h("span", { class: "muted" }, M.t("agents.card.no_project"))),
@@ -526,19 +575,18 @@ window.Maity = window.Maity || {};
       M.dom.keepImages(body, listed);
       append(clear(body), listed, outsideSection(ctx, profiles));
     }
-    let titled = false;
     // A profile just made opens its row: its card is where it is named and placed.
     const add = addPart({
       made: (made, said) => { if (made && made.id) opened.add(made.id); return redraw(made, said); },
       opening: () => { if (join) join.close(); },
     });
-    const join = M.join ? joinPart(ctx, () => { if (redrawing) redrawing(); }, () => add.close(false), wanted) : null;
+    const join = M.join ? joinPart(ctx, () => redraw(), () => add.close(false), wanted) : null;
     append(root, pageTabs("list"), h("div", { class: "toolbar agents-head" }, heading, h("div", { class: "agents-head-actions" }, add.button, join ? join.button : null)),
       h("p", { class: "hint" }, M.t("agents.intro")), add.slot, join ? join.box : null, note, body);
     await draw();
     // /agents/<id> (a link to one profile): its card's title focused, once.
-    const title = wanted && !titled ? Array.from(body.querySelectorAll("li.agent-card.wanted .agent-card-title"))[0] : null;
-    if (title) { titled = true; title.focus(); }
+    const title = wanted ? Array.from(body.querySelectorAll("li.agent-card.wanted .agent-card-title"))[0] : null;
+    if (title) title.focus();
   };
 
   // A project's Agents (/<owner>/<slug>/agents, the maintainer, 2026-10-29):
@@ -565,8 +613,6 @@ window.Maity = window.Maity || {};
   // with trust `outside` alone, the hub answering the owner's calls from outside for no other.
   const outsideOwned = (ctx, m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at && m.trust === "outside";
 
-  const bringing = (ctx) => M.bringing(ctx);
-
   // An outsider's head on this page (tsk-s80r0zyp5ya3): the Team page's own (js/members.js
   // `M.outsiderHead`; web/context/agents.md 4eb9da9c: one button, one place). No New agent
   // profile: the profile comes from the join form, as on Team. Returns the nodes.
@@ -578,7 +624,7 @@ window.Maity = window.Maity || {};
   // join panel with it chosen, where its seat is drawn.
   function tabHead(ctx, chosen, title, started) {
     if (M.trust.outsider(ctx)) return outsiderHead(ctx, chosen, title, null, started);
-    const { memberAdds, mayAdd } = bringing(ctx);
+    const { memberAdds, mayAdd } = M.trust.bringing(ctx);
     const add = addPart({
       made: (made) => M.route.go(ctx.link("agents", "join") + "?agent=" + encodeURIComponent(made.id)),
       opening: () => { if (joining) joining.closeAll(false); },
@@ -613,7 +659,7 @@ window.Maity = window.Maity || {};
     // while the placements or their credentials are read reaches the section (review of #1533).
     // Without the head the section is the page: its heading is the page's h2 (review of #1667, axe heading-order).
     M.placements.section(ctx, M.agentParts && human ? ownCredentials(ctx) : null, { level: human ? "h3" : "h2" })
-      .then((placed) => { if (placed) { listed = placed; append(slot, placed); } }, () => {});
+      .then((placed) => { if (placed) { listed = placed; append(slot, placed); } }, (err) => append(slot, M.errorBox(err)));
   };
 
   // One's own agents here under oneself: the Team page's tree (js/org.js) with only these members
@@ -667,9 +713,10 @@ window.Maity = window.Maity || {};
     const outside = M.trust.outsider(ctx);
     const ownRead = (list) => (outside ? Promise.all(list.map((m) => (outsideOwned(ctx, m)
       ? M.api.get(ctx.base + "/members/" + encodeURIComponent(m.id)).catch(() => m) : m))) : Promise.resolve(list));
+    // This project's members are `items`, read beside it; the other projects' once for the page.
     async function readProfiles() {
-      profiles = (await M.api.getAll("/agents")).items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at);
-      views = await memberViews(profiles);
+      profiles = await ownProfiles();
+      views = await memberViews(ctx, profiles, { here: { full: ctx.project.full_name, items } });
       unread = null;
     }
     async function reload() {
@@ -782,7 +829,7 @@ window.Maity = window.Maity || {};
     // Bringing one's own agent (§3.1, tsk-zd2ch05rk7s1): a human member
     // without members:admin adds agents of their own while the project
     // allows it, up to member_agents_max.
-    const { memberAdds, mayAdd, policy } = bringing(ctx);
+    const { memberAdds, mayAdd, policy } = M.trust.bringing(ctx);
     const maxOwn = policy.member_agents_max === undefined ? 3 : policy.member_agents_max;
     // What §3.1 counts: one's distinct agents with an active membership or
     // an open join; an instance of one already counted adds nothing.
@@ -883,7 +930,7 @@ window.Maity = window.Maity || {};
       ctx.onEvents((events) => {
         if (!J || !events.some((e) => e.kind === "member_joined")) return;
         if (J.busy()) J.reread();
-        else reload().then(() => redraw(), () => {});
+        else reload().then(() => redraw(), (err) => status.fail(M.t("agents.project.reread_failed"), err));
       });
     }
     // A card asked for by the URL: its title, or its rulebook, takes the

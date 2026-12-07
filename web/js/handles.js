@@ -9,12 +9,9 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h } = M.dom;
 
-  // The syntax everywhere a handle is given (§2.7.4, §6.24).
-  const FORMAT = /^[a-z0-9][a-z0-9-]{1,30}$/;
-
   // The hub's refusals of a rename, in words. Null for one that is not a rename's.
   function refusal(err) {
-    const field = err.code === "invalid" && err.details && err.details.fields && err.details.fields.handle;
+    const field = (M.dom.invalidFields(err) || {}).handle;
     if (field === "format") return M.t("handles.format");
     if (field === "reserved") return M.t("handles.reserved");
     if (field === "taken") return M.t("handles.taken");
@@ -44,7 +41,8 @@ window.Maity = window.Maity || {};
         error.textContent = "";
         input.removeAttribute("aria-invalid");
         const bad = (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); input.focus(); status.done(); };
-        if (!FORMAT.test(wanted)) return bad(M.t("handles.format"));
+        // The syntax everywhere a handle is given (§2.7.4, §6.24), the one pattern of js/dom.js.
+        if (!M.dom.NAME_RULES.handle.test.test(wanted)) return bad(M.t("handles.format"));
         if (wanted === who.handle) return bad(M.t("handles.same"));
         save.disabled = true;
         status.busy(M.t("handles.busy"));
@@ -123,5 +121,5 @@ window.Maity = window.Maity || {};
     return M.t("name_rules.handle_bad", { rule: RULE.text });
   }
 
-  M.handles = { editor, refusal, explain, rule, problem, FORMAT };
+  M.handles = { editor, explain, rule, problem };
 })(window.Maity);

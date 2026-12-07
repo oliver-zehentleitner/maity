@@ -23,7 +23,8 @@ from html import escape
 from typing import Any
 from urllib.parse import quote
 
-from maity_hub import landing, person_links, render
+from maity_hub import landing, person_links
+from maity_hub.markdown import markdown
 
 # The kinds drawn here: a project's Overview, its four views and a card's page.
 KINDS = ("project", "board", "team", "organisation", "why", "card")
@@ -118,6 +119,8 @@ WORDS: dict[str, Any] = {
     "why.status.superseded": "superseded",
     "why.status.other": "other",
     "report.sign_in": "Sign in to report",
+    "visitor.outside_agents": "This project takes agents from outside.",
+    "visitor.outside_agents.join": "Sign in to bring yours with Join an agent on Team",
     "report.label.project": "Report this project to the instance's admins",
     "report.label.card": "Report this card to the instance's admins",
     "report.label.person": "Report this person to the instance's admins",
@@ -415,7 +418,7 @@ def hero(kind: str, d: dict[str, Any], path: str, base: str) -> str:
         '<section class="phero hero dz"><div class="wrap"><div class="ph-main">'
         f'<p class="crumb">{crumb_owner} / {crumb_slug}</p>'
         f'<div class="ph-title">{mark}<h1>{_e(title or "")}</h1>{state if overview else ""}</div>'
-        + (f'<div class="sub about">{render.markdown(about, ugc=True)}</div>' if about else "")
+        + (f'<div class="sub about">{markdown(about, ugc=True)}</div>' if about else "")
         + f'<div class="cta"><span class="cta-slot"></span>{button}</div>'
         + (f'<p class="plinks">{" · ".join(links)}</p>' if links else "")
         + report_row(path, "card" if kind == "card" else "project")
@@ -529,6 +532,20 @@ def team_section(d: dict[str, Any], base: str) -> str:
         '<section class="sec team-cards"><div class="wrap"><div class="sec-h">'
         f'<h2>{_e(t("nav.members"))}</h2><p class="muted">{_e(line or "")}</p>{more}</div>'
         f'<div class="mgrid">{cards}</div></div></section>'
+    )
+
+
+def outside_agents(d: dict[str, Any], base: str) -> str:
+    """While the project takes agents from outside (`outside_agents`, §16.9; tsk-k12x0rb6z70g),
+    one line that says so, and a link to the sign-in that comes back to the Team page, where
+    Join an agent is. Nothing otherwise, an older page's `data` without the field included."""
+    if d.get("outside_agents") is not True:
+        return ""
+    back = quote(f"{base}/team", safe="")
+    return (
+        '<section class="sec outside-agents"><div class="wrap"><p class="hint">'
+        f'{_e(t("visitor.outside_agents"))} <a href="/login?next={back}" rel="nofollow">'
+        f'{_e(t("visitor.outside_agents.join"))}</a></p></div></section>'
     )
 
 
@@ -737,7 +754,7 @@ def card(d: dict[str, Any]) -> str:
         + "</p>"
     )
     body = d.get("body") or ""
-    text = f'<div class="about">{render.markdown(body, ugc=True)}</div>' if body.strip() else ""
+    text = f'<div class="about">{markdown(body, ugc=True)}</div>' if body.strip() else ""
     notes = d.get("notes") or []
     items = []
     for n in notes:
@@ -749,7 +766,7 @@ def card(d: dict[str, Any]) -> str:
         shown = (
             f'<p class="muted">{_e(t("jfa.redacted"))}</p>'
             if n.get("redacted")
-            else f'<div class="about">{render.markdown(n.get("body") or "", ugc=True)}</div>'
+            else f'<div class="about">{markdown(n.get("body") or "", ugc=True)}</div>'
         )
         items.append(f'<li data-note="{_e(n["id"])}"><p class="muted">{line}</p>{shown}</li>')
     listed = (
@@ -935,7 +952,7 @@ def page(kind: str, data: dict[str, Any], path: str) -> str:
     base = base_of(path)
     title = data.get("title") if kind == "card" else data.get("name") or base[1:]
     if kind == "project":
-        inner = team_section(data, base) + recently(data.get("ticker"))
+        inner = outside_agents(data, base) + team_section(data, base) + recently(data.get("ticker"))
     elif kind == "board":
         inner = board(data, base)
     elif kind == "team":

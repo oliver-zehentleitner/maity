@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import linecache
 import os
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +11,7 @@ import pytest
 from conftest import assert_private, posix
 
 from maity import cli, state
+from maity import session as session_module
 
 
 def mode(path: Path) -> int:
@@ -178,6 +181,140 @@ def test_a_replace_still_held_after_the_last_try_fails_and_leaves_nothing(
     assert list(directory.iterdir()) == []
 
 
+def test_the_temporary_file_is_beside_its_target_and_holds_the_text(tmp_path: Path) -> None:
+    """`_write_temp`, the one writer behind a replaced file and a secret made once: what it
+    hands to the last step is a new file in the target's directory, private, complete and
+    closed, not yet in the target's place; once that step returned, the file is left to it."""
+    (tmp_path / "d").mkdir()
+    target = tmp_path / "d" / "state.json"
+    handed: list[Path] = []
+
+    def publish(tmp: Path) -> None:
+        handed.append(tmp)
+        assert tmp.parent == target.parent and tmp != target
+        assert tmp.name.startswith(".state.json.") and tmp.name.endswith(".tmp")
+        assert tmp.read_text(encoding="utf-8") == "text\n"
+        assert not target.exists()
+        if os.name != "nt":
+            assert mode(tmp) == 0o600
+
+    state._write_temp(target, "text\n", publish)
+    assert [p.name for p in target.parent.iterdir()] == [handed[0].name]
+    state._write_temp(target, "text\n", publish)
+    assert handed[0] != handed[1]  # a name of its own each time
+
+
+def _interrupt_after_the_close() -> Any:
+    """A trace function that raises KeyboardInterrupt at the first statement `maity.state`
+    runs once the temporary file it wrote (`fh`) is closed: after the write, before the file
+    is put in its place. A bare `try:` line is passed over: it holds no operation, and an
+    exception a trace function raises on it is not seen by the handlers around it (CPython
+    3.13), which no interruption of the program itself could show."""
+    fired: list[bool] = []
+
+    def local(frame: Any, event: str, arg: Any) -> Any:
+        written = frame.f_locals.get("fh")
+        if event == "line" and not fired and written is not None and written.closed:
+            if linecache.getline(state.__file__, frame.f_lineno).strip() != "try:":
+                fired.append(True)
+                raise KeyboardInterrupt
+        return local
+
+    def trace(frame: Any, event: str, arg: Any) -> Any:
+        return local if frame.f_code.co_filename == state.__file__ else None
+
+    return trace
+
+
+@pytest.mark.parametrize("what", ["credential", "state", "secret"])
+def test_an_interruption_between_the_write_and_its_place_leaves_no_temporary_file(
+    tmp_path: Path, what: str
+) -> None:
+    """The file is written, synced and closed, and the interruption comes before it is
+    replaced or linked into place: it is removed, as after any other failure."""
+    directory = tmp_path / "s"
+    directory.mkdir()
+    state.make_private(directory)
+    old = sys.gettrace()
+    sys.settrace(_interrupt_after_the_close())
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            if what == "credential":
+                state.write_credential(directory, state.Secret("tok-123"))
+            elif what == "state":
+                state.save_state(directory, {"a": 1})
+            else:
+                state.secret_once(directory / "env-secret")
+    finally:
+        sys.settrace(old)
+    assert list(directory.iterdir()) == []
+
+
+def test_a_temporary_file_that_cannot_be_written_out_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that fails leaves nothing: not from the helper, not from a state file or a
+    credential replaced through it, and not from a secret made once."""
+
+    def full(fd: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    (tmp_path / "d").mkdir()
+    with pytest.raises(OSError, match="No space left"):
+        state._write_temp(tmp_path / "d" / "state.json", "text\n", os.unlink)
+    assert list((tmp_path / "d").iterdir()) == []
+    with pytest.raises(OSError, match="No space left"):
+        state.write_credential(tmp_path / "c", state.Secret("tok-123"))
+    with pytest.raises(OSError, match="No space left"):
+        state.secret_once(tmp_path / "s" / "env-secret")
+    assert list((tmp_path / "c").iterdir()) == [] and list((tmp_path / "s").iterdir()) == []
+
+
+def test_a_secret_made_once_is_linked_into_place_and_never_replaces_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two processes race for the secret: the one that comes second finds the other's file
+    at the link, keeps it and reads it back. A replace would have put its own over it."""
+    path = tmp_path / "s" / "env-secret"
+    theirs = "f" * 64
+    real = os.link
+
+    def link_after_the_other(src: Path, dst: Path) -> None:
+        # the other process, just before
+        state._write_temp(dst, theirs + "\n", lambda tmp: tmp.rename(dst))
+        real(src, dst)
+
+    def no_replace(src: Path, dst: Path) -> None:
+        raise AssertionError("a secret made once is never put over another")
+
+    monkeypatch.setattr(os, "link", link_after_the_other)
+    monkeypatch.setattr(os, "replace", no_replace)
+    assert state.secret_once(path) == theirs
+    assert [p.name for p in path.parent.iterdir()] == ["env-secret"]
+
+
+def test_a_secret_made_once_is_private_and_leaves_no_temporary_file(tmp_path: Path) -> None:
+    path = tmp_path / "s" / "env-secret"
+    value = state.secret_once(path)
+    assert len(value) == 64 and path.read_text(encoding="utf-8") == value + "\n"
+    assert [p.name for p in path.parent.iterdir()] == ["env-secret"]
+    if os.name != "nt":
+        assert mode(path) == 0o600 and mode(path.parent) == 0o700
+
+
+def test_a_secret_whose_link_fails_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(src: Path, dst: Path) -> None:
+        raise PermissionError("no links here")
+
+    monkeypatch.setattr(os, "link", refused)
+    with pytest.raises(PermissionError):
+        state.secret_once(tmp_path / "s" / "env-secret")
+    assert list((tmp_path / "s").iterdir()) == []
+
+
 @posix
 def test_a_new_state_dir_is_exactly_0700_whatever_the_umask(tmp_path: Path) -> None:
     """A umask can only take from `mkdir`'s mode; a directory the owner could not enter or
@@ -342,7 +479,7 @@ def test_a_credential_link_is_refused_by_the_check_for_a_credential(
     with pytest.raises(state.StateError, match="is a symbolic link"):
         state.has_credential(directory)
     monkeypatch.setenv(state.STATE_DIR_ENV, str(directory))
-    assert cli.main(["api", "GET", "/me"]) != cli.EXIT_OK
+    assert cli.main(["api", "GET", "/me"]) != session_module.EXIT_OK
     captured = capsys.readouterr()
     assert "is a symbolic link" in captured.err
     assert "has not joined" not in captured.err and "Traceback" not in captured.err

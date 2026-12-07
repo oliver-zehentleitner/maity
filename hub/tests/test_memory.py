@@ -74,7 +74,7 @@ def test_a_profile_without_a_soul_has_version_0(
     agent = flow.agent(make_client, owner)
     soul = owner.get(f"/agents/{agent.id}/soul").json()
     assert soul == {"agent_id": agent.id, "markdown": "", "version": 0, "by": None,
-                    "confirmed_by": None, "updated_at": None}  # fmt: skip
+                    "confirmed_by": None, "rollback_of": None, "updated_at": None}  # fmt: skip
     assert agent.get("/me/soul").json()["version"] == 0
 
 

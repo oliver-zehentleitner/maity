@@ -66,8 +66,8 @@ def view(conn: Connection, hub: Settings) -> dict[str, Any]:
         link_missing.append("switched_off")
     if values["second_factor"][0] == "email":
         link_missing.append("second_factor_email")  # one mailbox is not two factors (§2.8.8)
-    resolved = mail.resolve(conn, hub.mail, hub.secret_key)
-    if not (resolved.complete and resolved.enabled):
+    mail_ready = mail.ready(mail.resolve(conn, hub.mail, hub.secret_key), signing_key=False)
+    if not mail_ready:
         link_missing.append("mail")
     if not hub.mail.signing_key:
         link_missing.append("signing_key")
@@ -78,7 +78,7 @@ def view(conn: Connection, hub: Settings) -> dict[str, Any]:
     reset_missing = []
     if not values["password_reset"][0]:
         reset_missing.append("switched_off")
-    if not (resolved.complete and resolved.enabled):
+    if not mail_ready:
         reset_missing.append("mail")
     if not hub.mail.signing_key:
         reset_missing.append("signing_key")  # its link is a signed token (§18.6)

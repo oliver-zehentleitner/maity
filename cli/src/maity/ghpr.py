@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, gitfacts, inclone, onboarding, proc
+from maity import clonecheck, gitfacts, inclone, proc, textsafe
 
 # What the runner writes for a clone whose repository's grant has `pull_requests = true`:
 # the repository (`host/owner/name`) and the runner's PATH, where `maity gh` looks gh up at
@@ -67,7 +67,8 @@ WALKS = inclone.WALKS
 ALLOWED = (
     "maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or"
     " the scratch>) [--base <branch>] [--head <branch>] [--draft]; "
-    "maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; for a placed lead"
+    "maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; "
+    "maity gh pr list [--limit <n, at most 1000>] [--json]; for a placed lead"
     " (a manager, with lead = true in the grant): "
     "maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> |"
     " --body-file <file>); "
@@ -101,6 +102,20 @@ RUN_FIELDS = (
 # check (`ci-ok`) is read as a job of the head's own run (context/process.md, the CI watcher).
 RUN_VIEW_FIELDS = ("databaseId", "name", "status", "conclusion", "headSha", "event", "jobs")
 LOG_TAIL = 400  # lines of `run view --log-failed` maity prints, the last ones
+# What `pr list` asks gh for and prints, nothing else (tsk-m7vpf3b3zfss): the open pull requests
+# of the pinned repository, a line each as `<number> <headRefOid> <true|false> <headRefName>`,
+# the line tools/overlap.sh builds and checks. `pr view <n> --json <fields>` already reads any
+# one pull request; the list adds no field and no other state (cli/context/runner.md 9f43804d).
+LIST_FIELDS = ("number", "headRefOid", "headRefName", "isCrossRepository")
+LIST_DEFAULT = 200
+LIST_MAX = 1000
+LIMIT = re.compile(r"[1-9][0-9]{0,3}")
+HEAD_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # a SHA-1 or a SHA-256 repository's commit
+# A head branch `pr list` prints (`head_branch`), in UTF-8 bytes. git sets no length of its own;
+# a bound well above any real branch (review A3183 of #2364: SELECTOR's 255 could refuse a real
+# one), and a longer name refuses the list.
+HEAD_BRANCH_MAX = 1024
+HEAD_BRANCH_BANNED = frozenset(" ~^:?*[\\")  # check-ref-format's characters (`refs.c`), and space
 # Whole lines a lead's merge or edit body loses: the attribution trailers and the generated-with
 # footer a harness appends. Only a line that is wholly one of these; text inside a line stays.
 FOOTER = (
@@ -141,6 +156,20 @@ def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type:
     view.add_argument("selector", nargs="?", help="its number or head branch (the current one)")
     view.add_argument("--json", dest="json_fields", help="comma-separated fields, as gh's --json")
     view.add_argument("--comments", action="store_true", help="with its comments")
+    listed = pr_sub.add_parser(
+        "list",
+        help="the open pull requests: number, head commit, fork or not, head branch",
+        allow_abbrev=False,
+    )
+    listed.add_argument(
+        "--limit",
+        type=_limit,
+        default=LIST_DEFAULT,
+        help=f"at most this many (default {LIST_DEFAULT}, at most {LIST_MAX}); with more open, "
+        "nothing is listed",
+    )
+    listed.add_argument("--json", dest="as_json", action="store_true",
+                        help="the same four fields as a JSON array")  # fmt: skip
     lead = " (a placed lead: a manager, with lead = true in the grant)"
     merge = pr_sub.add_parser("merge", help="squash-merge a pull request" + lead,
                               allow_abbrev=False)  # fmt: skip
@@ -175,6 +204,13 @@ def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type:
     shown.add_argument("--log-failed", action="store_true",
                        help=f"the failed steps' log, its last {LOG_TAIL} lines")  # fmt: skip
     return gh
+
+
+def _limit(value: str) -> int:
+    """`pr list --limit`: digits only, 1 to LIST_MAX; argparse refuses anything else."""
+    if not LIMIT.fullmatch(value) or int(value) > LIST_MAX:
+        raise argparse.ArgumentTypeError(f"{value!r}: a whole number from 1 to {LIST_MAX}")
+    return int(value)
 
 
 def _body_options(command: argparse.ArgumentParser) -> None:
@@ -414,7 +450,7 @@ def current_branch(root: Path) -> str:
     """The branch the clone is on, read with maity's own pinned git (never gh's): gh runs
     outside the clone, so it is given the branch instead of reading it there."""
     try:
-        branch = gitfacts._branch(root)
+        branch = gitfacts.current_branch(root)
     except gitfacts.FactsError as exc:
         raise Refused(str(exc)) from None
     if branch is None:
@@ -453,6 +489,9 @@ def command(
         return _edit_command(args, root, repository, gh, opened)
     if args.gh_command == "ready":
         return [*argv, "--", _selector(args, root)], None, None
+    if args.gh_command == "list":  # one more than the limit: more open than that refuses
+        return [*argv, "--state=open", f"--limit={args.limit + 1}",
+                f"--json={','.join(LIST_FIELDS)}"], None, None  # fmt: skip
     if args.gh_command == "create":
         argv.append(f"--title={args.title}")
         stdin = _body(args, root, opened)
@@ -536,7 +575,7 @@ def pr_number(gh: str, repository: str, branch: str) -> str:
 
 def _edited(answer: bytes, number: str) -> str:
     """One line for a PATCH gh reported as done: the pull request's number and address,
-    each inline-cleaned (`onboarding.inline`: a line break in a field shows as `\\n`), so the
+    each inline-cleaned (`textsafe.inline`: a line break in a field shows as `\\n`), so the
     line stays one. gh prints the whole pull request; the lead needs only which one changed.
     An answer of another shape is never echoed (it could hold the body and the title): a
     fixed line says the edit was sent and may have taken effect (review A1841 of #2081)."""
@@ -552,7 +591,7 @@ def _edited(answer: bytes, number: str) -> str:
             "so it may have taken effect: read it with maity gh pr view\n"
         )
     url = pr.get("html_url")
-    where = f" {onboarding.inline(url)}" if isinstance(url, str) else ""
+    where = f" {textsafe.inline(url)}" if isinstance(url, str) else ""
     return f"edited pull request #{pr['number']}{where}\n"
 
 
@@ -625,14 +664,14 @@ def as_log(args: argparse.Namespace) -> bool:
 
 def _tail(answer: bytes) -> str:
     """A `run view --log-failed` answer cut to its last LOG_TAIL lines, with a line that says
-    so, and only those cleaned (`onboarding`: the log is the repository's code's output), so a
+    so, and only those cleaned (`textsafe`: the log is the repository's code's output), so a
     log of megabytes is not scanned whole (review A1719 of #2054)."""
     lines = answer.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     cut = len(lines) > LOG_TAIL
     head = f"maity: cut to the last {LOG_TAIL} of {len(lines)} lines\n" if cut else ""
-    return head + "".join(onboarding.clean(line) + "\n" for line in lines[-LOG_TAIL:])
+    return head + "".join(textsafe.clean(line) + "\n" for line in lines[-LOG_TAIL:])
 
 
 # Reads the caller's role base from the hub for the clone at a root, its `.git` as checked.
@@ -658,9 +697,9 @@ def check_role(role_of: RoleOf | None, root: Path, opened: clonecheck.Opened | N
 def _readable(answer: bytes) -> str:
     """A `pr view` answer (VIEW_FIELDS, comments with `--comments`) as text; what is not
     the JSON gh gives is printed as it came. Either way the text is someone's: every field is
-    cleaned (`onboarding`), one-line fields kept on their line, so no escape reaches the
+    cleaned (`textsafe`), one-line fields kept on their line, so no escape reaches the
     terminal and no title or name starts a line of its own."""
-    one = onboarding.inline
+    one = textsafe.inline
     try:
         pr = json.loads(answer)
         author = (pr.get("author") or {}).get("login") or "?"
@@ -670,14 +709,14 @@ def _readable(answer: bytes) -> str:
             f"{one(state)}  {one(pr['headRefName'])} -> {one(pr['baseRefName'])}  by {one(author)}",
             one(pr["url"]),
             "",
-            onboarding.clean((pr.get("body") or "").rstrip()) or "(no description)",
+            textsafe.clean((pr.get("body") or "").rstrip()) or "(no description)",
         ]
         for comment in pr.get("comments") or []:
             who = one((comment.get("author") or {}).get("login") or "?")
             when = one(comment.get("createdAt", ""))
-            lines += ["", f"--- {who}, {when}", onboarding.clean(comment["body"].rstrip())]
+            lines += ["", f"--- {who}, {when}", textsafe.clean(comment["body"].rstrip())]
     except (ValueError, KeyError, TypeError, AttributeError):
-        return onboarding.clean(answer.decode("utf-8", "replace"))
+        return textsafe.clean(answer.decode("utf-8", "replace"))
     return "\n".join(lines) + "\n"
 
 
@@ -726,6 +765,8 @@ def run(args: argparse.Namespace, role_of: RoleOf | None = None) -> int:
             check=False,
             capture_output=True,
         )
+    if args.gh_group == "pr" and args.gh_command == "list":
+        return _listed(done, args.limit, args.as_json)
     # Every answer of gh is printed cleaned (review A1721 of #2054): a confirmation can echo a
     # title or a branch someone else wrote, on either stream.
     if edited is not None and done.returncode == 0:  # one line, also when gh printed nothing
@@ -739,6 +780,116 @@ def run(args: argparse.Namespace, role_of: RoleOf | None = None) -> int:
         sys.stderr.write(_clean(done.stderr))
         sys.stderr.flush()
     return done.returncode
+
+
+def _listed(done: subprocess.CompletedProcess[bytes], limit: int, as_json: bool) -> int:
+    """`pr list`'s output from gh's answer, all or nothing: a failed gh, an answer that is not
+    the list `open_prs` takes, or more than `limit` pull requests (gh was asked for one more)
+    print nothing on stdout. The fields are checked, so they print as they came."""
+    if done.stderr:
+        sys.stderr.write(_clean(done.stderr))
+    if done.returncode != 0:
+        sys.stderr.write("maity: gh could not list the open pull requests; nothing listed\n")
+        return done.returncode
+    prs = open_prs(done.stdout)
+    if len(prs) > limit:
+        sys.stderr.write(
+            f"maity: more than {limit} open pull requests; nothing listed "
+            f"(--limit, at most {LIST_MAX})\n"
+        )
+        return 1
+    if as_json:
+        out = json.dumps(prs) + "\n"
+    else:
+        out = "".join(
+            f"{pr['number']} {pr['headRefOid']} {'true' if pr['isCrossRepository'] else 'false'}"
+            f" {pr['headRefName']}\n"
+            for pr in prs
+        )
+    sys.stdout.write(out)
+    sys.stdout.flush()
+    return 0
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object whose keys are each named once; a repeated key is not gh's answer."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("a key named twice")
+    return obj
+
+
+def head_branch(name: object) -> bool:
+    """Whether `name` is a head branch `pr list` prints (review A3182 of #2364): a name
+    `git check-ref-format --branch` takes, and one token tools/overlap.sh's row check takes (no
+    ASCII space or control byte, its NOT_IN_NAME, in every locale since #2396). Not SELECTOR,
+    the grammar for what an agent types: that one refused `release+notes`, which git takes,
+    and passed `version.` and `a..b`, which it does not. git's rules, from `refs.c`: no `..`,
+    no `@{`, none of HEAD_BRANCH_BANNED and no ASCII control character, no empty component
+    (so no leading or trailing `/` and no `//`), no component that starts with `.` or ends in
+    `.lock`, no trailing `.`, and, for a branch, no leading `-`, which `--branch` refuses and
+    which would read as an option where a tool passes the name on a command line, and not
+    exactly `HEAD` (`strbuf_check_branch_ref`; `head` and `x/HEAD` are branches; review of
+    #2364 at 38fa3c07). So `@` inside a name
+    (`dependabot/npm_and_yarn/@scope/pkg-1.2.3`), `+` and `=` pass. On top, not `@` alone,
+    which git reads as HEAD (check-ref-format takes it as `refs/heads/@`), at most
+    HEAD_BRANCH_MAX bytes, and every character printable (`str.isprintable`): a
+    non-ASCII letter, mark, digit, symbol or punctuation passes, as git and overlap.sh take
+    them; a Unicode space, line or paragraph separator, format character (a direction
+    override, a zero-width space), surrogate, private-use or unassigned code point does not,
+    though git and overlap.sh take them: they print as something other than what they are (a
+    space, a line break, nothing, reversed text). Such a name, like
+    any other this refuses, refuses the whole list, never only its row: a list with a row left
+    out would read as all the open pull requests. The forge keeps branches as git refs, so a
+    name git refuses is not a real branch's, and refusing it costs no list of real ones."""
+    if not isinstance(name, str) or name in ("", "@", "HEAD") or not name.isprintable():
+        return False
+    if len(name.encode("utf-8")) > HEAD_BRANCH_MAX or name.startswith("-"):
+        return False
+    if any(c in HEAD_BRANCH_BANNED for c in name) or ".." in name or "@{" in name:
+        return False
+    if name.endswith("."):
+        return False
+    return all(
+        part and not part.startswith(".") and not part.endswith(".lock") for part in name.split("/")
+    )
+
+
+def open_prs(answer: bytes) -> list[dict[str, Any]]:
+    """gh's `pr list --json=<LIST_FIELDS>` answer, checked whole: a JSON list of objects with
+    exactly LIST_FIELDS, the number a pull request's (NUMBER) and none twice, the head commit
+    40 or 64 lowercase hex characters, the fork flag a real bool and the head branch a branch
+    name git takes (`head_branch`). Refused otherwise (fail closed); the objects come back in
+    gh's order, their fields in LIST_FIELDS'."""
+
+    def refuse(why: str) -> Refused:
+        return Refused(f"gh's list of open pull requests {why}; nothing listed")
+
+    try:
+        prs = json.loads(answer, object_pairs_hook=_unique)
+    except (ValueError, RecursionError):
+        raise refuse("is not JSON gh gives") from None
+    if not isinstance(prs, list):
+        raise refuse("is not a list")
+    checked: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for pr in prs:
+        if not isinstance(pr, dict) or set(pr) != set(LIST_FIELDS):
+            raise refuse(f"holds an entry without exactly the fields {', '.join(LIST_FIELDS)}")
+        number, oid, name, fork = (pr[field] for field in LIST_FIELDS)
+        if type(number) is not int or not NUMBER.fullmatch(str(number)):
+            raise refuse("holds a number that is not a pull request's")
+        if not isinstance(oid, str) or not HEAD_OID.fullmatch(oid):
+            raise refuse(f"holds a head commit of pull request {number} that is not a full sha")
+        if type(fork) is not bool:
+            raise refuse(f"holds a fork flag of pull request {number} that is not true or false")
+        if not head_branch(name):
+            raise refuse(f"holds a head branch of pull request {number} that is not a branch name")
+        if number in seen:
+            raise refuse(f"names pull request {number} twice")
+        seen.add(number)
+        checked.append({field: pr[field] for field in LIST_FIELDS})
+    return checked
 
 
 # What the merge reads first (the lead's ruling on review A1804 of #2054): GitHub's own
@@ -786,5 +937,5 @@ def direct_merge_only(gh: str, repository: str, number: str, head: str, cwd: str
 
 def _clean(answer: bytes) -> str:
     """gh's output as text with every character a terminal acts on shown as an escape
-    (`onboarding.clean`); line feeds and tabs stay."""
-    return onboarding.clean(answer.decode("utf-8", "replace"))
+    (`textsafe.clean`); line feeds and tabs stay."""
+    return textsafe.clean(answer.decode("utf-8", "replace"))

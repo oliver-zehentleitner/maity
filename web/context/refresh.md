@@ -590,3 +590,78 @@ chain case included.
   session is still active would lose its banner, which §2.6.5 keeps.
 - Making the banners' reads part of `/bootstrap`: a contract change, which is not in
   these cards.
+
+## The team views keep a read for one drawing, and the write that changes it drops it
+
+**Id:** eb167a08-2394-45a6-856d-491c7f133725
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-2f0xe9mgft0c (finding 26 of the web clean-up audit, tsk-3jt5w07yskb6: repeated reads on the team and agents views; its risk, stale data after a save), 2026-12-05, and the review of its PR (a failed read kept, a project context not dropped), 2026-12-05; web/js/agents-page.js, web/js/invitations.js, web/js/app.js `M.membersOnce`/`M.membersAgain`
+**See:** refresh.md#a-page-switch-draws-from-the-session-me-and-project-it-kept-and-reads-them-again-behind-the-view — f71932e2-191d-492b-aef9-02a274a8855c — as of 2026-12-05
+**Revisit when:** one of these views gains a write that does not go through the path named here, an event feed on /agents or /invite, or the dashboard gains a shared request cache
+
+Four reads are kept for one drawing of a view and dropped by the write that changes them:
+
+- **/agents, the members of each project** (`M.membersOnce`): the list's draw reads them, and a
+  row opened takes them from there instead of reading them again. Every later draw follows a
+  save, a deletion, a profile made or a join, and reads them anew (`M.membersAgain`); a
+  revocation's recount does the same, and a join made or withdrawn makes the next join panel in
+  that project read them anew. A read that fails is not kept. Each project's context that the
+  open rows' instances are drawn in is kept with them and dropped by the same writes (a later
+  draw, a recount), or a renamed agent would keep its old handle there and an agent joined since
+  would show as a bare id; a context that could not be read is not kept either.
+- **A project's Agents page, the other projects' members**: read once for the page. A save
+  there reads this project's members only; it cannot change another project's rows.
+- **/agents/placements, `GET /runners`**: read once for all sections. Nothing on the tab
+  writes runners; its actions write placements, which each section reads again.
+- **/invite, each project's context and its two panels** (with the form, a list only):
+  choosing a project again draws them from there. A create or a revoke in one panel drops every
+  other panel kept for the project (`changed` names the writing panel; a form dropped since may
+  be the writer, and the form kept in its place then shows an old list). A panel whose invitations read failed (at first, or after a create or
+  a revoke) says so and is not kept: the panel catches that failure to show it, so it tells the
+  page (`failed`), which drops that panel only, never a newer one made since; choosing the
+  project again reads anew, as it did before the panels were kept. The same holds for a form
+  whose project roles could not be read (`M.trust.projectRoles` keeps no failed read: the
+  pickers keep the built-in roles, the next ask reads again). A write may answer after another
+  project was chosen: the project's revision moves, and where the writing panel is not what the
+  page shows or is drawing for that project, the page draws again, so a create shows in the list
+  and a revoke in the form; a panel a draw waited for while the revision moved is not shown.
+  The one-time link of a create (§3.4) is the exception to "drawn again shows it": the list
+  never shows it. Every form hands its links to the page (`issued`), which keeps them per
+  project, in the page's closure only, until the page is left; the project's form the page shows
+  holds all of them, one block with its own copy control per link (`M.invite.showIssued`), and
+  a form drawn again shows them again. A revoke of an invitation drops its link. Otherwise a
+  create from a form whose list read failed, answering after the project was chosen away and
+  back, rendered the only copy of the link into a form no longer in the page (review of PR
+  #2433, round 3); and with two creates out at once (one from that form, one from the form
+  made in its place) one link was lost, because a single slot per project kept only the last,
+  the form showed one link at a time, and a link shown in place vanished when the other
+  create's write dropped and redrew that form (round 4). Making creates wait for each other
+  across a project's forms was the alternative; keeping every link is what the creator needs.
+  The person may type in the form while a create is out (round 5). So the project's form the
+  page shows is not dropped by another panel's write: it stays and reads its list again in place
+  (`M.invite.relist`), and a draw the page makes by itself puts the focus back into the same form
+  it took out. The answer clears a field only while it still holds what was sent, and it moves
+  the focus to the link only from the sending button or from nowhere (the body, or a control a
+  redraw took away); focus put elsewhere, into the note being typed say, stays. Dropping and
+  redrawing that form cleared the note typed in it and threw the focus to the link's heading.
+  Kept in place, the form can have two reads of its list out at once (its own after its create or
+  revoke, and the page's read again), so only its newest read draws or reports a failure (round
+  6): an older answer settling last put back a list without the newer invitation, or a failure
+  over a good list that then dropped the sound form. A write settling after the page was left
+  reads no list again for the page and focuses nothing out of the page.
+
+**Reason:** each of these was read again for every row opened, every section, every save or
+every choice, with nothing new to show. A cache that the writes on the same page drop, and
+that the next drawing does not inherit, keeps each view as fresh after one's own save as
+before. A change made elsewhere (another tab, another person) shows when the view is drawn
+again, as it did for the reads that were already kept per drawing.
+
+**Rejected alternatives:**
+- Dropping the kept reads on any write of the tab (`M.onWrite`, as the page-switch cache
+  does): `M.membersOnce` also serves the inbox, the Lead button and Chat access, whose behaviour
+  after their own writes would change with it; and a placement's Stop would drop the runners
+  that no placement write changes. Naming the write per cache keeps each rule visible where
+  the cache is.
+- Keeping nothing (the state before): the repeated reads finding 26 counted.

@@ -79,8 +79,11 @@ spec:
             - {name: POSTGRES_DB, value: maity}
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: postgres, key: password}}
+          # Over TCP: the image's entrypoint first runs a temporary server for its init that listens on the socket
+          # only, then stops it and starts the real one. A socket probe can pass against the temporary server and the
+          # first psql then finds no socket (tsk-gwf46fr5kj8p); the temporary server never listens on TCP.
           readinessProbe:
-            exec: {command: [pg_isready, -U, maity, -d, maity]}
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, maity, -d, maity]}
             periodSeconds: 2
 ---
 apiVersion: v1
@@ -91,6 +94,19 @@ spec:
   ports: [{port: 5432}]
 EOF
 kubectl -n "$ns" rollout status deploy/postgres --timeout=180s
+# Ready is not yet reachable the way the next psql reaches it, over the socket in the pod: wait for that too, bounded by
+# elapsed time. No new attempt starts after 60 s. Each attempt, and the log fetch on the way out, gets TERM at its own
+# deadline and KILL 5 s later (`timeout -k`), so a stuck or TERM-deaf exec or psql cannot hold the job. With the last
+# sleep and attempt (2 + 15 s) and the log fetch (20 s), this section ends within about 97 s.
+pg_deadline=$((SECONDS + 60))
+until timeout -k 5 10 kubectl -n "$ns" exec deploy/postgres -- psql -X -q -U maity -d maity -c 'SELECT 1' >/dev/null 2>&1; do
+    if [ "$SECONDS" -ge "$pg_deadline" ]; then
+        echo "kind-smoke: postgres is ready but accepted no connection on its socket in 60 s of tries" >&2
+        timeout -k 5 15 kubectl -n "$ns" logs deploy/postgres --tail=40 >&2 || true
+        exit 1
+    fi
+    sleep 2
+done
 # The two roles of deploy/postgres-roles.sql (docs/install/README.md, "Database roles"): the migrate Job logs in as
 # maity_owner, the hub as maity_app, which `maity-hub serve` requires (it refuses the superuser). The passwords reach
 # psql on standard input.

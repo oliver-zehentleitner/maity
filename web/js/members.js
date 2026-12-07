@@ -11,14 +11,9 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append, clear, formatAgo, formatTime } = M.dom;
 
-  const PRESENCE_LABELS = {
-    online: () => M.t("members.presence.online"), away: () => M.t("members.presence.away"),
-    offline: () => M.t("members.presence.offline"), paused: () => M.t("members.presence.paused"),
-  };
   // Presence emits no event (docs/api.md §5.3): the view re-reads it and
   // updates the presence cells in place, so focus and forms stay.
   const PRESENCE_MS = 30000;
-  // The hub's refusals, in words; anything else is shown as it comes.
   // The hub's refusals in words, by field and reason; a reason the page
   // does not know is shown as it comes.
   const REFUSALS = {
@@ -112,7 +107,7 @@ window.Maity = window.Maity || {};
     if (err.code === "conflict" && err.details && err.details.reason === "holds_cards") {
       return { message: M.t("members.refused.holds_cards") };
     }
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (!fields) return err;
     const said = Object.entries(fields).map(([f, reason]) => (Object.hasOwn(REFUSALS, f + ":" + reason) ? REFUSALS[f + ":" + reason]()
       : M.t("members.refused.unknown", { field: f.replace(/_/g, " "), reason })));
@@ -121,7 +116,7 @@ window.Maity = window.Maity || {};
 
   // A change an agent's rule holds for a human's go answers 202 with the
   // consent request (docs/api.md §2.3), not with the member.
-  const isConsent = (answer) => !!answer && answer.class === "consent" && /^req-/.test(answer.id || "");
+  const { isConsent } = M.trust;
 
   // A presence the page knows gets its dot; anything else is said as it comes.
   // Outage and cover (§6.12): a limit with its end and reason, who covers this member and
@@ -141,10 +136,10 @@ window.Maity = window.Maity || {};
   M.availabilityNodes = availabilityNodes;
 
   function presenceNodes(m, warn, ctx) {
-    const known = Object.prototype.hasOwnProperty.call(PRESENCE_LABELS, m.presence);
+    const known = M.presence.known(m.presence);
     const asleep = M.dom.dormantOf(m);
     return [known ? h("span", { class: "dot " + m.presence, "aria-hidden": "true" }) : null, known ? " " : null,
-      known ? PRESENCE_LABELS[m.presence]() : String(m.presence || M.t("members.presence.unknown")),
+      known ? M.presence.word(m.presence) : String(m.presence || M.t("members.presence.unknown")),
       M.dom.isSilentAgent(m) ? [" · ", M.dom.silentSince(m, warn)]
         : m.last_seen_at && m.presence !== "online" ? h("span", { class: "muted" }, " · ", M.t("members.seen", { ago: formatAgo(m.last_seen_at) })) : null,
       // Each dormant instance with the address that reaches it (§6.17); every one at rest is the team's limit (§6.12), said below.
@@ -341,7 +336,7 @@ window.Maity = window.Maity || {};
           const want = { max_instances: n, distribution: distribution.value, lead_instance: lead.value || null, wake: wake.value, review_within_team: review.checked };
           const team = {};
           Object.keys(want).forEach((k) => { if (want[k] !== t[k]) team[k] = want[k]; });
-          if (!Object.keys(team).length) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("members.unchanged"))); return; }
+          if (!Object.keys(team).length) { status.ok(M.t("members.unchanged")); return; }
           save.disabled = true;
           await act(M.t("team.saving"), M.t("team.saved", { name: m.display_name }), () => M.api.patch(memberPath, { team }), "team-max:" + m.id);
           save.disabled = false;
@@ -450,7 +445,7 @@ window.Maity = window.Maity || {};
           if (list.some((a) => !areaOk(a))) { fail(M.t("members.expert.refused.invalid_path")); return; }
           if (list.length > EXPERT_SOURCES_MAX) { fail(M.t("members.expert.refused.sources_too_long")); return; }
           if (list.join("\n") !== (m.expert_sources || []).join("\n")) body.expert_sources = list;
-          if (!Object.keys(body).length) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("members.unchanged"))); return; }
+          if (!Object.keys(body).length) { status.ok(M.t("members.unchanged")); return; }
           act(M.t("members.expert.saving"), M.t("members.expert.saved", { name: m.display_name }),
             () => M.api.patch(memberPath, body), "expert-for:" + m.id,
             () => { const d = edits.get(m.id); if (d) { delete d.expertFor; delete d.expertSources; } });
@@ -555,24 +550,12 @@ window.Maity = window.Maity || {};
       if (!ownAgent(m) || m.removed_at) return null;
       const id = "owner-reports-" + m.id;
       const members = ctx.members || [];
-      const circle = (boss) => {
-        const byIdNow = Object.fromEntries(members.map((x) => [x.id, x]));
-        const seen = new Set();
-        for (let at = boss; at; at = byIdNow[at] && byIdNow[at].reports_to) {
-          if (at === m.id) return true;
-          if (seen.has(at)) return false;
-          seen.add(at);
-        }
-        return false;
-      };
       // Never a guest (§2.3), never one that would close a circle.
-      const offered = members.filter((x) => !x.removed_at && x.id !== m.id && !M.trust.guest(x) && !circle(x.id));
-      const mine = offered.filter((x) => x.id === ctx.me.id || ownAgent(x));
+      const offered = members.filter((x) => !x.removed_at && x.id !== m.id && !M.trust.guest(x) && !M.trust.closesCircle(members, m, x.id));
+      // One's own first, then the bosses of other owners.
+      const mine = offered.filter((x) => M.trust.ownBoss(ctx, x));
       const others = offered.filter((x) => !mine.includes(x));
-      const options = [["", M.t("members.reports.nobody")]].concat(mine.map((x) => [x.id, x.id === ctx.me.id
-        ? M.t("members.reports.you", { name: x.display_name })
-        : M.t("members.reports.agent", { name: x.display_name, handle: M.dom.handleOf(ctx, x) })]),
-      others.map((x) => [x.id, M.t("members.reports.cross", { name: x.display_name, handle: M.dom.handleOf(ctx, x) })]));
+      const options = [["", M.t("members.reports.nobody")]].concat(mine.concat(others).map((x) => [x.id, M.trust.bossLabel(ctx, x)]));
       if (m.reports_to && !options.some(([v]) => v === m.reports_to)) {
         options.push([m.reports_to, M.t("members.reports.other_owner", { name: ctx.nameOf(m.reports_to) })]);
       }
@@ -584,7 +567,7 @@ window.Maity = window.Maity || {};
         onsubmit: async (e) => {
           e.preventDefault();
           const to = pick.value || null;
-          if (to === (m.reports_to || null)) { status.done(); append(status.el, h("span", null, M.t("members.reports.unchanged"))); return; }
+          if (to === (m.reports_to || null)) { status.ok(M.t("members.reports.unchanged")); return; }
           save.disabled = true;
           await act(M.t("members.reports.saving"), to ? M.t("members.reports.saved", { name: m.display_name, boss: ctx.nameOf(to) })
             : M.t("members.reports.saved_nobody", { name: m.display_name }),
@@ -628,7 +611,7 @@ window.Maity = window.Maity || {};
         class: "inline-form owner-role",
         onsubmit: async (e) => {
           e.preventDefault();
-          if (pick.value === M.trust.currentValue(m)) { status.done(); append(status.el, h("span", null, M.t("members.owner_role.unchanged"))); return; }
+          if (pick.value === M.trust.currentValue(m)) { status.ok(M.t("members.owner_role.unchanged")); return; }
           save.disabled = true;
           await act(M.t("members.owner_role.saving"), M.t("members.owner_role.saved", { name: m.display_name, role: M.trust.roleLabel(pick.value) }),
             () => M.api.patch(memberPath, { role: pick.value }), "owner-role:" + m.id);
@@ -746,7 +729,7 @@ window.Maity = window.Maity || {};
     if (M.trust.outsider(ctx)) return M.outsiderHead(ctx, { title: M.t("members.title"), tabs: M.teamTabs(ctx, chosen) });
     const inviteUser = ctx.canAdmin && ctx.me.kind === "human"
       ? h("a", { class: "button primary members-invite-user", href: "/invite?project=" + encodeURIComponent(ctx.slug) }, M.t("members.invite_user")) : null;
-    const { memberAdds, mayAdd } = M.bringing(ctx);
+    const { memberAdds, mayAdd } = M.trust.bringing(ctx);
     const joining = ctx.me.kind === "human" && mayAdd ? M.joinButton(ctx, { member: memberAdds }) : null;
     return [M.pageHead({ title: M.t("members.title"), actions: [inviteUser, joining ? joining.el : null], tabs: M.teamTabs(ctx, chosen) }), joining ? joining.slot : null];
   };
@@ -793,7 +776,7 @@ window.Maity = window.Maity || {};
     ctx.outsiderJoins = true;
     // How its cards come follows the project's policy (§6.1 "What the project allows"): the form's hint says which.
     const joining = M.joinButton(ctx, { outsider: { roles, lookingForCoders: answer.looking_for_coders,
-      outsideClaims: answer.outside_claims }, started });
+      outsideClaims: answer.outside_claims, claimPolicy: answer.claim_policy }, started });
     append(actions, joining.el);
     append(slot, joining.slot);
   }
@@ -959,18 +942,6 @@ window.Maity = window.Maity || {};
       return h("tr", { class: "member-manage", id: rowId, role: "row" }, h("td", { colspan: "99", role: "cell", class: "form-column" }, parts));
     }
 
-    // Would m reporting to boss close a circle? Follow boss's chain upwards.
-    function closesCircle(m, boss) {
-      const all = byId();
-      const seen = new Set();
-      for (let at = boss; at; at = all[at] && all[at].reports_to) {
-        if (at === m.id) return true;
-        if (seen.has(at)) return false;
-        seen.add(at);
-      }
-      return false;
-    }
-
     // The membership as §6.2 lets an admin change it, in one form; only the
     // fields that changed are sent, in one PATCH.
 
@@ -1052,7 +1023,7 @@ window.Maity = window.Maity || {};
           if (role.value !== M.trust.currentValue(m) && !M.trust.isKeptValue(role.value)) body.role = role.value;
           const boss = reports.value || null;
           if (boss !== (m.reports_to || null)) {
-            if (boss && closesCircle(m, boss)) { fieldFail(reports, "reports", CYCLE()); return; }
+            if (boss && M.trust.closesCircle(items, m, boss)) { fieldFail(reports, "reports", CYCLE()); return; }
             body.reports_to = boss;
           }
           const list = [...new Set(areas.value.split(",").map((a) => a.trim()).filter(Boolean))];
@@ -1062,7 +1033,7 @@ window.Maity = window.Maity || {};
           const kept = (m.capabilities || []).filter((c) => !CAPABILITIES.some(([k]) => k === c));
           const capList = kept.concat(caps.filter((c) => c.box.checked).map((c) => c.cap));
           if ([...capList].sort().join() !== [...(m.capabilities || [])].sort().join()) body.capabilities = capList;
-          if (!Object.keys(body).length) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("members.unchanged"))); return; }
+          if (!Object.keys(body).length) { status.ok(M.t("members.unchanged")); return; }
           // A guest raised enters the restricted-access set, and its agents with it: said
           // before the change is sent (§6.1 "Every way into the set").
           const ahead = body.trust && M.restricted
@@ -1098,15 +1069,9 @@ window.Maity = window.Maity || {};
       h("div", { class: "actions" }, save));
     }
 
-    // A chat per entry: one's own agent's direct chat, anyone else a group
-    // chat with them chosen (§9.2).
+    // A chat per entry, by the rule a member's page uses too (M.dom.chatHref).
     function chatLink(m) {
-      // An outsider (docs/api.md §2.3) has no chat in the project.
-      if (m.id === ctx.me.id || m.removed_at || ctx.me.kind !== "human" || !M.trust.writes(ctx)) return null;
-      // A group chat as the Chat list offers one (js/chat.js): not in a closed
-      // project, not for a human guest (§2.3, §9.2).
-      const groupOk = groupsServed && !M.trust.guest(ctx) && ctx.project.state !== "archived";
-      const href = ownAgent(m) ? ctx.link("chat", m.id) : groupOk ? ctx.link("chat", "new") + "?with=" + encodeURIComponent(m.id) : null;
+      const href = M.dom.chatHref(ctx, m);
       return href ? h("a", { class: "button-link member-chat", href, "aria-label": M.t("members.chat.label", { name: m.display_name }) }, M.t("members.chat")) : null;
     }
 
@@ -1226,8 +1191,6 @@ window.Maity = window.Maity || {};
       append(clear(box), Array.from(fresh.childNodes));
     }
 
-    // The Chat button may start a group chat with anyone (§9.2).
-    const groupsServed = !!M.groupChat;
     const ownHere = ctx.me.kind === "human" && items.some(ownAgent);
     // Bringing someone in (the maintainer, 2026-10-31): a person on the invitations page with this project
     // chosen, an agent on this project's Agents with the join panel open (2026-11-01). A guest brings no agent (§3.1).

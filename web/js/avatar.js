@@ -9,13 +9,7 @@
 window.Maity = window.Maity || {};
 
 (function (M) {
-  const SVG = "http://www.w3.org/2000/svg";
-
-  function svg(tag, attrs) {
-    const el = document.createElementNS(SVG, tag);
-    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
-    return el;
-  }
+  const { svg } = M.dom;
 
   // FNV-1a, 32 bits: small, and the same in every browser.
   function fnv(text) {
@@ -291,16 +285,20 @@ window.Maity = window.Maity || {};
     if (ready) return ready;
     return shown;
   };
-  M.avatar.picture = (placeholder) => pending.get(placeholder) || null;
-  // Smoke tests only: how many sized URLs the reuse map holds, and whether one is among them.
-  M.avatar.held = () => made.size;
-  M.avatar.REUSE_MAX = REUSE_MAX;
-  M.avatar.cached = (url) => made.has(url);
-  // Smoke tests only: how many placeholders are watched or held off the page, and a sweep now.
-  M.avatar.watched = () => watched.size;
-  M.avatar.offPage = () => offPage.size;
-  M.avatar.sweep = sweep;
-  M.avatar.sized = sized;
-  M.avatar.cells = cells;
-  M.avatar.hueOf = hueOf;
+  // For the smoke tests only (web/tools/smoke.js), apart from the picture itself: the image a
+  // placeholder waits on; how many sized URLs the reuse map holds, and whether one is among them;
+  // how many placeholders are watched or held off the page, and a sweep now; the sized URL, the
+  // cells and the hue a picture is drawn from.
+  M.avatar._test = {
+    picture: (placeholder) => pending.get(placeholder) || null,
+    held: () => made.size,
+    REUSE_MAX,
+    cached: (url) => made.has(url),
+    watched: () => watched.size,
+    offPage: () => offPage.size,
+    sweep,
+    sized,
+    cells,
+    hueOf,
+  };
 })(window.Maity);

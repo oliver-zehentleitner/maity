@@ -127,7 +127,7 @@ window.Maity = window.Maity || {};
     // The status line's text for refusals with no field of their own, or false when the hub named none.
     function atFields(err) {
       Object.values(fieldErrors).forEach(([e]) => { e.textContent = ""; });
-      const fields = err.code === "invalid" && err.details && err.details.fields;
+      const fields = M.dom.invalidFields(err);
       if (!fields) return false;
       let first = null;
       const rest = [];

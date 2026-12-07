@@ -41,6 +41,8 @@ router = APIRouter()
 
 # The profiles one human deletes in a day (§6.3): deleting one is rare.
 PROFILE_DELETIONS_DAY = Limiter(10, 86400, name="routes.agents.PROFILE_DELETIONS_DAY")
+# What `project_texts` takes (§6.3): a change applies at once with a notice, or waits for a go.
+PROJECT_TEXTS = ("consent_at_join", "consent_per_change")
 
 
 class AgentCreate(Strict):
@@ -56,6 +58,8 @@ class AgentPatch(Strict):
     # null: any project; a list of full names limits where the agent may go (§6.3)
     allowed_projects: Any = None
     avatar_motif: Any = None  # a motif's name or null (§6.10), checked against the set
+    # How another owner's project's briefing changes reach it (§6.3, §6.28).
+    project_texts: Any = None
 
 
 def load_agent(conn: Connection, agent_id: str) -> dict[str, Any]:
@@ -208,7 +212,7 @@ def patch_agent(
         if "handle" in given:
             if body.handle is None:  # as in `PATCH /me`: null renames nothing
                 raise invalid({"handle": "required"})
-            alias_limit = limits.aliases(conn, settings_of(request))
+            alias_limit = limits.bounded(conn, settings_of(request), limits.ALIASES)
             done = handles.rename(
                 conn, agent_id, caller.principal_id, body.handle, alias_limit=alias_limit
             )
@@ -224,13 +228,17 @@ def patch_agent(
             values.update(git_name=git.name if git else None, git_email=git.email if git else None)
         if "allowed_projects" in given:  # the owner's, as a human (§6.3)
             values["allowed_projects"] = allowed_projects.parse(body.allowed_projects)
+        if "project_texts" in given:  # the owner's, as a human (§6.3)
+            if body.project_texts not in PROJECT_TEXTS:
+                raise invalid({"project_texts": "unknown"})
+            values["project_texts"] = body.project_texts
         if values:
             conn.execute(
                 update(t.agent_profile).where(t.agent_profile.c.id == agent_id).values(**values)
             )
         if "display_name" in values:  # a text shown on public pages is replaced at once (§16.9)
             public_projects.touch_of_agent(conn, agent_id)
-            public_people.touch_owner_of(conn, agent_id)  # its owner's agents page lists it
+            public_people.touch_owner_of(conn, agent_id)  # its owner's page lists it
         if "avatar_motif" in given:  # the owner's change: the event names no actor (§6.10)
             avatars.choose_motif(conn, agent_id, body.avatar_motif, caller)
         return idempotency.Outcome(200, "agent", agent_id, load_agent(conn, agent_id))
@@ -285,7 +293,8 @@ def _owner_actor(conn: Connection, caller: Any, project_id: str) -> Actor:
     if own is not None:
         member: Actor = caller.actor(own)
         return member
-    return Actor(None, credential_id=caller.credential_id, via=caller.via, human_id=caller.human_id)
+    outside: Actor = caller.nonmember_actor()
+    return outside
 
 
 @router.delete("/agents/{agent_id}")

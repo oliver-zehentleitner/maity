@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import Engine, select, update
 
-from maity_hub import avatar_generated, avatars, clock, images, motifs, public_pages
+from maity_hub import avatar_generated, avatars, clock, image_tools, motifs, public_pages
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
@@ -78,7 +78,7 @@ def test_an_agent_has_its_generated_picture_from_the_start(world: World, migrate
     me = world.bot.get("/me").json()["member"]
     png = avatar_generated.draw(me["id"])
     assert (me["avatar_source"], me["avatar_motif"]) == ("generated", None)
-    assert me["avatar_url"] == avatars.url_of(me["id"], images.etag(png))
+    assert me["avatar_url"] == avatars.url_of(me["id"], image_tools.etag(png))
     served = world.owner.client.get(me["avatar_url"])
     assert served.status_code == 200 and served.content == png
     created = world.owner.post("/agents", {"handle": "fresh", "display_name": "Fresh"})
@@ -123,6 +123,34 @@ def test_the_address_stops_with_the_page(world: World, migrated: Engine) -> None
             .values(suspended_at=clock.now(), suspended_report="rpt-x")
         )
     assert world.anyone.get(public).status_code == 404
+
+
+def test_a_public_size_under_a_refused_decoder_is_the_stored_picture_kept_by_no_cache(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A public page's `?s=` while the process knows its decoder is refused: the stored image,
+    no child and no ERROR per read, and no shared cache keeps it as that size (§6.10)."""
+    url = put_human(world.owner, "/me/avatar", image(size=(300, 300))).json()["avatar_url"]
+    world.owner.patch("/me", {"public_profile": True})
+    public = f"{PUBLIC}/{digest(url)}"
+    stored = world.anyone.get(public)
+    calls: list[Any] = []
+
+    def child(command: list[str], **kwargs: Any) -> Any:
+        calls.append(command)
+        raise AssertionError("no decoder is started")
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", child)
+    avatars._refused.set()
+    try:
+        with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+            got = world.anyone.get(f"{public}?s=128")
+    finally:
+        avatars._refused.clear()
+    assert got.status_code == 200 and got.content == stored.content
+    assert got.headers["etag"] == stored.headers["etag"]
+    assert got.headers["cache-control"] == "private, no-cache"
+    assert calls == [] and not [r for r in caplog.records if r.name == "maity_hub.avatars"]
 
 
 def test_a_replaced_picture_leaves_its_old_address(world: World) -> None:

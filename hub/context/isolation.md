@@ -320,3 +320,38 @@ memberships and called the history lost; corrected on the review of
   whose owner joined after it and marks one whose owner left after it.
 - Clearing the mark when the owner joins: that is exactly the case §2.3
   wants kept outside.
+
+## A held blocked card is released to its status before the block: open from in_progress, review from review
+
+**Id:** 732e4c5d-3016-4059-b6d2-e5b39fa112ba
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-swb2jdknx6ev, the lead's go of 2026-12-02 on fix A with variant (a); docs/api.md §6.2 "Isolation", §6.4 "What a watch does", §7; the implementation (`isolation.release_claims`, `isolation.tell_released`, `routes/requests.py` `_unblock`)
+**Revisit when:** a release of the holder's claims by isolation, removal or a drop to `guest` should keep a card `blocked`, or `status_before_block` takes a value besides `in_progress` and `review`
+
+`isolation.release_claims`, which an isolation, a removal and a drop to `guest` call, clears the holder of every
+card the member holds and raises its claim generation in two updates split by the card's status before the
+release, so no assignment reads a column another one already changed (MariaDB evaluates SET left to right,
+review A3105). In the one for `blocked` cards a card goes to the status it had before the block, without the
+holder: `review` when `status_before_block` is `review`, `open` otherwise (`in_progress`, or none remembered),
+assigned before `status_before_block` and `blocked_by_request` are set to NULL. The other one moves
+`in_progress` to `open` and keeps `review`. A blocked card counts as
+`moved` in `Released`, so `tell_released` emits its `task_updated` status event; one back in `review` also asks
+`merged.returned_to_review`, as an unblock does, so a merge remembered while it was blocked is told. The waiting
+request that blocked it stays open (§7 allows an orphaned request); its answer or withdrawal later goes through
+`_unblock`, which finds the card not blocked and moves nothing.
+
+**Reason:** before, the status `case` moved only `in_progress`, so a held blocked card stayed `blocked` with
+no holder, and a later answer restored `status_before_block or "in_progress"`: the card ended `in_progress`
+with nobody holding it. Going back to the status before the block, minus the holder, is what a release of an
+`in_progress` card already does, and what isolation already does to a `review` card.
+
+**Rejected alternatives:**
+- B: keep the card `blocked` with `status_before_block = open`. §6.4 limits that column to `in_progress` and
+  `review`; the card would sit unclaimable, waiting on a member who is gone; and `_unblock`'s holder filter
+  (`asked_by = holder OR on_behalf_of = holder`) would compare with a NULL holder, so no remaining wait would
+  match it.
+- `review` → `open`, as `POST …/release` does with a blocked card: isolation already keeps `review` cards in
+  `review`, and a blocked card from `review` should not lose its report's place in review because the holder
+  went.

@@ -7,17 +7,35 @@ runner, Q3 the attachment closing, Q5 a placement by id as a new instance)."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, func, select, update
+from sqlalchemy import Engine, func, insert, select, update
 
-from maity_hub import clock, events, moderation, outsiders, probe, public_pages, runners
+from maity_hub import (
+    access,
+    clock,
+    deps,
+    events,
+    line,
+    moderation,
+    outsiders,
+    probe,
+    public_pages,
+    runners,
+)
 from maity_hub import tables as t
+from maity_hub.access import OutsideOwner, OutsideRow
+from maity_hub.auth.caller import Caller
+from maity_hub.errors import ApiError
+from maity_hub.routes import events as event_routes
+from maity_hub.routes import placements as placement_routes
 from maity_hub.routes import runners as runner_routes
 from tests import factory, flow
 from tests.concurrency import FINISH_WITHIN
@@ -533,6 +551,283 @@ def test_the_owners_revoke_and_removal_from_outside_replay_by_their_key(
     repeated = keyed("DELETE", removal, "remove-once")
     assert repeated.status_code == 200, repeated.text
     assert repeated.json()["removed_at"] == removed.json()["removed_at"]
+
+
+SESSION, CREDENTIAL = "ses-stamped", "crd-stamped"
+
+
+def _stamp_human_callers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every human caller from here on as if it carried a session and a credential. A cookie
+    call carries neither, so every builder writes null there; stamped, a builder that drops
+    them shows (tsk-jc3f15y1j8gy)."""
+    resolve = deps._resolve
+
+    async def stamped(request: Any, *args: Any, **kwargs: Any) -> Any:
+        caller = await resolve(request, *args, **kwargs)
+        if caller.kind != "human":
+            return caller
+        return replace(caller, session_id=SESSION, credential_id=CREDENTIAL)
+
+    monkeypatch.setattr(deps, "_resolve", stamped)
+
+
+def _actors_after(engine: Engine, human_id: str, after: int) -> list[tuple[Any, ...]]:
+    """The actor columns of the events the human who is no member wrote after seq `after`."""
+    e = t.event.c
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(e.actor_membership, e.actor_session_id, e.actor_credential_id, e.actor_via)
+            .where(e.actor_human_id == human_id, e.seq > after)
+            .order_by(e.seq)
+        ).all()
+    return [tuple(r) for r in rows]
+
+
+def _last_seq(engine: Engine) -> int:
+    with engine.connect() as conn:
+        return int(conn.execute(select(func.coalesce(func.max(t.event.c.seq), 0))).scalar_one())
+
+
+def test_every_builder_of_the_owner_from_outside_is_the_callers_one() -> None:
+    """The line's, the chat's and the placements' actor for a human who holds no membership
+    are `Caller.nonmember_actor`, the session and credential included (tsk-jc3f15y1j8gy)."""
+    caller = Caller(
+        kind="human",
+        via="cookie",
+        human_id="hum-outside",
+        session_id=SESSION,
+        credential_id=CREDENTIAL,
+    )
+    expected = events.Actor(
+        None, session_id=SESSION, credential_id=CREDENTIAL, via="cookie", human_id="hum-outside"
+    )
+    outside = OutsideOwner(SimpleNamespace(id="prj-x"), "hum-outside", OutsideRow("hum-outside"))
+    assert caller.nonmember_actor() == expected
+    assert line.owner_actor(caller, None) == expected
+    assert event_routes.chat_actor(outside, caller) == expected
+    assert placement_routes._actor(caller, outside) == expected
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        Caller(kind="agent", via="token", agent_id="agt-x", human_id="hum-outside"),
+        Caller(kind="runner", via="token", runner_id="run-x"),
+        Caller(kind="human", via="cookie", human_id=None),
+    ],
+)
+def test_only_a_human_is_an_actor_without_a_membership(caller: Caller) -> None:
+    """`Caller.nonmember_actor` refuses a caller that is no human, as `principal_id` refuses
+    one without a principal, rather than write an actor that names nobody (review A3175)."""
+    with pytest.raises(RuntimeError):
+        caller.nonmember_actor()
+
+
+def test_the_owner_from_outside_is_one_actor_on_every_route(
+    world: World, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§8.1: the events of an owner who holds no membership carry the caller's session and
+    credential whichever route wrote them: the credential's revoke and the agent's removal
+    (`line.owner_actor`) and the runner's detach (`routes.runners`), which all left both out
+    before tsk-jc3f15y1j8gy."""
+    agent_id, _ = _joined(world, make_client)
+    who = world.outsider
+    [credential] = [
+        c
+        for c in who.get(f"{P}/members/{agent_id}/credentials").json()["items"]
+        if c["revoked_at"] is None
+    ]
+    _stamp_human_callers(monkeypatch)
+    actor = (None, SESSION, CREDENTIAL, "cookie")
+    steps: list[tuple[str, Callable[[], Any]]] = [
+        ("revoke", lambda: who.post(f"{P}/credentials/{credential['id']}/revoke", {})),
+        ("detach", lambda: who.delete(f"{P}/runners/{world.runner.id}")),
+        ("remove", lambda: who.delete(f"{P}/members/{agent_id}")),
+    ]
+    for name, step in steps:
+        before = _last_seq(world.engine)
+        done = step()
+        assert done.status_code == 200, (name, done.text)
+        written = _actors_after(world.engine, who.id, before)
+        assert written, name
+        assert written == [actor] * len(written), name
+
+
+def test_the_owner_from_outside_attaches_and_detaches_as_the_caller(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§8.1: a direct attach by a runner's owner who holds no membership names the caller's
+    session and credential in `runner_attached`, as the detach does in `runner_detached`;
+    the attach once rebuilt a cookie actor from the owner's id (tsk-jc3f15y1j8gy, review
+    A3174)."""
+    _stamp_human_callers(monkeypatch)
+    before = _last_seq(world.engine)
+    _attached(world)
+    detached = world.outsider.delete(f"{P}/runners/{world.runner.id}")
+    assert detached.status_code == 200, detached.text
+    e = t.event.c
+    with world.engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                e.kind,
+                e.actor_human_id,
+                e.actor_membership,
+                e.actor_session_id,
+                e.actor_credential_id,
+                e.actor_via,
+            )
+            .where(e.kind.in_(["runner_attached", "runner_detached"]), e.seq > before)
+            .order_by(e.seq)
+        ).all()
+    actor = (world.outsider.id, None, SESSION, CREDENTIAL, "cookie")
+    assert [(r[0], tuple(r[1:])) for r in rows] == [
+        ("runner_attached", actor),
+        ("runner_detached", actor),
+    ]
+
+
+def _joins_as_admin(conn: Any, project_id: str, human_id: str) -> int:
+    """The human made an admin member of the project inside the route's own transaction, as an
+    invitation's accept would between the route's read and the project's lock."""
+    trust, role = factory.trust_and_role("admin")
+    key = conn.execute(
+        insert(t.membership).values(
+            project_id=project_id,
+            human_id=human_id,
+            areas=["/"],
+            capabilities=[],
+            joined_at=clock.now(),
+            joined_seq=events.newest_seq(conn, project_id),
+            trust=trust,
+            role=role,
+            role_base=role,
+        )
+    ).inserted_primary_key
+    assert key is not None
+    return int(key[0])
+
+
+def _runner_actor(engine: Engine, kind: str) -> list[tuple[Any, ...]]:
+    e = t.event.c
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                e.actor_human_id,
+                e.actor_membership,
+                e.actor_session_id,
+                e.actor_credential_id,
+                e.actor_via,
+            )
+            .where(e.kind == kind)
+            .order_by(e.seq)
+        ).all()
+    return [tuple(r) for r in rows]
+
+
+def test_an_outsider_who_becomes_a_member_before_the_lock_attaches_as_the_member(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§8.1: the direct attach names the membership read under the project's lock with the
+    decision to attach, not the one the route read before it. Eligible as an outsider at the
+    route's read and as an admin member at the lock, the owner's `runner_attached` names the
+    membership, with the call's session and credential (tsk-jc3f15y1j8gy)."""
+    _stamp_human_callers(monkeypatch)
+    right = runner_routes._attach_right
+    joined: list[int] = []
+
+    def then_joins(conn: Any, caller: Caller, slug: str) -> Any:
+        mine = right(conn, caller, slug)
+        if not joined:
+            assert isinstance(mine, outsiders.Outsider)
+            joined.append(_joins_as_admin(conn, mine.project.id, mine.principal_id))
+        return mine
+
+    monkeypatch.setattr(runner_routes, "_attach_right", then_joins)
+    _attached(world)
+    assert _runner_actor(world.engine, "runner_attached") == [
+        (None, joined[0], SESSION, CREDENTIAL, "cookie")
+    ]
+
+
+def test_an_outsider_who_becomes_a_member_before_the_lock_detaches_as_the_member(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for the detach: read as the runner's owner from outside, a member at the
+    project's lock, the `runner_detached` names the membership (tsk-jc3f15y1j8gy)."""
+    _attached(world)
+    _stamp_human_callers(monkeypatch)
+    member_of = access.membership  # what `routes.runners` imported as `membership`
+    joined: list[int] = []
+
+    def then_joins(conn: Any, caller: Caller, slug: str) -> Any:
+        try:
+            return member_of(conn, caller, slug)
+        except ApiError:
+            if not joined:
+                project = conn.execute(select(t.project).where(t.project.c.slug == "maity")).one()
+                joined.append(_joins_as_admin(conn, project.id, caller.principal_id))
+            raise
+
+    monkeypatch.setattr(runner_routes, "membership", then_joins)
+    detached = world.outsider.delete(f"{P}/runners/{world.runner.id}")
+    assert detached.status_code == 200, detached.text
+    assert joined
+    assert _runner_actor(world.engine, "runner_detached") == [
+        (None, joined[0], SESSION, CREDENTIAL, "cookie")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "answer"),
+    [("removed", (404, "not_found")), ("demoted", (403, "forbidden"))],
+)
+def test_an_admin_who_loses_the_right_before_the_lock_detaches_nothing(
+    world: World,
+    make_client: ClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    answer: tuple[int, str],
+) -> None:
+    """§15.4: an admin detaches another's runner only with `members:admin` as of the
+    project's lock. Removed from the project, or made a plain member, between the route's
+    first read and the lock, they get what that read would have answered then, and nothing
+    is detached or closed: no event, the attachment and its placement as they were
+    (tsk-jc3f15y1j8gy)."""
+    _, placement = _joined(world, make_client)
+    admin = flow.human(make_client, world.engine, "deputy")
+    with world.engine.connect() as conn:
+        project_id = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == "maity")
+        ).scalar_one()
+    member_id = factory.membership(world.engine, project_id, "admin", human_id=admin.id)
+    placed = _placement(world.engine, placement["id"])
+    member_of = access.membership  # what `routes.runners` imported as `membership`
+    reads: list[Any] = []
+
+    def then_loses(conn: Any, caller: Caller, slug: str) -> Any:
+        mine = member_of(conn, caller, slug)
+        if not reads:  # the route's first read: an admin then, the right gone right after
+            values: dict[str, Any] = {"active": None}
+            if change == "demoted":
+                trust, role = factory.trust_and_role("member")
+                values = {"trust": trust, "role": role, "role_base": role}
+            conn.execute(
+                update(t.membership).where(t.membership.c.id == member_id).values(**values)
+            )
+        reads.append(mine)
+        return mine
+
+    monkeypatch.setattr(runner_routes, "membership", then_loses)
+    before = _last_seq(world.engine)
+    refused = admin.delete(f"{P}/runners/{world.runner.id}")
+    assert reads  # the route read the admin before the right went
+    status, code, _ = _error(refused)
+    assert (status, code) == answer, refused.text
+    with world.engine.connect() as conn:
+        written = list(conn.execute(select(t.event.c.kind).where(t.event.c.seq > before)).scalars())
+    assert written == []
+    assert _attachment_active(world.engine, world.runner.id)
+    assert _placement(world.engine, placement["id"]) == placed
 
 
 def test_the_outsider_stops_and_detaches_their_own_runner(

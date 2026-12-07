@@ -11,12 +11,13 @@ import stat
 import subprocess
 import sys
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from maity import hub, onboarding, proc, state
+from maity import hub, proc, state, textsafe
 from maity.runner import worktree
 
 from . import (
@@ -24,6 +25,7 @@ from . import (
     capabilities,
     config,
     install,
+    installers,
     keeper,
     operate,
     scratch,
@@ -124,10 +126,10 @@ def cmd_pair(args: argparse.Namespace) -> int:
         },
         name=STATE_FILE,
     )
-    attached = ", ".join(onboarding.inline(name) for name in result.attached) or "none yet"
+    attached = ", ".join(textsafe.inline(name) for name in result.attached) or "none yet"
     print(
-        f"paired as runner {onboarding.inline(result.runner_id)}; attached to: {attached}; "
-        f"credential {onboarding.inline(result.credential_id)} stored in {stored} "
+        f"paired as runner {textsafe.inline(result.runner_id)}; attached to: {attached}; "
+        f"credential {textsafe.inline(result.credential_id)} stored in {stored} "
         "(mode 0600, not printed)",
         file=sys.stderr,
     )
@@ -202,7 +204,7 @@ class Report:
 
     def print(self) -> None:
         for level, text in self.lines:
-            print(f"{level:5}  {onboarding.clean(text)}")
+            print(f"{level:5}  {textsafe.clean(text)}")
 
 
 DEFAULTS = (
@@ -612,26 +614,32 @@ def _check_harness(
     tools_dir: Path | None = None,
     layout: str | None = None,
     state_dir: Path | None = None,
-) -> None:
+) -> str | None:
+    """The lines of `check` for one harness; the binary it found for it, or None."""
     if harness.id == "stub":
         report.ok("harness stub (test adapter)")
-        return
+        return None
     found = capabilities.probe(harness, agent_path, as_user, tools_dir)
+    if harness.id == "antigravity":  # before an install too: agy fails on such a CPU
+        _check_agy_cpu(report, managed=tools_dir is not None and keeper.managed(harness))
     if found.reason == "binary_not_found" and tools_dir is not None and harness.install:
         report.ok(f"harness {harness.id}: not installed yet; `serve` installs it (§15.16)")
-        return
+        if harness.id == "opencode":  # unsandboxed whether installed yet or not
+            _check_opencode(report, harness, layout)
+        return None
     if found.reason == "binary_not_found" and tools_dir is not None and harness.update != "never":
         report.error(
             f"harness {harness.id}: no version installed by the runner; set install = true"
         )
-        return
+        return None
     if found.reason == "binary_not_found":
         report.error(f"harness {harness.id}: `{harness.binary}` not found on {agent_path}")
-        return
+        return None
     if found.reason == "version_failed":
         report.error(f"harness {harness.id}: `{found.path} --version` failed")
-        return
+        return found.path
     report.ok(f"harness {harness.id}: {found.path} ({found.version})")
+    _check_managed_version(report, harness, found.version, tools_dir)
     _check_version(report, harness, found.version, tools_dir)
     if harness.env_file is not None:
         if harness.env_file.is_file():
@@ -655,6 +663,38 @@ def _check_harness(
         login = Path(own or home / ".codex") / "auth.json"
         if not as_user.exists(login, "-f"):
             report.warn(f"harness codex: no login at {login}; agents would start without one")
+    return found.path
+
+
+def _check_agy_cpu(report: Report, managed: bool) -> None:
+    """agy fails on a CPU without PCLMULQDQ (seen on a host), so `check` names that before
+    anything starts: an error where /proc/cpuinfo shows it missing (Linux x86-64 only), and
+    nothing where it cannot be told (installers.pclmul)."""
+    found = installers.pclmul()
+    if found is False:
+        report.error(
+            f"harness antigravity: {installers.AGY_CPU}, so no agy agent can start on this host"
+            + ("; the runner's install and update refuse it here" if managed else "")
+        )
+    elif found:
+        report.ok("harness antigravity: the CPU has PCLMULQDQ, which agy needs")
+
+
+def _check_managed_version(
+    report: Report, harness: config.Harness, version: str | None, tools_dir: Path | None
+) -> None:  # fmt: skip
+    """A managed binary whose own version answer is not the version the runner installed was
+    changed outside the runner: agy updates itself in the background, and the runner has no
+    switch for that (docs/runners.md, Keeping the harness tools current)."""
+    if tools_dir is None or not keeper.managed(harness):
+        return
+    installed = tools.load(tools_dir, harness.id).version
+    if installed is not None and version is not None and version != installed:
+        report.warn(
+            f"harness {harness.id}: the binary answers {version}, but the runner installed "
+            f"{installed}; it was changed outside the runner, unchecked by it"
+            + (" (agy updates itself)" if harness.id == "antigravity" else "")
+        )
 
 
 def _check_user_skill(report: Report, as_user: AsUser) -> None:
@@ -683,7 +723,8 @@ def _check_opencode(
     antigravity call `capabilities.sandbox_refused` when their sandbox is off; without it the
     residual risk is a warning as before. Both fire on either backend (local through
     `_check_harness`, each ssh host through `_check_host`) whenever the opencode check reaches
-    it — a missing binary or a failed `--version` errors out before this. Unlike agy's `sandbox
+    it — a missing binary or a failed `--version` errors out before this, while one the runner
+    is still to install is checked here all the same. Unlike agy's `sandbox
     reported off`, this is not a diagnostic the runner might later clear: opencode never has a
     runner-switched OS sandbox to report. An ssh host has no local layout, so it takes the
     generic wording (docs/runners.md#opencode-grok, tsk-nynpvag9zvhh)."""
@@ -699,6 +740,28 @@ def _check_opencode(
         report.error(line + ", and require_sandbox = true refuses them" + cite)
     else:
         report.warn(line + cite)
+
+
+def _check_managed_beside_unsandboxed(report: Report, cfg: config.Config) -> None:
+    """In the `single` layout the runner's tools directory belongs to the agents' own user, and
+    the runner checks a managed tool on its download only, not at each start. opencode runs
+    without an OS sandbox, so its agents can replace the binary another tool's later sessions
+    start (docs/runners.md, Keeping the harness tools current). That opencode is itself
+    managed changes nothing; its own binary is left out of the list, as its agents can already
+    run anything as that user."""
+    if cfg.local is None or cfg.local.layout != "single" or "opencode" not in cfg.harnesses:
+        return
+    others = [
+        h.id for h in cfg.harnesses.values()
+        if h.id != "opencode" and (h.install or h.update != "never")
+    ]  # fmt: skip
+    if others:
+        report.warn(
+            f"harness opencode: no OS sandbox, so under layout single its agents can replace "
+            f"the binaries of the tools the runner manages ({', '.join(others)}), which later "
+            "sessions start; keep opencode on a runner of its own"
+            " (docs/runners.md#keeping-the-harness-tools-current)"
+        )
 
 
 def _check_opencode_flags(
@@ -885,6 +948,85 @@ def _check_codex_home(report: Report, cfg: config.Config, as_user: AsUser = RUNN
             f"harness codex: CODEX_HOME lies in each placement's scratch under {workspaces}, "
             "which the codex sandbox re-opens"
         )
+
+
+def _check_claude_root(
+    report: Report,
+    cfg: config.Config,
+    as_user: AsUser = RUNNER,
+    agent_path: str = "",
+    binary: str | None = None,
+) -> None:
+    """A sandboxed Claude Code placement starts only where its sandbox can hide the workspaces
+    root (adapters.root_refusal): nothing its commands need may lie under that root. `check`
+    reports it from the local configuration before a placement starts: the agents' home, the
+    directories of agent_path, the Claude Code binary (`binary`, the one `check` found, else
+    the configured one where that is a path), and the runner's directories for the harness
+    tools, the skills and the dev venvs. Each as given and, on this machine, as resolved, as a
+    start compares them: a link outside the root to a binary inside it is named here too. A
+    start's clone is checked at that start."""
+    if "claude-code" not in cfg.harnesses or cfg.local is None:
+        return
+    here = as_user.here
+    root = cfg.local.workspaces.resolve() if here else cfg.local.workspaces
+    try:
+        home: Path | None = config.home_of(as_user.user) if as_user.user else Path.home()
+    except (OSError, KeyError):
+        home = None
+    needs = [("the agents' home", home)] if home is not None else []
+    needs += _path_needs(agent_path)
+    configured = cfg.harnesses["claude-code"].binary
+    binary = binary or (configured if configured and configured.startswith("/") else None)
+    if binary is not None:
+        needs.append(("the harness binary", Path(binary)))
+    needs += [("tools_dir", cfg.tools_dir), ("skills_dir", cfg.skills_dir),
+              ("venvs_dir", cfg.venvs_dir)]  # fmt: skip
+    if here:
+        needs += [(what, path.resolve()) for what, path in list(needs)]
+    _report_claude_root(report, root, needs)
+
+
+def _path_needs(agent_path: str) -> list[tuple[str, Path]]:
+    """The directories of an agent_path, as adapters.root_needs names them."""
+    return [("the agent_path entry", Path(entry))
+            for entry in agent_path.split(os.pathsep) if entry.startswith("/")]  # fmt: skip
+
+
+def _report_claude_root(
+    report: Report, root: Path, needs: Sequence[tuple[str, Path]], where: str = ""
+) -> None:
+    """The line of `check` for the workspaces root of a target (`where`: an ssh host's name):
+    an error naming what lies under it (adapters.lying_under, compared by the paths' text),
+    else that nothing does."""
+    found = adapters.lying_under(root, needs)
+    if found:
+        report.error(
+            f"{where}harness claude-code: {'; '.join(found)} lies under the workspaces root "
+            f"{root}, which a Claude Code sandbox hides; a sandboxed Claude Code start that "
+            "needs it is refused (harness_refused). Set a workspaces root that holds the "
+            "clones and nothing the sessions need"
+        )
+    else:
+        report.ok(
+            f"{where}harness claude-code: nothing a session needs lies under the workspaces "
+            f"root {root}, which is hidden from its commands"
+        )
+
+
+def _check_claude_root_remote(
+    report: Report, target: targets.Target, home: Path, binary: str | None,
+    configured: str | None = None,
+) -> None:  # fmt: skip
+    """The same for an ssh host, from what `check` has read there already: the remote home,
+    the host's agent_path and the Claude Code binary found on it (else the `configured` one
+    where that is a path, as on this machine), under the host's workspaces root. Every path is
+    the host's and is compared by its text; nothing is resolved on this machine, and a link on
+    the host is not followed."""
+    needs = [("the agents' home", home), *_path_needs(target.agent_path)]
+    binary = binary or (configured if configured and configured.startswith("/") else None)
+    if binary is not None:
+        needs.append(("the harness binary", Path(binary)))
+    _report_claude_root(report, target.workspaces, needs, f"{target.name}: ")
 
 
 def _check_claude_code(
@@ -1131,7 +1273,7 @@ def _keep_probe(report: Report, where: str, record: ProbeRecord | None, passed: 
                                   record.version if passed else None)  # fmt: skip
     except (OSError, state.StateError) as exc:
         report.warn(f"{where}harness claude-code: the probe result is not kept "
-                    f"({onboarding.inline(str(exc))[:160]})")  # fmt: skip
+                    f"({textsafe.inline(str(exc))[:160]})")  # fmt: skip
 
 
 def _check_claude_socket_probe(
@@ -1246,7 +1388,7 @@ def _check_ssh(report: Report, cfg: config.Config, only: str | None) -> None:
         )
     hosts = [t for t in targets.ssh_hosts(cfg) if only is None or t.name == only]
     if not hosts:
-        report.error(f"no host named {onboarding.inline(only or '')} in backend.ssh.hosts")
+        report.error(f"no host named {textsafe.inline(only or '')} in backend.ssh.hosts")
     for target in hosts:
         _check_host(report, cfg, target)
 
@@ -1254,9 +1396,9 @@ def _check_ssh(report: Report, cfg: config.Config, only: str | None) -> None:
 def _check_host(report: Report, cfg: config.Config, target: targets.Target) -> None:
     name, as_user = target.name, target.as_user
     try:
-        as_user.home()
+        home = as_user.home()
     except OSError as exc:
-        report.error(f"{name}: {onboarding.inline(str(exc))[:200]}")
+        report.error(f"{name}: {textsafe.inline(str(exc))[:200]}")
         return
     report.ok(f"{name}: reached, host key known")
     tools = ("tmux", "git", "maity")
@@ -1315,6 +1457,8 @@ def _check_host(report: Report, cfg: config.Config, target: targets.Target) -> N
     else:
         report.ok(f"{name}: workspaces {root}")
     if "claude-code" in cfg.harnesses:
+        _check_claude_root_remote(report, target, home, probes["claude-code"].path,
+                                  cfg.harnesses["claude-code"].binary)  # fmt: skip
         _check_claude_settings(report, as_user, f"{name}: ")
         _check_leftover_worktrees(report, cfg, as_user, target.host, f"{name}: ")
     if "antigravity" in cfg.harnesses:
@@ -1380,16 +1524,20 @@ def cmd_check(args: argparse.Namespace) -> int:
         else:
             report.ok("maity found on agent_path")
         _check_grant_programs(report, cfg, agent_path)
+        binaries = {}
         for harness in cfg.harnesses.values():
-            _check_harness(
+            binaries[harness.id] = _check_harness(
                 report, harness, agent_path, supervisor.agents_user(cfg), cfg.tools_dir,
                 cfg.local.layout, cfg.state_dir,
             )  # fmt: skip
+        _check_managed_beside_unsandboxed(report, cfg)
         if "antigravity" in cfg.harnesses:
             _check_agy_workspaces(report, cfg.local.workspaces, supervisor.agents_user(cfg))
         if "codex" in cfg.harnesses:
             _check_codex_home(report, cfg, supervisor.agents_user(cfg))
         if "claude-code" in cfg.harnesses:
+            _check_claude_root(report, cfg, supervisor.agents_user(cfg), agent_path,
+                               binaries.get("claude-code"))  # fmt: skip
             _check_leftover_worktrees(report, cfg, supervisor.agents_user(cfg))
     if not args.offline:
         _check_hub(report, cfg)
@@ -1519,7 +1667,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(view, indent=2))
         return 0
-    show = onboarding.inline  # every string here came from the hub or a file it wrote
+    show = textsafe.inline  # every string here came from the hub or a file it wrote
     print(f"runner   {show(view['runner_id'] or 'not paired')} on {show(view['hub'] or '-')}")
     connection = "connected" if view["connected"] else "not connected"
     print(f"service  {view['service']}, {connection} (as of {show(view['updated_at'] or '-')})")

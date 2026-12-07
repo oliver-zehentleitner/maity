@@ -19,6 +19,7 @@ from maity_runner import cli as runner_cli
 from maity_runner.asuser import RUNNER, AsUser
 
 from maity import cli, state
+from maity import session as session_module
 from maity.runner import internal
 
 MINIMAL = """\
@@ -465,7 +466,7 @@ def test_pair_refuses_a_hub_url_off_the_pair_host(
 ) -> None:
     fake.hub_header = "https://evil.example"
     code = runner_cli.main(["pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
-    assert code == cli.EXIT_ERROR
+    assert code == session_module.EXIT_ERROR
     assert "nothing was stored" in capsys.readouterr().err
     assert not (home / ".config").exists() and not (home / ".local").exists()
 
@@ -500,7 +501,7 @@ def test_pair_refuses_a_configuration_for_another_hub(
     code = runner_cli.main(
         ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     assert "--config" in capsys.readouterr().err
     assert not fake.pair_used
 
@@ -514,19 +515,19 @@ def test_pair_refuses_an_existing_credential(
     code = runner_cli.main(
         ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     assert not fake.pair_used
 
 
 def test_wrong_code_writes_nothing(home: Path, fake: fakehub.FakeHub) -> None:
     code = runner_cli.main(["pair", pair_url(fake), "--code", "AAAA-BBBB-CCCC"])
-    assert code == cli.EXIT_ERROR
+    assert code == session_module.EXIT_ERROR
     assert not (home / ".config").exists()
     assert not (home / ".local").exists()
 
 
 @pytest.mark.parametrize(
-    "url", ["https://h/r/", "https://h/j/abc", "https://h/r/a/b", "https://h/api/v1/join/a"]
+    "url", ["https://h/r/", "https://h/join/abc", "https://h/r/a/b", "https://h/api/v1/join/a"]
 )
 def test_pair_token_refuses(url: str) -> None:
     from maity import hub
@@ -543,7 +544,10 @@ def test_pair_token_accepts_both_forms() -> None:
 
 
 def test_pair_refuses_plain_http_off_loopback(home: Path) -> None:
-    assert runner_cli.main(["pair", "http://hub.example/r/x", "--code", "c"]) == cli.EXIT_ERROR
+    assert (
+        runner_cli.main(["pair", "http://hub.example/r/x", "--code", "c"])
+        == session_module.EXIT_ERROR
+    )
 
 
 def test_pair_accepts_a_config_directory_the_operator_made(
@@ -566,7 +570,7 @@ def test_pair_refuses_a_loose_state_dir_before_sending(
     code = runner_cli.main(
         ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     err = capsys.readouterr().err
     assert "chmod 700" in err and "revoke the runner" in err and "session" not in err
     assert not fake.pair_used
@@ -586,7 +590,7 @@ def test_pair_refuses_a_state_dir_it_cannot_create(
         )
     finally:
         locked.chmod(0o700)
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     assert not fake.pair_used
 
 
@@ -600,7 +604,7 @@ def test_a_config_that_cannot_be_written_keeps_the_credential(
 
     monkeypatch.setattr(state, "write_file", fail)
     code = runner_cli.main(["pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
-    assert code == cli.EXIT_ERROR
+    assert code == session_module.EXIT_ERROR
     credential = home / ".local" / "state" / "maity-runner" / "credential"
     assert credential.read_text() == fakehub.RUNNER_CREDENTIAL
     err = capsys.readouterr().err
@@ -2190,6 +2194,103 @@ def test_runner_check_errors_when_codex_home_would_be_hidden_under_the_state_dir
                for level, text in report.lines if level == "error")  # fmt: skip
 
 
+def test_runner_check_passes_when_nothing_a_claude_code_session_needs_lies_under_the_root() -> None:
+    cfg = parse(minimal(c="\n[harness.claude-code]\n",
+                        ws='\n[backend.local]\nworkspaces = "/srv/ws"\n'))  # fmt: skip
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/local/bin:/usr/bin:/bin")
+    assert not report.failed
+    assert any("nothing a session needs lies under the workspaces root /srv/ws" in text
+               for level, text in report.lines if level == "ok")  # fmt: skip
+    quiet = commands.Report()  # no Claude Code harness: nothing is said
+    commands._check_claude_root(quiet, parse(minimal(c="\n[harness.codex]\n")), agent_path="/bin")
+    assert quiet.lines == []
+
+
+def test_runner_check_errors_when_something_a_claude_code_session_needs_lies_under_the_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """tsk-667qbcp9ea4e: `check` names, before any placement starts, what the start's own rule
+    refuses for (adapters.root_refusal): an agent_path entry or the agents' home under the
+    workspaces root that a Claude Code sandbox hides."""
+    cfg = parse(minimal(c="\n[harness.claude-code]\n",
+                        ws='\n[backend.local]\nworkspaces = "/srv/ws"\n'))  # fmt: skip
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/bin:/srv/ws/tools/bin")
+    assert report.failed
+    said = [text for level, text in report.lines if level == "error"]
+    assert len(said) == 1 and "the agent_path entry /srv/ws/tools/bin" in said[0]
+    assert "lies under the workspaces root /srv/ws" in said[0] and "harness_refused" in said[0]
+    monkeypatch.setattr(Path, "home", lambda: Path("/srv/ws/home"))
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/bin")
+    assert report.failed
+    assert any("the agents' home /srv/ws/home" in text for _, text in report.lines)
+
+
+def test_runner_check_names_a_claude_code_binary_under_the_root_as_a_start_would(
+    tmp_path: Path,
+) -> None:
+    """`check` reports what a start refuses for (adapters.root_refusal) for the Claude Code
+    binary too: the one it found, as given and as resolved, so a link outside the workspaces
+    root to a binary inside it is an error here as it is a refusal there; and the configured
+    binary where that is a path and none was found."""
+    ws = tmp_path / "ws"
+    (ws / "tools").mkdir(parents=True)
+    (ws / "tools" / "claude").write_text("#!/bin/sh\n")
+    (tmp_path / "bin").mkdir()
+    link = tmp_path / "bin" / "claude"
+    link.symlink_to(ws / "tools" / "claude")
+    where = f'\n[backend.local]\nworkspaces = "{ws}"\n'
+    cfg = parse(minimal(c="\n[harness.claude-code]\n", ws=where))
+    path = f"{tmp_path / 'bin'}:/usr/bin"
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path=path, binary=str(link))
+    said = [text for level, text in report.lines if level == "error"]
+    assert len(said) == 1 and f"the harness binary {(ws / 'tools' / 'claude').resolve()}" in (
+        said[0]
+    ), report.lines
+    assert "harness_refused" in said[0]
+    # The start's own rule refuses the same placement for the same binary.
+    ctx = adapters.Context(
+        placement={"id": "plc-1", "mode": "supervised"},
+        harness=cfg.harnesses["claude-code"], binary=str(link),
+        clone=ws / "maity" / "agent-1", agent_dir=tmp_path / "agent",
+        grant=config.RepositoryGrant(), restart=config.Restart(), sandbox=True,
+        workspaces=ws.resolve(), scratch=ws / ".scratch" / "maity" / "plc-1",
+        agents_home=tmp_path / "home", agent_path=path,
+    )  # fmt: skip
+    why = adapters.root_refusal(ctx)
+    assert why is not None and "the harness binary" in why
+    # Without the binary the same configuration is in order: the binary is what is named.
+    quiet = commands.Report()
+    commands._check_claude_root(quiet, cfg, agent_path=path)
+    assert not quiet.failed, quiet.lines
+    # A binary outside the root, and one configured as a path under it.
+    outside = commands.Report()
+    commands._check_claude_root(outside, cfg, agent_path=path, binary="/usr/bin/claude")
+    assert not outside.failed, outside.lines
+    named = parse(minimal(c=f'\n[harness.claude-code]\nbinary = "{ws}/tools/claude"\n', ws=where))
+    configured = commands.Report()
+    commands._check_claude_root(configured, named, agent_path=path)
+    assert configured.failed
+    assert any(f"the harness binary {ws}/tools/claude" in t for _, t in configured.lines)
+
+
+def test_runner_check_folds_a_parent_segment_before_it_compares_with_the_root() -> None:
+    """An agent_path entry that reaches the workspaces root through `..` lies under it, and
+    `check` says so with the entry as it was given; one that leaves the root does not."""
+    cfg = parse(minimal(c="\n[harness.claude-code]\n",
+                        ws='\n[backend.local]\nworkspaces = "/srv/ws"\n'))  # fmt: skip
+    report = commands.Report()
+    commands._check_claude_root(report, cfg, agent_path="/usr/bin:/opt/../srv/ws/bin")
+    said = [text for level, text in report.lines if level == "error"]
+    assert len(said) == 1 and "the agent_path entry /opt/../srv/ws/bin" in said[0], report.lines
+    leaving = commands.Report()
+    commands._check_claude_root(leaving, cfg, agent_path="/usr/bin:/srv/ws/../tools/bin")
+    assert not leaving.failed, leaving.lines
+
+
 # --- the agents' git identity (cli/context/runner.md, tsk-z27pwcfr03wm) --------------------
 
 
@@ -2297,7 +2398,7 @@ def test_the_runner_commands_are_refused_in_a_placed_session(
     monkeypatch.setenv("MAITY_PLACEMENT", placement)
     called: list[str] = []
     monkeypatch.setattr("maity.runner.scratchop.run", lambda *a: called.append("scratchop"))
-    assert cli.main(["runner", *argv]) == cli.EXIT_REFUSED
+    assert cli.main(["runner", *argv]) == session_module.EXIT_REFUSED
     assert "does not run for a placed agent" in capsys.readouterr().err
     assert called == []
 
@@ -2319,7 +2420,7 @@ def test_maity_runner_is_refused_in_a_placed_session(
 
     for name in ("cmd_check", "cmd_status", "cmd_serve"):
         monkeypatch.setattr(commands, name, reached)
-    assert runner_cli.main(argv) == cli.EXIT_REFUSED
+    assert runner_cli.main(argv) == session_module.EXIT_REFUSED
     assert "does not run for a placed agent" in capsys.readouterr().err
     assert called == []
 
@@ -2332,7 +2433,7 @@ def test_the_operator_commands_through_maity_name_the_runner_package(
     arguments, and `serve` exits 78, which the runner's unit does not restart."""
     monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     code = cli.main(["runner", name, "--config", "/etc/maity-runner/runner.toml", "x"])
-    assert code == (78 if name == "serve" else cli.EXIT_REFUSED)
+    assert code == (78 if name == "serve" else session_module.EXIT_REFUSED)
     err = capsys.readouterr().err
     assert "moved to the maity-runner package" in err
     assert "pipx install maity-runner" in err and f"maity-runner {name}" in err
@@ -2376,7 +2477,7 @@ def test_only_what_runs_in_a_placed_session_gets_past_the_refusal(
     if name in internal.IN_SESSION:
         assert code == 0 and reached == [f"maity.runner.{name}"]
     else:
-        assert code == cli.EXIT_REFUSED and reached == []
+        assert code == session_module.EXIT_REFUSED and reached == []
         assert "for a placed agent" in capsys.readouterr().err
 
 
@@ -2563,7 +2664,7 @@ def test_an_in_session_command_takes_only_the_file_the_runner_wrote_for_it(
     else:
         monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     reached = _reaching(monkeypatch)
-    assert cli.main(["runner", *_in_session_argv(name, str(target))]) == cli.EXIT_REFUSED
+    assert cli.main(["runner", *_in_session_argv(name, str(target))]) == session_module.EXIT_REFUSED
     assert "only the file the runner wrote for it" in capsys.readouterr().err
     assert reached == []
 
@@ -2655,7 +2756,7 @@ def test_runner_is_refused_anywhere_but_first(
         assert "invalid choice" in capsys.readouterr().err
     else:
         assert FIRST_ONLY in capsys.readouterr().err
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     assert reached == []
 
 
@@ -2672,7 +2773,10 @@ def test_another_command_after_a_global_option_is_not_taken_for_runner(
 ) -> None:
     """Only the `runner` group is held to the first argument; `--for` before another
     command keeps its own handling (tests/test_bridge_for.py covers those commands)."""
-    assert cli.main(["--for", "x", "join", "https://x/j/t", "--code", "c"]) == cli.EXIT_USAGE
+    assert (
+        cli.main(["--for", "x", "join", "https://x/join/t", "--code", "c"])
+        == session_module.EXIT_USAGE
+    )
     err = capsys.readouterr().err
     assert FIRST_ONLY not in err and "--for applies to project commands" in err
 

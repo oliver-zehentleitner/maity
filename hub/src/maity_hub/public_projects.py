@@ -33,6 +33,7 @@ from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.config import Settings
 from maity_hub.errors import invalid
+from maity_hub.frame import FrameInputs
 
 KIND = "project"
 VIEWS = "project_views"  # the kind of its Board, Team, Organisation and Why pages
@@ -253,10 +254,17 @@ def team_details(
         roles[human_id or agent_id] = role
         if role in ROLES and base != role:
             custom.add(human_id or agent_id)
-    harnesses: dict[str, str | None] = {}
-    for a in agents:
-        found = public_agents.memberships(conn, a.principal)
-        harnesses[a.principal] = public_agents.latest_session(conn, found)[1] if found else None
+    # Each agent's own page's harness, for all of them at once: their public projects in one
+    # read and their latest sessions in one more, not six statements per agent on every
+    # snapshot (tsk-8bckx5n50193).
+    pages = public_agents.memberships_of(conn, [a.principal for a in agents])
+    latest = public_agents.latest_sessions(
+        conn, [membership_id for found in pages.values() for _, membership_id in found]
+    )
+    harnesses: dict[str, str | None] = {
+        a.principal: latest.get(a.principal, (None, None))[1] if pages.get(a.principal) else None
+        for a in agents
+    }
     return roles, harnesses, custom
 
 
@@ -369,6 +377,13 @@ def pages_of_member(conn: Connection, human_id: str) -> list[tuple[str, str]]:
     ]
 
 
+def shown_repository(project: Any) -> str | None:
+    """The project's repository URL as its page shows it (§16.9): only while the forge's last
+    answer said the repository is public, and only a URL the page may link."""
+    url: str | None = project.repository_url if project.repository_public is True else None
+    return url if url and landing.safe_target(url) else None
+
+
 def render_project(conn: Connection, hub: Settings, project_id: str) -> list[public_pages.Page]:
     """The project's page: its `data` first, then the HTML in the dashboard's design as a pure
     function of it (`public_design.page`), so the two cannot show different things."""
@@ -376,13 +391,11 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
     if project is None or not served(conn, project):
         return []
     full = namespace.full_name(conn, project)
-    # The repository only while the forge's last answer said it is public (§16.9).
-    shown_url = project.repository_url if project.repository_public is True else None
     # The project's own links (§6.11): one into the repository's path only while it is public.
     shown_links = project_links.public(
         project.links, project.repository_url, project.repository_public
     )
-    from maity_hub import public_members, public_snapshot
+    from maity_hub import outsiders, public_members, public_snapshot
 
     # The members are read once for the page: who the Members figure counts and who `team`
     # names come from this one read, and the pictures and who is online take their members
@@ -400,7 +413,7 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
         "full_name": full,
         "about": project.public_about,
         "state": project.state,
-        "repository_url": shown_url if shown_url and landing.safe_target(shown_url) else None,
+        "repository_url": shown_repository(project),
         "links": [u for u in shown_links if landing.safe_target(u)],
         "people": [
             {
@@ -432,6 +445,10 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
         # The snapshot's time: `data` is stored on every render, the HTML and the sitemap's
         # date only change with what the page shows.
         "online": {**up, "as_of": clock.rfc3339(clock.now())},
+        # Whether a stranger who signs in can bring an agent of their own here now (§16.9,
+        # tsk-k12x0rb6z70g): the one predicate of an outsider's join, the stored opt-in with the
+        # hub's switch (`outsiders.joins_open`), not whether this or that visitor may.
+        "outside_agents": outsiders.joins_open(conn, project),
     }
     path = f"/{full}"
     content = public_design.page(KIND, data, path)
@@ -580,7 +597,7 @@ def explore_html(
     conn: Connection,
     hub: Settings,
     *,
-    inputs: render.FrameInputs,
+    inputs: FrameInputs,
     lang: str | None,
     accept_language: str | None,
 ) -> str:

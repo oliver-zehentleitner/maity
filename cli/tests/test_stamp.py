@@ -8,7 +8,9 @@ from pathlib import Path
 
 from maity_runner import keeper, scratch, serve, supervisor, watch
 
-from maity import cli, hub, stamp
+from maity import hub, stamp
+from maity.commands import common as common_module
+from maity.commands import limit as limit_module
 
 T0 = int(datetime(2026, 11, 20, 20, 26, tzinfo=UTC).timestamp())
 WIRE = "2026-11-20T20:26:00Z"
@@ -44,7 +46,7 @@ def test_low_year_stamp_round_trips_through_strict_parser_and_cli() -> None:
     written = stamp.stamp(at)
     assert written == expected
     assert stamp.parse_stamp(written, strict=True) == at
-    assert cli.limit_until(expected, now=0) == expected
+    assert limit_module.limit_until(expected, now=0) == expected
 
 
 def test_parse_stamp_rejects_a_non_string_a_naive_value_and_junk() -> None:
@@ -79,15 +81,15 @@ def test_parse_stamp_strict_is_the_wire_form_only() -> None:
 
 def test_cli_aliases_use_the_shared_helpers() -> None:
     at = datetime(2026, 11, 20, 20, 26, tzinfo=UTC)
-    assert cli._utc(at) == WIRE
-    assert cli._parse_utc(WIRE) == at
-    assert cli._parse_utc("2026-11-20T20:26:00") is None
+    assert common_module._utc(at) == WIRE
+    assert common_module._parse_utc(WIRE) == at
+    assert common_module._parse_utc("2026-11-20T20:26:00") is None
 
 
 def test_cli_time_still_accepts_lowercase_and_drops_fractions() -> None:
-    assert cli.limit_until("2026-10-22t17:00:00z", now=0) == "2026-10-22T17:00:00Z"
-    assert cli.limit_until("2026-10-22T17:00:00.9Z", now=0) == "2026-10-22T17:00:00Z"
-    assert cli.limit_until("90m", now=0) == "1970-01-01T01:30:00Z"
+    assert limit_module.limit_until("2026-10-22t17:00:00z", now=0) == "2026-10-22T17:00:00Z"
+    assert limit_module.limit_until("2026-10-22T17:00:00.9Z", now=0) == "2026-10-22T17:00:00Z"
+    assert limit_module.limit_until("90m", now=0) == "1970-01-01T01:30:00Z"
 
 
 def test_hub_server_time_rejects_a_naive_stamp() -> None:

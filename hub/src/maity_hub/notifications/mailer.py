@@ -35,7 +35,15 @@ from maity_hub.mail import outbox
 from maity_hub.mail import settings as mail_settings
 from maity_hub.mail.environment import MailEnvironment
 from maity_hub.mail.text import defang, quoted, subject_line
-from maity_hub.notifications import items, listing, preferences, presence, records, retention
+from maity_hub.notifications import (
+    items,
+    listing,
+    preferences,
+    presence,
+    quotes,
+    records,
+    retention,
+)
 from maity_hub.notifications.items import Item
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
@@ -76,8 +84,10 @@ def run(
     """One pass over every human with a verified address; returns mails queued."""
     with engine.begin() as conn:
         resolved = mail_settings.resolve(conn, env, secret_key)
-        if not (resolved.complete and resolved.enabled) or env.signing_key is None:
+        if not mail_settings.ready(resolved, signing_key=True):
             return 0
+        signing_key = env.signing_key
+        assert signing_key is not None  # `ready` held it: `resolved.env` is `env`
         humans = list(
             conn.execute(
                 select(t.notification_settings.c.human_id).where(
@@ -93,7 +103,7 @@ def run(
             break
         try:
             with engine.begin() as conn:
-                queued += for_human(conn, human_id, env.signing_key, public_url, budget, grace)
+                queued += for_human(conn, human_id, signing_key, public_url, budget, grace)
         except Exception:  # one human's failure must not stop the others
             log.exception("notification mail for %s failed", human_id)
     return queued
@@ -193,7 +203,14 @@ def for_human(
     clocks: dict[str, datetime | None] = {}
     if state.held_since is not None:
         due = [i for i in mailable if _mode(i, modes) != "off" and not held(i)]
-        clocks = {"hourly_at": now, "daily_at": now, "weekly_at": now}
+        if due:
+            clocks = {"hourly_at": now, "daily_at": now, "weekly_at": now}
+        elif not any(_mode(i, modes) != "off" and held(i) for i in mailable):
+            # Nothing left that the hold kept (redacted, read or turned off since, as after a
+            # give-back): the hold ends and the digests keep their own clocks, so the next item
+            # waits for its mode again and an idle human's passes rest on the stamp.
+            clocks = {"held_since": None}
+        # else: what is left waits only for the human's presence; the hold stays.
     else:
         immediate = [i for i in mailable if _mode(i, modes) == "immediate" and not held(i)]
         capped = _immediate_this_hour(conn, human_id, now) >= IMMEDIATE_PER_HOUR
@@ -419,10 +436,26 @@ def _send(
         extra_headers={
             **_unsubscribe_headers(links[kinds[0]]),
             outbox.MEMBERSHIPS_MARK: _memberships_of(where, chosen),
+            quotes.QUOTES_MARK: _quotes_of(chosen),
+            quotes.ITEMS_MARK: " ".join(key(i) for i in chosen),
         },
     )
     _mark(conn, row.human_id, chosen)
     return 1
+
+
+def _quotes_of(chosen: list[Item]) -> str:
+    """The digest of each item the mail quotes (the items `compose` shows: events, and
+    personal requests' records), from the data each item was derived from, not a read of its
+    own: a rewrite that commits while the mail is built then differs at send time too, and the
+    outbox hands the items back (§18.5, context/notifications.md e16ac0fb)."""
+    return quotes.mark(
+        {
+            key(i): quotes.digest(i.quoted_from)
+            for i in chosen[:DIGEST_MAX]
+            if i.quoted_from is not None
+        }
+    )
 
 
 def _memberships_of(where: items.Scope, chosen: list[Item]) -> str:
@@ -549,7 +582,13 @@ def _two_factor_mail(
     it off, so it carries no unsubscribe link (§18.4)."""
     words = catalog.section("mail", prefs["language"])
     time, data = _record(conn, item, local)
-    body = words["two_factor_body"].format(
+    # A key rotation's warning is no alarm: it says why and where to act, never "if this was
+    # not you" (docs/api.md §2.8.1).
+    expiring = (
+        item.record_type == "second_factor_changed"
+        and data.get("change") == "recovery_codes_expiring"
+    )
+    body = words["two_factor_codes_expiring" if expiring else "two_factor_body"].format(
         title=item.title, time=time, security=f"{public_url}/account/security"
     )
     if (

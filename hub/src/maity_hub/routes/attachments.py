@@ -20,7 +20,17 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import Connection, Engine, delete, insert, select, update
 
 from maity_hub import attachment_store as blobs
-from maity_hub import attachments, avatars, clock, group_chats, idempotency, limits, paging
+from maity_hub import (
+    attachments,
+    avatars,
+    clock,
+    group_chats,
+    http_cache,
+    idempotency,
+    image_tools,
+    limits,
+    paging,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of, settings_of
@@ -31,18 +41,10 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.routes.conversations import Outsider, _reader
 from maity_hub.routes.events import chat_parties
-from maity_hub.routes.project_images import _matches
 from maity_hub.scopes import in_admin_team
 
 router = APIRouter(route_class=ProjectRoute)
 log = logging.getLogger(__name__)
-
-HEADERS = {
-    "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'; sandbox",
-    "Cross-Origin-Resource-Policy": "same-origin",
-    "Cache-Control": "private, no-cache",
-}
 
 
 def _row(conn: Connection, mine: Membership, attachment_id: str) -> Any:
@@ -105,8 +107,8 @@ def upload(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
     if raw_name is None or not raw_name.strip():
         raise invalid({"name": "required"})
     data: bytes = request.scope["state"].get("body", b"")
-    declared = attachments.declared_type(request.headers.get("content-type"))
-    sniffed = attachments.sniff(data)
+    declared = image_tools.declared_type(request.headers.get("content-type"), jpg_alias=True)
+    sniffed = image_tools.sniff(data, allow=image_tools.WITH_GIF)
     if sniffed is not None and declared != sniffed:
         raise invalid({"body": "unsupported_type"}, "the declared type does not name the image")
     if mine.project.state in CLOSED_STATES:
@@ -139,8 +141,9 @@ def upload(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
     except ApiError as refused:
         # An image the decoder refused (undecodable, its size, its time) was decoded: it
         # counts, as a refused avatar does, or a stream of malformed images would run the
-        # decoder for free. Only a call that found no decode slot ran nothing.
-        if refused.code == "rate_limited":
+        # decoder for free. A call that found no decode slot ran nothing, and one whose decoder
+        # was refused `no_new_privs` read no byte of the image (`decoder_unavailable`).
+        if refused.code in ("rate_limited", "decoder_unavailable"):
             attachments.give_back(rate_key, charged)
         raise
     name = attachments.clean_name(raw_name, image_type=sniffed)
@@ -239,7 +242,7 @@ def _check_room(conn: Connection, mine: Any, settings: Any, size: int | None) ->
         )
     if size is not None:
         cap = limits.of(conn, settings, limits.STORAGE)
-        if cap is not None and attachments.used_total(conn) + size > cap:
+        if cap is not None and attachments.used(conn) + size > cap:
             raise attachments.quota_error("instance")
 
 
@@ -312,8 +315,8 @@ def get_content(slug: str, attachment_id: str, request: Request, caller: AnyCall
         if row.deleted_at is not None or not attachments.readable(conn, mine, row):
             raise not_found()
     tag = f'"{row.sha256}"'
-    headers = {**HEADERS, "ETag": tag}
-    if _matches(request.headers.get("if-none-match"), tag):
+    headers = {**image_tools.NO_CACHE_HEADERS, "ETag": tag}
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     blob = store.open(blobs.key_of(row.project_id, row.id))
     if blob is None:

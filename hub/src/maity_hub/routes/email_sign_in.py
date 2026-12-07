@@ -15,9 +15,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Connection, Engine, select
 from starlette.concurrency import run_in_threadpool
 
-from maity_hub import catalog, clock, landing, link_frame, paths, render, write_guard
+from maity_hub import catalog, clock, landing, link_frame, paths, visitor_language, write_guard
 from maity_hub import tables as t
-from maity_hub.auth import anonymous, known_sources, second_factor, sessions, sign_in_settings
+from maity_hub.auth import (
+    anonymous,
+    known_sources,
+    second_factor,
+    sessions,
+    sign_in_settings,
+    single_use,
+)
 from maity_hub.auth import email_links as links
 from maity_hub.auth.caller import (
     SESSION_COOKIE,
@@ -142,7 +149,7 @@ def _lock(conn: Connection, human_id: str) -> None:
     deletion of the account takes it exclusively before anything else, so the two run one
     after the other; after the deletion `_eligible` finds no address to use."""
     write_guard.share(conn, human_id)
-    links.lock_human(conn, human_id)
+    single_use.lock_human(conn, human_id)
 
 
 def deliver(
@@ -301,7 +308,7 @@ _page = link_frame.page
 
 def _dead(conn: Connection, request: Request) -> HTMLResponse:
     """Never which reason (§2.6.3); nobody is known, so the browser's language."""
-    language = render.choose_language(
+    language = visitor_language.choose_language(
         list(landing.LANGUAGES), "en", None, request.headers.get("accept-language")
     )
     words = catalog.section("mail_links", language)
@@ -317,7 +324,7 @@ def link_page(token: str, request: Request) -> HTMLResponse:
         payload = _token(hub, token)
         if payload is None:
             return _dead(conn, request)
-        row = links.live(conn, nonce_hash=links.digest(payload["n"]))
+        row = links.live(conn, nonce_hash=single_use.digest(payload["n"]))
         if (
             row is None
             or row.human_id != payload["h"]
@@ -376,7 +383,7 @@ def _complete_link(token: str, request: Request, fields: dict[str, list[str]]) -
         payload = _token(hub, token)
         if payload is None:
             return _dead(conn, request)
-        row = links.live(conn, nonce_hash=links.digest(payload["n"]))
+        row = links.live(conn, nonce_hash=single_use.digest(payload["n"]))
         if row is None or row.human_id != payload["h"]:
             return _dead(conn, request)
         _lock(conn, row.human_id)

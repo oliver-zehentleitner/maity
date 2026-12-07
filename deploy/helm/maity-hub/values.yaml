@@ -145,7 +145,8 @@ secretKey:
   # The instance key for secrets the hub stores at rest (MAITY_SECRET_KEY: 32 random bytes, base64; docs/api.md §16.2, §17.4):
   # the forge webhook's secret, stored SMTP passwords, second-factor secrets. It comes from a Secret that already exists in the
   # release namespace, and its value never passes through the chart. Empty: none is set, and the features that need it refuse
-  # (`secret_key_missing`). Keep a copy outside the cluster: a new key leaves everything sealed with the old one unreadable.
+  # (`secret_key_missing`). Keep a copy outside the cluster: a new key alone leaves everything sealed with the old one
+  # unreadable; to change it, rotate it with `old` below and `maity-hub rekey` (README, "Rotating the instance key").
   # When you move it here from `extraEnv`, drop it from `extraEnv` in the same upgrade (the chart renders both; the later wins).
   # A Secret created with the first README holds the key as `MAITY_SECRET_KEY`: set `secretKey.key: MAITY_SECRET_KEY` then.
   existingSecret: ""
@@ -158,6 +159,15 @@ secretKey:
   # does not start while a live plain verifier is left: run `maity-hub seal-verifiers` until it prints `plain left 0`
   # first, in a rollout of its own after the one that switched `sealVerifiers` on.
   sealedVerifiersOnly: false
+  # MAITY_SECRET_KEY_OLD: the key a rotation replaces, set only while it runs (README, "Rotating the instance key";
+  # hub/context/secrets.md). From a Secret in the release namespace, like the key itself; needs `existingSecret`, which then
+  # holds the new key. The hub reads with both and writes with the new one. Remove this only as README step 5 says: once
+  # `maity-hub rekey` ran to the end without an error and the checks of step 4 pass, recovery codes on the old key
+  # included (they end with it); `left with old key 0` alone is not enough. Empty `existingSecret` or set `old` to
+  # null; deleting the block only works when no other values source still sets it (`--reuse-values`, another -f file).
+  old:
+    existingSecret: ""
+    key: secret-key
 
 mail:
   # The instance's outgoing mail (docs/api.md §16.2). Nothing is rendered until a value is set: without

@@ -44,6 +44,9 @@ window.Maity = window.Maity || {};
     // nothing now (the requesting agent's owner included), and a card under an objection hold.
     not_a_confirmer: () => M.t("cards.refused.not_a_confirmer"),
     objection_open: () => M.t("cards.refused.objection_open"),
+    // §6.5 "An outsider's claim": a confirmer declined this agent's request on the card since it
+    // was last reopened or reassigned.
+    declined_on_card: () => M.t("cards.refused.declined_on_card"),
   };
   function forbidden(err) {
     const d = (err.code === "forbidden" && err.details) || null;
@@ -54,6 +57,14 @@ window.Maity = window.Maity || {};
 
   function said(err) {
     if (forbidden(err)) return { message: forbidden(err) };
+    // §6.5: an outsider's agent with as many claim requests waiting as the project's
+    // `outside_claim_requests_open_max` allows.
+    const cap = err.code === "forbidden" && err.details && err.details.reason === "outside_claim_requests_open_max";
+    // The sentence names the number; without a whole `max` the hub's own words stand instead.
+    if (cap && Number.isInteger(err.details.max)) {
+      return { message: M.t("cards.refused.outside_claim_requests_open_max", { max: err.details.max }) };
+    }
+    if (cap && err.message) return { message: err.message };
     // A parent waits for its subtasks (§6.4): the open ones by id.
     const kids = err.code === "dependencies_open" && err.details && err.details.children;
     if (kids && kids.length) {
@@ -62,7 +73,7 @@ window.Maity = window.Maity || {};
       return { message: deps.length ? M.t("cards.refused.subtasks_and_deps", o) : M.t("cards.refused.subtasks", o) };
     }
     if (refusal(err.code)) return { message: refusal(err.code) };
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields) {
       const words = Object.entries(fields).map(([f, r]) => f.replace("_", " ") + ": " + (refusal(r) || r));
       return { message: words.join("; ") };
@@ -151,22 +162,10 @@ window.Maity = window.Maity || {};
 
   // Icons for Place, in the text colour: an arrow up or down, with a bar
   // for "to the top" or "to the bottom".
-  const SVG = "http://www.w3.org/2000/svg";
   function arrow(way) {
-    const svg = document.createElementNS(SVG, "svg");
-    [["viewBox", "0 0 24 24"], ["width", "16"], ["height", "16"], ["aria-hidden", "true"], ["focusable", "false"], ["class", "icon"]]
-      .forEach(([k, v]) => svg.setAttribute(k, v));
     const up = way === "up" || way === "top";
-    const path = document.createElementNS(SVG, "path");
-    path.setAttribute("d", up ? "M12 7l-6 6h4v6h4v-6h4z" : "M12 17l6-6h-4V5h-4v6H6z");
-    path.setAttribute("class", "icon-fill");
-    svg.appendChild(path);
-    if (way === "top" || way === "bottom") {
-      const bar = document.createElementNS(SVG, "rect");
-      [["x", "5"], ["y", way === "top" ? "3" : "19"], ["width", "14"], ["height", "2"], ["class", "icon-fill"]].forEach(([k, v]) => bar.setAttribute(k, v));
-      svg.appendChild(bar);
-    }
-    return svg;
+    return M.icon(16, M.iconFill(up ? "M12 7l-6 6h4v6h4v-6h4z" : "M12 17l6-6h-4V5h-4v6H6z"),
+      way === "top" || way === "bottom" ? M.dom.svg("rect", { x: "5", y: way === "top" ? "3" : "19", width: "14", height: "2", class: "icon-fill" }) : null);
   }
 
   // Card order within its column (§6.4), for the keyboard and a phone as
@@ -271,6 +270,9 @@ window.Maity = window.Maity || {};
   // Which role a card is for (§6.4), the built-in ones and then the project's
   // own, added when they arrive so that a choice made meanwhile stays. A role
   // the list does not offer stays chosen: a save never drops what it cannot show.
+  // A failed read of the project's roles is said in `note`, which the form puts under the
+  // select, with Try again: else a project role missing from the list looks like none kept
+  // (tsk-ampersnvpg34). Returns the select, its note on it.
   function needsSelect(ctx, id, current) {
     const option = (r) => h("option", { value: r }, M.trust.roleLabel(r));
     const offered = M.trust.NEEDS_ROLES.slice();
@@ -278,7 +280,12 @@ window.Maity = window.Maity || {};
     const add = (r) => { if (!offered.includes(r)) { offered.push(r); select.appendChild(option(r)); } };
     if (current) add(current);
     select.value = current || "";
-    M.api.get(ctx.base + "/roles").then((r) => { ((r && r.custom) || []).forEach((x) => add(x.name)); }).catch(() => {});
+    const roles = M.readNote(select, id + "-read", (reason) => M.t("roles.load_failed", { reason }), async () => {
+      const r = await M.api.get(ctx.base + "/roles");
+      ((r && r.custom) || []).forEach((x) => add(x.name));
+    });
+    select.note = roles.el;
+    roles.start();
     return select;
   }
 
@@ -307,9 +314,13 @@ window.Maity = window.Maity || {};
   // …/contribution into ctx.outsideContribution: its `looking_for_coders`, and its `open_cards` 0
   // (which `assign-only` gives too) marks none. Without that answer (a failed read) no card is
   // marked: the badge never says a card is open that the hub may not open. The hub decides the
-  // claim; this only marks the card.
+  // claim; this only marks the card. open_cards counts only cards an outsider reads (hub
+  // public_cards.py outside_clause), so neither is marked here: one under a moderation hold (the
+  // card view's `moderation`, §16.8, which a member reads and an outsider never sees) nor an open
+  // one labelled `security` (§16.9).
   function openToOutsiders(ctx, c) {
     if (c.status !== "open" || c.claim || claimRequest(c) || c.kind === "release") return false;
+    if (c.moderation || String(c.label || "").toLowerCase() === "security") return false;
     let looking;
     if (ctx.outsider) {
       const allows = ctx.outsideContribution;
@@ -323,21 +334,16 @@ window.Maity = window.Maity || {};
     return looking === "all" || (looking === "per_card" && c.open_to_outsiders === true);
   }
 
-  // Whether this human is offered Confirm and Decline (§6.5 "Who confirms"): a human who holds
-  // tasks:admin (no proxy) or sits in policy.coordinator, and is not the human who owns the
-  // requesting agent. The hub knows more (a substitute standing in, `outside_claims: agent`, an
-  // isolation) and decides at the call; its `not_a_confirmer` is said in words. The request itself
-  // is shown to every reader, as the hub lists it to every reader of the card. While the member
-  // list does not know the requesting agent (a switch within the project keeps the list of the
-  // last drawing, js/app.js `kept`), its owner is unknown and neither is offered: the board reads
-  // the list again (js/board.js knowRequesters) and draws them once the owner is known.
-  function mayConfirm(ctx, c) {
+  // Whether this reader is offered Confirm and Decline: exactly when the hub says the reader
+  // confirms the waiting request, its `can_confirm` (§6.4, computed by the check that answers
+  // `not_a_confirmer`, tsk-xrn8967mbrtk). The web decides nothing about who confirms (a
+  // substitute standing in, `outside_claims: agent`, the requesting agent's owner): a missing or
+  // false `can_confirm` offers neither. The request itself is shown to every reader, as the hub
+  // lists it to every reader of the card.
+  const mayConfirm = (c) => {
     const asked = claimRequest(c);
-    if (!asked || c.status !== "open" || !ctx.me || ctx.me.kind !== "human" || !M.trust.writes(ctx)) return false;
-    const agent = (ctx.memberById || {})[asked.member_id];
-    if (!agent || typeof agent.owner_id !== "string" || agent.owner_id === ctx.me.id) return false;
-    return isAdmin(ctx) || ((ctx.project.policy || {}).coordinator || null) === ctx.me.id;
-  }
+    return !!asked && asked.can_confirm === true;
+  };
 
   // A confirmer's reasons for a decline (§6.5, "The confirmation and the decline"), no free text.
   const DECLINE_REASONS = [["declined", () => M.t("cards.claim_request.reason.declined")],
@@ -347,7 +353,7 @@ window.Maity = window.Maity || {};
   // the request's id, Decline the id and the reason chosen. confirm(c, request) and decline(c,
   // request, reason) are the board's writes. Null where this human is offered neither.
   function claimRequestControl(ctx, c, confirm, decline) {
-    if (!confirm || !decline || !mayConfirm(ctx, c)) return null;
+    if (!confirm || !decline || !mayConfirm(c)) return null;
     const asked = claimRequest(c);
     const name = ctx.nameOf(asked.member_id);
     const reasonId = "claim-decline-reason-" + c.id;
@@ -437,7 +443,7 @@ window.Maity = window.Maity || {};
     h("label", { for: id("body") }, M.t("cards.new.field.body", { keys: M.dom.SEND_KEYS })), body, M.projectMentionPicker(ctx, body),
     h("label", { for: id("kind") }, M.t("cards.new.field.kind")), kind,
     h("label", { for: id("label") }, M.t("cards.new.field.label")), label,
-    h("label", { for: id("needs") }, M.t("cards.new.field.needs")), needs,
+    h("label", { for: id("needs") }, M.t("cards.new.field.needs")), needs, needs.note,
     h("label", { for: id("area") }, M.t("cards.new.field.area")), area, areaList,
     h("label", { for: id("status") }, M.t("cards.new.field.status")), status,
     locked ? h("p", { class: "hint" }, M.t("cards.new.proposed_hint")) : null,

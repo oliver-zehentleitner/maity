@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import Engine, select, update
 from sqlalchemy.exc import OperationalError
 
-from maity_hub import avatar_generated, avatars, clock, images, middleware
+from maity_hub import avatar_generated, avatars, clock, image_tools, middleware
 from maity_hub import tables as t
 from maity_hub.auth import credentials
 from maity_hub.auth.caller import RequestFacts, attachment_in, authenticate, settle_in_project
@@ -87,7 +87,7 @@ def test_bearer_over_tls_answers_the_agents_me(
         "display_name": f"Agent {agent.agent_id}",
         # no upload: the hub's generated picture (§6.10)
         "avatar_url": avatars.url_of(
-            agent.agent_id, images.etag(avatar_generated.draw(agent.agent_id))
+            agent.agent_id, image_tools.etag(avatar_generated.draw(agent.agent_id))
         ),
         "owner_id": agent.owner_id,
         "instance": agent.instance,  # the calling instance (§5.1, §6.17)
@@ -473,7 +473,7 @@ def test_the_long_poll_does_not_renew_leases(agent: factory.Agent, migrated: Eng
     clock.set_source(lambda: start + timedelta(hours=1))
     with migrated.begin() as conn:
         caller = authenticate(conn, facts)
-        attachment = attachment_in(conn, caller, project_id)  # the route's project
+        attachment = attachment_in(conn, caller, project_id, claims=True)  # the route's project
         caller = settle_in_project(conn, caller, attachment, facts, renew_leases=False)
     assert caller.session_id == agent.session_id
     with migrated.connect() as conn:

@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -121,8 +122,8 @@ GH_DENIED = ("gh", "gh *")
 # Where a repository's grant has `pull_requests = true`.
 PULL_REQUEST_PROMPT = (
     " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
-    "(a file in this clone) and read one with `maity gh pr view [<number>]`; `gh` itself "
-    "does not run here."
+    "(a file in this clone), read one with `maity gh pr view [<number>]` and list the open "
+    "ones with `maity gh pr list`; `gh` itself does not run here."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -307,6 +308,10 @@ class Context:
     # The dev venvs the runner built for this clone (`clone_venvs`, venvs.py), each under the
     # runner's venvs directory: read and run by the session, never written (claude_settings).
     venvs: tuple[Path, ...] = ()
+    # The agents' home as the target found it (Target.agents_home): what a sandboxed command
+    # reads its user's configuration from, so it must not lie under a hidden workspaces root
+    # (root_blockers). None where it is not known; then it is not among what is checked.
+    agents_home: Path | None = None
 
 
 def skill_env(ctx: Context) -> dict[str, str]:
@@ -422,6 +427,119 @@ def scratch_refusal(ctx: Context) -> str | None:
         "no scratch could be made for this sandboxed Claude Code placement, so its sandbox "
         "would not deny the scratch holder and a scratch made later would stay readable from "
         "it; it is not started (the cause is logged above)"
+    )
+
+
+# --- the workspaces root in Claude Code's sandbox (tsk-667qbcp9ea4e) ---------------------------
+
+# Whether the re-opened clone is also named in `allowWrite`. Off: the session's clone is its
+# working directory, which Claude Code's sandbox lets its commands write. Whether that still
+# holds for a clone opened again under a root denied for reading is what the live probe decides
+# (cli/tests/claude_sandbox_probe.py, steps 7.3 and 7.4); this line is the switch.
+CLONE_IN_ALLOW_WRITE = False
+# The read rules of a sandboxed Claude Code start, with the root hidden and its own directories
+# opened again, as its record names them (supervisor.Record.read_rules).
+ROOT_RULES = "root"
+
+
+def folded(path: Path) -> Path:
+    """`path` with its `.` and `..` segments folded by its text alone (`posixpath.normpath`),
+    for a comparison: `/opt/../srv/ws/bin` is `/srv/ws/bin`. No file system is asked, so it
+    serves for a path on an ssh host too; a link on the way is not followed (on this machine
+    the callers also pass each path as resolved). POSIX keeps exactly two leading slashes
+    apart from one, and so do `normpath` and `Path`; here they are taken as one, so
+    `//srv/ws/bin` is compared as `/srv/ws/bin` and lies under `/srv/ws`."""
+    text = posixpath.normpath(path)
+    return Path(text[1:] if text.startswith("//") else text)
+
+
+def lying_under(root: Path, needs: Sequence[tuple[str, Path]],
+                reopened: Sequence[Path] = ()) -> list[str]:  # fmt: skip
+    """Those of `needs` (what it is, where) that are `root` or lie under it and not in a
+    directory opened again (`reopened`), each as a phrase for a log line that names the path as
+    it was given. Every path is compared with its `..` segments folded (`folded`), the root and
+    the reopened directories too; the caller passes each path in every form it has (as
+    configured, resolved)."""
+    found: list[str] = []
+    root, opened = folded(root), [folded(r) for r in reopened]
+    for what, given in needs:
+        path = folded(given)
+        if path != root and root not in path.parents:
+            continue
+        if any(path == r or r in path.parents for r in opened):
+            continue
+        phrase = f"{what} {given}"
+        if phrase not in found:
+            found.append(phrase)
+    return found
+
+
+def root_needs(ctx: Context) -> list[tuple[str, Path]]:
+    """What a sandboxed command of the session reads outside its clone and scratch, so none of
+    it may lie under a hidden workspaces root: the agents' home, the directories of the agents'
+    PATH, the harness binary (its sandbox starts helpers that lie beside it), the delivered
+    skill and the dev venvs. Not the agents' files and the runner's state: no sandbox reads
+    them (Context.private). On this machine each path also as resolved, since the root is."""
+    needs: list[tuple[str, Path]] = []
+    if ctx.agents_home is not None:
+        needs.append(("the agents' home", ctx.agents_home))
+    needs += [("the agent_path entry", Path(entry))
+              for entry in ctx.agent_path.split(os.pathsep) if entry.startswith("/")]  # fmt: skip
+    if ctx.binary is not None:
+        needs.append(("the harness binary", Path(ctx.binary)))
+    if ctx.skill is not None:
+        needs.append(("the Keep the Why skill", ctx.skill))
+    needs += [("the dev venv", venv) for venv in ctx.venvs]
+    if ctx.as_user.here:
+        needs += [(what, path.resolve()) for what, path in list(needs)]
+    return needs
+
+
+def root_blockers(ctx: Context) -> list[str]:
+    """Why the workspaces root cannot be hidden from this placement's sandbox, or nothing: the
+    root is not known for its target, its clone does not lie under the root as the runner names
+    it (the clone could then not be opened again inside it), or something its commands need
+    lies under the root (root_needs) and would be hidden with it. Codex's profile hides the
+    same root and has the same need (`check` reports one such case for it)."""
+    root = ctx.workspaces
+    if root is None:
+        return ["the workspaces root of its target is not known"]
+    if folded(root) not in folded(ctx.clone).parents:  # by their text, as lying_under compares
+        return [f"its clone {ctx.clone} does not lie under the workspaces root {root}"]
+    reopened = (ctx.clone, *((ctx.scratch,) if ctx.scratch is not None else ()))
+    return lying_under(root, root_needs(ctx), reopened)
+
+
+def hides_root(ctx: Context) -> bool:
+    """Whether this start's settings hide the whole workspaces root and open the placement's
+    own directories again (claude_settings): a sandboxed Claude Code placement whose root can
+    be hidden (root_blockers)."""
+    return ctx.harness.id == "claude-code" and ctx.sandbox and not root_blockers(ctx)
+
+
+def read_rules(ctx: Context) -> str | None:
+    """The read rules this start is given, for its record: ROOT_RULES with the root hidden,
+    None for a start with no Claude Code sandbox."""
+    return ROOT_RULES if hides_root(ctx) else None
+
+
+def root_refusal(ctx: Context) -> str | None:
+    """Why a sandboxed Claude Code placement must not start, or None: it starts only where
+    its sandbox can hide the workspaces root (root_blockers), so that it reads its own clone and
+    scratch there and nothing else, whenever another clone is made. A session that cannot have
+    that rule does not start without it, as with the two refusals above (the owner's decision,
+    tsk-667qbcp9ea4e). An unsandboxed placement, and every other harness, is not refused. For
+    the runner's log only, with the cause and the remedy."""
+    if ctx.harness.id != "claude-code" or not ctx.sandbox:
+        return None
+    blockers = root_blockers(ctx)
+    if not blockers:
+        return None
+    return (
+        "the workspaces root cannot be hidden from this sandboxed Claude Code placement: "
+        f"{'; '.join(blockers)}. Its sandbox reads its own clone and scratch under the root "
+        "and nothing else there only with the root hidden, so it is not started. Set a "
+        "`workspaces` root that holds the clones and nothing the sessions need"
     )
 
 
@@ -774,7 +892,17 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
         # the other entries are hidden whole (ctx.private); on a host with the former layout
         # the project's `.scratch` is the holder denied here.
         holder = scratch_holder(ctx.scratch)
-        readable = [*([str(ctx.scratch)] if holder is not None else []),
+        # The workspaces root, the same way (tsk-667qbcp9ea4e): denied for reading only, with
+        # the clone opened again beside the scratch, so the session reads its own clone and its
+        # own scratch under the root and nothing else there, whenever another clone is made.
+        # Never in denyWrite, as for the holder. Only where the root can be hidden
+        # (hides_root): the supervisor refuses a start where it cannot, before this is
+        # written (root_refusal).
+        root = ctx.workspaces if hides_root(ctx) else None
+        if root is not None and CLONE_IN_ALLOW_WRITE:
+            writable = [ws, *writable]
+        readable = [*([ws] if root is not None else []),
+                    *([str(ctx.scratch)] if holder is not None else []),
                     *([str(own)] if own is not None else [])]  # fmt: skip
         settings["sandbox"] = {
             "enabled": True,
@@ -789,14 +917,20 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
             # Repository code run by an allowed build or test command cannot read or replace
             # the clone's credential, other clones' or the runner's; `maity` alone, which
             # signs with it, runs outside.
-            # Not the workspaces root: re-opening this clone inside it (`allowRead`) could
-            # re-open its credential as well, and that order is unverified here.
+            # The order of denyRead is deliberate (a test pins it): the workspaces root first,
+            # then the entries by name (which stay, so each start still names what it found),
+            # and the clone's own state directory last. The own state directory's deny is
+            # written after the root's and the clone's re-opening, so that it applies inside
+            # the re-opened clone. Which order Claude Code needs is what the live probe checks,
+            # in both orders (cli/tests/claude_sandbox_probe.py, parts 6a and 6b).
             # The agy per-user `/tmp` scratch parent is hidden, so a placement that is not its
             # owner cannot reach another placement's scratch there: from reading always, and from
             # writing too unless the placement's own TMPDIR is re-opened under it (above).
-            "filesystem": {"denyRead": [f"{git}/maity", *(str(p) for p in ctx.private),
+            "filesystem": {"denyRead": [*([str(root)] if root is not None else []),
+                                        *(str(p) for p in ctx.private),
                                         *_shared_tmp(ctx),
-                                        *([str(holder)] if holder is not None else [])],
+                                        *([str(holder)] if holder is not None else []),
+                                        f"{git}/maity"],
                            # The private paths are not writable either: the runner's files
                            # (~/.maity-runner on an ssh host) are what `maity runner` takes.
                            "denyWrite": [f"{git}/maity",
@@ -808,7 +942,9 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
                                          # The dev venvs (venvs.py): read and run, never written.
                                          *(str(venv) for venv in ctx.venvs)],
                            # Commands write the placement's scratch besides the clone (§15.5),
-                           # and its own TMPDIR; both are read again under their hidden parents.
+                           # and its own TMPDIR; both are read again under their hidden parents,
+                           # and so is the clone under the hidden root. The clone is named for
+                           # writing only with CLONE_IN_ALLOW_WRITE, which the probe decides.
                            **({"allowWrite": writable} if writable else {}),
                            **({"allowRead": readable} if readable else {})},
             "excludedCommands": ["maity *"],
@@ -1275,7 +1411,16 @@ def _opencode(ctx: Context, env: dict[str, str]) -> Launch:
     # The model is the configuration's top-level `model` for both modes: opencode 2.3's TUI
     # (no subcommand) has no `--model` and exits on it (tsk-daa6e0gfncg0). `opencode run`
     # still takes `--model`, so a supervised run carries it twice, the same value.
-    path = _write(ctx, ctx.agent_dir / "opencode.json", {**opencode_config(ctx), "model": model})
+    written = {**opencode_config(ctx), "model": model}
+    if managed(ctx):  # the runner swaps versions (§15.16); the tool never updates itself
+        # OpenCode 2's documentation names the setting `update: disable`; the legacy key
+        # `autoupdate: false` and OPENCODE_DISABLE_AUTOUPDATE=true each resolved to it on a real
+        # 2.3.0 (a reviewer's run, with an empty configuration as the control that did not), and
+        # `autoupdate: false` did on a real 2.4.0. The legacy key stays, as the verified form;
+        # 2.4.4 and the unattended updater itself are not verified (tsk-9hs09m3y4cm1).
+        written["autoupdate"] = False
+        env = {**env, "OPENCODE_DISABLE_AUTOUPDATE": "true"}
+    path = _write(ctx, ctx.agent_dir / "opencode.json", written)
     # Without the switch the repository's opencode.json wins over OPENCODE_CONFIG, and its
     # .opencode/ directories bring agents, commands and plugins.
     env = {**env, "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG": str(path)}

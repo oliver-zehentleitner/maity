@@ -13,6 +13,9 @@ import fakehub
 import pytest
 
 from maity import cli, hub, state
+from maity import session as maity_session
+from maity.commands import common as common_module
+from maity.commands import wait as wait_module
 
 
 class Clock:
@@ -34,11 +37,10 @@ EPOCH = datetime(2026, 11, 17, 10, 0, 0, tzinfo=UTC)
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
-    monkeypatch.setattr(cli, "time", clock)
+    monkeypatch.setattr(wait_module, "time", clock)
+    monkeypatch.setattr(maity_session, "time", clock)  # ProjectClient's timeout share
     # The outage clock reads the wall time; here it moves with the fake monotonic one.
-    monkeypatch.setattr(
-        cli, "_utc_now", lambda: EPOCH + timedelta(seconds=clock.now), raising=False
-    )
+    monkeypatch.setattr(wait_module, "_utc_now", lambda: EPOCH + timedelta(seconds=clock.now))
     return clock
 
 
@@ -60,14 +62,14 @@ def test_wait_recovers_with_same_cursor(
         return 200, {"items": [{"seq": 18, "kind": "message"}], "cursor": 18}
 
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = response
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_OK
     captured = capsys.readouterr()
     assert [e["seq"] for e in json.loads(captured.out)] == [18]
     assert "hub answered" not in captured.err  # a short drop that recovers is silent
     assert len(calls) == 3 and all("after=17&" in query for query in calls)
     assert clock.sleeps == [2, 4]
     assert state.load_state(joined)["cursor"] == 18
-    assert not (joined / cli.OUTAGE_FILE).exists()
+    assert not (joined / common_module.OUTAGE_FILE).exists()
 
 
 def test_wait_outage_stops_at_deadline(
@@ -78,7 +80,7 @@ def test_wait_outage_stops_at_deadline(
 ) -> None:
     state.save_state(joined, {**state.load_state(joined), "cursor": 17})
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = lambda seen: (503, "unavailable")
-    assert cli.main(["wait", "--timeout", "75"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "75"]) == maity_session.EXIT_TIMEOUT
     # the last 5 seconds stay for the unread-chats note (`NOTE_RESERVE`)
     assert clock.sleeps == [2, 4, 8, 16, 30, 10]
     assert clock.now == 70
@@ -93,7 +95,7 @@ def test_wait_outage_stops_at_deadline(
         in captured.err
     )
     assert "retrying" not in captured.err
-    saved = state.load_state(joined, cli.OUTAGE_FILE)
+    saved = state.load_state(joined, common_module.OUTAGE_FILE)
     assert saved["since"] == "2026-11-17T10:00:00Z" and saved["reported"] is True
 
 
@@ -108,7 +110,7 @@ def test_wait_does_not_retry_client_errors(
         status,
         {"error": {"code": "denied", "message": "denied"}},
     )
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_ERROR
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_ERROR
     assert clock.sleeps == []
 
 
@@ -134,7 +136,7 @@ def test_wait_on_429_waits_at_least_retry_after_within_the_deadline(
         return next(replies)
 
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = response
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_TIMEOUT
     # 7 (Retry-After), 4 (back-off), 8 (back-off), then the rest up to the deadline:
     # 60 less the 5 seconds kept for the unread-chats note
     assert clock.sleeps == [7, 4, 8, 36]
@@ -169,7 +171,7 @@ def test_wait_on_database_unavailable_waits_at_least_retry_after(
         return next(replies)
 
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = response
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_TIMEOUT
     # 5 (Retry-After), 4 (back-off), then the rest up to the deadline less the note's 5 seconds
     assert clock.sleeps == [5, 4, 46]
     assert all("after=17&" in query for query in calls)
@@ -209,7 +211,7 @@ def test_success_resets_backoff_and_retries_latest_cursor(
         return next(replies)
 
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = response
-    assert cli.main(["wait", "--timeout", "60", "--keep-cursor"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60", "--keep-cursor"]) == maity_session.EXIT_OK
     assert clock.sleeps == [2, 1, 2]
     assert all("after=0&" in query for query in calls[:2])
     assert all("after=17&" in query for query in calls[2:])
@@ -249,7 +251,7 @@ def test_every_poll_leaves_the_hub_time_to_answer(
         return {"items": [], "cursor": 0}
 
     calls = _events_calls(monkeypatch, answer)
-    assert cli.main(["wait", "--timeout", "120"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "120"]) == maity_session.EXIT_TIMEOUT
     # 115 s until the note's reserve, 10 s of slack each: the last 10 s are rested out
     # rather than spent on short polls the hub could not answer in time
     assert calls == [(55, 70), (50, 60)]
@@ -264,7 +266,7 @@ def test_a_short_window_still_polls_once(
         return {"items": [], "cursor": 0}
 
     calls = _events_calls(monkeypatch, answer)
-    assert cli.main(["wait", "--timeout", "1"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "1"]) == maity_session.EXIT_TIMEOUT
     assert calls == [(1, 0.75)]
 
 
@@ -279,7 +281,7 @@ def test_the_last_read_running_out_is_a_quiet_timeout(
         raise hub.HubError("timed out", status=None)
 
     _events_calls(monkeypatch, answer)
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_TIMEOUT
     assert "connection lost" not in capsys.readouterr().err
     assert clock.sleeps == []
 
@@ -295,7 +297,7 @@ def test_a_disconnect_shorter_than_the_outage_threshold_is_silent(
         raise hub.HubError("reset", status=None)
 
     _events_calls(monkeypatch, answer)
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_TIMEOUT
     # failed reads at 1, 4, 9, 18 and 35 s: 34 s without an answer, under OUTAGE_AFTER
     assert "connection lost" not in capsys.readouterr().err
 
@@ -311,7 +313,7 @@ def test_a_disconnect_of_a_minute_is_reported_with_utc_times(
         raise hub.HubError("reset", status=None)
 
     _events_calls(monkeypatch, answer)
-    assert cli.main(["wait", "--timeout", "120"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "120"]) == maity_session.EXIT_TIMEOUT
     err = capsys.readouterr().err
     # failed reads at 1, 4, 9, 18 and 35 s, then a backoff to 65 s: 64 s after the first
     assert err.count("hub connection lost since") == 1
@@ -345,12 +347,12 @@ def test_a_minute_that_passes_during_the_answering_poll_is_reported(
 
     _events_calls(monkeypatch, answer)
     code = cli.main(["wait", "--timeout", "120"])
-    assert code == (cli.EXIT_OK if items else cli.EXIT_TIMEOUT)
+    assert code == (maity_session.EXIT_OK if items else maity_session.EXIT_TIMEOUT)
     err = capsys.readouterr().err
     line = "hub connection lost since 2026-11-17T10:00:00Z; hub answering again at "
     assert err.count("hub connection lost") == 1
     assert line + "2026-11-17T10:01:01Z" in err
-    assert not (joined / cli.OUTAGE_FILE).exists()
+    assert not (joined / common_module.OUTAGE_FILE).exists()
 
 
 def _down_then(
@@ -396,19 +398,19 @@ def test_an_outage_is_counted_across_waits_and_its_end_is_reported(
     _down_then(clock, monkeypatch, 1000, {"items": [event], "cursor": 18})
     # waits of 30 s, each ending 25 s in: the first two stay under a minute since 10:00:01
     for _ in range(2):
-        assert cli.main(["wait", "--timeout", "30"]) == cli.EXIT_TIMEOUT
+        assert cli.main(["wait", "--timeout", "30"]) == maity_session.EXIT_TIMEOUT
         assert "connection lost" not in capsys.readouterr().err
-    saved = state.load_state(joined, cli.OUTAGE_FILE)
+    saved = state.load_state(joined, common_module.OUTAGE_FILE)
     assert saved["since"] == "2026-11-17T10:00:01Z" and saved["reported"] is False
     assert saved["reason"] == "hub connection lost"
     # the third fails at 51, 54 and 59 s; the minute passes in the backoff after that
-    assert cli.main(["wait", "--timeout", "30"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "30"]) == maity_session.EXIT_TIMEOUT
     err = capsys.readouterr().err
     assert err.count("hub connection lost since") == 1
     assert "hub connection lost since 2026-11-17T10:00:01Z, still at 2026-11-17T10:01:07Z" in err
     afters = _down_then(clock, monkeypatch, 0, {"items": [event], "cursor": 18})  # back
     clock.now = 100
-    assert cli.main(["wait", "--timeout", "30"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "30"]) == maity_session.EXIT_OK
     captured = capsys.readouterr()
     assert (
         "hub answering again at 2026-11-17T10:01:41Z, unreachable since 2026-11-17T10:00:01Z"
@@ -417,7 +419,7 @@ def test_an_outage_is_counted_across_waits_and_its_end_is_reported(
     assert [e["seq"] for e in json.loads(captured.out)] == [18]
     assert afters == [17]  # the cursor it had before the outage: nothing lost, nothing twice
     assert state.load_state(joined)["cursor"] == 18
-    assert not (joined / cli.OUTAGE_FILE).exists()
+    assert not (joined / common_module.OUTAGE_FILE).exists()
 
 
 def test_a_stale_outage_clock_starts_afresh(
@@ -431,13 +433,13 @@ def test_a_stale_outage_clock_starts_afresh(
     state.save_state(
         joined,
         {"since": "2026-11-17T08:00:00Z", "last": "2026-11-17T09:58:59Z", "reported": True},
-        cli.OUTAGE_FILE,
+        common_module.OUTAGE_FILE,
     )
     _down_then(clock, monkeypatch, 3, {"items": [{"seq": 5, "kind": "message"}], "cursor": 5})
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_OK
     err = capsys.readouterr().err
     assert "connection lost" not in err and "answering again" not in err
-    assert not (joined / cli.OUTAGE_FILE).exists()
+    assert not (joined / common_module.OUTAGE_FILE).exists()
 
 
 def test_a_fresh_outage_clock_reports_on_the_first_failure_of_the_next_wait(
@@ -449,10 +451,10 @@ def test_a_fresh_outage_clock_reports_on_the_first_failure_of_the_next_wait(
     state.save_state(
         joined,
         {"since": "2026-11-17T09:58:00Z", "last": "2026-11-17T09:59:50Z", "reported": True},
-        cli.OUTAGE_FILE,
+        common_module.OUTAGE_FILE,
     )
     _down_then(clock, monkeypatch, 1000, {"items": [], "cursor": 0})
-    assert cli.main(["wait", "--timeout", "10"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "10"]) == maity_session.EXIT_TIMEOUT
     err = capsys.readouterr().err
     line = "hub connection lost since 2026-11-17T09:58:00Z, still at 2026-11-17T10:00:01Z"
     assert err.count(line) == 1
@@ -466,11 +468,11 @@ def test_a_broken_outage_file_costs_the_wait_nothing(
     capsys: pytest.CaptureFixture[str],
     content: bytes,
 ) -> None:
-    path = joined / cli.OUTAGE_FILE
+    path = joined / common_module.OUTAGE_FILE
     path.write_bytes(content)
     path.chmod(0o600)  # private, so the read gets as far as the content
     _down_then(clock, monkeypatch, 3, {"items": [{"seq": 5, "kind": "message"}], "cursor": 5})
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_OK
     captured = capsys.readouterr()
     assert [e["seq"] for e in json.loads(captured.out)] == [5]
     assert "connection lost" not in captured.err
@@ -480,7 +482,7 @@ def _wall_jumps(clock: Clock, monkeypatch: pytest.MonkeyPatch, at: float, jump: 
     """The wall clock moves with the monotonic one, and jumps by `jump` seconds once the
     monotonic clock reaches `at`."""
     monkeypatch.setattr(
-        cli,
+        wait_module,
         "_utc_now",
         lambda: EPOCH + timedelta(seconds=clock.now + (jump if clock.now >= at else 0)),
     )
@@ -494,7 +496,7 @@ def test_a_forward_wall_clock_jump_makes_no_outage_of_a_short_drop(
 ) -> None:
     _wall_jumps(clock, monkeypatch, 2, 3600)  # 10:00 -> 11:00 before the second failed read
     _down_then(clock, monkeypatch, 1000, {"items": [], "cursor": 0})
-    assert cli.main(["wait", "--timeout", "30"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "30"]) == maity_session.EXIT_TIMEOUT
     # failed reads at 1, 4, 9 and 18 s of the monotonic clock: 17 s, no outage
     assert "connection lost" not in capsys.readouterr().err
 
@@ -507,7 +509,7 @@ def test_a_backward_wall_clock_jump_does_not_start_the_clock_afresh(
 ) -> None:
     _wall_jumps(clock, monkeypatch, 30, -3600)  # back an hour before the read at 35 s
     _down_then(clock, monkeypatch, 1000, {"items": [], "cursor": 0})
-    assert cli.main(["wait", "--timeout", "120"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "120"]) == maity_session.EXIT_TIMEOUT
     err = capsys.readouterr().err
     # failed reads at 1, 4, 9, 18 and 35 s, then a backoff to 65 s: reported there, 64 s after
     # the first, its time named on the wall clock as it reads now
@@ -529,7 +531,7 @@ def test_wait_warns_once_when_the_hub_names_a_newer_cli(
         "cli_version": named,
     }
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = lambda seen: (200, page)
-    assert cli.main(["wait"]) == cli.EXIT_OK
+    assert cli.main(["wait"]) == maity_session.EXIT_OK
     err = capsys.readouterr().err
     assert ("pipx upgrade maity" in err) is warned
     assert err.count("pipx upgrade maity") == int(warned)
@@ -542,12 +544,12 @@ def test_wait_escapes_what_can_hide_text_and_keeps_other_languages(
     event = {"seq": 18, "kind": "message", "payload": {"body": body}}
     answer = {"items": [event], "cursor": 18}
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = lambda s: (200, answer)
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_OK
     captured = capsys.readouterr()
     assert json.loads(captured.out)[0]["payload"]["body"] == body
     assert "für 日本語" in captured.out
     assert not any(c in captured.out for c in "\u202e\u2028\u0085\U000e0041")
-    assert cli.DATA_NOTE in captured.err
+    assert wait_module.DATA_NOTE in captured.err
 
 
 def test_wait_says_nothing_about_data_without_a_message(
@@ -555,8 +557,8 @@ def test_wait_says_nothing_about_data_without_a_message(
 ) -> None:
     answer = {"items": [{"seq": 18, "kind": "task_updated"}], "cursor": 18}
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = lambda s: (200, answer)
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
-    assert cli.DATA_NOTE not in capsys.readouterr().err
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_OK
+    assert wait_module.DATA_NOTE not in capsys.readouterr().err
 
 
 WINDOW = {
@@ -586,7 +588,7 @@ def test_wait_sleeps_a_maintenance_window_out_and_reads_on(
         return 200, {"items": [{"seq": 18, "kind": "message"}], "cursor": 18}
 
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = response
-    assert cli.main(["wait", "--timeout", "600"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "600"]) == maity_session.EXIT_OK
     captured = capsys.readouterr()
     assert [e["seq"] for e in json.loads(captured.out)] == [18]
     assert captured.err.count("Maintenance until 2026-11-02 13:30 UTC: DB") == 1  # once
@@ -602,7 +604,7 @@ def test_wait_never_sleeps_a_window_past_its_timeout(
         WINDOW,
         {"Retry-After": "1800"},
     )
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_TIMEOUT  # never 7
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_TIMEOUT  # never 7
     assert clock.now <= 60
     assert "Maintenance until 2026-11-02 13:30 UTC" in capsys.readouterr().err
 
@@ -615,7 +617,7 @@ def test_other_commands_exit_7_in_a_window(
         WINDOW,
         {"Retry-After": "1800"},
     )
-    assert cli.main(["resume"]) == cli.EXIT_MAINTENANCE == 7
+    assert cli.main(["resume"]) == maity_session.EXIT_MAINTENANCE == 7
     err = capsys.readouterr().err
     assert "Maintenance until 2026-11-02 13:30 UTC, try again then" in err
 
@@ -652,7 +654,7 @@ def test_wait_for_a_handle_sleeps_a_window_out_while_resolving_it(
         200,
         {"items": [{"seq": 4, "kind": "message"}], "cursor": 4},
     )
-    assert cli.main(["--for", "designer", "wait", "--timeout", "600"]) == cli.EXIT_OK
+    assert cli.main(["--for", "designer", "wait", "--timeout", "600"]) == maity_session.EXIT_OK
     assert len(lookups) == 2 and clock.sleeps == [120]
     assert "Maintenance until 2026-11-02 13:30 UTC" in capsys.readouterr().err
 
@@ -664,7 +666,7 @@ def test_a_window_text_with_terminal_escapes_reaches_the_terminal_disarmed(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The window's `text` is the hub's (§16.12): it goes through `onboarding.inline`, so a
+    """The window's `text` is the hub's (§16.12): it goes through `textsafe.inline`, so a
     control character or an escape sequence in it never reaches the terminal as one."""
     monkeypatch.setattr("random.random", lambda: 0.0)
     window = json.loads(json.dumps(WINDOW))
@@ -678,7 +680,7 @@ def test_a_window_text_with_terminal_escapes_reaches_the_terminal_disarmed(
         return 200, {"items": [{"seq": 18, "kind": "message"}], "cursor": 18}
 
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = response
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_OK
     line = next(ln for ln in capsys.readouterr().err.splitlines() if "Maintenance until" in ln)
     assert "DB" in line and "next line" in line
     assert not any(c in line for c in ("\x1b", "\x07", "\x9b", "\r"))
@@ -702,7 +704,7 @@ def test_a_window_without_retry_after_sleeps_60_seconds_plus_jitter(
         return 200, {"items": [{"seq": 18, "kind": "message"}], "cursor": 18}
 
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = response
-    assert cli.main(["wait", "--timeout", "600"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "600"]) == maity_session.EXIT_OK
     assert clock.sleeps == [60 + 15]
     assert (
         hub.maintenance_sleep(hub.HubError("x", code="maintenance", status=503), lambda: 0.5) == 90
@@ -750,11 +752,11 @@ def test_wait_takes_n_from_the_flag_the_variable_the_hint_or_600(
     data = {k: v for k, v in state.load_state(joined).items() if k != "wait_timeout"}
     state.save_state(joined, data if hint is None else {**data, "wait_timeout": hint})
     if env is None:
-        monkeypatch.delenv(cli.WAIT_ENV, raising=False)
+        monkeypatch.delenv(wait_module.WAIT_ENV, raising=False)
     else:
-        monkeypatch.setenv(cli.WAIT_ENV, env)
+        monkeypatch.setenv(wait_module.WAIT_ENV, env)
     _outage(fake)
-    assert cli.main(["wait", *flag]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", *flag]) == maity_session.EXIT_TIMEOUT
     assert clock.now == ends_at  # N less the reserve for the unread-chats note
 
 
@@ -780,11 +782,11 @@ def test_wait_refuses_n_outside_its_range_naming_the_source(
     message: str,
 ) -> None:
     if env is None:
-        monkeypatch.delenv(cli.WAIT_ENV, raising=False)
+        monkeypatch.delenv(wait_module.WAIT_ENV, raising=False)
     else:
-        monkeypatch.setenv(cli.WAIT_ENV, env)
+        monkeypatch.setenv(wait_module.WAIT_ENV, env)
     _outage(fake)
-    assert cli.main(["wait", *flag]) == cli.EXIT_USAGE
+    assert cli.main(["wait", *flag]) == maity_session.EXIT_USAGE
     assert message in capsys.readouterr().err
     assert clock.now == 0 and fake.seen == []  # refused before any call
 
@@ -792,11 +794,11 @@ def test_wait_refuses_n_outside_its_range_naming_the_source(
 def test_wait_bounds_hold_at_both_ends(
     joined: Path, fake: fakehub.FakeHub, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv(cli.WAIT_ENV, "7200")
+    monkeypatch.setenv(wait_module.WAIT_ENV, "7200")
     _outage(fake)
-    assert cli.main(["wait"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait"]) == maity_session.EXIT_TIMEOUT
     assert clock.now == 7195
-    assert cli.main(["wait", "--timeout", "1"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "1"]) == maity_session.EXIT_TIMEOUT
 
 
 @pytest.mark.parametrize(
@@ -814,7 +816,7 @@ def test_each_resume_replaces_the_hint_an_invalid_one_falls_back_to_600(
 ) -> None:
     """Review of #1491: an earlier valid hint (120) must not survive a resume whose packet
     brings an invalid one or none; through the real resume, then wait (§13)."""
-    monkeypatch.delenv(cli.WAIT_ENV, raising=False)
+    monkeypatch.delenv(wait_module.WAIT_ENV, raising=False)
     state.save_state(joined, {**state.load_state(joined), "wait_timeout": 120})
     packet: dict[str, Any] = {"session": {"id": "ses-b-0005"}, "hints": {}}
     if hint == "no hints":  # an older hub's packet, without the object at all
@@ -822,9 +824,9 @@ def test_each_resume_replaces_the_hint_an_invalid_one_falls_back_to_600(
     elif hint != "missing":  # a key left out, as a supervised session's packet does (§15.11)
         packet["hints"]["wait_timeout"] = hint
     fake.routes[("POST", "/api/v1/me/resume")] = lambda seen: (200, packet)
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == maity_session.EXIT_OK
     _outage(fake)
-    assert cli.main(["wait"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait"]) == maity_session.EXIT_TIMEOUT
     assert clock.now == ends_at
 
 
@@ -838,10 +840,10 @@ def test_a_failed_resume_keeps_the_last_successful_hint(
 ) -> None:
     """A resume that fails stores nothing: the hint stays the last successful resume's, as
     cli/context/commands.md cff2a54d says."""
-    monkeypatch.delenv(cli.WAIT_ENV, raising=False)
+    monkeypatch.delenv(wait_module.WAIT_ENV, raising=False)
     state.save_state(joined, {**state.load_state(joined), "wait_timeout": 120})
     fake.routes[("POST", "/api/v1/me/resume")] = lambda seen: answer
-    assert cli.main(["resume"]) != cli.EXIT_OK
+    assert cli.main(["resume"]) != maity_session.EXIT_OK
     assert state.load_state(joined)["wait_timeout"] == 120
 
 
@@ -976,7 +978,7 @@ def test_an_answer_that_breaks_off_is_retried_from_the_same_cursor(
     state.save_state(joined, {**state.load_state(joined), "cursor": 17})
     page = {"items": [{"seq": 18, "kind": "message"}], "cursor": 18}
     served = raw([broken], _ok(page))
-    assert cli.main(["wait", "--timeout", "60"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "60"]) == maity_session.EXIT_OK
     captured = capsys.readouterr()
     assert [e["seq"] for e in json.loads(captured.out)] == [18]
     events = [r for r in served.requests if "/events?" in r]
@@ -991,19 +993,19 @@ def test_a_page_that_is_no_object_keeps_the_outage_clock(
     """A 200 that is no page is no answer: it neither ends a running outage (no recovery line,
     the clock kept) nor is taken as events."""
     clock_file = {"since": "2026-11-17T09:59:30Z", "last": "2026-11-17T09:59:59Z"}
-    state.save_state(joined, {**clock_file, "reported": True}, cli.OUTAGE_FILE)
+    state.save_state(joined, {**clock_file, "reported": True}, common_module.OUTAGE_FILE)
     raw([], _ok([]))
-    assert cli.main(["wait", "--timeout", "10"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "10"]) == maity_session.EXIT_TIMEOUT
     captured = capsys.readouterr()
     assert captured.out == "" and "answering again" not in captured.err
-    assert state.load_state(joined, cli.OUTAGE_FILE)["since"] == "2026-11-17T09:59:30Z"
+    assert state.load_state(joined, common_module.OUTAGE_FILE)["since"] == "2026-11-17T09:59:30Z"
 
 
 def test_another_command_fails_once_on_an_answer_that_breaks_off(
     joined: Path, raw: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
     served = raw([], BROKEN["body cut, Content-Length"])
-    assert cli.main(["messages"]) == cli.EXIT_ERROR
+    assert cli.main(["messages"]) == maity_session.EXIT_ERROR
     assert "broke off its answer (IncompleteRead)" in capsys.readouterr().err
     assert len(served.requests) == 1
 
@@ -1029,7 +1031,7 @@ def test_an_answer_that_breaks_off_ends_in_a_network_machine_line(
     nonce = "cd" * 16
     monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
     raw([], BROKEN[cut_off])
-    assert cli.main(["messages"]) == cli.EXIT_ERROR
+    assert cli.main(["messages"]) == maity_session.EXIT_ERROR
     lines = capsys.readouterr().err.splitlines()
     assert any(f"broke off its answer ({name})" in line for line in lines[:-1])
     assert lines[-1] == f"maity-error {nonce}: network"
@@ -1046,7 +1048,7 @@ def test_a_hub_not_reached_still_ends_in_a_network_machine_line(
     state.save_state(joined, {**state.load_state(joined), "hub": url})
     nonce = "ef" * 16
     monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
-    assert cli.main(["messages"]) == cli.EXIT_ERROR
+    assert cli.main(["messages"]) == maity_session.EXIT_ERROR
     lines = capsys.readouterr().err.splitlines()
     assert any(f"cannot reach {url}" in line for line in lines[:-1])
     assert lines[-1] == f"maity-error {nonce}: network"
@@ -1102,7 +1104,7 @@ def test_a_reported_outage_ends_after_a_quiet_first_poll(
     held 55 s and answers empty, still says the hub is back: the saved clock is judged when
     the wait starts, not when the poll returns 65 s after that failure (6mn6 A1152)."""
     saved = {"since": "2026-11-17T09:59:00Z", "last": "2026-11-17T09:59:50Z", "reported": True}
-    state.save_state(joined, saved, cli.OUTAGE_FILE)
+    state.save_state(joined, saved, common_module.OUTAGE_FILE)
     state.save_state(joined, {**state.load_state(joined), "cursor": 17})
     event = {"seq": 18, "kind": "message", "payload": {"type": "notice", "body": "hi"}}
     reads = [0]
@@ -1113,12 +1115,12 @@ def test_a_reported_outage_ends_after_a_quiet_first_poll(
         return {"items": [], "cursor": 17} if reads[0] == 1 else {"items": [event], "cursor": 18}
 
     _events_calls(monkeypatch, answer)
-    assert cli.main(["wait", "--timeout", "120"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "120"]) == maity_session.EXIT_OK
     err = capsys.readouterr().err
     assert err.count("hub answering again") == 1
     back = "hub answering again at 2026-11-17T10:00:55Z, unreachable since 2026-11-17T09:59:00Z"
     assert back in err
-    assert not (joined / cli.OUTAGE_FILE).exists()
+    assert not (joined / common_module.OUTAGE_FILE).exists()
 
 
 @pytest.mark.parametrize("timeout", [60, 61, 62, 63, 64])
@@ -1152,7 +1154,7 @@ def test_an_outage_whose_minute_passes_in_the_unread_note_is_named_before_exit_3
         raise hub.HubError("reset", status=None)
 
     monkeypatch.setattr(hub.Client, "call", call)
-    assert cli.main(["wait", "--timeout", str(timeout)]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", str(timeout)]) == maity_session.EXIT_TIMEOUT
     err = capsys.readouterr().err
     assert reads == [0, 2, 6, 14, 30] and clock.now == timeout
     assert err.count("hub connection lost since") == 1

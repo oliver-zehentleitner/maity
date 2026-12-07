@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Lets a release tag through only when CI already passed on its commit.
 
-The release workflows (release-hub.yml, release-cli.yml) run this in their
-`check` job instead of running the test suites again. It reads, and never
-writes:
+The release workflows (release-hub.yml and release-cli.yml in their `check`
+job, publish-image.yml in its `gate` job) run this through release-gate.yml
+instead of running the test suites again. It reads, and never writes:
 
 - ci: the `ci` run of a push to main for the tagged commit, whose `ci-ok`
   job must have passed. A commit that is not on main has no such run.
@@ -32,19 +32,24 @@ While the ci run, or a hub-mariadb run, is still queued or running, it waits
 (up to --wait-minutes), so a tag pushed right after a merge works; a newer
 matching MariaDB run still going is waited for even when an older one is
 green. Anything missing, red or impossible to compare stops the release with
-a message naming what to do.
+a message naming what to do. A request GitHub does not answer (a 5xx, no
+connection, a timeout, a connection closed or reset before the answer, a body
+cut short) is tried again, 5 attempts over 2 minutes (RETRY_DELAYS), before it
+stops the gate; a 4xx stops it at once.
 Standard library only; the token is the job's own, read-only.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -88,26 +93,81 @@ class State:
     text: str
 
 
+# Seconds to wait before each retry of a GET that GitHub did not answer (a 5xx, no
+# connection, a timeout, a connection closed or reset before the answer, a body cut
+# short): 5 attempts, 2 minutes of waiting in all. A 4xx is an answer and is never
+# retried; neither is a body that is not JSON.
+RETRY_DELAYS = (10, 20, 30, 60)
+
+
+def transient(error: Exception) -> bool:
+    """Whether error is GitHub not answering, which a later attempt may get past.
+
+    urllib wraps a failure to connect in URLError, but not one after the request is
+    sent: a peer that closes before the status line raises http.client's
+    RemoteDisconnected (a ConnectionResetError), a reset raises ConnectionResetError,
+    and a body shorter than its Content-Length raises IncompleteRead from json.load.
+    A body that is whole but not JSON is a ValueError and stays an answer.
+    """
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    return isinstance(
+        error,
+        (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead),
+    )
+
+
 class Api:
     """GET on the repository's REST API with the job's token."""
 
-    def __init__(self, repo: str, token: str, base: str = "https://api.github.com") -> None:
+    def __init__(
+        self,
+        repo: str,
+        token: str,
+        base: str = "https://api.github.com",
+        sleep: Callable[[float], None] = time.sleep,
+        delays: tuple[float, ...] = RETRY_DELAYS,
+    ) -> None:
         self.root = f"{base}/repos/{repo}/"
         self.token = token
+        self.sleep = sleep
+        self.delays = delays
 
     def get(self, path: str, **params: object) -> dict:
         query = urllib.parse.urlencode(params)
-        req = urllib.request.Request(
-            self.root + path + (f"?{query}" if query else ""),
-            headers={
-                "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {self.token}",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "maity-release-gate",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.load(resp)
+        what = path + (f"?{query}" if query else "")
+        attempts = len(self.delays) + 1
+        for attempt in range(1, attempts + 1):
+            req = urllib.request.Request(
+                self.root + what,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {self.token}",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                    "User-Agent": "maity-release-gate",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    return json.load(resp)
+            except Exception as error:
+                if not transient(error):
+                    raise
+                if attempt == attempts:
+                    print(
+                        f"::error::GET {what} failed {attempts} times, the last with {error}:"
+                        " GitHub's API did not answer; re-run this job",
+                        flush=True,
+                    )
+                    raise
+                delay = self.delays[attempt - 1]
+                print(
+                    f"retry: GET {what} failed ({error}), attempt {attempt} of {attempts};"
+                    f" next in {delay:g}s",
+                    flush=True,
+                )
+                self.sleep(delay)
+        raise AssertionError("unreachable")
 
 
 def job(api: Api, run: dict, name: str) -> dict | None:

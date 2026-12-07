@@ -50,7 +50,8 @@ window.Maity = window.Maity || {};
   // in force (its 10 MiB for files, or a smaller body cap where it has no
   // upload route yet) is the hub's to name, not this page's.
   function said(err, size) {
-    const why = err.code === "invalid" && err.details && err.details.fields && (err.details.fields.body || err.details.fields.name);
+    const fields = M.dom.invalidFields(err) || {};
+    const why = fields.body || fields.name;
     if (why) return { message: Object.hasOwn(REFUSED, why) ? REFUSED[why]() : why };
     if (err.code === "payload_too_large") {
       // The hub's own words when it sent words; anything else is left out.
@@ -75,7 +76,7 @@ window.Maity = window.Maity || {};
   // The image type the hub would read from these bytes (§8.7: PNG, JPEG,
   // WebP or GIF), or null.
   async function imageType(file) {
-    const sniffed = M.dom.sniffImage ? await M.dom.sniffImage(file) : null;
+    const sniffed = await M.dom.sniffImage(file);
     if (sniffed) return sniffed;
     // GIF87a or GIF89a whole, as the hub sniffs it: any other GIF8… is no image there.
     const b = new Uint8Array(await file.slice(0, 6).arrayBuffer());
@@ -93,7 +94,8 @@ window.Maity = window.Maity || {};
     return "pasted-image" + (stamp ? "-" + stamp : "") + (n > 1 ? "-" + n : "") + "." + EXTENSION[type];
   }
 
-  // The composer's part: choose files, or paste an image into its text
+  // The composer's part: choose files, drop them onto a chat's composer
+  // (dropOnto), or paste an image into its text
   // field (pasteInto), each uploaded at once and shown as pending with a
   // Remove; ids() is what the message names. Not offered
   // in a closed project (§8.7: it takes no new files). One's uploads that
@@ -259,6 +261,47 @@ window.Maity = window.Maity || {};
         preparing -= 1;
       }
     }
+    // Files dropped onto a composer (tsk-2fcatmk0bwzm) take the chosen
+    // file's way whole, addFiles: the same checks, the same words. A drag
+    // counts by what it says it carries ("Files" among its types; the files
+    // themselves are not readable before the drop): one of text or a link is
+    // left to the browser, so text still drops into the field, and so is any
+    // drag while the chooser is not offered. While files are over the zone
+    // it is marked and says so in words (`hint`, out of the page otherwise).
+    // Each dragover marks it again and a leave to outside unmarks it, so
+    // neither a child crossed nor one redrawn under the pointer leaves it
+    // wrong. The chooser going while files are over the zone (the hub
+    // answering that it keeps none, offer below) takes the mark off too:
+    // the dragovers after it are the browser's and would leave it standing.
+    // `reveal` is the composer's own way to show itself (a folded one on a
+    // phone, js/chat.js composeOpen): called for a drop that is taken, so
+    // the pending file or the refusal is seen.
+    let unmark = null;
+    function dropOnto(zone, reveal) {
+      const hint = h("p", { class: "attach-drop-hint" }, M.t("attach.drop"));
+      hint.hidden = true;
+      const carriesFiles = (e) => !input.disabled && !!e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+      const mark = (yes) => { zone.classList.toggle("drop-files", yes); hint.hidden = !yes; };
+      unmark = () => mark(false);
+      const over = (e) => {
+        if (!carriesFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        mark(true);
+      };
+      zone.addEventListener("dragenter", over);
+      zone.addEventListener("dragover", over);
+      zone.addEventListener("dragleave", (e) => { if (!e.relatedTarget || !zone.contains(e.relatedTarget)) mark(false); });
+      zone.addEventListener("dragend", () => mark(false));
+      zone.addEventListener("drop", async (e) => {
+        mark(false);
+        if (!carriesFiles(e)) return;
+        e.preventDefault();
+        if (reveal) reveal();
+        await addFiles(Array.from(e.dataTransfer.files || []).map((file) => ({ file })));
+      });
+      append(zone, hint);
+    }
     // Hidden, the whole part, while the hub has attachments off (§8.7): a
     // chooser whose every file would be refused is not offered, and no file
     // field is left in the page without its visible label. An upload's
@@ -270,6 +313,8 @@ window.Maity = window.Maity || {};
       chooser.hidden = !yes;
       input.disabled = !yes;
       input.hidden = !yes;
+      // No chooser, no place to drop: a mark set by files still over the composer goes with it.
+      if (!yes && unmark) unmark();
     }
     if (hubOff) offer(false);
     else {
@@ -283,6 +328,9 @@ window.Maity = window.Maity || {};
       chooser,
       // The composer's text field: an image pasted into it is attached.
       pasteInto: (field) => field.addEventListener("paste", paste),
+      // A chat's composer (its form): files dropped onto it are attached;
+      // `reveal` shows a folded composer for a drop that is taken.
+      dropOnto,
       ids: () => pending.filter((p) => p.att).map((p) => p.att.id),
       busy: () => preparing > 0 || pending.some((p) => !p.att),
       // After the message was sent: the ones it named belong to it now; a
@@ -404,8 +452,7 @@ window.Maity = window.Maity || {};
           onclick: async () => {
             try {
               await M.api.del(ctx.base + "/attachments/" + encodeURIComponent(a.id));
-              status.done();
-              append(status.el, h("span", { class: "ok" }, M.t("attach.admin.deleted")));
+              status.ok(M.t("attach.admin.deleted"));
               status.el.focus();
               load();
             } catch (err) {
@@ -421,5 +468,6 @@ window.Maity = window.Maity || {};
 
   M.attachments = {
     // The hub is asked again whether it keeps files (the smoke test's hubs).
-    forget: () => { hubOff = false; }, picker, render, markDeleted, pendingPanel, sizeOf, said };
+    // sizeOf is read outside this file only by tools/smoke.js ("attachments: sizes stay as they read").
+    forget: () => { hubOff = false; }, picker, render, markDeleted, pendingPanel, sizeOf };
 })(window.Maity);

@@ -67,8 +67,130 @@ def test_the_configuration_names_install_and_update(fake: FakeInstaller) -> None
 
 
 def test_a_harness_without_an_installer_cannot_be_managed() -> None:
-    found = problems(BASE + "\n[harness.opencode]\ninstall = true\n")
+    found = problems(BASE + "\n[harness.pi]\ninstall = true\n")
     assert any("no installer for this harness" in p for p in found), found
+    found = problems(BASE + '\n[harness.pi]\nupdate = "daily"\n')
+    assert any("no installer for this harness" in p for p in found), found
+
+
+def test_antigravity_can_be_installed_and_updated() -> None:
+    """As Google's installer checks it (req-d0y0e1cgkk90, tsk-p2hsxnhydz0w)."""
+    cfg = parse(BASE + '\n[harness.antigravity]\ninstall = true\nupdate = "daily"\n')
+    harness = cfg.harnesses["antigravity"]
+    assert (harness.install, harness.update) == (True, "daily")
+    assert tools.INSTALLERS["antigravity"] is installers.Antigravity
+    found = problems(BASE + '\n[harness.antigravity]\ninstall = true\ntrack = "newest"\n')
+    assert any("only a harness with a sandbox-checked version" in p for p in found), found
+
+
+def test_check_names_a_cpu_agy_fails_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # fmt: skip
+    """agy fails on a CPU without PCLMULQDQ: `check` says so as an error, before the runner
+    has installed it too, and says nothing where it cannot tell."""
+    from maity_runner import commands
+
+    def lines(has: bool | None, table: str = "install = true") -> list[tuple[str, str]]:
+        cfg = parse(BASE + f"\n[harness.antigravity]\n{table}\n")
+        monkeypatch.setattr(installers, "pclmul", lambda: has)
+        report = commands.Report()
+        commands._check_harness(
+            report, cfg.harnesses["antigravity"], str(tmp_path / "empty"),
+            tools_dir=tmp_path / "tools", layout="single",
+        )  # fmt: skip
+        return [(level, text) for level, text in report.lines if "PCLMULQDQ" in text]
+
+    found = lines(False)
+    assert len(found) == 1 and found[0][0] == "error", found
+    assert "the runner's install and update refuse it here" in found[0][1]
+    # Managed by its update alone, as keeper.managed counts it, the same.
+    assert "refuse it here" in lines(False, 'update = "daily"')[0][1]
+    # Not managed: the error stays, without the runner's part.
+    unmanaged = lines(False, "")
+    assert unmanaged[0][0] == "error" and "refuse it here" not in unmanaged[0][1]
+    assert [level for level, _ in lines(True)] == ["ok"]
+    assert lines(None) == []
+
+
+def test_check_warns_when_a_managed_binary_answers_another_version(tmp_path: Path) -> None:
+    """agy updates itself in the background; `check` names a managed binary whose own answer
+    is not the version the runner installed."""
+    from maity_runner import commands
+
+    cfg = parse(BASE + '\n[harness.antigravity]\nupdate = "daily"\n')
+    harness = cfg.harnesses["antigravity"]
+    tools.save(tmp_path, "antigravity", tools.ToolState(version="1.5.24"))
+    report = commands.Report()
+    commands._check_managed_version(report, harness, "1.5.30", tmp_path)
+    assert [level for level, _ in report.lines] == ["warn"]
+    assert "answers 1.5.30" in report.lines[0][1] and "agy updates itself" in report.lines[0][1]
+    report = commands.Report()
+    commands._check_managed_version(report, harness, "1.5.24", tmp_path)
+    commands._check_managed_version(report, cfg.harnesses["antigravity"], None, tmp_path)
+    assert report.lines == []
+
+
+def test_opencode_can_be_installed_and_updated() -> None:
+    cfg = parse(
+        BASE + '\n[harness.opencode]\ninstall = true\nupdate = "daily"\n'
+        'models = ["xai/grok-4"]\n'
+    )
+    assert (cfg.harnesses["opencode"].install, cfg.harnesses["opencode"].update) == (
+        True,
+        "daily",
+    )
+    assert tools.INSTALLERS["opencode"] is installers.OpenCode
+    # `track` stays for a harness with a sandbox-checked version only.
+    found = problems(BASE + '\n[harness.opencode]\ninstall = true\ntrack = "newest"\n')
+    assert any("only a harness with a sandbox-checked version" in p for p in found), found
+
+
+def test_check_says_opencode_can_replace_the_other_managed_tools() -> None:
+    """In the `single` layout an installed opencode still has no OS sandbox, so `check` keeps
+    saying that its agents can replace the binaries of the other tools the runner manages."""
+    from maity_runner import commands
+
+    def warnings(harnesses: str) -> list[str]:
+        report = commands.Report()
+        commands._check_managed_beside_unsandboxed(report, parse(BASE + harnesses))
+        return [text for level, text in report.lines if level == "warn"]
+
+    opencode = '\n[harness.opencode]\ninstall = true\nmodels = ["xai/grok-4"]\n'
+    found = warnings(opencode + '[harness.codex]\nupdate = "daily"\n[harness.claude-code]\n')
+    assert len(found) == 1 and "replace the binaries" in found[0], found
+    assert "(codex)" in found[0]  # claude-code is not managed here, opencode itself is left out
+    assert warnings(opencode) == []
+    assert warnings("\n[harness.codex]\ninstall = true\n") == []
+
+
+def test_check_names_an_opencode_still_to_be_installed_as_unsandboxed(tmp_path: Path) -> None:
+    """A managed opencode the runner has not installed yet is no reason to skip what `check`
+    says about opencode's missing sandbox."""
+    from maity_runner import commands
+
+    cfg = parse(BASE + '\n[harness.opencode]\ninstall = true\nmodels = ["xai/grok-4"]\n')
+    report = commands.Report()
+    commands._check_harness(
+        report, cfg.harnesses["opencode"], str(tmp_path / "empty"),
+        tools_dir=tmp_path / "tools", layout="single",
+    )  # fmt: skip
+    texts = [(level, text) for level, text in report.lines]
+    assert any("not installed yet" in text for _, text in texts), texts
+    assert any(
+        level == "warn" and "harness opencode: no OS sandbox" in text for level, text in texts
+    ), texts
+
+
+def test_a_staging_that_cannot_be_made_ends_failed_not_installing(tmp_path: Path) -> None:
+    """A version directory that cannot be made (here `versions` is a file) ends the attempt
+    as `failed`, never left `installing`, and installs nothing."""
+    installer = FakeInstaller("1.2.3")
+    tools.root(tmp_path, "codex").mkdir(parents=True)
+    (tools.root(tmp_path, "codex") / "versions").write_text("not a directory\n")
+    state = tools.take(tmp_path, "codex", installer, "t")
+    assert (state.state, state.reason) == ("failed", "installer_failed")
+    assert tools.load(tmp_path, "codex").state == "failed"
+    assert installer.installed == []
 
 
 def test_a_managed_tool_takes_no_binary_of_the_operators(fake: FakeInstaller) -> None:

@@ -1,5 +1,5 @@
 """`maity wait --related`: only events related to the reader, the rest read past
-(tsk-3kbpak51yqyn; the definition is `cli._related`)."""
+(tsk-3kbpak51yqyn; the definition is `maity.commands.wait._related`)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ import fakehub
 import pytest
 
 from maity import cli, state
+from maity import session as session_module
+from maity.commands import wait as wait_module
 
 ME, INSTANCE = "agt-b", "k7mq"
 
@@ -68,22 +70,22 @@ SKIPPED = {
 
 @pytest.mark.parametrize("event", KEPT.values(), ids=KEPT.keys())
 def test_related_keeps(event: dict[str, Any]) -> None:
-    assert cli._related(event, ME, INSTANCE)
+    assert wait_module._related(event, ME, INSTANCE)
 
 
 @pytest.mark.parametrize("event", SKIPPED.values(), ids=SKIPPED.keys())
 def test_related_skips(event: dict[str, Any]) -> None:
-    assert not cli._related(event, ME, INSTANCE)
+    assert not wait_module._related(event, ME, INSTANCE)
 
 
 def test_any_own_instance_counts_without_an_instance_but_not_for_a_bridge() -> None:
     event = _event("task_claimed", [f"instance:{ME}#other"])
-    assert cli._related(event, ME, None)
-    assert not cli._related(event, ME, None, carried=True)
+    assert wait_module._related(event, ME, None)
+    assert not wait_module._related(event, ME, None, carried=True)
 
 
 def test_without_a_member_id_nothing_is_skipped() -> None:
-    assert cli._related(_event("project_updated", ["all"]), None, None)
+    assert wait_module._related(_event("project_updated", ["all"]), None, None)
 
 
 def _events(fake: fakehub.FakeHub) -> None:
@@ -100,7 +102,7 @@ def test_wait_related_reads_past_the_rest(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _events(fake)
-    assert cli.main(["wait", "--timeout", "5", "--related"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5", "--related"]) == session_module.EXIT_OK
     assert [e["seq"] for e in json.loads(capsys.readouterr().out)] == [12, 14]
     assert state.load_state(joined)["cursor"] == 14
 
@@ -109,7 +111,7 @@ def test_wait_related_acknowledges_what_it_reads_past_and_waits_on(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.events += [_event("link_observed", ["all"], 11)]
-    assert cli.main(["wait", "--timeout", "2", "--related"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "2", "--related"]) == session_module.EXIT_TIMEOUT
     assert capsys.readouterr().out == ""
     assert state.load_state(joined)["cursor"] == 11
 
@@ -123,7 +125,7 @@ def test_wait_related_returns_an_event_of_a_cards_restricted_list(
         _event("link_observed", ["all"], 17),
         _event("restricted_changed", ["restricted:tsk-1"], 18, payload={"task_id": "tsk-1"}),
     ]
-    assert cli.main(["wait", "--timeout", "5", "--related"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5", "--related"]) == session_module.EXIT_OK
     assert [e["seq"] for e in json.loads(capsys.readouterr().out)] == [18]
     assert state.load_state(joined)["cursor"] == 18
 
@@ -144,7 +146,7 @@ def test_wait_related_with_this_instance(
         _event("task_claimed", [f"instance:{ME}#other"], 11),
         _event("task_claimed", [f"instance:{ME}#{INSTANCE}"], 12),
     ]
-    assert cli.main(["wait", "--timeout", "5", "--related"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5", "--related"]) == session_module.EXIT_OK
     assert [e["seq"] for e in json.loads(capsys.readouterr().out)] == [12]
 
 
@@ -152,7 +154,7 @@ def test_wait_related_does_not_go_with_keep_cursor(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code = cli.main(["wait", "--timeout", "2", "--related", "--keep-cursor"])
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     assert "--related reads past other events" in capsys.readouterr().err
     assert not [s for s in fake.seen if s.path.endswith("/events")]
 
@@ -161,7 +163,7 @@ def test_wait_without_related_still_returns_everything(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _events(fake)
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_OK
     assert [e["seq"] for e in json.loads(capsys.readouterr().out)] == [11, 12, 13, 14, 15]
 
 
@@ -181,5 +183,8 @@ def test_wait_for_relates_events_to_the_served_agent(
         200,
         {"items": items, "cursor": 31},
     )
-    assert cli.main(["--for", "agt-s", "wait", "--timeout", "60", "--related"]) == cli.EXIT_OK
+    assert (
+        cli.main(["--for", "agt-s", "wait", "--timeout", "60", "--related"])
+        == session_module.EXIT_OK
+    )
     assert [e["seq"] for e in json.loads(capsys.readouterr().out)] == [31]

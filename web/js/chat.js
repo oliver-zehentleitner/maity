@@ -83,7 +83,7 @@ window.Maity = window.Maity || {};
   }
 
   // A pin's refusal (§9.3), in words.
-  const pinSaid = (err) => (err.code === "invalid" && err.details && err.details.fields && err.details.fields.pin === "too_many"
+  const pinSaid = (err) => ((M.dom.invalidFields(err) || {}).pin === "too_many"
     ? { message: M.t("pin.too_many") } : err);
 
   // Pins or unpins a chat (§9.3, human only), then onDone() re-reads the list for the hub's order.
@@ -1241,8 +1241,7 @@ window.Maity = window.Maity || {};
       try {
         await M.api.post(ctx.base + "/events/" + encodeURIComponent(msg.seq) + "/redact", { reason });
         markRemoved(msg.seq, ctx.me.id, reason);
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("chat.remove.done")));
+        status.ok(M.t("chat.remove.done"));
         // The button that had the focus is gone with the text.
         status.el.setAttribute("tabindex", "-1");
         status.el.focus();
@@ -1360,6 +1359,9 @@ window.Maity = window.Maity || {};
       append(composeForm,
         composeHead(composeForm, text, h("label", { for: "chat-text" }, M.t("chat.message"), h("span", { class: "visually-hidden" }, " " + M.t("chat.send_keys", { keys: M.dom.SEND_KEYS })))),
         text, outsideOwner ? null : M.projectMentionPicker(ctx, text, { onPick: typedInChat }), mentionHint, files0 ? files0.el : null, actionRow(files0, button, meat, status)));
+    // Files dropped onto the composer go the chooser's way (js/attachments.js); a drop that is
+    // taken opens a folded composer as a quote does (composeHead), so what it brought is seen.
+    if (files0) files0.dropOnto(composeForm, () => { if (text.composeOpen) text.composeOpen(); });
     // Sizing, scrolling and focus need the view in the page, which the
     // router does once this function has returned.
     window.setTimeout(() => {

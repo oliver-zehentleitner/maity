@@ -18,7 +18,7 @@ window.Maity = window.Maity || {};
   };
   // deletion: true for the deletion request, whose limit is its own (3 an hour, §2.9), not the export's.
   function said(err, deletion) {
-    if (err.code === "invalid" && err.details && err.details.fields && err.details.fields.confirm) return { message: M.t("data.refused.not_handle") };
+    if ((M.dom.invalidFields(err) || {}).confirm) return { message: M.t("data.refused.not_handle") };
     if (err.code === "rate_limited") return { message: deletion ? M.t("data.refused.deletion_rate_limited") : M.t("data.refused.rate_limited") };
     // §6.26: an organisation always has an owner.
     if (err.code === "org_last_owner") {
@@ -52,8 +52,7 @@ window.Maity = window.Maity || {};
         const doc = await M.stepUp.run(() => M.api.get("/me/export"), ask, M.t("data.export.step_up"));
         const day = String(doc.exported_at || new Date().toISOString()).slice(0, 10);
         M.yourData.save("maity-export-" + ctx.me.handle + "-" + day + ".json", JSON.stringify(doc, null, 2));
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("data.export.saved")));
+        status.ok(M.t("data.export.saved"));
       } catch (err) {
         if (err.code === "cancelled") status.done();
         else status.fail(M.t("data.export.failed"), said(err));

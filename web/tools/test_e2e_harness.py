@@ -35,6 +35,7 @@ WANTED = {
     "LOCK_PATH", "_machine_lock", "open_lock_file", "take_machine_lock",
     "BOOT_HEAD", "BootHeads",
     "free_port", "port_taken", "MailCatcher",
+    "one_line",
 }
 
 
@@ -623,6 +624,147 @@ def unguarded_round(run):
     return failed
 
 
+def one_line_cases(ns: dict) -> int:
+    """The head's one-line measure (tsk-vasrspg5j681): items of different heights centred on one line
+    pass, a second line fails, and the reason names each item's top, height and centre."""
+    one_line = ns["one_line"]
+    mixed = [(0, 28), (0, 28), (3, 22)]  # 28 px links and a 22 px state pill, centred: CI's 128/131
+    second = [(0, 28), (0, 28), (40, 28)]  # a link wrapped onto a line 40 px lower
+    equal = [(0, 36)] * 12
+    wrapped = one_line(second)
+    cases = [
+        ("one line: 28 and 22 px pills centred on one line, tops 3 px apart, pass", one_line(mixed) is None, one_line(mixed)),
+        ("one line: an item on a second line 40 px lower fails", wrapped is not None, wrapped),
+        ("one line: the reason prints each item's top, height and centre",
+         wrapped == "not one line: [top, height, centre] [[0, 28, 14.0], [0, 28, 14.0], [40, 28, 54.0]]", wrapped),
+        ("one line: equal items pass", one_line(equal) is None, one_line(equal)),
+        # At 960 px or less the 24 px links beside the 22.1 px state and the 26.1 px released mark (its
+        # 3 px border), all centred: three tops, one centre (review A3134).
+        ("one line: the compact links, the state and the released mark, centred, pass",
+         one_line([(0, 24), (0.95, 22.1), (-1.05, 26.1)]) is None, one_line([(0, 24), (0.95, 22.1), (-1.05, 26.1)])),
+    ]
+    failed = 0
+    for name, ok, detail in cases:
+        failed += not ok
+        print(("ok   " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
+    return failed
+
+
+# The ways e2e.py once counted lines on its own, before e2e_measure: the height over the line height,
+# and the distinct tops of a Range's rects. Only the helper's own round may show the second (its
+# counter-check that the fixture tests the grouping).
+INLINE_MEASURES = ("lineHeight", "range.getClientRects")
+MEASURE_ROUND = "measure_lines_round"
+
+
+def inline_measures(source: str) -> list[str]:
+    """Every function or constant of `source` (outside the helper's round) whose strings measure lines
+    without e2e_measure, as "<name>: <pattern>". Strings only: a page function is a string in e2e.py.
+    Not seen: another spelling of the same measure (an element's getClientRects().length, a division
+    by a font size), which review still has to catch."""
+    found = []
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            name = node.name
+        elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+        else:
+            continue
+        if name == MEASURE_ROUND:
+            continue
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                found += [f"{name}: {p}" for p in INLINE_MEASURES if p in sub.value]
+    return sorted(set(found))
+
+
+def old_grouping(rects: list[tuple]) -> int:
+    """The helper's first grouping (46c901f0), mirrored: rects (left, right, top, bottom) sorted by top,
+    one joined to the line when its middle lies in the line's extent or the line's middle in it."""
+    lines: list[list[float]] = []
+    for _, _, top, bottom in sorted(rects, key=lambda r: r[2]):
+        mid = (top + bottom) / 2
+        if lines and (lines[-1][0] <= mid <= lines[-1][1] or top <= sum(lines[-1]) / 2 <= bottom):
+            lines[-1] = [min(lines[-1][0], top), max(lines[-1][1], bottom)]
+        else:
+            lines.append([top, bottom])
+    return len(lines)
+
+
+def new_grouping(rects: list[tuple]) -> int:
+    """e2e_measure's grouping, mirrored: in flow order, a rect begins a line when it starts left of where
+    the one before it ended and lower, or lies wholly below it."""
+    lines = 1 if rects else 0
+    for (_, p_right, p_top, p_bottom), (left, _, top, _) in zip(rects, rects[1:]):
+        if (left < p_right - 0.5 and top > p_top + 0.5) or top >= p_bottom - 0.5:
+            lines += 1
+    return lines
+
+
+def tight_rects() -> dict:
+    """Synthetic rects of the round's tight fixtures (16 px monospace, a ch of 9.6 px, a text rect about
+    18.6 px high, line-height 6 px: lines 6 px apart, each rect centred on its 6 px line box), in flow
+    order. #tight: one text node, a rect per line. #tight-nodes: "aaaa " on line 1, the span's "bbbb" on
+    line 2, " cccc" with its space hanging at the end of line 2 and "cccc" on line 3."""
+    ch, high = 9.6, 18.6
+    top = [3 + 6 * i - high / 2 for i in range(3)]
+    line = lambda i, left, right: (left, right, top[i], top[i] + high)  # noqa: E731
+    return {
+        "#tight": [line(0, 0, 4 * ch), line(1, 0, 4 * ch), line(2, 0, 4 * ch)],
+        "#tight-nodes": [line(0, 0, 5 * ch), line(1, 0, 4 * ch), line(1, 4 * ch, 5 * ch), line(2, 0, 4 * ch)],
+    }
+
+
+def measure_cases() -> int:
+    """One way to count lines (web/context/stack.md): e2e.py imports e2e_measure and measures no line
+    count of its own; the guard finds the two old ways and leaves the helper's round alone; the helper's
+    page function names its method and is the one bound into every composed page function."""
+    sys.path.insert(0, str(SOURCE.parent))
+    import e2e_measure
+
+    source = SOURCE.read_text(encoding="utf-8")
+    imports = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ImportFrom) and n.module == "e2e_measure"]
+    old = '''
+HANDLE_HINTS = """(p) => Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight))"""
+ONE_LINE_JS = """sel => { const range = document.createRange(); return range.getClientRects().length; }"""
+def measure_lines_round(run, browser):
+    page.evaluate("(el) => { const range = document.createRange(); return range.getClientRects(); }")
+'''
+    composed = e2e_measure.with_measure("(el) => measure(el)")
+    stated = e2e_measure.measured_text({"lines": 2, "height": 40, "method": e2e_measure.METHOD,
+                                        "viewport": {"width": 390, "height": 844, "dpr": 3}})
+    cases = [
+        ("measure: e2e.py imports e2e_measure", bool(imports), imports),
+        ("measure: e2e.py counts no lines of its own", inline_measures(source) == [], inline_measures(source)),
+        ("measure: the guard finds height over line-height and a Range's rects, not in the helper's round",
+         inline_measures(old) == ["HANDLE_HINTS: lineHeight", "ONE_LINE_JS: range.getClientRects"], inline_measures(old)),
+        ("measure: the page function names its method", f'method: "{e2e_measure.METHOD}"' in e2e_measure.LINES_JS, e2e_measure.METHOD),
+        ("measure: a composed page function binds the one page function as measure",
+         composed.startswith("(arg) => { const measure = " + e2e_measure.LINES_JS + ";"), composed[:80]),
+        ("measure: a reported measurement states count, height, method and the whole viewport",
+         stated == "2 line(s), 40.0 px high, by Range.getClientRects at 390x844 CSS px, devicePixelRatio 3", stated),
+    ]
+    # Synthetic control of the grouping (no JavaScript engine here; the browser round runs the real one
+    # on real rects): on the tight fixtures' expected geometry the first grouping counts fewer than three
+    # lines and the current one three, in both arrangements; on lines 12 px apart both counted three,
+    # which is why the round's line-height is 6 px (review of #2447).
+    for name, rects in tight_rects().items():
+        old, new = old_grouping(rects), new_grouping(rects)
+        cases.append((f"measure (synthetic): {name} at a 6 px line-height, the first grouping < 3, the current 3",
+                      old < 3 and new == 3, (old, new)))
+    spaced = [(0, 38.4, 12 * i - 3.3, 12 * i + 15.3) for i in range(3)]
+    cases.append(("measure (synthetic): lines 12 px apart do not tell the groupings apart",
+                  old_grouping(spaced) == new_grouping(spaced) == 3, (old_grouping(spaced), new_grouping(spaced))))
+    mixed = [(0, 28.8, 0, 18.6), (28.8, 57.6, 2.3, 16.3), (0, 86.4, 20, 38.6)]  # 16 px, then 12 px on line 1; line 2
+    cases.append(("measure (synthetic): two font sizes on one line, then a wrapped line, are two lines in both",
+                  old_grouping(mixed) == new_grouping(mixed) == 2, (old_grouping(mixed), new_grouping(mixed))))
+    failed = 0
+    for name, ok, detail in cases:
+        failed += not ok
+        print(("ok   " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
+    return failed
+
+
 def main() -> int:
     ns = load()
     cases = [
@@ -643,6 +785,8 @@ def main() -> int:
     failed += lock_cases(ns)
     failed += a11y_cases()
     failed += port_cases(ns)
+    failed += one_line_cases(ns)
+    failed += measure_cases()
     print("all ok" if not failed else f"{failed} failure(s)")
     return 1 if failed else 0
 

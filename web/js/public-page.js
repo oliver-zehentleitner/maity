@@ -71,9 +71,7 @@ window.Maity = window.Maity || {};
 
   // One field of the profile with its own line for the hub's refusal.
   function profileField(id, label, attrs) {
-    const input = h("input", Object.assign({ id, type: "text", "aria-describedby": id + "-error" }, attrs || {}));
-    const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
-    return { input, error, nodes: [h("label", { for: id }, label), input, error] };
+    return M.dom.field(id, label, h("input", Object.assign({ type: "text" }, attrs || {})));
   }
   // The hub's codes in words, per field (§16.9).
   function refusal(key, code) {
@@ -91,7 +89,7 @@ window.Maity = window.Maity || {};
     const presence = h("input", { type: "checkbox", id: "public-presence" });
     // The person's own numbers on their page, separate from the profile and off until chosen (§16.9).
     const stats = h("input", { type: "checkbox", id: "public-stats" });
-    // The agents tab lists the agents with a page; ticked, also the person's other agents that work in a project (`public_agents` all, §16.9).
+    // The person's page lists the agents with a page; ticked, also the person's other agents that work in a project (`public_agents` all, §16.9).
     const agents = h("input", { type: "checkbox", id: "public-agents" });
     // One line: the hub refuses every line break in this text.
     const bio = profileField("public-bio", M.t("public_profile.bio"), { maxlength: "280" });
@@ -167,8 +165,7 @@ window.Maity = window.Maity || {};
           ["public_profile", "public_presence", "public_stats", "public_agents", "public_bio", "website", "social", "links_visible"].forEach((k) => { if (k in member) ctx.me[k] = member[k]; });
           show();
           await showLink();
-          status.done();
-          append(status.el, h("span", { class: "ok" }, M.t("public_profile.saved")));
+          status.ok(M.t("public_profile.saved"));
         } catch (err) {
           const fields = (err && err.details && err.details.fields) || {};
           Object.keys(fields).forEach((key) => {

@@ -99,6 +99,7 @@ def test_enrolment_needs_a_fresh_password_and_turns_on_with_a_code(
         "enrolled": False,
         "enrolled_at": None,
         "recovery_codes_left": 0,
+        "recovery_codes_expiring": 0,
         "last_used_at": None,
         "via": None,
         "required": False,
@@ -548,6 +549,121 @@ def test_a_parked_enrolment_session_completes_when_the_policy_no_longer_asks(
     assert parked.get("/api/v1/me").status_code == 200  # no factor exists: it completes
 
 
+def test_end_others_ends_a_parked_enrolment_session(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """ "Every session of the caller but the current one" (§2.6.5): the enrolment session
+    parked in another browser is in no list and ends with the others, at the call and not
+    at its own next one. It never counted as a sign-in, so its end is no record."""
+    admin, parked = parked_enrolment(make_client, migrated, moment)
+    enrol(admin, moment)  # the caller's own session is full again; the parked one made no call
+    answer = admin.post("/auth/sessions/end-others", {})
+    assert answer.status_code == 200, answer.text
+    assert [item["current"] for item in answer.json()["items"]] == [True]
+    with migrated.connect() as conn:
+        ended = conn.execute(
+            select(
+                t.human_session.c.ended_by, t.human_session.c.ip, t.human_session.c.source
+            ).where(t.human_session.c.sign_in_complete.is_(False))
+        ).all()
+    assert [tuple(row) for row in ended] == [("end_others", None, None)]
+    assert parked.get("/api/v1/auth/session").status_code == 401
+    assert records_of(migrated, "session_ended") == []
+
+
+def parked_and_free_to_complete(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> tuple[flow.Human, TestClient, Any]:
+    """A parked enrolment session whose policy no longer asks, and its row as the
+    authentication of its next call reads it: live, the sign-in not complete."""
+    from maity_hub import instance_settings as store
+
+    admin, parked = parked_enrolment(make_client, migrated, moment)
+    with migrated.begin() as conn:
+        store.put(conn, "sign_in.second_factor", "optional", admin.id)
+        read = conn.execute(
+            select(t.human_session).where(t.human_session.c.sign_in_complete.is_(False))
+        ).one()
+    assert (read.state, read.ended_at) == ("enrolment", None)
+    return admin, parked, read
+
+
+def test_a_parked_enrolment_session_ended_meanwhile_does_not_complete_in_place(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """The parked session's own call authenticates while the session is live; "End my other
+    sessions" commits its end; the gate then runs on the row authentication read (§2.8.5).
+    The ended session completes nothing: it stays unfinished and ended, no sign-in is
+    recorded, `last_login_at` does not move, and the call is refused as an ended session's."""
+    from maity_hub.auth.caller import Caller
+    from maity_hub.errors import ApiError
+
+    admin, parked, read = parked_and_free_to_complete(make_client, migrated, moment)
+    c = t.human_session.c
+    signed_in_at = select(t.human.c.last_login_at).where(t.human.c.id == admin.id)
+    with migrated.connect() as conn:
+        before = conn.execute(signed_in_at).scalar_one()
+    sign_ins = len(records_of(migrated, "session_created"))
+    moment.move(seconds=30)  # within the minute in which a call writes no presence (§2.4)
+    ended = admin.post("/auth/sessions/end-others", {})  # committed before the gate runs
+    assert ended.status_code == 200, ended.text
+    caller = Caller(
+        kind="human", via="cookie", human_id=admin.id, human_session=read.id_hash, session_row=read
+    )
+    hub = parked.app.state.settings  # type: ignore[attr-defined]
+    with migrated.begin() as conn, pytest.raises(ApiError) as refused:
+        second_factor.gate(conn, hub, caller, "GET", "/api/v1/me")
+    assert (refused.value.status, refused.value.code) == (401, "unauthenticated")
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.human_session).where(c.public_id == read.public_id)).one()
+        assert conn.execute(signed_in_at).scalar_one() == before
+    assert (row.sign_in_complete, row.state, row.ended_by) == (False, "enrolment", "end_others")
+    assert len(records_of(migrated, "session_created")) == sign_ins
+    assert parked.get("/api/v1/me").status_code == 401
+
+
+def test_a_second_in_place_completion_of_a_live_session_stays_full_and_records_nothing(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """Two calls of one parked session read it before either completed it: the second finds
+    the sign-in complete and the session live, so it is a full session's call, and the
+    sign-in is recorded once."""
+    from maity_hub.auth import sessions
+
+    _, parked, read = parked_and_free_to_complete(make_client, migrated, moment)
+    hub = parked.app.state.settings  # type: ignore[attr-defined]
+    with migrated.begin() as conn:
+        assert sessions.complete_in_place(conn, read) is True
+        assert second_factor.state(conn, hub, read) == "full"  # `read` is the row as it was
+    created = [
+        r for r in records_of(migrated, "session_created") if r.data["session_id"] == read.public_id
+    ]
+    assert len(created) == 1
+    assert parked.get("/api/v1/me").status_code == 200
+
+
+def test_end_others_ends_a_session_that_owes_the_second_step(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """Whoever waits at the second step holds a first factor of the account: "End my other
+    sessions" ends that session too, and the right code completes nothing afterwards."""
+    human = signed_in(make_client, migrated)
+    secret, _ = enrol(human, moment)
+    waiting = make_client(secret_key=KEY)
+    csrf = second_step(waiting)
+    answer = human.post("/auth/sessions/end-others", {})
+    assert answer.status_code == 200, answer.text
+    assert [item["current"] for item in answer.json()["items"]] == [True]
+    moment.move(seconds=30)  # the next step: the enrolment's code is used already
+    late = waiting.post(
+        "/api/v1/auth/second-factor/verify",
+        json={"code": code_now(secret, moment.at)},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert late.status_code == 401, late.text
+    assert human.get("/auth/session").status_code == 200  # the caller's own stays
+
+
 def test_an_ended_second_step_stays_ended_when_the_policy_returns(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:
@@ -717,10 +833,12 @@ def test_a_parked_enrolment_session_signs_out_during_a_maintenance_window(
     with migrated.begin() as conn:
         maintenance.put(
             conn,
+            None,
             moment.at - timedelta(minutes=1),
             moment.at + timedelta(minutes=30),
             "DB",
             admin.id,
+            moment.at,
         )
     maintenance.forget()
     try:

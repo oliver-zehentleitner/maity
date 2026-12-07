@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from maity_hub import admin, catalog, clock
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, passwords, sessions
-from maity_hub.auth.email_links import recipient_over
+from maity_hub.auth.single_use import recipient_over
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.mail import address as addresses
 from maity_hub.mail import outbox
@@ -40,7 +40,7 @@ VERIFY_FOR = timedelta(hours=24)
 # window takes one of 3 places an hour and 10 a day, its further ones none (they are held by
 # its own limit); and at most 9 mails queued in any hour and 100 in any day from all accounts,
 # counted at the request, not at delivery, which two accounts at their own limits (6 an hour,
-# 20 a day) never reach. Not queued beyond, silently (`email_links.recipient_over`).
+# 20 a day) never reach. Not queued beyond, silently (`single_use.recipient_over`).
 VERIFY_BY_HUMAN_HOUR = Limiter(3, 3600, name="notifications.verify.human_hour")
 VERIFY_BY_HUMAN_DAY = Limiter(10, 86400, name="notifications.verify.human_day")
 VERIFY_BY_RECIPIENT_HOUR = Limiter(3, 3600, name="notifications.verify.recipient_hour")
@@ -169,9 +169,9 @@ def change_address(
                     raise invalid({"current_password": "mismatch"})
         else:
             pending = held(row)
-            standing = sessions.good_standing(session)
+            standing = sessions.good_standing(session, account_status=human.account_status)
             if not standing and pending is not None:
-                raise _session_forbidden("not_in_good_standing")
+                raise session_forbidden("not_in_good_standing")
             if not standing or clock.now() - session.created_at < APPROVER_AGE:
                 change = {
                     "id": f"adc-{secrets.token_hex(6)}",
@@ -456,8 +456,8 @@ def decide_held(
     `step_up` raises when the session owes the second factor (§2.8.4)."""
     row = row_of(conn, human.id, lock=True)
     pending = held(row)
-    if not sessions.good_standing(session):
-        raise _session_forbidden("not_in_good_standing")
+    if not sessions.good_standing(session, account_status=human.account_status):
+        raise session_forbidden("not_in_good_standing")
     if pending is None or pending["id"] != change_id or pending["address"] != address:
         raise ApiError(409, "conflict", "no held change with that id and address")
     if not approve:
@@ -473,7 +473,7 @@ def decide_held(
     if pending["address"] is None and row.address_status == "verified":
         keeps_factor()  # the policy may have come to `email` since it was held (§2.8.8)
     if clock.now() - session.created_at < APPROVER_AGE:
-        raise _session_forbidden("session_too_new")
+        raise session_forbidden("session_too_new")
     apply_address(
         conn, row=row, human_id=human.id, wanted=pending["address"], signing_key=signing_key,
         public_url=public_url, session=session,
@@ -491,7 +491,7 @@ def _keeps_admin_address(conn: Connection, human_id: str) -> None:
         )
 
 
-def _session_forbidden(reason: str) -> ApiError:
+def session_forbidden(reason: str) -> ApiError:
     return ApiError(403, "forbidden", "this session may not decide that", {"reason": reason})
 
 

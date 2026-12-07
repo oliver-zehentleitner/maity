@@ -65,25 +65,98 @@ CHANNEL = "maity_events"  # PostgreSQL's wake-ups across replicas (`wakeups`, re
 ANNOUNCED_KEPT = 4096  # events this process announced itself, so their wake-up is not repeated
 
 
+@dataclass(frozen=True)
+class WakeHint:
+    """Who an event this process wrote can concern, for its own long-poll waiters only
+    (`longpoll.could_concern`, hub/context/events.md c6d62f26): never on the
+    PostgreSQL notice, whose payload stays `project:seq`. `tokens` is the audience as written,
+    `watchers` the private watcher list written to `event_watcher` (§6.4), and `always` marks
+    an event that may wake a reader its audience does not name (`WAKES_OUTSIDE_AUDIENCE`).
+    `bell` is whether the event wakes the held bells of the project
+    (`notifications.bell_wake.wakes`); unlike the rest it does travel with the notice
+    (`notice`), as one mark that names nobody."""
+
+    tokens: frozenset[str]
+    watchers: frozenset[int]
+    always: bool
+    bell: bool = True
+
+
+# Kinds `wakes` may wake a reader for without a token of the audience naming it: a card's
+# restricted change by its private list and `row.wakes` (§6.4), a merge by the done authority's
+# role (§6.6), a forward by its payload's holder (§7), a ticker item by its payload's reasons
+# (§17.5). Their hint wakes every waiter of the project, as every event did before.
+WAKES_OUTSIDE_AUDIENCE = frozenset({restricted.KIND, "task_merged", "request_forwarded", "ticker"})
+
+# Another replica's event that wakes no bell (`notice`, `parse_notice`): all this process
+# knows of it. Every other waiter wakes for it as for a notice without a hint.
+ELSEWHERE_NO_BELL = WakeHint(frozenset(), frozenset(), always=True, bell=False)
+
+
+def notice(project_id: str, seq: int, *, bell: bool) -> str:
+    """The payload on `CHANNEL`: `<project_id>:<seq>`, the seq written with a leading `0` for
+    an event that wakes no bell. A replica of a release before the mark reads either form as
+    the same project and seq (`int("0412") == 412`) and wakes every waiter, as it always did;
+    a payload such a replica wrote carries no mark and wakes the bells here. So replicas of
+    both releases may run side by side during an update
+    (hub/context/replicas.md 7030a981)."""
+    return f"{project_id}:{seq}" if bell else f"{project_id}:0{seq}"
+
+
+_BIGINT_MAX = 2**63 - 1  # the most a `bigint` column holds (`types.BIG_ID`, `event.seq`)
+_BIGINT_DIGITS = len(str(_BIGINT_MAX))  # 19
+
+
+def bigint(text: str, *, mark: bool = False) -> int | None:
+    """The number `text` writes in ASCII digits when a `bigint` column can hold it, else None;
+    it never raises. A notice's payload is read with it: whoever may publish on a channel can
+    send up to 8000 bytes, and `int()` of a digit string past Python's limit (4300 digits)
+    raises, which would end the listener's connection and wake every wait of the process.
+    `mark`: one digit more may stand in front, the `0` of `notice`."""
+    if not (text.isascii() and text.isdigit()) or len(text) > _BIGINT_DIGITS + mark:
+        return None
+    value = int(text)
+    return value if value <= _BIGINT_MAX else None
+
+
+def parse_notice(payload: str) -> tuple[str, int, bool] | None:
+    """`(project_id, seq, bell)` of a payload `notice` wrote; None for anything else, a seq
+    no `event.seq` can be included (`bigint`)."""
+    project_id, _, digits = payload.rpartition(":")
+    seq = bigint(digits, mark=True) if project_id else None
+    if seq is None:
+        return None
+    return project_id, seq, not digits.startswith("0")
+
+
+Listener = Callable[[str, int], None]
+HintedListener = Callable[[str, int, "WakeHint | None"], None]
+
+
 class Notifier:
     """Post-commit fan-out of new events to whoever waits on a project.
 
     Listeners are called from the committing thread; the long-poll
     (slice 5) registers one that wakes its asyncio waiters thread-safely.
+    A listener subscribed with `hinted=True` also gets the event's `WakeHint`, or None
+    for an event another replica wrote; any other is called with the project and seq alone.
     """
 
     def __init__(self) -> None:
-        self._listeners: list[Callable[[str, int], None]] = []
+        self._listeners: list[tuple[Callable[..., None], bool]] = []
         self._lock = threading.Lock()
         self._announced: OrderedDict[tuple[str, int], None] = OrderedDict()
 
-    def subscribe(self, listener: Callable[[str, int], None]) -> Callable[[], None]:
+    def subscribe(
+        self, listener: Listener | HintedListener, *, hinted: bool = False
+    ) -> Callable[[], None]:
+        entry = (listener, hinted)
         with self._lock:
-            self._listeners.append(listener)
+            self._listeners.append(entry)
 
         def unsubscribe() -> None:
             with self._lock:
-                self._listeners.remove(listener)
+                self._listeners.remove(entry)
 
         return unsubscribe
 
@@ -97,21 +170,35 @@ class Notifier:
             if len(self._announced) > ANNOUNCED_KEPT:
                 self._announced.popitem(last=False)
 
-    def notify(self, project_id: str, seq: int) -> None:
+    def notify(self, project_id: str, seq: int, hint: WakeHint | None = None) -> None:
         with self._lock:
             listeners = list(self._listeners)
-        for listener in listeners:
-            listener(project_id, seq)
+        self._call(listeners, project_id, seq, hint)
 
-    def notify_from_elsewhere(self, project_id: str, seq: int) -> None:
+    def notify_from_elsewhere(self, project_id: str, seq: int, *, bell: bool = True) -> None:
         """An event another replica committed (`wakeups`); this process's own (`own`), which
-        it announces at its commit itself, comes back through PostgreSQL too and is skipped."""
+        it announces at its commit itself, comes back through PostgreSQL too and is skipped.
+        It carries no hint, the notice naming only the project and the seq, unless the notice
+        is marked as waking no bell: then the hint says that and nothing else
+        (`ELSEWHERE_NO_BELL`)."""
         with self._lock:
             if (project_id, seq) in self._announced:
                 return
             listeners = list(self._listeners)
-        for listener in listeners:
-            listener(project_id, seq)
+        self._call(listeners, project_id, seq, None if bell else ELSEWHERE_NO_BELL)
+
+    @staticmethod
+    def _call(
+        listeners: list[tuple[Callable[..., None], bool]],
+        project_id: str,
+        seq: int,
+        hint: WakeHint | None,
+    ) -> None:
+        for listener, hinted in listeners:
+            if hinted:
+                listener(project_id, seq, hint)
+            else:
+                listener(project_id, seq)
 
 
 notifier = Notifier()
@@ -121,7 +208,8 @@ notifier = Notifier()
 class _Open:
     """What a `transaction` gathers while it is open, under `conn.info` keys its helpers read."""
 
-    pending: list[tuple[str, int]]
+    # `(project_id, seq)`, or `(project_id, seq, hint)` as `emit` appends it.
+    pending: list[tuple[str, int] | tuple[str, int, WakeHint]]
     undo: list[Callable[[], None]]
     after: list[Callable[[], None]]
     scratch: dict[str, Any]
@@ -142,8 +230,11 @@ class _Open:
             step()
 
     def announce(self) -> None:
-        for project_id, seq in self.pending:
-            notifier.notify(project_id, seq)
+        for entry in self.pending:
+            if len(entry) == 3:
+                notifier.notify(entry[0], entry[1], entry[2])
+            else:
+                notifier.notify(entry[0], entry[1])
 
     def run_after(self) -> None:
         for step in self.after:
@@ -331,6 +422,7 @@ def emit(
     restricted_list: Sequence[int] | None = None,
     card_watchers: Sequence[int] | None = None,
     review_record: tuple[bool, int | None] | None = None,
+    moves_bell_counts: bool = False,
 ) -> int:
     """Append one event inside the caller's transaction; returns its `seq`. A
     `restricted_changed` names its private list (`restricted_list`, §6.4): stored apart from
@@ -338,7 +430,10 @@ def emit(
     watcher list (§6.4) the caller already read with `card_watches.at_write` for this event's
     card, so that what it decided from that list and the list stored here are one read.
     `review_record` is a `review_result`'s `(review_signer, review_pr)` (§2.3 "Own approvals"),
-    written with the row, so the event stays insert-only but for its tombstone."""
+    written with the row, so the event stays insert-only but for its tombstone.
+    `moves_bell_counts`: the write this event belongs to changes a count a held bell answers
+    on although the event's kind makes no notification (a claim request's confirmation,
+    §18.2), so it wakes the bells all the same (`notifications.bell_wake.wakes`)."""
     project = lock_project(conn, project_id)
     if actor is not None and actor.bridge is not None:
         # The connection was read live before the route ran (`bridges.carry`); ended since, under
@@ -439,6 +534,7 @@ def emit(
             insert(t.restricted_event_list),
             [{"seq": seq, "membership_id": member} for member in restricted_list],
         )
+    recipients: list[dict[str, Any]] = []
     if kind == "message":
         recipients = notification_recipients(audience, conversation_id, payload)
         if recipients:
@@ -460,13 +556,26 @@ def emit(
     pending = conn.info.get(_PENDING)
     if pending is None:
         raise RuntimeError("events.emit outside events.transaction(): nobody would be woken")
-    pending.append((project_id, seq))
+    # Only this process's waiters read the hint; a token that is no string cannot be judged,
+    # so its event wakes every waiter, as `always` does.
+    from maity_hub.notifications import bell_wake  # the notifications read events
+
+    bell = moves_bell_counts or bell_wake.wakes(kind, recipients=bool(recipients))
+    hint = WakeHint(
+        tokens=frozenset(token for token in audience if isinstance(token, str)),
+        watchers=frozenset(watchers),
+        always=kind in WAKES_OUTSIDE_AUDIENCE
+        or any(not isinstance(token, str) for token in audience),
+        bell=bell,
+    )
+    pending.append((project_id, seq, hint))
     notifier.own(project_id, seq)
     if conn.dialect.name == "postgresql":
         # Every replica's listener hears it at commit, never for a rollback, so a wake-up
         # neither precedes its row nor announces one that does not exist. Only where to look,
-        # never what happened: the row is read with the reader's own rights.
-        conn.execute(select(func.pg_notify(CHANNEL, f"{project_id}:{seq}")))
+        # never what happened: the row is read with the reader's own rights. The one mark it
+        # may carry says that no bell needs to look (`notice`).
+        conn.execute(select(func.pg_notify(CHANNEL, notice(project_id, seq, bell=bell))))
     if kind in MEMBER_KINDS and project.public_page == "on" and _shown_member_change(kind, payload):
         # Who a public page shows follows who is a member (§16.9): a join adds, any other
         # change may take someone off. A change no page shows renders nothing: this
@@ -513,7 +622,7 @@ def emit(
         and _shown_member_change(kind, payload)
     ):
         # Under `public_agents: all` an agent's membership in any project lists it on its
-        # owner's agents page (§16.9, "A person's agents"); a public project's change reaches
+        # owner's page (§16.9, "A person's agents"); a public project's change reaches
         # that page above, as a dependent of the project's page.
         from maity_hub import public_people
 
@@ -556,6 +665,12 @@ def notification_recipients(
         and isinstance(m.get("member_id"), str)
         and m["member_id"].startswith(_HUMAN)
     }
+    from maity_hub import mentions  # mentions counts its pings through this module
+
+    if mentions.has_all(payload.get("mentions")):
+        # `@all` in a group chat mentions every human participant (§8.6); the writer's own
+        # row is left out where the items are read, as for every message of its own.
+        mention |= chat
     return [
         {"human_id": human_id, "chat": human_id in chat, "mention": human_id in mention}
         for human_id in sorted(chat | mention)
@@ -721,6 +836,35 @@ PROBE_KINDS = frozenset({"task_merged"})
 # chat messages and their redactions and verdicts, of that conversation alone.
 OUTSIDE_CHAT_KINDS = frozenset({"message", "event_redacted", "chat_verdict"})
 
+# The request events an agent with trust `outside` reads (§7, "An outside asker"), of its own
+# asks of its owner alone (`_outside_requests`): a personal request is never forwarded or
+# claimed, and nothing else closes one.
+OUTSIDE_REQUEST_KINDS = frozenset({"request_created", "request_answered", "request_withdrawn"})
+# A request of the batch that reader asked of its owner (`inbox.outside_ask`), read once.
+OUTSIDE_REQUEST = "outside_request:"
+
+
+def _outside_requests(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
+    """For a reader with trust `outside`, `outside_request:<id>` for each request the batch's
+    request events name that it asked of its own owner, decided in one statement on the rows
+    by `request_sql.outside_ask`, the SQL of `inbox.outside_ask`; nothing for any other reader."""
+    from maity_hub import request_sql  # it reads `inbox`, whose imports read this module
+
+    if getattr(membership, "trust", None) != OUTSIDE or membership.agent_id is None:
+        return set()
+    named = {
+        r.subject_id
+        for r in rows
+        if r.kind in OUTSIDE_REQUEST_KINDS and r.subject_type == "request" and r.subject_id
+    }
+    if not named:
+        return set()
+    r = t.request.c
+    found = conn.execute(
+        select(r.id).where(r.id.in_(named), request_sql.outside_ask(membership))
+    ).scalars()
+    return {f"{OUTSIDE_REQUEST}{request_id}" for request_id in found}
+
 
 def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bool) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
@@ -728,8 +872,16 @@ def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bo
     included), but of `PROBE_KINDS` only while the hub last found the project's repository
     public, a change of its own membership or credentials, a ticker item the project's page
     shows (`_outside_ticker`), or an event of its direct conversation with its owner
-    (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own member id, but never through a bridge
-    (`carried`); the rules after this one still decide by the audience."""
+    (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own member id, or an event of a request it
+    asked of its own owner (`OUTSIDE_REQUEST_KINDS`, `_outside_requests`, §7), but never through
+    a bridge (`carried`); the rules after this one still decide by the audience."""
+    if row.kind in OUTSIDE_REQUEST_KINDS:
+        # Its own asks of its owner alone, never a member's request, nor through a bridge (§7).
+        return (
+            not carried
+            and row.subject_type == "request"
+            and f"{OUTSIDE_REQUEST}{row.subject_id}" in hidden
+        )
     if row.kind == "ticker":
         # Only what the project's page shows, never through a bridge (§17.5).
         return not carried and f"{OUTSIDE_TICKER}{row.seq}" in hidden
@@ -778,9 +930,11 @@ def hidden_redactions(
     - with a `membership` with trust `outside`, `outside_card:<id>` for each card a card or
       note event of the batch names that it reads now (§2.3 "Outside", `_outside_cards`),
       and `outside_ticker:<seq>` for each ticker item the project's page shows now
-      (§17.5, `_outside_ticker`)."""
+      (§17.5, `_outside_ticker`), and `outside_request:<id>` for each request it asked of
+      its own owner that a request event of the batch names (§7, `_outside_requests`)."""
     hidden = {f"ticker:{seq}" for seq in ticker_read.withheld(conn, rows, membership)}
     hidden |= _outside_cards(conn, rows, membership)
+    hidden |= _outside_requests(conn, rows, membership)
     hidden |= _outside_ticker(conn, rows, membership)
     hidden |= {f"watching:{seq}" for seq in watched_seqs(conn, rows, membership)}
     hidden |= {f"restricted:{seq}" for seq in restricted.readable_seqs(conn, rows, membership)}
@@ -830,6 +984,7 @@ def _owners_circles(conn: Connection, rows: Sequence[Any]) -> set[str]:
     """`circle:<seq>` for the jour fixe events of an owner's round or series (§20.7): a round
     is judged by the `config` it opened with, so it stays private after its series goes."""
     refs = {r.seq: _jour_fixe_ref(r) for r in rows if getattr(r, "seq", None) is not None}
+    refs.update(_tombstoned_request_rounds(conn, rows, refs))
     round_ids = {rid for rid, _ in refs.values() if rid}
     series_ids = {sid for rid, sid in refs.values() if sid and not rid}
     owners: set[str] = set()
@@ -855,6 +1010,36 @@ def _owners_circles(conn: Connection, rows: Sequence[Any]) -> set[str]:
         for seq, (rid, sid) in refs.items()
         if (rid and rid in owners) or (not rid and sid in owners)
     }
+
+
+def _tombstoned_request_rounds(
+    conn: Connection, rows: Sequence[Any], refs: dict[int, tuple[str | None, str | None]]
+) -> dict[int, tuple[str | None, str | None]]:
+    """The round of each redacted event about a request that a round filed (§20.6), read from
+    the request in one statement: the tombstone replaced the payload that named the round
+    (§8.5, §20.8), and it is never read through the see-all of owners and admins (§20.7)."""
+    asked: dict[int, str] = {}
+    for r in rows:
+        seq = getattr(r, "seq", None)
+        if (
+            seq is not None
+            and getattr(r, "redacted", False)
+            and getattr(r, "subject_type", None) == "request"
+            and getattr(r, "subject_id", None)
+            and refs.get(seq) == (None, None)
+        ):
+            asked[seq] = r.subject_id
+    if not asked:
+        return {}
+    rounds = {
+        request_id: (marker or {}).get("round_id")
+        for request_id, marker in conn.execute(
+            select(t.request.c.id, t.request.c.jour_fixe).where(
+                t.request.c.id.in_(set(asked.values())), t.request.c.jour_fixe.isnot(None)
+            )
+        )
+    }
+    return {seq: (rounds[rid], None) for seq, rid in asked.items() if rounds.get(rid)}
 
 
 def _outside_rounds(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
@@ -933,7 +1118,9 @@ def _names_team(audience: list[str], principal: str) -> bool:
 
 class CarriedRow:
     """A served agent's membership row as its bridge reads it (`Maity-For`, `for`, §2.3):
-    every column as the row has it, and as the reader's hidden windows those of the agent and
+    every column as the row has it but `trust`, which is the agent's without what `owner` and
+    `admin` add, as `access.Membership.trust` reads it, so that no read through a bridge
+    serves the admin team's see-all; and as the reader's hidden windows those of the agent and
     of the bridge's own membership (§6.2), so that a bridge reads nothing of a window it was
     hidden from by reading for an agent. Only `windows_of` reads `reader_windows`; the
     row's own `isolation_windows`, as the member view shows it, stays the agent's."""
@@ -945,15 +1132,24 @@ class CarriedRow:
         self._row = row
         self.reader_windows = own + [w for w in bridge_windows if w not in own]
 
+    @property
+    def trust(self) -> str:
+        return bridged_trust(self._row.trust)
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._row, name)
 
 
-def carried_row(row: Any, bridge_windows: Sequence[dict[str, int]]) -> Any:
-    """`row` as read through a bridge with these windows of its own; unchanged without any."""
+def bridged_trust(trust: str) -> str:
+    """A trust as a bridge's call for an agent holds it (§2.3): never `owner` or `admin`."""
+    return "member" if trust in SEE_ALL_TRUSTS else trust
+
+
+def carried_row(row: Any, bridge_windows: Sequence[dict[str, int]] = ()) -> Any:
+    """`row` as read through a bridge, with these windows of the bridge's own (`CarriedRow`)."""
     if isinstance(row, CarriedRow):
         row = row._row
-    return CarriedRow(row, bridge_windows) if bridge_windows else row
+    return CarriedRow(row, bridge_windows)
 
 
 def windows_of(membership: Any) -> list[dict[str, int]]:
@@ -1043,18 +1239,21 @@ def readable_by(
 ) -> bool:
     """§8.2: audience `all`, `member:<id>` or an instance of it, `role:<role>`, or one's
     own; owners and admins read every event of the project. `carried` is a bridge's read for
-    the agent (`Maity-For`, §2.3), which reads as the agent but never `CARRIED_EXCLUDED`, and
-    hides the bridge's own windows too (`windows_of`, §6.2)."""
+    the agent (`Maity-For`, §2.3), which reads as the agent without what `owner` and `admin`
+    add (`bridged_trust`) and never `CARRIED_EXCLUDED`, and hides the bridge's own windows too
+    (`windows_of`, §6.2). A `CarriedRow` is such a read whatever `carried` says."""
+    carried = carried or isinstance(membership, CarriedRow)
+    trust = bridged_trust(membership.trust) if carried else membership.trust
     if _isolated(membership):
         return False  # an isolated agent is left out of every audience (§6.2)
     if in_window(row, membership):
         return False  # as if it had never been a member then, whatever its trust (§8.2)
-    if membership.trust == OUTSIDE and not _outside_reads(row, principal, hidden, carried):
+    if trust == OUTSIDE and not _outside_reads(row, principal, hidden, carried):
         # An agent with trust `outside` reads, of what the rules below give it, only the
         # events of a card it reads now and of its own membership (§2.3 "Outside"), its own
         # events included: what it wrote on a card hides with the card.
         return False
-    if membership.trust == OUTSIDE and row.kind == "ticker":
+    if trust == OUTSIDE and row.kind == "ticker":
         # What the project's page shows, as its owner reads it from outside (§17.5, §16.9):
         # a decision on a card with a page of its own too, which names no `all`. An item
         # written while manual posts still held agents stays unread by an agent it held.
@@ -1076,7 +1275,7 @@ def readable_by(
     if row.kind == "ticker_subscription_changed":
         # The member's own business, and the human owners' and admins' (§17.12).
         return (row.payload or {}).get("member_id") == principal or (
-            membership.agent_id is None and membership.trust in SEE_ALL_TRUSTS
+            membership.agent_id is None and trust in SEE_ALL_TRUSTS
         )
     if row.kind in CARRIED_EXCLUDED and carried:
         # The rules an owner sets are for its own agent: a bridge serving it across owners
@@ -1113,13 +1312,13 @@ def readable_by(
                 and membership.trust == "owner"
             )
         )
-    if membership.trust in SEE_ALL_TRUSTS and f"circle:{row.seq}" not in hidden:
+    if trust in SEE_ALL_TRUSTS and f"circle:{row.seq}" not in hidden:
         return True  # an owner's jour fixe reaches only its own audience (§20.7)
     return (
         "all" in audience
         or _names_team(audience, principal)
         or f"watching:{row.seq}" in hidden
-        or bool(tokens_of(membership.trust, membership.role, membership.role_base) & set(audience))
+        or bool(tokens_of(trust, membership.role, membership.role_base) & set(audience))
     )
 
 
@@ -1142,6 +1341,7 @@ def read(
     only when it mentions `principal` and lies in that window; any other is passed over
     and does not count against `limit`. `carried`: a bridge's read for the agent
     (`readable_by`)."""
+    from maity_hub import mentions  # mentions counts its pings through this module
 
     def wanted(row: Any, hidden: frozenset[str]) -> bool:
         if (
@@ -1155,7 +1355,9 @@ def read(
             mentioned = (row.payload or {}).get("mentions") or []
             if window is None or row.seq <= window:
                 return False
-            if not any(m.get("member_id") == principal for m in mentioned):
+            # An `@all` mentions every participant it reached, the writer not (§8.6).
+            own = row.actor_membership == getattr(membership, "id", None)
+            if not mentions.reaches(mentioned, principal, row.audience, own=own):
                 return False
         return readable_by(row, membership, principal, hidden, carried=carried)
 
@@ -1202,6 +1404,7 @@ NON_WAKING = frozenset(
         "memory_added",
         "memory_deleted",
         "soul_changed",
+        "briefing_changed",  # the next resume carries the new text (§6.28)
         "request_claimed",  # a claim wakes nobody (§7)
         "request_action_used",  # the record of a proxy's call; its owner already said go (§2.3)
         "keep_the_why_acknowledged",  # the owner's and the admins' record only (§6.23)
@@ -1402,6 +1605,19 @@ def wakes(
         resolved = instance is not None and f"instance:{principal}#{instance}" in (
             row.audience or []
         )
+        from maity_hub import mentions  # mentions counts its pings through this module
+
+        if (
+            row.kind == "message"
+            and row.actor_membership != membership.id
+            and getattr(membership, "trust", None) != OUTSIDE  # in no group chat (§2.3)
+            and mentions.has_all(mentioned)
+            and f"member:{principal}" in (row.audience or [])
+        ):
+            # `@all` (§8.6) wakes each participant it reached as a mention of the agent
+            # would, not of an instance: the writer's team not, a waiting agent's token
+            # being `waiting:` (§9.6); a dormant instance returned above.
+            return True
         return row.kind == "message" and any(
             m.get("member_id") == principal
             and (

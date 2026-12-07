@@ -65,9 +65,20 @@ def test_a_held_long_poll_derives_again_only_when_something_moved(
     item = inbox_item(make_client, owner)
     start = bell(owner, limit=0)["next_after"]
     answers.clear()
+    began, opened = time.monotonic(), clock.rfc3339(clock.now())
     quiet = bell(owner, after=start, wait=2)
-    assert quiet["items"] == []
-    assert len(answers) == 2  # the first look and the last, none in between
+    assert time.monotonic() - began >= 1.9  # it held to the deadline
+    assert quiet["items"] == [] and "superseded" not in quiet
+    assert quiet["server_time"] > opened  # the deadline's time, not the opening's
+    # The opening answer alone: the deadline answers from its last look (tsk-03bdryjrp9bt).
+    assert len(answers) == 1
+    fresh = bell(owner, after=start)
+    assert (quiet["counts"], quiet["by_project"], quiet["sessions_rev"]) == (
+        fresh["counts"],
+        fresh["by_project"],
+        fresh["sessions_rev"],
+    )
+    assert bell(owner, after=quiet["next_after"])["items"] == []
 
     answers.clear()
     held: list[dict[str, Any]] = []
@@ -77,7 +88,29 @@ def test_a_held_long_poll_derives_again_only_when_something_moved(
     assert owner.post(f"{N}/read", {"ids": [item["id"]]}).status_code == 200
     waiter.join(timeout=10)
     assert held and held[0]["items"] == []
-    assert len(answers) == 3  # a read mark is movement: one more answer, then the last
+    # A read mark is movement: one more answer, which moves nothing an answer returns on, so
+    # the deadline answers from its last look.
+    assert len(answers) == 2
+
+
+def test_a_stopping_hub_derives_its_last_answer(
+    owner: flow.Human, answers: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stopping hub answers held calls from a fresh derivation, as before (tsk-03bdryjrp9bt):
+    its last look may lie a pause back."""
+    from maity_hub import longpoll
+
+    start = bell(owner, limit=0)["next_after"]
+    answers.clear()
+    monkeypatch.setattr(routes, "POLL", 30.0)
+    timer = threading.Timer(0.5, longpoll.stopping.set)
+    timer.start()
+    try:
+        bell(owner, after=start, wait=1)
+    finally:
+        timer.join()
+        longpoll.stopping.clear()
+    assert len(answers) == 2  # the opening and the last
 
 
 def test_the_stamp_moves_with_events_and_read_marks(

@@ -34,6 +34,7 @@ from maity_hub import (
     clock,
     events,
     forge_webhook,
+    image_tools,
     join_host,
     maintenance,
     net,
@@ -55,7 +56,7 @@ access = logging.getLogger("maity_hub.access")
 BODY_CAP = 64 * 1024
 # An uploaded logo, banner or avatar may be up to 1 MiB (docs/api.md §1.7, §11.2,
 # §6.10); past it the answer is `invalid` with `fields.body: too_large`, not 413.
-IMAGE_CAP = 1024 * 1024
+IMAGE_CAP = image_tools.CAP
 _IMAGE_UPLOAD = re.compile(
     r"^/api/v1/(projects/[^/]+/[^/]+/(logo|banner)|me/avatar|agents/[^/]+/avatar|orgs/[^/]+/avatar)$"
 )
@@ -93,7 +94,8 @@ HTML_HEADERS = (
 # chooses its own (the landing and legal pages, the pages with a token in their path).
 DEFAULT_REFERRER = (b"referrer-policy", b"same-origin")
 # The private Cache-Control a route may set instead of no-store: the project images
-# (images.HEADERS) and the avatars, revalidated on every use (avatars.HEADERS); and a reader's
+# (image_tools.HEADERS) and the avatars and attachments, revalidated on every use
+# (image_tools.NO_CACHE_HEADERS); and a reader's
 # own answer that names it so, as `GET /people/{handle}` (§6.27).
 ROUTE_CACHE = frozenset(
     {
@@ -171,7 +173,9 @@ class HubMiddleware:
         scope["state"]["on_join_host"] = on_join_host
         path = scope.get("path", "")
         public: bytes | None = None
-        if not on_join_host and scope.get("method") in ("GET", "HEAD"):
+        if on_join_host and scope.get("method") in ("GET", "HEAD") and path == join_host.ICON_PATH:
+            public = LANDING_FILES_CACHE  # the one file the join host answers (tsk-zm9q07tmsrc5)
+        elif not on_join_host and scope.get("method") in ("GET", "HEAD"):
             if PUBLIC_PATHS.fullmatch(path):
                 public = b"public, max-age=60"
             elif PUBLIC_AVATARS.fullmatch(path):

@@ -25,7 +25,7 @@ from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_instance_id
 from maity_hub.models import Strict
 from maity_hub.scopes import tokens_of
-from maity_hub.seen import ONLINE, presence_by_age
+from maity_hub.seen import ONLINE, latest_call, presence_by_age
 
 INSTANCE_PATTERN = re.compile(r"[2-9a-hjkmnp-z]{4,5}")
 BOUND = 1000  # the hub's bound of `max_instances`; its ceiling is in ceilings.py (§6.31)
@@ -288,29 +288,29 @@ def max_instances_limit(conn: Connection, member: Any, project: Any | None = Non
     return ceilings.resolve(conn, "max_instances", project, member.max_instances, owner), owner
 
 
-def refuse_over_quota(
-    conn: Connection, member: Any, adding: int = 1, caller_id: str | None = None
+def refuse_over_instances(
+    conn: Connection, member: Any, count: int, *, adding: int = 1, caller_id: str | None = None
 ) -> None:
-    """`instance_quota` with the quota details (§6.31) when the team would have more active
-    instances than `max_instances` in effect allows. The ceiling's value is shown to the
-    agent profile's owner, who sets the value; `caller_id` names the caller."""
-    from maity_hub import ceilings, namespace
+    """`instance_quota` with the quota details (§6.31) when `count` plus `adding` would pass
+    `max_instances` in effect for the agent membership `member`. A join and a pickup count
+    the active instances (`active_count`), a placement also those its placements wait for
+    (`placements.instances_held`): one ceiling however an instance comes about. The ceiling's
+    value is shown to the agent profile's owner, who sets the value; `caller_id` names the
+    caller."""
+    from maity_hub import ceilings
 
-    count = active_count(conn, member.id)
     project = conn.execute(select(t.project).where(t.project.c.id == member.project_id)).one()
     limit, owner = max_instances_limit(conn, member, project)
     if count + adding > limit.limit:
-        raise ApiError(
+        raise ceilings.refuse(
             409,
             "instance_quota",
-            "the team has as many instances as its rulebook allows",
-            ceilings.details(
-                limit,
-                count,
-                namespace.full_name(conn, project),
-                sees_ceiling=caller_id is not None and caller_id == owner,
-                member_id=member.agent_id,
-            ),
+            "the agent runs as many instances as its rulebook allows",
+            limit,
+            count,
+            namespace.full_name(conn, project),
+            sees_ceiling=caller_id is not None and caller_id == owner,
+            member_id=member.agent_id,
         )
 
 
@@ -395,12 +395,13 @@ def resolve(
 
 def presence(last_used_at: datetime | None, live: bool, listening: bool) -> str:
     """One instance's presence by the table of §5.3; the membership's pause is applied
-    by the caller. Every call writes `last_used_at`, so it is the latest call itself."""
+    by the caller. `last_used_at` is written at most once every `SEEN_EVERY` (§2.4), so the
+    instance's latest call is read from `latest_call`: never away or offline early."""
     if listening:
         return "online"
     if not live or last_used_at is None:
         return "offline"
-    return presence_by_age(clock.now() - last_used_at)
+    return presence_by_age(clock.now() - latest_call(last_used_at))
 
 
 def views(
@@ -686,7 +687,7 @@ def round_robin(conn: Connection, member: Any) -> str | None:
         if session is not None and session.id in heard:
             return True
         seen = c.last_used_at
-        return session is not None and seen is not None and now - seen <= ONLINE
+        return session is not None and seen is not None and now - latest_call(seen) <= ONLINE
 
     chosen: str = next((c for c in order if online(c)), order[0]).instance
     conn.execute(
@@ -752,6 +753,9 @@ def team_wakes(
         if m.wake == "lead":
             chosen[m.agent_id] = [c.instance for c in mine if c.instance == m.lead_instance]
             continue
+        # Idle longest by the stored last use, written at most once a minute (§2.4, §6.18):
+        # two instances that called within the same minute are ordered by the write each
+        # made, not by their latest calls (`jourfixe.rounds.selected_instance` likewise).
         free = min(
             mine,
             key=lambda c: (claims.get((m.id, c.instance), 0), c.last_used_at or c.created_at),
@@ -873,13 +877,9 @@ def _set_team(conn: Connection, target: Any, team: TeamIn, caller: Caller) -> No
     if "max_instances" in values:
         from maity_hub import ceilings
 
-        project = conn.execute(select(t.project).where(t.project.c.id == target.project_id)).one()
-        owner = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-        ).scalar_one()
-        cap = ceilings.ceiling(conn, "max_instances", project, owner)
+        cap = max_instances_limit(conn, target)[0].ceiling
         if values["max_instances"] > cap.value:
-            raise ceilings.above_ceiling("team.max_instances", cap)
+            raise ceilings.above_ceiling({"team.max_instances": "above_ceiling"}, cap.value)
     if "lead_instance" in given:
         if team.lead_instance is not None:
             if not INSTANCE_PATTERN.fullmatch(team.lead_instance):

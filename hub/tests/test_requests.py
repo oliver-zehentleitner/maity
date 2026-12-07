@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import avatar_generated, avatars, clock, images
+from maity_hub import avatar_generated, avatars, clock, image_tools
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
@@ -21,6 +21,7 @@ REQUEST_KEYS = {
     "held",  # §7, §9.6: the agents of other owners it is held for, [] when none
     "claim_request_id",  # §6.5: the lapse's decision only, null otherwise
     "claim_notice",  # §6.5: the outside owner's notice only, null otherwise
+    "has_proposal",  # §7: true when it carries a proposal (§19), never the proposal itself
     "id",
     "class",
     "title",
@@ -801,4 +802,4 @@ def test_a_listing_costs_its_page_not_every_request(
 
 def generated(agent_id: str) -> str:
     """The `avatar_url` of an agent's generated picture (§6.10)."""
-    return avatars.url_of(agent_id, images.etag(avatar_generated.draw(agent_id)))
+    return avatars.url_of(agent_id, image_tools.etag(avatar_generated.draw(agent_id)))

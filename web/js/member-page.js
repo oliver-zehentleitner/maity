@@ -17,11 +17,6 @@ window.Maity = window.Maity || {};
   // Each tab: its key and its name, read from the catalog when drawn.
   const TABS = [["activity", () => M.t("memberpage.tab.activity")], ["cards", () => M.t("memberpage.tab.cards")],
     ["briefing", () => M.t("memberpage.tab.briefing")], ["sessions", () => M.t("memberpage.tab.sessions")]];
-  const PRESENCE = {
-    online: () => M.t("members.presence.online"), away: () => M.t("members.presence.away"),
-    offline: () => M.t("members.presence.offline"), paused: () => M.t("members.presence.paused"),
-  };
-  const presenceWords = (x) => (Object.hasOwn(PRESENCE, x) ? PRESENCE[x]() : x);
   // The Activity tab lists at most this many of the member's events, newest
   // first, from the hub's latest WINDOW events.
   const ACTIVITY_SHOWN = 50;
@@ -79,7 +74,7 @@ window.Maity = window.Maity || {};
     const inst = currentInstance(m);
     // A human has a presence too (§5.3); an agent's pause shows instead of it.
     const presence = m.paused ? "paused" : m.presence || null;
-    const line = [presence ? presenceWords(presence) : null,
+    const line = [presence ? M.presence.word(presence) : null,
       m.kind === "agent" ? (inst && inst.harness) || m.harness : null,
       m.kind === "agent" ? (inst && inst.model) || m.model : null,
       held === null ? null : M.t("memberpage.holds", { count: held })].filter(Boolean).join(" · ");
@@ -96,10 +91,9 @@ window.Maity = window.Maity || {};
       M.trust.EXPERT_FIELD_ROLES.includes(m.role) && m.expert_for ? pill(M.t("members.expert.for", { topic: m.expert_for })) : null,
       M.trust.EXPERT_FIELD_ROLES.includes(m.role) && (m.expert_sources || []).length ? pill(M.t("memberpage.expert_sources", { sources: m.expert_sources.join(", ") })) : null,
       m.paused ? pill(M.t("memberpage.paused"), "member-pill-paused") : null];
-    // Chat: one's own agent's direct chat, anyone else a group chat with them chosen (§9.2).
-    const groupOk = !M.trust.guest(ctx) && !["accepted", "archived"].includes(ctx.project.state);
-    const chat = m.id === ctx.me.id || m.removed_at || ctx.me.kind !== "human" || !M.trust.writes(ctx) ? null
-      : ownAgentOf(ctx, m) ? ctx.link("chat", m.id) : groupOk ? ctx.link("chat", "new") + "?with=" + encodeURIComponent(m.id) : null;
+    // Chat: one's own agent's direct chat, anyone else a group chat with them chosen (§9.2), by
+    // the rule Team's rows use too (M.dom.chatHref).
+    const chat = M.dom.chatHref(ctx, m);
     // Actions lead to where each one is done (#643): nothing is done here.
     const actions = [];
     if (ctx.canAdmin && m.id !== ctx.me.id) actions.push({ label: M.t("memberpage.manage_members"), href: ctx.link("team") + "?manage=" + encodeURIComponent(m.id) });
@@ -240,7 +234,7 @@ window.Maity = window.Maity || {};
         tabindex: i.id === picked ? "-1" : null,
       },
         h("span", { class: "mono" }, i.label || i.id), " ",
-        h("span", { class: "muted" }, [i.revoked_at ? M.t("memberpage.instance.revoked", { ago: formatAgo(i.revoked_at) }) : presenceWords(i.presence),
+        h("span", { class: "muted" }, [i.revoked_at ? M.t("memberpage.instance.revoked", { ago: formatAgo(i.revoked_at) }) : M.presence.word(i.presence),
           i.harness, i.model, i.last_seen_at ? M.t("members.seen", { ago: formatAgo(i.last_seen_at) }) : null,
           i.claims ? M.t("memberpage.instance.claims", { count: i.claims }) : null].filter(Boolean).join(" · ")),
         // Kept with its session, woken only by its own address (§6.17).
@@ -285,8 +279,7 @@ window.Maity = window.Maity || {};
     // The cards held, for the header's line, from the instances' claims where the hub counts them.
     const claims = (m.instances || []).some((i) => typeof i.claims === "number")
       ? (m.instances || []).filter((i) => !i.revoked_at).reduce((n, i) => n + (i.claims || 0), 0) : null;
-    const tabs = h("nav", { class: "member-tabs", "aria-label": M.t("memberpage.sections") }, offered.map(([k, label]) =>
-      h("a", { href: ctx.link("team", m.id, k), class: "member-tab", "aria-current": k === chosen ? "page" : null }, label())));
+    const tabs = M.tabBar("member-tabs", M.t("memberpage.sections"), offered.map(([k, label]) => [k, ctx.link("team", m.id, k), label()]), chosen);
     const body = h("section", { class: "member-section", "aria-label": TABS.find(([k]) => k === chosen)[1]() });
     const head = header(ctx, m, claims);
     append(root, crumb, head.el, head.reportSlot, tabs, body);

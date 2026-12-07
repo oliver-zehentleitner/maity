@@ -24,7 +24,7 @@ window.Maity = window.Maity || {};
     get use_direct() { return M.t("group.refused.use_direct"); },
   };
   function said(err) {
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     const why = fields && (fields.participants || fields.member_id);
     if (why) return { message: Object.hasOwn(REFUSED, why) ? REFUSED[why] : why };
     if (err.code === "project_closed") return { message: M.t("group.refused.project_closed") };
@@ -152,8 +152,7 @@ window.Maity = window.Maity || {};
         const at = all.findIndex((m) => m.seq === msg.seq);
         if (at >= 0) all[at] = Object.assign({}, all[at], { body: null, redacted: true, redaction: { by: ctx.me.id, reason }, verdicts: [] });
         redraw();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("group.redact.done")));
+        status.ok(M.t("group.redact.done"));
       } catch (err) {
         status.fail(M.t("group.redact.failed"), err.code === "forbidden" ? { message: M.t("group.redact.forbidden") } : err);
       }
@@ -316,15 +315,24 @@ window.Maity = window.Maity || {};
     // An agent of another owner than a side in the chat waits for its owner's yes (§9.6, "Waiting"):
     // `waiting_for` names the human of each side it waits for, [] or missing once admitted.
     const waitsFor = (p) => (p.kind === "agent" && Array.isArray(p.waiting_for) ? p.waiting_for : []);
+    const agentWaiting = (p) => M.tn("group.people.agent_waiting", { member: M.dom.memberRef(ctx, p.member_id),
+      sides: listed(waitsFor(p).map((id) => M.dom.memberRef(ctx, id))) });
     const people = () => h("p", { class: "muted group-people-line" }, M.tn("group.people.in", {
       people: listed(view.participants.map((p) => (p.kind !== "agent" ? M.dom.memberRef(ctx, p.member_id)
-        : waitsFor(p).length ? M.tn("group.people.agent_waiting", { member: M.dom.memberRef(ctx, p.member_id),
-          sides: listed(waitsFor(p).map((id) => M.dom.memberRef(ctx, id))) })
+        : waitsFor(p).length ? agentWaiting(p)
           : M.tn("group.people.agent", { member: M.dom.memberRef(ctx, p.member_id) })))) }));
-    // One's own waiting agents: the yes is one's own, in the inbox (§9.6, "The request").
+    // A phone hides the In it: line (tsk-fnch2yxp2kk1), so there the waiting agents alone stand in a
+    // warning of their own; the stylesheet shows it at phone width only (tsk-v8z45qae5627).
+    const waitingOnly = () => {
+      const waiting = view.participants.filter((p) => waitsFor(p).length);
+      return waiting.length ? h("p", { class: "flag group-waiting-only", role: "note" }, M.tn("group.people.waiting_only", {
+        agents: listed(waiting.map(agentWaiting)) })) : null;
+    };
+    // One's own waiting agents: the yes is one's own, in the inbox (§9.6, "The request"). A warning, not a
+    // hint: until the yes they read nothing of the chat (the maintainer, tsk-v8z45qae5627).
     const ownWaiting = () => {
       const mine = view.participants.filter((p) => p.owner_id === ctx.me.id && waitsFor(p).length);
-      return mine.length ? h("p", { class: "hint group-waiting", role: "note" }, M.tn("group.people.your_waiting", {
+      return mine.length ? h("p", { class: "flag group-waiting", role: "note" }, M.tn("group.people.your_waiting", {
         agents: listed(mine.map((p) => M.dom.memberRef(ctx, p.member_id))),
         inbox: h("a", { href: "/all" }, M.t("group.people.your_waiting_inbox")) })) : null;
     };
@@ -366,8 +374,7 @@ window.Maity = window.Maity || {};
         }
         if (after) { after(); return; }
         await refreshView();
-        status.done();
-        append(status.el, h("span", { class: "ok" }, done));
+        status.ok(done);
         status.el.focus();
       };
       if (manager()) {
@@ -430,7 +437,8 @@ window.Maity = window.Maity || {};
       // Read from the view each time: someone added in place is reachable at once.
       hintMention = () => {
         const handles = new Set(view.participants.map((p) => p.handle));
-        const outside = parts.shortMentions(text.value).filter((hd) => !handles.has(hd));
+        // @all is no handle here: it mentions everyone in the chat (§8.6), never a name to check.
+        const outside = parts.shortMentions(text.value).filter((hd) => hd !== "all" && !handles.has(hd));
         clear(hint);
         hint.hidden = !outside.length;
         if (outside.length) append(hint, M.t("group.compose.outside", { handle: outside[0] }));
@@ -472,8 +480,12 @@ window.Maity = window.Maity || {};
       compose = h("form", { class: "compose", onsubmit: sendIt });
       append(compose,
         parts.composeHead(compose, text, h("label", { for: "chat-text" }, M.tn("group.compose.label", { keys: h("span", { class: "visually-hidden" }, M.t("group.compose.keys", { keys: M.dom.SEND_KEYS })) }))),
-        // Only the participants: a group chat resolves a mention against them alone (§8.6).
-        text, M.projectMentionPicker(ctx, text, { allowed: (m) => view.participants.some((p) => p.member_id === m.id), onPick: typedInChat }), hint, files ? files.el : null, parts.actionRow(files, button, meat, status));
+        // Only the participants: a group chat resolves a mention against them alone (§8.6),
+        // and @all beside them, which mentions every one of them.
+        text, M.projectMentionPicker(ctx, text, { allowed: (m) => view.participants.some((p) => p.member_id === m.id), onPick: typedInChat, everyone: true }), hint, files ? files.el : null, parts.actionRow(files, button, meat, status));
+      // Files dropped onto the composer go the chooser's way (js/attachments.js); a drop that is
+      // taken opens a folded composer as a quote does (js/chat.js composeHead).
+      if (files) files.dropOnto(compose, () => { if (text.composeOpen) text.composeOpen(); });
     }
 
     const heading = h("h2", { class: "group-title", tabindex: "-1" }, titleOf());
@@ -484,7 +496,7 @@ window.Maity = window.Maity || {};
       const had = document.activeElement && head.contains(document.activeElement) ? document.activeElement.id : null;
       heading.textContent = titleOf();
       pane.setAttribute("aria-label", M.t("group.pane", { title: titleOf() }));
-      append(clear(head), people(), ownWaiting(), observers(), manage());
+      append(clear(head), people(), waitingOnly(), ownWaiting(), observers(), manage());
       const again = had && Array.from(head.querySelectorAll("input, select, button")).find((e) => e.id === had);
       if (again) again.focus();
       hintMention();

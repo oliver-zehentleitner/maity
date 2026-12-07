@@ -567,8 +567,9 @@ A tag `v<version>` runs `release-hub.yml` beside `publish-image.yml`, so
 one tag gives the package and the image the same version. The workflow
 stops unless the tag names the version in `hub/pyproject.toml`, which
 is the only place it is written (`__version__` reads the package
-metadata). Versions are pre-releases (`0.1.0a1`, …) before the beta, as
-the CLI's are. As in the CLI's release, a `check` job (which ran the
+metadata). Versions were pre-releases (`0.1.0a1`, …) up to 0.1.0, as
+the CLI's were; after 0.1.0 only final versions ship (the root context's
+entry 3c7cf11d-3633-4476-9862-71440d25c437). As in the CLI's release, a `check` job (which ran the
 hub's checks with the hashed dev lock until 2026-11-09 and now holds the
 tag to ci's result on its commit and to a green hub-mariadb run on a
 commit of main with the same hub files, the entry
@@ -673,7 +674,7 @@ then `make lock`; a `lock-upgrade` alone no longer moves hatchling.
 
 **Id:** 1555765c-85df-41a5-9929-2ee3479ce1fc
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-9xqcg0n6f7g7 (the maintainer, 2026-11-10, from deploy 6 on, relayed by the team lead; the Helm `appVersion` in the same bump and redoing the fold before the final MERGE-READY set by the team lead); the maintainer's answer to req-k3acfg3wva0g, 2026-11-10 (fold the changelog at every release); the log of the `v0.1.0a1` run of publish-image (job 129086565903); `.github/workflows/publish-image.yml`; `hub/pyproject.toml`, `deploy/helm/maity-hub/Chart.yaml`, `hub/README.md` § Releases
 **Revisit when:** a deploy runs an image no tag built, the deploy stops being a manual step on the maintainer's command, or the hub reaches its beta and leaves the `0.1.0aN` pre-releases
@@ -686,7 +687,8 @@ publishes `maity-hub` on PyPI, with the image's version. Each deploy goes
 through the same steps:
 
 1. A pull request raises `version` in `hub/pyproject.toml` to the next
-   pre-release. It also raises `appVersion` in the Helm chart to match,
+   pre-release (after 0.1.0: the next final version, the root context's
+   entry 3c7cf11d-3633-4476-9862-71440d25c437). It also raises `appVersion` in the Helm chart to match,
    together with the chart's own `version`, and folds `changelog.d/` into
    `CHANGELOG.md` with `tools/changelog.py release <version>` in a commit of
    its own. That pull request is the last merge before the deploy, and the
@@ -767,3 +769,50 @@ keeps the list in one place for both targets.
 - A second, sdist-only `force-include` table in `pyproject.toml`: the
   wheel's table would still name `../` paths, which the unpacked sdist
   does not have.
+
+## The kind smoke's PostgreSQL is ready only over TCP, and the smoke waits until psql reaches its socket
+
+**Id:** e4784670-e8f7-4fb5-8fe1-343273a775d2
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gwf46fr5kj8p; CI's `helm` job on PR #2341 (run 46759512259, 2026-12-01 22:58Z): the rollout done at 22:58:23.83 and the first `psql` failing at 22:58:24.02 with "connection to server on socket … failed: No such file or directory"; `deploy/helm/kind-smoke.sh`
+**Revisit when:** the postgres image's entrypoint stops running a socket-only server for its init, or the smoke runs PostgreSQL some other way (a chart, an operator)
+**See:** packaging.md#the-chart-pulls-by-digest-by-default-a-tag-is-an-explicit-opt-in — b62d9e4a-3c17-4a8f-9e50-d4a1f7c28b93 — as of 2026-12-02
+
+The smoke's PostgreSQL Deployment is ready when `pg_isready -h 127.0.0.1`
+answers, over TCP. After the rollout, the smoke runs `psql -c 'SELECT 1'`
+in the pod over the socket, 2 s apart, before its first real `psql`. No
+new attempt starts after 60 s of elapsed time (bash `SECONDS`). Each
+attempt runs under `timeout -k 5 10` and the log fetch on the way out
+under `timeout -k 5 15`: TERM at the deadline, KILL 5 s later, so a stuck
+or TERM-deaf `exec` or `psql` cannot hold the job. The readiness
+section, its diagnostic included, ends within about 97 s (60 s of tries,
+then at most a 2 s sleep, a 15 s attempt and 20 s of logs); on failure
+it says so and prints the pod's last 40 log lines (review A3121).
+
+**Reason:** the postgres image's entrypoint first runs a temporary server
+for its init that listens on the socket only, then stops it and starts
+the real one. A readiness probe over the socket can pass against the
+temporary server, and the next `psql` lands in the gap, with no socket.
+The temporary server never listens on TCP, so a TCP probe is ready only
+for the real server. That this is the cause is inferred from the timing
+and the error, not seen in a log of the failing run. The loop guards the
+same `psql` path the roles use, so a cause other than the init restart
+still waits instead of failing the job.
+
+**Rejected alternatives:**
+- A fixed `sleep` after the rollout: either too short on a slow runner or
+  wasted on a fast one.
+- The bounded loop alone, with the socket probe kept: the rollout would
+  still finish against the temporary server, and the loop would carry
+  every such run.
+- Retrying the roles' `psql` itself: it is not idempotent to retry blindly
+  after a partial run, and a failure would read like a script error.
+- A count of attempts as the bound (the first version): it bounds only
+  attempts that return, so one stuck `exec` could hold the whole CI job
+  without the diagnostic, and thirty quick failures were 58 s, not the
+  60 s the message named (review A3121).
+- `timeout` with TERM alone (the second version): a process that ignores
+  TERM keeps `timeout` waiting, so the bound did not hold (A3121's
+  closure round).

@@ -18,10 +18,10 @@ from datetime import timedelta
 from typing import Protocol
 
 from sqlalchemy import Engine, update
-from sqlalchemy.dialects import postgresql
 
 from maity_hub import listening
 from maity_hub import tables as t
+from maity_hub.db import insert_ignoring_duplicates
 
 log = logging.getLogger(__name__)
 
@@ -51,9 +51,8 @@ def _take(engine: Engine, name: str, interval: float, pod: str) -> bool:
         ).first()
         if taken is None:  # RETURNING, not `rowcount`: as in `auth.nonces`
             taken = conn.execute(
-                postgresql.insert(t.worker_run)
+                insert_ignoring_duplicates(conn, t.worker_run)
                 .values(name=name, started_at=now, pod=pod, lease_until=now + LEASE)
-                .on_conflict_do_nothing()
                 .returning(t.worker_run.c.name)
             ).first()
     return taken is not None

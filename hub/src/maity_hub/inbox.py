@@ -163,6 +163,55 @@ def is_asker(request: Any, mine: Membership) -> bool:
     return mine.id in (request.asked_by, request.on_behalf_of)
 
 
+# The classes an agent with trust `outside` asks its own owner (§7, "An outside asker"): a
+# `contract` goes to the project's arbiter, never to an outsider, so it is refused.
+OUTSIDE_CLASSES = ("decision", "info", "consent")
+
+# The columns an outside ask leaves empty (§7, "An outside asker"): not filed by the hub, asked
+# in its own name, no proposal, placement, organisation, takeover or claim notice.
+# `outside_ask_shape` and `request_sql.outside_ask_shape` both read this one list.
+OUTSIDE_ASK_EMPTY = (
+    "filed_by", "on_behalf_of", "proposal", "placement_id", "org_id", "takeover_id",
+    "claim_notice", "claim_request_id",
+)  # fmt: skip
+
+
+def outside_ask_shape(request: Any) -> bool:
+    """The row's shape `create_request` gives an outside agent's ask alone, whoever asked it:
+    personal, to the owner of an agent profile, and every column of `OUTSIDE_ASK_EMPTY` empty.
+
+    `request_sql.outside_ask_shape` restates this: a change here is a change there."""
+    return (
+        bool(request.personal)
+        and request.to_kind == "profile_owner"
+        and all(getattr(request, name) is None for name in OUTSIDE_ASK_EMPTY)
+    )
+
+
+def outside_ask(request: Any, mine: Membership) -> bool:
+    """`mine`, a membership with trust `outside`, asked `request` of its own owner (§7, "An
+    outside asker"): the one kind of request such an agent reads or withdraws, on the project's
+    routes and in its resume packet. Decided by the row's shape alone (`outside_ask_shape`),
+    to the owner of the asking profile and asked by this membership. A membership of any other
+    trust, and any other request, is no outside ask (fail closed).
+
+    `request_sql.outside_ask` restates this for the events (`events._outside_requests`): a
+    change here is a change there. The owner's `by_project` count
+    (`notifications.listing._open_personal`) takes the shape alone
+    (`request_sql.outside_ask_shape`) and matches by the profile, not by `mine`: it counts what
+    the owner's dashed tab lists, the asks of a profile whose current membership there the
+    outsider reads (tsk-7bdmppqfma8r)."""
+    from maity_hub.scopes import OUTSIDE
+
+    return (
+        getattr(mine.row, "trust", None) == OUTSIDE
+        and outside_ask_shape(request)
+        and request.to_profile is not None
+        and request.to_profile == mine.principal_id
+        and request.asked_by == mine.id
+    )
+
+
 def owners_alone(conn: Connection, requests: Iterable[Any]) -> set[str]:
     """The ids among `requests` filed from an owner's round (§20.6, §20.7): `requests:answer`
     opens none of them, only its asker and its addressee see it. The round is judged by the

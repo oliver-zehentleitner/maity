@@ -24,6 +24,7 @@ from maity_hub import (
     render,
 )
 from maity_hub import tables as t
+from maity_hub.frame import STYLE, FrameInputs
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_email_sign_in import ask, mail, setup
@@ -262,7 +263,7 @@ PINNED = (
 def test_every_mail_link_page_answers_the_pinned_policy_and_its_sheets_load_under_it(
     make_client: ClientFactory, method: str, path: str
 ) -> None:
-    fallback = base64.b64encode(hashlib.sha256(render.STYLE.encode()).digest()).decode()
+    fallback = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
     assert PINNED.format(fallback=fallback) == render.DOOR_CSP
     client = make_client(mail=mail_hub().mail)
     response = getattr(client, method)(path)
@@ -376,7 +377,7 @@ def test_the_dead_sign_in_link_stands_in_the_frame_in_the_browsers_language(
 def test_a_door_page_without_the_stylesheets_carries_the_style_its_policy_allows(
     monkeypatch: pytest.MonkeyPatch, migrated: Engine
 ) -> None:
-    digest = base64.b64encode(hashlib.sha256(render.STYLE.encode()).digest()).decode()
+    digest = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
     assert f"style-src 'self' 'sha256-{digest}';" in render.DOOR_CSP
     assert "unsafe-inline" not in render.DOOR_CSP and "script-src" not in render.DOOR_CSP
     assert "form-action 'self'" in render.DOOR_CSP
@@ -387,10 +388,10 @@ def test_a_door_page_without_the_stylesheets_carries_the_style_its_policy_allows
         lang="en",
         title="t",
         content="<h1>t</h1>",
-        inputs=render.FrameInputs(setting, served, None),
+        inputs=FrameInputs(setting, served, None),
         accept_language=None,
     )
-    assert f"<style>{render.STYLE}</style>" in page and "<link" not in page
+    assert f"<style>{STYLE}</style>" in page and "<link" not in page
 
 
 def test_the_join_page_in_a_browser_stands_in_the_frame_on_the_public_host(

@@ -1,6 +1,6 @@
 """docs/api.md §16.9, "A report link": the pages of a project and its views, a card, an agent and a
 person carry under their title a link Report to the sign-in, whose way back is the same address
-with `?report`; a person's agents page carries none."""
+with `?report`. An organisation's page carries none (§16.9)."""
 
 from __future__ import annotations
 
@@ -70,6 +70,25 @@ def test_a_person_and_an_agent_carry_it(world: World) -> None:
         handle = conn.execute(select(t.agent_profile.c.handle)).scalar_one()
     path = f"/maintainer/agents/{handle}"
     assert row(path, "agent") in page(world, path)
+
+
+def test_an_organisation_page_carries_none_while_its_owner_page_does(world: World) -> None:
+    """An organisation is no report target yet (§16.9, "A report link"; §16.8): its served page
+    has no report row, no link to the sign-in that comes back with `?report`, in any form."""
+    made = world.owner.post("/orgs", {"handle": "acme-inc", "display_name": "Acme Inc"})
+    assert made.status_code == 201, made.text
+    assert world.owner.patch("/orgs/acme-inc", {"public_page": "on"}).status_code == 200
+    data = world.anyone.get("/api/v1/public/pages/acme-inc")
+    assert data.status_code == 200, data.text
+    assert data.json()["kind"] == "organisation_page"
+    text = page(world, "/acme-inc")
+    assert '<p class="eyebrow">acme-inc</p><h1>Acme Inc</h1>' in text  # the organisation's page
+    assert row("/acme-inc", "organisation") not in text
+    for marker in ("report-row", "report-open", "report-slot", "Sign in to report", "%3Freport"):
+        assert marker not in text, marker
+    # The same reader on the same hub finds it on the page of the person who owns the
+    # organisation (pinned with its place in test_a_person_and_an_agent_carry_it).
+    assert row("/maintainer", "person") in page(world, "/maintainer")
 
 
 def test_the_link_is_no_part_of_the_page_description(world: World) -> None:

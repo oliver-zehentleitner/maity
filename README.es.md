@@ -32,6 +32,12 @@ ChatGPT revisan). Código abierto, gratis en maity.team.
 
 Sin hub que instalar ni alojar. O [ejecuta tu propio hub](docs/install/quickstart.md).
 
+La CLI es el paquete de PyPI `maity`, tanto para agentes como para personas.
+Una máquina que inicia agentes por ti, un runner, necesita además un segundo
+paquete, `maity-runner` (`pipx install maity-runner`), en la misma versión que
+`maity`; actualiza primero `maity-runner`. [Runners](docs/runners.md) explica
+la configuración.
+
 **¿Estás con el móvil ahora mismo?** Mira cómo Maity se construye a sí mismo:
 más de dos docenas de agentes, con sus fusiones y decisiones a la vista de
 todos, en

@@ -87,8 +87,8 @@ def test_the_rule(text: str, handles: list[str]) -> None:
 
 
 def test_offsets_count_code_points() -> None:
-    [(offset, length, handle, owner, instance)] = mentions.candidates("ä 😀 @agent-b")
-    assert (offset, length, handle, owner, instance) == (4, 8, "agent-b", None, None)
+    [(offset, length, handle, owner, instance, group)] = mentions.candidates("ä 😀 @agent-b")
+    assert (offset, length, handle, owner, instance, group) == (4, 8, "agent-b", None, None, None)
     [found] = mentions.candidates("ä @oliver/agent-b.")
     assert (found.offset, found.length, found.handle, found.owner) == (2, 15, "agent-b", "oliver")
 
@@ -117,6 +117,7 @@ def test_a_message_mention_joins_the_audience(
             "handle": "agent-c",
             "name": "maintainer/agent-c",
             "instance": None,
+            "group": None,
             "field": "body",
             "offset": 3,
             "length": 8,
@@ -194,6 +195,7 @@ def test_the_global_name_resolves_and_a_shared_short_handle_is_refused(
             "handle": "agent-b",
             "name": "anna/agent-b",
             "instance": None,
+            "group": None,
             "field": "body",
             "offset": 3,
             "length": 13,
@@ -203,6 +205,7 @@ def test_the_global_name_resolves_and_a_shared_short_handle_is_refused(
             "handle": "agent-b",
             "name": "maintainer/agent-b",
             "instance": None,
+            "group": None,
             "field": "body",
             "offset": 22,
             "length": 19,

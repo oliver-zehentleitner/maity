@@ -323,16 +323,44 @@ def pr_number(card: Any) -> Any:
     return ((card.report or {}).get("pr") or {}).get("number")
 
 
-def naming_pr(conn: Connection, project_id: str, number: int) -> list[Any]:
+def naming_pr(
+    conn: Connection, project_id: str, number: int, *where: ColumnElement[bool]
+) -> list[Any]:
     """The cards of the project whose current report names the pull request `number`, any
-    status. The report is JSON on the card and is compared in Python: `pr.number` is only
-    bounded below (`PullRequestIn`), so a cast to an integer column in SQL could fail on
-    PostgreSQL for one stored number and refuse every lookup of the project, and a text
-    comparison differs on SQLite, whose `json_extract` answers a number."""
+    status, among those `where` lets through (decided in the statement that reads them, as
+    `public_cards.outside_clause` requires). The report is JSON on the card and is compared
+    in Python: `pr.number` is only bounded below (`PullRequestIn`), so a cast to an integer
+    column in SQL could fail on PostgreSQL for one stored number and refuse every lookup of
+    the project, and a text comparison differs on SQLite, whose `json_extract` answers a
+    number."""
     rows = conn.execute(
-        select(t.card).where(t.card.c.project_id == project_id, t.card.c.report.is_not(None))
+        select(t.card).where(
+            t.card.c.project_id == project_id, t.card.c.report.is_not(None), *where
+        )
     )
     return [row for row in rows if pr_number(row) == number]
+
+
+def pr_observation(conn: Connection, project_id: str, number: int) -> dict[str, Any]:
+    """The probe's stored read of the project's pull request `number`, `{}` when there is
+    none."""
+    data = conn.execute(
+        select(t.forge_observation.c.data).where(
+            t.forge_observation.c.project_id == project_id,
+            t.forge_observation.c.kind == "pr",
+            t.forge_observation.c.ref == str(number),
+        )
+    ).scalar()
+    return dict(data or {})
+
+
+def pr_names_card(conn: Connection, card: Any, number: int) -> bool:
+    """Whether the forge shows the pull request `number` as the card's own: the probe's
+    stored read of it names the card in its title or body (`forge.card_ids`), the tie a merge
+    needs before it closes a card (`merged._not_its_own`, §6.6). No stored read, or one from
+    before the hub kept the card ids, names no card."""
+    named = pr_observation(conn, card.project_id, number).get("card_ids")
+    return isinstance(named, list) and card.id.lower() in named
 
 
 def refuse_same_team_review(mine: Membership, card: Any) -> None:

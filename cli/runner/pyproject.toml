@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "maity-runner"
 # One version with `maity`, pinned exactly below: the runner uses maity's own modules
 # (tests/test_runner_package.py and release-cli.yml hold the four places equal).
-version = "0.1.0a20"
+version = "0.1.0"
 description = "The Maity runner: starts and stops agents on placements, on this machine or over SSH."
 readme = "README.md"
 license = "MIT"
@@ -14,9 +14,9 @@ requires-python = ">=3.11"
 authors = [{ name = "Oliver Zehentleitner" }]
 maintainers = [{ name = "Oliver Zehentleitner" }]
 # Standard library only, as maity: the runner adds nothing but maity itself, at its version.
-dependencies = ["maity==0.1.0a20"]
+dependencies = ["maity==0.1.0"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Programming Language :: Python :: 3",
     "Environment :: Console",
     "Operating System :: POSIX",

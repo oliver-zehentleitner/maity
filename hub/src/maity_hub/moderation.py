@@ -3,7 +3,9 @@
 The instance admin gets exactly the authority the action needs over exactly the reported
 target. The hub makes the change as actor `{kind: "moderation", report_id}` and writes the
 event the change would write anyway. `hide` and `remove` leave a hold on the target that
-ordinary writes cannot undo; `suspend` stops an account until the operator lifts it.
+ordinary writes cannot undo; `suspend` stops an account until the operator lifts it. On a
+project of an organisation `suspend` marks the organisation instead, with a hold that `dismiss`
+lifts as every hold (hub/context/orgs.md b0e24313).
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.auth import email_links, revocation, sessions
-from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import ApiError
 from maity_hub.events import Actor, lock_project
 from maity_hub.forge import Forge
 from maity_hub.notifications import records
@@ -75,15 +77,17 @@ def holds_of(conn: Connection, target_type: str, ids: list[str]) -> dict[str, di
         .where(h.target_type == target_type, h.target_id.in_(ids))
         .order_by(h.at, h.report_id)
     ):
-        found[row.target_id] = {"action": row.action, "report_id": row.report_id, "at": ts(row.at)}
+        found[row.target_id] = _hold_view(row)
     return found
+
+
+def _hold_view(row: Any) -> dict[str, Any]:
+    return {"action": row.action, "report_id": row.report_id, "at": ts(row.at)}
 
 
 def view(row: Any | None) -> dict[str, Any] | None:
     """`moderation` in a held target's view (§16.8)."""
-    if row is None:
-        return None
-    return {"action": row.action, "report_id": row.report_id, "at": ts(row.at)}
+    return None if row is None else _hold_view(row)
 
 
 def held() -> ApiError:
@@ -95,10 +99,20 @@ def held() -> ApiError:
     )
 
 
+def stands(conn: Connection, target_type: str, target_id: str, *actions: str) -> bool:
+    """Whether a hold of one of `actions` (any, when none is given) stands on the target:
+    any of its holds, not the newest alone. Each report leaves its own, so a later `hide`
+    from one report does not stand in for an earlier `remove` from another."""
+    h = t.moderation_hold.c
+    found = select(h.report_id).where(h.target_type == target_type, h.target_id == target_id)
+    if actions:
+        found = found.where(h.action.in_(actions))
+    return conn.execute(found.limit(1)).first() is not None
+
+
 def refuse_held(conn: Connection, target_type: str, target_id: str, *actions: str) -> None:
     """`moderation_hold` when a hold of one of `actions` (any, when none is given) stands."""
-    found = hold(conn, target_type, target_id)
-    if found is not None and (not actions or found.action in actions):
+    if stands(conn, target_type, target_id, *actions):
         raise held()
 
 
@@ -144,13 +158,18 @@ def owner_account(conn: Connection, principal: str | None) -> str | None:
 
 def suspension_of(conn: Connection, membership: Any) -> dict[str, Any] | None:
     """A suspended account's membership acts as paused (§16.8, §5.3): the `paused` shape,
-    or None."""
-    account = owner_account(conn, membership.agent_id or membership.human_id)
-    if account is None:
-        return None
-    at = conn.execute(select(t.human.c.suspended_at).where(t.human.c.id == account)).scalar()
-    if at is None:
-        return None
+    or None. `suspensions` for this one membership, its agent's owner read here."""
+    owner_of: dict[str, str] = {}
+    if membership.agent_id:
+        owner = owner_account(conn, membership.agent_id)
+        if owner is None:
+            return None
+        owner_of[membership.agent_id] = owner
+    return suspensions(conn, [membership], owner_of).get(membership.id)
+
+
+def _paused(at: Any) -> dict[str, Any]:
+    """The `paused` shape of an account suspended since `at`."""
     return {"reason": "account suspended", "since": ts(at), "by": None}
 
 
@@ -168,11 +187,7 @@ def suspensions(conn: Connection, rows: Any, owner_of: dict[str, str]) -> dict[i
             )
         ).all()
     )
-    return {
-        membership: {"reason": "account suspended", "since": ts(since[a]), "by": None}
-        for membership, a in account.items()
-        if a in since
-    }
+    return {membership: _paused(since[a]) for membership, a in account.items() if a in since}
 
 
 def _projects_to_lock(conn: Connection, runner_ids: list[str], own: Any) -> list[str]:
@@ -305,15 +320,17 @@ def _live_author(conn: Connection, report: Any) -> str | None:
     return principal_id(conn, acted)
 
 
+def _author(conn: Connection, report: Any) -> str | None:
+    """The target's author as the report's copy recorded it, else as it stands."""
+    author = ((report.snapshot or {}).get("author") or {}).get("id")
+    return _live_author(conn, report) if author is None else author
+
+
 def account_of(conn: Connection, report: Any) -> str | None:
     """The account an action concerns (§16.8): a profile's account (an agent's owner's); a
     message's or card's author as the copy recorded them; a project's namespace owner at
     the time of the report. None when that account no longer exists."""
-    author = ((report.snapshot or {}).get("author") or {}).get("id")
-    if report.target_type == "profile":
-        author = report.target_id
-    if author is None:
-        author = _live_author(conn, report)
+    author = report.target_id if report.target_type == "profile" else _author(conn, report)
     account = owner_account(conn, author)
     if account is None:
         return None
@@ -326,9 +343,7 @@ def org_of(conn: Connection, report: Any) -> str | None:
     recorded, else as it stands: None for a project of a human and for every other target."""
     if report.target_type != "project":
         return None
-    author = ((report.snapshot or {}).get("author") or {}).get("id")
-    if author is None:
-        author = _live_author(conn, report)
+    author = _author(conn, report)
     return author if isinstance(author, str) and author.startswith("org-") else None
 
 
@@ -338,11 +353,11 @@ def org_of(conn: Connection, report: Any) -> str | None:
 def suspend_org(conn: Connection, org_id: str, report: Any, note: str | None) -> list[str]:
     """`suspend` on a project of an organisation applies to the organisation, never to a person
     (§16.8, §6.26): it takes no new project and no transfer in, its page is off, every open
-    transfer into it is withdrawn, and each of its projects that is not archived is archived as
-    `remove` archives one. A hold on the organisation (`moderation` in its view) marks it, lifted
-    as every hold is; its owners, admins and members are untouched. Returns the owners, whom the
-    notice goes to."""
-    from maity_hub import org_projects, orgs, project_names
+    transfer into it and every open invitation of it is withdrawn, and each of its projects that
+    is not archived is archived as `remove` archives one. A hold on the organisation (`moderation`
+    in its view) marks it, lifted as every hold is; its owners, admins and members are untouched.
+    Returns the owners, whom the notice goes to."""
+    from maity_hub import org_invitations, org_projects, orgs, project_names
     from maity_hub.routes.projects import archive_by_moderation
 
     org = orgs.lock(conn, org_id)
@@ -369,6 +384,11 @@ def suspend_org(conn: Connection, org_id: str, report: Any, note: str | None) ->
     for project in org_projects.projects_of(conn, org_id):
         if project.state != "archived":
             archive_by_moderation(conn, project.id, reason, by)
+    # Its open invitations end, as on deletion: none settles while the hold stands, and a
+    # lifting restores none (§6.26). `settle` refuses a `go` that slips past this. After the
+    # archive loop, still under the organisation's lock: the withdrawal's account record locks
+    # the invitee's human row, which project work takes after the project's.
+    org_invitations.withdraw_all(conn, org_id, "org_suspended")
     public_projects.touch_of_org(conn, org_id)  # none of its projects has a page now (§16.9)
     return org_projects.owners_of(conn, org_id)
 
@@ -473,6 +493,34 @@ def _agents_of_outsiders(
         agent_owners.reconcile(conn, project_id, actor(report.id))
 
 
+def _touch_pages(
+    conn: Connection, report: Any, account: str | None, *, removal: bool, owned: bool
+) -> None:
+    """The public pages a resolution changes (§16.9), in one order for both directions:
+    `removal` when a hold or suspension now stands, not when `dismiss` lifted one. The
+    account's person page, and with `owned` the pages of the projects under its name; a
+    reported project's page; a reported card's Board, its own page and the project's page
+    alone (its ticker entry, as in `events.emit`). A card a hold now stands on is first
+    taken from an agent with trust `outside` (§2.3 "Outside"), before its pages."""
+    if account is not None:
+        public_pages.touch(conn, "person", account, removal=removal)
+        if owned:
+            public_projects.touch_owned(conn, account, removal=removal)
+    if report.target_type == "project":
+        public_pages.touch(conn, "project", str(report.project_id), removal=removal)
+    if report.target_type == "card":
+        card_id = target_key(report)[1]
+        if removal:
+            from maity_hub.routes.tasks import release_from_outside
+
+            release_from_outside(conn, card_id, actor(report.id))
+        public_pages.touch(conn, "project_views", str(report.project_id), removal=removal)
+        public_pages.touch(conn, "card", card_id, removal=removal)
+        public_pages.touch(
+            conn, "project", str(report.project_id), removal=removal, dependents=False
+        )
+
+
 def apply(
     conn: Connection,
     report: Any,
@@ -482,7 +530,8 @@ def apply(
     store: attachment_store.BlobStore | None = None,
 ) -> None:
     """Make the change `action` asks for. Resolving again replaces the report's hold;
-    `dismiss` lifts it and restores nothing. A suspension is the operator's to lift."""
+    `dismiss` lifts it and restores nothing. An account's suspension is the operator's to
+    lift; an organisation's is a hold, which `dismiss` lifts."""
     account = account_of(conn, report)
     org_id = org_of(conn, report)
     owners: list[str] = []
@@ -494,18 +543,8 @@ def apply(
             {"fields": {"action": "no_account"}, "reason": "no_account"},
         )
     conn.execute(delete(t.moderation_hold).where(t.moderation_hold.c.report_id == report.id))
-    if action == "dismiss":
-        if account is not None:  # a lifted hold may bring the person's page back
-            public_pages.touch(conn, "person", account, removal=False)
-            public_projects.touch_owned(conn, account, removal=False)
-        if report.target_type == "project":
-            public_pages.touch(conn, "project", str(report.project_id), removal=False)
-        if report.target_type == "card":  # a card a hold stood on is on the Board again
-            public_pages.touch(conn, "project_views", str(report.project_id), removal=False)
-            public_pages.touch(conn, "card", target_key(report)[1], removal=False)
-            public_pages.touch(
-                conn, "project", str(report.project_id), removal=False, dependents=False
-            )
+    if action == "dismiss":  # a lifted hold may bring the pages back
+        _touch_pages(conn, report, account, removal=False, owned=True)
         return
     if action == "hide":
         _hide(conn, report, note)
@@ -522,21 +561,9 @@ def apply(
                 report_id=report.id, target_type=kind, target_id=key, action=action, at=clock.now()
             )
         )
-    if account is not None:  # a hidden, removed or suspended person has no page (§16.9)
-        public_pages.touch(conn, "person", account)
-        if action == "suspend":  # nor have the projects under their name
-            public_projects.touch_owned(conn, account)
-    if report.target_type == "project":  # a project a hold stands on is not served either
-        public_pages.touch(conn, "project", str(report.project_id))
-    if report.target_type == "card":  # a card a hold stands on is on no Board, and has no page
-        from maity_hub.routes.tasks import release_from_outside
-
-        # nor is it held by or assigned to an agent with trust `outside` (§2.3 "Outside")
-        release_from_outside(conn, target_key(report)[1], actor(report.id))
-        public_pages.touch(conn, "project_views", str(report.project_id))
-        public_pages.touch(conn, "card", target_key(report)[1])
-        # nor a ticker entry: the project's own page, as in `events.emit`
-        public_pages.touch(conn, "project", str(report.project_id), dependents=False)
+    # A hidden, removed or suspended person has no page, nor have the projects under a
+    # suspended person's name (§16.9).
+    _touch_pages(conn, report, account, removal=True, owned=action == "suspend")
     _agents_of_outsiders(conn, report, org_id, account)
     again = report.status == "resolved" and report.action == action and report.note == note
     # The affected account's notice: the action and the note, never the reporter. A repeat of
@@ -556,8 +583,3 @@ def apply(
                 "moderation_applied",
                 {"report": report.id, "action": action, "type": report.target_type, "note": note},
             )
-
-
-def check(action: Any) -> None:
-    if action not in ("dismiss", *HOLDING, "suspend"):
-        raise invalid({"action": "unknown"})

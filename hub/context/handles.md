@@ -7,7 +7,7 @@
 **Status:** active
 **Evidence:** confirmed
 **Source:** `docs/api.md` §6.24 (contract #420); the coordinator's go on the plan for the card, 2026-10-28
-**Verification:** corroborated — re-checked 2026-11-06 when the cap became the instance setting `max_aliases` (1–8, default 3, `docs/api.md` §16.5): the table, the scope and the take-back do not depend on the cap's value, which `handles.rename` and `namespace.check_change` now take from `limits.aliases`; eight is still the most a list holds
+**Verification:** corroborated — re-checked 2026-11-06 when the cap became the instance setting `max_aliases` (1–8, default 3, `docs/api.md` §16.5): the table, the scope and the take-back do not depend on the cap's value, which `handles.rename` and `namespace.check_change` now take from `limits.aliases` (since tsk-9my6cqexh8ee `limits.bounded`); eight is still the most a list holds
 **See:** namespace.md#the-namespace-leaves-two-hooks-for-the-trust-and-alias-cards — 3de94ffb-3359-4af4-b0f7-0f6ffba9d903 — as of 2026-10-28
 **See:** https://github.com/oliver-zehentleitner/maity — d024809b-ebd2-45d9-8f61-364cd9583391 — as of 2026-11-06
 **Revisit when:** a third kind of principal gets handles, or `max_aliases` may go above 8
@@ -144,3 +144,36 @@ a no-op renames nothing for the hold to refuse.
 for every rule of §6.24 unchanged.
 
 **Rejected alternatives:** unknown; no other shape was weighed beyond the foreign key above.
+
+## The `owner/handle` key of an ambiguous long form is a safeguard kept on purpose, pinned by tests with hand-made rows
+
+**Id:** d0df6316-8659-4612-81a5-a0e56b0e7562
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the coordinating agent's decision on card tsk-cxs48sjv3mdp, 2026-12-06 ("A": one defensive hub test whose name says the rows are hand-made, the contract naming the key as a safeguard, no behaviour change); code reading at c0496f38; `docs/api.md` §8.6 ("Aliases", "Members only")
+**See:** handles.md#a-rename-and-a-creation-take-a-lock-on-the-handle-they-want-not-one-on-the-whole-scope — ddfd0481-7a0a-4ebd-8a33-fc5e5c2787e1 — as of 2026-12-07
+**Revisit when:** a route moves a profile to another owner: its alias rows keep the old owner's id as their `scope`, so the new owner's scope would not see them and one long form could then find two of the new owner's profiles
+
+`mentions.resolve` and the cross-project chat's `cross_chats._resolve` refuse a long form `@owner/handle` that
+finds several members, under the key `owner/handle` as written, with the agents' current global names. No write
+of the hub produces that case today. The decision is confirmed; that the case cannot arise is read from the code:
+`handles.ensure_free` asks `handles.holder` under the handle's lock, which answers for a live profile's handle, a
+live alias and an open placement's reservation of the owner alike; `handles.rename` is the only writer of an
+alias row and files the old handle in the transaction that gives the new one, and it removes an alias row when
+its own id takes the handle back; a human's handles and aliases are unique among all humans, and a deleted
+account keeps both taken; and no route changes a profile's owner. A deleted agent profile is the one case that
+releases names: `DELETE /agents/{id}` retires its aliases (`handles.retire`, `live` cleared), so they leave the
+owner's scope with its handle and another profile of that owner may take them. That cannot produce the case
+either: `delete_profile` removes every active membership and takes the profile out of its cross-project chats
+in the transaction that marks it deleted, a deleted profile joins nothing afterwards, and both resolvers read only
+active memberships (or a chat's current participants) and live aliases. The tests
+(`test_handles.py`, `test_cross_chats.py`) therefore insert one `handle_alias` row by hand and say so in their
+names.
+
+**Reason:** the shape is contract (`docs/api.md` §8.6) and the CLI reads it (`cli/src/maity/hub.py`,
+`_ambiguous`); a branch that refuses rather than delivers to a member the writer did not mean costs nothing
+while the rules hold, and a test is the only place its shape is held.
+
+**Rejected alternatives:** removing the branch — a behaviour and contract change for no gain, and the CLI
+already reads the key. Aligning the text without a test — the shape would be pinned nowhere.

@@ -106,23 +106,24 @@ the outsider's joins as H1 (tsk-enfbkj0xqq5m) contracts them
 hub does not let them read "not a member"; the stored public page is
 never shown inside the tab. In a
 project, the project's state and the owner's absence ("Away until …")
-sit at the right of the project's tabs, behind a separator, in the same
-row: where there is room they keep their full width, and the tabs take
-what is left and scroll sideways there (the mouse wheel turns them; a
-fade marks the side with more; the current tab and one reached with the
-keyboard are brought into sight). Where that would leave the tabs less
-than about two tabs' width (12rem), the block gives way instead: its
-links scroll in a row of their own and the state goes under them, still
-beside the tabs; on a phone, upright or on its side (up to 960 px), the
-tabs keep a line of their own and the block is the line under them. To their left, where the project has them,
+sit at the right of the project tabs (All projects, the projects and the
+tabs menu), behind a separator, in the same row, at their full width;
+the tabs take what is left and scroll sideways there (a fade marks the
+side with more; the current tab and one reached with the keyboard are
+brought into sight, and the current tab stays there when counts widen
+the tabs). Where they would leave no room for the current tab (a phone),
+they take a line of their own between the tabs and the project's views,
+which is one line that scrolls. The views (Inbox to Settings) are always
+the header's bottom line, alone, scrolling sideways (the mouse wheel
+turns them). No row wraps. To their left, where the project has them,
 links in tabs of their own: its repository, with the forge's name and
 mark (GitHub and GitLab their own; Gitea and any other a branch mark),
 **Actions** on GitHub and Gitea, **Pull Requests** on GitHub, GitLab, Gitea and Bitbucket, the project's own
 links, and **Why**, the
 Keep the Why dashboard of the family's root (`keep_the_why_export`'s
 member at `path: ""`); each only when its address is plain `https`. On a
-phone the links, the state and the absence wrap as one list, each whole,
-none scrolled out of sight. At the top right, in this order, are the
+phone the links, the state and the absence are their own line that
+scrolls sideways. At the top right, in this order, are the
 **Lead** button where there is a lead to reach, **Chat**, **"+"**, the gear, the
 bell (notifications) and the profile. **"+"** (humans only) is a menu
 with, in this order, **Agent** (the agents page, `/agents`), **User** (the
@@ -277,7 +278,7 @@ pages itself where it serves them. There are no `#/` routes and no redirects fro
 | `/invite/<token>` | an invitation (`js/invite.js`, §3.4), with or without a session, as one centred card like sign-in and register: the project's logo or monogram, who invites to which project as what, the note, until when, whether it is for one address; signed out **Sign in to accept** and, where the hub registers or the invitation admits, **Create one**, both returning here; signed in **Join <project> as <you>** (`POST …/accept`), then the way into the project; a refusal (address mismatch, already a member, void, project closed, account pending) said in the hub's words with its reason; an unknown, used, expired or revoked link one answer. Its token is in the path, so no link or request on it sends a `Referer`: the hub's `Referrer-Policy: no-referrer` on the shell under `/invite/`, and the page's own `<meta name="referrer">`, also while a maintenance window stands instead |
 | `/invite` | **Invite a person** (`js/invitations.js`, §16.11), from the header's **"+"** → **User** and Members' **Invite user**: the projects where the human adds members (a trust that governs); the one chosen (`?project=<owner>/<slug>`, else the first) with the invitation form and its invitations as on the list (§3.4: trust, role, the person's **Handle** first or an **Email address**, validity, note, **Link via <join host>** where the hub names one, the link once with **Copy**; by handle no link and no address, the person answers in their inbox, and a refused handle is said in words; the last 30 days with their state, the handle or address each is for, and **Revoke** on an open one), the other projects' invitations below without a form; choosing again while the page reads draws each project once. Someone who adds members nowhere is told so; an organisation's invitations (§6.26) are not here |
 | `/register?next=<route>` | registration (`js/register.js`, §2.7.1): the address and a password (at least 12 characters, asked twice), `POST /auth/register` with the `next`, then "check your mail" — the same for every address; the address starts filled in when the registration link's page sent the person here with **Register again** after a wrong password (from a dead link's page it starts empty, since that page names no address): the hub hands it over in the `maity_register_again` cookie (`Path=/register`, ten minutes), which the page reads once and removes, so it never stands in the address; where the hub has terms (`terms` in `GET /auth/methods`), the form names them with their version, linked when the address is plain `https`, since they are accepted on the link's page; offered where the instance registers, or where the invitation in `next` admits (§3.4, `registration: sign_in_or_register`), else it says the hub does not create accounts on request. The account is made from the mailed link, which returns to `next`. An account that waits for approval (§2.7.5) sees one page, "Your account waits for the operator's approval", and Sign out |
-| `/<handle>` | a person or an organisation (`js/person.js`, `docs/api.md` §6.27), for a signed-in human: one read, `GET /people/{handle}`. The name, `@handle` and picture (a neutral placeholder where the hub gives no `avatar_url`); for a person the bio while the public page is served and the website and networks as far as their `links_visible` admits the reader, each link as the hub sends it already built (Discord as the name, as text); the projects the hub lists, a shared one to its Overview, any other to its public page, a cut list said with its total; for an organisation its members and their roles for a member. **View public page** only where `page_served`, opened at `/<handle>?as=public` in a new tab. An alias goes to the current handle; `not_found` is said, never an error. Under the projects a person's agents, the same answer's `agents` listed as their public page lists them (§16.9, "A person's agents"): each agent's picture at 64 px (a neutral placeholder where none is given), name and handle; one with a page linked to it, with its roles, model and harness; a sentence where none is listed. No tabs: `/<handle>/agents` names nothing and is the dashboard's "not found", signed in and out, with no read and no redirect (tsk-2t7efzj1p8zt). Without a session the hub's static page, or the dashboard's read-only copy from `GET /public/pages/<handle>` (`js/visitor.js`) in the mockup's layout: the hero with the picture, the meta line, the bio, website and networks, the figures band, the projects as cards and the agents as cards. An agent's own page stays at `/<owner>/agents/<handle>`, drawn the same way without a session (hero with the owner line and the harness, the figures band, the projects as cards) |
+| `/<handle>` | a person or an organisation (`js/person.js`, `docs/api.md` §6.27), for a signed-in human: one read, `GET /people/{handle}`. The name, `@handle` and picture (a neutral placeholder where the hub gives no `avatar_url`); for a person the bio while the public page is served and the website and networks as far as their `links_visible` admits the reader, each link as the hub sends it already built (Discord as the name, as text); the projects the hub lists, a shared one to its Overview, any other to its public page, a cut list said with its total; for an organisation its members and their roles for a member. **View public page** only where `page_served`, opened at `/<handle>?as=public` in a new tab. An alias goes to the current handle; `not_found` is said, never an error. Under the projects a person's agents, the same answer's `agents` listed as their public page lists them (§16.9, "A person's agents"): each agent's picture at 64 px (a neutral placeholder where none is given), name and handle; one with a page linked to it, with its roles, model and harness; no Agents part, the heading included, where none is listed, as on the public page. No tabs: `/<handle>/agents` names nothing and is the dashboard's "not found", signed in and out, with no read and no redirect (tsk-2t7efzj1p8zt). Without a session the hub's static page, or the dashboard's read-only copy from `GET /public/pages/<handle>` (`js/visitor.js`) in the mockup's layout: the hero with the picture, the meta line, the bio, website and networks, the figures band, the projects as cards and the agents as cards. An agent's own page stays at `/<owner>/agents/<handle>`, drawn the same way without a session (hero with the owner line and the harness, the figures band, the projects as cards) |
 | `/agents`, `/agents/<id>`, `/agents/placements`, `/agents/maintenance`, `/agents/chat-access` | **Your agents**, from the **Agents** tab under **All projects**, the header's **"+"** → **Agent** and the gear menu. A profile's settings hold **Allowed projects** (§6.3): **Any project**, or a checkbox per project and names typed in; the join panel and **Add to a project** offer only what the list allows. At the head **New agent profile** and **Join an agent**, each form closed until clicked. Join: a project chosen (`?project=<owner>/<slug>` chooses it and opens the panel) and that project's join panel (`js/join.js`). Below, the profiles as a list like Members (picture, name and global handle, projects, active instances, presence), each with **Manage**, which opens under the row what follows, and per membership the instances with their credentials and revocation (§6.17); a profile just made, or the one in `/agents/<id>`, opens its row. Every agent profile of the human (`docs/api.md` §6.3) with its picture, its memberships (trust, role, instances against the team's limit, the rulebook linked), its name, git identity and handle (a rename keeps the old handle as an earlier one), its deletion. **Add to a project** opens that project's Agents with the join panel open and the profile chosen (`/<owner>/<slug>/agents/join?agent=<id>`); a membership links to its card there and to its rulebook. `/agents/<id>` marks one profile. The page has four tabs (§16.11, tsk-3s3eb6bsp15n): the list at `/agents`; **Managed agents** at `/agents/placements`, one section per project the human reads where one of their agents is a member, each listing only those agents' placements with the project's actions (`js/placements.js`, `GET …/placements` per project, read when the tab opens; starting an agent stays in the project's **Join an agent** form, its part on a runner); and **Maintenance notices** at `/agents/maintenance` (`js/broadcasts.js`, `docs/api.md` §16.12, `/me/broadcasts`): all of one's agents, none, only those ticked, or all but those ticked get the hub's notice of a maintenance window; the 503 during a window reaches every agent all the same; and **Chat access** at `/agents/chat-access` (`js/chat-access.js`, `docs/api.md` §9.6, `/me/chat-access`): the allow and deny entries for one's agents, an allow edited in place (only what changed is sent; a new time starts from the edit), each entry removed after a confirmation, and a form for each kind; whom a new entry names is chosen among the members of one's projects, a project among one's projects; under the lists, **History** (`/me/chat-access/history`): each change of an entry and each answer to a chat request, newest first, 50 a page with **Show more**, a request named by its id and an entry still there shown in the lists |
 | `/runners`, `/runners/pair` | the runners (`/runners/pair` with the pairing form open): small services on the operator's machines that start agents for the projects they are allowed in; **Runners**, the last tab under **All projects** (a human's, as **Agents**), **Runners** in the header's gear menu and **Runner** in its **"+"** menu (they belong to the person, not to a project, so not in the projects' row) |
 | `/observe/<owner>/<slug>`, `/observe/<owner>/<slug>/<id>` | reading along in the group chats your agents are in, in a project you are not a member of (`docs/api.md` §9.2), and one of those chats by its id; named on `/all` |
@@ -287,7 +288,7 @@ pages itself where it serves them. There are no `#/` routes and no redirects fro
 | `/account/security/device` | Sign in another device (`docs/api.md` §2.6.2): the code, its QR, the time left, then the approval; a tab of Security |
 | `/account` | the signed-in human's account, in tabs (`js/account.js`, `web/context/account.md`), each also in the profile menu; this one **Profile**: name, handle, their picture (their agents' are on `/agents`), the switch **I am a meat proxy** with its two parts under it, **Lead me step by step rather than expecting me to explain.** and **When you need a human's hands, come to me first.** (`PATCH /me`, §5.2: switching on ticks both, off clears both, each part can be ticked or cleared alone, and ticking one while off turns the mode on with it; agents that deal with them read the hub's note, and the page shows that same note under the parts, as `/me` and each answer carry it (`meat_proxy_note`): the parts set while on, both while off), the public profile |
 | `/account/settings` | **Settings**: their preferences, the language of this site and their personal language, the theme |
-| `/account/notifications` | **Notifications** (the bell links to it): the mail address and when mail goes out where the instance sends mail (with **Allow password reset by mail**, `email.password_reset`, §2.10, whose hint warns of a readable mailbox, or says a reset also needs the app's code where TOTP is enrolled), **Agents that stop listening** (§5.3, §18.4: how one hears of one's agent instances that stopped reading their events — a request in the inbox once an hour, an item on the bell, or not at all — and after how many minutes, 10–1440, checked before sending; the personal default the Mine tab of a project's Settings may override), browser notifications, and a line to the language under Settings |
+| `/account/notifications` | **Notifications** (the bell links to it): the mail address and when mail goes out where the instance sends mail (with **Allow password reset by mail**, `email.password_reset`, §2.10, whose hint warns of a readable mailbox, or says a reset also needs the app's code where TOTP is enrolled; turning it or the sign-in link by mail back on asks for the second factor where the hub wants it, §2.8.4, and a session not in good standing is told why it stays off), **Agents that stop listening** (§5.3, §18.4: how one hears of one's agent instances that stopped reading their events — a request in the inbox once an hour, an item on the bell, or not at all — and after how many minutes, 10–1440, checked before sending; the personal default the Mine tab of a project's Settings may override), browser notifications, and a line to the language under Settings |
 | `/account/security` | **Security**, for a human, with tabs of its own: **Sign-in** (two-factor sign-in first, where the hub's mail about it leads, then **Change password**), **Sessions** (`/account/security/sessions`; a security alert links to it, one about forge access to **Forge access**), **Another device** (`/account/security/device`), **Forge access** (`/account/security/forge`, also at `/settings/forge`) and **Your data** (`/account/security/data`, §2.9: **Export my data** saves the hub's JSON export; **Delete my account**, confirmed by the handle, asks for the deletion, which the mail's link then confirms, and a pending one can be withdrawn; both ask for the password or a second-factor code where the hub requires it, `js/step-up.js`) |
 | `/account/picture`, `/account/preferences`, `/account/theme`, `/account/password`, `/account/sessions`, `/account/sign-in-device`, `/account/forge`, `/account/data` | the addresses before the tabs, from mails already sent and the hub's links: each leads to its tab, in place of it in the history, the heading of its part focused; an unknown tab of Security leads to Sign-in, any other `/account/…` to Profile |
 | `/settings/forge` | Security's **Forge access** tab at the address the contract names (`js/forge.js`, `docs/api.md` §11.4), the path the hub's GitHub App setup redirects to (`?error=<reason>` said in words, then dropped): the linked installations with status and the repositories they cover, one on a GitHub organisation marked as one (it serves only within 10 minutes of a check that found the human who linked it an owner, checked when the hub needs it or this page loads, at most once every 10 minutes; a `not_admin` one says so, and an active one that lists no repositories names both possible reasons, none covered on GitHub or no recent check, from its own fields), **Link the GitHub App** (asks for the second factor where the hub wants it), **Unlink** (it does not uninstall on GitHub), and the own fine-grained token stored, replaced or removed (never shown); on a project's settings, which grant reads its repository and **Confirm this repository for my grants** for the namespace owner |
@@ -987,7 +988,22 @@ too.
      paste that carries text too, a lone space included, pastes the text
      only: an office program puts a picture of the copied cells beside
      their text. Only where **Attach files** is
-     offered; dragging a file in is not taken.
+     offered.
+   - **Dropping files.** Files dropped onto the composer of a direct or
+     a group chat (its form, not the project message's) take a chosen
+     file's way through the same function: the same checks, the same
+     words for a refusal. A drag counts as files when `Files` is among
+     its types; while one is over the composer, the form has a dashed
+     edge and says "Drop the files here to attach them". A drag of text
+     or a link is left to the browser, so text still drops into the
+     field, and so is every drag where **Attach files** is not offered
+     (`web/context/chat.md`, b4cfa8c6); when the chooser goes while
+     files are over the composer (the hub answering that it keeps none),
+     the edge and the words go with it. A composer folded away on a
+     phone takes a drop on its head: the words stay over it during the
+     drag, and a drop that is taken opens the composer, as a quote does,
+     so the pending file or the refusal is seen. Files dropped beside
+     the composer are the browser's, as before.
    - **Refused before sending:** over 10 MiB, or more than ten in one
      message. The hub's own refusals (the 20-file or 100 MiB pending
      cap, the project's quota, an image's size in pixels, a closed
@@ -1266,14 +1282,30 @@ and the CLI its agents use, one pipx call each, which every pipx
 accepts), save the **starter configuration** generated in the browser as `~/.config/maity-runner/runner.toml`, run the pairing line
 (shown once, gone after leaving the view, and replaced by a note once it
 is used or expired, also while no runner is paired yet), then
-`maity-runner check` and `maity-runner serve`. Every pairing line is built by the
+`maity-runner check` and `maity-runner serve`, the start said to be the
+foreground try-out, with `caffeinate -i maity-runner serve` beside it for
+macOS. The service's restart is followed by `systemctl status maity-runner`,
+`journalctl -u maity-runner` and, for a person who may not read the system
+journal, `sudo journalctl -u maity-runner --no-pager`, at a first pairing
+and at a re-pair alike (review A3245). The forge step gives `sudo apt install gh`
+as an optional line under its own sentence, first in the step; the login's
+sentence follows, directly above its two lines. Every command of the steps is a line of
+its own with a copy button (`pasteLine`), never inside a sentence, so a
+copy takes no punctuation along (tsk-vg1yqpf586wq). Every pairing line is built by the
 page from the enrollment's URL and code, both single-quoted, the code piped
 into `--code-file -`, never the hub's `pair_line` with `--code`.
-The terminal's configuration holds only the keys without a default: this
-pairing's hub URL, the chosen projects and their repositories, the local
-backend's layout and Claude Code's modes and models; no secret. The
+The configuration is the complete file (tsk-9s7wtctmpc67), built in the
+browser and never sent: this pairing's hub URL, the chosen projects and
+their repositories as the runner names them, `max_agents = 4`, the local
+backend's layout, `[git]` from the git identity of one's own agents in
+those projects (chosen in a list; a comment without one), the tools the
+person picks (Claude Code, Codex, Antigravity) with their modes and models,
+and a grant with `pull_requests = true` per repository; no secret. The
 service's adds install's `state_dir` and `workspaces`, which it replaces
-install's file with, and `install = true` for Claude Code. The terminal's
+install's file with, and `install = true` with `update = "daily"` for the
+picked tools the runner has an installer for. One's own runner's card
+offers the same proposal under **Proposed configuration**, for the projects
+the hub allows it in, with the tools it advertises picked. The terminal's
 "copy as a command" form never overwrites an existing file (`set -C`) and
 writes it owner-only (`umask 077`); the service's writes the fixed path
 with `sudo tee`, root's and readable by the service's user, keeping
@@ -1448,6 +1480,15 @@ where the human is signed in, newest first, from `GET /auth/sessions?ended=true`
   next page, on Security at once; one enrolled in another tab ends it when
   this tab is shown again; one enrolled on another device, or a switch an
   admin turns, within about a minute.
+- **The same banner, for recovery codes a key rotation ends**: while
+  `GET /auth/second-factor` says `recovery_codes_expiring` above 0 for an
+  enrolled human (`docs/api.md` §2.8.1, "Storage"), it says the codes stop
+  working soon and links to Security to make new ones, with **Later** and
+  the same reads and redraws. New codes (a write to the second factor)
+  end it. The two never stand together: recovery codes exist only with an
+  app, and with one the mail is not the factor. Security warns the same
+  way, and says so when an enrolled human has no code that works (after
+  the rotation, or every code used), rather than a count alone.
 - Times are compared as instants on the hub's clock (`Maity-Server-Time`).
   A check each minute draws the section again when this session crosses
   an hour or a day of age, which changes what it may do.
@@ -1482,15 +1523,15 @@ each field it names in `details.fields` (`slug: taken`,
 said under the options.
 
 **Logo and banner** (`docs/api.md` §11.2). Each project shows its own
-logo next to its name: in its switcher chip, in the header, on its
-entries in `/all`, and as the tab's icon of its pages. The image comes
+logo next to its name: in its switcher chip, in the header and on its
+entries in `/all`. The browser tab's icon is never a project's logo: it
+is Maity's own (`brand/favicon.svg`, linked by `index.html`) on every
+view, and no script changes it (tsk-zm9q07tmsrc5). The image comes
 from the hub's own path (`/api/v1/projects/<owner>/<slug>/logo?v=<etag>`), read
 from `/me`'s projects where the hub puts `logo` there (`docs/api.md` §5.1), else from `GET /projects` alongside `/me`. Without one, a monogram stands
 there: the project's initials in white on one of twelve colours (each at
 least 5.2:1), chosen by the slug. The mark is decorative next to the
-project's visible name (`alt=""`, `aria-hidden`); a monogram cannot be the
-tab's icon (the hub's CSP allows no `data:` or `blob:` images), so that
-tab keeps the browser's default. The banner, where the project has one,
+project's visible name (`alt=""`, `aria-hidden`). The banner, where the project has one,
 heads the project's inbox at the full width, at most 960 pixels, and 2:1, the shape of a
 forge's social preview (GitHub: at least 640×320, ideally 1280×640). It
 is never cropped, so its text stays readable: an image of another shape
@@ -1649,7 +1690,10 @@ Messages view, no longer in the inbox, and from a chat: an `@name` typed there
 is said to notify nobody, with a link to a project message that has it
 already written) posts a message (`POST /projects/{owner}/{slug}/events`, `docs/api.md`
 §8.4): to everyone, a trust (every owner, every admin), a role or one member (never oneself), of one of the
-hub's types (a notice by default), optionally about an open card. The
+hub's types (a notice by default), optionally about an open card. When the
+open cards cannot be read, the line under the picker says so, with **Try
+again**, which reads them alone; the message can be sent without a card
+meanwhile, and a project with no open card shows no such line. The
 hub scans the body: a mention adds that member to whom it reaches and
 tells them (§8.6), and the page says whom, from the event's mentions; it
 never sends a mentions list. The body has the @ picker (below).
@@ -1748,7 +1792,7 @@ does:
 | Endpoint (below `/api/v1`) | Fixture |
 |---|---|
 | `GET /auth/session`, `POST /auth/login`, `POST /auth/logout` | `auth-session.json` |
-| `GET /site/chrome` | derived from the fixture's landing and legal settings, as the hub builds it (`hub/src/maity_hub/render.py`), in its English words only: `language` is `en` whatever is asked |
+| `GET /site/chrome` | derived from the fixture's landing and legal settings, as the hub builds it (`hub/src/maity_hub/frame.py`), in its English words only: `language` is `en` whatever is asked |
 | `GET /me` | `me.json`; `open_requests` and `server_time` are derived |
 | `GET /agents` | `agents.json` |
 | `GET /requests` (cross-project) | derived: the open requests of every project, each with `project` `{slug, full_name, name, state}` |
@@ -1821,7 +1865,12 @@ A key left out reads in English and is only a note. `make fixtures` keeps
 follows, so a change of the English marks it out of date until its translation
 changes too (so correcting a typo there marks it current even if the English
 is newer); `tools/check.py --missing <lang>` lists what is missing or out of
-date, and `make release-check` fails on either.
+date, and `make release-check` fails on either. `tools/check.py --family
+'*.security'` lists, per language and English first, the key and text of each
+key the glob matches, so two words for one term show before review (the
+glossary's checklist, `i18n/glossary.md`); it checks nothing and leaves
+`make check` as it is, but fails on an unreadable catalog or entry before it
+lists anything, and cannot be combined with `--release`, `--write` or `--missing`.
 
 The hub's refusals stay in English in the API. `js/errors.js` gives them the
 reader's words by `code` and `details.reason`, in one place (`ApiError`), so
@@ -1869,7 +1918,8 @@ key not yet translated. `make check` fails on a code of `docs/api.md` §1.3 with
 ## Checks
 
 ```sh
-make check   # structure and the e2e harness's judgement of answers, Python standard library only
+make check   # structure, the e2e harness's judgement of answers and its step keys, Python standard library only
+make e2e-steps   # the e2e steps as they run, each with its order key
 make smoke   # behaviour, needs a node binary (no packages)
 make starter-configs   # the Runners view's configurations through maity-runner check
 ```
@@ -1877,13 +1927,25 @@ make starter-configs   # the Runners view's configurations through maity-runner 
 `make starter-configs` runs `tools/starter_configs.py`: the starter
 configurations the Runners view generates for one project, two (one
 repository URL with `.git`, one with a host in capitals), a project
-without a repository and none, each written by the page's own "copy as a
+without a repository, none, and the complete proposal (every tool offered,
+models, a `[git]` identity, a repository named twice and one in scp form),
+each written by the page's own "copy as a
 command" into a throwaway HOME under umask 002. The file has to be
 exactly the configuration, owner-only, not overwritten by a second run,
 and loaded by `maity-runner check --offline` without a word about the
 file; what check says about the machine is ignored. It needs `node`,
 `bash` and `maity-runner` from `cli/runner/` (Python 3.11+); CI runs it in the
 `web-e2e` job, where the runner is installed.
+
+`make check` also runs `tools/shell_budget.py`: the script and style files
+`index.html` loads, with their `@import`s, against `tools/shell-budget.json`.
+`bytes` and `gzip_bytes` are ceilings about 10 % over the size when they
+were set, and the check fails only above them; each run prints the measured
+size, the ceiling and what is left. An ordinary pull request does not touch
+the file. A ceiling is raised only on purpose, in a commit of its own whose
+message says why. `files` is the count itself: a pull request that adds or
+drops a file in the shell sets it. Why: `context/stack.md`, "The shell's
+script and style files are held to a committed budget".
 
 `make smoke` runs `tools/smoke.js`: the page's scripts against a minimal
 DOM shim, walking every view in fixture mode and against a fake hub in
@@ -1987,7 +2049,14 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
    wakes with that message, and after a reload it is "reached a session";
    the owner then attaches an image (the e2e hub has a local attachment
    store, `MAITY_ATTACHMENT_DIR`) and pastes another into the message
-   field, sends both, and they show inline from the hub's own path;
+   field; a drag of text over the composer is left alone, files dragged
+   over it show the drop target, and of two dropped files the one within
+   the limit is attached and the one over 10 MiB refused in the words a
+   chosen one gets; the owner sends them, and the images show inline
+   from the hub's own path (the phone step of the chat's layout, at
+   390 px with the composer folded, checks that the drop target's words
+   cover the folded composer and that a drop that is taken opens it on
+   its refusal);
 10. **Pause**: the owner pauses the agent with a reason; the agent's own
     `PATCH /me` is refused (`forbidden`, a human paused it), its `resume`
     does not lift it and its packet shows it (`membership.paused`, by the owner); the owner
@@ -2024,9 +2093,10 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
     optional;
 14. **Logo and banner**: the e2e project has no
     repository, so a monogram shows; a text file named as PNG is refused
-    before sending; a generated PNG becomes the logo in the header, the
-    switcher and the tab's icon (loaded from the hub at its real size); a
-    banner heads the inbox; the hub's project view says both are
+    before sending; a generated PNG becomes the logo in the header and the
+    switcher (loaded from the hub at its real size), while the tab's icons
+    stay `index.html`'s Maity icons in that project, in E2E Beta without a
+    logo and back again; a banner heads the inbox; the hub's project view says both are
     uploaded; removing the logo brings the monogram back;
 15. **Runners**: the empty view; a pairing for `e2e-runner`, the service's
     steps chosen first (the install line with the pairing's URL and code,
@@ -2105,6 +2175,17 @@ the status, and from a JSON body only an entity id with a known prefix, `credent
 Other keys, names, free text and non-JSON bodies are not copied (`tools/test_e2e_harness.py` checks it
 with synthetic secrets, including unknown routes, re-cased and percent-encoded segments).
 
+A step registers itself on the line above its `def`: `@SCENARIO.step(<key>, <needs>)` for a step
+on the scenario's signed-in page, `@ROUNDS.step(<key>, <needs>)` for a round with browser contexts
+of its own, which run after the scenario (`tools/e2e_steps.py`). Steps run once each in the order of
+their keys; a new step takes a free key between the steps it goes between (`make e2e-steps` lists
+them), so it edits no other line. The needs are what the step takes after `(run, page)` or
+`(run, browser)`: `alpha`, `beta`, `agent_id`, `card_id` from the scenario's first steps, `work` and
+`artifacts` for a round. `make check` fails on a key two steps share, needs or a target (`page`,
+`browser`) that do not fit the parameters, a registered step that is also called directly, a function
+shaped like a step that is neither registered nor called, and `SCENARIO.run`, `scenario()` or
+`ROUNDS.run` not called exactly once where a normal run of `scenario()` or `main()` passes it.
+
 On one machine one run goes at a time: `start_hub` takes a lock (`/tmp/maity-e2e.lock`) and waits for it, saying so each minute, and a script of its own that calls `start_hub` waits too. CI runs it in the `web-e2e` job of `.github/workflows/ci.yml`. It installs
 the headless shell only (`playwright install --only-shell chromium`) and
 checks it with `ldd`; only when a library is missing does it install a
@@ -2130,12 +2211,15 @@ web/
 ├── js/i18n.js                  the dashboard's words from a catalog, one per language
 ├── js/errors.js                the hub's refusals in the reader's language, by code and reason (§6.2)
 ├── js/route.js                 the address: paths over http(s), the fragment in fixture mode (§16.11)
-├── js/dom.js                   element builder, text only; https-only links
-├── js/trust.js                 trust × role (§2.3): the questions the views ask of a membership
+├── js/dom.js                   element builder (HTML and SVG), text only; https-only links
+├── js/member-ref.js            a member as the views name them: handle, link, chip, mentions (M.memberRefs)
+├── js/words.js                 the contract's words more than one page shows (M.words)
+├── js/trust.js                 trust × role (§2.3): the questions the views ask of a membership; who may bring an agent
 ├── js/ids.js                   ids in text as links (cards, requests, members, #n)
 ├── js/markdown.js              Markdown as DOM nodes, for chat messages; ids linked by js/ids.js
 ├── js/avatar.js                generated member pictures (identicons)
-├── js/menu.js                  the header's menus (a button and its menu), the gear and the bell icons
+├── js/icons.js                 the icons (M.icons) and their 24×24 root (M.icon)
+├── js/menu.js                  the header's menus (a button and its menu)
 ├── js/tabs.js                  the project tabs in the header: which projects, in which order (§5.1)
 ├── js/api.js                   the fetch layer: fixtures or /api/v1
 ├── js/mentions.js              the @ picker
@@ -2161,7 +2245,7 @@ web/
 ├── js/invitations.js           /invite: the person invitations of one's projects in one place
 ├── js/register.js              registration (/register), signed out
 ├── js/password-reset.js        a forgotten password: the request and /sign-in/reset (§2.10)
-├── js/factor-banner.js         the banner toward an authenticator app while the mail is the second factor
+├── js/factor-banner.js         the banner toward an authenticator app while the mail is the second factor, and for recovery codes a key rotation ends
 ├── js/paths.js                 the organisation's Paths face: reporting lines and where an event goes
 ├── js/org.js                   (5) the organisation tree: the Organisation tab of Team, one's own agents on Agents' tab
 ├── js/attachments.js           files on messages: attach, show, delete; the admin's pending list
@@ -2234,6 +2318,8 @@ web/
 ├── tools/starter_configs.py  make starter-configs
 ├── tools/e2e.py      make e2e: the browser end-to-end test
 ├── tools/test_e2e_harness.py  make check: e2e.py's judgement of answers, read from its syntax tree
+├── tools/e2e_steps.py         the e2e steps' registry: each step's order key beside its def
+├── tools/test_e2e_steps.py    make check: the registry, and e2e.py's keys unique, each step run once; make e2e-steps lists them
 └── context/          why the dashboard is built this way (Keep the Why)
 ```
 

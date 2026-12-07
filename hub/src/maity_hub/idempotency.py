@@ -167,9 +167,17 @@ def fingerprint(conn: Connection, request: Request) -> str:
     params = dict(request.path_params)
     slug = params.get("slug")
     if isinstance(slug, str):
-        project = namespace.resolve(conn, slug)
-        if project is not None:
-            params["slug"] = project.id
+        # An agent's call on a project route resolved this name when it was authenticated;
+        # the fingerprint needs the project's id and nothing of its row. It admits nothing:
+        # the action reads the project itself (`access.membership`), and a replay checks the
+        # caller against the stored resource's own project (`may_see`).
+        caller: Caller | None = getattr(request.state, "caller", None)
+        project_id = caller.project_id_named(slug) if caller is not None else None
+        if project_id is None:
+            project = namespace.resolve(conn, slug)
+            project_id = None if project is None else project.id
+        if project_id is not None:
+            params["slug"] = project_id
     head = json.dumps([request.method, template, sorted(params.items())])
     body: bytes = request.scope["state"].get("body", b"")
     return hashlib.sha256(head.encode() + b"\n" + body).hexdigest()
@@ -242,16 +250,33 @@ def replay_first(engine: Engine, request: Request, caller: Caller) -> JSONRespon
         return _replay(conn, caller, key, fingerprint(conn, request), request)
 
 
-def _replay(
-    conn: Connection, caller: Caller, key: str, body_hash: str, request: Request
-) -> JSONResponse | None:
-    row = conn.execute(
+def _held(conn: Connection, who: str, key: str) -> Any:
+    """The unexpired stored call of `key` under `who`, if any."""
+    return conn.execute(
         select(t.idempotency_key).where(
-            t.idempotency_key.c.caller == caller.idempotency_caller,
+            t.idempotency_key.c.caller == who,
             t.idempotency_key.c.idem_key == key,
             t.idempotency_key.c.created_at > clock.now() - RETENTION,
         )
     ).first()
+
+
+def _replay(
+    conn: Connection, caller: Caller, key: str, body_hash: str, request: Request
+) -> JSONResponse | None:
+    who = caller.idempotency_caller
+    row = _held(conn, who, key)
+    unscoped = caller.idempotency_unscoped
+    if row is None and who != unscoped and _held(conn, unscoped, key) is not None:
+        # A call for a served member or on a go whose key the credential holds unscoped: a
+        # call stored before the scope (whose served member the row does not name) or a call
+        # without one. Neither runs again nor is shown; the client takes a new key (§1.5,
+        # hub/context/idempotency.md).
+        raise ApiError(
+            409,
+            "idempotency_mismatch",
+            "this Idempotency-Key is held by a call without a served member or go",
+        )
     if row is None:
         return None
     if row.body_hash != body_hash:

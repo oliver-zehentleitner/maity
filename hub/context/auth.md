@@ -575,6 +575,52 @@ own first. A committed claim would also make a deadlock's retry find its own non
 PostgreSQL, which needs the request identity 05c462cb gives only the process's window.
 
 
+## "End my other sessions" reads its candidates once, holds their rows, and ends them by their public id
+
+**Id:** 78dddeda-1d28-4349-b73a-333c5a29ab89
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-3bbsg1esb6nv and the review of its pull request, 2026-12-06; `docs/api.md` §2.6.5, §2.8.2, §2.8.5
+**Revisit when:** something other than `sessions.complete_sign_in` rewrites a session's `id_hash`, completion takes a lock of the human's, or a second step's own life becomes part of `live_session_clause`
+
+`POST /auth/sessions/end-others` (`end_other_sessions` in `routes/auth.py`) ends the caller's other
+sessions, the ones that still owe the second factor or the enrolment included: they are in no session
+list, and whoever holds one holds a first factor of the account. It reads the others in one statement,
+finished or not, live by `live_session_clause`, with a row lock (`FOR UPDATE`, ordered by `public_id`),
+decides `sessions.refusal` on the held rows, and ends them by `public_id`.
+
+**Reason:** a second step that completes (`sessions.complete_sign_in`) gives the session a new
+`id_hash`, the table's key, and holds nothing but its own row's lock while it does. Two reads under
+READ COMMITTED (the session list, then the unfinished sign-ins) leave a session that completes between
+them in neither, and an end by the hash that was read matches nothing once the hash has changed, so an
+eligible session stayed live. The row lock is the one thing this call and a completion share: a
+completion that committed first is ended as the session it became, a later one waits and finds the
+session ended. `public_id` never changes. Only live rows are read, so a sign-in that already expired
+keeps `expired` as its end.
+
+The other completion, a parked enrolment that completes in place once the policy no longer asks
+(`sessions.complete_in_place`, run by the gate on the row authentication read), is conditional on
+`ended_at IS NULL` as `complete_sign_in` is: without it a session ended in between became a recorded
+sign-in and its call was served. A call that finds its session ended there is refused
+`unauthenticated`, as authentication refuses an ended session.
+
+The lock itself is shown only by a two-writer test that runs on PostgreSQL and MariaDB (SQLite ignores
+`FOR UPDATE`); the end by `public_id` and the expired rows are tested on every database. Chosen while
+building, not confirmed by a maintainer.
+
+**Rejected alternatives:**
+- One `UPDATE` that restates who may end which session in SQL: a second copy of `sessions.refusal`,
+  and the end's other effects (waits, device codes, records) need the rows anyway.
+- The human's row or the account lock as the serialiser: a completion takes neither before it writes
+  its session, so it would have to change, and it would add an order of human before session.
+- Ending by the hash under the row lock: right on a server database, but it keeps the stale-key
+  pattern and cannot be shown on SQLite.
+
+**Known and left:** a session that signs in after the read is no candidate and stays; a second-step
+session past its step life (5 or 15 minutes) but inside its session life is still live by the shared
+condition and is ended as `end_others`.
+
 ## A sign-in's confirmation is stored on its session, carried over from the read marks once
 
 **Id:** f5611a2e-9219-4e5e-a816-5700da32a47c
@@ -786,6 +832,12 @@ that a member that calls is never shown away.
   write at T, a call at T + 59 that wrote nothing, a read at T + 121), and a session in use could
   expire up to a minute early.
 - Other options of the first request: unknown.
+
+**Updated 2026-12-04 (tsk-gccb30n012ea):** an agent credential's `last_used_at` is no longer
+written by every call but at most once a minute too, and its readers count from
+`seen.latest_call` as the others do ("An agent's call sends its side-effect writes only when a
+row it has read says one is due", below). The decision and its reason hold unchanged; only the
+last sentence of the second paragraph above describes the state before.
 
 ## The daily cap of wrong second-factor codes is a row per human and UTC day, refuses before the compare, and its alert mail carries the one link that lifts it
 
@@ -1039,7 +1091,7 @@ but the scan does not would carry an escaped credential past it.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** docs/api.md §2.5, §2.6.4, §2.7.3; tsk-q4zynccy5t0b and its review (a single source spent an address's hour under the first design), counting in networks decided by the maintainer on 2026-11-17, counting at request time on 2026-11-18; `hub/src/maity_hub/net.py` `Origin.limit_key`, `hub/src/maity_hub/auth/email_links.py` `recipient_over`; tests in `hub/tests/test_email_link_state.py`, `test_password_reset.py` and `test_registration.py`, red when every mail counts
+**Source:** docs/api.md §2.5, §2.6.4, §2.7.3; tsk-q4zynccy5t0b and its review (a single source spent an address's hour under the first design), counting in networks decided by the maintainer on 2026-11-17, counting at request time on 2026-11-18; `hub/src/maity_hub/net.py` `Origin.limit_key`, `hub/src/maity_hub/auth/single_use.py` `recipient_over`; tests in `hub/tests/test_email_link_state.py`, `test_password_reset.py` and `test_registration.py`, red when every mail counts
 **See:** auth.md#the-resets-request-limits-are-buckets-of-their-own-and-an-empty-code-is-no-guess — 0e98bef7-6601-4f00-b10c-6c1a4c19222e — as of 2026-11-13
 
 `POST /auth/email-link`, `POST /auth/password-reset` and `POST /auth/register` each keep, beside the pair limits, a silent limit per recipient, in buckets of each path's own: 5 places per hour and 20 per day, counted in source networks, not in mails, and at most 50 mails queued for the address in any hour and 200 in any day from all networks together. Places and mail counts are taken when the request is answered and its mail queued, not when the outbox delivers it: the outbox checks only the path's instance-wide hourly budget, so mails queued in different windows can go out together after a delay. A network is `Origin.limit_key` (an IPv4 address as it is, an IPv6 address as its /64, an IPv4-mapped address as its IPv4); its first mail to the address in a window takes a place, its further ones take none and are held by its pair limit alone. A request counts only once its pair limit let it through. The places are taken first, then the mails, and the mark that a network holds a place is set only after both, at its place's own moment and in the same window, so that it ends with the place, and never given back; two or three concurrent first requests of one network (its quarter limit) each take a place, and each that finds the mark set gives its own back. The two mail counts keep a row per mail across replicas (`Limiter(exact=True)`). Every limit keyed on the caller's address takes `Origin.limit_key`; the session's address, a mail's text and the known sources keep the whole address.
@@ -1163,7 +1215,7 @@ test instead.
 
 The login's bucket for an address of no account (`password_limits.account_key`), the pair and
 per-recipient limits of `POST /auth/email-link` and `POST /auth/password-reset`
-(`RequestLimits.take`, `email_links.recipient_over`), those of `POST /auth/register` and the
+(`RequestLimits.take`, `single_use.recipient_over`), those of `POST /auth/register` and the
 per-recipient limits of a verification mail (`notifications.address._recipient_over`) all count the
 address by `known_sources.address_key`: an HMAC-SHA-256 of the address as each path normalises
 it, under a key derived by HKDF (purpose `rate_count.address`) from `MAITY_SECRET_KEY`, else from
@@ -1213,10 +1265,11 @@ a spent row clears with `used_at`: `email_sign_in` clears `code_mac`, so a used 
 code dies with it. The statements, their order and the locks are those the two modules had.
 `email_links` keeps the code, its MAC, the per-day count of wrong codes, `live` and the mail,
 and draws the code between `start` and `add`, as before; `password_resets` keeps the token,
-`live`, the password generation and the wrong codes at resets. Both keep their former names as
+`live`, the password generation and the wrong codes at resets. Both kept their former names as
 thin wrappers or re-exports (`RequestLimits` a subclass that passes `auth.email_links` or
-`auth.password_resets`), so callers, tests and their monkeypatches are unchanged, and
-`single_use` imports neither module. Nothing changes for users.
+`auth.password_resets`), so callers, tests and their monkeypatches were unchanged, and
+`single_use` imports neither module. Nothing changes for users. The re-exports were dropped
+later, the wrappers stay (de3ce123, below).
 
 **Reason:** the two modules held the same issue, use and void code and the same nine limiters,
 so a fix to one (a lock, a condition of single use) could miss the other on a security path.
@@ -1237,6 +1290,42 @@ different keys (a nonce hash or a browser's pending value; a token's nonce and h
   later column of that name in another table would be cleared unasked.
 - `RequestLimits` taking a full name per limiter: nine strings per path to keep in step, where
   one prefix cannot drift.
+
+## Callers import `single_use` directly, and registration counts through its `RequestLimits` under one pair rule
+
+**Id:** de3ce123-f49e-45f1-a1ec-90391721f492
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-w9wy6x7s3p5a (audit round 3, tsk-hgnbapyw7hnh); the lead's decisions of 2026-12-02 on its plan (accepting that the limiter names change and that one pair rule holds for all three paths); `hub/src/maity_hub/auth/single_use.py` `RequestLimits.take_source`, `take_pair_and_recipient`; `hub/src/maity_hub/routes/registration.py` `LIMITS`; tests `test_request_limits_keep_their_names` and `test_a_refusal_by_the_quarter_limit_counts_toward_the_pair_s_day` in `test_single_use.py`
+**See:** auth.md#single-use-mail-links-have-one-implementation-the-table-a-parameter — 3b8e5f21-9c47-4d6a-b0e3-71a2c9d84f56 — as of 2026-12-02
+
+The lock, `digest`, `recipient_over` and the recipient's limits are imported from
+`auth/single_use.py` by every caller; `auth/email_links.py` no longer re-exports them. Its
+wrappers that do work for its table (`issue`, `use`, `void_human`, `void_open`, `RequestLimits`)
+stay. `POST /auth/register` counts through `single_use.RequestLimits("routes.registration")`:
+`take_source` before the password's hash, `take_pair_and_recipient` after the answer, the split
+of `take` that the sign-in link and the reset still call whole. Its nine module limiters are
+gone, and with them their names (`routes.registration.BY_*`): the shared counts are keyed by
+name, so the registration counts in flight started again once at the deploy. The pair rule is
+now the class's for all three paths: both pair limits count every request, so a request the
+quarter limit refuses also spends one of the pair's 10 a day. Registration counted the day only
+past the quarter before, so it is a little stricter now.
+
+**Reason:** 3b8e5f21 kept the old names so its diff stayed small on a security path; with the
+implementation settled, the re-exports were a second spelling to keep in step and a test that
+only asserted the aliases. Registration's limiters had exactly the class's numbers and repeated
+its sequence, so a fix to one could miss the other, as 3b8e5f21 said of the two modules. One
+pair rule for the three anonymous mail paths leaves one rule to reason about; the stricter day
+only touches a source that is past three requests for one address in 15 minutes.
+
+**Rejected alternatives:**
+- A flag on `take_pair_and_recipient` that keeps registration's short-circuit (the day counted
+  only when the quarter lets the request through): two rules again for the same nine limiters,
+  for a difference that only a source already over its quarter limit can feel.
+- Keeping registration's limiter names by passing them one by one: the class builds its names
+  from a prefix (3b8e5f21), and a second way to name them would be the drift it ruled out; the
+  counts start again only once.
 
 ## The forge's setup callback is the one cross-site cookie call, and only as a top-level navigation
 
@@ -1306,3 +1395,254 @@ human's next dashboard call writes presence and renews leases as always.
   not be user-activated (the forge may redirect back without a fresh user gesture), so
   requiring it would refuse real links; it would add nothing the single-use, session-bound
   `state` does not already protect.
+
+## An agent's call sends its side-effect writes only when a row it has read says one is due
+
+**Id:** 90147887-ab10-465a-a60f-1e809a7d605e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gccb30n012ea, 2026-12-04 (the agent sign-in check in a few statements); implementation session, 2026-12-04; closure reviews of the pull request, 2026-12-04; maintainer's decision, 2026-12-05; `auth/caller.py` `_present`, `attachments`, `_credential`; `hub/tests/test_agent_call_statements.py`; docs/api.md §2.4, §5.3, §10, §20.2
+**Revisit when:** a reader needs an agent credential's `last_used_at` fresher than a minute (the order of two listening instances within one minute among them), a new reader turns it into a state without `seen.latest_call`, or a claim comes to be handed to an instance in a way the attachments' read cannot see
+**See:** auth.md#presence-and-a-sessions-address-are-written-at-most-once-a-minute-not-on-every-call — dea949c1-d5ec-4781-b618-884abfd151d0 — as of 2026-12-04
+
+After its authentication an agent's call used to send, on every call: an update of the
+credential's `last_used_at`, the presence updates of the membership and the session (which
+matched nothing within a minute and were sent all the same), for each attachment the two reads
+of a limit's hold and the lease update, and the move of its claims to the live session: seven
+statements for an instance in one project, most of them changing nothing. `_present` now
+decides each of them from a row the call reads anyway:
+
+- **The last use** from the credential row (`_credential` also selects `last_used_at` and
+  `last_used_via`): written when it is at least `SEEN_EVERY` (60 s) old, never written, or the
+  call authenticates another way than the stored `last_used_via`, and always when the verifier
+  is resealed on use, which rides in this update (§2.2). The update repeats that test on the
+  stored row in its WHERE (`_last_use`), as the presence updates do: two calls that overlap
+  both read the same old row and both send the update, and the second matches nothing. For a
+  reseal the WHERE also admits a row that still holds the plain verifier the call read, so
+  the first call that verified a plain row seals it within the minute too, and a second
+  overlapping one, which finds it sealed, writes nothing. The stored `last_used_via` is
+  compared NULL-safely (`IS DISTINCT FROM`, which each engine spells its own way). Whether
+  to send the update at all is decided from the row the call read, not from the row as it
+  is when the call settles: of two calls that overlap, one signed and one Bearer, either's
+  method may be the one stored, and the contract says so (§10, "Of two calls that overlap,
+  either's may be the one stored."). A signed call that read a fresh signed row sends no
+  update though a Bearer call's use was stored before it settled, and the other way round;
+  the next call authenticated the other way than the stored one is written at once, within
+  the minute, so the stored method follows the calls again.
+- **The presence** of the membership and the session from the attachments' read
+  (`membership.last_seen_at`) and the session's own read: sent when due, the stored-time test
+  kept in the update's WHERE, as the human path does.
+- **The leases and the move of the claims** from two EXISTS columns on the attachments' read:
+  `holds` (the instance has an open claim in the membership) and `strays` (one of them is not at
+  the credential's live session). No claim, no read of the hold and no update; a claim at the
+  live session, no move. Only the two reads that settle a call ask for the columns
+  (`deps._resolve` through `attachment_in(..., claims=True)`, and `settle_project_less`):
+  every other reader of an attachment (a route outside a project that names one, the parts of
+  `GET /bootstrap`, a cross-project chat) reads the row alone, and `_present` refuses rows
+  read without the columns before it writes anything.
+
+The credential's `last_used_at` is thereby written at most once a minute, as `last_seen_at`
+has been. Its readers that turn it into a state read it from `seen.latest_call` now
+(`instances.presence`, the round-robin's online test, the landing's and the statistics' counts
+of instances online), so an instance is never shown away early and stays `online` up to a
+minute longer after its last call, as §5.3 already said of every presence. The entry cited
+above said the credential's last use is written by every call; that sentence no longer holds.
+The two orderings by last use (the jour fixe's "most recent call" under `wake: all`, and "idle
+longest", the tie of `next_free` in the jour fixe and in the team wake) compare the stored
+times: two instances that called within the same minute are ordered by the write each made,
+which need not be the order of their latest calls (one calls at 0 s and 40 s, its sibling at
+20 s: the stored times are 0 s and 20 s, so the sibling reads as the most recent caller and
+the first as idle longest). The project's lead decided for that order on the review of #2409
+(as relayed to the fix session, 2026-12-04), with writing the last use on every call ruled
+out, and the contract says so (§6.18, §20.2). No value
+that is written anyway gives the exact order: the listening registry's `opened_at` is when a
+long-poll opened, not when the instance last called (an instance works and calls while its
+wait stays open), it exists on PostgreSQL only, and a wait of the reading process has none;
+the session's and the membership's `last_seen_at` are written once a minute as well; a spent
+nonce exists for signed calls on PostgreSQL only. Leases and the move stay exact: every
+call that holds a claim renews it, and a claim handed over with no session (a takeover, a
+cover, a replacement) moves on the instance's very next call.
+
+**Reason:** the stored times are shared by every replica, so the test holds across them: a
+call writes exactly when the stored time is a minute old, whichever pod it reaches and
+whichever pod wrote last, and the bound every reader relies on (the latest call is at most
+`SEEN_EVERY` after the stored time) holds without any state in the process. The columns come
+from statements the call sends anyway, so the test itself costs no statement.
+
+**Rejected alternatives:**
+- Writing on every call: the statements above, on every agent request (7 of the 19 statements
+  of a task list without a claim, measured on SQLite).
+- A memo in the process of what it wrote for a credential and session in the last minute, which
+  is what the card proposed: each of the four pods keeps its own, so a client whose calls
+  spread over them writes up to four times a minute, or, if a pod skips after an update that
+  matched nothing, the stored time can be up to two minutes behind the latest call and
+  `latest_call` shows a calling member away. The memo also has to be bounded, and to be taken
+  back when the authentication's transaction rolls back after the write. For the move of the
+  claims it is wrong outright: a claim handed to the instance by another member's call is not
+  something the instance's own process has seen, and would wait for the memo to lapse.
+- A shared cache beside the database: a second store to run and keep consistent, for a fact
+  the database already answers in the rows the call reads.
+- Keeping the conditional updates and sending them every call (the state before, for
+  presence): correct, and the statements this removes.
+- Deciding the last use's method against the stored row as it is when the call settles, by
+  sending the guarded update on every call and letting its WHERE decide (the closure
+  reviews' first option for two overlapping calls, one signed and one Bearer): it gives
+  back one statement on every agent call, about a tenth of what the change saves, for an
+  order that does not exist outside the hub: two calls in flight at once have none a client
+  or an admin could name, and the next call by the other method is written at once. The
+  maintainer decided for the contract sentence instead, with no change of behaviour
+  (2026-12-05).
+
+**Not confirmed:** the choice against the in-process memo was made in the implementation
+session and accepted by the project's lead on the push go request (2026-12-04). The contract
+sentences on `last_used_at` (§10, §20.2) and on the order of two instances within a minute
+(§6.18, §20.2) were adopted by the maintainer on 2026-12-04, and the sentence on two
+overlapping calls (§10) on 2026-12-05, both as relayed to the fix sessions. The
+statement counts are measured on SQLite; the PostgreSQL run was not available to that
+session, so the update's WHERE was read as compiled for PostgreSQL and MySQL
+(`test_the_last_use_s_update_compiles_on_every_engine`), not run there.
+
+## A signed call reads the nonce epoch in the credential's own statement
+
+**Id:** fff76771-4f5e-4b00-b42d-b40de14e7ef6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gccb30n012ea, 2026-12-04; implementation session, 2026-12-04; review A3228 of #2409 and its fix session, 2026-12-04 (the window first); `auth/caller.py` `_signed_credential`, `auth/nonces.py` `stored_epoch`; `hub/tests/test_agent_call_statements.py`
+**Revisit when:** the epoch moves out of the database, or a runner's signed calls are to save the statement too
+**See:** replicas.md#nonces-in-an-unlogged-table-claimed-by-insert--on-conflict-do-nothing — 1c65bb74-d5a1-41ff-8741-dafd80ce449f — as of 2026-12-04
+
+Where the nonces are shared (PostgreSQL), every signed call read `nonce_epoch` in a statement
+of its own before it read the credential. An agent's signed call now reads it as a scalar
+subquery of the credential's read. The refusals keep their order: a request signed before the
+epoch is `timestamp_skew` before an unknown credential is `unauthenticated` (for an unknown
+credential the epoch is read on its own, as before) and before the signature is looked at; a
+missing epoch row is set by `nonces.epoch`, with the database's clock, before the request is
+refused for it or spends a nonce. A runner's signed call keeps the separate read.
+
+The window itself (`|Maity-Timestamp - server time| <= 300 s`) is tested before all of that,
+from the clock alone and on every engine: a request outside it is `timestamp_skew` without a
+statement. The first version of this change tested the window together with the epoch, behind
+the credential's read, so a request with any timestamp cost the credential's statement (and,
+for an unknown credential, the epoch's as well) before it was refused; before this change it
+cost the epoch's read. Both refusals are `timestamp_skew` with the same details, and both came
+before the credential's, so testing the window first changes no answer. One thing it does
+change is invisible: a request outside the window no longer sets a missing epoch, which it
+used to set and lose again with the rollback of its own refusal.
+
+Inside the window an unknown credential still costs two statements where a known one costs
+one (before this change both cost two). That tells nothing the answer does not: an unknown id
+is `unauthenticated` and a known one with a wrong signature is `signature_invalid` (§2.2).
+
+**Reason:** one statement less on every signed agent call, with the same check in the same
+transaction and before the nonce is spent; and no statement at all for a request that the
+clock alone refuses, which anyone can send without a credential.
+
+**Rejected alternative:** reading the epoch in the nonce's insert, the card's other option:
+the insert runs only once the signature has verified, so the skew refusal would move behind
+the credential's and the signature's, and a request signed before the epoch would be answered
+`signature_invalid` or `unauthenticated` first.
+
+## An agent's project route resolves its project's name once, at authentication
+
+**Id:** 9157690d-963b-444d-89b5-29f20881abb9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gccb30n012ea, 2026-12-04; implementation session, 2026-12-04; review A3227 of #2409 and its fix session, 2026-12-04; `deps._resolve`, `Caller.project_id_named`, `namespace.resolve_known`, `access.membership`, `idempotency.fingerprint`; `hub/tests/test_agent_call_statements.py`, `hub/tests/test_restricted_text.py`
+**Revisit when:** a human's project route is to save the statements too, a name's resolve comes to cost one statement (the id then saves nothing), or a reader of the fingerprint comes to decide an access on the project it names
+
+`deps._resolve` resolves the route's `<owner>/<slug>` to find the agent's attachment. It
+keeps the name and the id of the project it found on the caller (`Caller.route_project_id`),
+the id alone and never the row. `access.membership`, asked for that very name
+(`Caller.project_id_named`), reads the project's row in the route's own transaction with one
+statement (`namespace.resolve_known`): the row with that id, where the name is still its
+current one (its owner's current handle and its slug). When that matches nothing (an alias, a
+project renamed or transferred since) the name is resolved in full, as it is for any other
+name, for another spelling of the same project, and for every call that bound none (a human's,
+a call outside a project, the parts of `GET /bootstrap`). `idempotency.fingerprint` takes the
+id and reads nothing.
+
+**Reason:** a name's resolution is two statements or more (the owner's handle, the project;
+four for an organisation's project), sent two or three times per agent request for the same
+name; the read by id is one. The row itself has to be read by the route: a project's settings
+decide what a route admits (the restricted-access set, the state, the policy), and a setting
+read before the route's transaction can be stale for that decision. A member removed from
+the restricted set by a change that committed after the call's authentication, and before the
+route took the project's lock and checked again, would still have been admitted to read or
+write a restricted text. So every `Membership.project` is read in the transaction that uses
+it, as it was before the name was resolved once, and a route that checks again under the
+project lock sees what was committed before the lock.
+
+**What the id may decide:** nothing by itself. `resolve_known` returns exactly what `resolve`
+returns in the same transaction: the fast read matches only the row `resolve` would find for
+that name (a current handle belongs to one owner, `handle_register` and the unique handles; a
+slug to one project of an owner), and anything else goes through `resolve`. A name that has
+come to mean another project since the authentication therefore gives that other project,
+where the agent's membership (bound to the attachment the authentication found) does not
+exist: `not_found`, as before the id was kept. The fingerprint uses the id unchecked, which
+admits nothing: the action reads its membership through `resolve_known`, and a replay checks
+the caller against the stored resource's own project (`may_see`).
+
+**Rejected alternatives:**
+- Keeping the project row on the caller and handing it to the route (the first version of
+  this change): two statements less per use than a resolve, one less than now, and the stale
+  setting described above. Found by the review of #2409.
+- Reading the row by its id alone, without the name: the same one statement, but a name that
+  no longer means that project would still act on it.
+
+## A pending account's session is never in good standing: the code follows the contract, and every reader is handed the account's status
+
+**Id:** 895b4357-e9aa-4451-b7b5-fddd607afce8
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`
+**See:** auth.md#a-pending-account-is-confined-in-one-place-and-registration-waits-for-the-operators-account — 3018018e-1537-40d7-afef-661e68fdad90 — as of 2026-12-06
+**Revisit when:** a way of signing in other than the password comes to work for a pending account (the sign-in link by mail §2.7.5 names is refused for one today), a call that needs good standing is added to `deps.PENDING_MAY`, or an account can go from `active` back to `pending`
+
+The contract said from the start that a session of an account that waits for approval is
+never in good standing, however it was made (§2.7.5, an exception to §2.6.5's password
+rule). The code did not: `sessions.good_standing` looked at the session alone, so the
+password of the registration put a pending account's sessions in good standing. Since
+2026-12-06 `good_standing` takes the account's status as a required keyword argument
+(`account_status`) and answers false for `pending`; `sessions.view`, `sessions.refusal`,
+`routes.auth.confirm`, `routes.auth.end_other_sessions`, `listing.mark` and
+`listing.refusal` pass it on. A route takes the
+status from `caller.account_status_of`: what authentication read with the session on this
+call, else the account's row. Nothing is stored with a session, so an approval holds from
+the account's next call on. The check itself is "not `active`" rather than "is `pending`":
+the two statuses are all there are today, and a status added later then fails closed, with
+no good standing until the rule names it (a reviewer's observation on the pull request,
+decided by the project's lead on 2026-12-07).
+
+**Confirmed (the maintainer's decision, 2026-12-06):** the code follows the contract, §2.7.5
+stays as it is, and the change only narrows.
+
+**Inferred (this implementation's reasons, nobody asked for them):**
+
+- *A required keyword rather than a second function or a column on the row.* A caller that
+  forgets the status is a type error (`mypy` found the four test files that called the old
+  signature), where a default or an attribute read from whatever row was passed would have
+  answered as before, silently, for the forgotten reader.
+- *Every reader narrowed, not only the ones a pending session reaches.* The confinement
+  (`deps._confine_pending`, the entry cited above) already refuses a pending account every
+  call that needs good standing except ending a session, with `account_pending`. The checks
+  behind it (confirming a sign-in, a held address change, a mail path, an address-change
+  alert, restricted text, an invitation, the second factor's proof without a password)
+  answer `not_in_good_standing` for a pending account as well, so a call added to
+  `PENDING_MAY` later does not bring good standing with it.
+- *What "only narrows" rests on.* The target of an end is not in good standing either
+  while the account waits, so by §2.6.5 a pending session that is an hour old ends any
+  other. That is wider than before only for a pending session not made by password ending
+  one that was, and no such session exists: the sign-in link is refused for an account that
+  is not `active` (`email_sign_in._eligible`), a device code by the confinement, and no
+  account goes back to `pending`. What a pending account loses is ending an older session
+  from one younger than an hour (`session_too_new`; `end-others` leaves them). Signing out,
+  ending a newer session and the password change, which ends every other session without
+  asking for good standing, are as they were.
+
+**Rejected alternative:** changing §2.7.5 to say what the code did (a pending account's
+password session is in good standing). Rejected by the maintainer's decision above; the
+reason given was that the contract stays and the code implements it.

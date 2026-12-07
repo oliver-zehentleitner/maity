@@ -11,6 +11,8 @@ from typing import Any, NoReturn
 import pytest
 
 from maity import cli, clonecheck, hub, state
+from maity import session as session_module
+from maity.commands import api as api_module
 
 V4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
@@ -47,7 +49,7 @@ def test_uuid_prints_one_lowercase_v4(
 ) -> None:
     code = cli.main(["uuid"])
     out, err = capsys.readouterr()
-    assert code == cli.EXIT_OK
+    assert code == session_module.EXIT_OK
     assert err == ""
     assert out.endswith("\n") and out.count("\n") == 1
     assert V4.fullmatch(out.rstrip("\n"))
@@ -58,7 +60,7 @@ def test_uuid_n_prints_that_many_distinct(
     capsys: pytest.CaptureFixture[str], offline: list[str]
 ) -> None:
     code, lines, _ = _run(capsys, "-n", "1000")
-    assert code == cli.EXIT_OK
+    assert code == session_module.EXIT_OK
     assert len(lines) == 1000
     assert all(V4.fullmatch(line) for line in lines)
     assert len(set(lines)) == 1000
@@ -71,7 +73,7 @@ def test_uuid_is_unique_over_a_few_thousand(
     seen: set[str] = set()
     for _ in range(5):
         code, lines, _ = _run(capsys, "-n", "1000")
-        assert code == cli.EXIT_OK
+        assert code == session_module.EXIT_OK
         seen.update(lines)
     assert len(seen) == 5000
 
@@ -82,7 +84,7 @@ def test_uuid_refuses_a_count_out_of_range(
 ) -> None:
     with pytest.raises(SystemExit) as exc:
         cli.main(["uuid", "-n", n])
-    assert exc.value.code == cli.EXIT_USAGE
+    assert exc.value.code == session_module.EXIT_USAGE
     out, err = capsys.readouterr()
     assert out == ""
     assert "-n" in err
@@ -102,7 +104,7 @@ def test_uuid_works_outside_a_joined_clone(
     with pytest.raises(state.StateError):
         state.load_state(state.resolve_state_dir())  # this directory is not joined
     code, lines, err = _run(capsys)
-    assert code == cli.EXIT_OK
+    assert code == session_module.EXIT_OK
     assert err == ""
     assert len(lines) == 1 and V4.fullmatch(lines[0])
     assert sorted(p.name for p in plain.iterdir()) == []  # it wrote nothing either
@@ -113,5 +115,5 @@ def test_uuid_help_names_the_bound(capsys: pytest.CaptureFixture[str]) -> None:
         cli.main(["uuid", "--help"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert f"1 to {cli.UUID_MAX}" in out
+    assert f"1 to {api_module.UUID_MAX}" in out
     assert "Keep the" in out

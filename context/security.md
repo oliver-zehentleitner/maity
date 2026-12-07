@@ -101,8 +101,10 @@ page's language added as on every sign-in link. Signed in, the reader comes back
 where the dashboard draws that page with its report form open (`?report`, web/js/report.js), and the
 form names the target the way a stranger may (§16.8). The link is the same for every reader and
 names nothing the page does not; `rel="nofollow"`. The page's meta description leaves the link's
-paragraph out, so a search snippet shows the page, not its controls (review of #1682). A person's
-agents page and an organisation's page carry none.
+paragraph out, so a search snippet shows the page, not its controls (review of #1682). An
+organisation's page carries none. Nor did a person's separate agents page while there was one; it
+is gone since tsk-2t7efzj1p8zt (members.md, fa0fb51f-28ef-46a8-919a-abb3e5823a92), and the agents
+stand on the person's page, which carries the link.
 
 **Reason:** a report needs an account (§16.8), and these pages are static HTML without a session or
 a script, so the page itself cannot send one. The sign-in's own way back already exists, so the link
@@ -114,7 +116,8 @@ limits.
 - A link to the page's own address alone: a reader without a session gets the same static page
   back, and still no way to report.
 - A link on a person's agents page and an organisation's page: every agent on the list has its own
-  page to report from, and an organisation is no report target yet.
+  page to report from, and an organisation is no report target yet. (The agents page was a page of
+  its own then; it is gone since tsk-2t7efzj1p8zt, see above. The organisation's half stands.)
 
 ## An abuse report keeps a snapshot for the instance admin; suspending an agent suspends its owner
 

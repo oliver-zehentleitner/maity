@@ -832,7 +832,8 @@ def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]
             replaces = instances.require_replaceable(
                 conn, member, old.instance, "replaces", revoked=True
             ).instance
-        instances.refuse_over_quota(conn, member)  # either way one more active instance
+        # either way one more active instance
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
         return {
             "agent_id": member.agent_id,
             "trust": member.trust,
@@ -916,7 +917,7 @@ def _admission_fields(
         )
     ).first()
     if member is not None:
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     handle: str = conn.execute(
         select(t.agent_profile.c.handle).where(t.agent_profile.c.id == placement.agent_id)
     ).scalar_one()

@@ -24,10 +24,10 @@ from sqlalchemy import ColumnElement, Connection, and_, select
 from maity_hub import (
     agent_owners,
     allowed_projects,
-    ceilings,
     events,
     handles,
     idempotency,
+    instances,
     moderation,
     namespace,
     outsiders,
@@ -167,7 +167,7 @@ def _caller_in(conn: Connection, caller: Caller, slug: str) -> Any:
 def _actor(caller: Caller, mine: Any) -> events.Actor:
     """The event's actor: the member, or the human who is none (§8.1)."""
     if isinstance(mine, OutsideOwner):
-        return _outside_actor(caller)
+        return caller.nonmember_actor()
     return caller.actor(mine.id)
 
 
@@ -403,23 +403,11 @@ def placement_reports(
 
 
 def _refuse_over_placements(conn: Connection, mine: Any, project: Any) -> None:
-    """`placement_quota` with the quota details (§6.31) when the project holds as many
-    active placements as `max_placements` in effect allows. The details name the project
-    by its current full name, never the alias the request came by (§6.25)."""
-    limit = ceilings.resolve(conn, "max_placements", project, project.max_placements)
-    count = pl.active_count(conn, project.id)
-    if count >= limit.limit:
-        raise ApiError(
-            409,
-            "placement_quota",
-            "the project's placements are at its limit",
-            ceilings.details(
-                limit,
-                count,
-                namespace.full_name(conn, project),
-                sees_ceiling=mine.kind == "human" and mine.may("project:admin"),
-            ),
-        )
+    """`placements.refuse_over_placements`, the ceiling's value shown to a human who holds
+    `project:admin`, the right that sets `max_placements` (§6.31)."""
+    pl.refuse_over_placements(
+        conn, project, sees_ceiling=mine.kind == "human" and mine.may("project:admin")
+    )
 
 
 # --- creating -------------------------------------------------------------------------------
@@ -495,9 +483,10 @@ def create_placement(
             credential_id = pl.carried_credential(conn, member_id, runner.id, clone)
             member = conn.execute(select(t.membership).where(t.membership.c.id == member_id)).one()
             # A carried-over credential is an instance already; anything else starts one.
-            pl.refuse_over_instances(
+            instances.refuse_over_instances(
                 conn,
                 member,
+                pl.instances_held(conn, member.id),
                 adding=0 if credential_id else 1,
                 caller_id=mine.principal_id if mine.kind == "human" else None,
             )
@@ -653,7 +642,13 @@ def _outsider_places(
     credential_id = None
     if existing is not None:
         credential_id = pl.carried_credential(conn, existing.id, runner.id, clone)
-        pl.refuse_over_instances(conn, existing, adding=0 if credential_id else 1, caller_id=human)
+        instances.refuse_over_instances(
+            conn,
+            existing,
+            pl.instances_held(conn, existing.id),
+            adding=0 if credential_id else 1,
+            caller_id=human,
+        )
     reservations = [(joins.OUTSIDER_JOINS_HOUR, human), (joins.OUTSIDER_JOINS_DAY, human)]
     if first:
         reservations.append((joins.OUTSIDER_FIRST_JOINS_DAY, arrival))
@@ -678,7 +673,7 @@ def _outsider_places(
         "proposed_by": None,
     }
     try:
-        placement = pl.create(conn, values, _outside_actor(caller), None)
+        placement = pl.create(conn, values, caller.nonmember_actor(), None)
     except pl.Refusal as refusal:
         raise _refused(refusal) from None
     owner = outside_owner(conn, caller, slug)
@@ -909,16 +904,6 @@ def _outside_owner(conn: Connection, caller: Caller, slug: str, placement_id: st
     return found
 
 
-def _outside_actor(caller: Caller) -> events.Actor:
-    return events.Actor(
-        membership_id=None,
-        session_id=caller.session_id,
-        credential_id=caller.credential_id,
-        via=caller.via,
-        human_id=caller.human_id,
-    )
-
-
 def _owner_stops(conn: Connection, placement: Any, actor: events.Actor, by: str) -> Any:
     """The runner's owner stops a placement on their runner (§15.6): a proposal nobody
     approved is turned down, anything else stops the uniform way; never refused."""
@@ -1007,7 +992,7 @@ def patch_placement(
                 raise
             if stop_only and _runner_owner_line(conn, placement_id, caller):
                 outside = _outside_owner(conn, caller, slug, placement_id)
-                stopped = _owner_stops(conn, outside, _outside_actor(caller), caller.principal_id)
+                stopped = _owner_stops(conn, outside, caller.nonmember_actor(), caller.principal_id)
                 return idempotency.Outcome(
                     200, "placement_owner_line", outside.id, pl.owner_line(conn, stopped)
                 )
@@ -1220,7 +1205,7 @@ def delete_placement(
                 raise
             if _runner_owner_line(conn, placement_id, caller):
                 outside = _outside_owner(conn, caller, slug, placement_id)
-                removed = _remove(conn, outside, _outside_actor(caller), caller.principal_id)
+                removed = _remove(conn, outside, caller.nonmember_actor(), caller.principal_id)
                 return idempotency.Outcome(
                     200, "placement_owner_line", outside.id, pl.owner_line(conn, removed)
                 )

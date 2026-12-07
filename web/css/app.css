@@ -401,11 +401,20 @@ nav.switcher .count, nav.views .count { margin-left: 6px; color: var(--accent); 
 nav.views a:focus-visible { outline-offset: -2px; }
 
 /* The project switcher: always visible, one chip per project, and the tabs
-   menu after them. The project's state and absence are no longer here: they
-   stand at the right of the project's tabs (.views-row, below). */
-.switcher-row { --switcher-row-gap: 12px; display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--switcher-row-gap); }
+   menu after them. In a project the block of its links, state and absence
+   stands at the row's right end, whole (tsk-epkwyqrryhx7, below). */
+/* One line at every width (tsk-vasrspg5j681): the tabs scroll, the menu keeps its place after them. */
+.switcher-row { --switcher-row-gap: 12px; display: flex; flex-wrap: nowrap; align-items: center; column-gap: var(--switcher-row-gap); }
+/* The block beside the tabs gives way last: its links stay whole and the tabs scroll in what it leaves
+   them. Where it would not leave room for the current tab, js/app.js fitViews sets .stacked on the row
+   and moves the block to a line of its own right above the views' row (#header > .project-state).
+   fitViews does that a frame after the row narrows, so until then the block still shrinks and scrolls
+   (.project-state: min-width 0, overflow-x auto) once the tabs have no width left, rather than widen
+   the page: a flex: none block took a phone's page to 428 px at 390 (web-e2e on #2387). The tabs'
+   shrink factor is so much larger that the block's share stays far under a pixel while they have any. */
+.switcher-row > .project-state { flex: 0 1 auto; }
 /* The tabs take their width, no more, so the tabs menu stands right after the last one (tsk-hp9gq9rmrdq2). */
-.switcher-row .switcher { flex: 0 1 auto; min-width: 0; }
+.switcher-row .switcher { flex: 0 100000 auto; min-width: 0; }
 /* On a wide screen many tabs scroll before the row wraps, so the tabs menu stays beside the last one
    instead of falling to a line of its own (tsk-qa2r972wjsws). The room kept is the menu's
    width as the font scales: 22px of padding and border, the 0.88rem glyph, 2px to spare (its negative
@@ -435,36 +444,35 @@ nav.views a:focus-visible { outline-offset: -2px; }
 .switcher a.drop-before::before { inset-inline-start: -5px; }
 .switcher a.drop-after::after { inset-inline-end: -5px; }
 .switcher-row nav.switcher { padding-inline-end: 6px; }
-/* A project's tabs and, at their right behind a separator, its links, state and absence share one line
-   (tsk-dradpje67ak1): the block keeps its full width, the tabs take what is left and scroll there, with the
-   fade on the side that has more and no scrollbar (the wheel turns them, js/app.js wheelSideways). The row
-   never wraps on a desktop: the tabs keep about two tabs' width (12rem), and where the block's full width
-   would leave less, the block gives way instead, its links scrolling in their row (never narrower than
-   about one link) and the state going under them, beside the tabs and behind the separator still. The tabs
-   stand at the header's bottom edge however tall the block grows, and the block keeps a little room below. */
+/* A project's views are the header's bottom line, alone in it (tsk-vasrspg5j681, tsk-epkwyqrryhx7). The
+   line never wraps: it scrolls sideways, with the fade on the side that has more and no scrollbar (the
+   wheel turns the views, js/app.js wheelSideways). Its links, state and absence (.project-state) stand
+   in the tabs' line above, behind a separator, or on a phone in a line of their own right above the views. */
 .views-row { display: flex; align-items: center; column-gap: 12px; }
 .views-row nav.views { flex: 1 1 0; min-width: min(12rem, 100%); align-self: flex-end; scrollbar-width: none; }
 .views-row nav.views::-webkit-scrollbar { display: none; }
-.project-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; margin-bottom: 4px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border);
-  flex: 0 1 auto; min-width: 0; max-width: 100%; margin-inline-start: auto; }
-/* What gives way is the links' row, which scrolls (with the fade, js/app.js scrollCue); the state, the
-   released mark and the absence keep their words whole. */
-.project-links { min-width: min(9rem, 100%); overflow-x: auto; scrollbar-width: none; }
-.project-links::-webkit-scrollbar { display: none; }
-.project-links .header-link { flex: none; white-space: nowrap; }
-.project-state > :not(.project-links) { flex: none; white-space: nowrap; }
+.views-row nav.views a { flex: none; }
+.project-state { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin-top: 8px; margin-bottom: 4px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border);
+  flex: 0 1 auto; min-width: 0; max-width: 100%; margin-inline-start: auto; overflow-x: auto; scrollbar-width: none; }
+.project-state::-webkit-scrollbar { display: none; }
+/* The links and the state are one list in the block's one line; each keeps its words whole. */
+.project-links { display: contents; }
+.project-state .header-link, .project-state > :not(.project-links) { flex: none; white-space: nowrap; }
+/* The block clips what stands outside it (it scrolls), so the focus ring goes inside the link, as on the tabs. */
+.project-state .header-link:focus-visible { outline-offset: -2px; }
+/* Its own line (the row .stacked): no separator, the line's whole width, scrolling with the fade. */
+#header > .project-state { margin: 6px 0 0; padding-inline-start: 0; border-inline-start: none; }
 /* The project's repository and Keep the Why dashboard beside its state (js/app.js projectLinks). */
 .header-link { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 2px 8px; border: 1px solid var(--border);
   border-radius: 999px; color: var(--text); text-decoration: none; font-size: 0.85rem; }
 .header-link:hover { border-color: var(--accent); }
 .header-link-mark { flex: none; }
-/* The links in a row of their own inside the block, so a phone scrolls them while the state stays. */
-.project-links { display: flex; align-items: center; gap: 6px; }
-.project-links.more-after { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
-.project-links.more-before { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
-.project-links.more-before.more-after { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
-.project-links.cue-rtl.more-after:not(.more-before) { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
-.project-links.cue-rtl.more-before:not(.more-after) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+/* The block's fade, as the tab rows' (js/app.js scrollCue). */
+.project-state.more-after { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.project-state.more-before { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+.project-state.more-before.more-after { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+.project-state.cue-rtl.more-after:not(.more-before) { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+.project-state.cue-rtl.more-before:not(.more-after) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 /* The Lead on the Chats page: only where the header hides it, on a phone. */
 .chats-lead { display: none; }
 .state.away { color: var(--warn); }
@@ -506,8 +514,14 @@ nav.views a:focus-visible { outline-offset: -2px; }
 .switcher .tab-star.unstarred .icon-fill { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .switcher .tab-star.unstarred:hover { color: var(--accent); }
 /* The Explore tab (js/app.js exploreTab; docs/api.md §16.9, "Explore, signed in"), opened from the tabs
-   menu: a tab like the others, with its own × beside the link (a link holds no other control). */
-.switcher .explore-tab-box { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+   menu: a tab like the others, with its own × beside the link (a link holds no other control). The box
+   draws the pill around both, the × inside it at its right edge, as a starred tab's star
+   (the maintainer, tsk-epkwyqrryhx7); the × keeps its 24 px target (WCAG 2.5.8). */
+.switcher .explore-tab-box { display: inline-flex; align-items: center; gap: 0; flex: none;
+  border: 1px solid var(--border); border-radius: 999px; padding-inline-end: 2px; }
+.switcher .explore-tab-box > a.explore-tab { border: 0; padding-inline-end: 4px; }
+.switcher .explore-tab-box:has(> a.explore-tab[aria-current="page"]) { border-color: var(--accent); background: var(--surface-2); }
+.switcher .explore-tab-box > a.explore-tab[aria-current="page"] { background: transparent; }
 .switcher .tab-close { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px;
   padding: 0; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
 .switcher .tab-close:hover { color: var(--text); border-color: var(--border); background: var(--surface-2); }
@@ -565,6 +579,10 @@ main { --main-pad: var(--gap); padding: var(--main-pad); max-width: 1200px; marg
 
 .send-status { min-height: 1.2em; margin: 6px 0 0; color: var(--muted); }
 .send-status.failed { color: var(--bad); }
+/* The line under a control whose own read failed (js/app.js readNote): no room while it says nothing.
+   Coloured as a failed status line, but no .send-status: that is the form's own line. */
+.read-note { margin: 0; color: var(--bad); }
+.read-note:empty { display: none; }
 
 /* ---- inbox ---------------------------------------------------------- */
 
@@ -953,8 +971,17 @@ a.icon-button:hover { border-color: var(--accent); }
 .pair-steps ol[hidden] { display: none; }
 .pair-steps ol > li { min-width: 0; }
 .pair-steps pre.paste-line { overflow-wrap: anywhere; }
-.pair-way { border: 0; margin: 8px 0; padding: 0; display: grid; gap: 4px; }
-.pair-way .check { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--text); }
+.pair-way, .proposal-way, .proposal-tools { border: 0; margin: 8px 0; padding: 0; display: grid; gap: 4px; }
+.pair-way .check, .proposal-way .check, .proposal-tools .check { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--text); }
+.proposal-tools input[type=checkbox] { width: 18px; height: 18px; margin: 0; }
+.runner-proposal { margin: 8px 0; }
+.proposal-git-field { display: grid; gap: 4px; margin: 8px 0; justify-items: start; }
+.runner-proposal-body[hidden] { display: none; }
+.runner-projects { margin: 8px 0; }
+.runner-projects-body { display: grid; gap: 8px; margin-top: 8px; max-width: none; }
+.runner-projects-body[hidden] { display: none; }
+.runner-projects-result ul { margin: 4px 0; padding-left: 20px; }
+.runner-projects-result .failed { color: var(--bad); }
 .placement-new-no-tool-why { margin: 4px 0 0; padding-left: 20px; }
 .runner-config { max-height: 16rem; overflow: auto; background: var(--surface); padding: 8px; border-radius: 4px; font-size: 0.8rem; white-space: pre; }
 pre.paste-line { white-space: pre-wrap; margin: 4px 0; }
@@ -1374,7 +1401,7 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 .compose-actions > .send-with-keys, .compose-actions > button[type="submit"] { margin-inline-start: auto; }
 .compose-actions .attach-button[hidden] { display: none; }
 /* "Sending…" and a failure in the row, after the meat-proxy switch: no line appears below it (tsk-j10w2hsm1h90). */
-.compose-actions > .send-status { margin: 0; min-height: 0; flex: 1 1 8rem; min-width: 0; }
+.compose-actions > .send-status { margin: 0; min-height: 0; flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 .compose:has(input[type="file"]:focus-visible) .attach-button { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .absence { margin: 6px 0 0; font-size: 0.88rem; }
@@ -1490,14 +1517,10 @@ a.button { display: inline-block; padding: 6px 14px; border-radius: var(--radius
 
 /* ---- phone width ---------------------------------------------------- */
 
-/* A phone upright or on its side (to 960 px): the tabs a line of their own, the block under them, as
-   Tab reaches it; its links and state wrap as one list, nothing cut off (tsk-v1hb8543hxa1). */
+/* A phone upright or on its side (to 960 px): the block's pills are smaller, so more of its one line
+   shows (tsk-v1hb8543hxa1); where it stands is fitViews' (tsk-vasrspg5j681). */
 @media (max-width: 960px) {
-  .views-row { flex-wrap: wrap; }
-  .views-row nav.views { flex-basis: 100%; }
-  .project-state { border-inline-start: none; padding-inline-start: 0; flex-wrap: wrap; gap: 4px; flex-basis: 100%; min-width: 0; margin: 6px 0; }
-  .project-links { display: contents; }
-  /* Compact: two rows at 360 px, not three. */
+  .project-state { gap: 4px; }
   .project-state .header-link { min-height: 24px; padding: 0 6px; gap: 3px; font-size: 0.8rem; }
   .project-state .header-link-mark { width: 14px; height: 14px; }
 }
@@ -1524,14 +1547,16 @@ a.button { display: inline-block; padding: 6px 14px; border-radius: var(--radius
      messages, and the composer's label, which names the field, is read out but not shown. */
   .group-people-line { display: none; }
   .group-chat .compose-head > label[for="chat-text"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* No keys to press on a phone, mostly: the hint goes, the button is laid out as it was. */
-  .compose-actions { flex-wrap: wrap; }
+  /* One row, never wrapped: Send wrapped under the keyboard (tsk-jnc2x70t1s1d). */
+  .compose-actions { flex-wrap: nowrap; }
   /* On a phone the composer folds away for reading; the 2× or 3× chosen on a
      wide screen still sets its rows, so the field is capped here (#824's review). */
   .compose textarea { max-height: 40vh; }
   .compose-size { display: none; }
   .compose-toggle { display: inline-flex; }
   .compose.compose-hidden > :not(.compose-head) { display: none; }
+  /* But the words over a folded composer while files are dragged over it: its head still takes the drop. */
+  .compose.compose-hidden > .attach-drop-hint:not([hidden]) { display: flex; font-size: 0.85rem; }
   .send-with-keys { display: contents; }
   .send-keys { display: none; }
   .send-with-keys > button { flex: 1 1 100%; justify-self: stretch; }
@@ -1651,6 +1676,11 @@ a.member-chip:hover { border-color: var(--accent); }
 .chat-list-pane .toolbar.chat-actions .icon-button { flex: none; }
 .mention-count { background: var(--accent); color: var(--accent-text); }
 .group-people-line, .group-observers { margin: 0 0 4px; font-size: 0.85rem; overflow-wrap: anywhere; }
+/* A waiting agent is a warning (.flag), not a hint (tsk-v8z45qae5627). The line of the waiting agents
+   alone stands in for the In it: line a phone hides (tsk-fnch2yxp2kk1), so it shows at phone width only. */
+.group-waiting, .group-waiting-only { margin: 0 0 4px; overflow-wrap: anywhere; }
+.group-waiting-only { display: none; }
+@media (max-width: 600px) { .group-waiting-only { display: block; } }
 .group-manage { margin: 4px 0 8px; }
 .group-manage summary { cursor: pointer; font-size: 0.88rem; }
 .group-manage .inline-form { margin: 6px 0; }
@@ -1672,6 +1702,13 @@ a.member-chip:hover { border-color: var(--accent); }
 .attach-button:hover { border-color: var(--accent); }
 /* The file input is hidden; its label is the button, and shows the input's focus. */
 .attach:has(input[type="file"]:focus-visible) .attach-button { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Files dragged over a chat's composer (dropOnto): a dashed edge, as a board column that takes a card has,
+   and the words over the form, so not by colour alone. Inside the form's own box: nothing moves, and the pane
+   around it clips nothing. The words take no pointer, so the drag stays the form's. */
+.compose.drop-files { position: relative; outline: 2px dashed var(--accent); outline-offset: -2px; border-radius: var(--radius); }
+.attach-drop-hint { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+  pointer-events: none; font-weight: 600; color: var(--text); background: color-mix(in srgb, var(--surface) 88%, transparent); border-radius: var(--radius); }
+.attach-drop-hint[hidden] { display: none; }
 .attach-pending, .attach-earlier, .attach-list, .attach-admin { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .attach-earlier-box p { margin: 6px 0 4px; font-size: 0.85rem; }
 .attach-pending li, .attach-earlier li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 0.85rem; }
@@ -1910,7 +1947,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .admin-nav button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .admin-section[hidden], .admin-subsection[hidden] { display: none; }
 .admin-pages-file { margin-bottom: 12px; }
-.lp-json > summary, .json-io > summary, .admin-pages-file > summary { min-height: 24px; cursor: pointer; }
+.json-io > summary, .admin-pages-file > summary { min-height: 24px; cursor: pointer; }
 /* At most 16rem, so a long section never pushes the card's action row off
    screen (the designer's pass part 3). A shadow at the bottom says there
    is more, only while there is: a cover scrolling with the content
@@ -2228,13 +2265,12 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .member-pill-paused { border-color: var(--warn); }
 .member-line { margin: 0; }
 .member-head-actions { display: flex; gap: 8px; align-items: center; }
-.member-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 16px 0 8px; border-bottom: 1px solid var(--border); }
-.member-tab { padding: 6px 12px; text-decoration: none; border-bottom: 2px solid transparent; color: var(--text); }
-.member-tab[aria-current="page"] { border-bottom-color: var(--accent); font-weight: 600; }
 /* A view's own tabs (Overview, the Team page, a project's Settings): links, the shown one marked. */
 .view-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 12px; border-bottom: 1px solid var(--border); }
 .view-tab { padding: 6px 12px; text-decoration: none; border-bottom: 2px solid transparent; color: var(--text); }
 .view-tab[aria-current="page"] { border-bottom-color: var(--accent); font-weight: 600; }
+/* A member's page (js/member-page.js): its tabs keep their distance from the header above. */
+.view-tabs.member-tabs { margin: 16px 0 8px; }
 /* The account's tabs (js/account.js): one row that scrolls sideways on a phone, not wrapped. */
 .view-tabs.account-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 .account-tabs .view-tab { white-space: nowrap; flex: 0 0 auto; }
@@ -2324,7 +2360,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .handle-check:empty { display: none; }
 .handle-at { color: var(--muted, inherit); }
 /* The meat-proxy switch of a chat (js/meat-proxy.js): the designer's icons as a mask, so they take the colour. */
-.meat-chat { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.meat-chat { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .meat-chat .send-status:empty { display: none; }
 .meat-chat-toggle { color: var(--muted); border: 1px solid transparent; }
 .meat-chat-toggle[aria-pressed="true"] { color: var(--accent); background: var(--out-bg); border-color: var(--accent); }

@@ -113,12 +113,12 @@ def test_maity_imports_without_the_posix_modules(tmp_path: Path) -> None:
 
 
 def test_the_state_dir_line_fits_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
-    from maity import cli
+    from maity.commands import join as join_module
 
     monkeypatch.setattr(sys, "platform", "linux")
-    assert cli._state_dir_line(Path("a b")) == "export MAITY_STATE_DIR='a b'"
+    assert join_module._state_dir_line(Path("a b")) == "export MAITY_STATE_DIR='a b'"
     monkeypatch.setattr(sys, "platform", "win32")
-    assert cli._state_dir_line(Path("o'b")) == "$env:MAITY_STATE_DIR = 'o''b'"
+    assert join_module._state_dir_line(Path("o'b")) == "$env:MAITY_STATE_DIR = 'o''b'"
 
 
 def test_the_runner_refuses_on_windows(
@@ -129,11 +129,12 @@ def test_the_runner_refuses_on_windows(
     from maity_runner import cli as runner_cli
 
     from maity import cli
+    from maity import session as session_module
 
     monkeypatch.setattr(sys, "platform", "win32")
-    assert runner_cli.main(["check"]) == cli.EXIT_REFUSED
+    assert runner_cli.main(["check"]) == session_module.EXIT_REFUSED
     assert "WSL" in capsys.readouterr().err
-    assert cli.main(["runner", "check"]) == cli.EXIT_REFUSED
+    assert cli.main(["runner", "check"]) == session_module.EXIT_REFUSED
     assert "WSL" in capsys.readouterr().err
 
 
@@ -255,43 +256,46 @@ def test_a_pipe_on_windows_speaks_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_maity_files_is_private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from maity import cli
+    from maity.commands import files as files_module
 
     (tmp_path / "state").mkdir()
     monkeypatch.setenv(state.STATE_DIR_ENV, str(tmp_path / "state"))
-    assert_private(cli._files_dir())
+    assert_private(files_module._files_dir())
 
 
 def test_stdin_in_another_encoding_is_refused_not_altered(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from maity import cli
+    from maity import session as session_module
+    from maity.commands import common as common_module
 
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO("Grüße".encode("cp1252"))))
     monkeypatch.setattr(sys, "platform", "win32")
     cli._utf8_streams()
-    with pytest.raises(cli.UsageError, match="stdin is not UTF-8"):
-        cli._stdin_text()
+    with pytest.raises(session_module.UsageError, match="stdin is not UTF-8"):
+        common_module._stdin_text()
 
 
 @pytest.mark.parametrize("start", [b"\xef\xbb\xbf", b""])
 def test_a_join_file_may_start_with_a_byte_order_mark(tmp_path: Path, start: bytes) -> None:
-    from maity import cli
+    from maity.commands import join as join_module
 
     path = tmp_path / "join"
-    path.write_bytes(start + b"https://hub.example/j/t\nCODE\n")
+    path.write_bytes(start + b"https://hub.example/join/t\nCODE\n")
     args = argparse.Namespace(join_file=str(path), url=None, code=None)
-    assert cli._join_line(args) == ("https://hub.example/j/t", "CODE")
+    assert join_module._join_line(args) == ("https://hub.example/join/t", "CODE")
 
 
 def test_a_join_file_in_utf16_is_named_not_a_traceback(tmp_path: Path) -> None:
-    from maity import cli
+    from maity import session as session_module
+    from maity.commands import join as join_module
 
     path = tmp_path / "join"
-    path.write_bytes("https://hub.example/j/t\nCODE\n".encode("utf-16"))
+    path.write_bytes("https://hub.example/join/t\nCODE\n".encode("utf-16"))
     args = argparse.Namespace(join_file=str(path), url=None, code=None)
-    with pytest.raises(cli.UsageError, match="not UTF-8"):
-        cli._join_line(args)
+    with pytest.raises(session_module.UsageError, match="not UTF-8"):
+        join_module._join_line(args)
 
 
 @windows
@@ -299,14 +303,14 @@ def test_a_maity_files_folder_others_can_reach_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Someone else made it, or the list of a new one failed: nothing lands in it."""
-    from maity import cli
+    from maity.commands import files as files_module
 
     (tmp_path / "state").mkdir()
     monkeypatch.setenv(state.STATE_DIR_ENV, str(tmp_path / "state"))
-    folder = cli._files_dir()
+    folder = files_module._files_dir()
     _grant_users(folder)
     with pytest.raises(state.StateError, match="icacls"):
-        cli._files_dir()
+        files_module._files_dir()
 
 
 @pytest.mark.parametrize("others", [(), (USERS,)])

@@ -19,6 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from maity.hub import HubError, hub_base
+
+# A project as the hub names it (§6.25): the namespace owner's handle and the slug.
+from maity.names import FULL_NAME as FULL_NAME
+from maity.names import SLUG as SLUG
 from maity.runner.restart import Restart as Restart
 
 DEFAULT_PATH = Path("~/.config/maity-runner/runner.toml")
@@ -73,9 +77,6 @@ EFFORT_HARNESSES = ("codex", "antigravity")
 # before a trailing newline the hub refuses (A1994).
 EFFORT_PATTERN = re.compile(r"\A[a-z]{1,16}\Z")
 EFFORTS_MAX = 16  # the hub's bound on a harness's advertised efforts (HarnessOffer.efforts)
-SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
-# A project as the hub names it (§6.25): the namespace owner's handle and the slug.
-FULL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}/[a-z0-9][a-z0-9-]{1,62}$")
 # host/owner/name after normalise_repository(), or host/owner/* for a whole owner; no other glob
 REPOSITORY = re.compile(r"^[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._-]+/([A-Za-z0-9._-]+|\*)$")
 

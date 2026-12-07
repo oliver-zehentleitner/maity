@@ -1,15 +1,21 @@
 """What the CLI takes from a hub's answer besides its body: the ids in the join and pairing
-exchanges' headers, and the charset a text answer names (tsk-ax5wn8f3mjfs items 1 and 2)."""
+exchanges' headers, and the charset a text answer names (tsk-ax5wn8f3mjfs items 1 and 2); and
+which codes of an error's details it prints (tsk-dkz7s83cd16z)."""
 
 from __future__ import annotations
 
 import email.message
+import io
+import json
+import urllib.error
 from pathlib import Path
+from typing import Any
 
 import fakehub
 import pytest
 
 from maity import cli, hub, state
+from maity import session as session_module
 
 
 def test_ids_from_the_join_exchange_s_headers_are_validated(
@@ -23,11 +29,11 @@ def test_ids_from_the_join_exchange_s_headers_are_validated(
         "Maity-Member-Id": "agt b",
         "Maity-Project": "Maity Project",
     }
-    line = ["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
     code = cli.main(line)
     captured = capsys.readouterr()
     out = captured.out + captured.err
-    assert code == cli.EXIT_OK, out
+    assert code == session_module.EXIT_OK, out
     directory = state.resolve_state_dir()
     saved = state.load_state(directory)
     assert (saved["credential_id"], saved["member_id"], saved["project"]) == (None, None, None)
@@ -58,11 +64,54 @@ def test_the_join_exchange_s_ids_of_the_contract_s_shape_are_kept() -> None:
 def test_the_pairing_exchange_drops_an_attached_name_or_id_of_another_shape(
     fake: fakehub.FakeHub,
 ) -> None:
-    fake.pair_headers = {"Maity-Runner-Id": "rnr 2", "Maity-Attached": "maity, Bad Name, a/b/c, s"}
+    fake.pair_headers = {
+        "Maity-Runner-Id": "rnr 2",
+        "Maity-Attached": "maity, Bad Name, a/b/c, s, oz/shop, o/shop",
+    }
     paired = hub.pair_exchange(fake.url, fakehub.PAIR_TOKEN, fakehub.PAIR_CODE)
     assert paired.runner_id is None
-    assert paired.attached == ["maity", "s"]
+    # `s` and `o/shop`: no slug and no handle is one character (the hub's bounds, maity.names).
+    assert paired.attached == ["maity", "oz/shop"]
     assert paired.credential_id == fakehub.RUNNER_CREDENTIAL_ID
+
+
+def _refusal(details: dict[str, Any]) -> urllib.error.HTTPError:
+    envelope = {"error": {"code": "forbidden", "message": "not yours", "details": details}}
+    body = io.BytesIO(json.dumps(envelope).encode())
+    headers = email.message.Message()
+    return urllib.error.HTTPError("https://hub.example/x", 403, "Forbidden", headers, body)
+
+
+def test_an_error_s_reason_and_scope_are_shown_as_codes() -> None:
+    error = hub._error_from(_refusal({"reason": "humans_only", "scope": "tasks:admin"}), "claim")
+    assert str(error).splitlines() == [
+        "claim: forbidden: not yours", "  reason: humans_only", "  needs: tasks:admin"
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"reason": "humans_only\n", "scope": "tasks:admin"},
+        {"reason": "humans_only", "scope": "tasks:admin\n"},
+    ],
+)
+def test_an_error_s_reason_or_scope_with_a_trailing_newline_is_not_shown(
+    details: dict[str, Any],
+) -> None:
+    """`match` with `$` took it, and the newline went out with the line (tsk-dkz7s83cd16z)."""
+    kept = "  reason: humans_only" if details["scope"].endswith("\n") else "  needs: tasks:admin"
+    error = hub._error_from(_refusal(details), "claim")
+    assert str(error).split("\n") == ["claim: forbidden: not yours", kept]
+
+
+def test_a_field_s_name_with_a_trailing_newline_is_not_shown() -> None:
+    assert hub._field_reasons({"title": "required"}) == "\n  title: required"
+    assert hub._field_reasons({"title\n": "required"}) == "\n  (field): required"
+
+
+def test_a_field_s_reason_with_a_trailing_newline_is_not_shown() -> None:
+    assert hub._field_reasons({"title": "required\n"}) == "\n  title: (reason not shown)"
 
 
 @pytest.mark.parametrize(
@@ -110,7 +159,7 @@ def test_the_hub_help_in_a_charset_that_cannot_decode_is_a_clean_error(
     the one error line, not a traceback."""
     monkeypatch.setenv("MAITY_STATE_DIR", str(tmp_path / "no-state"))  # before a join
     fake.help_type = f"text/plain; charset={charset}"
-    assert cli.main(["help", "--hub", fake.url]) != cli.EXIT_OK
+    assert cli.main(["help", "--hub", fake.url]) != session_module.EXIT_OK
     captured = capsys.readouterr()
     assert f"names an unknown charset ({charset})" in captured.err
     assert "Traceback" not in captured.out + captured.err
@@ -126,7 +175,7 @@ def test_a_text_answer_in_a_charset_that_cannot_decode_is_a_clean_error(
         b"x",
         {"Content-Type": f"text/markdown; charset={charset}"},
     )
-    assert cli.main(["api", "GET", "/projects/oliver/maity/rules"]) != cli.EXIT_OK
+    assert cli.main(["api", "GET", "/projects/oliver/maity/rules"]) != session_module.EXIT_OK
     captured = capsys.readouterr()
     assert f"names an unknown charset ({charset})" in captured.err
     assert "Traceback" not in captured.out + captured.err

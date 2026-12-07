@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import http.client
 import ipaddress
 import json
 import re
+import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -17,7 +20,8 @@ from dataclasses import dataclass, field
 from email.message import Message
 from typing import Any
 
-from maity import __version__, onboarding, sign
+from maity import __version__, sign, textsafe
+from maity.names import GLOBAL_NAME, OWNER, OWNER_TEXT, SLUG_TEXT
 from maity.stamp import parse_stamp
 from maity.state import Secret
 
@@ -114,10 +118,128 @@ def opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_NoRedirect)
 
 
+# The most the CLI reads of one answer's body. The hub's largest JSON answers (a contract of
+# up to 4 MiB, escaped, inside a card or a page of events) stay well below it; a body past it
+# is refused, not held. A download keeps its own limit (`Client.download`), an error envelope
+# its own smaller one.
+MAX_BODY = 32 * 1024 * 1024
+MAX_ERROR_BODY = 64 * 1024
+CHUNK = 64 * 1024
+
+
+class TooLarge(Exception):
+    """An answer's body is longer than the CLI reads (`MAX_BODY`)."""
+
+
+def _socket(response: Any) -> Any:
+    """The socket under an `http.client` answer as urllib hands it over (an `HTTPResponse`,
+    or an `HTTPError` around one): its buffered reader's `SocketIO`. None for any other object
+    and once the body was read to its end (`fp` is then None): the deadline is then checked
+    between reads only."""
+    layer = response
+    for _ in range(4):  # HTTPError → HTTPResponse → BufferedReader → SocketIO
+        if layer is None:
+            return None
+        sock = getattr(layer, "_sock", None)
+        if sock is not None:
+            return sock
+        layer = getattr(layer, "raw", None) or getattr(layer, "fp", None)
+    return None
+
+
+def _expire(sock: Any, fired: threading.Event) -> None:
+    """The watchdog's end of a read: the socket shut down, so a read blocked in it returns."""
+    fired.set()
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+def read_body(response: Any, end: float, cap: int, size: int = -1) -> bytes:
+    """The body of `response`, at most `size` bytes (all of it for -1), within a total deadline
+    and a byte cap, as the hub's own reads (`outbound._body`). A socket's timeout bounds one
+    read only, so a hub or proxy that sends a byte now and then could hold a read for ever;
+    here each read gets only what is left until `end` (time.monotonic), and a body past `cap`
+    bytes raises TooLarge at the first byte beyond it. Past `end`: TimeoutError, an OSError
+    like a socket's own timeout, so it counts as no answer (`unreached`).
+
+    A chunked answer's framing is read inside `http.client`, in loops of its own between two
+    of these reads: a chunk-size line with its extensions, and the trailer lines after the
+    last chunk, which it reads without a count and discards. A per-read timeout never gets a
+    turn there, so a watchdog shuts the socket down at `end` (as `outbound.read` does), and a
+    read it ends, or a body it cut short, is the TimeoutError. The trailers are discarded, so
+    they hold no memory; the deadline is what bounds them."""
+    sock = _socket(response)
+    if sock is None:
+        return _read_steps(response, end, cap, size)
+    fired = threading.Event()
+    watchdog = threading.Timer(max(end - time.monotonic(), 0.0), _expire, (sock, fired))
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        data = _read_steps(response, end, cap, size)
+    except (OSError, http.client.HTTPException) as exc:
+        if fired.is_set() or time.monotonic() >= end:
+            raise TimeoutError("the answer did not arrive in time") from exc
+        raise
+    finally:
+        watchdog.cancel()
+    if fired.is_set():
+        # A trailer or framing loop that ended at the shut-down socket returns as if the
+        # answer had ended: it did not.
+        raise TimeoutError("the answer did not arrive in time")
+    return data
+
+
+def _read_steps(response: Any, end: float, cap: int, size: int) -> bytes:
+    """`read_body`'s loop: one read at a time, each with what is left until `end`."""
+    out = bytearray()
+    step = getattr(response, "read1", None) or response.read
+    while size < 0 or len(out) < size:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the answer did not arrive in time")
+        sock = _socket(response)
+        if sock is not None:
+            sock.settimeout(left)
+        want = CHUNK if size < 0 else min(CHUNK, size - len(out))
+        chunk = step(min(want, cap + 1 - len(out)))
+        if not chunk:
+            # `read1` ends a body cut short before its Content-Length with no bytes, not with
+            # the IncompleteRead `read()` raises: the answer broke off all the same.
+            expected = getattr(response, "length", None)
+            if isinstance(expected, int) and expected > 0:
+                raise http.client.IncompleteRead(bytes(out), expected)
+            break
+        out += chunk
+        if len(out) > cap:
+            raise TooLarge(f"larger than {cap} bytes")
+    return bytes(out)
+
+
+class _Bounded:
+    """An answer whose `read` keeps to a deadline and a cap (`read_body`); its status and
+    headers are the answer's own."""
+
+    def __init__(self, response: Any, end: float, cap: int) -> None:
+        self._response = response
+        self._end = end
+        self._cap = cap
+        self._taken = 0
+        self.status = response.status
+        self.headers = response.headers
+
+    def read(self, size: int = -1) -> bytes:
+        room = self._cap - self._taken
+        data = read_body(self._response, self._end, room, size)
+        self._taken += len(data)
+        return data
+
+
 # The path segments whose next segment is a secret, compared case-folded and %-decoded:
-# a join link's token (`/join/`, `/j/`), a runner's pairing link (`/r/`, `…/runners/pair/`),
-# an invitation's (`/i/`, `/invite/`, `/api/v1/invitations/`). Under `/mail/` every segment
-# after the page's name is one (`/mail/verify/<token>`, `/mail/sign-in/<token>`, …).
+# a join link's token (`/join/`; `/j/` too, which no hub serves any more but an old link pasted
+# into a message still carries), a runner's pairing link (`/r/`, `…/runners/pair/`), an
+# invitation's (`/i/`, `/invite/`, `/api/v1/invitations/`). Under `/mail/` every segment after
+# the page's name is one (`/mail/verify/<token>`, `/mail/sign-in/<token>`, …).
 TOKEN_PREFIXES = frozenset({"join", "j", "r", "i", "invite", "invitations", "pair"})
 # A lone segment of lower-case letters and hyphens, as written, is a route (`/skill`, `/help`,
 # `/join`), not a token: a token (22 characters of `[A-Za-z0-9_-]`, §3.1) is all of them
@@ -235,12 +357,12 @@ def shown_origin(url: str) -> str:
 
 def join_target(url: str) -> str:
     """Where `maity join` sends the exchange, from the URL's shape (docs/api.md §13): a
-    `/join/<token>`, `/j/<token>` or `/api/v1/join/<token>` URL → `POST /api/v1/join/<token>` on
-    that host; a
-    URL whose path is one segment (a join host, §1.1) → `POST` to that same URL."""
+    `/join/<token>` or `/api/v1/join/<token>` URL → `POST /api/v1/join/<token>` on that host; a
+    URL whose path is one segment (a join host, §1.1) → `POST` to that same URL. The old
+    `/j/<token>` shape is refused here: no hub has served it since the legacy routes went."""
     base = hub_base(url)
     path = urllib.parse.urlsplit(url.strip()).path.rstrip("/")
-    for prefix in ("/join/", "/j/", f"{API}/join/"):
+    for prefix in ("/join/", f"{API}/join/"):
         token = path[len(prefix) :]
         if path.startswith(prefix) and token and "/" not in token:
             return f"{base}{API}/join/{segment(urllib.parse.unquote(token))}"
@@ -330,30 +452,35 @@ def _parent(host: str) -> str | None:
 segment = sign.encode
 
 
-def _error_from(exc: urllib.error.HTTPError, what: str) -> HubError:
+def _error_from(exc: urllib.error.HTTPError, what: str, end: float | None = None) -> HubError:
+    """`end`: the call's deadline (time.monotonic); the error envelope is read within it, at
+    most MAX_ERROR_BODY bytes (`read_body`). A longer or slower body leaves the status to
+    speak for itself."""
     code = exc.headers.get("Maity-Error") if exc.headers else None
     message = f"{exc.code} {exc.reason}"
     details: dict[str, Any] = {}
+    if end is None:
+        end = time.monotonic() + 30.0
     try:
-        envelope = json.loads(exc.read() or b"{}")
+        envelope = json.loads(read_body(exc, end, MAX_ERROR_BODY) or b"{}")
         error = envelope.get("error") if isinstance(envelope, dict) else None
         error = error if isinstance(error, dict) else {}  # a proxy's `"error": "text"` too
         code = error.get("code", code)
         message = error.get("message", message)
         details = error.get("details") or {}
-    except (ValueError, OSError, http.client.HTTPException):
+    except (ValueError, OSError, http.client.HTTPException, TooLarge):
         pass  # a body cut short (IncompleteRead) leaves the status to speak for itself
     details = details if isinstance(details, dict) else {}
     # The hub's words reach a terminal: one line each, every escape shown, never acted on.
     if isinstance(code, str):
-        code = onboarding.inline(code)
-    text = f"{what}: {onboarding.inline(code or 'error')}: {onboarding.inline(message)}"
+        code = textsafe.inline(code)
+    text = f"{what}: {textsafe.inline(code or 'error')}: {textsafe.inline(message)}"
     if code == "invalid":
         text += _field_reasons(details.get("fields"))
         text += _ambiguous(details.get("mentions"))
     for key, label in (("reason", "reason"), ("scope", "needs")):
         value = details.get(key)  # a code, never a value echoed back (`_field_reasons`)
-        if isinstance(value, str) and _TOKEN.match(value):
+        if isinstance(value, str) and _TOKEN.fullmatch(value):
             text += f"\n  {label}: {value}"
     # The one place a hub answer becomes a HubError: a `code` that is no string (a proxy's
     # `409`, `[]`, `{}`) is shown in the text but kept as no code, so every reader of
@@ -366,31 +493,46 @@ def _error_from(exc: urllib.error.HTTPError, what: str) -> HubError:
     return err
 
 
+# A code of the hub's (a reason, a scope) or a field's name; the whole string (`fullmatch`):
+# with `match`, the `$` also took one that ends in a newline.
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
 
 
-_HANDLE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-# Team names only: `details.mentions` of an ambiguous_mention lists global names, never
-# an instance's `…#id` (§8.6), although a mention itself may carry one.
-_GLOBAL = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$")
-
-
 def _ambiguous(mentions: Any) -> str:
-    """`details.mentions` of an `ambiguous_mention` refusal (§8.6), short handle → the global
-    names it could mean, as one line each and the way out. Only handle- and name-shaped
-    strings are printed, like `_field_reasons`."""
+    """`details.mentions` of an `ambiguous_mention` refusal (§8.6), the name as written → the
+    members it could mean, as one line each, in the hub's order, and the way out. The name as
+    written is a short handle or, for a long form that found several, `owner/handle`; a
+    member it could mean is an agent's current global name or a person's current handle, who
+    has no long form. Only strings of these two shapes are printed, like `_field_reasons`;
+    never an instance's `…#id` (§8.6), although a mention itself may carry one. The whole
+    string each time (`fullmatch`): one that ends in a newline is not printed."""
     if not isinstance(mentions, dict):
         return ""
     lines = []
-    for handle, names in mentions.items():
-        if not (isinstance(handle, str) and _HANDLE.match(handle) and isinstance(names, list)):
+    person = False
+    for written, names in mentions.items():
+        if not (isinstance(written, str) and _member_name(written) and isinstance(names, list)):
             continue
-        shown = [f"@{n}" for n in names if isinstance(n, str) and _GLOBAL.match(n)]
+        shown = [n for n in names if isinstance(n, str) and _member_name(n)]
         if shown:
-            lines.append(f"\n  @{handle} could mean: {', '.join(shown)}")
-    if lines:
+            person = person or any("/" not in n for n in shown)
+            lines.append(f"\n  @{written} could mean: {', '.join(f'@{n}' for n in shown)}")
+    if person:
+        lines.append(
+            "\n  write the long form @owner/handle for an agent, the handle shown here for a person"
+        )
+    elif lines:
         lines.append("\n  write the long form @owner/handle for the member you mean")
     return "".join(lines)
+
+
+def _member_name(value: str) -> bool:
+    """A bare handle or an agent's global name `owner/handle`, the whole string. A bare handle
+    may be a person's, so it takes a person's bound as read (`OWNER`, 2 to 63 characters); in
+    a global name the owner part has that bound and the agent's handle the hub's 2 to 31.
+    The same check for a key and for a value: this is display only, and the hub cannot send
+    the other combinations (a person under a long form)."""
+    return bool(OWNER.fullmatch(value) or GLOBAL_NAME.fullmatch(value))
 
 
 def _field_reasons(fields: Any) -> str:
@@ -404,8 +546,8 @@ def _field_reasons(fields: Any) -> str:
         return ""
     lines = []
     for name, reason in fields.items():
-        name = name if _TOKEN.match(str(name)) else "(field)"
-        if not (isinstance(reason, str) and _TOKEN.match(reason)):
+        name = name if _TOKEN.fullmatch(str(name)) else "(field)"
+        if not (isinstance(reason, str) and _TOKEN.fullmatch(reason)):
             reason = "(reason not shown)"
         lines.append(f"\n  {name}: {reason}")
     return "".join(lines)
@@ -459,14 +601,22 @@ def get_text(url: str, timeout: float = 30.0) -> str:
     """GET `url`, which callers build from `hub_base()`, so its scheme is http(s) only."""
     headers = {"Accept": "text/markdown, text/plain", "User-Agent": CLIENT}
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
+    end = time.monotonic() + timeout
     try:
         with opener().open(request, timeout=timeout) as response:
-            body: bytes = response.read()
+            body = read_body(response, end, MAX_BODY)
             return _decode(body, response.headers, safe_url(url))
     except urllib.error.HTTPError as exc:
-        raise _error_from(exc, safe_url(url)) from exc
+        raise _error_from(exc, safe_url(url), end) from exc
+    except TooLarge as exc:
+        raise too_large(safe_url(url)) from exc
     except (OSError, http.client.HTTPException) as exc:
         raise unreached(safe_url(url), exc) from exc
+
+
+def too_large(where: str) -> HubError:
+    """An answer whose body is past MAX_BODY: refused, not read to its end."""
+    return HubError(f"the answer from {where} is larger than {MAX_BODY} bytes; not read")
 
 
 def _charset(headers: Message, where: str) -> str:
@@ -486,7 +636,7 @@ def _charset(headers: Message, where: str) -> str:
 
 def _unknown_charset(where: str, charset: str) -> HubError:
     return HubError(
-        f"the answer from {where} names an unknown charset ({onboarding.inline(charset)})"
+        f"the answer from {where} names an unknown charset ({textsafe.inline(charset)})"
     )
 
 
@@ -513,7 +663,7 @@ def unreached(where: str, exc: OSError | http.client.HTTPException) -> HubError:
     if isinstance(exc, OSError):
         err = HubError(f"cannot reach {where}: {getattr(exc, 'reason', exc)}")
     else:
-        err = HubError(f"{where} broke off its answer ({onboarding.inline(type(exc).__name__)})")
+        err = HubError(f"{where} broke off its answer ({textsafe.inline(type(exc).__name__)})")
     err.unreached = True
     return err
 
@@ -538,12 +688,18 @@ def _exchange(
     body = json.dumps({"code": code, "client": client}).encode("utf-8")
     headers = {"Content-Type": "application/json", "User-Agent": CLIENT}
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)  # noqa: S310
+    end = time.monotonic() + timeout
     try:
         with opener().open(request, timeout=timeout) as response:
-            raw: bytes = response.read()
+            # A credential is a short line: the error envelope's cap is ample for it.
+            raw = read_body(response, end, MAX_ERROR_BODY)
             facts: Message = response.headers
     except urllib.error.HTTPError as exc:
-        raise _error_from(exc, what) from exc
+        raise _error_from(exc, what, end) from exc
+    except TooLarge as exc:
+        raise HubError(
+            f"the {what} exchange answered with something that is not a credential"
+        ) from exc
     except (OSError, http.client.HTTPException) as exc:
         raise unreached(safe_url(url), exc) from exc
     value = raw.decode("utf-8", errors="replace").strip()
@@ -557,7 +713,8 @@ def _exchange(
 # id's exact form: a value of any other shape is dropped (None), never an error, since the
 # single-use code is spent by then and the credential must be kept (tsk-ax5wn8f3mjfs).
 HEADER_ID = re.compile(r"[a-z]{2,8}-[0-9a-z][0-9a-z-]{0,63}", re.ASCII)
-HEADER_PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}(?:/[a-z0-9][a-z0-9-]{0,62})?", re.ASCII)
+# A project's full name `<owner>/<slug>` (§6.25), which the hub sends, or a slug alone.
+HEADER_PROJECT = re.compile(rf"(?:{OWNER_TEXT}/)?{SLUG_TEXT}", re.ASCII)
 
 
 def _header_id(facts: Message, name: str) -> str | None:
@@ -753,7 +910,10 @@ class Client:
 
         url = f"{self.base}{full_path}"
         try:
-            return int(self._send("GET", url, full_path, "", b"", None, headers, None, stream))
+            # `stream` itself stops one byte past `limit`: the cap is never what ends it.
+            return int(
+                self._send("GET", url, full_path, "", b"", None, headers, None, stream, limit + 1)
+            )
         except _SinkFailed as failed:
             raise failed.error from None
 
@@ -768,10 +928,15 @@ class Client:
         headers: dict[str, str],
         timeout: float | None,
         handle: Callable[[Any], Any],
+        cap: int | None = None,
     ) -> Any:
         """Sign and send one request, once more after a clock correction (§2.2), and a `GET`
         once more after `nonce_reused`; `handle` reads the successful response. A repeat gets
         only what is left of the timeout, so a caller's deadline holds across the attempts.
+        The timeout is the whole call's: `handle` reads the body within it and at most `cap`
+        bytes of it (`read_body`), so a hub that trickles its answer cannot hold the call past
+        it, and one that sends more than `cap` is refused, not read to its end. An error
+        envelope is read within it too, at most MAX_ERROR_BODY bytes.
 
         A 401 `nonce_reused` for a nonce made for this one attempt usually means the request
         reached the hub twice: something between (a proxy re-sending after its upstream broke)
@@ -799,9 +964,11 @@ class Client:
                 request.add_header(name, value)
             try:
                 with self._opener.open(request, timeout=limit) as response:
-                    return handle(response)
+                    return handle(_Bounded(response, end, MAX_BODY if cap is None else cap))
+            except TooLarge as exc:
+                raise too_large(f"{method} {full_path}") from exc
             except urllib.error.HTTPError as exc:
-                err = _error_from(exc, f"{method} {full_path}")
+                err = _error_from(exc, f"{method} {full_path}", end)
                 server = _parse_server_time(err.details.get("server_time"))
                 if err.code == "timestamp_skew" and not skew_retried and server is not None:
                     skew_retried = True
@@ -822,9 +989,6 @@ class Client:
                 raise err from exc
             except (OSError, http.client.HTTPException) as exc:
                 raise unreached(self.base, exc) from exc
-
-
-CHUNK = 64 * 1024
 
 
 class _SinkFailed(Exception):

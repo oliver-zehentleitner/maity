@@ -30,7 +30,8 @@ window.Maity = window.Maity || {};
 
   function toWords(ctx, to) {
     if (to === "all") return M.t("messages.to.everyone");
-    if (/^role:/.test(to || "")) return M.t("messages.to.role", { role: to.slice(5) });
+    // A role or a trust in its own sentence ("every reviewer", js/trust.js), as Message the project says it.
+    if (/^(?:role|trust):/.test(to || "")) return M.trust.tokenWords(to);
     return M.dom.memberRef(ctx, to);
   }
 
@@ -153,8 +154,7 @@ window.Maity = window.Maity || {};
         return;
       }
       removed(x.seq);
-      status.done();
-      append(status.el, h("span", { class: "ok" }, M.t("messages.remove.done")));
+      status.ok(M.t("messages.remove.done"));
       status.el.focus();
     }
 

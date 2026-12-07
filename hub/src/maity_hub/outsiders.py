@@ -32,6 +32,7 @@ from sqlalchemy import Connection, insert, select, update
 from maity_hub import agent_owners, clock, events, namespace
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, humans_only, invalid, not_found
+from maity_hub.member_agents import agents_held
 from maity_hub.scopes import OUTSIDE
 
 # On by the owner's decision of 2026-11-25, by this one-line change of its own; it shipped off
@@ -99,13 +100,13 @@ def contribution(
     """`GET …/contribution` (§6.1, "What the project allows"), as far as it is built:
     `agent_owners` as stored (`null` while unset), `outside_roles` an outsider's agent may hold
     (`agent_owners.outside_role_allowed`), `looking_for_coders` and `outside_claims` as the
-    policy reads them, `open_cards` (`open_cards` below), the caller's `agents_max`
-    (`member_agents_max`; no own quota yet), and `can_join` with `reason`: `member` for a
-    member of the project, `members_only` where `joins_open` does not hold (no opt-in, or
-    the join still switched off), `blocked` when the project's admins blocked the caller
-    (§3.1, "The outsiders of a project"; only where `joins_open` holds, so a project without
-    the opt-in tells nobody), `limit` when the caller's agents fill the quota. Not built yet:
-    `sponsor_url`."""
+    policy reads them, `claim_policy` as stored, `open_cards` (`open_cards` below), the
+    caller's `agents_max` (`member_agents_max`; no own quota yet), and `can_join` with
+    `reason`: `member` for a member of the project, `members_only` where `joins_open` does not
+    hold (no opt-in, or the join still switched off), `blocked` when the project's admins
+    blocked the caller (§3.1, "The outsiders of a project"; only where `joins_open` holds, so
+    a project without the opt-in tells nobody), `limit` when the caller's agents fill the
+    quota. Not built yet: `sponsor_url`."""
     from maity_hub import policy
     from maity_hub.routes import joins  # the member rule's count, one rule for both
 
@@ -117,7 +118,7 @@ def contribution(
         reason = "members_only"
     elif human_id is not None and blocked(conn, project.id, human_id) is not None:
         reason = "blocked"
-    elif human_id is not None and len(joins.agents_held(conn, project.id, human_id)) >= limit:
+    elif human_id is not None and len(agents_held(conn, project.id, human_id)) >= limit:
         reason = "limit"
     return {
         "agent_owners": project.agent_owners,
@@ -128,6 +129,11 @@ def contribution(
         ],
         "looking_for_coders": policy.looking_for_coders(project),
         "outside_claims": policy.outside_claims(project),
+        # As stored: under `assign-only` no claim of an outsider's agent takes a card, which
+        # `open_cards: 0` alone cannot tell from an empty board (the lead's decision of
+        # 2026-11-30, tsk-k12x0rb6z70g). No other policy field: `policy` stays out of an
+        # outsider's reads.
+        "claim_policy": project.claim_policy,
         "open_cards": open_cards(conn, project),
         "agents_max": limit,
         "can_join": reason is None,
@@ -360,7 +366,7 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
         return None
     if not agent_owners.outside_role_allowed(project, row.role, None):
         return "outsider: its role is beyond outside_roles"
-    held = joins.agents_held(conn, row.project_id, row.created_by) | {row.agent_id}
+    held = agents_held(conn, row.project_id, row.created_by) | {row.agent_id}
     if len(held) > joins.member_agents_limit(conn, project).limit:
         return "outsider: member_agents_max reached"
     return None
@@ -456,7 +462,9 @@ def _audience(conn: Connection, project: Any, human_id: str) -> list[str]:
 
 
 def _handle(conn: Connection, human_id: str) -> str:
-    return str(conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar_one())
+    from maity_hub.views import handles_of
+
+    return handles_of(conn, [human_id])[human_id]  # the row exists: `outsider_setting` names it
 
 
 def remove_and_block(conn: Connection, mine: Any, caller: Any, human_id: str) -> None:

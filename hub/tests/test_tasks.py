@@ -399,14 +399,14 @@ def test_a_closed_cursor_the_hub_did_not_give_is_refused(
             [5, at, "tsk-\ud800x"],  # a lone surrogate: JSON carries it, UTF-8 does not
             [5, at, "tsk-" + "x" * 40],
         ]
-        refused = [paging._encode(["closed", *f, bound]) for f in forged]
+        refused = [paging.encode_cursor(["closed", *f, bound]) for f in forged]
         refused += [
             paging.closed_cursor(5, CLOSED_BASE, "tsk-x", "0" * 16),
             paging.seq_cursor(3, bound),
         ]
         for given in refused:
             response = owner.get(f"{path}&cursor={given}")
-            assert response.status_code == 400, (status, paging._decode(given), response.text)
+            assert response.status_code == 400, (status, paging.decode_cursor(given), response.text)
             assert response.headers["Maity-Error"] == "invalid"
 
 

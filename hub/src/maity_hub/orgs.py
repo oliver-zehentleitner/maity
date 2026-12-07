@@ -12,7 +12,6 @@ owner's organisations) before an organisation's.
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from sqlalchemy import Connection, delete, func, insert, or_, select, update
@@ -21,14 +20,11 @@ from maity_hub import avatars, clock, handle_register, handles, limits, namespac
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
-from maity_hub.models import HANDLE_PATTERN
-from maity_hub.plain_text import plain_name
+from maity_hub.plain_text import display_name_ok
 from maity_hub.views import ts
 
 ROLES = ("owner", "admin", "member")
 PUBLIC_PAGE = ("off", "on")
-DISPLAY_NAME_MAX = 64
-_HANDLE = re.compile(HANDLE_PATTERN)
 
 
 # --- errors --------------------------------------------------------------------------------
@@ -294,18 +290,13 @@ def lock_all_of(conn: Connection, human_id: str) -> None:
 # --- creating and changing -----------------------------------------------------------------
 
 
-def display_name_ok(display_name: str) -> bool:
-    """1–64 characters and plain text (§1.7.1), as §2.7.4."""
-    return 1 <= len(display_name) <= DISPLAY_NAME_MAX and plain_name(display_name)
-
-
 def create(
     conn: Connection, human_id: str, handle: str, display_name: str, limit: int | None
 ) -> tuple[Any, str]:
     """The organisation, with the caller as its first owner. The human's row is locked for
     the count, so two creations at `limit − 1` give one organisation and one `org_limit`."""
     errors: dict[str, str] = {}
-    if not _HANDLE.fullmatch(handle):
+    if not handles.FORMAT.fullmatch(handle):
         errors["handle"] = "invalid"
     elif paths.handle_reserved(handle) or handles.held_for_instance(conn, handle):
         errors["handle"] = "reserved"  # §16.11, or held for the operator's token (§11.4)
@@ -332,10 +323,9 @@ def create(
         if owned >= limit:
             raise org_limit(limit, owned, source)
     org_id = new_id("org")
-    # A handle a human gave up stays theirs (§6.24): the register does not know aliases.
-    handles.lock(conn, handles.HUMANS, handle)
-    if handles.holder(conn, handles.HUMANS, handle) is not None:
-        raise invalid({"handle": "taken"})
+    # A handle a human gave up stays theirs (§6.24): the register does not know aliases. The
+    # reservations were answered above, together with the display name; this takes the lock.
+    handles.ensure_free(conn, None, handle)
     if not handle_register.claim(conn, handle, handle_register.ORG, org_id):
         raise invalid({"handle": "taken"})
     now = clock.now()

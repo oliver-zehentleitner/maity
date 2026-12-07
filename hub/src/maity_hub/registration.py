@@ -266,7 +266,7 @@ def mail_ready(conn: Connection, hub: Any) -> bool:
     from maity_hub.mail import settings as mail_settings
 
     resolved = mail_settings.resolve(conn, hub.mail, hub.secret_key)
-    return bool(resolved.complete and resolved.enabled)
+    return mail_settings.ready(resolved, signing_key=False)
 
 
 def view(conn: Connection, resolved: Resolved) -> dict[str, Any]:

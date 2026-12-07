@@ -23,6 +23,7 @@ from tests.test_outsider_join import make_client as make_client  # noqa: F401
 from tests.test_outsider_join import on as on  # noqa: F401
 from tests.test_outsider_join import outsider as outsider  # noqa: F401
 from tests.test_outsider_join import owner as owner  # noqa: F401
+from tests.test_outsider_runners import CREDENTIAL, SESSION, _stamp_human_callers
 
 
 @pytest.fixture(autouse=True)
@@ -211,6 +212,33 @@ def test_verdicts_and_pins_are_the_owners(team: Team) -> None:
     )
     assert pinned.status_code == 204, pinned.text
     assert team.outsider.get(_chat(team)).json()["pinned"] is True
+
+
+def test_the_owners_verdict_names_the_calls_session_and_credential(
+    team: Team, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§8.1: the owner's `chat_verdict` from outside is `Caller.nonmember_actor`'s, the
+    session and credential with it, as their message is (tsk-jc3f15y1j8gy, review A3175)."""
+    seq = _said(_say(team.agent, team, "Shall I?"))["seq"]
+    _stamp_human_callers(monkeypatch)
+    given = team.outsider.client.put(
+        f"/api/v1{_chat(team)}/messages/{seq}/verdict",
+        json={"value": "agree"},
+        headers={"X-CSRF-Token": team.outsider.csrf},
+    )
+    assert given.status_code == 200, given.text
+    e = t.event.c
+    with team.engine.connect() as conn:
+        stored = conn.execute(
+            select(
+                e.actor_human_id,
+                e.actor_membership,
+                e.actor_session_id,
+                e.actor_credential_id,
+                e.actor_via,
+            ).where(e.kind == "chat_verdict")
+        ).all()
+    assert [tuple(r) for r in stored] == [(team.outsider.id, None, SESSION, CREDENTIAL, "cookie")]
 
 
 # --- nothing beyond their text ----------------------------------------------------------------
@@ -489,13 +517,30 @@ def test_reading_the_chat_moves_the_bell_stamp(team: Team) -> None:
     """Review A2823 finding 1: a held bell's stamp sees the owner's mark on the agent's
     membership move, as it sees a member's chat mark."""
     from maity_hub.notifications import listing
+    from tests.test_bell_statements import look_matches
 
     _said(_say(team.agent, team, "one"))
     with team.engine.connect() as conn:
         before = listing.stamp(conn, team.outsider.id)
+    looked = look_matches(team.engine, team.outsider.id)  # the held bell's one statement
     assert _bodies(team.outsider.get(f"{_chat(team)}/messages")) == ["one"]
     with team.engine.connect() as conn:
         assert listing.stamp(conn, team.outsider.id) != before
+    assert look_matches(team.engine, team.outsider.id) != looked
+
+
+def test_the_bell_look_searches_the_outside_chat_mark_by_key(team: Team) -> None:
+    """The held bell's look of an owner whose agent with trust `outside` has a chat, read: one
+    statement, and the outside part reads the mark by `conversation_read`'s key, with a row
+    to find (review A3224 closure)."""
+    from tests.test_bell_statements import look_searches_the_chat_marks
+
+    _said(_say(team.agent, team, "one"))
+    assert _bodies(team.outsider.get(f"{_chat(team)}/messages")) == ["one"]
+    with team.engine.connect() as conn:
+        marks = conn.execute(select(t.conversation_read.c.reader)).scalars().all()
+    assert marks  # the owner's mark, on the agent's membership
+    look_searches_the_chat_marks(team.engine, team.outsider.id)
 
 
 def test_the_owner_gives_no_verdict_on_their_own_message(team: Team) -> None:

@@ -27,7 +27,7 @@ def world(tmp_path: Path) -> Any:
     )
     # No daemon stop: the probe names `/usr/bin/codex`, which no test may start (conftest's
     # `codex_guard`); the stop is tested with a fake codex in test_codex_daemon.py.
-    sup._stop_codex_daemon = lambda *args: None  # type: ignore[method-assign]
+    sup._stop_codex_daemon = lambda *args, **kwargs: None  # type: ignore[method-assign]
     return sup, backend, reports, clock, logs
 
 
@@ -88,7 +88,7 @@ def test_a_refused_pickup_is_noted_with_its_code_only(world: Any) -> None:
     class Refusing:
         def call(self, method: str, path: str, body: Any = None, **kwargs: Any) -> Any:
             raise hub.HubError(
-                "refused: https://hub.example/j/tok-secret", code="pickup_used", status=409
+                "refused: https://hub.example/join/tok-secret", code="pickup_used", status=409
             )
 
     sup.client = Refusing()

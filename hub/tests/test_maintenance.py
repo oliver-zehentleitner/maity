@@ -3,24 +3,25 @@ its exceptions, the broadcast and each owner's choice, and the deadlines that mo
 
 from __future__ import annotations
 
+import re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import Engine, insert, select, update
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from maity_hub import clock, maintenance
+from maity_hub import clock, landing_files, maintenance
 from maity_hub import tables as t
 from maity_hub.config import Settings
+from maity_hub.frame import FrameInputs
 from maity_hub.notifications.address import HELD_FOR
-from maity_hub.render import FrameInputs
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, LingeringFrameRead, settle_frame_reads
 from tests.statements import count_statements
 from tests.test_landing import HERO
 from tests.test_registration import SIGNING
@@ -124,6 +125,12 @@ def test_the_fields_are_checked(admin: flow.Human, now: Clock) -> None:
     }
     late = put(admin, starts=START - timedelta(hours=2), ends=START - timedelta(hours=1))
     assert late.json()["error"]["details"]["fields"]["until"] == "until_past"
+    # a `from` both after `until` and too far back is named for the order, not for the past
+    both = put(admin, starts=START - timedelta(hours=1), ends=START - timedelta(hours=2))
+    assert both.json()["error"]["details"]["fields"] == {
+        "until": "until_past",
+        "from": "from_after_until",
+    }
     long = put(admin, text="x" * 501)
     assert long.json()["error"]["details"]["fields"] == {"text": "too_long"}
     assert put(admin, text="x" * 500).status_code == 200
@@ -135,6 +142,77 @@ def test_the_fields_are_checked(admin: flow.Human, now: Clock) -> None:
     gone = admin.delete("/admin/maintenance")
     assert gone.status_code == 409
     assert gone.json()["error"]["code"] == "maintenance_running"
+
+
+def test_a_window_that_does_not_run_yet_starts_at_most_five_minutes_ago(
+    admin: flow.Human, now: Clock
+) -> None:
+    """§16.12: the listed deadlines between `from` and a minute after `until` move when the
+    window is over, so a start further back would bring back those that passed long before
+    the window was set."""
+    edge = START - maintenance.FROM_PAST_MAX
+    assert timedelta(minutes=5) == maintenance.FROM_PAST_MAX
+    refused = put(admin, starts=edge - timedelta(seconds=1))
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {"from": "from_past"}
+    assert admin.get("/maintenance").json() == {"window": None}
+    # an upcoming window is not moved back there either
+    assert put(admin).status_code == 200
+    moved = put(admin, starts=START - timedelta(hours=1))
+    assert moved.json()["error"]["details"]["fields"] == {"from": "from_past"}
+    assert admin.get("/maintenance").json()["window"]["from"] == rfc(FROM)
+    # five minutes back is the edge, and the window then runs
+    made = put(admin, starts=edge)
+    assert made.status_code == 200, made.text
+    assert made.json()["window"]["state"] == "running"
+    # a running window keeps its `from`, however long ago that is
+    running(now, START + timedelta(minutes=20))
+    kept = put(admin, starts=edge, ends=UNTIL + timedelta(minutes=5))
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["window"]["from"] == rfc(edge)
+
+
+def test_a_window_that_ends_between_the_check_and_the_write_is_changed_not_made_again(
+    admin: flow.Human, migrated: Engine, now: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§16.12: the check and the write decide from one read of the window and one time. The
+    clock passes the running window's `until` right after the check here: a second read in the
+    write would settle that window and create a new one with its `from`, 30 minutes back,
+    which the check refuses for a window that does not run."""
+    assert put(admin).status_code == 200
+    running(now, UNTIL - timedelta(seconds=1))
+    real = maintenance.check
+
+    def check_then_the_window_ends(*args: Any) -> dict[str, str]:
+        errors = real(*args)
+        now.set(UNTIL + timedelta(seconds=1))
+        return errors
+
+    monkeypatch.setattr(maintenance, "check", check_then_the_window_ends)
+    longer = UNTIL + timedelta(minutes=30)
+    kept = put(admin, ends=longer)
+    monkeypatch.setattr(maintenance, "check", real)
+    assert now.at == UNTIL + timedelta(seconds=1)  # the clock did pass the old `until`
+    assert kept.status_code == 200, kept.text
+    # one window, the one that ran, not settled; no second one starting 30 minutes back
+    with migrated.connect() as conn:
+        windows = conn.execute(select(t.maintenance_window)).all()
+    assert [(w.starts_at.replace(tzinfo=UTC), w.settled_at) for w in windows] == [(FROM, None)]
+    actions = [c["action"] for c in admin.get("/admin/maintenance/changes").json()["items"]]
+    assert actions == ["changed", "created"]
+    assert kept.json()["window"] | {"by": None, "created_at": None} == {
+        "from": rfc(FROM),
+        "until": rfc(longer),
+        "text": "DB",
+        "state": "running",
+        "by": None,
+        "created_at": None,
+        "updated_at": rfc(UNTIL - timedelta(seconds=1)),  # the time the check decided at
+    }
+    # At `until` itself the window is over: the same `from` would now make a new window.
+    running(now, longer)
+    again = put(admin, ends=longer + timedelta(minutes=30))
+    assert again.json()["error"]["details"]["fields"] == {"from": "from_past"}
 
 
 def test_only_the_instance_admin_sets_one(
@@ -274,32 +352,62 @@ def test_the_503_page_stands_in_the_frame_on_the_public_host_and_small_on_the_jo
     assert "site-header" not in small.text and 'class="product-line"' in small.text
 
 
+def test_the_join_hosts_503_page_links_maitys_icon_and_the_icon_answers_there(
+    make_client: ClientFactory, admin: flow.Human, now: Clock
+) -> None:
+    # tsk-zm9q07tmsrc5: the small page links the one icon, and the join host answers it while the
+    # window runs, as the public host does: the icon's path is no page the window refuses.
+    put(admin)
+    running(now)
+    joined = make_client(base_url="https://join.example", join_url="https://join.example")
+    small = joined.get("/join/not-a-token", headers={"Accept": "text/html"})
+    assert small.status_code == 503 and small.headers["Referrer-Policy"] == "no-referrer"
+    hrefs = re.findall(r'<link rel="icon" href="([^"]+)"', small.text)
+    assert hrefs == [landing_files.url("brand/favicon.svg")]
+    assert len(re.findall(r'rel="[^"]*icon[^"]*"', small.text)) == 1
+    icon = joined.get(hrefs[0], follow_redirects=False)
+    assert icon.status_code == 200 and icon.headers["content-type"].startswith("image/svg+xml")
+    assert icon.content == make_client().get(hrefs[0]).content
+
+
 def test_the_503_page_never_waits_for_the_frames_read(
     make_client: ClientFactory, admin: flow.Human, now: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # #1721's review (v5vp): with the pool used up, the frame's read would wait for the pool's
-    # timeout. The read is held here until the page has answered; the page does not wait for it.
+    # timeout. The read is held here until the pages have answered; the page does not wait for it.
+    # The proof is the order of events, not a duration (tsk-trp5sq63fkkv: three pages took 2.01 s
+    # on a loaded runner against a bound of 2 s): the read ends only when this test lets it go,
+    # so pages that answer while it is still held did not wait for it. A page that waits answers
+    # only after `hold`, the one bound left: it ends a failing run and is no measure of the page.
+    hold = 30.0
     put(admin)
     running(now)
-    held = threading.Event()
+    let_go = threading.Event()
+    reading = threading.Event()  # the read has begun
+    ended = threading.Event()  # the read has returned, let go or after `hold`
     reads: list[int] = []
 
     def frame_of(_engine: Engine) -> FrameInputs:
         reads.append(1)
-        held.wait(10)
+        reading.set()
+        let_go.wait(hold)
+        ended.set()
         raise TimeoutError("no pooled connection")
 
     monkeypatch.setattr(maintenance, "frame_of", frame_of)
     try:
         client = make_client()
-        started = time.monotonic()
         for _ in range(3):
             page = client.get("/explore")
             assert page.status_code == 503 and 'class="product-line"' in page.text
-        assert time.monotonic() - started < 2, "the 503 waited for the frame's read"
-        assert len(reads) <= 1  # one read at a time, not one per refused request
+        assert not ended.is_set(), "the 503 waited for the frame's read"
+        # The read the pages did not wait for is a real one: begun, and still held now.
+        assert reading.wait(hold), "no read of the frame was started"
+        assert not ended.is_set()
+        assert len(reads) == 1  # one read at a time, not one per refused request
     finally:
-        held.set()
+        let_go.set()
+    assert ended.wait(hold), "the held read did not end once let go"
 
 
 def test_a_visitor_at_explore_gets_the_503_page_with_the_pool_used_up(
@@ -377,6 +485,160 @@ def test_a_kept_frame_is_served_two_minutes_at_most_when_its_reads_fail(
     assert maintenance.cached_frame(migrated) is None
     clock_at[0] += 86_400  # a day later, still failing
     assert maintenance.cached_frame(migrated) is None
+
+
+def held_frame_read(
+    monkeypatch: pytest.MonkeyPatch, outcome: Callable[[], FrameInputs]
+) -> tuple[threading.Event, threading.Thread]:
+    """A real background frame read, started by `cached_frame`, that waits until the returned
+    event is set and then gives `outcome()`. The patched `frame_of` ignores the engine, so no
+    database is needed. Asserts the thread runs under the name `settle_frame_reads` looks for."""
+    release = threading.Event()
+
+    def frame_of(_engine: Engine) -> FrameInputs:
+        release.wait(10)
+        return outcome()
+
+    monkeypatch.setattr(maintenance, "frame_of", frame_of)
+    assert maintenance.cached_frame(cast(Engine, None)) is None
+    (reading,) = [t for t in threading.enumerate() if t.name == "maintenance-frame"]
+    assert reading.is_alive()
+    return release, reading
+
+
+def the_reset_between_tests_then_the_read_ends(reading: threading.Thread) -> None:
+    """What the conftest does between two tests, then what the next test would find once the
+    read had any chance to land (tsk-a9cds5kynax6)."""
+    settle_frame_reads(5)
+    maintenance.forget_frame()
+    reading.join(5)
+    assert not reading.is_alive()
+
+
+def test_a_frame_read_that_ends_late_lands_before_the_reset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # tsk-cpyqh9c2p9cs: a 503 page's read that outlived its test wrote its frame into the next.
+    release, reading = held_frame_read(monkeypatch, lambda: FrameInputs({}, {}, None))
+    threading.Timer(0.2, release.set).start()
+    the_reset_between_tests_then_the_read_ends(reading)
+    assert maintenance._frame is None
+    assert maintenance._frame_failed is None
+    assert maintenance._frame_reading is False
+
+
+def test_a_frame_read_that_fails_late_leaves_no_rest_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A leaked failure would make the next test's first read rest RETRY_SECONDS and read nothing.
+    def failing() -> FrameInputs:
+        raise TimeoutError("no pooled connection")
+
+    release, reading = held_frame_read(monkeypatch, failing)
+    threading.Timer(0.2, release.set).start()
+    the_reset_between_tests_then_the_read_ends(reading)
+    assert maintenance._frame_failed is None
+    assert maintenance._frame is None
+    assert maintenance._frame_reading is False
+
+
+def test_a_frame_read_that_does_not_end_fails_the_settling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, reading = held_frame_read(monkeypatch, lambda: FrameInputs({}, {}, None))
+    try:
+        with pytest.raises(LingeringFrameRead, match="did not end within 0.2 s"):
+            settle_frame_reads(0.2)
+        assert reading.is_alive()
+    finally:
+        release.set()
+        reading.join(5)
+    assert not reading.is_alive()
+
+
+class JoinedRead(threading.Thread):
+    """A thread under the frame read's name that records when each `join` begins, on `clock`,
+    and with which timeout, and runs `on_join` at the first, so a test sees how
+    `settle_frame_reads` waits. `wait`, when given, is how long the join really waits instead
+    of the timeout, for a test whose timeouts count on a clock of its own."""
+
+    def __init__(
+        self,
+        release: threading.Event,
+        on_join: Callable[[], None] = lambda: None,
+        clock: Callable[[], float] = time.monotonic,
+        wait: float | None = None,
+    ):
+        super().__init__(name="maintenance-frame", target=release.wait, args=(10,), daemon=True)
+        self.on_join = on_join
+        self.clock = clock
+        self.wait = wait
+        self.joins: list[tuple[float, float]] = []
+
+    def join(self, timeout: float | None = None) -> None:
+        self.joins.append((self.clock(), cast(float, timeout)))
+        if len(self.joins) == 1:
+            self.on_join()
+        super().join(timeout if self.wait is None else self.wait)
+
+
+@pytest.mark.parametrize(
+    ("first_takes", "left_for_the_second"), [(0.5, 1.5), (3.0, 0.0)], ids=["share", "exhausted"]
+)
+def test_two_frame_reads_share_one_deadline(first_takes: float, left_for_the_second: float) -> None:
+    # The second read gets what is left of the deadline, not a deadline of its own, and nothing
+    # once the first used it all up (review A3144). The deadline counts on a clock of the test's,
+    # which only the first join moves, so a slow runner changes none of the timeouts; the
+    # threads, their order and the read the error names are real.
+    now = [100.0]
+    ending, holding = threading.Event(), threading.Event()
+
+    def ends_after_a_while() -> None:
+        now[0] += first_takes
+        ending.set()
+
+    def clock() -> float:
+        return now[0]
+
+    first = JoinedRead(ending, ends_after_a_while, clock, wait=5)
+    second = JoinedRead(holding, clock=clock, wait=0)
+    first.start()
+    second.start()
+    try:
+        with pytest.raises(LingeringFrameRead, match="did not end within 2 s") as raised:
+            settle_frame_reads(2.0, monotonic=clock)
+        assert repr(second) in str(raised.value)
+        assert repr(first) not in str(raised.value)
+        assert first.joins == [(100.0, 2.0)]  # joined in start order, the whole deadline first
+        assert second.joins == [(100.0 + first_takes, left_for_the_second)]
+        assert not first.is_alive() and second.is_alive()
+    finally:
+        holding.set()
+        ending.set()
+        threading.Thread.join(first, 5)
+        threading.Thread.join(second, 5)
+    assert not first.is_alive() and not second.is_alive()
+
+
+def test_the_teardown_settles_while_the_test_s_patches_are_in_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review A3145: pytest orders independent autouse fixtures by name, so the conftest's
+    # teardown wait ran after monkeypatch's undo until it asked for `monkeypatch` itself. The
+    # read left running here is joined only by that teardown, which fails if `frame_of` is no
+    # longer this test's.
+    def frame_of(_engine: Engine) -> FrameInputs:
+        return FrameInputs({}, {}, None)
+
+    monkeypatch.setattr(maintenance, "frame_of", frame_of)
+    release = threading.Event()
+
+    def still_patched() -> None:
+        patched = maintenance.frame_of is frame_of
+        release.set()  # the read ends either way, so no later test waits for it
+        assert patched, "the teardown waited for the read after monkeypatch's undo"
+
+    JoinedRead(release, still_patched).start()
 
 
 def test_a_window_does_not_refuse_once_it_is_over_inside_the_cache(

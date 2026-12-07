@@ -20,6 +20,7 @@ import pytest
 from conftest import posix
 
 from maity import cli, clonecheck, inclone
+from maity import session as session_module
 
 P = "/api/v1/projects/oliver/maity"
 walks = pytest.mark.skipif(not inclone.WALKS, reason="no dir_fd or O_NOFOLLOW: refused here")
@@ -75,7 +76,7 @@ def test_the_default_lands_in_the_clones_git_maity_files(
 ) -> None:
     old = os.umask(0o022)
     try:
-        assert get() == cli.EXIT_OK
+        assert get() == session_module.EXIT_OK
     finally:
         os.umask(old)
     saved = placed / ".git" / "maity-files" / "build-log.txt"
@@ -87,7 +88,7 @@ def test_the_default_lands_in_the_clones_git_maity_files(
     # The clone still passes the check, so the next maity call under the placement works.
     with clonecheck.opened_clone(placed):
         pass
-    assert get() == cli.EXIT_ERROR  # never over the one saved before
+    assert get() == session_module.EXIT_ERROR  # never over the one saved before
 
 
 @posix
@@ -95,7 +96,7 @@ def test_the_default_lands_in_the_clones_git_maity_files(
 def test_a_collected_file_stays_out_of_the_work_tree(placed: Path, served: fakehub.FakeHub) -> None:
     served.routes[("GET", f"{P}/attachments/att-0042")] = lambda s: (
         200, attachment(name="conftest.py"))  # fmt: skip
-    assert get() == cli.EXIT_OK
+    assert get() == session_module.EXIT_OK
     assert (placed / ".git" / "maity-files" / "conftest.py").read_bytes() == b"hello"
     status = subprocess.run(
         ["git", "status", "--porcelain", "--untracked-files=all", "--ignored"],
@@ -108,10 +109,10 @@ def test_a_collected_file_stays_out_of_the_work_tree(placed: Path, served: fakeh
 @walks
 def test_a_path_inside_the_clone_is_written(placed: Path) -> None:
     (placed / "docs").mkdir()
-    assert get("-o", "docs/log.txt") == cli.EXIT_OK
+    assert get("-o", "docs/log.txt") == session_module.EXIT_OK
     assert (placed / "docs" / "log.txt").read_bytes() == b"hello"
     os.chdir(placed / "docs")  # relative to the working directory, as the agent wrote it
-    assert get("-o", "../again.txt") == cli.EXIT_OK
+    assert get("-o", "../again.txt") == session_module.EXIT_OK
     assert (placed / "again.txt").read_bytes() == b"hello"
 
 
@@ -124,7 +125,7 @@ def test_a_path_into_git_is_refused(
     placed: Path, target: str, force: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
     before = {p: p.read_bytes() for p in (placed / ".git").rglob("*") if p.is_file()}
-    assert get("-o", target, *force) == cli.EXIT_ERROR
+    assert get("-o", target, *force) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert ".git" in err and "saved" not in err
     after = {p: p.read_bytes() for p in (placed / ".git").rglob("*") if p.is_file()}
@@ -135,7 +136,7 @@ def test_a_path_into_git_is_refused(
 def test_a_case_variant_of_git_is_refused_where_the_volume_folds_case(placed: Path) -> None:
     if not (placed / ".GIT").exists():
         pytest.skip("a case-sensitive file system: .GIT is another directory")
-    assert get("-o", ".GIT/new") == cli.EXIT_ERROR
+    assert get("-o", ".GIT/new") == session_module.EXIT_ERROR
     assert not (placed / ".git" / "new").exists()
 
 
@@ -147,7 +148,7 @@ def test_a_path_outside_the_clone_is_refused(
     home.mkdir()
     runners = tmp_path / "agent" / "git" / "git"
     for target in (str(home / ".profile"), "../outside.txt", str(runners)):
-        assert get("-o", target, "--force") == cli.EXIT_ERROR
+        assert get("-o", target, "--force") == session_module.EXIT_ERROR
         assert "not a file in this clone" in capsys.readouterr().err
     assert not (home / ".profile").exists() and not (placed.parent / "outside.txt").exists()
     assert not runners.exists()
@@ -166,9 +167,9 @@ def test_a_link_on_the_way_or_at_the_name_is_refused(
     victim.write_bytes(b"keep")
     (placed / "leaf.txt").symlink_to(victim)
     for target in ("g/maity/git", "g/config", "out/x.txt"):
-        assert get("-o", target, "--force") == cli.EXIT_ERROR
+        assert get("-o", target, "--force") == session_module.EXIT_ERROR
         assert "a link; name the file itself" in capsys.readouterr().err
-    assert get("-o", "leaf.txt", "--force") == cli.EXIT_ERROR
+    assert get("-o", "leaf.txt", "--force") == session_module.EXIT_ERROR
     assert "exists" in capsys.readouterr().err
     assert not (placed / ".git" / "maity" / "git").exists()
     assert list(elsewhere.iterdir()) == [] and victim.read_bytes() == b"keep"
@@ -180,7 +181,7 @@ def test_maity_files_as_a_link_is_refused(placed: Path, tmp_path: Path) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     (placed / ".git" / "maity-files").symlink_to(elsewhere, target_is_directory=True)
-    assert get() == cli.EXIT_ERROR
+    assert get() == session_module.EXIT_ERROR
     assert list(elsewhere.iterdir()) == []
 
 
@@ -214,7 +215,7 @@ def test_an_existing_file_is_never_replaced_force_or_not(
     target = placed / "out.txt"
     target.write_bytes(b"mine")
     for force in ([], ["--force"]):
-        assert get("-o", "out.txt", *force) == cli.EXIT_ERROR
+        assert get("-o", "out.txt", *force) == session_module.EXIT_ERROR
         assert "never replaces a file (--force included)" in capsys.readouterr().err
     assert target.read_bytes() == b"mine"
     assert parts(placed) == []
@@ -229,7 +230,7 @@ def test_a_name_taken_during_the_download_is_kept(
         return 200, b"hello"
 
     served.routes[("GET", f"{P}/attachments/att-0042/content")] = racing
-    assert get("-o", "late.txt", "--force") == cli.EXIT_ERROR
+    assert get("-o", "late.txt", "--force") == session_module.EXIT_ERROR
     assert (placed / "late.txt").read_bytes() == b"theirs"
     assert parts(placed) == []
 
@@ -237,7 +238,7 @@ def test_a_name_taken_during_the_download_is_kept(
 @walks
 def test_a_mismatch_keeps_nothing(placed: Path, served: fakehub.FakeHub) -> None:
     served.routes[("GET", f"{P}/attachments/att-0042/content")] = lambda s: (200, b"HELLO")
-    assert get("-o", "o.txt") == cli.EXIT_ERROR
+    assert get("-o", "o.txt") == session_module.EXIT_ERROR
     assert not (placed / "o.txt").exists() and parts(placed) == []
 
 
@@ -245,7 +246,7 @@ def test_without_descriptors_maity_writes_no_file(
     placed: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(inclone, "WALKS", False)
-    assert get("-o", "o.txt") == cli.EXIT_ERROR
+    assert get("-o", "o.txt") == session_module.EXIT_ERROR
     assert "cannot open a file without following links" in capsys.readouterr().err
     assert not (placed / "o.txt").exists()
 
@@ -254,7 +255,7 @@ def test_standard_output_is_refused_before_any_call(
     placed: Path, served: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     served.seen.clear()
-    assert get("-o", "-") == cli.EXIT_USAGE
+    assert get("-o", "-") == session_module.EXIT_USAGE
     captured = capsys.readouterr()
     assert "-o -: under a runner placement" in captured.err and captured.out == ""
     assert served.seen == []  # refused before the metadata is fetched
@@ -263,7 +264,7 @@ def test_standard_output_is_refused_before_any_call(
 def test_outside_a_placement_standard_output_still_works(
     joined: Path, served: fakehub.FakeHub, capsysbinary: pytest.CaptureFixture[bytes]
 ) -> None:
-    assert get("-o", "-") == cli.EXIT_OK
+    assert get("-o", "-") == session_module.EXIT_OK
     assert capsysbinary.readouterr().out == b"hello"
 
 
@@ -271,7 +272,7 @@ def test_a_session_without_the_runners_git_inode_writes_nothing(
     placed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv(clonecheck.GIT_INODE_ENV)
-    assert get("-o", "o.txt") == cli.EXIT_ERROR
+    assert get("-o", "o.txt") == session_module.EXIT_ERROR
     assert not (placed / "o.txt").exists()
 
 
@@ -280,9 +281,11 @@ def test_outside_a_placement_force_still_replaces_and_any_path_is_taken(
 ) -> None:
     target = tmp_path / "out.txt"
     target.write_bytes(b"mine")
-    assert get("-o", str(target), "--force") == cli.EXIT_OK
+    assert get("-o", str(target), "--force") == session_module.EXIT_OK
     assert target.read_bytes() == b"hello"
-    assert get("-o", ".git/fetched") == cli.EXIT_OK  # unchanged: no placement, no confinement
+    assert (
+        get("-o", ".git/fetched") == session_module.EXIT_OK
+    )  # unchanged: no placement, no confinement
     assert (Path.cwd() / ".git" / "fetched").read_bytes() == b"hello"
 
 
@@ -303,7 +306,7 @@ def test_a_root_exchanged_after_the_check_is_not_written_to(
             yield opened
 
     monkeypatch.setattr(clonecheck, "opened_clone", then_exchanged)
-    assert get("-o", str(placed / "out.txt")) == cli.EXIT_OK
+    assert get("-o", str(placed / "out.txt")) == session_module.EXIT_OK
     assert (moved / "out.txt").read_bytes() == b"hello"
     assert not (placed / "out.txt").exists()
 
@@ -345,9 +348,9 @@ def test_the_checked_bytes_are_what_gets_the_name(
         monkeypatch.setattr(os, "link", real_link)
     target = placed / "out.txt"
     if how == "named-no-proc":
-        assert code == cli.EXIT_ERROR and not target.exists()
+        assert code == session_module.EXIT_ERROR and not target.exists()
     else:
-        assert code == cli.EXIT_OK and target.read_bytes() == b"hello"
+        assert code == session_module.EXIT_OK and target.read_bytes() == b"hello"
     others_stay(placed, taken.names, capsys.readouterr().err)
 
 
@@ -400,7 +403,7 @@ def test_a_link_put_at_the_clones_path_after_the_check_gets_nothing(
     monkeypatch.setattr(clonecheck, "opened_clone", then_linked)
     before = {p: p.read_bytes() for p in (placed / ".git").rglob("*") if p.is_file()}
     for given in (str(placed / target), target):
-        assert get("-o", given, "--force") == cli.EXIT_ERROR
+        assert get("-o", given, "--force") == session_module.EXIT_ERROR
     after = {p: p.read_bytes() for p in (moved / ".git").rglob("*") if p.is_file()}
     assert {p.relative_to(placed): b for p, b in before.items()} == {
         p.relative_to(moved): b for p, b in after.items()
@@ -432,7 +435,7 @@ def test_a_copy_whose_name_was_taken_meanwhile_is_not_reported_saved(
         return real_pread(fd, size, offset)
 
     monkeypatch.setattr(os, "pread", taken)
-    assert get("-o", "out.txt") == cli.EXIT_ERROR
+    assert get("-o", "out.txt") == session_module.EXIT_ERROR
     assert "was replaced before it got its name" in capsys.readouterr().err
     assert target.read_bytes() == b"OTHER"
     assert parts(placed) == []
@@ -455,7 +458,7 @@ def test_a_link_whose_name_was_taken_meanwhile_is_refused_and_left_alone(
         os.replace(other, target)
 
     monkeypatch.setattr(os, "link", then_taken)
-    assert get("-o", "out.txt") == cli.EXIT_ERROR
+    assert get("-o", "out.txt") == session_module.EXIT_ERROR
     assert "was replaced before it got its name" in capsys.readouterr().err
     assert target.read_bytes() == b"OTHER"
     assert parts(placed) == []
@@ -490,7 +493,7 @@ def test_a_failed_copy_leaves_its_file_and_removes_nothing_by_name(
     monkeypatch.setattr(os, "link", no_link)
     monkeypatch.setattr(os, "pread", failing)
     monkeypatch.setattr(os, "unlink", replaced_first)
-    assert get("-o", "out.txt") == cli.EXIT_ERROR
+    assert get("-o", "out.txt") == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "a partial file may be left under that name" in err and "out.txt" in err
     assert target.exists()  # the partial file, left in place; no other file was removed
@@ -522,8 +525,8 @@ def test_a_staging_name_taken_by_another_file_is_left_alone(
     code = get("-o", "out.txt")
     target = placed / "out.txt"
     if result == "saved":
-        assert code == cli.EXIT_OK and target.read_bytes() == b"hello"
+        assert code == session_module.EXIT_OK and target.read_bytes() == b"hello"
     else:
-        assert code == cli.EXIT_ERROR and not target.exists()
+        assert code == session_module.EXIT_ERROR and not target.exists()
     assert taken.names, "the download ran while maity's staging file had a name"
     others_stay(placed, taken.names, capsys.readouterr().err)

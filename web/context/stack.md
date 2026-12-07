@@ -352,6 +352,123 @@ caused the original flakes on CI is inferred, not observed.
 - `expect(...).to_have_css(...)` in place of the assertion: it waits too, but turns the check's own message into Playwright's, and for a size it checks the computed `width`, not the bounding box the assertion measures.
 
 
+## The e2e steps register themselves beside their definitions, placed by an order key, not listed in scenario()
+
+**Id:** 49a527a4-1e9b-42bb-a39d-9edc89eb54f4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pv5dbgabmr4m (five collisions in `scenario()` in one week, each a manual resolution and another review round); the lead's order of 2026-12-06 (a position written beside each step, no central list, a duplicate an error); implementation session, 2026-12-06; `web/tools/e2e_steps.py`, `web/tools/test_e2e_steps.py`
+**See:** stack.md#a-real-browser-end-to-end-test-runs-in-ci-with-playwright-for-python-next-to-the-smoke-test — fb1daf22-fe54-4073-b89e-9e099a5a389e — as of 2026-12-06
+**Revisit when:** two pull requests keep picking the same key, or a step needs to run under a condition or more than once
+
+Each step of `web/tools/e2e.py` carries `@SCENARIO.step(<key>, <needs>)` or `@ROUNDS.step(<key>, <needs>)`
+on the line above its `def`, and `scenario()` and `main()` run the registry: every step once, by key.
+The keys started in steps of 100 in the order the old lists had (58 scenario steps, 28 rounds), so a new
+step takes a free number between its neighbours and edits no other line. The needs are named in the
+decorator and passed by position after `(run, page)` or `(run, browser)`; the scenario's first steps,
+which were written inline in `scenario()`, became functions that set them on a context (`ctx`). A key two
+steps share stops `e2e.py`'s import with both names. `make check` (which cannot import `e2e.py` without
+Playwright) replays the decorators from the syntax tree into the same registry. It also fails on:
+- needs that do not fit the parameters;
+- a scenario step not on `page` or a round not on `browser`;
+- keyword arguments to `step()`;
+- a required keyword-only parameter;
+- a registered step also called directly;
+- a function shaped like a step that is neither registered nor called;
+- a dispatch that is not exactly once where a normal run passes it.
+
+The last rule: `SCENARIO.run`, `scenario()` and `ROUNDS.run` are each called once in the file. The first is
+a statement of `scenario()`, and the other two are statements of `main()`, rounds after scenario. "Where a
+normal run passes" means the function's statements in order, into `with` and `try` bodies, up to the first
+`return` or `raise`; not into an `if`, a loop, an `except`, a `finally` or a nested def. Without that rule,
+a duplicated dispatch would have doubled a suite and a dispatch in dead code would have skipped one, while
+the check still said every step runs once (found in review). `Steps.run` refuses a `ctx` given to it, which
+it would otherwise have dropped for its own. Which rejection reasons below were weighed when the card
+was written is not recorded; they come from this implementation.
+
+**Rejected alternatives:**
+- A sorted `STEPS` table with one line per step: still one shared place; two additions next to each other
+  meet in the same lines, and the table stands away from the step it orders.
+- A decorator without a key, in definition order: the definitions are spread over a file of 10,000 lines
+  in an order that is not the run order, and moving a function would change the run silently.
+- An `after="<step>"` anchor: two pull requests anchored after the same step need a tie rule, and the
+  merge would decide the order without an error; a renamed step breaks the anchors that name it.
+- Passing the needs by parameter name: two steps call the first clone `clone`, so their code would change.
+- Leaving the opening steps inline in `scenario()`: `warm_load_step` stands between them, so a step there
+  would edit `scenario()` again.
+- Ordering only `scenario()`: the card names it, but `main()`'s list of rounds collides the same way, and
+  the same registry costs a second instance.
+
+**Known limits:** two pull requests that pick the same key merge without a text conflict; the second to
+merge fails `make check` on its own branch only once it has `main`'s side, otherwise on `main`. A
+registration in another form than `@<REGISTRY>.step(<literal key>, ...)` is not seen by the check. The
+dispatch rule takes a `with` body as run and does not check that `main()` itself is called (the
+`__main__` guard), and a dispatch under a condition that is always true is refused like any `if`. The
+target check knows only the two registries by name (`scenario` on `page`, `rounds` on `browser`). The
+step functions' annotations are not read.
+
+## The e2e suite counts lines and reads text heights through one helper, and a measurement in a PR text names its method and viewport
+
+**Id:** c0cfe2fc-22df-4e3d-b720-9996bf84483e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-5p9ymqq3137g (a pull request once reported a wrong line count because its author measured with a different method than its reviewers); implementation session, 2026-12-06; the review of #2447 (the grouping by vertical overlap merged tight lines); `web/tools/e2e_measure.py`, `measure_lines_round` in `web/tools/e2e.py`, `measure_cases` in `web/tools/test_e2e_harness.py`
+**See:** stack.md#a-real-browser-end-to-end-test-runs-in-ci-with-playwright-for-python-next-to-the-smoke-test — fb1daf22-fe54-4073-b89e-9e099a5a389e — as of 2026-12-06
+**Revisit when:** a check needs the lines of something that is not DOM text (a textarea, a line of images), or the suite's checks of rows of boxes (`one_line`, `TABS_MEASURE`) are to count lines too
+
+A line count ("stays on one line", "at most two lines") or a text's height in `web/tools/e2e.py` is
+taken by `web/tools/e2e_measure.py`: `lines` from the client rects of a Range over each text node in
+the element (`Range.getClientRects`), empty rects dropped, read in flow order, each held against the
+one before it: a rect that starts left of where that one ended and lower (the line wrapped back), or
+lies wholly below it, begins a new line. A nested inline element or a smaller font further along the
+line counts once, a wrapped inline element counts each of its lines. Vertical overlap joins nothing:
+the first version took rects whose middles lay in each other's extent as one line, and the review of
+#2447 showed that this merges the lines of text whose line-height is under its font size, whose rects
+overlap. Text-node identity alone is not the rule either, as one text node may give more than one rect
+on a line where its text runs in different fonts (inferred, not observed); `height` is the element's `getBoundingClientRect().height` in
+CSS px, the robust number since it needs no grouping. Each measurement carries its method and the
+viewport (`innerWidth`, `innerHeight` in CSS px, `devicePixelRatio`). The page function is one string;
+`with_measure` binds it into a check's own page function, so no caller writes its own count.
+`measure_lines_round` runs first of the rounds and holds it to one line, two lines, a padded line, a
+wrapped inline element whose first line mixes two font sizes, and 16 px text at a 6 px line-height
+wrapped into three lines, in one text node and across nodes. On those rects the round also runs the
+first grouping and requires it to count fewer than three lines, so every CI run shows the fixture
+catches that bug; at 12 px apart both groupings counted three, which the closing review of #2447 found
+(a synthetic control in `test_e2e_harness.py` repeats both groupings on the expected geometry). A
+failure states the whole measurement
+(count, height, method, viewport width, height and devicePixelRatio); `make check` fails when `e2e.py` counts
+lines with `lineHeight` or a Range's rects outside that round. A measurement stated in a pull request
+text or a review request names its method and viewport (CSS px width and height, devicePixelRatio);
+the rule stands in `CONTRIBUTING.md`, "Evidence for tests and reports".
+
+**Reason:** a wrapping claim compared between author, reviewers and CI is only a claim if all three
+count the same way; the suite had three ways (distinct rounded tops of a Range's rects, an inline
+element's fragment count, height over line-height), and the last counted the handle hints. The
+viewport decides where a line breaks, so a number without it cannot be checked again.
+
+**Rejected alternatives:**
+- Height divided by line-height: padding and borders, a `normal` line-height and mixed font sizes
+  make the quotient wrong (a padded one-line paragraph reads as two).
+- `getBoundingClientRect` alone: one box, no lines; it gives the height, which the helper returns.
+- `scrollHeight`: the content's height, the same division with the same faults.
+- Distinct rounded tops of a Range's rects (the old `ONE_LINE_JS`): two font sizes on one line start
+  at different tops and count as two lines.
+- Rects joined into a line by overlapping vertical middles (this helper's first version): tight lines
+  overlap and were counted as one (review of #2447).
+
+**Known limits:** only text counts (a line of images or an empty inline-block is no line, a textarea's
+text is not DOM text); text wrapping inside an inline-block or a flex item counts its own lines; text
+laid out but not seen (visibility hidden, clipped) counts; left-to-right text only, right-to-left and
+bidi text out of scope; a wrapped line that starts with an image or inline-block, whose text then
+starts right of where the line before ended while still overlapping it vertically (a line-height under
+the font size), is not seen as a new line. The grouping has no test without a browser: no JavaScript
+engine runs in `make check`, so the browser round is its only test. Checks that sibling boxes share one row
+(`one_line` in `header_rows`, `TABS_MEASURE`, the header's buttons beside the logo) and size or fit
+checks (the composer at 1× and 3×, overflow and target sizes) are left as they were: they claim
+something about boxes, not about lines of text. The guard sees only those two spellings of an own count.
+
 ## The Keep the Why views are vendored from the pinned PyPI wheel, by their manifest and hashes, not taken as a package dependency
 
 **Id:** f3b6fe34-f86e-490c-afe6-f03ee3263ab3
@@ -368,39 +485,101 @@ The Why view mounts Keep the Why's views (timeline, graph, family, search, thoug
 
 **Rejected alternatives:** a dependency of the hub's package on `keep-the-why-dashboard`, served from its installed directory: it brings the dashboard's Python server along, ties the hub's lock file to it, and leaves the dashboard's page (fixture mode, `file://`) without the files. Loading the files from a CDN or Keep the Why's site at run time: a second origin in the policy, and code that changes without a Maity review. Raw files from the repository at a tag: no published hash to check against. A release asset made for Maity: not published today; a Keep the Why change and release first, for no gain over the wheel's hash.
 
-## The shell's script and style files are held to a committed budget: their count exactly, their bytes with about 5 % room
+## The shell's script and style files are held to a committed budget: their count exactly, their bytes under a ceiling about 10 % over their size, raised only in a commit of its own
 
 **Id:** 8d987126-7a4e-45b8-a704-2eee75ea87c2
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-xdn21ph67js9 (item 15 of the list in `context/performance.md`, the lead's go of 2026-11-18: a check in the web part of CI on the number and total size of the files the shell loads, against a committed budget a pull request raises on purpose); implementation session, 2026-11-20 (what is counted, the room left); `web/tools/shell_budget.py`, `web/tools/shell-budget.json`
-**Revisit when:** the dashboard gets a build step (item 11 of the performance list), or the shell starts loading a file from another origin
+**Source:** card tsk-xdn21ph67js9 (item 15 of the list in `context/performance.md`, the lead's go of 2026-11-18: a check in the web part of CI on the number and total size of the files the shell loads, against a committed budget a pull request raises on purpose); implementation session, 2026-11-20 (what is counted, the room left); card tsk-3jsat62x2nwv, 2026-12-01 (the owner's OK in req-cx8fcvje1bfn: a ceiling with headroom, raised only on purpose in a commit of its own with a reason, and the measured size and the distance to the ceiling in every CI run); `git log -p web/tools/shell-budget.json` from c7336913 to d39f3a0b (how the 5 % room was used up); `web/tools/shell_budget.py`, `web/tools/shell-budget.json`
+**Revisit when:** the dashboard gets a build step (item 11 of the performance list), or the shell starts loading a file from another origin, or the ceilings are raised more often than about once a month, or two pull requests again conflict on `shell-budget.json` without either raising a ceiling
 **See:** https://github.com/oliver-zehentleitner/maity — f81ab39d-1f35-40e2-bf25-aea0fa6fb102 — as of 2026-11-20
 
 `make check` runs `tools/shell_budget.py`: it reads `index.html`'s `<script src>` and
-`<link rel="stylesheet">`, follows the stylesheets' `@import`, and fails when the files, their
-bytes as stored or their bytes gzipped (level 9) are over `tools/shell-budget.json`. A file
-from another origin, or one the shell names that is missing, fails as well, since it cannot be
-measured. Files a script loads later by a name it builds (another language's catalog, the
-fixtures, the Keep the Why views) are not counted. `files` is today's count, 105, and fewer
-files fail as well, so a pull request that drops one lowers it (review of #2039); the byte
-budgets are the 2026-11-20 sizes (2,858,060 and 824,626 gzipped) with about 5 % on top. A
-pull request that needs more raises the number in the JSON file, so the raise is in its diff.
+`<link rel="stylesheet">`, follows the stylesheets' `@import`, and counts the files, their
+bytes as stored and their bytes gzipped (level 9). A file from another origin, or one the
+shell names that is missing, fails, since it cannot be measured. Files a script loads later
+by a name it builds (another language's catalog, the fixtures, the Keep the Why views) are not
+counted.
+
+`bytes` and `gzip_bytes` in `tools/shell-budget.json` are ceilings. The check fails only
+above them. Every run prints, for each, the measured size, the ceiling and what is left, in
+bytes and as a share of the ceiling, so growth shows in each CI log. The ceilings set on
+2026-12-01 are about 10 % over the size measured then (3,229,779 and 929,285 gzipped), rounded
+up to the next 100,000 bytes and 10,000 gzipped bytes: 3,600,000 and 1,030,000. An ordinary
+web pull request does not touch the file. A pull request that goes over the ceiling fails
+with its size, the ceiling and how to raise it: in a commit of its own whose message says why,
+again to about 10 % over the size measured then. Pull requests are squash-merged, so the
+reason also goes into the pull request's description, which becomes the commit on `main`.
+
+`files` stays the count itself, 106: more files fail, and so do fewer (review of #2039). A
+pull request that adds or drops a file in the shell sets it in its own diff.
 
 **Reason:** the cold load's cost is mostly these files (100–106 of them, item 1 of the
-performance list), and nothing stopped a pull request from adding to them unseen. A new file is
-a deliberate act, so its count is held exactly. The bytes change in nearly every web pull
-request; a budget equal to today's size would fail all of them and be raised by reflex, which
-would make the raise mean nothing. About 5 % of room lets ordinary growth through and stops
-a large addition (a vendored library, a big new view) at the review. Gzipped bytes are near
-what a browser receives since the hub compresses its answers; the bytes as stored are what
-the browser parses. The check is in `make check` because CI's web job runs that, for every
-change under `web/`.
+performance list), and nothing stopped a pull request from adding to them unseen. The bytes
+change in nearly every web pull request. The 2026-11-20 budgets had about 5 % of room. Each
+pull request that grew past them raised them to its own measured size, so the room was gone
+by #2144 (2026-11-24): the shell grew about 13 % from 2026-11-20 to 2026-12-01. From #2240
+(2026-11-30) the file's note said "no reserve", and the budgets stayed equal to the measured
+size. No ruling chose that; the note followed what the numbers had become. With budgets equal
+to the size, every web pull request re-measured and changed the same two lines, so once one
+merged every other open web pull request failed or conflicted, had to merge `main`, measure
+again and wait about an hour of CI. That serialized three pull requests on launch night.
+
+A ceiling with headroom lets ordinary growth through without a change to the file, and a
+raise only on purpose, with its reason in its own commit, keeps the raise meaningful. About
+10 % is about 370,000 bytes and 100,000 gzipped. Most web pull requests from 2026-11-24 to
+2026-12-01 added under 12,000 bytes each; the largest were #2183 with a new file (about
+47,000) and #2312 (about 24,000). So the headroom holds many ordinary pull requests, but a vendored library or a large
+new view meets the ceiling and its review. The log line keeps the growth visible before the
+ceiling is reached. At the launch's pace (about 13 % in the eleven days to 2026-12-01) the
+headroom lasts under two weeks, and the ceiling is then raised on purpose; a slower pace
+makes it last longer.
+
+The file count stays exact because a new file is a deliberate act and rare (three changes
+in eleven days: #2144 and #2183 added one each, #2276 dropped one). A ceiling on `files` would let a pull request
+that drops a file pass without a change, but then a later one could add a file up to the old
+count unseen, and the guard against unnoticed growth would be weaker. Two pull requests that
+each add a file still conflict; that is rare and worth the look.
+
+Gzipped bytes are near what a browser receives since the hub compresses its answers; the
+bytes as stored are what the browser parses. The check is in `make check` because CI's web
+job runs that, for every change under `web/`.
 
 **Rejected alternatives:**
-- Budgets equal to today's bytes: every web pull request would raise them.
+- Budgets equal to the measured size (the 2026-12-01 state): every web pull request
+  re-measures and conflicts with every other.
+- About 5 % of room raised to the new size by each pull request that needs more (the
+  2026-11-20 rule): the room was used up in four days, and it ended as the state above.
+- A ceiling only, no log line: the growth would show only when the ceiling is reached.
+- A ceiling on `files` too: a pull request that drops a file would not touch the JSON, but a
+  later one could add a file back unseen.
+- A much larger margin, such as 25 %: a vendored library would pass unseen.
 - Counting what a browser actually fetches, in the e2e run: closer to the truth, but it
   needs the slower Playwright job, and the count would move with the page the run opens; the
   shell's own list is what a pull request changes.
 - Only the file count: a single large file, as a bundle or a vendored library, would pass.
+
+## An export only the smoke test reads stays where it is, with a comment naming its case
+
+**Id:** 5c71b242-60e3-4c20-bf53-8240c1b84621
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the web clean-up audit's finding #49, which proposed grouping the exports only tests use (card tsk-tpm9f3ct6nnz); the decision of the coordinating agent on that card, 2026-12-07
+**See:** stack.md#the-behaviour-smoke-test-runs-on-a-bare-node-binary-in-ci-make-check-stays-on-python-alone — ad2319c8-9158-483e-b180-ee88691c6b87 — as of 2026-12-07
+**Revisit when:** such exports become many, or a view starts to call one of them
+
+`M.ids.forgeBase`, `M.attachments.sizeOf`, `M.presence.running` and
+`M.projectNames.said` are read outside their own file only by
+`tools/smoke.js`. Each stays in its module's export, and a comment at the
+export names the smoke case that reads it. An export nothing reads at
+all is removed instead (`M.event`, `M.handles.FORMAT`).
+
+**Reason:** the comment tells a reader why a name no view uses is exported,
+at the cost of one line, and no test changes.
+
+**Rejected alternative:** a sub-object per module for them
+(`M.ids.forTests`): about nine smoke lines would follow for four names,
+and the smoke test cannot be run where this was written (no node), so a
+missed line would show only in CI.

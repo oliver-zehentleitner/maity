@@ -11,18 +11,23 @@ rephrased by hand is not a derived copy; it is a target of its own.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from typing import Any
 
-from sqlalchemy import Connection, select, update
+from sqlalchemy import Connection, Engine, select, update
 
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.board import history
+from maity_hub.chunks import chunks
 from maity_hub.errors import ApiError, invalid, not_found
-from maity_hub.events import Actor, emit, lock_project
+from maity_hub.events import Actor, emit, lock_project, transaction
 from maity_hub.jourfixe import answers, circle
 from maity_hub.jourfixe.answers import refused
+from maity_hub.worker_runs import Stopping
+
+log = logging.getLogger(__name__)
 
 REDACTED_TITLE = "[redacted jour fixe proposal]"
 REDACTED_TEXT = "[redacted]"
@@ -95,17 +100,204 @@ def _card_of(conn: Connection, round_id: str, proposal_id: str) -> Any:
 
 
 def _redact_request(
-    conn: Connection, request_id: str, redaction: dict[str, Any], actor: Any
+    conn: Connection, project_id: str, request_id: str, redaction: dict[str, Any], actor: Any
 ) -> None:
-    """The decision request: title the placeholder, summary gone; its created and
-    answered events tombstoned."""
+    """The decision request: title the placeholder, summary gone; every event about it
+    tombstoned, whatever its kind. Created, forwarded, claimed, answered and withdrawn each
+    carry the request as `GET` shows it, title and summary (the proposal's reason) included,
+    so the events are chosen by their subject, not from a list of kinds. The one exception
+    is the ticker's `decision` item: its text names the request id and nothing of the
+    request, whose title is added per reader from the request as it is now (§17.2, §17.5)."""
     conn.execute(
         update(t.request)
         .where(t.request.c.id == request_id)
         .values(title=REDACTED_TITLE, summary=None)
     )
-    for event in _events_of(conn, ("request", request_id), ("request_created", "request_answered")):
-        _tombstone_event(conn, event.seq, redaction, actor)
+    seqs = (
+        conn.execute(
+            select(t.event.c.seq)
+            .where(
+                # Every event of a request is written to the request's project: with it first,
+                # the read walks `ix_event_subject`, not the whole log.
+                t.event.c.project_id == project_id,
+                t.event.c.subject_type == "request",
+                t.event.c.subject_id == request_id,
+                t.event.c.kind != "ticker",
+                t.event.c.redacted.is_(False),
+            )
+            .order_by(t.event.c.seq)
+        )
+        .scalars()
+        .all()
+    )
+    for seq in seqs:
+        _tombstone_event(conn, seq, redaction, actor)
+
+
+# --- a redaction whose request events were not all replaced ------------------------------------
+#
+# A proposal redacted by a hub before revision 20261205184453 has its request's created and
+# answered events replaced and the request's other events as written. The revision completes
+# those it finds; `complete_request` is the same step for the running hub: for a proposal whose
+# redaction is repeated, and for the hourly pass (`jourfixe.worker`).
+
+
+def _written_after(payload: Any, seq: int, line: int | None) -> bool:
+    """Whether a request event was written after its proposal's redaction, which leaves it as
+    it is. An event that shows the request (it has a `title`) is judged by what it shows: the
+    placeholder title and no summary. Any other (a personal request's, which shows only its
+    id and status, §7) by its place in the log: after `line`, the `seq` of the notice of the
+    request's created tombstone. Without that notice the place is unknown, and the event is
+    taken as written after."""
+    if isinstance(payload, dict) and "title" in payload:
+        return payload["title"] == REDACTED_TITLE and payload.get("summary") is None
+    return line is None or seq > line
+
+
+def _redaction_line(conn: Connection, project_id: str, request_id: str) -> int | None:
+    """The `seq` of the `event_redacted` written for the request's created tombstone: what
+    the request's events were written before or after. None while the created event is not a
+    tombstone or has no such notice."""
+    e = t.event.c
+    created = conn.execute(
+        select(e.seq, e.redacted)
+        .where(
+            e.project_id == project_id,
+            e.subject_type == "request",
+            e.subject_id == request_id,
+            e.kind == "request_created",
+        )
+        .order_by(e.seq)
+        .limit(1)
+    ).first()
+    if created is None or not created.redacted:
+        return None
+    line: int | None = conn.execute(
+        select(e.seq)
+        .where(
+            e.project_id == project_id,
+            e.subject_type == "event",
+            e.subject_id == str(created.seq),
+            e.kind == "event_redacted",
+        )
+        .order_by(e.seq)
+        .limit(1)
+    ).scalar()
+    return line
+
+
+def _redactor(conn: Connection, project_id: str, by: Any) -> Actor | None:
+    """The proposal's redactor as the actor of a notice written for its redaction later: its
+    newest membership in the project, with no session or credential, since no call of its
+    writes the notice; None when it has none."""
+    if not isinstance(by, str):
+        return None
+    m = t.membership.c
+    found = conn.execute(
+        select(m.id)
+        .where(m.project_id == project_id, (m.human_id == by) | (m.agent_id == by))
+        .order_by(m.id.desc())
+        .limit(1)
+    ).scalar()
+    return Actor(membership_id=found) if found is not None else None
+
+
+def complete_request(
+    conn: Connection, project_id: str, request_id: str, redaction: dict[str, Any]
+) -> int:
+    """Replace, with the tombstone of the proposal's stored `redaction`, every event of its
+    decision request that was written before the redaction and is not replaced yet, each
+    announced as a redaction announces it (`_tombstone_event`); returns how many. The ticker's
+    `decision` item and an event written after the redaction (`_written_after`) stay as they
+    are, so a request that is complete costs one read and writes nothing."""
+    e = t.event.c
+    rows = conn.execute(
+        select(e.seq, e.payload)
+        .where(
+            e.project_id == project_id,
+            e.subject_type == "request",
+            e.subject_id == request_id,
+            e.kind != "ticker",
+            e.redacted.is_(False),
+        )
+        .order_by(e.seq)
+    ).all()
+    if not rows:
+        return 0
+    placed = any(not (isinstance(r.payload, dict) and "title" in r.payload) for r in rows)
+    line = _redaction_line(conn, project_id, request_id) if placed else None
+    earlier = [r.seq for r in rows if not _written_after(r.payload, r.seq, line)]
+    if not earlier:
+        return 0
+    actor = _redactor(conn, project_id, redaction.get("by"))
+    for seq in earlier:
+        _tombstone_event(conn, seq, redaction, actor)
+    return len(earlier)
+
+
+def redacted_requests(conn: Connection) -> dict[str, dict[str, dict[str, Any]]]:
+    """project id → request id → the stored `redaction` of the report proposal that filed
+    the request, for every redacted proposal with a request: one read of the reports."""
+    found: dict[str, dict[str, dict[str, Any]]] = {}
+    r = t.jour_fixe_round.c
+    for project_id, report in conn.execute(
+        select(r.project_id, r.report).where(r.report.isnot(None))
+    ):
+        for proposal in (report or {}).get("proposals") or []:
+            mark, request_id = proposal.get("redaction"), proposal.get("request_id")
+            if isinstance(mark, dict) and isinstance(request_id, str):
+                found.setdefault(project_id, {})[request_id] = mark
+    return found
+
+
+def _open_requests(conn: Connection, project_id: str, request_ids: list[str]) -> list[str]:
+    """Those of `request_ids` with an event that is not replaced, read by index in chunks."""
+    e = t.event.c
+    found: set[str] = set()
+    for chunk in chunks(request_ids):
+        found |= set(
+            conn.execute(
+                select(e.subject_id)
+                .where(
+                    e.project_id == project_id,
+                    e.subject_type == "request",
+                    e.subject_id.in_(chunk),
+                    e.kind != "ticker",
+                    e.redacted.is_(False),
+                )
+                .distinct()
+            ).scalars()
+        )
+    return sorted(found)
+
+
+def complete_all(engine: Engine, stop: Stopping | None = None) -> int:
+    """The pass over every redacted proposal with a request (`jourfixe.worker`, hourly):
+    `complete_request` for each request that still has an event not replaced, one
+    transaction per project under its lock, the projects in the order of their ids. One
+    project's failure does not stop the others, and what it wrote is undone with its
+    transaction. Returns how many events it replaced in the projects that committed.
+
+    `stop` is the worker's claim of the pass (`worker_runs.Claim`), asked before each
+    project: asking renews its lease, so a long pass keeps the claim, and a pass whose claim
+    another hub has, or whose worker is stopping, ends there; the next pass does the rest."""
+    with engine.connect() as conn:
+        found = redacted_requests(conn)
+    written = 0
+    for project_id in sorted(found):
+        if stop is not None and stop.is_set():
+            break
+        try:
+            with transaction(engine) as conn:
+                lock_project(conn, project_id)
+                marks = found[project_id]
+                here = 0
+                for request_id in _open_requests(conn, project_id, sorted(marks)):
+                    here += complete_request(conn, project_id, request_id, marks[request_id])
+            written += here  # committed
+        except Exception:
+            log.exception("completing the redactions of %s failed", project_id)
+    return written
 
 
 def _redact_card(
@@ -198,10 +390,18 @@ def _strings(value: Any) -> Iterator[str]:
 def redact_proposal(
     conn: Connection, round_row: Any, proposal_id: str, redaction: dict[str, Any], actor: Any
 ) -> bool:
-    """A report proposal and every copy of it; False when it was redacted already."""
+    """A report proposal and every copy of it; False when it was redacted already. A
+    proposal redacted already keeps its stored redaction, and its request's events are
+    completed with it (`complete_request`)."""
     report = round_row.report
     proposal = next((p for p in report["proposals"] if p["id"] == proposal_id), None)
-    if proposal is None or proposal["redaction"] is not None:
+    if proposal is None:
+        return False
+    if proposal["redaction"] is not None:
+        if proposal.get("request_id"):
+            complete_request(
+                conn, round_row.project_id, proposal["request_id"], proposal["redaction"]
+            )
         return False
     title, reason = proposal["title"], proposal.get("reason")
     report = {
@@ -221,7 +421,7 @@ def redact_proposal(
         .values(report=report)
     )
     if proposal.get("request_id"):
-        _redact_request(conn, proposal["request_id"], redaction, actor)
+        _redact_request(conn, round_row.project_id, proposal["request_id"], redaction, actor)
     card = _card_of(conn, round_row.id, proposal_id)
     if card is not None:
         from maity_hub.jourfixe.triage import card_body
@@ -277,22 +477,12 @@ def _answer_readers(conn: Connection, round_row: Any, row: Any) -> list[str]:
     humans of the admin team (no proxy), or an owner's series' `circle_owner`, and a named
     answer's author; never the author of an anonymous one. The project admin-team selection
     follows `scopes.in_admin_team`: owner/admin trust, no proxy."""
+    from maity_hub import access
+
     owner = circle.owner_of(round_row)
-    humans = (
-        [owner]
-        if owner
-        else conn.execute(
-            select(t.membership.c.human_id).where(
-                t.membership.c.project_id == round_row.project_id,
-                t.membership.c.active.is_(True),
-                t.membership.c.human_id.isnot(None),
-                t.membership.c.trust.in_(("owner", "admin")),
-                t.membership.c.role != "proxy",
-            )
-        ).scalars()
-    )
+    readers = [f"member:{owner}"] if owner else access.admin_humans(conn, round_row.project_id)
     moderator = circle.moderator_now(conn, round_row)
-    tokens = [*([f"member:{moderator}"] if moderator else []), *(f"member:{h}" for h in humans)]
+    tokens = [*([f"member:{moderator}"] if moderator else []), *readers]
     if not row.anonymous and row.author is not None:
         author = conn.execute(select(t.membership).where(t.membership.c.id == row.author)).one()
         tokens.append(f"member:{author.agent_id or author.human_id}")

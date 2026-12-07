@@ -943,7 +943,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-a",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -960,7 +961,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-b",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -977,7 +979,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-c",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -994,7 +997,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-d",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -1011,7 +1015,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/reviewer",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -1028,7 +1033,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/shop-dev",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -1045,7 +1051,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/spare",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       }
     ],
     "next_cursor": null
@@ -1176,6 +1183,7 @@ window.MAITY_FIXTURES = {
           "mentions": [
             {
               "field": "body",
+              "group": null,
               "handle": "spare",
               "length": 6,
               "member_id": "agt-x",
@@ -2050,6 +2058,7 @@ window.MAITY_FIXTURES = {
           "mentions": [
             {
               "field": "body",
+              "group": null,
               "handle": "maintainer",
               "length": 11,
               "member_id": "hum-maintainer",
@@ -3617,6 +3626,7 @@ window.MAITY_FIXTURES = {
         "capabilities": [
           "tag"
         ],
+        "discuss_first": null,
         "display_name": "Agent A",
         "expert_for": null,
         "expert_sources": [],
@@ -4293,6 +4303,7 @@ window.MAITY_FIXTURES = {
       "member_agents": "on",
       "member_agents_max": 3,
       "on_runner_revoke": "stop",
+      "outside_claim_requests_open_max": 3,
       "outside_claims": "human",
       "outside_claims_max": null,
       "outside_roles": [
@@ -4374,6 +4385,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-21T13:20:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0012",
         "ktw_ref": null,
@@ -4428,6 +4440,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-21T12:48:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0011",
         "ktw_ref": null,
@@ -4479,6 +4492,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "decision",
         "created_at": "2026-10-21T11:30:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0010",
         "ktw_ref": "context/join.md",
@@ -4559,6 +4573,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "decision",
         "created_at": "2026-10-21T10:05:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0009",
         "ktw_ref": null,
@@ -4611,6 +4626,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "info",
         "created_at": "2026-10-21T11:45:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0013",
         "ktw_ref": null,
@@ -4641,6 +4657,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "decision",
         "created_at": "2026-10-21T11:50:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0014",
         "ktw_ref": null,
@@ -4689,6 +4706,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "decision",
         "created_at": "2026-10-21T11:51:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0015",
         "ktw_ref": null,
@@ -4738,6 +4756,7 @@ window.MAITY_FIXTURES = {
         "class": "decision",
         "created_at": "2026-10-21T11:52:00Z",
         "filed_by": "hub",
+        "has_proposal": false,
         "held": [],
         "id": "req-0016",
         "ktw_ref": null,
@@ -5444,6 +5463,7 @@ window.MAITY_FIXTURES = {
         "mentions": [
           {
             "field": "body",
+            "group": null,
             "handle": "agent-b",
             "length": 8,
             "member_id": "agt-b",
@@ -6927,6 +6947,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-23T05:40:00Z",
+        "has_proposal": true,
         "held": [],
         "id": "req-p001",
         "ktw_ref": null,
@@ -6969,6 +6990,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-24T07:10:00Z",
+        "has_proposal": true,
         "held": [],
         "id": "req-p002",
         "ktw_ref": null,
@@ -7017,6 +7039,7 @@ window.MAITY_FIXTURES = {
         "class": "info",
         "created_at": "2026-10-29T09:10:00Z",
         "filed_by": "hub",
+        "has_proposal": false,
         "held": [],
         "id": "req-r003",
         "ktw_ref": null,
@@ -7048,6 +7071,7 @@ window.MAITY_FIXTURES = {
         "class": "info",
         "created_at": "2026-10-28T15:00:00Z",
         "filed_by": "hub",
+        "has_proposal": false,
         "held": [],
         "id": "req-r002",
         "ktw_ref": null,
@@ -8009,6 +8033,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-21T13:05:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0003",
         "ktw_ref": null,

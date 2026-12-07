@@ -18,9 +18,10 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, event, select, update
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, event, func, select, update
 
-from maity_hub import clock, events
+from maity_hub import clock, events, wakeups
 from maity_hub import tables as t
 from maity_hub.notifications import items, listing, records
 from tests import flow
@@ -68,16 +69,54 @@ def _held(owner: flow.Human, after: str, wait: int) -> tuple[threading.Thread, l
     waiter = threading.Thread(target=lambda: answers.append(bell(owner, after=after, wait=wait)))
     waiter.start()
     time.sleep(0.6)  # the first pass is done and the wait holds
+    if _shared(owner):
+        # On PostgreSQL the wait holds once its ring is registered: a slow runner can take
+        # longer than the sleep for the opening answer, and a change written before that
+        # answer's snapshot is in it, so the wait would rightly hold to its deadline.
+        digest = wakeups._digest("bell", owner.id)
+        until = time.monotonic() + 10
+        while not _registered(digest) and waiter.is_alive() and time.monotonic() < until:
+            time.sleep(0.02)
     return waiter, answers
+
+
+def _registered(digest: str) -> bool:
+    """Whether a held bell's ring is registered, read under the lock `wakeups` keeps it by."""
+    with wakeups._held_lock:
+        return digest in wakeups._rings
+
+
+def _shared(owner: flow.Human) -> bool:
+    engine: Engine = owner.client.app.state.engine  # type: ignore[attr-defined]
+    return engine.dialect.name == "postgresql"
+
+
+def _sharing_app(owner: flow.Human) -> TestClient:
+    """A client of its own (no cookies) on the owner's running app, entered without a lifespan:
+    no second app, so no second wake-up listener in the process. Each request runs as a
+    TestClient outside `with` runs it, in a portal of its own."""
+    peer = ("203.0.113.7", 50000)
+    return TestClient(owner.client.app, base_url="https://hub.example", client=peer)
 
 
 def _while_held(
     owner: flow.Human, derives: list[int], during: Callable[[], None], wait: int = 10
 ) -> tuple[list[Any], int, float]:
-    start = bell(owner, limit=0)["next_after"]
+    start = bell(owner, limit=0)["next_after"]  # `limit=0` derives no page
+    opening = len(derives)
     begun = time.monotonic()
     waiter, answers = _held(owner, start, wait)
-    before = len(derives)
+    # The opening answer's derivation is no held pass's: wait for it, not for a time. On SQLite
+    # nothing else in `_held` waits for it, and on a loaded runner it came after the sleep, so
+    # it was counted as a held pass (`assert 1 == 0`, tsk-kfhd7yrgbhaq). Nothing written by the
+    # test moves the stamp before `during`, so the first derivation is the opening one.
+    until = time.monotonic() + 10
+    while len(derives) == opening and waiter.is_alive() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert len(derives) == opening + 1, (opening, len(derives))
+    # Held passes count from the opening derivation, not from a second read: a held pass that
+    # derived between the assertion and that read would go uncounted (review b3wm on PR 2472).
+    before = opening + 1
     during()
     waiter.join(timeout=wait + 10)
     return answers, len(derives) - before, time.monotonic() - begun
@@ -95,8 +134,8 @@ def test_agents_writing_to_each_other_derive_nothing_while_held(
 
     answers, derived, took = _while_held(owner, derives, chatter, wait=4)
     assert answers and answers[0]["items"] == []
-    # The deadline's last answer derives once; no pass in between did.
-    assert derived == 1, derived
+    # No pass derived, and the deadline answers from its last look (tsk-03bdryjrp9bt).
+    assert derived == 0, derived
     assert took >= 3.5  # it held to the deadline
 
 
@@ -138,17 +177,129 @@ def test_a_read_mark_moving_still_derives(
     make_client: ClientFactory, owner: flow.Human, derives: list[int]
 ) -> None:
     """Only a move of the heads alone is looked at: a read mark (here the human reading a chat)
-    is a stamp part the look leaves to the full derivation."""
+    is a stamp part the look leaves to the full derivation. That pass finds the chat's unread
+    gone, and a held call answers counts that changed with no item at once (§18.2,
+    tsk-ndmybdb2eeq7), not at its deadline."""
     one = flow.agent(make_client, owner)
     one.post(f"{PROJECT}/conversations/{one.id}/messages", {"body": "older"})
-    seen = bell(owner, limit=0)["next_after"]
+    head = bell(owner, limit=0)
+    seen = head["next_after"]
+    assert head["counts"]["chat"] == 1
 
     def read() -> None:
         assert owner.post("/me/notifications/read", {"up_to": seen}).status_code == 200
         time.sleep(1.2)
 
-    _, derived, _ = _while_held(owner, derives, read, wait=3)
-    assert derived >= 2, derived  # the pass after the mark, then the deadline
+    answers, derived, took = _while_held(owner, derives, read, wait=3)
+    assert derived >= 1, derived  # the pass after the mark
+    assert answers and answers[0]["items"] == [] and answers[0]["counts"]["chat"] == 0, answers
+    assert took < 2.8, took  # answered on the mark's pass, not at the deadline
+
+
+def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
+    make_client: ClientFactory,
+    owner: flow.Human,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mark that commits after the opening answer's snapshot and whose ring is delivered
+    before the wait's ring is registered wakes nobody (`wakeups.rung` finds no waiter). The
+    wait still answers at once, not at the safety re-check or its deadline: its first pause
+    ends at once and looks from the opening stamp (main CI on caf79e0c, tsk-pekzwky49pa8).
+
+    The test plays the notice delivered before the registration, as a fixed schedule. From the
+    gap on until the held call has answered, every dispatch of the human's bell ring is
+    swallowed: delivered while no waiter is registered, it reaches nobody, which is what such
+    a delivery amounts to. Ordering alone was not enough (review on PR 2392): a dispatch seen
+    before the registration still looks up its callbacks afterwards and, landing after it,
+    woke the wait by itself without the fix.
+
+    The ring's payload is only the human's digest, so a setup notice of that digest still
+    queued cannot be told from the mark's own. The test therefore brackets the mark with two
+    flush notices of its own on the same channel: PostgreSQL delivers the notices of
+    different transactions in the order they committed, and the one listener connection
+    dispatches them in that order. When the first flush arrives, every setup notice has been
+    dispatched; when the second arrives, the mark's own ring, committed between the two, has
+    been, so a ring of the human counted between them is the mark's. Only then may the wait
+    register. A quiet period instead would only make a late setup notice unlikely.
+
+    That order holds for one listener: every app a test client starts runs a listener of its
+    own (`app.py`), and all of them dispatch into this process's `wakeups.rung`, so a second
+    one would deliver each notice again, interleaved with the first's (review on PR 2392). The
+    agent's client therefore talks to the owner's app without a lifespan of its own, and the
+    test asserts that every dispatch it saw came from one thread.
+
+    On PostgreSQL only: elsewhere the held bell polls, and `held_projects`, read in exactly
+    that gap, is not called."""
+    if not _shared(owner):
+        pytest.skip("the ring and its registration are PostgreSQL's")
+    from maity_hub.routes import notifications as route
+
+    until = time.monotonic() + 10  # the app's listener has `LISTEN` in effect
+    while not wakeups._listening.is_set() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert wakeups._listening.is_set(), "the app's listener never listened"
+    one = flow.agent(lambda **_: _sharing_app(owner), owner)  # no second listener
+    one.post(f"{PROJECT}/conversations/{one.id}/messages", {"body": "older"})
+    head = bell(owner, limit=0)
+    seen = head["next_after"]
+    assert head["counts"]["chat"] == 1
+    digest = wakeups._digest("bell", owner.id)
+    swallowing = threading.Event()
+    rings: list[str] = []  # the human's rings and the flushes, in dispatch order
+    dispatchers: set[int] = set()  # the threads that dispatched them
+    flushed: dict[str, threading.Event] = {}
+    real_rung = wakeups.rung
+
+    def delivered_before_the_hold(payload: str) -> None:
+        if payload in flushed or (payload == digest and swallowing.is_set()):
+            dispatchers.add(threading.get_ident())
+            rings.append(payload)
+            if payload in flushed:
+                flushed[payload].set()
+            # A ring of the human from the gap until the answer is delivered while no waiter
+            # was registered: it reaches nobody.
+            return
+        real_rung(payload)
+
+    def flush(name: str) -> None:
+        """A notice of the test's own on the bell channel, committed now; returns once the
+        listener dispatched it, so every notice committed before it has been dispatched."""
+        flushed[name] = threading.Event()
+        engine: Engine = owner.client.app.state.engine  # type: ignore[attr-defined]
+        with engine.begin() as conn:
+            conn.execute(select(func.pg_notify(wakeups.RINGS["bell"], name)))
+        assert flushed[name].wait(10), f"the flush {name} was never dispatched"
+
+    monkeypatch.setattr(wakeups, "rung", delivered_before_the_hold)
+    marked: list[float] = []
+    real = route.held_projects
+
+    def marking_in_the_gap(engine: Engine, human_id: str) -> Any:
+        if not marked:  # the held call's own read, after its opening snapshot
+            swallowing.set()
+            flush("test-flush-before-the-mark")  # every setup notice is dispatched
+            assert owner.post("/me/notifications/read", {"up_to": seen}).status_code == 200
+            flush("test-flush-after-the-mark")  # the mark's own ring is dispatched
+            assert len(dispatchers) == 1, dispatchers  # one listener: one commit order
+            first = rings.index("test-flush-before-the-mark")
+            last = rings.index("test-flush-after-the-mark")
+            # The mark's ring arrived before the registration.
+            assert digest in rings[first + 1 : last], rings
+            marked.append(time.monotonic())
+        return real(engine, human_id)
+
+    monkeypatch.setattr(route, "held_projects", marking_in_the_gap)
+    try:
+        answer = bell(owner, after=bell(owner, limit=0)["next_after"], wait=8)
+        answered = time.monotonic()
+    finally:
+        swallowing.clear()
+    assert marked, "the held call read no projects"
+    assert len(dispatchers) == 1, dispatchers  # every dispatch seen, to the answer
+    assert answer["items"] == [] and answer["counts"]["chat"] == 0, answer
+    # Without the look after the hold the lost ring wakes nothing: the 20 s safety re-check
+    # (the listener listens), cut at the 8 s deadline.
+    assert answered - marked[0] < 1.5, answered - marked[0]
 
 
 def _at_once(answers: list[Any], took: float, kind: str) -> None:
@@ -237,6 +388,26 @@ def test_a_cover_among_agent_chatter_makes_an_older_request_an_item_at_once(
     _at_once(answers, took, "inbox")
 
 
+def test_a_cover_alone_makes_an_older_request_an_item_at_the_next_look(
+    make_client: ClientFactory, owner: flow.Human, derives: list[int], migrated: Engine
+) -> None:
+    """The cover moves the positions and no head, and nothing follows it: the next look reads
+    the rows past the seen positions and derives, so the item comes then, well before the
+    deadline. Before, a move of the positions alone held to the deadline, whose full answer found
+    it; the deadline now answers from the last look, which must not miss it, and with the wake
+    filter (tsk-g7q473gkannz) no chatter wakes the bell to a later look (tsk-03bdryjrp9bt)."""
+    one, two = flow.agent(make_client, owner), flow.agent(make_client, owner)
+
+    def cover_alone() -> None:
+        asked = one.post(f"{PROJECT}/requests", {"class": "decision", "title": "Go?", "to": two.id})
+        assert asked.status_code == 201, asked.text
+        time.sleep(1.2)  # a pass sees the request's head move and holds: it is not the human's
+        _cover(migrated, asked.json()["id"], two.id, owner.id)
+
+    answers, _, took = _while_held(owner, derives, cover_alone)
+    _at_once(answers, took, "inbox")
+
+
 def _cover(migrated: Engine, request_id: str, member_id: str, by: str) -> None:
     """A cover of `member_id` by `by` that takes the request, written as cover.py writes it,
     its wakes included: it moves no head of an item kind."""
@@ -298,21 +469,31 @@ def test_a_role_change_among_agent_chatter_derives_again(
         time.sleep(1.2)
 
     _, derived, _ = _while_held(owner, derives, role_then_chatter, wait=4)
-    assert derived >= 2, derived  # a pass after the change, then the deadline
+    # A pass after the change; the deadline answers from its last look (tsk-03bdryjrp9bt).
+    assert derived >= 1, derived
+
+
+def _flat(statements: list[str]) -> list[str]:
+    return [" ".join(s.lower().replace('"', "").split()) for s in statements]
 
 
 def _per_project_heads(statements: list[str]) -> list[str]:
-    """The statements that read each project's highest `seq` (`listing.stamp`'s heads and
-    `listing.held_stamp`'s positions), the grouped reads only a held call compares."""
-    flat = [" ".join(s.lower().replace('"', "").split()) for s in statements]
-    return [s for s in flat if "max(event.seq)" in s and "group by event.project_id" in s]
+    """The statements that read each project's highest `seq` grouped (`listing.stamp`'s heads),
+    which no bell call reads any more: a held one reads them in its look."""
+    return [s for s in _flat(statements) if "max(event.seq)" in s and "group by" in s]
+
+
+def _looks(statements: list[str]) -> list[str]:
+    """`listing.look`: the session, the stamp and the positions in one statement."""
+    return [s for s in _flat(statements) if "human_session" in s and "max(event.seq)" in s]
 
 
 def test_a_call_that_cannot_hold_reads_no_stamp(
     owner: flow.Human, migrated: Engine, make_client: ClientFactory
 ) -> None:
-    """The positions of any kind cost a grouped read per call: an answer without `wait` reads
-    neither them nor the heads, a held one reads both (fmzu, review of #1623)."""
+    """The positions of any kind cost a read per call: an answer without `wait` reads neither
+    them nor the heads, a held one reads both, in its look (fmzu, review of #1623;
+    tsk-03bdryjrp9bt)."""
     one, two = flow.agent(make_client, owner), flow.agent(make_client, owner)
     _between(one, two, 2)
     start = bell(owner, limit=0)["next_after"]  # the key's first use is behind
@@ -325,20 +506,26 @@ def test_a_call_that_cannot_hold_reads_no_stamp(
     try:
         bell(owner, limit=0)
         assert _per_project_heads(statements) == [], statements
+        assert _looks(statements) == [], statements
         statements.clear()
         bell(owner, after=start, wait=1)
-        heads = _per_project_heads(statements)
-        assert any("event.kind in " in s for s in heads), heads  # the stamp's heads
-        assert any("event.kind in " not in s for s in heads), heads  # the positions of any kind
+        assert _per_project_heads(statements) == [], statements
+        looks = _looks(statements)
+        assert looks, statements
+        assert all("event.kind in " in s for s in looks), looks  # the stamp's heads
+        # The positions of any kind: a second `max(event.seq)` with no kind beside it.
+        assert all(s.count("max(event.seq)") == 2 for s in looks), looks
     finally:
         event.remove(migrated, "before_cursor_execute", heard)
 
 
-def test_a_held_call_whose_first_answer_has_items_reads_no_stamp(
+def test_a_held_call_whose_first_answer_has_items_reads_its_stamp_in_its_one_look(
     owner: flow.Human, migrated: Engine, make_client: ClientFactory
 ) -> None:
-    """A held call with an item past `after` answers at once, so it compares no stamp and reads
-    none (gb8w, review of #1623)."""
+    """A held call with an item past `after` answers at once and compares no stamp (gb8w,
+    review of #1623). The stamp comes in the one statement that also reads the session and who
+    confirms, which every held answer reads before it derives (tsk-03bdryjrp9bt): no statement
+    of its own."""
     one = flow.agent(make_client, owner)
     start = bell(owner, limit=0)["next_after"]  # the key's first use is behind
     asked = one.post(f"{PROJECT}/requests", {"class": "decision", "title": "Go?", "to": "owner"})
@@ -354,6 +541,7 @@ def test_a_held_call_whose_first_answer_has_items_reads_no_stamp(
         answer = bell(owner, after=start, wait=5)
         assert time.monotonic() - took < 4 and answer["items"], answer
         assert _per_project_heads(statements) == [], statements
+        assert len(_looks(statements)) == 1, statements
     finally:
         event.remove(migrated, "before_cursor_execute", heard)
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -26,6 +27,8 @@ from maity_runner import supervisor
 from maity_runner.asuser import AsUser
 
 from maity import cli, clonecheck, ghpr, hub, inclone, state
+from maity import session as session_module
+from maity.commands import report
 
 REPOSITORY = "github.com/oliver-zehentleitner/maity"
 BRANCH = "agent-g/the-change"
@@ -102,7 +105,7 @@ def refused(argv: list[str], capsys: pytest.CaptureFixture[str]) -> str:
         code = cli.main(argv)
     except SystemExit as exc:  # argparse's own refusal of an option or command it lacks
         code = exc.code
-    assert code in (cli.EXIT_USAGE, cli.EXIT_REFUSED), code
+    assert code in (session_module.EXIT_USAGE, session_module.EXIT_REFUSED), code
     return capsys.readouterr().err
 
 
@@ -192,6 +195,11 @@ def test_a_refusal_names_what_is_allowed(
 ) -> None:
     err = refused(["gh", "pr", "view", "https://github.com/other/repo/pull/1"], capsys)
     assert "maity gh pr create --title" in err and "maity gh pr view" in err
+    assert "maity gh pr list [--limit <n, at most 1000>] [--json]" in err
+    with pytest.raises(SystemExit):
+        cli.main(["gh", "--help"])
+    shown = " ".join(capsys.readouterr().out.split())  # argparse wraps the description
+    assert "maity gh pr list [--limit <n, at most 1000>] [--json]" in shown
 
 
 @pytest.mark.parametrize("name", ["base", "head"])
@@ -474,6 +482,464 @@ def test_view_without_a_selector_names_the_current_branch(placed: dict[str, Any]
     assert call is not None and call["argv"][-2:] == ["--", BRANCH]
 
 
+# `pr list` (tsk-m7vpf3b3zfss): the open pull requests of the pinned repository, four fields.
+SHA256 = "ab" * 32
+LISTED = [
+    {"number": 2359, "headRefOid": "a" * 40, "headRefName": "agent-g/one",
+     "isCrossRepository": False},
+    {"number": 2301, "headRefOid": SHA256, "headRefName": "fork-branch",
+     "isCrossRepository": True},
+]  # fmt: skip
+
+
+def list_gh(placed: dict[str, Any], answer: Any, code: int = 0, err: str = "") -> None:
+    """A gh that writes down its argv like the fixture's and answers `answer` (JSON unless a
+    str is given), with `err` on stderr and exit `code`."""
+    out = answer if isinstance(answer, str) else json.dumps(answer)
+    log = str(placed["log"])
+    Path(placed["gh"]).write_text(
+        f"#!{sys.executable}\nimport json, os, sys\n"
+        f"json.dump({{'argv': sys.argv[1:], 'cwd': os.getcwd()}}, open({log!r}, 'w'))\n"
+        f"sys.stdout.write({out!r})\nsys.stderr.write({err!r})\nsys.exit({code})\n"
+    )
+
+
+@runs_gh
+@pytest.mark.parametrize(
+    ("limit", "asked"),
+    [([], 201), (["--limit", "1"], 2), (["--limit=1000"], 1001), (["--limit", "37"], 38)],
+)
+def test_list_asks_gh_for_the_pinned_repositorys_open_pull_requests_and_one_more(
+    placed: dict[str, Any], limit: list[str], asked: int
+) -> None:
+    list_gh(placed, [])
+    assert cli.main(["gh", "pr", "list", *limit]) == 0
+    call = ran(placed)
+    assert call is not None
+    assert call["argv"] == ["pr", "list", f"--repo={REPOSITORY}", "--state=open",
+                            f"--limit={asked}",
+                            "--json=number,headRefOid,headRefName,isCrossRepository"]  # fmt: skip
+    assert Path(call["cwd"]).resolve() != placed["clone"].resolve()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--repo", "other/repo"],
+        ["-R", "other/repo"],
+        ["--state", "closed"],
+        ["--state=all"],
+        ["--search", "is:merged"],
+        ["--author", "x"],
+        ["--label", "x"],
+        ["--json=number,files"],
+        ["--json", "number"],
+        ["--lim", "5"],  # no abbreviations
+        ["--js"],
+        ["--limit", "0"],
+        ["--limit", "1001"],
+        ["--limit", "ten"],
+        ["--limit", "+5"],
+        ["--limit", "-1"],
+        ["--limit", ""],
+        ["--limit", "1e3"],
+        ["7"],  # no selector
+    ],
+)
+def test_list_takes_only_its_shape(
+    placed: dict[str, Any], argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    refused(["gh", "pr", "list", *argv], capsys)
+    assert ran(placed) is None
+
+
+def test_list_without_a_pull_requests_record_is_refused(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text("")
+    err = refused(["gh", "pr", "list"], capsys)
+    assert "pull_requests = true" in err and ran(placed) is None
+
+
+@runs_gh
+def test_list_prints_a_line_a_pull_request_in_gh_s_order(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The line tools/overlap.sh builds and checks: `<number> <sha> <true|false> <branch>`."""
+    list_gh(placed, LISTED, err="a warning\x1b[2J\n")
+    assert cli.main(["gh", "pr", "list"]) == 0
+    seen = capsys.readouterr()
+    assert seen.out == (f"2359 {'a' * 40} false agent-g/one\n" f"2301 {SHA256} true fork-branch\n")
+    assert "\x1b" not in seen.err and "a warning" in seen.err
+
+
+@runs_gh
+def test_list_json_prints_the_four_fields(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    list_gh(placed, [{**LISTED[0]}, {**LISTED[1]}])
+    assert cli.main(["gh", "pr", "list", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == LISTED
+    list_gh(placed, [])
+    assert cli.main(["gh", "pr", "list", "--json"]) == 0
+    assert capsys.readouterr().out == "[]\n"
+
+
+def entry(**fields: Any) -> dict[str, Any]:
+    return {**LISTED[0], **fields}
+
+
+@runs_gh
+@pytest.mark.parametrize(
+    "answer",
+    [
+        [entry(headRefName="a b")],  # a space
+        [entry(headRefName="agent\x1b[2J")],  # a control character
+        [entry(headRefName="line\nbreak")],
+        [entry(headRefName="")],
+        [entry(headRefName="-R")],  # git --branch refuses a leading `-`, and it reads as an option
+        [entry(headRefName=None)],
+        [entry(number=0)],
+        [entry(number=-3)],
+        [entry(number="2359")],
+        [entry(number=True)],
+        [entry(number=2359.0)],
+        [entry(headRefOid="A" * 40)],  # uppercase
+        [entry(headRefOid="a" * 39)],
+        [entry(headRefOid="a" * 41)],
+        [entry(headRefOid=None)],
+        [entry(isCrossRepository="false")],  # a bool given as a string
+        [entry(isCrossRepository=0)],
+        [entry(isCrossRepository=None)],
+        [{**LISTED[0], "title": "x"}],  # an extra key
+        [{k: v for k, v in LISTED[0].items() if k != "isCrossRepository"}],  # a missing key
+        [LISTED[0], "2301"],
+        [LISTED[0], None],
+        [LISTED[0], LISTED[1], entry(headRefName="again")],  # a number twice
+        {"number": 2359},  # not a list
+        {"pullRequests": LISTED},
+        "null",
+        "not json",
+        "",
+        json.dumps(LISTED)[:-5],  # cut off
+        '[{"number": 1, "number": 2, "headRefOid": "' + "a" * 40 + '",'
+        ' "headRefName": "x", "isCrossRepository": false}]',  # a key twice
+    ],
+)
+def test_list_refuses_an_answer_it_cannot_check_with_nothing_on_stdout(
+    placed: dict[str, Any], answer: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    list_gh(placed, [LISTED[1], *answer] if isinstance(answer, list) else answer)
+    err = refused(["gh", "pr", "list"], capsys)
+    assert "nothing listed" in err
+    list_gh(placed, [LISTED[1], *answer] if isinstance(answer, list) else answer)
+    assert cli.main(["gh", "pr", "list", "--json"]) == session_module.EXIT_REFUSED
+    assert capsys.readouterr().out == ""
+
+
+@runs_gh
+def test_list_passes_a_failed_gh_through_with_nothing_on_stdout(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    list_gh(placed, json.dumps(LISTED), code=1, err="HTTP 502: Bad Gateway\n")
+    assert cli.main(["gh", "pr", "list"]) == 1
+    seen = capsys.readouterr()
+    assert seen.out == ""
+    assert "HTTP 502" in seen.err and "nothing listed" in seen.err
+
+
+@runs_gh
+def test_more_open_than_the_limit_lists_nothing(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """gh is asked for one more than the limit: an answer of limit + 1 is cut, so maity lists
+    none of it rather than a part that reads as all."""
+    many = [entry(number=n, headRefName=f"b{n}") for n in range(1, 4)]
+    list_gh(placed, many)
+    assert cli.main(["gh", "pr", "list", "--limit", "2"]) == 1
+    seen = capsys.readouterr()
+    assert seen.out == ""
+    assert seen.err == (
+        "maity: more than 2 open pull requests; nothing listed (--limit, at most 1000)\n"
+    )
+    assert cli.main(["gh", "pr", "list", "--limit", "2", "--json"]) == 1
+    assert capsys.readouterr().out == ""
+    assert cli.main(["gh", "pr", "list", "--limit", "3"]) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{n} {'a' * 40} false b{n}" for n in (1, 2, 3)]
+
+
+def test_open_prs_checks_every_entry() -> None:
+    assert ghpr.open_prs(json.dumps(LISTED).encode()) == LISTED
+    assert ghpr.open_prs(b"[]") == []
+    with pytest.raises(ghpr.Refused, match="twice"):
+        ghpr.open_prs(json.dumps([LISTED[0], LISTED[0]]).encode())
+    with pytest.raises(ghpr.Refused, match="not a list"):
+        ghpr.open_prs(b'{"number": 1}')
+    with pytest.raises(ghpr.Refused, match="not JSON"):
+        ghpr.open_prs(b"[" * 100000)
+
+
+# Head branches `pr list` prints (review A3182 of #2364): what `git check-ref-format --branch`
+# takes and tools/overlap.sh's row check takes, not the CLI's SELECTOR grammar.
+BRANCHES_KEPT = [
+    "release+notes",  # git takes it; SELECTOR refused it and with it the whole list
+    "feat/x_y-1.2",
+    "a.b",
+    "a",
+    "agent-g/one",
+    "x.lock.y",
+    "a/b.locked",
+    "a@b",
+    "dependabot/npm_and_yarn/@scope/pkg-1.2.3",  # review A3183 of #2364
+    "renovate/@types-node-20.x",
+    "a=b",
+    "a-",
+    "head",  # only exactly `HEAD` is refused
+    "x/HEAD",
+    "HEAD/x",
+    "refs/heads/x",  # becomes refs/heads/refs/heads/x, which git takes
+    "a{b}",
+    "a,b=c%d!e&f'g\"h#i$j;k<l>m|n`o",
+    "100%",
+    "123",
+    "feat/café",  # a non-ASCII letter: git takes it, overlap.sh too, in every locale (#2396)
+    "日本/ブランチ",
+    "x" * ghpr.HEAD_BRANCH_MAX,
+]
+BRANCHES_REFUSED = [
+    "version.",  # SELECTOR passed these two
+    "a..b",
+    "x.lock",
+    "a/x.lock",
+    ".hidden",
+    "a/.b",
+    "-x",
+    "a b",
+    "a\tb",
+    "a\nb",
+    "a\x1b[2J",
+    "a\x7f",
+    "a\x00b",
+    "a~1",
+    "a^",
+    "a:b",
+    "a?",
+    "a*",
+    "a[b",
+    "a\\b",
+    "HEAD",  # strbuf_check_branch_ref (review of #2364 at 38fa3c07)
+    "a@{b",
+    "@{-1}",
+    "a//b",
+    "a/",
+    "/a",
+    "a/.",
+    ".",
+    "..",
+    "",
+]
+# Names git takes and maity refuses on purpose (`head_branch`): longer than HEAD_BRANCH_MAX
+# bytes, and a Unicode space or separator, format, private-use or unassigned character, which
+# prints as something other than it is (overlap.sh takes them since #2396).
+BRANCHES_NARROWER = [
+    "@",  # git reads `@` as HEAD; check-ref-format --branch takes it, as refs/heads/@
+    "x" * (ghpr.HEAD_BRANCH_MAX + 1),
+    "é" * 513,  # 513 characters, 1026 bytes
+    "a\u00a0b",  # no-break space
+    "a\u3000b",  # ideographic space
+    "a\u2028b",  # line separator
+    "a\u200bb",  # zero-width space
+    "a\u202eb",  # right-to-left override
+    "a\ue000b",  # private use
+    "a\U000e0001b",  # language tag (format)
+    "a\u0085b",  # next line, a C1 control
+]
+
+
+@pytest.mark.parametrize("name", BRANCHES_KEPT)
+def test_head_branch_takes_what_git_takes(name: str) -> None:
+    assert ghpr.head_branch(name)
+    assert ghpr.open_prs(json.dumps([entry(headRefName=name)]).encode()) == [
+        entry(headRefName=name)
+    ]
+
+
+@pytest.mark.parametrize("name", [*BRANCHES_REFUSED, *BRANCHES_NARROWER, None, 7, ["a"]])
+def test_head_branch_refuses_the_list_for_a_name_git_or_overlap_refuses(name: Any) -> None:
+    """One such name refuses the whole list (fail closed), never only its row."""
+    assert not ghpr.head_branch(name)
+    with pytest.raises(ghpr.Refused, match="not a branch name; nothing listed"):
+        ghpr.open_prs(json.dumps([LISTED[0], entry(number=1, headRefName=name)]).encode())
+
+
+def test_head_branch_refuses_a_lone_surrogate() -> None:
+    """JSON can carry a lone surrogate (`\\ud800`), which no branch name holds and stdout
+    cannot encode."""
+    answer = b'[{"number": 1, "headRefOid": "' + b"a" * 40 + b'", "headRefName": "a\\ud800",'
+    answer += b' "isCrossRepository": false}]'
+    with pytest.raises(ghpr.Refused, match="not a branch name"):
+        ghpr.open_prs(answer)
+
+
+def test_the_selector_grammar_is_unchanged() -> None:
+    """The CLI's own grammar for what an agent types stays as it was: `head_branch` is only
+    for what gh answers."""
+    assert not ghpr.SELECTOR.fullmatch("release+notes")
+    assert ghpr.SELECTOR.fullmatch("version.")
+
+
+def _git_env(where: Path) -> dict[str, str]:
+    """No GIT_ variable of the session's, and no repository found above `where`: `@{-1}` would
+    otherwise name a previous branch of one."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CEILING_DIRECTORIES"] = str(where.parent)
+    env["LC_ALL"] = "C.UTF-8"
+    return env
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+@pytest.mark.parametrize(
+    ("name", "git_takes"),
+    [
+        *((n, True) for n in BRANCHES_KEPT),
+        *((n, False) for n in BRANCHES_REFUSED if "\x00" not in n and n),  # argv holds no NUL
+        *((n, True) for n in BRANCHES_NARROWER),
+    ],
+)
+def test_head_branch_against_git_check_ref_format(
+    name: str, git_takes: bool, tmp_path: Path
+) -> None:
+    """The tables above are git's verdicts: `git check-ref-format --branch` exits 0 for every
+    kept name and for the ones maity refuses on purpose, and 128 for the refused ones."""
+    done = subprocess.run(  # noqa: S603 - the test's own git, a name from the table
+        [str(shutil.which("git")), "check-ref-format", "--branch", name],
+        cwd=tmp_path, env=_git_env(tmp_path), capture_output=True, check=False,
+    )  # fmt: skip
+    assert (done.returncode == 0) is git_takes, (name, done.returncode, done.stderr)
+    assert ghpr.head_branch(name) is (git_takes and name not in BRANCHES_NARROWER)
+
+
+OVERLAP = Path(__file__).resolve().parents[2] / "tools" / "overlap.sh"
+
+
+@pytest.fixture(scope="module")
+def overlap_clone(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """A clone for tools/overlap.sh, built once: `mine` changes c.txt against origin/main, and
+    one pull request head per kept name, under refs/pull/<n>/head, changes only b.txt. origin
+    is the clone itself, so the script's fetch of the heads needs no server."""
+    root = tmp_path_factory.mktemp("overlap")
+    clone = root / "clone"
+    clone.mkdir()
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    # overlap.sh copies a saved list with `python3 -I tools/lib/read_once.py`; on Windows no
+    # `python3` may be on the PATH (setup-python installs python.exe), so a shebang script of that
+    # name runs the test's own Python, in Git Bash as on Linux. newline="\n": a CR would end the
+    # shebang's interpreter name and the last argument (review A3210). The shim touches `ran`
+    # first, so the test sees that this shim, not another python3, ran (review A3211).
+    ran = root / "shim-ran"
+    shim = bin_dir / "python3"
+    shim.write_text(
+        f"#!/bin/sh\n: > {shlex.quote(ran.as_posix())}\n"
+        f'exec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n',
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
+    shim.chmod(0o755)
+    empty = root / "gitconfig"
+    empty.write_text("")
+    env = {
+        **_git_env(root),
+        "GIT_CONFIG_GLOBAL": str(empty),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org",
+        "MAITY_OVERLAP_NO_FETCH": "1",
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+    }  # fmt: skip
+    git = str(shutil.which("git"))
+
+    def run_git(*args: str) -> str:
+        done = subprocess.run(  # noqa: S603 - the test's own git on its own clone
+            [git, *args], cwd=clone, env=env, capture_output=True, text=True, check=True
+        )
+        return done.stdout.strip()
+
+    def commit(name: str, message: str) -> str:
+        (clone / name).write_text(f"{message}\n")
+        run_git("add", name)
+        run_git("commit", "-q", "-m", message)
+        return run_git("rev-parse", "HEAD")
+
+    run_git("init", "-q", "-b", "main")
+    base = commit("a.txt", "base")
+    run_git("checkout", "-q", "-b", "mine")
+    commit("c.txt", "mine")
+    run_git("checkout", "-q", "--detach", base)
+    head = commit("b.txt", "a pull request")
+    numbers = list(range(1, len(BRANCHES_KEPT) + 1))
+    for number in numbers:
+        run_git("update-ref", f"refs/pull/{number}/head", head)
+    run_git("checkout", "-q", "mine")
+    run_git("remote", "add", "origin", str(clone))
+    run_git("fetch", "-q", "origin", "main")
+    return {"clone": clone, "env": env, "head": head, "numbers": numbers, "ran": ran}
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
+@pytest.mark.parametrize("locale", ["C.UTF-8", "C"])
+def test_every_kept_name_passes_overlap_s_row_check(
+    locale: str, overlap_clone: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What maity prints for a list of every kept name, saved and passed to tools/overlap.sh
+    with --prs-file, is taken by the script's own row check, in a UTF-8 locale and in the C
+    locale, on every platform the CLI tests run on (Git Bash on Windows): the run gets past the
+    check, verifies every head and exits 0. A refused row would stop it with exit 2 and name
+    the line (#2396 made the name check locale-independent, tsk-enwdjj893ebj)."""
+    answer = [
+        {"number": number, "headRefOid": overlap_clone["head"], "headRefName": name,
+         "isCrossRepository": False}
+        for number, name in zip(overlap_clone["numbers"], BRANCHES_KEPT, strict=True)
+    ]  # fmt: skip
+    done = subprocess.CompletedProcess([], 0, json.dumps(answer).encode(), b"")
+    assert ghpr._listed(done, len(answer), as_json=False) == 0
+    listing = overlap_clone["clone"].parent / f"prs-{locale}.txt"
+    # newline="": the lines as printed, never CRLF (Windows' text mode), which overlap refuses.
+    listing.write_text(capsys.readouterr().out, encoding="utf-8", newline="")
+    overlap_clone["ran"].unlink(missing_ok=True)  # each locale case shows its own shim run
+    done = subprocess.run(  # noqa: S603 - the test's own bash and the repository's overlap.sh
+        [str(shutil.which("bash")), OVERLAP.as_posix(), "--prs-file", listing.as_posix(), "mine"],
+        cwd=overlap_clone["clone"], env={**overlap_clone["env"], "LC_ALL": locale},
+        stdin=subprocess.DEVNULL, capture_output=True, check=False,
+    )  # fmt: skip
+    out = done.stdout.decode("utf-8", "replace")
+    err = done.stderr.decode("utf-8", "replace")
+    assert (done.returncode, out, err) == (
+        0,
+        "overlap: no open pull request changes a file of mine\n",
+        "",
+    ), locale
+    assert overlap_clone["ran"].exists(), f"the python3 shim did not run ({locale})"
+
+
+@runs_gh
+def test_list_prints_a_valid_branch_selector_refused_and_refuses_one_git_refuses(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review A3182 of #2364, both directions through the command: `release+notes` is listed,
+    `version.` and `a..b` list nothing; so does a `HEAD` row beside a valid one (review of
+    #2364 at 38fa3c07), as a line and as JSON."""
+    list_gh(placed, [entry(headRefName="release+notes")])
+    assert cli.main(["gh", "pr", "list"]) == 0
+    assert capsys.readouterr().out == f"2359 {'a' * 40} false release+notes\n"
+    for bad in ("version.", "a..b", "HEAD"):
+        for json_flag in ([], ["--json"]):
+            list_gh(placed, [LISTED[1], entry(headRefName=bad)])
+            assert cli.main(["gh", "pr", "list", *json_flag]) == session_module.EXIT_REFUSED
+            seen = capsys.readouterr()
+            assert seen.out == "" and "not a branch name; nothing listed" in seen.err
+
+
 def test_a_detached_head_without_head_is_refused(
     placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -597,7 +1063,7 @@ def test_a_recorded_git_that_does_not_run_is_maitys_refusal(
     refuses (exit 4) and names why, instead of failing as a general error."""
     (placed["record"].parent / clonecheck.GIT_PATH.name).write_text(str(tmp_path / "no-git") + "\n")
     code = cli.main(["gh", "pr", "create", "--title", "t", "--body", "b"])
-    assert code == cli.EXIT_REFUSED
+    assert code == session_module.EXIT_REFUSED
     assert "maity runs no git here" in capsys.readouterr().err and ran(placed) is None
 
 
@@ -996,7 +1462,7 @@ def lead(placed: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         ROLE_READS.append("read")
         return "manager"
 
-    monkeypatch.setattr(cli, "_hub_role", manager)
+    monkeypatch.setattr(report, "_hub_role", manager)
     reads = tmp_path / "reads"
     reads.mkdir()
     (reads / "queue.json").write_text(json.dumps(queue_answer()))
@@ -1522,7 +1988,7 @@ def test_a_member_the_hub_does_not_name_a_manager_is_refused(
     lead: dict[str, Any], role: str | None, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:  # fmt: skip
-    monkeypatch.setattr(cli, "_hub_role", lambda *_: role)
+    monkeypatch.setattr(report, "_hub_role", lambda *_: role)
     err = refused(["gh", "pr", "ready", "2045"], capsys)
     assert "manager or built on it" in err and ran(lead) is None
 
@@ -1533,7 +1999,7 @@ def test_a_hub_that_does_not_answer_refuses(
     def down(*_: Any) -> str:
         raise ghpr.Refused("the hub did not say this member's role: unreachable")
 
-    monkeypatch.setattr(cli, "_hub_role", down)
+    monkeypatch.setattr(report, "_hub_role", down)
     err = refused(["gh", "pr", "merge", "2045", "--match-head-commit", SHA, "--subject", "s",
                    "--body", "b"], capsys)  # fmt: skip
     assert "unreachable" in err and ran(lead) is None
@@ -1587,16 +2053,17 @@ def test_create_and_view_need_no_lead_record_and_no_role(
     def no_read(*_: Any) -> str:
         raise AssertionError("create and view read no role")
 
-    monkeypatch.setattr(cli, "_hub_role", no_read)
+    monkeypatch.setattr(report, "_hub_role", no_read)
     assert cli.main(["gh", "pr", "view", "7"]) == 0
+    # tsk-m7vpf3b3zfss: `pr list` reads no more than `pr view`, so it is not a lead command.
+    assert ("pr", "list") not in ghpr.LEAD_COMMANDS
+    Path(placed["gh"]).write_text(f"#!{sys.executable}\nprint('[]')\n")
+    assert cli.main(["gh", "pr", "list"]) == 0
 
 
-def test_the_role_is_never_read_for_an_agent_served_with_for(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(cli.Session, "for_target", "agt-other")
+def test_the_role_is_never_read_for_an_agent_served_with_for() -> None:
     with pytest.raises(ghpr.Refused, match="--for"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED, session_module.Options(for_target="agt-other"))
 
 
 ROOT = Path("/ws/maity/agent-3")
@@ -1638,11 +2105,11 @@ def _session(
         def project_path(self, *parts: str) -> str:
             return "/projects/" + PROJECT + "/" + "/".join(parts)
 
-    def through(root: Path, top: int) -> FakeSession:
+    def through(root: Path, top: int, options: session_module.Options) -> FakeSession:
         client.calls.append(("through", f"{root}:{top}"))
         return FakeSession()
 
-    monkeypatch.setattr(cli.Session, "through", through)
+    monkeypatch.setattr(session_module.Session, "through", through)
     monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     monkeypatch.delenv("MAITY_STATE_DIR", raising=False)
     return client
@@ -1668,7 +2135,7 @@ def test_the_role_is_the_authenticated_callers_not_the_local_member_ids(
         MEMBERS + "agt-coder": {"id": "agt-coder", "role": "coder", "role_base": "coder"},
         MEMBERS + "agt-manager": {"id": "agt-manager", "role": "manager", "role_base": "manager"},
     }, local_member="agt-manager")  # fmt: skip
-    assert cli._hub_role(ROOT, OPENED) == "coder"
+    assert report._hub_role(ROOT, OPENED) == "coder"
     assert client.calls == [THROUGH, ("GET", "/me"), ("GET", MEMBERS + "agt-coder")]
 
 
@@ -1687,10 +2154,10 @@ def test_the_role_base_decides_not_the_roles_name(
         MEMBERS + "agt-l": {"id": "agt-l", "role": role, "role_base": base},
     })  # fmt: skip
     if allowed:
-        ghpr.check_role(cli._hub_role, ROOT, OPENED)
+        ghpr.check_role(report._hub_role, ROOT, OPENED)
     else:
         with pytest.raises(ghpr.Refused, match="manager or built on it"):
-            ghpr.check_role(cli._hub_role, ROOT, OPENED)
+            ghpr.check_role(report._hub_role, ROOT, OPENED)
 
 
 def test_an_isolated_member_is_refused_though_me_answers_it(
@@ -1703,7 +2170,7 @@ def test_an_isolated_member_is_refused_though_me_answers_it(
         MEMBERS + "agt-l": {"id": "agt-l", "role": "manager", "role_base": "manager"},
     })  # fmt: skip
     with pytest.raises(ghpr.Refused, match="isolated"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
     assert client.calls == [THROUGH, ("GET", "/me")]
 
 
@@ -1713,7 +2180,7 @@ def test_a_member_view_of_another_member_is_refused(monkeypatch: pytest.MonkeyPa
         MEMBERS + "agt-l": {"id": "agt-other", "role": "manager", "role_base": "manager"},
     })  # fmt: skip
     with pytest.raises(ghpr.Refused, match="not the member"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
 
 
 @pytest.mark.parametrize(
@@ -1731,13 +2198,13 @@ def test_a_me_that_does_not_list_this_project_refuses(
 ) -> None:
     _session(monkeypatch, {"/me": me})
     with pytest.raises(ghpr.Refused, match="no membership"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
 
 
 def test_a_hub_error_on_me_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     _session(monkeypatch, {"/me": hub.HubError("unreachable")})
     with pytest.raises(ghpr.Refused, match="did not say"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
 
 
 @pytest.mark.skipif(
@@ -1761,7 +2228,7 @@ def test_a_malformed_credential_is_a_refusal_not_an_error(
     top = os.open(git, os.O_RDONLY | os.O_DIRECTORY)
     try:
         with pytest.raises(ghpr.Refused, match="did not say"):
-            cli._hub_role(tmp_path / "clone", clonecheck.Opened(top=-1, git=top))
+            report._hub_role(tmp_path / "clone", clonecheck.Opened(top=-1, git=top))
     finally:
         os.close(top)
 
@@ -1775,7 +2242,7 @@ def test_a_state_dir_named_by_maity_state_dir_is_refused_under_a_placement(
     monkeypatch.setenv("MAITY_PLACEMENT", "plc-0003")
     monkeypatch.setenv("MAITY_STATE_DIR", "/elsewhere/state")
     with pytest.raises(ghpr.Refused, match="MAITY_STATE_DIR"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
     assert client.calls == []
 
 
@@ -1784,7 +2251,7 @@ def test_without_the_checked_git_no_session_is_built(monkeypatch: pytest.MonkeyP
     refuse before any state is read or the hub asked (review A1738 of #2054)."""
     client = _session(monkeypatch, {"/me": _me("agt-l", role="manager")})
     with pytest.raises(ghpr.Refused, match="checked .git"):
-        cli._hub_role(ROOT, None)
+        report._hub_role(ROOT, None)
     assert client.calls == []
 
 
@@ -1894,7 +2361,7 @@ def test_the_session_through_the_checked_git_signs_with_that_credential(
     a state.json elsewhere that MAITY_STATE_DIR or a path would name plays no part."""
     folder, top = _placed_state(tmp_path)
     try:
-        session = cli.Session.through(tmp_path / "clone", top)
+        session = session_module.Session.through(tmp_path / "clone", top, session_module.NO_OPTIONS)
     finally:
         os.close(top)
     assert session.data["full_name"] == PROJECT

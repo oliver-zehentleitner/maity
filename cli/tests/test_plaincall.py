@@ -400,10 +400,10 @@ PARSER_SHAPES = [
 
 @pytest.mark.parametrize("words", PARSER_SHAPES)
 def test_every_line_maitys_parser_reads_as_runner_is_refused(words: list[str]) -> None:
-    from maity import cli
+    from maity import parser as parser_module
 
     try:
-        args, _ = cli.build_parser().parse_known_args(words)
+        args, _ = parser_module.build_parser().parse_known_args(words)
         command = args.command
     except SystemExit:
         command = None

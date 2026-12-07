@@ -20,6 +20,7 @@ from maity_hub import (
     availability,
     avatars,
     bridges,
+    briefing_layers,
     chat_rules,
     clock,
     commitment,
@@ -27,7 +28,6 @@ from maity_hub import (
     environment,
     events,
     group_chats,
-    guide,
     handles,
     handover,
     idempotency,
@@ -72,7 +72,6 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.policy import of as policy_of
 from maity_hub.policy import shown as policy_shown
-from maity_hub.routes import briefing_view
 from maity_hub.routes.conversations import conversation_packet
 from maity_hub.routes.me import human_body
 from maity_hub.routes.members import (
@@ -696,6 +695,14 @@ def _packet(
     scopes = listed_scopes(mine.trust, mine.role_base, "agent")
     # Below the rules, never a permission (§19.4); the owner's text once, here or there.
     preferences_block, owner_preferences = preferences.packet(conn, mine, cursor)
+    built = briefing_layers.assemble(
+        conn,
+        project,
+        mine.row,
+        bridging=bool(bridging_for),
+        restricted=mine.id in restricted.resolve(conn, project),
+    )
+    told = briefing_layers.legacy(conn, built, outside=outside)
     packet: dict[str, Any] = {
         "server_time": clock.rfc3339(clock.now()),
         "api_version": API_VERSION,
@@ -756,19 +763,11 @@ def _packet(
             # Its own pause, the team's or this instance's, so the agent knows to rest.
             "paused": paused(mine.row) or instances.paused_view(_credential(conn, caller)),
             "isolated": isolated(mine.row),  # why every other call is refused (§6.2)
-            "guide": guide.of(
-                project,
-                mine.trust,
-                mine.role,
-                base=mine.role_base,
-                bridging=bool(bridging_for),
-                restricted=mine.id in restricted.resolve(conn, project),
-            ),
-            **(
-                briefing_view.briefing_block(conn, project, mine.row)
-                if not outside or mine.row.briefing is not None
-                else {"briefing": None, "briefing_source": None}
-            ),
+            # The layers of §6.28, in the packet's shape of before them until the transition
+            # is decided (req-yg92aqzf1knw): the guide and the one-text briefing.
+            "guide": told["guide"],
+            **told["briefing"],  # an agent from outside: its own text only (§2.3)
+            "discuss_first": built.discuss_first,  # the owner's switch as it applies (§19.4)
             # The owner's instruction to work in subagents, beside the briefing (§5.2).
             "subagents": subagents.block(conn, mine.row),
             # The dashboard address of its direct conversation with its owner, on the public
@@ -869,8 +868,9 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
     reads (`events.readable_by`). Its claims and assignments are the cards it reads
     (`task_views`); the project's block `OUTSIDE_PROJECT_KEYS`; the members the public page
     names, by `OUTSIDE_PEER_KEYS`, and their areas; its direct conversation with its owner
-    (§9.1); the ticker items the project's page shows (§17.5); no setup card, request, group
-    chat or other member's preferences text, which it does not read."""
+    (§9.1); the ticker items the project's page shows (§17.5); of the requests only its own
+    asks of its owner (§7, "An outside asker", `_requests_block`); no setup card, other request,
+    group chat or other member's preferences text, which it does not read."""
     shown = _principals(conn, outside_shown(conn, mine.project.id))
     project = packet["project"]
     preferences_block = packet["preferences"]
@@ -889,12 +889,7 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
         "truncated": False,
         "changed_since_cursor": False,
     }
-    packet["requests"] = {
-        "mine_open": [],
-        "answered_since_cursor": [],
-        "to_answer": [],
-        "truncated": False,
-    }
+    # Its `requests` stay as `_requests_block` read them: its own asks of its owner alone.
     # Its `ticker` stays as `ticker.packet` read it: the items the project's page shows, through
     # `events.readable_by`, none for it (§17.5, §16.9).
     # Its direct conversation with its owner alone (§9.1): no group chat, also one it was put
@@ -962,6 +957,11 @@ def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str
         .where(t.request.c.project_id == mine.project.id)
         .order_by(t.request.c.created_at)
     ).all()
+    outside = access.reads_from_outside(mine)
+    if outside:
+        # An agent with trust `outside` reads its own asks of its owner and no other request,
+        # and answers none (§7, "An outside asker").
+        rows = [r for r in rows if inbox.outside_ask(r, mine)]
     mine_open = [r for r in rows if r.status == "open" and inbox.is_asker(r, mine)]
     answered_ids = set(
         conn.execute(
@@ -981,7 +981,8 @@ def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str
     to_answer = [
         r
         for r in rows
-        if r.status == "open"
+        if not outside
+        and r.status == "open"
         and not inbox.is_asker(r, mine)
         and inbox.may_answer(conn, r, mine)
         and (inbox.addressed_to(conn, r, mine) or mine.may("requests:answer"))
@@ -1116,7 +1117,7 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
             )
         assert caller.human_id is not None
         if body.handle is not None:  # a human renames themselves (§6.24)
-            alias_limit = limits.aliases(conn, settings_of(request))
+            alias_limit = limits.bounded(conn, settings_of(request), limits.ALIASES)
             done = handles.rename(conn, caller.human_id, None, body.handle, alias_limit=alias_limit)
             if done is not None:
                 handles.announce(conn, caller, caller.human_id, None, *done)
@@ -1167,7 +1168,7 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
         if "start_tabs" in given:
             values["start_tabs"] = start_tabs.checked(conn, caller.human_id, body.start_tabs)
         if "starred" in given:  # private: no event, no notice (§5.1 "Stars")
-            bound = limits.starred(conn, settings_of(request))
+            bound = limits.bounded(conn, settings_of(request), limits.STARRED)
             values["starred"] = stars.checked(conn, caller.human_id, body.starred, bound)
         if "experiment_notice_understood" in given:
             # §5.1, "Experiment notice": only a confirmation, and the first one is kept.

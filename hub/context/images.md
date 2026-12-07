@@ -128,6 +128,102 @@ default budget is 512.
 - Decoding in a thread with Pillow's own limits only. There is no memory
   budget, and an overrunning decode cannot be stopped.
 
+## The hub's process is not dumpable, drops its secret settings once read, and the decoder sets no_new_privs
+
+**Id:** 4929313f-5800-437e-a95c-245d6562a745
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** hardening review of the hub's process isolation, 2026-12-02; the refused decoder (refuse rather than warn, the size fallback, the check at the start, the code's name): the maintainer's decision of 2026-12-02 on the decoder refusal
+**See:** images.md#an-avatar-is-decoded-in-a-process-of-its-own-that-limits-itself — 28da8cdf-5d46-4306-a49a-9ef02bb2185d — as of 2026-12-02
+**Revisit when:** the decoder gets a user of its own, seccomp or landlock, image uploads are needed on hosts whose seccomp profile forbids `prctl`, the hub starts another child process, or the way several workers are started changes
+
+The decoder runs as the hub's user, and its empty environment (28da8cdf)
+does not keep it from the hub: on Linux a process of the same user can
+read the environment another such process started with, the database
+URL and keys included, and, as far as the kernel's ptrace rules allow,
+its memory and open files. Three behaviours narrow that:
+
+- On Linux every serving process of `serve` and `quickstart` (one
+  process, or the supervisor and each of several workers) marks itself
+  not dumpable. Where the kernel refuses (a seccomp profile that
+  forbids `prctl`), it logs a warning and serves without the mark. The
+  other commands start no decoder and do not set it.
+- Once a serving process has read its settings, it removes the secret
+  ones (those the admin overview shows only as set or not set) from its
+  environment, so no process it starts begins with them. With several
+  workers, the supervisor hands them to each worker it starts, also one
+  started again, privately, never through the worker's environment or
+  arguments.
+- The decoder asks for `no_new_privs` before it reads the image. Where
+  the kernel refuses (a seccomp profile that forbids `prctl`), it
+  decodes no image: avatar and attachment image uploads answer `503
+  decoder_unavailable`, and the hub logs an ERROR at each serving
+  process's start and for each refused upload. A refused upload counts
+  nothing against the per-avatar limit or the upload rate. A smaller
+  size of a picture that is not kept yet comes from the stored 256 px
+  picture, marked so that no cache keeps it as that size; the scaled
+  size takes its place once the decoder runs again.
+
+**Reason:** nothing in the hub needs the secret settings once they are
+parsed, so removing them from the environment costs nothing. A refused
+not-dumpable mark is logged and the hub serves anyway: stopping it
+would turn a hardening into an outage of everything. A refused
+`no_new_privs` in the decoder is the other way round, on the
+maintainer's decision: the decoder is the hub's most exposed parser,
+and running it without a hardening the operator believes is in place
+is worse than image uploads being off and loudly reported. `503`
+rather than `400 invalid undecodable`: the host's refusal is not the
+caller's image, and a 400 would count against the per-avatar limit; no
+existing 503 code names this cause, and there is no `Retry-After`,
+since only the operator's change helps. One ERROR per refused upload,
+since each is a failure a user may ask the operator about. Size reads
+are anonymous on a public picture and have no limit, so they add no
+ERROR of their own, and the stored picture (nothing new decoded) is a
+better answer than broken pictures across the dashboard and the public
+pages. The check at each serving process's start only tells the
+operator sooner, before any upload; it never delays or stops the
+start. Off Linux none of this applies. `ctypes` and the C library's
+`prctl` rather than a dependency: two calls, no new package.
+
+**Consequences:** no core dump of the hub, and a debugger or profiler
+attached as the hub's user is refused; an operator attaches as root or
+with `CAP_SYS_PTRACE` (hub/README.md; in Kubernetes an ephemeral debug
+container running as root). There is deliberately no setting to keep
+the hub dumpable: a switch turned on to debug would also undo the
+protection, and root already gets in. The operator keeps Yama's
+`kernel.yama.ptrace_scope` at its default of 1 or higher, and allows
+`prctl` in the seccomp profile for image uploads to work. In a sandbox
+where every process already has `no_new_privs`, the end-to-end decoder
+test skips and a unit test holds the call.
+
+**Rejected alternatives:**
+- Only removing the secret settings, without the not-dumpable mark: the
+  environment a process started with stays readable whatever the
+  process later does to its own.
+- Leaving the secret settings in the environment of the supervisor of
+  several workers, so that each worker inherits them: every process
+  started beside the workers would begin with them too.
+- Passing the secret settings to a worker in a file: it would have to
+  be written, protected and removed, and it outlives a crash.
+- Stopping the hub when the not-dumpable mark is refused, or blocking
+  the start when the start check finds the decoder refused: an outage
+  of everything for one hardening or one feature.
+- Warning and decoding on when `no_new_privs` is refused (earlier
+  versions of this change): it ran the most exposed parser without a
+  hardening the operator believes is in place, and a warning beside
+  successful uploads is easy to miss.
+- `400 invalid undecodable` for a refused decoder: blames the user's
+  image and counts against the per-avatar limit.
+- `503` for a size read under a refusal: every smaller picture in the
+  dashboard and on the public pages would break, though the stored
+  picture needs no new decode.
+- One start check for all of several workers: what it learns holds per
+  process, so each serving process checks for itself, and a hub of N
+  workers logs the ERROR N times at its start.
+- A user of its own, seccomp or landlock for the decoder: a follow-up,
+  not this change.
+
 ## The avatar change limit is checked before decoding and counts refused images
 
 **Id:** b293dec9-60d0-4e36-b0e9-1c136e04377f

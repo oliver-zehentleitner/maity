@@ -20,7 +20,7 @@ one call (before 1.4), or skips one when another is already installed (1.4 to 1.
 runner up, the configuration, the harnesses, and what an agent can
 reach.
 
-Before 0.1.0a21 these commands were `maity runner <command>` in the
+Before 0.1.0 these commands were `maity runner <command>` in the
 `maity` package; they take the same arguments. That form now only names
 `pipx install maity-runner` and exits 4 (78 for `serve`, so a systemd
 unit from before the split stops instead of restarting); `sudo
@@ -95,15 +95,18 @@ managed Claude Code settings set `disableAllHooks` or
 `allowManagedHooksOnly`
 ([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session)).
 
-`install = true` and `update = "daily"` under `[harness.claude-code]` or
-`[harness.codex]` let the runner install that tool and keep it current
-in `~/.local/share/maity-runner/tools/` (default off; local backend,
+`install = true` and `update = "daily"` under `[harness.claude-code]`,
+`[harness.codex]`, `[harness.opencode]` or `[harness.antigravity]` let
+the runner install that tool and keep it current in
+`~/.local/share/maity-runner/tools/` (default off; local backend,
 `single` layout only; no `binary` with them). It runs no vendor install
 script: it fetches the exact release and checks Claude Code's signed
-manifest with `gpgv` (needed on the machine) or Codex's SHA-256 from
-GitHub, and refuses otherwise. `maity-runner tools` lists the versions,
+manifest with `gpgv` (needed on the machine), Codex's SHA-256 from
+GitHub, OpenCode 2's SHA-512 from the npm registry, or agy's SHA-512
+from its vendor manifest (no signature exists; agy updates itself), and
+refuses otherwise. `maity-runner tools` lists the versions,
 `maity-runner tools rollback <tool>` swaps the kept one in for new
-sessions ([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#keeping-claude-code-and-codex-current)).
+sessions ([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#keeping-the-harness-tools-current)).
 `track` under `[harness.claude-code]` chooses what its update takes:
 `"checked"` (the default) at most the version whose sandbox was checked,
 never going back on its own from a newer one, `"newest"` every new
@@ -453,11 +456,31 @@ project's own harness configuration is never loaded:
   sandbox, allows no unsandboxed retry, and the command allowlist still
   applies inside it. Network goes only to the hub, the forge and the
   repository's `network` list. Sandboxed commands cannot read the
-  runner's state directory and configuration, the listed secrets in the
-  agents' home (below), or the credential of any other clone that
-  existed when the agent started. A clone made later stays readable to
-  it until its next start, and the rest of every other clone stays
-  readable. `git` is granted by subcommand (`config` not among them), and
+  runner's state directory and configuration or the listed secrets in the
+  agents' home (below). A sandboxed Claude Code session reads its own
+  clone and its own scratch under the workspaces root, and nothing else
+  there: no other agent's clone, whenever it was made. Its own
+  `.git/maity` stays hidden from the commands it runs; only `maity`
+  itself reads it. A start whose workspaces root cannot be hidden
+  (something its commands need lies under it: the agents' home, a
+  directory of `agent_path`, the binary, the skill, a dev venv) is
+  refused (`harness_refused`), and `maity-runner check` says so
+  beforehand, for this machine and for each ssh host, with the Claude
+  Code binary it found among what it compares (a `..` segment folded; on
+  this machine each path also as resolved). A session started earlier runs with the read rules it was
+  started with; restart its placement to give it the current ones. The
+  runner's log names those placements. It is
+  a property of Claude Code's and Codex's sandboxes only. agy, opencode
+  and a Claude Code session without its sandbox can read whatever the
+  agents' OS user can, other clones included. Only separate OS accounts
+  keep such placements apart. These read rules were checked on Linux
+  with Claude Code 2.1.336; on macOS they have not been
+  checked. The probe counts a permission rule's refusal of a command
+  as the rule's answer, never as the sandbox's; its script steps (6a.5,
+  7.13, 4.11) ask the sandbox itself, each run with a control read and
+  a control write of its own in the probe's clone, without which the
+  step is INCONCLUSIVE; on Linux with Claude Code 2.1.336 the script
+  steps passed live with those controls holding. `git` is granted by subcommand (`config` not among them), and
   `-c`, `--no-index` and paths under `.git/maity` are denied, as are
   `maity runner` and `maity-runner`.
 
@@ -597,9 +620,9 @@ clone's, with no system or global configuration; git is the one the
 runner recorded, with a fixed environment, not maity's own. A clone the
 runner set up holds a marker in `.git/maity`; there maity runs no git
 without the session's variables, also from outside the clone when git
-would be led to it. Submodules, Git LFS, worktrees, sparse checkout,
-partial clones and other repository format extensions
-are not supported under the runner yet. The git of the
+would be led to it. What git may be in such a clone, and what is not
+supported under the runner yet, is under "Git in a runner's clone"
+below. The git of the
 harness, and of other programs run in the clone, is not protected by
 maity's checks. The cost:
 in a session, `git status` and `git diff` do not look into submodules,
@@ -610,12 +633,75 @@ staged it shows in `git status` (not in `git diff --cached`), and
 `maity report` counts it as an uncommitted change. A newly added
 submodule does show.
 
+**Git in a runner's clone.** An agent's clone is a plain clone and has to
+stay one.
+[Git under maity](https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md#git-under-maity)
+in `docs/agents.md` is the one table of what git may be in it, with the
+reason for each row, what an agent does instead, and what each refusal
+means. In short:
+
+| Supported | Not supported under the runner |
+|---|---|
+| a plain clone, a shallow one too; branches, commit, fetch, pull, push, merge, rebase, stash, tags; a merge, rebase, cherry-pick or revert in progress, as far as it leaves only the state entries the check knows | worktrees, submodules, Git LFS, sparse checkout, partial clones, object alternates, any other `extensions.*`, a `git bisect` in progress, and every `.git/config` key or `.git` entry a plain clone does not have |
+
+A clone with something from the right column does not start
+(`workspace_in_use`, `not_a_plain_clone`, the reason in the runner's
+log), `gc` lists it as `not inspected`, and in a session that set it up
+`maity report` and `maity checkpoint` refuse (`clonecheck.py`,
+`inspection_finding` and `placement_git`). One leftover is cleared at the
+next start instead: a Claude Code subagent's worktree under the clone's
+own `.claude/worktrees/`. What you configure for git in a placement:
+
+- **`allow`** in a repository's grant: the commands a Claude Code or
+  opencode agent runs besides `maity` and the git subcommands the runner
+  allows by itself (`status`, `diff`, `log`, `show`, `add`, `commit`,
+  `push`, `pull`, `fetch`, `checkout`, `switch`, `branch`, `merge`,
+  `rebase`, `restore`, `rm`, `mv`, `stash`, `tag`, `rev-parse`,
+  `ls-files`, `blame`, `grep`, `remote -v`). A rule is a plain command:
+  one with `env` or `maity` as its program is refused when the
+  configuration is read, and a `gh` rule is left out. `git worktree`
+  stays denied over an `allow` rule. Codex and agy do not get the list
+  (above).
+- **`network`** in a repository's grant: the hosts a sandboxed session
+  reaches besides the hub and the forge.
+- **`pull_requests = true`**, and for a placed lead **`lead = true`**: a
+  Claude Code, opencode or agy placement then opens and reads pull
+  requests with `maity gh`, on the clone's own repository only. `lead`
+  gives nothing without `pull_requests = true`. A Codex
+  placement is never given either part: the runner sets `maity gh` up
+  only for a `maity` that runs outside the sandbox, and Codex's runs
+  inside it (above). Direct `gh` is denied by the command rules the
+  runner writes for Claude Code, opencode and agy; under opencode, which
+  has no sandbox, that rule is no boundary, and for Codex the runner
+  writes no command rule, so only Codex's sandbox applies there.
+- **The sandbox** is the harness's own, switched on by the runner where
+  it can be; `require_sandbox` under `[harness.<id>]` decides whether a
+  start without it is refused (above). Under Claude Code's sandbox no
+  sandboxed command writes `.git/config`, `.git/config.worktree`, `.git/hooks/`,
+  `.git/info/`, `.git/objects/info/alternates` or `.git/maity`; under
+  Codex's, `.git/hooks` and `.git/config` are read-only.
+- **`[git]`**: who the sessions commit as (above).
+
+Claude Code's sandbox leaves empty placeholders in a clone it ran in, to
+guard the paths it protects. In `.git` these are the files
+`config.worktree`, `config.lock`, `objects/info/alternates` and
+`objects/info/http-alternates`, the directories `glab-cli/`, `modules/`,
+`remotes/`, `worktrees/` and `NOTES_MERGE_WORKTREE/`, and a
+`.claude-sandbox-noreplace/` directory anywhere in `.git`; the clone
+check accepts each only while it is empty, and an alternates file only
+under these lowercase names. In the work tree they are
+dotfiles and `.claude/` entries the repository does not have, which the
+runner lists in the clone's `.git/info/exclude` before a sandboxed start,
+so `git status` does not show them. The table's section has both lists in
+full ("On a runner").
+
 Only the listed paths in the agents' home are hidden: `~/.ssh`,
 `~/.gnupg`, `~/.codex`, `~/.claude`, `~/.claude.json`,
 `~/.git-credentials`, `~/.netrc`, `~/.aws`, `~/.azure`,
 `~/.config/gcloud`, `~/.kube`, `~/.docker`, opencode's login and
 configuration, `~/.gemini` (for agy itself only its sign-in), and the
-runner's own configuration and state. Any other
+runner's own configuration and state; from Claude Code's sandbox also
+`~/.local/state/maity`, which only `maity` itself reads there. Any other
 secret there, such as an `.env` file of your own, stays readable. On
 macOS the list does not cover the Keychain, where Claude Code and, by
 default, `gh` keep their logins: a sandboxed command may reach it
@@ -626,9 +712,9 @@ needs it.
 
 | Layout | What an agent can read or act as | What you must not do |
 |---|---|---|
-| `single` | everything the runner's user can, minus the hidden paths above (Codex also every other clone); in Claude Code, every other clone but the credentials that existed at its start; the operator's forge login | run git as yourself in an agent's clone; put an unlisted secret in your home and expect it hidden |
-| `agent_user` | the agents' user's files: every agent of that user reads the others' clones, minus the same denies, which here are that user's home secrets, its `~/.maity-runner` (every agent's tmux socket, log and settings) and the other clones' credentials it can list; never the runner's state or your home | add `safe.directory = *` for the agents' clones to your git configuration |
-| `ssh` | the remote user's files on that host, minus that user's home secrets, its `~/.maity-runner` and the other clones' credentials listed on the host; never the runner host | run git as the remote user in an agent's clone |
+| `single` | everything the runner's user can, minus the hidden paths above (under Codex's and Claude Code's sandboxes also every other clone: the workspaces root is hidden but for the placement's own clone and scratch); the operator's forge login | run git as yourself in an agent's clone; put an unlisted secret in your home and expect it hidden |
+| `agent_user` | the agents' user's files: an agy, opencode or unsandboxed agent of that user reads the others' clones (a sandboxed Claude Code or Codex agent reads only its own under the workspaces root), minus the same denies, which here are that user's home secrets, its `~/.maity-runner` (every agent's tmux socket, log and settings) and the other clones' credentials it can list; never the runner's state or your home | add `safe.directory = *` for the agents' clones to your git configuration |
+| `ssh` | the remote user's files on that host, minus that user's home secrets, its `~/.maity-runner` and the other clones' credentials listed on the host (under Claude Code's and Codex's sandboxes, the whole workspaces root but for the placement's own clone and scratch); never the runner host | run git as the remote user in an agent's clone |
 
 **Claude Code's sandbox and injected text.** maity runs outside Claude
 Code's sandbox, as a plain `maity …` call. The runner's hook keeps a
@@ -793,7 +879,9 @@ so a clone a new placement continues is kept. git runs in a clone only
 when its `.git` holds nothing but a plain clone's entries, each of the
 expected type (no `commondir`, `config.worktree`, `info/attributes`,
 submodules, object alternates or symlinks anywhere), and its
-configuration, at most 64 KiB, nothing but a plain clone's keys. git can run programs
+configuration, at most 64 KiB, nothing but a plain clone's keys
+("Git in a runner's clone" above; the whole list is in
+[Git under maity](https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md#git-under-maity)). git can run programs
 from all of those, and the agent wrote them. git runs pinned to the
 clone (`GIT_DIR`, `GIT_WORK_TREE`, no inherited `GIT_*`), so a broken
 clone fails instead of git reading a parent repository. Any other clone
@@ -912,7 +1000,8 @@ on from there. One that stopped
 after the account was gone finishes, since the record still names it;
 its directories are first checked against the uid in the record (owned
 by it, no link, not writable by group or others). The hub keeps listing the runner until you
-remove it in the dashboard.
+remove it in the dashboard. docs/runners.md, "Remove a runner", has the
+steps in order, the packages included.
 
 `maity-runner unit` prints the systemd unit shipped in the package
 ([`src/maity_runner/maity-runner.service`](https://github.com/oliver-zehentleitner/maity/blob/main/cli/runner/src/maity_runner/maity-runner.service)). It runs the
@@ -922,7 +1011,7 @@ the service never ends the agents' tmux sessions.
 
 ## Upgrading from `maity runner`
 
-A runner set up before 0.1.0a21 runs `maity runner serve`, which the new
+A runner set up before 0.1.0 runs `maity runner serve`, which the new
 `maity` no longer carries. Switch it over in this order, so the running
 service is never left without its code:
 

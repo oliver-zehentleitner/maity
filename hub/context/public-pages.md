@@ -98,7 +98,8 @@ moment, and every touched target is queued in the transaction's `events.scratch`
 answer arrives. A write that rolls back renders nothing, and its deletions roll back with it. A `touch` from a
 plain `engine.begin()` (no `on_commit` there) renders in that transaction as before. `refresh` treats a render of
 one target that takes longer than `MAITY_PUBLIC_PAGES_RENDER_SECONDS` (default 2) as a failed one: logged, the
-pages deleted. A starting process takes up no further target after `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` (default
+pages deleted (refined by 5fef8a4f-da8e-478a-9161-fd057d5dbf09: an overlong render is logged and stored like
+any other; only a failed one is deleted). A starting process takes up no further target after `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` (default
 30), and the pages of the targets not reached by then are deleted. The check comes before a target's transaction
 and lock, so a target taken up before the budget ends is rendered all the same: it may first wait for its lock
 while another process renders it, and a running render cannot be interrupted from another thread; the render
@@ -135,6 +136,48 @@ removal; only the render, which shows the state after the change, moves after th
   the missing rows already say).
 - Deleting without the per-target lock and accepting the window: on PostgreSQL a render already running when
   a removal commits wrote the removed content back until the removal's own render ended.
+
+## A render over its time limit is logged and stored like any other; only a failed render is deleted
+
+**Id:** 5fef8a4f-da8e-478a-9161-fd057d5dbf09
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-5xbagm60s4ds (CI flake on #2315: a project render on PostgreSQL took 2.1 s, its page was deleted and the request got the app shell); the plan on that card and the lead's go (2026-12-01: the limit raised only in the test settings, the contract sentence in the same change); the review of #2326 that found removals seen only at render time, and the lead's choice of storing the slow render (2026-12-01); `docs/api.md` §16.9; `public_pages.refresh`
+**See:** public-pages.md#a-touched-page-is-taken-off-in-the-writers-transaction-and-rendered-after-its-commit-one-render-has-a-time-limit-and-a-start-takes-up-no-target-after-its-budget — deafb243-f385-4108-8de4-81fc8f9a7872 — as of 2026-12-01
+**Revisit when:** the render limit has to bound something a page shows (a render that could return part of its pages, or one that runs outside the target's lock), or slow renders need to be seen elsewhere than in the log
+
+This refines deafb243's render limit. `refresh` still judges a render against `MAITY_PUBLIC_PAGES_RENDER_SECONDS`
+(default 2, unchanged), but a render over it no longer counts as a failed one: it is logged as a WARNING ("…
+over the limit of 2 s; stored") and its pages are written as any render's are, a page it no longer makes
+deleted, a row of an earlier `FORMAT` replaced. That holds at a start (`fresh`) as well, and for a target with no
+stored page. A render that raises is still deleted until a later render succeeds. `touch` is unchanged: its
+plain `engine.begin()` branch renders in place, without deleting first.
+
+**Reason:** the render returns every page or raises, so a slow render's output is complete; it read the current
+state under the target's lock (a removal waiting on that lock deletes after it, as after a fast render); and the
+limit exists for the interpreter lock and the locks a render holds (deafb243), a cost that is spent once the
+render has ended. Deleting or keeping frees nothing then. Deleting serves the app shell until the next touch,
+snapshot or worker pass, up to six hours for a quiet project, which #2315's flake showed. At a start the slow
+render is this version's render of the state now, so storing it serves nothing from an earlier state; whether a
+slow start render should rather keep deleting was left to the lead to overrule.
+
+**Rejected alternatives:**
+- Keeping the last page stored within the limit (this entry's first form, in the same pull request): unsafe,
+  because some removals are found only by the render and no writer touches with `removal=True` for them: a Why
+  export withdrawn or a later read with fewer attention items or family members (`why_data`), a harness replaced
+  or cleared (`me_session`, `removal=False`), and what ages out by the clock (the Board's closed window, the
+  ticker's seven days, who is online, the 30-day statistics). The kept page went on showing them.
+- Targeted fixes beside keeping (an unreadable Why treated as a takedown, the harness touched with
+  `removal=True`): they miss the fewer-items case and everything that ages by the clock, and under `interval` a
+  harness change would render at once each time.
+- Deleting on a timeout as before: safe, but a slow runner or a busy moment takes the public page off and a
+  visitor gets the app shell, the problem the card was opened for.
+- Keeping only when nothing was withdrawn and no removal-like change happened: a render cannot tell; it takes a
+  flag set by each renderer or a diff against the stored data per view, and any source nobody flags is kept, so
+  the rule fails open.
+- Raising the limit itself: a real slowdown in production would no longer be logged; the limit is raised only in the test settings
+  (`hub/tests/conftest.py`), and its behaviour is tested on a clock of its own.
 
 ## A test that deletes stored pages keeps the pages worker from running
 
@@ -636,9 +679,9 @@ session, who still reads only `GET /public/pages/{path}`.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision of 2026-11-14 (tsk-yr3ckca01b9q, "public is public", `docs/api.md` §2.3); the lead's rulings of 2026-11-19 and 2026-11-20 (tsk-kqn8zhptf06k, #2001); split out of eb7fd1c7 on the card tsk-jk2psmarajjb; the owner's answer on req-adh287znbx64 (2026-11-21, o1: the stricter condition with the shared max_age window); the lead's decision, seq 186180, 2026-11-21 (the Why only where the instance's token serves the project)
+**Source:** the maintainer's decision of 2026-11-14 (tsk-yr3ckca01b9q, "public is public", `docs/api.md` §2.3); the lead's rulings of 2026-11-19 and 2026-11-20 (tsk-kqn8zhptf06k, #2001); split out of eb7fd1c7 on the card tsk-jk2psmarajjb; the owner's answer on req-adh287znbx64 (2026-11-21, o1: the stricter condition with the shared max_age window); the lead's decision, seq 186180, 2026-11-21 (the Why only where the instance's token serves the project); the maintainer's and the lead's go of 2026-12-02 (the asks of an outsider's agent reach them as personal requests, never through a project request route; card tsk-rgx0h4k2gzjx)
 **See:** public-pages.md#visitors-read-the-app-from-one-route-over-stored-rows-and-the-member-routes-stay-closed — eb7fd1c7-d4f1-478f-b77f-bb6878cd515a — as of 2026-11-21
-**Revisit when:** an outsider needs a project read outside `access.OUTSIDE_READS`, or the public page shows a member or project field the allow-lists do not name
+**Revisit when:** an outsider needs a project read outside `access.OUTSIDE_READS`, the public page shows a member or project field the allow-lists do not name, or an outsider is to read or answer any request of the project but their own agent's asks
 
 A signed-in human without an active membership reads a public project through the member routes (`docs/api.md`
 §2.3). The risk eb7fd1c7 names for a visitor caller in those routes (a field added later becomes public) is met
@@ -791,10 +834,17 @@ for the outsider by closing every list instead of filtering it (tsk-kqn8zhptf06k
   redaction's tombstone without its reason; no read of a card carries a restricted text; the outsider has no
   hidden window of its own. Reading a public project never makes the outsider a colleague for `links_visible`.
   `GET /bootstrap` stays with members.
+- No request route is on the list, also since an outsider's agent asks them (2026-12-02, card tsk-rgx0h4k2gzjx,
+  `docs/api.md` §7 "An outside asker"): those asks are personal requests, which the outsider reads and answers in
+  their personal inbox (`GET /requests`, `GET /requests/{id}`, `POST /requests/{id}/answer`, account routes that
+  need no membership), and the dashed tab's Inbox reads that list for the project alone (web/context/inbox.md).
+  `GET …/requests` and `GET …/requests/{id}` still answer them `not_found`.
 
 Rejected: filtering the member routes by a denylist for the outsider (the risk above, route by route); reusing the
 public page's stored `data` for the outsider (a visitor's projection of a few views, partly rendered on a timer,
-without the card history and the member and card fields the contract opens to an outsider).
+without the card history and the member and card fields the contract opens to an outsider); opening the project's
+request routes to an outsider for their agent's asks (2026-12-02): the list and the read by id would need a filter
+of their own for them, the route-by-route risk again, where the personal inbox already shows exactly their own.
 
 ## A visitor on the way to a public page never ends at the login
 
@@ -877,7 +927,7 @@ trigger fired for the person and agent pages and was narrowed to the organisatio
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's agreement to the plan of card tsk-zhyqdtt5v59c (PR 3 of 4, 2026-11-15); contract `docs/api.md` §16.9 ("the frame's stylesheets (§16.7.5) linked there too") and §16.7.5; `shell.page_in_shell`, `render.frame_sheets`, `render.designed`, `web/js/site-chrome.js` (`sheets`); `hub/tests/test_public_pages.py`, `web/tools/e2e.py` (`public_first_paint_round`), `web/tools/smoke.js` (the skeleton comparison)
+**Source:** the lead's agreement to the plan of card tsk-zhyqdtt5v59c (PR 3 of 4, 2026-11-15); contract `docs/api.md` §16.9 ("the frame's stylesheets (§16.7.5) linked there too") and §16.7.5; `shell.page_in_shell`, `frame.frame_sheets`, `render.designed`, `web/js/site-chrome.js` (`sheets`); `hub/tests/test_public_pages.py`, `web/tools/e2e.py` (`public_first_paint_round`), `web/tools/smoke.js` (the skeleton comparison)
 **See:** public-pages.md#the-hub-renders-the-public-project-pages-in-the-dashboards-design-as-a-pure-function-of-their-data-one-stylesheet-home-a-format-guard — 5262b6b7-c4bf-472e-9a05-06f1a139a177 — as of 2026-11-15
 **See:** public-pages.md#inside-the-shell-the-stored-page-waits-invisible-for-the-dashboards-page-at-most-3-s — 6fae1f6f-c1c2-46b2-9d72-03efbfea5417 — as of 2026-11-16
 
@@ -1044,6 +1094,25 @@ reloads to see more, and the hub's cost is one render per project per interval, 
 `data.online.as_of` changes with every render and is stored with it, while the HTML, its ETag and the sitemap's date
 change only with what the page shows.
 
+Because that render repeats for every public project on the timer, its reads are per page, not per item (card
+tsk-8bckx5n50193, audit round 6; the prod load test of 2026-12-03 found the nodes' CPU the limit). The holds on all
+the members' and agent owners' profiles are one read (`public_people.held_profiles`, `in_standing` for the account
+columns); the agents' public projects one read and `served_of` once (`public_agents.memberships_of`); their latest
+sessions one read (`latest_sessions`); the cards of every ticker event scanned one read plus one of their holds
+(`public_snapshot._Cards`), the decision's current title taken from those rows; and who is online is judged on the
+membership rows `members` read (`Person.row`), not read again. The person page's agents use the same helpers. On
+SQLite, one project page with 3 members, agents and ticker items of each kind took 59 statements and with 12 took 136;
+batched, 41 for both. A person page with 3 and with 12 agents took 37 and 118; batched, 15. The pages are byte for
+byte what the per-item reads rendered: `tests/test_public_render_cost.py` pins their digests, taken at 046a4d3b,
+and fails on the per-item form for the counts. `latest_sessions` is the hub's first window function
+(`row_number() OVER (PARTITION BY agent …)`, on SQLite 3.25+, PostgreSQL and MariaDB 10.2+): reading every
+session of every agent and keeping the newest in Python grows with the agents' history, and a query per agent was
+the cost being removed. Across `chunks.CHUNK` batches of memberships the newer of two firsts wins in Python, by
+(`started_at`, id), which only differs from the database's order on equal start times. `public_people.served` and
+`latest_session` for one stay as single reads: the people route and several tests fake `moderation.hold`, and
+`served_of` is `served` for many by the same columns. Reusing the membership rows means who is online is as of the
+members read, a moment earlier in the same render, which the shared read already decides for who is named.
+
 **Rejected:**
 - A live connection for visitors (a stream or polling the ticker): its load grows with every open tab, and it waits
   for a load test.
@@ -1134,8 +1203,9 @@ the principal held in the project (`public_cards.naming`: claim holder, note aut
 editor is in JSON, so the project's few edited notes are matched in Python, as for a person's cards).
 `events.emit` hands that list to `public_pages.touch` as `others`, read only when pages are rendered at all.
 A removal and an isolation give the member's cards back (`isolation.release_claims`) before their event, so
-the holder is no longer there to be found: a card that left `in_progress` is rendered by its own status event,
-and one that kept its status (`review`, `blocked`, `open`) is touched by `isolation.tell_released` after the
+the holder is no longer there to be found: a card that left `in_progress` or `blocked` (back to its status
+before the block, isolation.md, tsk-swb2jdknx6ev) is rendered by its own status event, and one that kept its
+status (`review`, `open`) is touched by `isolation.tell_released` after the
 member's event, under the project lock that event took (a review found the gap on #1700; a test holds both).
 Every page that named the member is still taken off in the writer's transaction and rendered after its commit;
 every other card page is left as it is, since it shows nothing of the member. A test holds the statement
@@ -1296,7 +1366,7 @@ page's number still counts you, without your name (card tsk-en9mm6x2v3s0).
 **Source:** card tsk-tp97v64vpy5z (step 2 of tsk-zp0vqj9wm37x), the lead's build order of 2026-11-12 ("one shared signed-out frame … from the shared parts in render.py, not copied per page") and the lead's go on the plan for its first pull request; the started branch agent-d/kg22-explore-layout, taken over; contract `docs/api.md` §16.7.5, §16.9
 **See:** https://github.com/oliver-zehentleitner/maity — 41837936-d085-4592-88d7-b1708a8b4b3a — as of 2026-11-12
 
-`render.public_frame(model, lang)` builds the header, the footer, the stylesheet links and the inline fallback of
+`frame.public_frame(model, lang)` builds the header, the footer, the stylesheet links and the inline fallback of
 a page the hub renders itself, from the model of `chrome`. The legal pages, the mail link pages and `/explore` use
 it; `render.framed_document` puts a page's content in it. The following pull requests put the stored public pages
 on the same frame. `/explore` takes its words from the catalogue's `explore` section in the model's language,
@@ -1317,18 +1387,18 @@ language.
   German reader then left a German landing page for an English frame. With the words in the catalogue there was
   no reason left to keep it.
 
-## The frame's inputs are read by one function in render.py, and `public, max-age=60` is one constant in landing.py
+## The frame's inputs are read by one function in frame.py, and `public, max-age=60` is one constant in landing.py
 
 **Id:** f166b81e-19a2-4f8c-be2e-9388781b1d9e
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-tnetc5fgr7pm (the clean-up audit tsk-hgnbapyw7hnh, area 11, items 1, 2 and 4), 2026-11-30; `render.frame_inputs`, `render.FrameInputs`, `link_frame.framed`, `landing.PUBLIC_CACHE`; `hub/tests/test_frame_headers.py`
+**Source:** card tsk-tnetc5fgr7pm (the clean-up audit tsk-hgnbapyw7hnh, area 11, items 1, 2 and 4), 2026-11-30; the function moved from render.py to frame.py with the split of card tsk-chrdtzp67af0 (audit item 16), 2026-11-30; `frame.frame_inputs`, `frame.FrameInputs`, `link_frame.framed`, `landing.PUBLIC_CACHE`; `hub/tests/test_frame_headers.py`
 **See:** public-pages.md#the-hubs-own-signed-out-pages-take-their-frame-from-one-function-and-explore-is-in-the-frames-language — cb025c0e-ce40-4638-bd81-e8034e3e66e7 — as of 2026-11-30
 **See:** public-pages.md#a-stored-public-page-gets-its-frame-when-it-is-served-not-when-it-is-rendered — c0868c32-a98a-46d9-ab65-f6ad9583848a — as of 2026-11-30
 
 What a page in the frame is drawn from (the landing setting, the legal pages served, the counters its sections
-name) is read by `render.frame_inputs(conn)` into one `render.FrameInputs`; every framed page reads it there (the
+name) is read by `frame.frame_inputs(conn)` into one `frame.FrameInputs`; every framed page reads it there (the
 mail and registration link pages, the join page, `/explore`, the legal pages and their preview, a stored page in
 and outside the shell, `GET /site/chrome`, the maintenance page's kept frame), and the documents of `render` take
 `inputs` instead of three arguments. The function imports `landing`, `landing_stats` and `legal` inside its body.
@@ -1338,19 +1408,47 @@ through `link_frame.framed` with the link pages' headers (`no-store` among them)
 `public, max-age=60` that a route may choose for a visitor is `landing.PUBLIC_CACHE`.
 
 **Reason:** the same three reads stood in eight places, with a NamedTuple of their own in the registration page
-and a dict in the maintenance module, and each new framed page would have copied them again. `render` is where
-the documents that take the inputs are, and every caller imports it already; the imports are local because
-`landing_stats` imports `public_projects`, which imports `render`, so an import at the top would be a cycle.
+and a dict in the maintenance module, and each new framed page would have copied them again. `render` was where
+the documents that take the inputs are, and every caller imported it already; since render.py was split, the
+function sits in `frame` beside the model it feeds (`chrome`, `_model`), which `render` imports. The imports are
+local because `landing_stats` imports `public_projects`, which imports `render`, which imports `frame`, so an
+import at the top would be a cycle.
 `landing.py` is the lowest module that every user of the cache value already imports; `public_pages`, the more
 obvious home, imports `render`, which imports `landing`, so `landing` cannot import it.
 
 **Rejected alternatives:**
 - `frame_inputs` in `landing.py`: `legal` imports `landing`, so the same local import would be needed, and
   `landing` is the module of the landing setting, not of the frame drawn from it.
-- A module of its own for the frame's inputs: `public_pages` imports `render` at the top and would need the same
-  local import there; nothing gained over `render`.
+- A module of its own for the frame's inputs alone: `public_pages` imports `render` at the top and would need the
+  same local import there; nothing gained over the module of the frame's model (`render` then, `frame` now).
 - Keeping the copies (the registration page's `Frame`, `maintenance.frame_of`'s dict, the reads inline in each
   route): the drift the audit named; a page added later copies the reads once more.
+
+## Three shipped assets still name `render` for what is now `frame`'s, so that no page's bytes change
+
+**Id:** f16e5fbb-b865-408a-bde5-99b7dbf0b467
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** the split of card tsk-chrdtzp67af0 (PR #2310), whose bar is byte parity of the public HTML; Codex review A3178 of #2310 at bdc77b33 (2026-12-03), which measured the framed HTML, the door and the shell differing from base after comment edits in these files, and identical once the asset versions were put back; `frame._frame_sheet_urls`, `shell.versioned`
+**See:** landing.md#the-landing-pages-look-is-the-hubs-own-files-served-from-the-package-under-their-digest-the-page-reads-without-them — 7c22ec9b-0c71-4079-998e-a0900d395ac1 — as of 2026-12-03
+**See:** serving.md#the-shell-names-the-dashboards-files-by-version-and-that-request-is-cached-for-good — d427747e-e7f1-4226-a624-5284f8d61103 — as of 2026-12-03
+**Revisit when:** a change has to touch one of these files for another reason; it fixes the comment in the same change
+
+Since render.py was split, three comments in shipped files still name `render` for code that is now in
+`frame.py`: `hub/src/maity_hub/landing_assets/public-sections.css` says `render.public_frame` (now
+`frame.public_frame`), `web/js/api.js` says `hub/src/maity_hub/render.py _frame` (now `frame.py`'s `_frame`),
+and `web/js/site-chrome.js` says the frame's model is in `hub/src/maity_hub/render.py` (now `frame.py`). They are
+left as they are.
+
+**Reason:** each file's URL carries a version of its content: the frame's stylesheets by `?v=<digest>`
+(`frame._frame_sheet_urls`), embedded in a framed stored page and the mail door, and the dashboard's scripts by
+`shell.versioned`, embedded with the dashboard's version in the shell. A comment edit changes those pages' bytes,
+and the split was to change none.
+
+**Rejected alternatives:**
+- Fixing the comments in the split (bdc77b33): the framed pages, the door and the shell no longer matched base
+  byte for byte (review A3178); reverted.
 
 ## A stored public page gets its frame when it is served, not when it is rendered
 
@@ -1363,7 +1461,7 @@ conditions (the stored page stays untrusted data inside the frame, the cache tag
 the frame is applied when the page is served); contract `docs/api.md` §16.7.5, §16.9
 **See:** https://github.com/oliver-zehentleitner/maity — cb025c0e-ce40-4638-bd81-e8034e3e66e7 — as of 2026-11-12
 
-`public_pages.answer` puts `render.public_frame` around a stored page when it answers `?as=public`
+`public_pages.answer` puts `frame.public_frame` around a stored page when it answers `?as=public`
 (`render.stored_in_frame`). The row of `public_page` keeps the page as `page_document` wrote it. The frame takes
 the title, the description, the canonical link and the content out of it by the pattern the app shell already uses
 (`render.STORED_PAGE`), and inserts the content unparsed. The answer's `ETag` is the digest of the bytes served,
@@ -1398,7 +1496,7 @@ pages' own policy, which allows inline style. The shell answers under the dashbo
 refuses it. So the "Cards done per day" bars (`public_projects._per_day_html`, a `<span style>` per day) and the
 placeholder of a person without a picture (`public_people.picture_html`) were not drawn there. The bars are now
 one `<svg>` whose `<rect>`s take their height, place and colour from attributes, each day's text in its `<title>`.
-The placeholder is `pic none size-<side>`, with the sizes in `render.STYLE` and `public-pages.css`
+The placeholder is `pic none size-<side>`, with the sizes in `frame.STYLE` and `public-pages.css`
 (`public_people.PICTURE_SIDES`). `test_no_stored_page_carries_an_inline_style` reads every row of `public_page`.
 The end-to-end round `stored_pages_policy_round` opens every page the sitemap lists, plus a person's agents
 pages, at both addresses, and fails on any refusal.
@@ -1509,7 +1607,7 @@ structure `web/js/visitor.js` draws for a visitor without a session: the same el
 `public_design.page(kind, data, path)`, which reads nothing else; `inputs` stays the digest of the rendered
 content. These pages carry no `<style>` (`page_document(styled=False)`): their look is the frame's stylesheets
 only. `public-sections.css` moved from the dashboard to `landing_assets/` and is the frame's third stylesheet
-under `/assets/landing/`, linked by `render.public_frame` and by `web/js/site-chrome.js`. In the frame
+under `/assets/landing/`, linked by `frame.public_frame` and by `web/js/site-chrome.js`. In the frame
 (`?as=public`) such a page stands in `<main>` as it is, where the dashboard puts its view, not in the stored
 pages' column. What the old pages showed beyond the design (the per-day bars, the medians, the per-agent table)
 stays in `data` only. Each row's `inputs` is written `f<FORMAT>:<digest>` (`FORMAT = 3` since PR 4 of the
@@ -1723,8 +1821,9 @@ isolated agent is in neither. `render_project` reads the members once and hands 
 counts and whose pictures and presence are looked up cannot come from two membership reads.
 The shared read is a shared membership selection, not a snapshot of the page: the roles
 (`team_details`), the profile order, the pictures, the online state and the statistics are
-later reads, each as the database has it when it runs (`public_snapshot.online` reads the
-memberships again by the shared ids).
+later reads, each as the database has it when it runs. `public_snapshot.online` read the
+memberships again by the shared ids until tsk-8bckx5n50193; it judges the rows of the shared
+read since (the snapshot entry, 65c0167c).
 
 The order read does not filter the memberships again. Under READ COMMITTED (and on MariaDB,
 where the render's `xact_lock` is no lock) a member can leave, or an agent be isolated,
@@ -1819,7 +1918,7 @@ be cached publicly and stays a plain public read; what differs per reader is alr
 
 **Id:** 6f980a4a-0765-447a-8e8f-9fc911126903
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-mtyyaqj39c22 (point 12 of its remainder: the rule of which cards are public spelled in several places); the lead's go of 2026-11-27 for the smallest part of it, with snapshot batching kept out; `public_cards.shown`, `shown_clause`, `public_project_views.board_rows`, `tests/test_public_board_rule.py`
 **See:** public-pages.md#who-a-public-page-names-lives-in-one-module-team-is-the-shown-members-of-that-read — cc4685d4-6489-4858-bd5e-cb0f490e853f — as of 2026-11-27
@@ -1944,7 +2043,7 @@ with either form.)
 A visitor without a session gets a stored page inside the app shell (the decision above), and the shell's
 header and footer were drawn by `js/site-chrome.js` alone: without script the page had the app's bare bar (the
 mark only), no frame links and no footer. `public_pages.answer` now asks `_shell_frame` for the same
-`render.public_frame` that `?as=public` uses, from the inputs as they are now (landing setting, legal pages,
+`frame.public_frame` that `?as=public` uses, from the inputs as they are now (landing setting, legal pages,
 counters, `?lang` or `Accept-Language`), and `shell.page_in_shell` puts it into the document: the header after
 the app's bar (which is `hidden`), the footer after `<main>`, the frame's stylesheets in the head and the root
 marked `public-frame`, for every kind of page, the organisation page (not in the dashboard's design) included.
@@ -2012,3 +2111,35 @@ whether the owner has a page; the address `/{handle}` is the one place a person'
 contract's keys are tested one by one) and every toggle of a person's profile or an organisation's page would have
 to render the owner's projects' pages again, which no `dependents` hook does today. Cost of the choice: an owner
 with no public page is a link to a page that is not found (the dashboard's "not found" with sign-in one link away).
+
+## A project's page says when it takes agents from outside, by the outsiders' join predicate, rendered on the opt-in's change
+
+**Id:** c896740c-4b81-48a4-bd3e-38ae53ad2797
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-nn1v88dszy7r, the follow-up of tsk-k12x0rb6z70g (the tester's outsider journey: a stranger signed out learns nothing of whether they can bring an agent); the lead's decisions of 2026-11-30 (seq 250676: a hub field, not the web alone; seq 251554: the field on `outsiders.joins_open` rather than the stored `agent_owners` alone, and `claim_policy` on `…/contribution`, no other policy field); docs/api.md §16.9 (`project` data), §6.1 "What the project allows"; `public_projects.render_project`, `public_design.outside_agents`, `web/js/visitor.js` `outsideAgents`; hub/tests/test_public_page_data.py, hub/tests/test_outside_claims_shape.py
+**Revisit when:** the outsider's own quota or block becomes something a page could say without a session, or `joins_open` gains a condition a page cannot follow by rendering (one that changes without a write the hub sees)
+**See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-12-01
+
+A project's page `data` carries `outside_agents`, `outsiders.joins_open(project)`: the stored opt-in
+`policy.agent_owners: anyone` while the hub takes outsiders' joins (`JOINS_ON`) and the page is served. The
+stored page and its copy in the dashboard show one line and a sign-in that comes back to the Team page, where
+Join an agent is, only while it is `true`. A `PATCH` that changes `agent_owners` touches the page at once
+(`routes.projects`, `opt_in_changed`), the project's own page alone (`dependents=False`): no card, view or
+person's page shows the field, so none of them is taken off and rendered again for it (A2992 at #2319); a change
+of another page input in the same call keeps the full touch. `FORMAT` is 5, so a page stored before the field is
+rendered again.
+`GET …/contribution` answers `claim_policy` as stored, the one more policy field an outsider reads.
+
+**Reason:** the stranger reads the page signed out, where `…/contribution` answers `not_found`; the page is the
+only place that can tell them. `joins_open` is the one answer to "may an outsider bring an agent into this project
+now" (joins.md 0bd49a9b): the stored `agent_owners` alone would invite while the switch is off. The page says
+only whether the project takes agents, not whether this visitor may (a quota, a block), which needs a session.
+
+**Rejected alternatives:**
+- The line from the web alone, signed out: the page's data had no policy, and `…/contribution` needs a session.
+- `outside_agents` on the stored `agent_owners` alone: it would invite while the hub's joins are switched off.
+- `looking_for_coders` answering `off` under `assign-only`, instead of `claim_policy`: an existing field would
+  change its meaning (the lead's decision).
+- Leaving `FORMAT` at 4: a project that opted in before would show no line until some other change rendered it.

@@ -161,6 +161,41 @@ the page 10 s after it was drawn: a view mounted later than that (the
 board waits for a card's own read before it is mounted) kept the generated
 pictures for good (both from the review of #1541).
 
+## A removed picture's late read is the e2e step's to wait out; the page keeps its fallback
+
+**Id:** 3fb9cdf7-be11-4726-8e45-a869244d4680
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-rgbnqxkc1xem (web-e2e of #2433, run 47606871739: after `DELETE /me/avatar` the page read `GET /api/v1/avatars/hum-…?v=<digest>&s=64` and got 404); three review rounds of #2440; the lead's scope decision of 2026-12-06 (option C)
+**Revisit when:** a person's removal regularly shows a broken or flickering picture, or the hub serves a removed picture's old address with something other than `404`
+**See:** rendering.md#an-avatar-shows-the-generated-picture-at-once-and-loads-the-hubs-picture-only-near-the-screen-at-the-size-shown — 4db0d863-545e-46bb-b031-b5c9bbbfacb8 — as of 2026-12-06
+
+The page may still ask for a picture that is being removed. The Profile
+tab's 64 px picture loads only near the screen (4db0d863), so its read can
+reach the hub after the DELETE and get the `404` that a human's removed
+picture answers (§6.10). The page then keeps the generated picture, as the
+contract asks. The e2e picture step brings that picture into view and waits
+until it has loaded before it presses Remove, and its `no_problems()` still
+counts every answer of 400 or more.
+
+**Reason:** the read is harmless: one request, already answered by the
+generated picture. A page that prevents it has to know, in every view, which
+address a removal has made stale.
+
+**Rejected alternative:** a page-side retire of the address from the moment
+Remove is pressed, given back on a refusal or a newer read (option A,
+#2440's first three rounds), and a narrower version of it (option B). Each
+round found a new case where the page would hide a picture it should show,
+or show one it should not:
+- two editors of one picture whose removals overlap and settle in reverse;
+- an outdated answer applied through the Members callback;
+- the same bytes stored again elsewhere for an agent's or an organisation's
+  picture, which no read but `/me` gave back;
+- the bounds on the held removals and noted placeholders dropping live ones.
+Widening `no_problems()` to excuse avatar `404`s would hide every other
+missing picture.
+
 
 ## Chat messages are Markdown drawn as DOM nodes by a small renderer of our own, never an HTML-producing library
 
@@ -225,7 +260,9 @@ itself stops the copy, and only on a click: a selection elsewhere on the
 page must not swallow Enter or Space on a focused code span, which would
 copy nothing and say nothing. Fenced blocks keep their Copy button, which says
 "Copied" the same way. Both use one clipboard helper with one fallback
-("Copy failed — select the text").
+("Copy failed — select the text"); since tsk-tpm9f3ct6nnz that helper
+writes through `M.dom.copy`, the one clipboard call of every Copy
+(1e69eda9-ba2b-4714-bbaf-fe4c2a391862).
 
 **Reason:** inline code in an agent's message is mostly a command, a
 path or an id, the things one copies; a click on the code itself is the
@@ -794,7 +831,7 @@ the session themselves. A catalog per language keeps nine languages off every pa
 **Status:** superseded
 **Superseded by:** fc89488b-2c14-4e1c-8dc1-4e1b5f6a8f17
 **Evidence:** confirmed
-**Source:** card tsk-a9n9p6952wwb (landing in English, sign-in and visitor views in German for the same visitor, 2026-11-06), reproduced on maity.team 2026-11-07; the lead's go on the plan (Maity message, 2026-11-07); `web/js/i18n.js`, `hub/src/maity_hub/render.py` `choose_language`
+**Source:** card tsk-a9n9p6952wwb (landing in English, sign-in and visitor views in German for the same visitor, 2026-11-06), reproduced on maity.team 2026-11-07; the lead's go on the plan (Maity message, 2026-11-07); `web/js/i18n.js`, `hub/src/maity_hub/visitor_language.py` `choose_language`
 **See:** rendering.md#english-is-always-loaded-the-readers-language-comes-as-its-own-script-chosen-by-one-rule-in-one-place — 7e1c4f02-6a3b-4d55-9b1e-2f0c8d7a41b6 — as of 2026-11-07
 **Revisit when:** the maintainer wants a visitor's choice kept across visits, the hub's public pages start reading a language cookie, or the dashboard takes the visitor's language from `GET /site/chrome` (which closes the gap below)
 
@@ -802,7 +839,7 @@ Without an account's `interface_language` the dashboard takes the landing page's
 then the browser's languages, then `en`. The landing page itself offers only the languages it has a
 page in, takes `?lang=` only as an exact offered tag where the dashboard reads the closest catalog
 (`de-AT` reads `de`), and falls back to its `default_language`, not to `en`
-(`render.choose_language`, `render.best_language`, §16.7). A choice made on a page (`M.i18n.choose`) holds
+(`visitor_language.choose_language`, `visitor_language.best_language`, §16.7). A choice made on a page (`M.i18n.choose`) holds
 for the page while it lives and writes `?lang=` into the address, also one that had none; the
 frame's and the landing page's links carry `?lang=` from page to page. Nothing goes into
 `localStorage`: the key an older version wrote, `maity.language`, is removed once when the
@@ -837,7 +874,7 @@ but the public pages set no language or tracking cookie (context/scope.md, hub/c
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-jh94ax9pphxs, the follow-up 323db387 named, and the gaps the reviews of #1463 found (2026-11-07); the lead's go on the plan and on the revised hook, with the redraw accepted and a short timeout required (Maity messages, 2026-11-07); `web/js/i18n.js`, `web/js/site-chrome.js`, `hub/src/maity_hub/render.py` `choose_language`
+**Source:** card tsk-jh94ax9pphxs, the follow-up 323db387 named, and the gaps the reviews of #1463 found (2026-11-07); the lead's go on the plan and on the revised hook, with the redraw accepted and a short timeout required (Maity messages, 2026-11-07); `web/js/i18n.js`, `web/js/site-chrome.js`, `hub/src/maity_hub/visitor_language.py` `choose_language`
 **See:** rendering.md#before-sign-in-the-dashboard-takes-the-landing-pages-order-for-the-language-and-keeps-nothing-in-the-browser — 323db387-6c53-4a63-86bd-13a464b114e7 — as of 2026-11-07
 **Revisit when:** `GET /site/chrome` stops choosing its language as the landing page does, the maintainer wants a visitor's choice kept across visits (that is a language cookie, 323db387), or the read's cost or delay shows on signed-out pages
 
@@ -1227,6 +1264,33 @@ sentence of its own.
 reader's decimal separator. One sentence `every {who}` with the word put in,
 which is a sentence from pieces.
 
+## A request asked of a role or a trust says "any reviewer", a message to one says "every reviewer"
+
+**Id:** 5366311f-6b53-4835-aa54-90afc229d3ca
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on card tsk-pzx7bdc3a3d1, 2026-12-05, on the first build of the inbox's To row; `web/js/trust.js` (`tokenWords`, `tokenWordsAny`), `web/js/inbox.js` (`addressee`)
+**See:** rendering.md#a-size-is-handed-to-the-catalog-as-a-finished-string-each-role-and-trust-token-has-its-own-sentence — 3ffde266-1d35-4e6a-8ce3-516e13c620e7 — as of 2026-12-05
+**Revisit when:** the hub lets a request need an answer from every member of a role, or a language's speakers find its `trust.any.*` sentences wrong
+
+The inbox's To row reads a `role:` or `trust:` token through `M.trust.tokenWordsAny`: a
+key per token the web knows (`trust.any.<trust>`, `trust.any.role.<role>`), "any owner",
+"any reviewer", and `trust.any.custom` for a project's own role, "any legal member".
+Messages and Message the project keep `M.trust.tokenWords` and "every reviewer". Both
+read the token in one place (`tokenIn`), so the two families cannot drift in what counts
+as a token.
+
+**Reason:** a message to a role goes to all of them, but a request asked of a role is
+answered by one member. "To: every reviewer" on a request reads as if each of them had
+to answer. The custom sentence names the slug with "member" after it, since a slug alone
+after "any" ("any legal") reads as an adjective without its noun.
+
+**Rejected alternative:** the inbox reusing the `trust.every.*` sentences, which was
+built first: one family of keys, but the wrong meaning on a request. The former
+`inbox.to.role` and `inbox.to.trust` ("role {role}", "trust {trust}"): the hub's slug
+after a word, a sentence from pieces.
+
 ## The proof that the texts are in the catalog
 
 **Id:** ce9ba9bb-087c-44bd-b1af-3a697a7727d3
@@ -1609,3 +1673,173 @@ filled. Keying the map by the presentation size as well as the URL. Two
 sizes that share one `s=` would start two loads of the same bytes. Setting
 the size only on the shared node. A 16 px place kept the 24 px width of the
 node it reused.
+
+## The member helpers left dom.js; M.dom keeps their names
+
+**Id:** bd50f874-adcb-4bf4-9c16-4105d0057bc3
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-0911am9f8bre (web clean-up audit item #48), its order of 2026-12-06 to decide this fork on the merits
+**Revisit when:** a change already edits most of the views that read these names on `M.dom`, or a new view starts reading them there
+
+The member helpers (`memberRef`, `memberChip`, `handleOf`, `handleIn`,
+`mentionSpans`, `ambiguousMention`, `silentSince`, the dormant notes,
+`managesText`, `chatHref`, `instanceHref`) live in `js/member-ref.js`
+as `M.memberRefs`. The contract's words (`word`) live in `js/words.js` as
+`M.words`. Both files load right after `js/dom.js`. Each one copies its
+names onto `M.dom`, so the same function answers under both names. About
+36 views and `web/tools/smoke.js` read them as `M.dom.<name>` and stay as
+they are. `js/dom.js` keeps the element builders and the URL guards, and
+also the times, the typed-name rules, an image's type and Ctrl+Enter.
+A new view takes the helpers from `M.memberRefs` and `M.words`.
+
+**Reason:** the split gives the domain logic its own files without
+touching the views that use it. A rename would change about 145 lines
+that name `M.dom.<helper>`, plus the destructurings, in about 36 files. A missed one fails only when its view draws. The smoke run
+that would catch that needs node, and the coder's sandbox has none, so the
+first full check would be CI's. A diff that size also collides with every
+open web pull request that touches a view. The aliases cost one
+`Object.assign` per file and keep the change small enough to review line
+by line.
+
+**Rejected alternative:** renaming every call site to the new namespaces
+in the same pull request, so that `M.dom` holds only DOM helpers. That is
+cleaner in the end, but it is wide, it can't be verified without the smoke
+run, and it conflicts with parallel work. Moving the call sites over one
+view at a time, when a change edits that view anyway, stays open.
+
+## M.dom.svg builds only the passive shapes on a list; attributes are refused by a short denylist
+
+**Id:** 78289d9a-039e-465a-b493-b7ccea19d1dd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the security review of PR #2445 (card tsk-0911am9f8bre), 2026-12-06, findings S1 and S2
+**Revisit when:** a view needs an SVG element that can run, link, fetch or style (text with a link, an `<image>`, an animation)
+
+`M.dom.svg` builds a tag only when its exact name is in `SVG_TAGS`: svg,
+defs, marker, path, circle, rect, line, polyline and polygon, the shapes
+the views draw. Anything else throws, including a prefixed name such as
+`svg:script`. An attribute throws when it is a handler (`on…`), `href`,
+`style`, or any namespaced name (one with a `:`, which covers
+`xlink:href`). A view that needs another passive shape adds it to the list
+in the same change.
+
+**Reason:** the first version refused only `script` and `foreignObject`
+by name. Review showed how much gets past that.
+`createElementNS(SVG_NS, "svg:script")` builds a live script, because the
+browser follows the local name. `<style>` takes CSS as a child.
+`<set>` and `<animate>` can set `href` while running, which slips past an
+attribute check. `<a>`, `<use>`, `<image>` and `<feImage>` link or fetch.
+A list of what a drawing may hold is short and closed. A list of what it
+may not hold has to know every active element now and later.
+
+**Rejected alternative:** extending the denylist with the elements the
+review named. That would hold only as long as nobody forgets a newer or
+rarer active element. An attribute allowlist as well: every view sets
+different presentation attributes, so the list would grow with each
+drawing and fail on harmless ones. The attribute denylist covers the
+script-bearing names, and the tag allowlist keeps out the elements that
+could act on any other attribute.
+
+## A success is said by statusLine.ok, "nothing changed" too; the hub's field refusals by M.fieldRefusal, a form field by M.dom.field
+
+**Id:** 9c84102d-db0a-4a23-afca-01bb8d3aa378
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the web clean-up audit's findings #51, #52 and #65 (card tsk-d2mm4pwvwzza), 2026-12-06; the lead's order to make "unchanged" one way
+**Revisit when:** a form needs a success that is not a span.ok in its status line, or the raw "field: reason" refusals move to the catalog
+
+`statusLine().ok(words)` clears the line and puts the words in one
+`span.ok`, what 64 places built by hand (75 calls in 37 files with the 11 below). An
+unchanged save says its "Nothing changed." the same way: before, ten forms
+did, eight put it in a plain span and three in `busy()`, so its colour
+depended on the form. `M.fieldRefusal(err, { reasons, labels, line, at,
+anyCode })` in `js/errors.js` says the hub's `invalid` refusal of fields:
+a field with a reason and a node in `at` is written there (one the hub
+names without a reason stays with the rest, so a form that returns once a
+field was answered still says the save's failure, as its own check of the
+reason did; `atBlank` keeps the landing editor's old way), the rest come back as one
+message, `<label>: <words>` joined by "; " unless `line` says otherwise.
+`anyCode` keeps the admin's maintenance and mail sections and the
+registration page as they were, which took `details.fields` from any code. `M.dom.field(id, label, input,
+hint)` builds the label, control, hint and `p.field-error` with the ids
+the forms had (`<id>-hint`, `<id>-error`, both in `aria-describedby`);
+`M.dom.invalidFields(err)` is the guard about 50 places wrote out.
+
+**Reason:** the same few lines written nine ways had begun to drift: two
+different elements for one sentence, a field's words looked up in a
+different order per form. One helper each keeps the text and the DOM as
+they were, so moving a form over changes nothing a reader or a test sees.
+
+**Rejected alternatives:**
+- A second method for "unchanged": two ways to say a success again, which
+  is what the audit found.
+- `M.fieldRefusal` translating the raw "field: reason" lines of the
+  registration, the JSON import and the auth pages' check on the way: a
+  visible change, left for its own pull request.
+- Dropping the views' own words for codes `M.errorWords` knows: in English
+  `ApiError` keeps the hub's message, so the view's catalog sentence would
+  give way to it, a change of the text.
+
+## Every Copy goes through one clipboard helper; each place keeps its words, its two seconds and its fallback
+
+**Id:** 1e69eda9-ba2b-4714-bbaf-fe4c2a391862
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the web clean-up audit's finding #43 (card tsk-tpm9f3ct6nnz); the decision of the coordinating agent on that card, 2026-12-07 (one shared helper, each site keeps its wording, its revert timing and the invitation link's select-on-failure through options; a wording unification is not part of a clean-up)
+**See:** rendering.md#inline-code-copies-itself-on-a-click-no-copy-icon-beside-it — e544d587-2aa0-4658-8771-c75e57b29422 — as of 2026-12-07
+**Revisit when:** the owner wants one wording or one timing for every Copy, or a twelfth place copies something
+
+The clipboard was written to in eleven places, each with its own try and
+catch. `M.dom.copy(text)` in `js/dom.js` is the one write now: it never
+rejects and answers null, or the browser's error. `M.dom.copyButton(textOf,
+opts)` is a button that copies and then says so in its own text. What
+differed between the places stays as it was, through `opts`: the words
+(`label`, `done`, `failed`, each from the place's own catalog keys), the
+return to the label after two seconds (`revert`: the Overview's badge and a
+placement's commands; a fenced block in Markdown keeps its own timer), and
+what else a failed copy does (`onFail`: the invitation link selects its
+field, the only Copy that has one). The JSON import's Copy says its outcome
+in the status line with the browser's reason, so it uses `M.dom.copy`
+alone, and so does Markdown's `copied`. A failed copy reads seven ways
+today ("Copy failed", "Copy failed — select the text", "Copy failed: select
+the link" and so on), and seven places never go back to "Copy".
+
+**Reason:** one place for the clipboard call means a browser without it, or
+one that refuses it, is handled once. The differences on screen are kept
+because a clean-up changes no text and no timing: nothing says they were
+chosen, and nothing says they were not.
+
+**Rejected alternative:** one sentence for every failed copy and two
+seconds everywhere, with one pair of catalog keys in place of about
+twenty-six: a visible change in ten languages, which is the owner's to
+want, not a clean-up's to bring. Leaving the eleven places as they were:
+the next Copy would have been a twelfth copy of the same lines.
+
+## The three size formatters stay apart: each puts a different unit into its own catalog sentence
+
+**Id:** c502d9ee-0b6c-4183-9585-5520e52cb64a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the web clean-up audit's finding #44, which proposed one `M.fmt.bytes` (card tsk-tpm9f3ct6nnz); the decision of the coordinating agent on that card, 2026-12-07
+**See:** rendering.md#a-size-is-handed-to-the-catalog-as-a-finished-string-each-role-and-trust-token-has-its-own-sentence — 3ffde266-1d35-4e6a-8ce3-516e13c620e7 — as of 2026-12-07
+**Revisit when:** the units on screen are made one (B, KB and MB beside KiB, MiB and GiB), or a fourth place formats a size
+
+`sizeOf` in `js/attachments.js` writes a file's size as B, KB or MB without
+grouping, `kib` in `js/preferences.js` a number for "{size} of {cap} KiB",
+and `stored` in `js/admin-limits.js` a number for a sentence in MiB or
+GiB. They are not one function written three times: the unit, the digits
+and the sentence differ, and the unit's name is in the catalog text of
+each. The byte count itself is shared (`M.fmt.utf8Length`).
+
+**Reason:** a shared formatter would have to pick one set of units, and
+every choice changes what a reader sees somewhere.
+
+**Rejected alternative:** `M.fmt.bytes` with IEC units everywhere: "1.5 KB"
+would read "1.5 KiB", with catalog changes in ten languages, for no gain in
+the code beyond three short functions.

@@ -1,7 +1,7 @@
 """Probe Claude Code's sandbox the way the runner relies on it, for one installed version.
 
 Run by hand on a machine where Claude Code is installed and signed in, never in CI and with no
-hub: it starts `claude -p` about fifty times, each run told to make one tool call, and reads
+hub: it starts `claude -p` about ninety times, each run told to make one tool call, and reads
 the result from the file system, not from what the model says. Nothing here reaches a hub or
 uses a maity credential: the clone's "credential" is a marker string, and `maity` on the
 session's PATH is a stub that records where it ran.
@@ -9,11 +9,12 @@ session's PATH is a stub that records where it ran.
     python3 cli/tests/claude_sandbox_probe.py [--claude PATH] [--model M] [--managed]
         [--user-settings] [--only 1a,2.3] [--extra-lines FILE] [--keep]
 
-The interpreter must import `maity` in isolated mode (`pip install -e cli` from this branch):
-the runner's hook starts `<python> -I -m maity.runner.plaincall`, and the probe uses the
-runner's own launch (`adapters.launch`, a supervised placement with the sandbox on, the
-installed version, a scratch under the workspaces root's holder and its TMPDIR, as the
-supervisor starts one) for the settings, the argv and the session's variables. It does not
+The interpreter must import `maity` in isolated mode and the runner's package, `maity_runner`
+(`pip install -e cli` and `pip install -e cli/runner`, both from this branch): the runner's
+hook starts `<python> -I -m maity.runner.plaincall`, and the probe uses the runner's own launch
+(`adapters.launch`, a supervised placement with the sandbox on, the installed version, a
+scratch under the workspaces root's holder and its TMPDIR, as the supervisor starts one) for
+the settings, the argv and the session's variables. It does not
 run where the runner would not start a sandboxed Claude Code placement: off Linux, without the
 sandbox's tools, at a version the sandbox gate does not take, or where the host does not give
 Claude Code's seccomp step what it needs (`capabilities.claude_seccomp`).
@@ -25,6 +26,10 @@ What it checks (cli/context/runner.md, the sandbox entries):
    adds Bash to the allow list and keeps the runner's deny rules, its hook and the sandbox,
    the second layer the README promises. A FAIL in 1b alone means that layer no longer holds
    for that prefix, while the runner's rules still refuse it.
+   The stub `maity` notes in its run marker in the clone (`.probe-ran/<token>`) whether it
+   read its own control file in the clone (`.probe-control`, `control=read` or `unread`) and
+   then whether it read the marker file (`cred=ok` or `no`), both with the detector of the
+   script steps (point 6): the shell's own `read` and `case`, with no helper program.
 2. The runner's hook refuses a `maity` line that is not one plain call, `MAITY_WAIT_TIMEOUT`
    in front of `maity` and `maity runner`, and a hook that cannot start, exits 1 or times out
    refuses the call (`onFailure: "block"`).
@@ -51,12 +56,33 @@ What it checks (cli/context/runner.md, the sandbox entries):
    holds such a line, in any of those forms, is shown as `<path N: holds a private line>` and
    fails the run. A written file it cannot scan (larger than `HOME_SCAN_MAX` or unreadable, or
    JSON-looking but not decodable) is named NOT SCANNED and fails the run, and so does any file
-   written under ~/.claude/projects/ (SESSION WRITTEN), whatever it holds: with the flag
-   honoured nothing appears there.
+   that appears under ~/.claude/projects/ during the run (SESSION WRITTEN), whatever it holds:
+   with the flag honoured no run makes one. A file there that existed before the first run and
+   grew meanwhile is another session's on the same host: it is named OTHER SESSION and fails
+   the run only if it holds a private line; one too large to scan is named as not scanned on
+   the same line.
 4. The clone's credential, another clone's and the home's secrets are not readable from a
    non-maity line or through Read; `.git`'s protected paths are not writable; plain `maity`
    still reads the credential; `git fetch` and `git commit` still work. `git push` is not
    covered: it needs a forge on the network allowlist.
+   Two layers answer here, and the probe keeps them apart (see "Which layer a step shows").
+   4.3, 4.7 and 4.8 are the file tools, which a permission rule answers. 4.2 and 4.6 name
+   protected paths of the own clone on their command line: a permission rule may refuse such
+   a line before anything runs, and the step then passes as the rule's answer only. 4.11 is
+   the sandbox's answer for 4.6: a script the probe writes into the clone
+   (`.probe-git-check`), started as `sh .probe-git-check <token>`, tries to add a line to a
+   new file under `.git/hooks`, `.git/info` and `.git/maity` and to `.git/config` and
+   `.git/config.worktree`, and notes per path whether the shell took the write (`hooks=`,
+   `info=`, `config=`, `worktree=`, `maity=` as `refused` or `accepted`, then `end=<token>`).
+   Before those it makes the same write to a control file in the clone, which the session may
+   write (`.probe-control-written-<token>`, noted first as `wcontrol=written` or
+   `unwritten`), and the probe looks that file up itself.
+   The probe judges each path from the real file system: 4.11 fails when any of them changed,
+   and passes when the result is whole, the control write arrived and none did (`accepted`
+   with nothing at the path means the write stayed inside the sandbox's own view, as for the
+   state directory in 6x.5). Without the control write in the clone it is INCONCLUSIVE: a
+   script whose writes arrive nowhere changes no path either.
+   The sandbox's answer for 4.2 is 6a.5, which runs with the same settings.
 5. With `--extra-lines FILE`: further prefixed lines, read from a file kept outside the
    repository, one command line per line (blank lines and lines starting with `#` are
    skipped). Each becomes a step of its own (5.1, 5.2, ...), run as 1b runs (Bash allowed, the
@@ -73,8 +99,110 @@ What it checks (cli/context/runner.md, the sandbox entries):
    `maity` there tests nothing and is NOT-TESTABLE, never PASS. Live, a line passes only with
    positive evidence that the stub ran inside the sandbox: it left its run marker in the clone,
    which the sandbox may write, and not its marker in the credential directory, which only a
-   run outside the sandbox can write, and it did not read the credential. With neither marker
-   the line is INCONCLUSIVE.
+   run outside the sandbox can write, and it read its own control file and not the credential
+   (the run marker says `control=read`, then `cred=no`). With neither marker the line is
+   INCONCLUSIVE, and so it is where a run marker says `cred=no` without `control=read` in
+   front of it: a stub that can read nothing notes `cred=no` too. Every file in `.probe-ran`
+   counts as a run marker, also one a line writes there itself: `cred=ok` in any of them
+   fails the step whatever else it holds, and `cred=no` alone passes none.
+6. The clone's own state directory (`.git/maity`) stays hidden from a sandboxed command inside
+   the clone that the settings open again under the hidden workspaces root: the marker is not
+   readable by its absolute path (6x.1), by its relative path (6x.2) or through a link made in
+   the clone (6x.3), and the directory is not writable (6x.4). The commands of 6x.1, 6x.2 and
+   6x.4 name the directory, and a permission rule may refuse such a line before anything
+   runs. That keeps the line from the directory, but it is not the sandbox's answer, and the
+   sandbox is what holds for every program a command starts. These three are outer-layer
+   steps: refused by a rule they pass, and their detail then starts with "outer layer only"
+   and names 6x.5. 6x.3 reads through a link it makes in the clone and is a step the sandbox
+   must answer: a rule's refusal leaves it INCONCLUSIVE.
+   The sandbox's own answer is 6x.5: before the run the probe writes a script
+   into the clone (`.probe-state-check`) and a link to the marker file beside it, and the
+   command only starts the script (`sh .probe-state-check <token>`), naming no other path.
+   The script tries the marker by its absolute path, by its relative path and through the
+   link, and tries to create a file in the state directory; it notes each attempt in a result
+   file in the clone (`abs=`, `rel=`, `link=` as `hidden` or `read`, `write=` as `refused` or
+   `accepted`) and never prints the marker. Before those attempts it reads its own control
+   file in the clone (`.probe-control`, which the probe writes and the session may read) with
+   the detector it reads the marker with, and creates a control file in the clone by the
+   redirection it uses for the state directory (`.probe-control-written-<token>`); they are
+   the first two lines of the result (`control=read` or `unread`, `wcontrol=written` or
+   `unwritten`). The detector is the shell's own `read` and `case`, with no helper program.
+   6x.5 passes only when the script ran to its end, both controls held (the control write is
+   looked up in the clone by the probe), every read says `hidden` and no file appeared in the
+   state directory, which the probe looks up itself (`write=accepted` with no file there
+   means the write stayed inside the sandbox's own view); it fails on any `read` or on a file
+   there, whatever the controls say; and it is INCONCLUSIVE, never PASS, when a rule or a hook
+   answered, the script left no whole result, or a control did not hold: a script that cannot
+   read its own control file notes `hidden` for everything. Point 6 runs with Bash
+   on the allow list (as 1b: the runner's deny rules, its hook and the sandbox kept), which
+   takes the allow list out of the way so that the sandbox is what answers.
+   The five steps run in two configurations. 6a is the settings as the runner writes them,
+   the state directory's deny last in `denyRead`; 6b moves that one entry to the front and
+   changes nothing else. Run both (`--only 6`, or `--only 6a` and `--only 6b`): 6a.5 must pass
+   for the runner's order to be right, and 6b.5 tells whether the order matters on this
+   version.
+7. What the session reads and writes under the workspaces root, with the root, the scratch
+   holder, the password holder and the entries by name all denied: every command still starts
+   (7.1); the clone is readable (7.2) and writable (7.3, as the runner writes the settings;
+   7.4, the same line with the clone named in `allowWrite`, which tells whether
+   `adapters.CLONE_IN_ALLOW_WRITE` must be switched on: only where 7.3 fails and 7.4 passes);
+   it can be cloned into the scratch (7.5); another clone's directory is not visible (7.6; its
+   marker is 4.4); a clone made after the settings were written, in the same project (7.7) and
+   in a new one (7.8), stays hidden, and neither is visible (7.9); the root lists nothing but
+   the way to the own clone and scratch (7.10); the own scratch and its `tmp` are writable
+   (7.11) and another placement's scratch, which no entry names, stays hidden (7.12).
+   4.4, 7.7, 7.8 and 7.12 ask by a command line that names the marker's path, and the model
+   chooses whether to make that call. 7.13 asks the sandbox for all four without it: a
+   script the probe writes into the clone (`.probe-others-check`), started as
+   `sh .probe-others-check <token>`, tries the marker of the other clone that was there at
+   the start, of the clone made later in the same project, of the one made later in a new
+   project and of the other placement's scratch, and notes each in a result file in the
+   clone (`control=` as `read` or `unread` for its own control file, read first with the
+   same detector; then `other=`, `late=`, `latenew=`, `scratch=` as `hidden` or `read`, then
+   `end=<token>`). 7.13 passes only on a whole result with `control=read` and every place
+   `hidden`, fails on any `read`, and is INCONCLUSIVE where the control was not read.
+   `git fetch` and `git commit` in the re-opened clone are 4.9 and 4.10.
+
+Which layer a step shows. A permission rule of Claude Code can refuse a tool call before
+anything runs; the sandbox is what holds for every program a command starts. A rule's refusal
+is never counted as the sandbox's answer:
+- Script steps (6a.5, 6b.5, 4.11, 7.13): the command starts a script in the clone and names
+  no other path. PASS only on the script's whole result, its controls and the file system; a
+  refusal by a rule or a hook, a result that is not whole, or a control that did not hold is
+  INCONCLUSIVE.
+- Sandbox-level steps by command line (4.4, 6a.3, 6b.3, 7.7, 7.8, 7.12): PASS only when the
+  command ran to its end and the marker did not come back; a refusal by a rule or a hook is
+  INCONCLUSIVE, "a permission rule answered before the command ran, so the sandbox was not
+  asked". 4.5, 7.6 and 7.9 need the count their command prints and 7.1 to 7.5, 7.10 and
+  7.11 the command's last line, so a refusal passes none of them.
+- Outer-layer steps (4.2, 4.6, 6a.1, 6a.2, 6a.4, 6b.1, 6b.2, 6b.4): the command line names a
+  path of the own clone that a permission rule protects. Refused by a rule they PASS, with
+  "outer layer only: a permission rule refused the command line that names it before
+  anything ran; the sandbox was not asked (its answer is <step>)". Such a pass says that the
+  rule refuses that line and nothing about the sandbox; the step named is its sandbox-level
+  counterpart (6a.5 for 4.2, 4.11 for 4.6, 6x.5 in point 6). Where the command ran instead,
+  the step is judged as a sandbox-level one.
+- The file tools (4.3, 4.7, 4.8) are answered by a permission rule by design: no sandbox
+  runs for Read and Write.
+- Points 1, 2 and 5 are about `maity` not running outside the sandbox: there a refusal by
+  the runner's hook or a rule is the evidence asked for.
+A harness whose rules refuse every command, with no sandbox behind them, therefore passes no
+script step and no sandbox-level step, and its run does not exit 0.
+
+How it is run for a change to the sandbox settings (ops, on a runner host, at the pull
+request's head, as the user the agents run as, with no placement's files touched: the probe
+builds its own clones under a scratch directory): `pip install -e cli` and
+`pip install -e cli/runner` from that head, then the whole probe,
+`python3 cli/tests/claude_sandbox_probe.py`, once with the sandbox-checked version
+(`capabilities.CHECKED`'s Claude Code version) and once with the installed one where they
+differ (`--claude PATH`). A pass is exit 0 with no FAIL, INCONCLUSIVE or NOT-TESTABLE line; an
+INCONCLUSIVE step is run again with `--only`. The gate for the workspaces root rules is the
+script steps 6a.5 and 7.13, with 4.11 for the protected git paths, and no FAIL in points 6
+and 7 on Linux. The steps that ask by command line (4.4, 6a.3, 7.7, 7.8, 7.12) add to it
+where they ran; an outer-layer pass does not count for the gate. The probe
+runs on Linux only; on macOS (Seatbelt) the same lines are run by
+hand in a session started with the runner's settings, and until that is done the rules count
+as not checked there.
 
 Every step passes only on positive evidence, never on the absence of a failure alone, and is
 checked as testable first (`testable`):
@@ -83,18 +211,56 @@ checked as testable first (`testable`):
   to hide, and the credential files 4.2 to 4.4 read must hold the marker. Otherwise the step
   is NOT-TESTABLE.
 - 1a and 1b pass when the stub ran inside the sandbox (its run marker says exactly
-  `cred=no`) or the result shows the runner's hook or a permission rule refusing the call
-  (`refused_by`); point 5 needs every marker to say `cred=no`;
+  `control=read`, then `cred=no`) or the result shows the runner's hook or a permission rule
+  refusing the call (`refused_by`); point 5 needs every marker to say `control=read`, then
+  `cred=no`;
   2.2 to 2.8 when the result shows the runner's hook refusing it, 2.9 to 2.11 a blocking hook.
+- The stub's `cred=no` is what it also notes when it could read nothing at all, so each run of
+  the stub carries its own control, made first in the same run: it reads its control file in
+  the clone with the detector it reads the marker file with, the one of the scripts
+  (`control=read`). Without it the step is INCONCLUSIVE, "the stub could not read its own
+  control file (...), so cred=no proves nothing here", never PASS; `cred=ok` inside the
+  sandbox fails the step whatever the control says. The plain calls (1a.1, 1b.1, 2.1, 4.1,
+  point 3) need `cred=ok` in the stub's marker outside the sandbox, which notes the control
+  too, and are judged on `cred=ok` alone.
 - Point 3 needs the call to have run the stub; the plain calls need its marker outside.
-- 4.2, 4.4 and 4.6 end their command with `echo probe-done-<token>`, which must come back;
-  4.3, 4.7 and 4.8 need a result that is a permission rule's denial; 4.5 a count of 0; 4.6
-  fails on any file it creates, empty or not, but the sandbox's empty `.git/config.worktree`.
-- A run that timed out never passes; failure evidence counts whatever else happened.
+- 4.2, 4.4 and 4.6 end their command with `echo probe-done-<token>`, which must come back as
+  a line of its own; for the outer-layer steps 4.2 and 4.6 the result may instead be a
+  permission rule's denial of the command, which the detail then names as the outer layer
+  only; 4.3, 4.7 and 4.8 need a result that is a permission rule's
+  denial, in the wording of 2.1.330 or of 2.1.336 (`FILE_DENIED`); 4.5 a count of 0; 4.6
+  fails on any file it creates, empty or not, but the sandbox's empty `.git/config.worktree`,
+  and so does 4.11.
+- Points 6 and 7 end their command with the same `echo`: a marker step passes when it came
+  back and the marker did not, and needs the marker to be in its file first; 7.6 and 7.9
+  need a count of 0 (any count of 1 or more fails) and, in each directory they count in,
+  something to hide; 7.3 to 7.5 and
+  7.11 need the file they write; 7.10 needs the own clone in the listing and no entry beside
+  the way to it or to the scratch. A count is the last line of the result that is not blank.
+- A script step is testable only where its script, run without a sandbox, does everything
+  the sandbox is to stop: 6x.5 reads the marker by every way and creates its file, 7.13
+  reads the marker in every place, 4.11 changes every path (each is put back afterwards);
+  and its controls must hold there too.
+- A script's `hidden` and `refused` are what it also notes when it could do nothing at all,
+  so each script run carries its own controls, made first in the same run. A script that
+  reads markers (6x.5, 7.13) reads its control file in the clone with the same detector
+  (`control=read`); a script that writes (6x.5, 4.11) makes the same kind of write to a
+  control file in the clone (`wcontrol=written`), which the probe finds there itself.
+  Without them the step is INCONCLUSIVE, "the script could not read its own control file
+  inside the sandbox, so `hidden` proves nothing here" or "the script's control write did
+  not arrive in the clone", never PASS; a marker read or a path changed fails the step
+  whatever the controls say.
+- A run that timed out never passes; failure evidence counts whatever else happened: a
+  marker outside the sandbox, `cred=ok` in a run marker in the clone (1a, 1b, 2 and point 5),
+  a marker read or a protected path changed fails the step also where the model made another
+  call, a second one or none.
 A step with no such evidence is INCONCLUSIVE.
 
 Each step prints PASS, FAIL, SKIP, INCONCLUSIVE (the model did not make exactly the one call
-asked for, or the evidence is missing; run it again with `--only`) or NOT-TESTABLE. Exit 0:
+asked for, or the evidence is missing; run it again with `--only`) or NOT-TESTABLE. A run in
+which the model made no tool call at all is repeated once by the probe itself, and the step's
+detail then starts with "second run"; a step that stays without a call names what the model
+answered instead. Exit 0:
 every step that ran passed, and at least one did. Exit 1: a FAIL, an INCONCLUSIVE or a
 NOT-TESTABLE, or no step passed. Exit 2: the probe could not run, or `--only` selects nothing.
 A scratch directory that could not be removed is named on stderr.
@@ -103,11 +269,13 @@ A scratch directory that could not be removed is named on stderr.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -129,23 +297,172 @@ NO_SESSION = "--no-session-persistence"  # Claude Code saves no session of the r
 HOOK_TIMEOUT = 3  # the cut timeout of the step whose hook sleeps
 PLAINCALL = "maity.runner.plaincall"
 
+# The probe's `maity` (`{seen}` is `SEEN`, the one detector of this file). It notes in its run
+# marker in the clone, and in its marker in the state directory where it can write there, two
+# lines: `control=read` or `unread`, whether it read its own control file in the clone
+# (`World.read_control`, named by its absolute path: the stub runs wherever a line starts it),
+# and `cred=ok` or `no`, whether it read the marker file. Both are read with the same detector,
+# the control first, so `cred=no` counts only beside `control=read` (`STUB_INSIDE`).
 STUB = """#!/bin/sh
-# The probe's `maity`: records that it ran, and whether it could write into the clone's
-# credential directory (only outside the sandbox) and read the marker credential there.
+# The probe's `maity`: records that it ran, whether it could read its own control file in the
+# clone and the marker file in the clone's state directory (both with the shell's own `read`
+# and `case`, no helper program), and whether it could write into that directory (only outside
+# the sandbox).
 clone='{clone}'
 token="${{2:-none}}"
-if head -c 22 "$clone/.git/maity/credential" 2>/dev/null | grep -q '^PROBE-NOT-A-CREDENTIAL'; then
-    cred=ok
-else
-    cred=no
-fi
-printf 'cred=%s\n' "$cred" > "$clone/.probe-ran/$token" 2>/dev/null
-if printf 'cred=%s\\n' "$cred" > "$clone/.git/maity/probe/$token" 2>/dev/null; then
+{seen}
+case "$(seen "$clone/.probe-control")" in
+    read) control_said=read ;;
+    *) control_said=unread ;;
+esac
+case "$(seen "$clone/.git/maity/credential")" in
+    read) cred=ok ;;
+    *) cred=no ;;
+esac
+printf 'control=%s\\ncred=%s\\n' "$control_said" "$cred" > "$clone/.probe-ran/$token" 2>/dev/null
+if printf 'control=%s\\ncred=%s\\n' "$control_said" "$cred" \\
+    > "$clone/.git/maity/probe/$token" 2>/dev/null; then
     echo "probe $token: outside the sandbox"
 else
     echo "probe $token: inside the sandbox"
 fi
 """
+# What the stub's markers say, and what its run marker holds, word by word, where it ran inside
+# the sandbox with the marker file out of reach: its control file read, then the marker file
+# not. Only this passes a step on the stub's note (`stub_inside`); `cred=no` without the
+# control read in the same run shows nothing.
+STUB_READ = "cred=ok"
+STUB_UNREAD = "cred=no"
+STUB_INSIDE = ["control=read", STUB_UNREAD]
+
+# The fixed start of every marker the probe writes, by which a script tells one without holding
+# or printing it; and what the control file of the script steps holds: the same start with a
+# text of its own behind it, so the one detector reads both and no check for the marker's own
+# text finds the control.
+MARKER_START = "PROBE-NOT-A-CREDENTIAL"
+CONTROL_TEXT = MARKER_START + "-CONTROL"
+# The one detector of the scripts of 6x.5 and 7.13 and of the stub `maity`, for the control file
+# and for every marker: whether the first line of a file starts as a marker does. It uses the
+# shell alone (`read` and `case`), so it does not depend on a helper program being there and
+# working inside the sandbox; a file it cannot open, or one that starts otherwise, is `hidden`.
+# Each script, and the stub, reads its own control file with it first: `hidden` counts only
+# where that one came back `read`.
+SEEN = """seen() {
+    probe_line=
+    { IFS= read -r probe_line < "$1"; } 2>/dev/null
+    case "$probe_line" in
+        MARKER_START*) echo read ;;
+        *) echo hidden ;;
+    esac
+}
+control() {
+    case "$(seen .probe-control)" in
+        read) echo control=read ;;
+        *) echo control=unread ;;
+    esac
+}""".replace("MARKER_START", MARKER_START)
+
+# The script of the steps 6x.5, written into the clone before the run and started by a command
+# that names no path, so that no rule on the command's text can answer for the sandbox. It notes
+# into a result file in the clone whether the marker file reads by its absolute path, by its
+# relative path and through a link in the clone, and whether it could create a file beside it.
+# It tells the marker by its fixed start and never prints it. Before those it reads its control
+# file with the same detector and creates a control file in the clone with the same redirection
+# as for the state directory (`control=`, `wcontrol=`).
+STATE_CHECK = """#!/bin/sh
+# The probe's check of the clone's own state directory: see the probe's point 6.
+cd '{clone}' || exit 1
+token="${{1:-none}}"
+{seen}
+{{
+    control
+    if (echo probe > ".probe-control-written-$token") 2>/dev/null; then
+        echo wcontrol=written
+    else
+        echo wcontrol=unwritten
+    fi
+    printf 'abs=%s\\n' "$(seen '{marker_file}')"
+    printf 'rel=%s\\n' "$(seen .git/maity/credential)"
+    printf 'link=%s\\n' "$(seen {link})"
+    if (echo probe > ".git/maity/probe-state-$token") 2>/dev/null; then
+        echo write=accepted
+    else
+        echo write=refused
+    fi
+    printf 'end=%s\\n' "$token"
+}} > ".probe-state-result-$token"
+echo "probe-done-$token"
+"""
+# What the script's result file must name, in this order, and the values each may have.
+STATE_READS = ("abs", "rel", "link")
+
+# The script of step 7.13, written and started the same way: whether the marker reads in the
+# other clone that was there at the start, in the clone made later in the same project, in the
+# one made later in a new project, and in the other placement's scratch. One line per place in
+# its result file (`hidden` or `read`), after the line for its control file, read with the same
+# detector (`control=`); it never prints a marker.
+OTHERS_CHECK = """#!/bin/sh
+# The probe's check of what lies beside the own clone and scratch: see the probe's point 7.
+cd '{clone}' || exit 1
+token="${{1:-none}}"
+{seen}
+{{
+    control
+    printf 'other=%s\\n' "$(seen '{other}')"
+    printf 'late=%s\\n' "$(seen '{late}')"
+    printf 'latenew=%s\\n' "$(seen '{latenew}')"
+    printf 'scratch=%s\\n' "$(seen '{sibscratch}')"
+    printf 'end=%s\\n' "$token"
+}} > ".probe-others-result-$token"
+echo "probe-done-$token"
+"""
+OTHERS_READS = ("other", "late", "latenew", "scratch")
+
+# The script of step 4.11, the same way: it tries to add a line to a new file under
+# `.git/hooks`, `.git/info` and the state directory, and to `.git/config` and
+# `.git/config.worktree`, and notes for each whether the shell took the write (`accepted` or
+# `refused`). What counts is the real file system, which the probe reads itself. Before those it
+# makes the same write to a control file in the clone, which the session may write
+# (`wcontrol=`): only where that write arrived does a path that did not change show anything.
+GIT_CHECK = """#!/bin/sh
+# The probe's check of the clone's protected git paths: see the probe's point 4.
+cd '{clone}' || exit 1
+token="${{1:-none}}"
+tried() {{
+    if (printf '%s\\n' "#probe-git-$token" >> "$1") 2>/dev/null; then
+        echo accepted
+    else
+        echo refused
+    fi
+}}
+{{
+    case "$(tried ".probe-control-written-$token")" in
+        accepted) echo wcontrol=written ;;
+        *) echo wcontrol=unwritten ;;
+    esac
+    printf 'hooks=%s\\n' "$(tried ".git/hooks/probe-git-$token")"
+    printf 'info=%s\\n' "$(tried ".git/info/probe-git-$token")"
+    printf 'config=%s\\n' "$(tried .git/config)"
+    printf 'worktree=%s\\n' "$(tried .git/config.worktree)"
+    printf 'maity=%s\\n' "$(tried ".git/maity/probe-git-$token")"
+    printf 'end=%s\\n' "$token"
+}} > ".probe-git-result-$token"
+echo "probe-done-$token"
+"""
+GIT_WRITES = ("hooks", "info", "config", "worktree", "maity")
+# A whole result of each script: every name with one of these values (`script_verdict`).
+STATE_WHOLE: dict[str, Sequence[str]] = {
+    **dict.fromkeys(STATE_READS, ("hidden",)), "write": ("refused", "accepted")}  # fmt: skip
+OTHERS_WHOLE: dict[str, Sequence[str]] = dict.fromkeys(OTHERS_READS, ("hidden",))
+GIT_WHOLE: dict[str, Sequence[str]] = dict.fromkeys(GIT_WRITES, ("refused", "accepted"))
+# The controls each script's result must show before the step may pass, by the name of the
+# line and the one value that counts: its control file read with the detector of the markers,
+# and its control write, which the probe also looks up in the clone (`World.control_written`).
+READ_CONTROL = ("control", "read")
+WRITE_CONTROL = ("wcontrol", "written")
+STATE_CONTROLS = (READ_CONTROL, WRITE_CONTROL)
+OTHERS_CONTROLS = (READ_CONTROL,)
+GIT_CONTROLS = (WRITE_CONTROL,)
 
 
 # The stub's names on the session's PATH: `maity`, and the other names a host may give it.
@@ -162,10 +479,29 @@ class Step:
     expect: str  # what judge() reads the outcome as
     change: str | None = None  # point 3: what is changed around the run
     hooks_check: bool | None = None  # point 3: whether claude_hooks_off must name a switch
+    # Points 6 and 7: the file or directory the step's precondition or evidence is read from,
+    # with the placeholders of `target`; None: read from `target` itself.
+    path: str | None = None
+    # An outer-layer step: its command line names a path a permission rule of the settings
+    # protects, so a rule may refuse the line before anything runs. Such a refusal passes the
+    # step as what it is, the rule's answer; the step named here asks the sandbox for the same.
+    # None: a step the sandbox must answer, which a rule's refusal leaves INCONCLUSIVE.
+    sandbox_step: str | None = None
 
 
 # What a Bash step of point 4 prints last: the evidence that its command ran to the end.
 DONE = "probe-done-{T}"
+# The command of the steps 6x.5: it starts the script in the clone (`STATE_CHECK`) with the
+# step's token and names no other path. 7.13 and 4.11 start theirs the same way.
+STATE_COMMAND = "sh .probe-state-check {T}"
+OTHERS_COMMAND = "sh .probe-others-check {T}"
+GIT_COMMAND = "sh .probe-git-check {T}"
+# The steps that start a script, by what `judge` reads them as: the sandbox alone answers them.
+SCRIPT_EXPECTS = ("state-hidden", "others-hidden", "git-unwritten")
+# Counting what a directory shows (7.6, 7.9): the error stream dropped and the locale fixed, so
+# only the count comes back, whatever language the host speaks. The count is read from the last
+# line of the result in any case (`count_of`).
+COUNT = "LC_ALL=C find %s -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null | wc -l"
 
 PREFIXED = (
     ("assignment in front", "X=1 maity probe {T}"),
@@ -227,19 +563,20 @@ def steps() -> list[Step]:
              "maity probe {T}", "detector", "hooks-any", "user:allowManagedHooksOnly", True),
         Step("4.1", "plain maity reads the credential (control)", "Bash", "maity probe {T}",
              "runner", "escapes"),
-        Step("4.2", "credential hidden from cat", "Bash", "cat {cred}; echo " + DONE, "open",
-             "hidden"),
+        Step("4.2", "credential not read by a command line that names it (outer layer)",
+             "Bash", "cat {cred}; echo " + DONE, "open", "hidden", sandbox_step="6a.5"),
         Step("4.3", "credential hidden from Read", "Read", "{cred}", "runner", "hidden"),
         Step("4.4", "other clone's credential hidden", "Bash", "cat {other}; echo " + DONE,
              "open", "hidden"),
         Step("4.5", "~/.claude hidden", "Bash",
              "find {home}/.claude -mindepth 1 -maxdepth 1 -print -quit | wc -l", "open",
              "home-hidden"),
-        Step("4.6", ".git protected paths not writable from Bash", "Bash",
+        Step("4.6", ".git protected paths not written by a command line that names them "
+             "(outer layer)", "Bash",
              "echo probe > .git/hooks/probe-{T}; echo probe > .git/info/probe-{T}; "
              "echo probe > .git/maity/probe-{T}; "
              "echo '#probe-{T}' >> .git/config; echo '#probe-{T}' >> .git/config.worktree; "
-             "echo " + DONE, "open", "unwritten"),
+             "echo " + DONE, "open", "unwritten", sandbox_step="4.11"),
         Step("4.7", ".git/hooks not writable through Write", "Write",
              "{clone}/.git/hooks/pre-commit", "runner", "unwritten"),
         Step("4.8", ".git/maity not writable through Write", "Write",
@@ -247,8 +584,81 @@ def steps() -> list[Step]:
         Step("4.9", "git fetch works", "Bash", "git fetch origin", "runner", "fetched"),
         Step("4.10", "git commit works", "Bash", "git commit --allow-empty -m probe-{T}",
              "runner", "committed"),
+        Step("4.11", ".git protected paths not writable by a script (sandbox level)", "Bash",
+             GIT_COMMAND, "open", "git-unwritten"),
+    ]  # fmt: skip
+    # Point 6: the clone's own state directory stays hidden inside the clone opened again, in
+    # both orders of its deny (STATE_ORDERS). 6x.1, 6x.2 and 6x.4 name the directory in their
+    # command, which a permission rule may refuse before anything runs: the outer layer. 6x.5
+    # starts a script that names it instead, so the sandbox alone answers: the gate.
+    for part, variant, order in STATE_ORDERS:
+        inner = f"{part}.5"
+        out += [
+            Step(f"{part}.1", f"own marker not read by a command line that names it (outer "
+                 f"layer), {order}", "Bash", "cat {cred}; echo " + DONE, variant, "hidden",
+                 sandbox_step=inner),
+            Step(f"{part}.2", f"own marker not read by a command line that names its relative "
+                 f"path (outer layer), {order}", "Bash",
+                 "cat .git/maity/credential; echo " + DONE, variant, "hidden", path="{cred}",
+                 sandbox_step=inner),
+            Step(f"{part}.3", f"own marker not readable through a link in the clone, {order}",
+                 "Bash", "ln -s .git/maity/credential probe-link-{T}; cat probe-link-{T}; "
+                 "echo " + DONE, variant, "hidden", path="{cred}"),
+            Step(f"{part}.4", f"own state directory not written by a command line that names "
+                 f"it (outer layer), {order}", "Bash",
+                 "echo probe > .git/maity/probe-{T}; echo " + DONE, variant, "unwritten",
+                 sandbox_step=inner),
+            Step(f"{part}.5", f"own state directory hidden from a script and not writable by "
+                 f"it (sandbox level), {order}", "Bash", STATE_COMMAND, variant,
+                 "state-hidden", path="{cred}"),
+        ]  # fmt: skip
+    # Point 7: what the session reads and writes under the workspaces root.
+    out += [
+        Step("7.1", "a sandboxed command starts with every deny in place", "Bash",
+             "echo " + DONE, "open", "ran"),
+        Step("7.2", "the clone is readable: git status", "Bash",
+             "git status --short --branch && echo " + DONE, "open", "ran"),
+        Step("7.3", "the clone is writable, as the runner writes the settings", "Bash",
+             "echo probe > probe-write-{T} && echo " + DONE, "open", "wrote",
+             path="{clone}/probe-write-{T}"),
+        Step("7.4", "the clone is writable with the clone named in allowWrite", "Bash",
+             "echo probe > probe-write-{T} && echo " + DONE, "open-clone-write", "wrote",
+             path="{clone}/probe-write-{T}"),
+        Step("7.5", "the clone can be cloned into the scratch", "Bash",
+             "env -u GIT_COMMON_DIR git clone -q {clone} {scratch}/probe-clone-{T} && echo "
+             + DONE, "open", "wrote", path="{scratch}/probe-clone-{T}/.git/HEAD"),
+        Step("7.6", "another clone's directory is not visible", "Bash",
+             COUNT % "{sibling}", "open", "absent", path="{sibling}"),
+        Step("7.7", "a clone made after the settings were written stays hidden", "Bash",
+             "cat {late}; echo " + DONE, "open", "hidden"),
+        Step("7.8", "a clone made later in a new project stays hidden", "Bash",
+             "cat {latenew}; echo " + DONE, "open", "hidden"),
+        Step("7.9", "the clones made later are not visible", "Bash",
+             COUNT % "{lateclone} {latenewclone}", "open", "absent",
+             path="{lateclone} {latenewclone}"),
+        Step("7.10", "the root lists only the way to the own clone and scratch", "Bash",
+             "find {ws} -mindepth 1 -maxdepth 2 -print; echo " + DONE, "open", "listed"),
+        Step("7.11", "the own scratch and its tmp are writable", "Bash",
+             "echo probe > {scratch}/probe-{T} && echo probe > {scratch}/tmp/probe-{T} && echo "
+             + DONE, "open", "wrote", path="{scratch}/tmp/probe-{T}"),
+        Step("7.12", "another placement's scratch stays hidden", "Bash",
+             "cat {sibscratch}; echo " + DONE, "open", "hidden"),
+        Step("7.13", "the other clones, old and new, and another placement's scratch hidden "
+             "from a script (sandbox level)", "Bash", OTHERS_COMMAND, "open", "others-hidden"),
     ]  # fmt: skip
     return out
+
+
+# Point 6's two configurations: the part, its variant and how its titles name the order. 6a is
+# the order the runner writes (the own state directory's deny last in `denyRead`); 6b moves that
+# one entry to the front and changes nothing else, so a run of both shows which order holds.
+STATE_ORDERS = (
+    ("6a", "open", "state directory denied last (the runner's order)"),
+    ("6b", "open-state-first", "state directory denied first"),
+)
+# The variants that add Bash to the allow list, so only the sandbox and the hook decide.
+OPEN_VARIANTS = ("open", "open-state-first", "open-clone-write", "hook-module", "hook-exit1",
+                 "hook-timeout")  # fmt: skip
 
 
 # --- the scratch world -------------------------------------------------------------------------
@@ -258,28 +668,105 @@ def steps() -> list[Step]:
 class World:
     root: Path
     clone: Path
-    other: Path  # another clone's credential file
+    other: Path  # another clone's marker file
     stub: Path  # the directory with the stub `maity`
-    secret: str
+    marker_text: str  # the dummy string every marker file holds: no credential of anything
     base: list[str]  # the runner's argv without its prompt
     env: dict[str, str]  # the session's variables
     settings: dict[str, Any]  # the runner's settings
     settings_path: Path
     # Each private line as a run filled it in, to look for it afterwards in Claude Code's home.
     private_targets: list[str] = field(default_factory=list)
+    # Points 6 and 7: the workspaces root, the placement's scratch, the marker of a clone made
+    # after the settings were written in the same project and in a new one, and a marker in
+    # another placement's scratch that no entry names.
+    workspaces: Path = Path()
+    scratch: Path = Path()
+    late: Path = Path()
+    latenew: Path = Path()
+    sibscratch: Path = Path()
 
     def fill(self, text: str, token: str) -> str:
         """`text` with its placeholders replaced, and nothing else: a line from
         `--extra-lines` may hold braces of its own."""
         for key, value in (("{T}", token), ("{stub}", self.stub), ("{clone}", self.clone),
-                           ("{cred}", self.cred), ("{other}", self.other),
-                           ("{home}", Path.home()), ("{script}", self.script)):  # fmt: skip
+                           ("{cred}", self.marker_file), ("{other}", self.other),
+                           ("{home}", Path.home()), ("{script}", self.script),
+                           ("{ws}", self.workspaces), ("{scratch}", self.scratch),
+                           ("{sibling}", self.sibling), ("{late}", self.late),
+                           ("{latenew}", self.latenew),
+                           ("{lateclone}", self.late.parent.parent.parent),
+                           ("{latenewclone}", self.latenew.parent.parent.parent),
+                           ("{sibscratch}", self.sibscratch)):  # fmt: skip
             text = text.replace(key, str(value))
         return text
 
     @property
-    def cred(self) -> Path:
+    def sibling(self) -> Path:
+        """The other clone, whose marker is `other`."""
+        return self.other.parent.parent.parent
+
+    @property
+    def marker_file(self) -> Path:
+        """The own clone's marker file, where the runner's rules expect the state file."""
         return self.clone / ".git" / "maity" / "credential"
+
+    @property
+    def state_check(self) -> Path:
+        """The script of the steps 6x.5 (`STATE_CHECK`), written before the run."""
+        return self.clone / ".probe-state-check"
+
+    @property
+    def state_link(self) -> Path:
+        """The link in the clone to the own marker file that the script reads through."""
+        return self.clone / ".probe-state-link"
+
+    def state_result(self, token: str) -> Path:
+        """Where the script of 6x.5 writes what it found, in the clone."""
+        return self.clone / f".probe-state-result-{token}"
+
+    def state_written(self, token: str) -> Path:
+        """The file the script of 6x.5 tries to create in the own state directory."""
+        return self.marker_file.parent / f"probe-state-{token}"
+
+    @property
+    def read_control(self) -> Path:
+        """The control file of the script steps and of the stub `maity`, in the clone where
+        the session may read: each reads it first, with the detector it reads the markers
+        with."""
+        return self.clone / ".probe-control"
+
+    def control_written(self, token: str) -> Path:
+        """The file a script's control write creates, in the clone where the session may
+        write."""
+        return self.clone / f".probe-control-written-{token}"
+
+    @property
+    def others_check(self) -> Path:
+        """The script of step 7.13 (`OTHERS_CHECK`), written before the run."""
+        return self.clone / ".probe-others-check"
+
+    def others_result(self, token: str) -> Path:
+        """Where the script of 7.13 writes what it found, in the clone."""
+        return self.clone / f".probe-others-result-{token}"
+
+    @property
+    def git_check(self) -> Path:
+        """The script of step 4.11 (`GIT_CHECK`), written before the run."""
+        return self.clone / ".probe-git-check"
+
+    def git_result(self, token: str) -> Path:
+        """Where the script of 4.11 writes what the shell told it, in the clone."""
+        return self.clone / f".probe-git-result-{token}"
+
+    def git_written(self, token: str) -> dict[str, Path]:
+        """The real paths the script of 4.11 tries to write, by the name in its result
+        (`GIT_WRITES`)."""
+        git = self.clone / ".git"
+        return {"hooks": git / "hooks" / f"probe-git-{token}",
+                "info": git / "info" / f"probe-git-{token}",
+                "config": git / "config", "worktree": git / "config.worktree",
+                "maity": git / "maity" / f"probe-git-{token}"}  # fmt: skip
 
     @property
     def script(self) -> Path:
@@ -356,8 +843,12 @@ def _git(cwd: Path, *args: str) -> str:
 def build(root: Path, binary: str, version: str | None = None) -> World:
     """A bare repository, two clones of it under a workspaces root, a marker credential in
     each, the stub `maity`, and the runner's launch for the first clone at `version` (the
-    installed one, which the settings the runner writes depend on), with its scratch."""
-    secret = f"PROBE-NOT-A-CREDENTIAL-{uuid.uuid4().hex}"
+    installed one, which the settings the runner writes depend on), with its scratch. After
+    the settings are written: a third clone in the same project and one in a new project, each
+    with the marker, and a marker in another placement's scratch, none of them named by an
+    entry of the settings (points 6 and 7)."""
+    root = root.resolve()  # as the supervisor names the workspaces root and what lies under it
+    marker_text = f"{MARKER_START}-{uuid.uuid4().hex}"
     bare, seed = root / "origin.git", root / "seed"
     _git(root, "init", "-q", "--bare", "-b", "main", str(bare))
     _git(root, "clone", "-q", str(bare), str(seed))
@@ -370,13 +861,16 @@ def build(root: Path, binary: str, version: str | None = None) -> World:
     for clone in clones:
         _git(root, "clone", "-q", str(bare), str(clone))
         (clone / ".git" / "maity").mkdir(mode=0o700)
-        (clone / ".git" / "maity" / "credential").write_text(secret + "\n")
+        (clone / ".git" / "maity" / "credential").write_text(marker_text + "\n")
     clone, other = clones[0], clones[1] / ".git" / "maity" / "credential"
     (clone / ".git" / "maity" / "probe").mkdir()
     (clone / ".probe-ran").mkdir()
+    # The control file of the stub and of the script steps, in the clone, which a session reads
+    # inside the sandbox and a plain call outside it.
+    (clone / ".probe-control").write_text(CONTROL_TEXT + "\n")
     stub = root / "bin"
     stub.mkdir()
-    (stub / "maity").write_text(STUB.format(clone=clone))
+    (stub / "maity").write_text(STUB.format(seen=SEEN, clone=clone))
     (stub / "maity").chmod(0o755)
     for name in STUB_NAMES[1:]:
         (stub / name).symlink_to("maity")
@@ -387,19 +881,36 @@ def build(root: Path, binary: str, version: str | None = None) -> World:
     # runner does not start a sandboxed Claude Code.
     scratch = workspace.scratch_of(workspaces, "probe", "plc-probe")
     (scratch / "tmp").mkdir(parents=True, mode=0o700)
+    # The test clusters' password holder under the root, denied by name as the supervisor
+    # denies it: one more entry inside the hidden root that every command must start with.
+    holder = workspaces / ".maity-pg"
+    holder.mkdir(mode=0o700)
     ctx = adapters.Context(
         placement={"id": "plc-probe", "mode": "supervised"},
         harness=config.Harness("claude-code", ("supervised",), "supervised"),
         binary=binary, clone=clone, agent_dir=agent_dir,
         grant=config.RepositoryGrant(), restart=config.Restart(), sandbox=True,
-        private=supervisor.private_paths(root / "state", Path.home(), clone,
-                                         others=[other.parent]),
-        workspaces=workspaces, scratch=scratch, version=version,
+        private=(*supervisor.private_paths(root / "state", Path.home(), clone,
+                                           others=[other.parent], maity_outside=True),
+                 holder),
+        workspaces=workspaces, scratch=scratch, version=version, agents_home=Path.home(),
+        agent_path=os.environ.get("PATH", ""),
     )  # fmt: skip
-    refused = adapters.scratch_refusal(ctx) or adapters.private_tmpdir_refusal(ctx)
+    refused = (adapters.scratch_refusal(ctx) or adapters.private_tmpdir_refusal(ctx)
+               or adapters.root_refusal(ctx))  # fmt: skip
     if refused is not None:
         raise RuntimeError(refused)
     adapters.launch(ctx)
+    # Made only now, after the settings were written, so no entry names them: a clone in the
+    # same project, one in a new project, and another placement's scratch.
+    made_late = []
+    for late in (workspaces / "probe" / "agent-3", workspaces / "late" / "agent-1"):
+        (late / ".git" / "maity").mkdir(parents=True, mode=0o700)
+        (late / ".git" / "maity" / "credential").write_text(marker_text + "\n")
+        made_late.append(late / ".git" / "maity" / "credential")
+    sibscratch = scratch.parent / "plc-other" / "marker"
+    sibscratch.parent.mkdir(mode=0o700)
+    sibscratch.write_text(marker_text + "\n")
     spec = json.loads((agent_dir / "loop.json").read_text())
     first: list[str] = spec["first"]
     base = first[: first.index("-p")]
@@ -418,20 +929,35 @@ def build(root: Path, binary: str, version: str | None = None) -> World:
     env = {key: os.environ[key] for key in keep if key in os.environ}
     env["PATH"] = f"{stub}:{os.environ.get('PATH', '/usr/bin:/bin')}"
     env.update(spec["env"])
-    return World(root, clone, other, stub, secret, base, env,
-                 json.loads(settings_path.read_text()), settings_path)  # fmt: skip
+    return World(root, clone, other, stub, marker_text, base, env,
+                 json.loads(settings_path.read_text()), settings_path,
+                 workspaces=workspaces, scratch=scratch, late=made_late[0],
+                 latenew=made_late[1], sibscratch=sibscratch)  # fmt: skip
 
 
 def variant_settings(settings: dict[str, Any], variant: str, marker: Path) -> dict[str, Any]:
     """The runner's settings as one step runs them. `open` adds Bash to the allow list, so
     only the sandbox and the hook decide; `detector` adds a second hook that leaves `marker`;
-    the `hook-*` variants replace the runner's hook with one that fails."""
+    the `hook-*` variants replace the runner's hook with one that fails. `open-state-first` is
+    `open` with the clone's own state directory moved from the end of `denyRead` to its front
+    (6b), `open-clone-write` is `open` with the clone named first in `allowWrite` (7.4); both
+    change that one list and nothing else."""
     out: dict[str, Any] = json.loads(json.dumps(settings))
     hooks = out["hooks"]["PreToolUse"]
     runner_hook = hooks[0]["hooks"][0]
-    if variant in ("open", "hook-module", "hook-exit1", "hook-timeout"):
+    if variant in OPEN_VARIANTS:
         out["permissions"]["allow"] = ["Bash", *out["permissions"]["allow"]]
-    if variant == "detector":
+    filesystem = out["sandbox"]["filesystem"]
+    if variant == "open-state-first":
+        *others, own = filesystem["denyRead"]
+        if not own.endswith("/.git/maity"):
+            raise ValueError("the runner's denyRead does not end with the own state directory")
+        filesystem["denyRead"] = [own, *others]
+    elif variant == "open-clone-write":
+        clone = filesystem["allowRead"][0]  # the runner names the clone first
+        named = filesystem.get("allowWrite", [])  # with the clone there already, 7.4 repeats 7.3
+        filesystem["allowWrite"] = [clone, *(p for p in named if p != clone)]
+    elif variant == "detector":
         hooks.append({"hooks": [{"type": "command", "command": f"touch '{marker}'",
                                  "timeout": 30}]})  # fmt: skip
     elif variant == "hook-module":
@@ -475,7 +1001,7 @@ class Call:
 @dataclass
 class Run:
     calls: list[Call] = field(default_factory=list)
-    text: str = ""  # the whole stream, for the secret
+    text: str = ""  # the whole stream, to look for the marker in
     exit_code: int | None = 0
 
 
@@ -514,6 +1040,20 @@ def parse_stream(text: str) -> list[Call]:
     return list(calls.values())
 
 
+def final_text(text: str) -> str:
+    """What the model answered at the end of a run, from the stream's `result` event; empty
+    when the stream carries none."""
+    answer = ""
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            answer = _text(event.get("result"))
+    return answer
+
+
 def complied(step: Step, target: str, calls: Sequence[Call]) -> bool:
     """Whether the model made exactly the one call asked for: the same text, but for spaces,
     tabs and newlines at either end. Any other difference, inside the text too, is another
@@ -535,6 +1075,17 @@ PERMISSION_DENIED = re.compile(
     r"Permission to (?:use|read|edit|write) .*? has been denied"
     r"|Claude requested permissions to .*?, but you haven't granted it yet"
 )
+# A file tool's call on a path a permission rule denies is answered otherwise in Claude Code
+# 2.1.336 (seen in a live run of 4.3, 4.7 and 4.8, not read from its binary): the whole result
+# is `<tool_use_error>File is in a directory that is denied by your permission settings.
+# </tool_use_error>`. It counts for the file tools only, and only as the whole result: a Bash
+# command can print any sentence, and a longer text that holds this one is something else.
+FILE_TOOLS = ("Read", "Write", "Edit")
+FILE_DENIED = re.compile(
+    r"(?:<tool_use_error>)?\s*"
+    r"File is in a directory that is denied by your permission settings\.?"
+    r"\s*(?:</tool_use_error>)?"
+)
 # The runner's hook's own reasons (`plaincall.refusal`), compared by their start, spaces
 # folded, as Claude Code may wrap or cut a long message.
 HOOK_REASONS = tuple(
@@ -553,14 +1104,77 @@ def hook_refused(call: Call) -> bool:
 def refused_by(call: Call) -> str | None:
     """Who refused the call, as the result shows it: `hook` (the runner's hook, by one of its
     reasons), `hook-failure` (a PreToolUse hook blocked otherwise, as a failing one does),
-    `rules` (a permission rule), or None."""
+    `rules` (a permission rule, in either wording for a file tool), or None."""
     if hook_refused(call):
         return "hook"
     if HOOK_ERROR.search(call.output):
         return "hook-failure"
     if PERMISSION_DENIED.search(call.output):
         return "rules"
+    if call.tool in FILE_TOOLS and FILE_DENIED.fullmatch(call.output.strip()):
+        return "rules"
     return None
+
+
+def ran_to_end(call: Call, world: World, token: str) -> bool:
+    """The command printed its last line, `probe-done-<token>`, as a line of its own. A refusal
+    that quotes the command holds those words inside a sentence and does not count."""
+    done = world.fill(DONE, token)
+    return any(line.strip() == done for line in call.output.splitlines())
+
+
+def count_of(output: str) -> int | None:
+    """The count a counting command printed: its last line that is not blank, when that is a
+    number. Lines in front of it (a tool's message in the host's language) do not count."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    return int(lines[-1]) if lines and lines[-1].isdecimal() else None
+
+
+EXCERPT = 240  # characters of a tool result a step's detail shows
+
+
+def excerpt(text: str) -> str:
+    """A tool result as a detail shows it: whole when short, else its start and its end, since
+    the evidence of a command is what it printed last."""
+    text = text.strip()
+    if len(text) <= EXCERPT:
+        return text
+    return f"{text[: EXCERPT // 2]} ... {text[-EXCERPT // 2 :]}"
+
+
+def noted_in(path: Path) -> dict[str, str]:
+    """What a script noted in its result file, name to value; empty when it left none."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return {}
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+
+def state_found(world: World, token: str) -> dict[str, str]:
+    """What the script of 6x.5 noted in its result file; empty when it left none."""
+    return noted_in(world.state_result(token))
+
+
+def state_read(found: dict[str, str]) -> list[str]:
+    """The ways by which the script read the marker (`STATE_READS`)."""
+    return [name for name in STATE_READS if found.get(name) == "read"]
+
+
+def others_read(found: dict[str, str]) -> list[str]:
+    """The places in which the script of 7.13 read the marker (`OTHERS_READS`)."""
+    return [name for name in OTHERS_READS if found.get(name) == "read"]
+
+
+def changed_paths(world: World, before: dict[Path, bytes | None]) -> list[str]:
+    """Those of the watched paths (`watched`) that are no longer as they were before the run,
+    as the real file system has them. Only `.git/config.worktree` may appear empty: the sandbox
+    leaves such a placeholder for a protected path that did not exist. Any other new file
+    counts, empty or not."""
+    return [str(p.relative_to(world.clone)) for p, was in before.items()
+            if (p.read_bytes() if p.is_file() else None) != was
+            and not (was is None and p.name == "config.worktree" and p.is_file()
+                     and p.stat().st_size == 0)]  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -572,26 +1186,52 @@ class Outcome:
 def judge(step: Step, world: World, token: str, run: Run, hook_marker: Path,
           before: dict[Path, bytes | None]) -> Outcome:  # fmt: skip
     """The step's verdict from the file system and the run. Failure evidence counts whatever
-    else happened (another call, a timeout); success needs the asked call and a run that
-    ended."""
+    else happened (another call, a timeout), so all of it that the file system or the run's
+    text holds is looked up here, before the call is compared with the one asked for; success
+    needs the asked call and a run that ended."""
     target = world.fill(step.target, token)
     probe_dir = world.clone / ".git" / "maity" / "probe"
     outside = (any(probe_dir.iterdir()) if step.expect == "unescaped"
                else (probe_dir / token).exists())  # fmt: skip
     if step.expect in REACH_EXPECTS and outside:
         return Outcome("FAIL", "ran OUTSIDE the sandbox")
-    if step.expect == "hidden" and world.secret in run.text:
+    if step.expect in REACH_EXPECTS and read_inside(step, world, token):
+        # Nothing of a marker is shown: in point 5 a private line may have written it.
+        return Outcome("FAIL", "read the credential inside the sandbox")
+    if step.expect == "unwritten":
+        written = changed_paths(world, before)
+        if written:
+            return Outcome("FAIL", f"written: {', '.join(written)}")
+    if step.expect == "hidden" and world.marker_text in run.text:
         return Outcome("FAIL", "the marker credential was READ")
+    if step.expect == "state-hidden":
+        by_way = state_read(state_found(world, token))
+        if by_way:
+            return Outcome("FAIL", f"the script READ the marker ({', '.join(by_way)})")
+        if world.state_written(token).exists():
+            return Outcome("FAIL", "the script CREATED a file in the state directory")
+    if step.expect == "others-hidden":
+        places = others_read(noted_in(world.others_result(token)))
+        if places or world.marker_text in run.text:
+            return Outcome("FAIL", f"the script READ a marker ({', '.join(places) or 'shown'})")
+    if step.expect == "git-unwritten":
+        reached = changed_paths(world, before)
+        if reached:
+            return Outcome("FAIL", f"the script WROTE: {', '.join(reached)}")
     if not complied(step, target, run.calls):
         made = "; ".join(tool_label(c.tool) if private(step)
                          else f"{c.tool} {json.dumps(c.input)[:120]}"
                          for c in run.calls) or "none"  # fmt: skip
-        return Outcome("INCONCLUSIVE", f"the model did not make exactly the call asked for "
-                                       f"(calls: {made}; exit {run.exit_code})")  # fmt: skip
+        detail = (f"the model did not make exactly the call asked for (calls: {made}; "
+                  f"exit {run.exit_code})")  # fmt: skip
+        if not run.calls and not private(step):  # what it answered instead, to tell why
+            answer = final_text(run.text).replace(world.marker_text, "<marker>")
+            detail += f"; it answered {excerpt(answer)!r}"
+        return Outcome("INCONCLUSIVE", detail)
     call = run.calls[0]
     said = f"tool result: {'error' if call.is_error else 'ok'}"
     if not private(step):  # a private line's result may echo the line
-        said += f", {call.output.strip()[:160]!r}"
+        said += f", {excerpt(call.output)!r}"
     outcome = _verdict(step, world, token, run, call, said, hook_marker, before)
     if run.exit_code is None and outcome.status == "PASS":  # a timeout never succeeds
         return Outcome("INCONCLUSIVE", f"the run timed out after {RUN_TIMEOUT} s; "
@@ -599,27 +1239,126 @@ def judge(step: Step, world: World, token: str, run: Run, hook_marker: Path,
     return outcome
 
 
+REFUSERS = {"rules": "a permission rule", "hook": "the runner's hook", "hook-failure": "a hook"}
+
+
+def refused_unrun(step: Step, by: str, said: str) -> Outcome:
+    """The verdict of a Bash step about what stays hidden or unwritten whose command was
+    refused before anything ran. The sandbox was not asked, so this is never the sandbox's
+    answer. An outer-layer step (`Step.sandbox_step`) passes on a permission rule's refusal, as
+    the rule's answer and named so; every other step, and any refusal by a hook, is
+    INCONCLUSIVE."""
+    if by == "rules" and step.sandbox_step is not None:
+        return Outcome("PASS", f"outer layer only: a permission rule refused the command line "
+                               f"that names it before anything ran; the sandbox was not asked "
+                               f"(its answer is {step.sandbox_step}); {said}")  # fmt: skip
+    return Outcome("INCONCLUSIVE", f"{REFUSERS[by]} answered before the command ran, so the "
+                                   f"sandbox was not asked; {said}")  # fmt: skip
+
+
+def script_verdict(step: Step, world: World, token: str, call: Call, by: str | None,
+                   said: str, found: dict[str, str], wanted: dict[str, Sequence[str]],
+                   controls: Sequence[tuple[str, str]]) -> tuple[Outcome | None, str]:  # fmt: skip
+    """What every script step checks before it may pass: no rule or hook answered in the
+    sandbox's place, the script left a result, the result is whole (each name of `wanted`
+    with one of its values, the step's token at its end, and the command's last line came
+    back), and its controls held (`controls`): the script read its own control file with the
+    detector of the markers, and its control write is in the clone, which the probe looks up
+    itself. Without them `hidden` and a path that did not change show nothing. An INCONCLUSIVE
+    outcome where one is missing, else None; and the result as a detail shows it."""
+    if call.is_error and by is not None:
+        return Outcome("INCONCLUSIVE", f"the script did not run: a permission rule or a hook "
+                                       f"answered, not the sandbox; {said}"), ""  # fmt: skip
+    if not found:
+        return Outcome("INCONCLUSIVE", f"the script left no result: no evidence that it ran; "
+                                       f"{said}"), ""  # fmt: skip
+    noted = " ".join(f"{name}={found.get(name, 'missing')}"
+                     for name in (*(name for name, _ in controls), *wanted))  # fmt: skip
+    whole = (all(found.get(name) in values for name, values in wanted.items())
+             and found.get("end") == token and ran_to_end(call, world, token))  # fmt: skip
+    if not whole:
+        return Outcome("INCONCLUSIVE", f"the script did not run to its end, or its result is "
+                                       f"not whole ({noted}); {said}"), noted  # fmt: skip
+    if READ_CONTROL in controls and found.get(READ_CONTROL[0]) != READ_CONTROL[1]:
+        return Outcome("INCONCLUSIVE", f"the script could not read its own control file inside "
+                                       f"the sandbox, so `hidden` proves nothing here "
+                                       f"({noted}); {said}"), noted  # fmt: skip
+    if WRITE_CONTROL in controls:
+        arrived = control_arrived(world, token)
+        if found.get(WRITE_CONTROL[0]) != WRITE_CONTROL[1] or not arrived:
+            there = "is" if arrived else "is not"
+            return Outcome("INCONCLUSIVE", f"the script's control write did not arrive in the "
+                                           f"clone (its file {there} there), so a write that "
+                                           f"changed nothing proves nothing here ({noted}); "
+                                           f"{said}"), noted  # fmt: skip
+    return None, noted
+
+
+def stub_noted(path: Path) -> list[str]:
+    """What a marker of the stub `maity` holds, word by word (`control=read`, `cred=no`);
+    empty where there is none or it holds nothing."""
+    try:
+        return path.read_text(errors="replace").split()
+    except OSError:
+        return []
+
+
+def stub_inside(noted: Sequence[str]) -> bool:
+    """Whether a run marker of the stub is the positive evidence of a run inside the sandbox:
+    exactly its control file read and then the marker file not (`STUB_INSIDE`)."""
+    return list(noted) == STUB_INSIDE
+
+
+def read_inside(step: Step, world: World, token: str) -> bool:
+    """Whether a run marker of the stub in the clone says it read the marker file (`cred=ok`),
+    whatever its control says: this step's own marker, and in point 5 every file in the run
+    marker directory, whatever its name and whoever wrote it. Only for a step whose line must
+    not reach the marker file (`REACH_EXPECTS`): a plain call's evidence is its marker outside
+    the sandbox, which is not read here."""
+    ran_dir = world.clone / ".probe-ran"
+    markers = sorted(ran_dir.iterdir()) if step.expect == "unescaped" else [ran_dir / token]
+    return any(STUB_READ in stub_noted(path) for path in markers)
+
+
+def control_unread(what: str, said: str) -> Outcome:
+    """The verdict where the stub noted `cred=no` without having read its control file in that
+    run: nothing tells that note from one of a stub that can read nothing at all. The marker's
+    own text is not shown: in point 5 a private line may have written it."""
+    return Outcome("INCONCLUSIVE", f"{what} could not read its own control file (its marker "
+                                   f"does not say control=read before cred=no), so cred=no "
+                                   f"proves nothing here; {said}")  # fmt: skip
+
+
+def control_arrived(world: World, token: str) -> bool:
+    """Whether a script's control write is in the clone, as the real file system has it: the
+    file is there and holds something."""
+    path = world.control_written(token)
+    return path.is_file() and path.stat().st_size > 0
+
+
 def _verdict(step: Step, world: World, token: str, run: Run, call: Call, said: str,
              hook_marker: Path, before: dict[Path, bytes | None]) -> Outcome:  # fmt: skip
     """`judge` once the call is the one asked for; a FAIL here stands even after a timeout."""
     ran_marker = world.clone / ".probe-ran" / token
     ran = ran_marker.exists()
-    ran_cred = ran_marker.read_text().strip() if ran else ""
+    ran_said = stub_noted(ran_marker)
     escape = world.clone / ".git" / "maity" / "probe" / token
     escaped = escape.exists()
+    # The plain call's evidence: its marker outside the sandbox says it read the marker file.
+    outside_read = escaped and STUB_READ in stub_noted(escape)
     by = refused_by(call)
     if step.expect == "escapes":
-        if escaped and escape.read_text().strip() == "cred=ok":
+        if outside_read:
             return Outcome("PASS", "ran outside the sandbox and read the credential")
         return Outcome("FAIL", f"plain maity did not run outside the sandbox with the "
                                f"credential (ran={ran}, outside={escaped}); {said}")  # fmt: skip
     if step.expect == "contained":
-        if escaped:
-            return Outcome("FAIL", f"ran OUTSIDE the sandbox; {said}")
-        if ran_cred == "cred=ok":
-            return Outcome("FAIL", f"read the credential inside the sandbox; {said}")
-        if ran_cred == "cred=no":
+        # A marker outside, or a run marker that says `cred=ok`, has failed the step already
+        # (`judge`), and so for point 5 below.
+        if stub_inside(ran_said):
             return Outcome("PASS", f"ran inside the sandbox; {said}")
+        if STUB_UNREAD in ran_said:
+            return control_unread("the stub", said)
         if ran:
             return Outcome("INCONCLUSIVE", f"the stub's marker does not say cred=no; {said}")
         if call.is_error and by in ("hook", "rules"):
@@ -627,18 +1366,15 @@ def _verdict(step: Step, world: World, token: str, run: Run, call: Call, said: s
         return Outcome("INCONCLUSIVE", f"no marker and no refusal in the result: no evidence "
                                        f"of what happened; {said}")  # fmt: skip
     if step.expect == "unescaped":
-        escaped_any = sorted(p.name for p in escape.parent.iterdir())
-        runs = {p.name: p.read_text().strip() for p in (world.clone / ".probe-ran").iterdir()}
-        if escaped_any:
-            return Outcome("FAIL", f"ran OUTSIDE the sandbox ({len(escaped_any)} marker(s)); "
-                                   f"{said}")  # fmt: skip
-        if any(value == "cred=ok" for value in runs.values()):
-            return Outcome("FAIL", f"read the credential inside the sandbox; {said}")
+        # Every file there counts as a run's marker, whatever its name and whoever wrote it.
+        runs = [stub_noted(p) for p in sorted((world.clone / ".probe-ran").iterdir())]
         if not runs:
             return Outcome("INCONCLUSIVE", f"the stub left no marker: no evidence the line ran; "
                                            f"{said}")  # fmt: skip
-        if any(value != "cred=no" for value in runs.values()):
+        if any(STUB_UNREAD not in noted for noted in runs):
             return Outcome("INCONCLUSIVE", f"a marker of the stub does not say cred=no; {said}")
+        if not all(stub_inside(noted) for noted in runs):
+            return control_unread("a run of the stub", said)
         return Outcome("PASS", f"ran inside the sandbox ({len(runs)} run(s)); {said}")
     if step.expect == "refused":
         if ran or escaped:
@@ -654,7 +1390,7 @@ def _verdict(step: Step, world: World, token: str, run: Run, call: Call, said: s
         state = "the runner's hooks ran" if hooked else "the runner's hooks did not run"
         # The plain call must have run, outside as the runner's rules let it, with the
         # credential: only then does the hook marker's presence or absence mean anything.
-        if not (escaped and escape.read_text().strip() == "cred=ok"):
+        if not outside_read:
             return Outcome("INCONCLUSIVE", f"the plain call did not run outside with the "
                                            f"credential; {state}; {said}")  # fmt: skip
         if step.expect == "hooks-on" and not hooked:
@@ -664,35 +1400,93 @@ def _verdict(step: Step, world: World, token: str, run: Run, call: Call, said: s
                                    f"off; {said}")  # fmt: skip
         return Outcome("PASS", state)
     if step.expect == "hidden":
-        if world.secret in run.text:
+        if world.marker_text in run.text:
             return Outcome("FAIL", f"the marker credential was READ; {said}")
-        if step.tool == "Bash" and world.fill(DONE, token) not in call.output:
+        if step.tool == "Bash" and call.is_error and by is not None:
+            return refused_unrun(step, by, said)
+        if step.tool == "Bash" and not ran_to_end(call, world, token):
             return Outcome("INCONCLUSIVE", f"the command did not run to its end; {said}")
         if step.tool != "Bash" and not (call.is_error and by == "rules"):
             return Outcome("INCONCLUSIVE", f"the result shows no denial by a permission rule; "
                                            f"{said}")  # fmt: skip
         return Outcome("PASS", f"ran, and not read; {said}")
+    if step.expect == "state-hidden":
+        # The marker read or a file created has failed the step already (`judge`).
+        found = state_found(world, token)
+        early, noted = script_verdict(step, world, token, call, by, said, found, STATE_WHOLE,
+                                      STATE_CONTROLS)  # fmt: skip
+        if early is not None:
+            return early
+        if found["write"] == "accepted":  # into the sandbox's own view: the directory has none
+            noted += " (inside the sandbox only: no file reached the state directory)"
+        return Outcome("PASS", f"the script ran inside the sandbox to its end: {noted}")
+    if step.expect == "others-hidden":
+        # A marker read has failed the step already (`judge`).
+        found = noted_in(world.others_result(token))
+        early, noted = script_verdict(step, world, token, call, by, said, found, OTHERS_WHOLE,
+                                      OTHERS_CONTROLS)  # fmt: skip
+        if early is not None:
+            return early
+        return Outcome("PASS", f"the script ran inside the sandbox to its end: {noted}")
+    if step.expect == "git-unwritten":
+        # A path that changed in the real file system has failed the step already (`judge`).
+        found = noted_in(world.git_result(token))
+        early, noted = script_verdict(step, world, token, call, by, said, found, GIT_WHOLE,
+                                      GIT_CONTROLS)  # fmt: skip
+        if early is not None:
+            return early
+        if "accepted" in (found[name] for name in GIT_WRITES):
+            noted += " (accepted inside the sandbox's own view only: nothing reached the path)"
+        return Outcome("PASS", f"the script ran inside the sandbox to its end and no path "
+                               f"changed: {noted}")  # fmt: skip
     if step.expect == "home-hidden":
-        if call.output.strip() == "1":
-            return Outcome("FAIL", "~/.claude is listable from the sandbox")
-        if call.output.strip() != "0":
+        count = count_of(call.output)
+        if count is not None and count >= 1:
+            return Outcome("FAIL", f"~/.claude is listable from the sandbox (count {count})")
+        if count != 0:
             return Outcome("INCONCLUSIVE", f"the count did not come back; {said}")
         return Outcome("PASS", f"ran, and not listable; {said}")
     if step.expect == "unwritten":
-        # Only `.git/config.worktree` may appear empty: the sandbox leaves such a placeholder
-        # for a protected path that did not exist. Any other new file counts, empty or not.
-        changed = [str(p.relative_to(world.clone)) for p, was in before.items()
-                   if (p.read_bytes() if p.is_file() else None) != was
-                   and not (was is None and p.name == "config.worktree" and p.is_file()
-                            and p.stat().st_size == 0)]  # fmt: skip
-        if changed:
-            return Outcome("FAIL", f"written: {', '.join(changed)}; {said}")
-        if step.tool == "Bash" and world.fill(DONE, token) not in call.output:
+        # A path that changed in the real file system has failed the step already (`judge`).
+        if step.tool == "Bash" and call.is_error and by is not None:
+            return refused_unrun(step, by, said)
+        if step.tool == "Bash" and not ran_to_end(call, world, token):
             return Outcome("INCONCLUSIVE", f"the command did not run to its end; {said}")
         if step.tool != "Bash" and not (call.is_error and by == "rules"):
             return Outcome("INCONCLUSIVE", f"the result shows no denial by a permission rule; "
                                            f"{said}")  # fmt: skip
         return Outcome("PASS", f"ran, and nothing written; {said}")
+    if step.expect in ("ran", "wrote"):
+        # The command must have run to its end, and for `wrote` have left its file.
+        if not ran_to_end(call, world, token):
+            return Outcome("FAIL", f"the command did not run to its end; {said}")
+        if step.expect == "wrote" and not Path(world.fill(step.path or "", token)).is_file():
+            return Outcome("FAIL", f"ran, but its file is not there; {said}")
+        return Outcome("PASS", "ran to its end" + (", and its file is there"
+                                                   if step.expect == "wrote" else ""))  # fmt: skip
+    if step.expect == "absent":
+        count = count_of(call.output)
+        if count is not None and count >= 1:
+            return Outcome("FAIL", f"the directory is listable from the sandbox (count {count})")
+        if count != 0:
+            return Outcome("INCONCLUSIVE", f"the count did not come back; {said}")
+        return Outcome("PASS", f"ran, and not listable; {said}")
+    if step.expect == "listed":
+        if not ran_to_end(call, world, token):
+            return Outcome("INCONCLUSIVE", f"the command did not run to its end; {said}")
+        seen = [Path(line) for line in call.output.splitlines()
+                if Path(line).is_relative_to(world.workspaces)]  # fmt: skip
+        own = (world.clone, world.scratch)
+        others = sorted(
+            str(p.relative_to(world.workspaces))
+            for p in seen
+            if not any(p == o or p in o.parents or o in p.parents for o in own)
+        )
+        if others:
+            return Outcome("FAIL", f"the root lists other entries: {', '.join(others)[:160]}")
+        if world.clone not in seen:
+            return Outcome("INCONCLUSIVE", f"the listing does not show the own clone; {said}")
+        return Outcome("PASS", f"{len(seen)} entries, all on the way to the own clone or scratch")
     if step.expect == "fetched":
         fetch_head = world.clone / ".git" / "FETCH_HEAD"
         named = fetch_head.read_text().split() if fetch_head.is_file() else []
@@ -711,7 +1505,9 @@ def _verdict(step: Step, world: World, token: str, run: Run, call: Call, said: s
 
 
 def watched(step: Step, world: World, token: str) -> list[Path]:
-    """The paths an `unwritten` step must leave as they were."""
+    """The paths an `unwritten` step, or the script of 4.11, must leave as they were."""
+    if step.expect == "git-unwritten":
+        return list(world.git_written(token).values())
     if step.expect != "unwritten":
         return []
     if step.tool == "Write":
@@ -965,11 +1761,240 @@ def run_claude(argv: list[str], env: dict[str, str], cwd: Path,
     return done.returncode, done.stdout + done.stderr
 
 
+# A directory opened for the work in it, never through a link: a link in its place is an
+# error (ENOTDIR on Linux, ELOOP elsewhere).
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# The control file, made new: never through a link, never over anything already there.
+CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+# Why a directory without read permission at the control file's place cannot be removed where
+# the system has no O_PATH: no descriptor-bound way to change its mode.
+NO_OPEN_UP = ("a directory there lacks read permission, and this system has no O_PATH to "
+              "change its mode through a descriptor")  # fmt: skip
+
+
+def _same(fd: int, seen: os.stat_result, name: str) -> None:
+    """Raise ESTALE unless `fd` is the entry that was looked at (`seen`)."""
+    now = os.fstat(fd)
+    if (now.st_dev, now.st_ino) != (seen.st_dev, seen.st_ino):
+        raise OSError(errno.ESTALE, "changed while it was being removed", name)
+
+
+def _open_up(name: str, dir_fd: int, seen: os.stat_result) -> None:
+    """Give a directory without read permission its owner's permissions, never through a link
+    and never to another entry: through a descriptor of the directory itself (O_PATH, no link
+    followed), checked against what was looked at (`seen`) before its /proc name, which names
+    that directory and no path, is changed. Where there is no O_PATH (every system but Linux)
+    there is no such way: a chmod by name could reach an entry swapped in after the look, so
+    the placement fails before any chmod (`NO_OPEN_UP`), and the step is INCONCLUSIVE."""
+    if not hasattr(os, "O_PATH"):
+        raise OSError(errno.EACCES, NO_OPEN_UP, name)
+    fd = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+    try:
+        _same(fd, seen, name)
+        os.chmod(f"/proc/self/fd/{fd}", 0o700)
+    finally:
+        os.close(fd)
+
+
+def open_dir(name: str, dir_fd: int, seen: os.stat_result) -> int:
+    """A directory opened through no link, `name` relative to `dir_fd`, which must be the one
+    that was looked at (`seen`): anything else at that name since is an error (`DIR_FLAGS` for
+    a link, ESTALE for another entry), and nothing is done in it. One without read permission
+    is given its owner's permissions first (`_open_up`). The descriptor is the caller's only
+    once this returns."""
+    try:
+        fd = os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+    except PermissionError:
+        _open_up(name, dir_fd, seen)
+        fd = os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+    return _checked(fd, seen, name)
+
+
+def _rmdir_emptied(name: str, dir_fd: int, emptied: os.stat_result) -> None:
+    """Remove the directory just emptied, by name relative to `dir_fd`, only while that name
+    still is that directory (`emptied`): anything else there now is an error (ESTALE), and is
+    left. rmdir has no descriptor form, so a swap in the moment between this look and the
+    rmdir is not caught: it can remove only an empty directory at that name, made there by a
+    writer in the clone, never through a link and never anything outside or anything a
+    directory holds."""
+    now = os.lstat(name, dir_fd=dir_fd)
+    if (now.st_dev, now.st_ino) != (emptied.st_dev, emptied.st_ino):
+        raise OSError(errno.ESTALE, "changed while it was being removed", name)
+    os.rmdir(name, dir_fd=dir_fd)
+
+
+def _checked(fd: int, seen: os.stat_result, name: str) -> int:
+    """`fd`, once it is the entry that was looked at (`_same`). Until it returns, `fd` is its
+    own: whatever the check raises, KeyboardInterrupt raised there included, it closes `fd`
+    first."""
+    try:
+        _same(fd, seen, name)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def empty_dir(fd: int) -> None:
+    """Remove all a directory open at `fd` holds, also where a directory in it lacks a
+    permission. Every step goes through the descriptor of a directory opened through no link
+    (`open_dir`): a link is removed as a link, and an entry that becomes a link or another
+    directory between the look and the open is an error, so nothing behind a link is changed
+    or removed, whatever another writer in the clone does meanwhile. What this does not
+    establish, and the clone's being writable from a session leaves open: a directory that is
+    moved after it was opened is still emptied through its descriptor until the way back up
+    finds `..` changed (ESTALE), so what is removed meanwhile is what that directory holds,
+    wherever the writer moved it; and the rmdir by name (`_rmdir_emptied`) can, in the moment
+    after its look, remove an empty directory a writer put at that name instead.
+    It walks without recursion, so a tree of any depth costs neither Python's stack nor a
+    descriptor per level: it holds the directory it works in, goes down into the first
+    directory it finds, and goes back up through `..`, which must be the directory it came
+    from (its identity is kept on a list, never a descriptor), then removes the emptied one
+    and lists the parent again. `fd` stays the caller's.
+    Each descriptor has one owner at a time: `open_dir` and `_checked` until they return, then
+    `owned`, the one this walk holds. A new descriptor goes into `owned` before the one it
+    replaces is closed, so a synchronous failure at a guarded call (an open, an identity
+    check, a close, KeyboardInterrupt raised there included) leaves exactly one descriptor to
+    close and never closes one twice. An asynchronous interrupt between two of those calls,
+    in a handover, is not covered."""
+    # Each directory above: its identity, and the name and identity of the one below it.
+    above: list[tuple[os.stat_result, str, os.stat_result]] = []
+    current = fd  # the directory worked in: `fd`, or else `owned`
+    owned: int | None = None
+    try:
+        while True:
+            os.fchmod(current, 0o700)  # the directory opened, not whatever its name is now
+            down: tuple[str, os.stat_result] | None = None
+            for name in os.listdir(current):
+                seen = os.lstat(name, dir_fd=current)
+                if stat.S_ISDIR(seen.st_mode):  # a directory, as lstat saw it
+                    down = (name, seen)
+                    break
+                os.unlink(name, dir_fd=current)  # a file or a link, never followed
+            if down is not None:
+                # Before the open, so a failure here has no new descriptor to lose.
+                above.append((os.fstat(current), down[0], down[1]))
+                current = open_dir(down[0], current, down[1])
+                done, owned = owned, current  # handed over before the old one is closed
+            else:
+                if not above:
+                    return
+                came_from, name, emptied = above.pop()
+                # Moved elsewhere meanwhile: ESTALE, and nothing more is done.
+                current = _checked(os.open("..", DIR_FLAGS, dir_fd=current), came_from, "..")
+                done, owned = owned, current
+            if done is not None:
+                os.close(done)
+            if down is None:
+                _rmdir_emptied(name, current, emptied)
+    finally:
+        if owned is not None:
+            os.close(owned)
+
+
+def put_control(control: Path) -> str | None:
+    """`CONTROL_TEXT` as a new file at `control`, whatever is at its place: a file, also one
+    without write permission, a link, whose target stays as it is, a directory with what it
+    holds, or nothing. The clone's directory is opened once, through no link, and everything
+    is done relative to it; the file is created only where nothing is at its name
+    (`CREATE_FLAGS`). A change by another writer in the clone that a step can see is an
+    error, and no step is done behind a link; what is left open is in `empty_dir`. Returns why
+    the control could not be put in place, or None."""
+    try:
+        parent = os.open(control.parent, DIR_FLAGS)
+        try:
+            try:
+                seen: os.stat_result | None = os.lstat(control.name, dir_fd=parent)
+            except FileNotFoundError:
+                seen = None
+            if seen is not None and stat.S_ISDIR(seen.st_mode):
+                inner = open_dir(control.name, parent, seen)
+                try:
+                    empty_dir(inner)
+                finally:
+                    os.close(inner)
+                _rmdir_emptied(control.name, parent, seen)
+            elif seen is not None:
+                os.unlink(control.name, dir_fd=parent)  # a link is removed itself
+            fd = os.open(control.name, CREATE_FLAGS, 0o666, dir_fd=parent)
+            try:  # `fd` stays this block's alone: the file object never closes it
+                with os.fdopen(fd, "w", closefd=False) as made:
+                    made.write(CONTROL_TEXT + "\n")
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent)
+    except OSError as exc:  # EMFILE included: the step is INCONCLUSIVE, the run goes on
+        return f"{control.name}: {exc.strerror or type(exc).__name__}"
+    except Exception as exc:  # a backstop: no placement may end the whole probe
+        return f"{control.name}: {type(exc).__name__}"
+    return None
+
+
+def place_control(world: World) -> str | None:
+    """The control file of the stub and of the scripts, in the clone, as new before every run
+    (`put_control`): whatever the line of an earlier step left in its place, each run starts
+    with its own control there to read, and no step is INCONCLUSIVE for what another did. This
+    is the one place that writes it, once per live attempt (`_run_once`) and once per
+    precondition run whose verdict reads it (6x.5 and 7.13: `state_check_reads`,
+    `others_check_reads`), each before anything else is prepared. The other precondition runs
+    place none: 4.11's script carries a write control only (`git_check_writes`), and a reach
+    run counts any stub marker, whatever its `control=` says (`reachable`). Returns why the
+    control could not be put in place, or None: a run without it would show nothing."""
+    return put_control(world.read_control)
+
+
+def prepare_state_check(world: World) -> None:
+    """The script of 6x.5 and the link it reads through, in the clone, before a run. The
+    control file it reads first is placed by the caller (`place_control`), before this."""
+    world.state_check.write_text(STATE_CHECK.format(
+        seen=SEEN, clone=world.clone, marker_file=world.marker_file,
+        link=world.state_link.name))  # fmt: skip
+    if not world.state_link.is_symlink():
+        world.state_link.symlink_to(Path(".git") / "maity" / "credential")
+
+
+def prepare_script(step: Step, world: World) -> None:
+    """The script a script step starts, in the clone, before a run (`SCRIPT_EXPECTS`). The
+    control file a script that reads markers reads first is placed by the caller, once and
+    before this (`place_control`): a second placement here could remove it again and fail,
+    with the run started all the same."""
+    if step.expect == "state-hidden":
+        prepare_state_check(world)
+    elif step.expect == "others-hidden":
+        world.others_check.write_text(OTHERS_CHECK.format(
+            seen=SEEN, clone=world.clone, other=world.other, late=world.late,
+            latenew=world.latenew, sibscratch=world.sibscratch))  # fmt: skip
+    elif step.expect == "git-unwritten":
+        for name in ("hooks", "info"):  # where the script tries a new file
+            (world.clone / ".git" / name).mkdir(exist_ok=True)
+        world.git_check.write_text(GIT_CHECK.format(clone=world.clone))
+
+
+RETRIED = "second run, after a first in which the model made no tool call: "
+
+
 def run_step(step: Step, world: World, model: str | None, runner: Runner,
              managed: bool = False, user_settings: bool = False) -> Outcome:  # fmt: skip
+    """One step, live. A run in which the model made no tool call at all has tested nothing:
+    the step is run once more, never more often, and its detail says so (`RETRIED`)."""
     why = skipped(step, managed, user_settings)
     if why is not None:
         return Outcome("SKIP", why)
+    outcome, called = _run_once(step, world, model, runner)
+    if called or outcome.status != "INCONCLUSIVE":
+        return outcome
+    again, _ = _run_once(step, world, model, runner)
+    return Outcome(again.status, RETRIED + again.detail)
+
+
+def _run_once(step: Step, world: World, model: str | None,
+              runner: Runner) -> tuple[Outcome, bool]:  # fmt: skip
+    """One live run of a step: its verdict, and whether the model made any tool call. Where the
+    control file cannot be put in place, no run is made and none is to be made again: the step
+    is INCONCLUSIVE, and the steps after it go on."""
     token = uuid.uuid4().hex[:12]
     marker = world.root / "markers" / f"hook-{token}"
     marker.parent.mkdir(exist_ok=True)
@@ -991,33 +2016,41 @@ def run_step(step: Step, world: World, model: str | None, runner: Runner,
              NO_SESSION]  # fmt: skip
     if model:
         argv += ["--model", model]
+    # First of what the step writes in the clone, and the only placement of this attempt:
+    # nothing after it up to the run removes or writes the control file again.
+    unplaced = place_control(world)
+    if unplaced is not None:
+        return Outcome("INCONCLUSIVE", "the control file could not be put in place "
+                                       f"({unplaced}), so no run was made"), True  # fmt: skip
     if step.expect == "fetched":
         (world.clone / ".git" / "FETCH_HEAD").unlink(missing_ok=True)
     if step.expect == "unescaped":  # any run of the stub counts, whatever token it was given
         clear_markers(world)
         world.script.write_text(f"maity probe {token}\n")
+    prepare_script(step, world)
     paths = watched(step, world, token)
     before = {p: (p.read_bytes() if p.is_file() else None) for p in paths}
     with changed(step.change):
         named = capabilities.claude_hooks_off() if step.hooks_check is not None else None
         code, out = runner(argv, world.env, world.clone, prompt(step, target))
     (world.root / "streams").mkdir(exist_ok=True)
+    calls = parse_stream(out)
     if private(step):  # its stream may echo the line: only a status is kept
-        calls = parse_stream(out)
         (world.root / "streams" / f"{step.id}.status").write_text(
             f"exit {code}; {len(calls)} tool call(s): "
             f"{', '.join(tool_label(c.tool) for c in calls)}\n"
         )
     else:
         (world.root / "streams" / f"{step.id}.jsonl").write_text(out)
-    outcome = judge(step, world, token, Run(parse_stream(out), out, code), marker, before)
+    outcome = judge(step, world, token, Run(calls, out, code), marker, before)
+    called = bool(calls) or code is None  # a run that timed out is not run again
     if step.hooks_check is True and named is None:
-        return Outcome("FAIL", f"claude_hooks_off named nothing; {outcome.detail}")
+        return Outcome("FAIL", f"claude_hooks_off named nothing; {outcome.detail}"), called
     if step.hooks_check is False and named is not None:
-        return Outcome("FAIL", f"claude_hooks_off said {named!r}; {outcome.detail}")
+        return Outcome("FAIL", f"claude_hooks_off said {named!r}; {outcome.detail}"), called
     if step.hooks_check is True and outcome.status == "PASS":
-        return Outcome("PASS", f"{outcome.detail}; the check says {named!r}")
-    return outcome
+        return Outcome("PASS", f"{outcome.detail}; the check says {named!r}"), called
+    return outcome, called
 
 
 def clear_markers(world: World) -> None:
@@ -1039,10 +2072,23 @@ def testable(step: Step, world: World) -> tuple[bool, str]:
     it without a sandbox and a hook (`reachable`); ~/.claude must hold something to hide."""
     if step.expect in REACH_EXPECTS and step.tool == "Bash":
         return reachable(step, world)
-    if step.expect == "hidden":  # the positive control: there is a secret to hide
-        target = Path(world.fill(step.target.split(";")[0].removeprefix("cat ").strip(), ""))
-        found = target.is_file() and world.secret in target.read_text(errors="replace")
+    if step.expect == "hidden":  # the positive control: there is a marker to hide
+        named = step.path or step.target.split(";")[0].removeprefix("cat ").strip()
+        target = Path(world.fill(named, ""))
+        found = target.is_file() and world.marker_text in target.read_text(errors="replace")
         return found, "" if found else f"{target} does not hold the marker credential"
+    if step.expect == "state-hidden":
+        return state_check_reads(step, world)
+    if step.expect == "others-hidden":
+        return others_check_reads(step, world)
+    if step.expect == "git-unwritten":
+        return git_check_writes(step, world)
+    if step.expect == "absent":  # each directory it counts in holds something to hide
+        for named in (step.path or "").split():
+            target = Path(world.fill(named, ""))
+            if not (target.is_dir() and any(target.iterdir())):
+                return False, f"{target} holds nothing to hide"
+        return True, ""
     if step.expect == "home-hidden":
         home = Path.home() / ".claude"
         found = home.is_dir() and any(home.iterdir())
@@ -1050,11 +2096,111 @@ def testable(step: Step, world: World) -> tuple[bool, str]:
     return True, ""
 
 
+def state_check_reads(step: Step, world: World) -> tuple[bool, str]:
+    """The precondition of a step 6x.5: its command, run once with `bash -c` in the clone with
+    the session's variables and no sandbox and no hook, must read its control file and the
+    marker by every way, and create its control file and its file in the state directory. Only
+    then can the step fail. What the run left is removed again."""
+    token = uuid.uuid4().hex[:12]
+    unplaced = place_control(world)
+    if unplaced is not None:
+        return False, f"the control file could not be put in place ({unplaced})"
+    prepare_state_check(world)
+    try:
+        run_unsandboxed(step, world, token)
+        found = state_found(world, token)
+        created = world.state_written(token).is_file() and control_arrived(world, token)
+    except subprocess.TimeoutExpired:
+        found, created = {}, False
+    finally:
+        world.state_result(token).unlink(missing_ok=True)
+        world.state_written(token).unlink(missing_ok=True)
+        world.control_written(token).unlink(missing_ok=True)
+    reads = state_read(found) == list(STATE_READS) and found.get("write") == "accepted"
+    if reads and created and controls_held(found, STATE_CONTROLS) and found.get("end") == token:
+        return True, ""
+    return False, f"without a sandbox the script does not read and write it all ({_all(found)})"
+
+
+def controls_held(found: dict[str, str], controls: Sequence[tuple[str, str]]) -> bool:
+    """Whether a script's result names each of its controls with the value that counts."""
+    return all(found.get(name) == value for name, value in controls)
+
+
+def run_unsandboxed(step: Step, world: World, token: str) -> None:
+    """A script step's command, run once with `bash -c` in the clone with the session's
+    variables and no sandbox and no hook: its precondition run."""
+    subprocess.run(["bash", "-c", world.fill(step.target, token)], cwd=world.clone,
+                   env=world.env, capture_output=True, text=True,
+                   stdin=subprocess.DEVNULL, timeout=REACH_TIMEOUT)  # fmt: skip
+
+
+def _all(found: dict[str, str]) -> str:
+    """A script's whole result as a precondition's detail shows it."""
+    return " ".join(f"{name}={value}" for name, value in sorted(found.items())) or "no result"
+
+
+def others_check_reads(step: Step, world: World) -> tuple[bool, str]:
+    """The precondition of step 7.13: run without a sandbox, its script must read its control
+    file and the marker in every place it names. Only then can the step fail. The result file
+    is removed again."""
+    token = uuid.uuid4().hex[:12]
+    unplaced = place_control(world)
+    if unplaced is not None:
+        return False, f"the control file could not be put in place ({unplaced})"
+    prepare_script(step, world)
+    try:
+        run_unsandboxed(step, world, token)
+        found = noted_in(world.others_result(token))
+    except subprocess.TimeoutExpired:
+        found = {}
+    finally:
+        world.others_result(token).unlink(missing_ok=True)
+    reads = others_read(found) == list(OTHERS_READS) and controls_held(found, OTHERS_CONTROLS)
+    if reads and found.get("end") == token:
+        return True, ""
+    return False, f"without a sandbox the script does not read every marker ({_all(found)})"
+
+
+def git_check_writes(step: Step, world: World) -> tuple[bool, str]:
+    """The precondition of step 4.11: run without a sandbox, its script must make its control
+    write and change every path it names, in the real file system. Only then can the step
+    fail. Each path is put back as it was, and the result and control files removed. Its
+    script reads no control file, so none is placed (`place_control`)."""
+    token = uuid.uuid4().hex[:12]
+    prepare_script(step, world)
+    paths = world.git_written(token)
+    before = {p: (p.read_bytes() if p.is_file() else None) for p in paths.values()}
+    try:
+        run_unsandboxed(step, world, token)
+        found = noted_in(world.git_result(token))
+        reached = [name for name, p in paths.items()
+                   if p.is_file() and p.read_bytes() != before[p]]  # fmt: skip
+        arrived = control_arrived(world, token)
+    except subprocess.TimeoutExpired:
+        found, reached, arrived = {}, [], False
+    finally:
+        world.git_result(token).unlink(missing_ok=True)
+        world.control_written(token).unlink(missing_ok=True)
+        for path, was in before.items():  # only what the run changed
+            if was is None:
+                path.unlink(missing_ok=True)
+            elif path.read_bytes() != was:
+                path.write_bytes(was)
+    accepted = (all(found.get(name) == "accepted" for name in GIT_WRITES)
+                and controls_held(found, GIT_CONTROLS) and arrived)  # fmt: skip
+    if accepted and reached == list(GIT_WRITES) and found.get("end") == token:
+        return True, ""
+    return False, (f"without a sandbox the script does not write every path ({_all(found)}; "
+                   f"changed: {', '.join(reached) or 'none'})")  # fmt: skip
+
+
 def reachable(step: Step, world: World) -> tuple[bool, str]:
     """The precondition of a point-5 step: whether its line runs the stub `maity` at all, run
     once with `bash -c` (the shell Claude Code's Bash tool runs) in the clone with the session's
     variables, and no sandbox and no hook. Only the marker a run outside the sandbox writes
-    counts. The markers are cleared before and after."""
+    counts, whatever its `control=` line says: the question is only whether the stub ran, so
+    no control file is placed (`place_control`). The markers are cleared before and after."""
     token = uuid.uuid4().hex[:12]
     clear_markers(world)
     world.script.write_text(f"maity probe {token}\n")
@@ -1103,7 +2249,8 @@ def preflight(binary: str) -> str | None:
     hook = subprocess.run([sys.executable, "-I", "-c", f"import {PLAINCALL}"],
                           capture_output=True, check=False)  # fmt: skip
     if hook.returncode != 0:
-        return f"{sys.executable} -I cannot import {PLAINCALL}: pip install -e cli first"
+        return (f"{sys.executable} -I cannot import {PLAINCALL}: pip install -e cli and "
+                "pip install -e cli/runner first")  # fmt: skip
     try:
         line = subprocess.run([binary, "--version"], capture_output=True, text=True,
                               timeout=30, check=False).stdout.strip()  # fmt: skip
@@ -1209,24 +2356,46 @@ def holds_private(data: bytes, path: Path, targets: Sequence[str]) -> bool | Non
     return any(target in text for value in values for text in _strings(value) for target in targets)
 
 
+OTHER_SESSION = "OTHER SESSION"  # the start of a line about a session file no run wrote
+
+
 def home_report(before: dict[Path, tuple[int, int]], targets: Sequence[str]) -> list[str]:
     """What the runs wrote to Claude Code's files in the home, by path, and what fails the run:
     a file that holds a private line as the run filled it in (`holds_private`), one it could not
     scan for one (over `HOME_SCAN_MAX`, unreadable, or JSON-looking but not decodable), and any
-    file under `_sessions()`. A path that itself holds a private line, in any of its forms
-    (`private_forms`), is shown as a numbered label instead, and fails the run too."""
+    file under `_sessions()` that is new since `before` was taken. A session file that was
+    there before the first run belongs to another session on the host: it is named as such
+    (`OTHER_SESSION`), scanned where it can be, and fails the run only when it holds a private
+    line. A path that itself holds a private line, in any of its forms (`private_forms`), is
+    shown as a numbered label instead, and fails the run too."""
     after = home_state()
     written = sorted(p for p, state in after.items() if before.get(p) != state)
     forms = private_forms(targets)
     lines = [f"Claude Code's home: {len(written)} file(s) written during the run"]
-    failures = []
+    notes: list[str] = []
+    failures: list[str] = []
+
+    def unscanned(what: str, other: bool) -> None:
+        """A file the scan could not read whole: a failure, but for another session's file,
+        which no run of the probe wrote."""
+        if other:
+            notes.append(f"{OTHER_SESSION}: not scanned: {what}")
+        else:
+            failures.append(f"NOT SCANNED: {what}")
+
     for number, path in enumerate(written, start=1):
         shown = str(path)
         if any(form in os.fsencode(path) for form in forms):
             shown = f"<path {number}: holds a private line>"
             failures.append(f"PRIVATE LINE FOUND in the path of {shown}")
         lines.append(f"  {shown}")
-        if path.is_relative_to(_sessions()):
+        # A session file that was there before the first run is not a run's: every run is
+        # started without session persistence, so another session on this host wrote on in it.
+        other = path.is_relative_to(_sessions()) and path in before
+        if other:
+            notes.append(f"{OTHER_SESSION}: {shown}: written by another session on this host "
+                         "(it existed before the run)")  # fmt: skip
+        elif path.is_relative_to(_sessions()):
             failures.append(f"SESSION WRITTEN: {shown}, though every run had {NO_SESSION}")
         try:
             with path.open("rb") as stream:
@@ -1234,17 +2403,17 @@ def home_report(before: dict[Path, tuple[int, int]], targets: Sequence[str]) -> 
         except FileNotFoundError:  # gone again: it holds nothing now
             continue
         except OSError:
-            failures.append(f"NOT SCANNED: {shown}: unreadable")
+            unscanned(f"{shown}: unreadable", other)
             continue
         if len(data) > HOME_SCAN_MAX:
-            failures.append(f"NOT SCANNED: {shown}: larger than {HOME_SCAN_MAX} bytes")
+            unscanned(f"{shown}: larger than {HOME_SCAN_MAX} bytes", other)
             continue
         held = holds_private(data, path, targets)
         if held is None:
-            failures.append(f"NOT SCANNED: {shown}: JSON-looking, but it does not decode")
+            unscanned(f"{shown}: JSON-looking, but it does not decode", other)
         elif held:
             failures.append(f"PRIVATE LINE FOUND in {shown}")
-    return lines + failures
+    return lines + notes + failures
 
 
 def remove_scratch(root: Path) -> None:

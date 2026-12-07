@@ -89,6 +89,7 @@ def test_the_member_view_has_the_contract_shape(
         "credentials",
         "shared_environment",  # likewise (§5.3)
         "owner_preferences",  # likewise (§19.4)
+        "discuss_first",  # likewise: the owner's override, null follows the preference (§19.4)
         "takes_over",  # agents only, in every reader's view (§3.1)
         "handover",
         "subagents",  # agents only: the owner's instruction, never its words (§6.2)
@@ -128,7 +129,10 @@ def test_presence_is_computed_from_the_last_call(
     )  # no session
     agent.resume()
     start = clock.now()
-    for offset, expected in ((60, "online"), (121, "away"), (2 * 3600 + 1, "offline")):
+    # An instance's last use is written at most once a minute, so its presence counts from
+    # the latest call the stored time may stand for, 60 s after it (§2.4, §5.3).
+    steps = ((60, "online"), (179, "online"), (181, "away"), (2 * 3600 + 61, "offline"))
+    for offset, expected in steps:
         clock.set_source(lambda offset=offset: start + timedelta(seconds=offset))  # type: ignore[misc]
         view = owner.get(f"/projects/maintainer/maity/members/{agent.id}").json()
         assert view["presence"] == expected, offset
@@ -361,6 +365,7 @@ def test_profiles_belong_to_their_human(
         "owner_id",
         "git_identity",
         "allowed_projects",
+        "project_texts",  # how another owner's project texts reach it (§6.3)
         "memberships",
         "created_at",
         "deleted_at",  # null until its owner deletes it (§6.3)

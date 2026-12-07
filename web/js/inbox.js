@@ -48,10 +48,15 @@ window.Maity = window.Maity || {};
   // A request the hub files itself (asked_by null, filed_by "hub": an
   // outage, an unconfirmed commitment, the not-listening digest, §5.3, §7).
   const byHub = (req) => !req.asked_by && req.filed_by === "hub";
-  // The not-listening digest (§5.3): the hub's, personal, about no project
-  // and no organisation; it leads to one's agents.
-  // A report's request (§16.8) is the hub's too, without project or organisation, but no digest.
-  const digest = (req) => byHub(req) && req.personal && !req.project && !req.org && !req.report;
+  // The not-listening digest (§5.3): the hub's, personal, class info, about no
+  // project and no organisation; it leads to one's agents.
+  // A report's request (§16.8) is the hub's info too, without project or organisation, but no
+  // digest; the request to chat with one's agents (§9.6) is the hub's, about neither, but a consent.
+  const digest = (req) => byHub(req) && req.class === "info" && req.personal && !req.project && !req.org && !req.report;
+  // Whether anyone waits on the request: the hub sets while_open "wait" on all it files (the
+  // column is never empty), so on its own notices (the digest, a report's request) nobody
+  // does; a consent always waits (§7), the hub's request to chat with one's agents too.
+  const nobodyWaits = (req) => byHub(req) && req.class !== "consent";
 
   function asker(req) {
     const by = req.asked_by ? req.asked_by.display_name : byHub(req) ? "Maity" : "—";
@@ -84,8 +89,9 @@ window.Maity = window.Maity || {};
     const to = req.to;
     if (!to) return null;
     if (to === "owner") return M.t("inbox.to.owner");
-    if (to.startsWith("role:")) return M.t("inbox.to.role", { role: to.slice(5) });
-    if (to.startsWith("trust:")) return M.t("inbox.to.trust", { trust: to.slice(6) });
+    // A role or a trust in its own sentence, never the token's slug after a word; "any reviewer",
+    // not "every": one of them answers a request (js/trust.js tokenWordsAny).
+    if (to.startsWith("role:") || to.startsWith("trust:")) return M.trust.tokenWordsAny(to);
     if (to === ctx.me.id) return M.t("inbox.to.you");
     if (to.startsWith("profile_owner:")) return M.t("inbox.to.profile_owner");
     // A human in person (`human:<id>`) and one instance of an agent
@@ -397,8 +403,7 @@ window.Maity = window.Maity || {};
           : h("a", { href: ctx.projectLink(req.slug, "tasks", req.task.id) }, cardLine(M.ids.ref(req.slug, req.task.id, ctx.scope !== "project"), req.task)))]
         : null,
       digest(req) ? [h("dt", null, M.t("inbox.fact.your_agents")), h("dd", null, h("a", { class: "digest-agents", href: "/agents" }, M.t("inbox.fact.see_agents")))] : null,
-      // Nobody waits on one the hub filed itself.
-      byHub(req) ? null : [h("dt", null, M.t("inbox.fact.meanwhile")), h("dd", null, req.while_open === "proceed_provisionally"
+      nobodyWaits(req) ? null : [h("dt", null, M.t("inbox.fact.meanwhile")), h("dd", null, req.while_open === "proceed_provisionally"
         ? M.t("inbox.fact.proceeds")
         : M.t("inbox.fact.waits"))],
       req.ktw_ref ? [h("dt", null, M.t("inbox.fact.reasoning")), h("dd", null, h("code", null, req.ktw_ref))] : null));
@@ -624,22 +629,55 @@ window.Maity = window.Maity || {};
     }, (err) => { r.unreadable = err; });
   }
 
+  // An outsider in a project's dashed tab: the owner of an agent there with trust `outside`
+  // (js/app.js, `outsider: "owner"`). Their inbox there is that agent's asks of them (§7, "An
+  // outside asker", tsk-rgx0h4k2gzjx): their personal requests of this project from GET
+  // /requests, every status at once, and no project request route is read, which answers an
+  // outsider not_found (§2.3).
+  const outside = (ctx) => ctx.scope === "project" && M.trust.outsider(ctx);
+  // Only the asks themselves (review A3129): asked by an agent of theirs with trust `outside` here,
+  // to that agent's owner, never another personal request of the project (an invitation to it).
+  // The hub's by_project entry for the project counts the same rows (§18.2, js/notify.js): none
+  // the hub filed (a claim request's notice, an outage), none carrying a proposal (an agent's soul
+  // proposal) or an organisation, takeover, placement or relayed asker, as
+  // notifications/listing.py `_open_personal` has them; the list item carries each (§7).
+  const NOT_AN_ASK = ["filed_by", "has_proposal", "claim_notice", "claim_request_id", "on_behalf_of", "placement", "takeover_id", "org"];
+  const outsideAsk = (ctx) => {
+    const agents = new Set((ctx.members || []).filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && m.trust === "outside").map((m) => m.id));
+    return (x) => !!(x.personal && x.project && x.project.full_name === ctx.slug && x.asked_by
+      && agents.has(x.asked_by.member_id) && x.to === "profile_owner:" + x.asked_by.member_id
+      && NOT_AN_ASK.every((k) => !x[k]));
+  };
+
   async function load(ctx) {
+    if (outside(ctx)) {
+      const mine = await M.api.getAll("/requests?status=all");
+      const here = mine.items.filter(outsideAsk(ctx));
+      here.forEach((r) => { r.slug = ctx.slug; });
+      await Promise.all(here.filter((r) => r.status === "open").map(readInFull));
+      return here;
+    }
     if (ctx.scope === "project") {
       // The project's own requests, and the open personal requests about it
       // (§7: a project's list never holds them, the tab's count does, §18.2):
       // the list shows what the tab counts.
       // A failed read of them is said in the list's status line (load's
       // personalError), never an empty list short of the tab.
+      // The open personal requests about no project (a request to chat with one's agents, §9.6)
+      // are answered on All projects only: counted from the same answer, for the line that says so.
       let personalError = null;
+      let elsewhere = 0;
       const [requests, personal] = await Promise.all([M.api.getAll(ctx.base + "/requests?status=open"),
-        M.api.getAll("/requests").then((r) => r.items.filter((x) => x.personal && x.status === "open" && x.project && x.project.full_name === ctx.slug),
-          (err) => { personalError = err; return []; })]);
+        M.api.getAll("/requests").then((r) => {
+          elsewhere = r.items.filter((x) => x.personal && x.status === "open" && !x.project).length;
+          return r.items.filter((x) => x.personal && x.status === "open" && x.project && x.project.full_name === ctx.slug);
+        }, (err) => { personalError = err; return []; })]);
       requests.items.forEach((r) => { r.slug = ctx.slug; });
       personal.forEach((r) => { r.slug = ctx.slug; });
       await Promise.all(personal.map(readInFull));
       const all = requests.items.concat(personal);
       all.personalError = personalError;
+      all.elsewhere = elsewhere;
       return all;
     }
     const requests = await M.api.getAll("/requests");
@@ -653,37 +691,23 @@ window.Maity = window.Maity || {};
     return requests.items;
   }
 
-  // The claim requests of outsiders' agents that wait for this human (docs/api.md §6.5 "Who
-  // confirms", §18.1 "An outsider's claim request", §18.8 "Waiting for you"): no request of §7, so
-  // the hub gives each human confirmer an `inbox` item on the bell, its target the card, listed
-  // only while the human still confirms that claim. That item stays 30 days whether or not the
-  // request still waits, so each card is read too, and only a card whose request still waits, from
-  // the item's agent, makes a row (context/inbox.md 3c9e4560). One page of the newest 50 `inbox`
-  // items, the project's alone inside a project. A card the hub no longer lets this human read, or
-  // that is gone (`not_found`, `forbidden`), makes no row; any other failed read (the network, a
-  // 5xx, a 429) may hide a request that still waits, so it is kept as `failed` and the box says the
-  // list is incomplete (review A2978). Resolves with {rows: [{item, card, slug}], failed: the first
-  // such error, or null}.
-  const settledRead = (err) => !!err && (err.status === 404 || err.status === 403 || err.code === "not_found" || err.code === "forbidden");
-  async function claimRequestsOf(ctx) {
-    const page = await M.api.get("/me/notifications?kind=inbox&limit=50"
-      + (ctx.scope === "project" ? "&project=" + encodeURIComponent(ctx.slug) : ""));
-    const latest = new Map();
-    (page.items || []).forEach((n) => {
-      const slug = n.project && n.project.full_name;
-      if (!slug || !n.target || n.target.type !== "task" || !n.actor) return;
-      if (!latest.has(slug + "/" + n.target.id)) latest.set(slug + "/" + n.target.id, n);
-    });
-    let failed = null;
-    const rows = await Promise.all([...latest.values()].map((n) => M.api.get("/projects/" + M.api.projectPath(n.project.full_name)
-      + "/tasks/" + encodeURIComponent(n.target.id)).then((card) => {
-      const asked = M.boardEdit.claimRequest(card);
-      return card.status === "open" && asked && asked.member_id === n.actor.member_id ? { item: n, card, slug: n.project.full_name } : null;
-    }, (err) => {
-      if (!settledRead(err) && !failed) failed = err instanceof Error ? err : new Error(String(err));
-      return null;
-    })));
-    return { rows: rows.filter(Boolean), failed };
+  // The claim requests of outsiders' agents that wait for this reader (docs/api.md §6.5 "What
+  // waits for a confirmer", tsk-ab61bm1fbev6): the hub lists exactly the ones whose card shows the
+  // reader `can_confirm: true`, oldest first, with the requesting agent and the card, so the web
+  // reads no card and decides nothing about who confirms (context/inbox.md). Across projects GET
+  // /claim-requests (a human's, each item with its `project`), inside a project GET
+  // …/claim-requests (a member's; an outsider of a public project is no member and asks
+  // nothing). A page of CLAIMS_PAGE, the next by its next_cursor on Show more. Resolves with
+  // {items, next}: the page's items, each with `slug`, and the cursor of the next page or null.
+  const CLAIMS_PAGE = 50;
+  const claimsReader = (ctx) => !!ctx.me && (ctx.scope === "project" ? !M.trust.outsider(ctx) : ctx.me.kind === "human");
+  async function claimRequestsPage(ctx, cursor) {
+    const here = ctx.scope === "project";
+    const page = await M.api.get((here ? ctx.base + "/claim-requests" : "/claim-requests")
+      + "?limit=" + CLAIMS_PAGE + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+    const items = (page.items || []).filter((r) => r && r.task && (here || (r.project && r.project.full_name)))
+      .map((r) => Object.assign(r, { slug: here ? ctx.slug : r.project.full_name }));
+    return { items, next: page.next_cursor || null };
   }
 
   // A project's answered and withdrawn requests (§7: a comma list of statuses), read only when
@@ -702,19 +726,20 @@ window.Maity = window.Maity || {};
     let left = false;
     if (ctx.onDispose) ctx.onDispose(() => { left = true; });
     // Beside the requests, never before them: the list draws without waiting for the claims.
-    const claimsRead = ctx.me && ctx.me.kind === "human" ? claimRequestsOf(ctx) : null;
+    const claimsRead = claimsReader(ctx) ? claimRequestsPage(ctx, null) : null;
     if (claimsRead) claimsRead.catch(() => {});
     const items = await load(ctx);
     if (left) return;
     // What the open list lacks is read on its own: the answered ones when Show asks for all,
     // a linked request that is not open by its id (§7, GET …/requests/{id}).
-    let closedRead = ctx.scope !== "project";
+    // An outsider's list holds every status already (`load`): nothing more is read for it.
+    let closedRead = ctx.scope !== "project" || outside(ctx);
     let closedReading = null;
     const addClosed = (more) => {
       const have = new Set(items.map((r) => r.id));
       more.forEach((r) => { if (!have.has(r.id)) items.push(r); });
     };
-    const linked = ctx.scope === "project" && args && args[0] ? args[0] : null;
+    const linked = ctx.scope === "project" && !outside(ctx) && args && args[0] ? args[0] : null;
     if (linked && !items.some((r) => r.id === linked)) {
       try {
         const one = await M.api.get(ctx.base + "/requests/" + encodeURIComponent(linked));
@@ -742,7 +767,8 @@ window.Maity = window.Maity || {};
     // and for a personal request only.
     if (ctx.scope !== "project" || items.some((r) => r.personal)) {
       try {
-        own = new Set((await M.api.getAll("/agents")).items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at).map((a) => a.id));
+        // GET /agents lists the reader's own profiles that are not deleted, and only those (§6.3).
+        own = new Set((await M.api.getAll("/agents")).items.map((a) => a.id));
       } catch (ignored) { /* no Talk where the reader's agents are unknown */ }
       if (left) return;
     }
@@ -787,44 +813,87 @@ window.Maity = window.Maity || {};
     const list = h("div", { class: "entries-box" });
     const listStatus = M.statusLine();
     if (items.personalError) listStatus.fail(M.t("inbox.personal_failed"), items.personalError);
-    // The claim requests waiting for this human (claimRequestsOf), above the requests; each row
+    // The claim requests waiting for this reader (claimRequestsPage), above the requests; each row
     // leads to its card, whose panel has Confirm and Decline (js/board.js).
     let claims = [];
+    // The cursor of the next page of them, null on the last (§1.4), and whether it is being read.
+    let claimsNext = null;
+    let claimsMoreReading = false;
     // Whether the claim requests could not all be read (claimsStatus says so): the list's "No open
     // requests" is left out then, as it is under a row.
     let claimsTrouble = false;
-    // aria-busy while the bell's items and their cards are read: no "none waiting" is final before
-    // that (the browser test waits for it too).
+    // aria-busy while their first page is read: no "none waiting" is final before that (the
+    // browser test waits for it too).
     const claimsBox = h("div", { class: "claim-requests-box", "aria-busy": claimsRead ? "true" : "false" });
     const claimsStatus = M.statusLine();
+    // The next page, its rows after the ones shown (an id already shown once is not drawn twice).
+    // The redraw takes the focused Show more away, so the focus is put back each time
+    // (context/inbox.md): on a failed page to Show more again, which retries it; on a read one to
+    // the first new row the project filter shows, else to Show more, else to the box's heading,
+    // else to the view's title. A read page also ends what a failed one had said: the box is
+    // complete again, and the list's "No open requests" comes back where nothing else waits.
+    async function moreClaims() {
+      if (claimsMoreReading || !claimsNext) return;
+      claimsMoreReading = true;
+      drawClaims();
+      let page = null;
+      try {
+        page = await claimRequestsPage(ctx, claimsNext);
+      } catch (err) {
+        if (left) return;
+        claimsMoreReading = false;
+        claimsTrouble = true;
+        claimsStatus.fail(M.t("inbox.claims.more_failed"), err);
+        drawClaims();
+        const retry = claimsBox.querySelector("button.claims-more");
+        if (retry) retry.focus();
+        return;
+      }
+      if (left) return;
+      claimsMoreReading = false;
+      const have = new Set(claims.map((r) => r.id));
+      const fresh = page.items.filter((r) => !have.has(r.id));
+      claims = claims.concat(fresh);
+      claimsNext = page.next;
+      // Show more is offered only after a first page that was read, so a failure before this
+      // one was a failed Show more, which this page replaces.
+      claimsTrouble = false;
+      claimsStatus.done();
+      if (ordered().length) drawClaims(); else draw();
+      const seen = fresh.find((r) => !projectFilter() || passes({ slug: r.slug }));
+      const row = seen ? Array.from(claimsBox.querySelectorAll("li.claim-entry")).find((li) => li.getAttribute("data-request") === seen.id) : null;
+      const target = (row && row.querySelector("a.claim-card")) || claimsBox.querySelector("button.claims-more")
+        || claimsBox.querySelector('h3[id="inbox-claims-title"]') || viewTitle;
+      if (target) target.focus();
+    }
     function drawClaims() {
       const shownClaims = claims.filter((r) => !projectFilter() || passes({ slug: r.slug }));
       clear(claimsBox);
-      if (!shownClaims.length) { append(claimsBox, claimsStatus.el); return; }
+      if (!shownClaims.length && !claimsNext) { append(claimsBox, claimsStatus.el); return; }
+      const here = ctx.scope === "project";
       append(claimsBox, h("section", { class: "claim-requests", "aria-labelledby": "inbox-claims-title" },
-        h("h3", { id: "inbox-claims-title" }, M.t("inbox.claims.title"), h("span", { class: "count" }, String(shownClaims.length))),
-        h("ol", { class: "entries claim-entries" }, shownClaims.map((r) => {
-          const asked = M.boardEdit.claimRequest(r.card);
-          const here = ctx.scope === "project";
-          const who = here && ctx.memberById && ctx.memberById[asked.member_id]
-            ? M.dom.memberRef(ctx, asked.member_id, { text: "handle", instance: asked.instance })
-            : h("strong", null, r.item.actor.display_name || asked.member_id);
-          const card = h("a", { class: "claim-card", href: here ? ctx.link("tasks", r.card.id) : ctx.projectLink(r.slug, "tasks", r.card.id) }, r.card.title);
-          return h("li", { class: "entry claim-entry", "data-card": r.card.id },
-            here ? null : projectBadge(ctx, { slug: r.slug, project: r.item.project }, names),
+        h("h3", { id: "inbox-claims-title", tabindex: "-1" }, M.t("inbox.claims.title"), h("span", { class: "count" }, String(shownClaims.length))),
+        shownClaims.length ? h("ol", { class: "entries claim-entries" }, shownClaims.map((r) => {
+          const agent = r.agent || {};
+          const who = here && ctx.memberById && ctx.memberById[r.member_id]
+            ? M.dom.memberRef(ctx, r.member_id, { text: "handle", instance: r.instance })
+            : h("strong", null, agent.display_name || r.member_id);
+          const card = h("a", { class: "claim-card", href: here ? ctx.link("tasks", r.task.id) : ctx.projectLink(r.slug, "tasks", r.task.id) }, r.task.title || r.task.id);
+          return h("li", { class: "entry claim-entry", "data-card": r.task.id, "data-request": r.id },
+            here ? null : projectBadge(ctx, { slug: r.slug, project: r.project }, names),
             h("p", null, M.tn("inbox.claims.row", { who, card }),
-              asked.requested_at ? h("span", { class: "muted", title: formatTime(asked.requested_at) }, " · " + formatAgo(asked.requested_at)) : null));
-        })),
+              r.requested_at ? h("span", { class: "muted", title: formatTime(r.requested_at) }, " · " + formatAgo(r.requested_at)) : null));
+        })) : null,
+        claimsNext ? h("button", { type: "button", class: "small secondary claims-more", disabled: claimsMoreReading ? true : null,
+          onclick: moreClaims }, M.t("inbox.claims.more", { count: claims.length })) : null,
         h("p", { class: "hint" }, M.t("inbox.claims.hint"))), claimsStatus.el);
     }
     if (claimsRead) {
-      claimsRead.then(({ rows, failed }) => {
+      claimsRead.then(({ items: rows, next }) => {
         if (left) return;
         claimsBox.setAttribute("aria-busy", "false");
-        // A card that could not be read may hold a request that still waits: said beside the rows
-        // that were read, never as "none".
-        if (failed) { claimsTrouble = true; claimsStatus.fail(M.t("inbox.claims.incomplete"), failed); }
-        if (!rows.length && !claims.length && !failed) return;
+        claimsNext = next;
+        if (!rows.length && !claims.length && !next) return;
         claims = rows;
         // Only the box, while entries stand below it: a redraw of the list would take the focus
         // and the open entry away from the human. With none, the empty state gives way.
@@ -866,6 +935,12 @@ window.Maity = window.Maity || {};
       const open = shown.filter((r) => r.status === "open");
       if (!shown.some((r) => keyOf(r) === ui.current)) ui.current = open.length ? keyOf(open[0]) : null;
       M.dom.clear(list);
+      // A project's inbox never lists a personal request about no project: how many wait on All
+      // projects is said first, or one looks for them here (tsk-v8z45qae5627).
+      if (items.elsewhere) {
+        append(list, h("p", { class: "muted inbox-elsewhere", role: "note" }, M.tn("inbox.elsewhere", {
+          count: items.elsewhere, all: h("a", { href: "/all" }, M.t("inbox.elsewhere_all")) })));
+      }
       // A filter outlives a reload: what it hides is said, or a new request elsewhere looks like no reload at all.
       const hiddenByFilter = projectFilter() ? items.filter((r) => r.status === "open" && !passes(r)).length : 0;
       if (hiddenByFilter) {
@@ -879,8 +954,8 @@ window.Maity = window.Maity || {};
       }
       if (!shown.length) {
         // A claim request above is what waits: no "nothing waiting" under it, nor while the box
-        // says it could not read them all.
-        if (claimsTrouble || claims.some((r) => !projectFilter() || passes({ slug: r.slug }))) return;
+        // says it could not read them all or offers a further page of them.
+        if (claimsTrouble || claimsNext || claims.some((r) => !projectFilter() || passes({ slug: r.slug }))) return;
         append(list, h("ol", { class: "entries" }, h("li", { class: "empty" }, M.t("inbox.empty"),
           h("p", { class: "first-hint" }, ctx.scope === "all" ? M.t("inbox.empty.all") : M.t("inbox.empty.project")))));
         return;
@@ -1011,9 +1086,11 @@ window.Maity = window.Maity || {};
     // The project's banner (docs/api.md §11.2) heads its landing page.
     const banner = ctx.scope === "project" && M.api.imageUrl(ctx.slug, "banner", ctx.project.banner);
     if (banner) append(root, h("img", { class: "project-banner", src: banner, alt: "" }));
+    // tabindex -1: where Show more puts the focus when nothing of the claims box is left to take it.
+    const viewTitle = h("h2", { tabindex: "-1" }, ctx.scope === "all" ? M.t("inbox.title.all") : M.t("inbox.title"));
     append(root,
       h("div", { class: "toolbar" },
-        h("h2", null, ctx.scope === "all" ? M.t("inbox.title.all") : M.t("inbox.title")),
+        viewTitle,
         h("label", { for: "inbox-sort" }, M.t("inbox.sort_by")), sortSelect,
         showSelect ? [h("label", { for: "inbox-show" }, M.t("inbox.show")), showSelect] : null,
         projectSelect ? [h("label", { for: "inbox-project" }, M.t("inbox.filter.project")), projectSelect,

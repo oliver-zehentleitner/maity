@@ -99,20 +99,28 @@ window.Maity = window.Maity || {};
   // role picker drawn in it. Answers those known now: none before the read answers, and none
   // where it fails (the pickers keep the built-in roles). `arrived(list)` is called once they
   // arrive, for a picker drawn before; a choice made meanwhile stays (fillRoles' `wanted`).
+  // A read that fails is not kept: the pickers drawn meanwhile keep the built-in roles, the next
+  // ask reads again (a ctx kept for a page, as /invite keeps each project's, would otherwise
+  // offer no project role for the whole visit). `failed()` is called then, for a view that keeps
+  // its pickers and so draws them again.
   const ownRead = new WeakMap();
-  function projectRoles(ctx, arrived) {
+  function projectRoles(ctx, arrived, failed) {
     if (!ctx || !ctx.base) return [];
     let read = ownRead.get(ctx);
     if (!read) {
-      read = { list: null };
+      const mine = read = { list: null };
       // A project role that kept a built-in role's name (keptCustom) is no choice of its own:
       // the name means the built-in role (§2.3 "Marketing"), so the pickers offer that one.
-      read.answer = M.api.get(ctx.base + "/roles").then((r) => ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name)), () => [])
-        .then((list) => { read.list = list; return list; });
+      read.answer = M.api.get(ctx.base + "/roles").then((r) => {
+        mine.list = ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name));
+        return mine.list;
+      }, () => { if (ownRead.get(ctx) === mine) ownRead.delete(ctx); return null; });
       ownRead.set(ctx, read);
     }
     if (read.list) return read.list;
-    if (arrived) read.answer.then((list) => { if (list.length) arrived(list); });
+    read.answer.then((list) => {
+      if (list === null) { if (failed) failed(); } else if (arrived && list.length) arrived(list);
+    });
     return [];
   }
 
@@ -181,6 +189,31 @@ window.Maity = window.Maity || {};
   // read-along. Card and request ids in text stay unlinked for any outsider (js/ids.js `where`).
   const opensViews = (ctx) => !!ctx && (!outsider(ctx) || ctx.outsideViews === true);
 
+  // Reporting lines (§2.3, §6.2), asked the same way by Team's Manage, an owner's Reports to and
+  // the join panel. Would `m` reporting to `boss` close a circle? `boss`'s chain is followed
+  // upwards through `members`; a loop in the data that never reaches `m` closes nothing new.
+  function closesCircle(members, m, boss) {
+    const byId = Object.fromEntries((members || []).map((x) => [x.id, x]));
+    const seen = new Set();
+    for (let at = boss; at; at = byId[at] && byId[at].reports_to) {
+      if (at === m.id) return true;
+      if (seen.has(at)) return false;
+      seen.add(at);
+    }
+    return false;
+  }
+  // A boss as its option names it to the caller, who owns the subordinate: oneself, one of one's
+  // own agents, or anyone else, a cross-owner edge said as waiting for consent (§6.2 "Own consent").
+  const ownBoss = (ctx, x) => x.id === ctx.me.id || (x.kind === "agent" && x.owner_id === ctx.me.id);
+  function bossLabel(ctx, x) {
+    if (x.id === ctx.me.id) return M.t("members.reports.you", { name: x.display_name });
+    const values = { name: x.display_name, handle: M.dom.handleOf(ctx, x) };
+    return ownBoss(ctx, x) ? M.t("members.reports.agent", values) : M.t("members.reports.cross", values);
+  }
+  // A change an agent's rule holds for a human's go answers 202 with the consent request
+  // (docs/api.md §2.3, §6.2), not with the member.
+  const isConsent = (answer) => !!answer && answer.class === "consent" && /^req-/.test(answer.id || "");
+
   // "admin · reviewer"; the trust alone where the role says nothing more.
   function words(x) {
     if (!x) return "";
@@ -211,12 +244,48 @@ window.Maity = window.Maity || {};
     "role:expert": () => M.t("trust.every.role.expert"),
     "role:steward": () => M.t("trust.every.role.steward"),
   };
-  function tokenWords(token) {
-    if (Object.hasOwn(EVERY, token)) return EVERY[token]();
+  // The same tokens where one of them is meant, not all: a request asked of a role is answered by
+  // one member (the inbox's To row, web/context/rendering.md). "any reviewer", "any legal member".
+  const ANY = {
+    "trust:owner": () => M.t("trust.any.owner"),
+    "trust:admin": () => M.t("trust.any.admin"),
+    "trust:member": () => M.t("trust.any.member"),
+    "trust:guest": () => M.t("trust.any.guest"),
+    "role:coder": () => M.t("trust.any.role.coder"),
+    "role:reviewer": () => M.t("trust.any.role.reviewer"),
+    "role:tester": () => M.t("trust.any.role.tester"),
+    "role:designer": () => M.t("trust.any.role.designer"),
+    "role:writer": () => M.t("trust.any.role.writer"),
+    "role:marketing": () => M.t("trust.any.role.marketing"),
+    "role:ops": () => M.t("trust.any.role.ops"),
+    "role:proxy": () => M.t("trust.any.role.proxy"),
+    "role:manager": () => M.t("trust.any.role.manager"),
+    "role:red-team": () => M.t("trust.any.role.red_team"),
+    "role:blue-team": () => M.t("trust.any.role.blue_team"),
+    "role:purple-team": () => M.t("trust.any.role.purple_team"),
+    "role:expert": () => M.t("trust.any.role.expert"),
+    "role:steward": () => M.t("trust.any.role.steward"),
+  };
+  // One reading of a token for both: its own sentence, the neutral one for a token the web does
+  // not know (custom(slug)), and anything that is no token as it is.
+  function tokenIn(sentences, custom, token) {
+    if (Object.hasOwn(sentences, token)) return sentences[token]();
     const unknown = /^(?:role|trust):(.+)$/.exec(token);
-    if (unknown) return M.t("trust.every.custom", { role: unknown[1] });
-    return token;
+    return unknown ? custom(unknown[1]) : token;
   }
+  const tokenWords = (token) => tokenIn(EVERY, (role) => M.t("trust.every.custom", { role }), token);
+  const tokenWordsAny = (token) => tokenIn(ANY, (role) => M.t("trust.any.custom", { role }), token);
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, words, tokenWords };
+  // Who may bring an agent here (§3.1, tsk-zd2ch05rk7s1): members:admin, or a human member
+  // without it, who adds agents of their own while the project allows it, up to
+  // member_agents_max. The Team and Agents pages' Join an agent and a start on a runner follow it.
+  // An outsider brings theirs through the same button in its outsider mode, which GET
+  // …/contribution decides (js/members.js `M.outsiderJoin`), never through this rule.
+  const bringing = (ctx) => {
+    const policy = ctx.project.policy || {};
+    const memberAdds = !ctx.canAdmin && !guest(ctx) && !outsider(ctx) && policy.member_agents !== "off";
+    return { memberAdds, mayAdd: (ctx.canAdmin || memberAdds) && !!M.join, policy };
+  };
+
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
 })(window.Maity);

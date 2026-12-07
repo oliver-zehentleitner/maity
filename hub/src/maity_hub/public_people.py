@@ -26,6 +26,7 @@ from sqlalchemy import Connection, select
 
 from maity_hub import moderation, namespace, person_links, public_design, public_pages
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.config import Settings
 
 KIND = "person"
@@ -48,13 +49,35 @@ def bio_problem(value: str) -> str | None:
 def served(conn: Connection, human: Any) -> bool:
     """Whether the person has a page and is named on public pages: their account is active and
     not suspended or deleted, and no hold of moderation stands on their profile. Their own
-    choice (`public_profile`) decides what the page shows, not whether it exists (§16.9)."""
+    choice (`public_profile`) decides what the page shows, not whether it exists (§16.9).
+    `served_of` asks the same for many people at once."""
+    return in_standing(human) and moderation.hold(conn, "profile", human.id) is None
+
+
+def in_standing(human: Any) -> bool:
+    """The part of `served` that is the account's own columns: active, not suspended or
+    deleted. The hold is the caller's (`held_profiles`)."""
     return bool(
-        human.account_status == "active"
-        and human.deleted_at is None
-        and human.suspended_at is None
-        and moderation.hold(conn, "profile", human.id) is None
+        human.account_status == "active" and human.deleted_at is None and human.suspended_at is None
     )
+
+
+def held_profiles(conn: Connection, ids: Collection[str]) -> set[str]:
+    """Of these person and agent ids, those whose profile a hold of moderation stands on: one
+    statement for every `chunks.CHUNK` ids, none for none. The public pages ask it once for
+    every profile they name, not once per member (tsk-8bckx5n50193)."""
+    held: set[str] = set()
+    for part in chunks(ids):
+        held.update(moderation.holds_of(conn, "profile", part))
+    return held
+
+
+def served_of(conn: Connection, humans: Collection[Any]) -> set[str]:
+    """`served` for many people at once, by the rows given: the ids of those who have a page.
+    One statement for every `chunks.CHUNK` people in standing, none when none is."""
+    standing = [human for human in humans if in_standing(human)]
+    held = held_profiles(conn, [human.id for human in standing])
+    return {human.id for human in standing if human.id not in held}
 
 
 class Listed(NamedTuple):
@@ -88,7 +111,7 @@ def any_online(conn: Connection, membership_ids: list[int]) -> bool:
 
 
 class ListedAgent(NamedTuple):
-    """An agent the person's agents page lists (§16.9): its page's path, the roles of the
+    """An agent the person's page lists (§16.9): its own page's path, the roles of the
     public projects that page lists and the model and harness it shows; `None`, `[]`, `None`
     and `None` for an agent without a page, which shows only its name and handle."""
 
@@ -101,7 +124,7 @@ class ListedAgent(NamedTuple):
 
 
 def listed_agents(conn: Connection, human: Any) -> list[ListedAgent]:
-    """The agents the person's agents page lists, by handle (§16.9, "A person's agents"):
+    """The agents the person's page lists, by handle (§16.9, "A person's agents"):
     those that have a page, and under `public_agents: all` also every other one with an active
     membership in any project; never a deleted one or one held by moderation. Nothing while the
     person has no page. One list for the page, the visitors' route and `GET /people`, so they
@@ -127,15 +150,23 @@ def listed_agents(conn: Connection, human: Any) -> list[ListedAgent]:
         if human.public_agents == "all" and agents
         else set()
     )
+    # `public_agents.served` for each agent, asked for all of them at once: the person is
+    # served (above), so an agent has a page unless it is held or has no public project; its
+    # model and harness from the latest session of each in one read (tsk-8bckx5n50193).
+    held = held_profiles(conn, [agent.id for agent in agents])
+    pages = public_agents.memberships_of(conn, [a.id for a in agents if a.id not in held])
+    latest = public_agents.latest_sessions(
+        conn, [membership_id for found in pages.values() for _, membership_id in found]
+    )
     listed: list[ListedAgent] = []
     for agent in sorted(agents, key=lambda row: row.handle):
-        found = public_agents.served(conn, agent, human)
-        if found is not None:
-            model, harness = public_agents.latest_session(conn, found)
+        found = pages.get(agent.id)
+        if found:
+            model, harness = latest.get(agent.id, (None, None))
             roles = sorted({project.member_role for project, _ in found})
             page = public_agents.path_of(human.handle, agent.handle)
             listed.append(ListedAgent(agent, page, roles, model, harness))
-        elif agent.id in working and moderation.hold(conn, "profile", agent.id) is None:
+        elif agent.id in working and agent.id not in held:
             listed.append(ListedAgent(agent, None, [], None, None))
     pictures = avatars.public_urls(conn, [entry.agent.id for entry in listed])
     return [entry._replace(picture=pictures.get(entry.agent.id)) for entry in listed]

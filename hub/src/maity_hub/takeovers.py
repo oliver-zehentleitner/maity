@@ -361,6 +361,9 @@ def transfer(
         )
         _closed(conn, load(conn, row.id), actor)
         return False
+    from maity_hub import claim_requests  # claim_requests reaches routes, which import this
+
+    claim_requests.reset(conn, row.task_id)  # reassigned (§6.5)
     card = conn.execute(select(t.card).where(t.card.c.id == row.task_id)).one()
     project_state = conn.execute(
         select(t.project.c.state).where(t.project.c.id == row.project_id)

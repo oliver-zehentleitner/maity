@@ -99,7 +99,8 @@ def _lookup(engine: Engine, slug: str, key: bytes) -> tuple[Any, bytes] | None:
     if hook is None:
         return None
     try:
-        return project, secretbox.open_sealed(key, field(project.id), hook.secret_sealed)
+        # Either key during a rotation (hub/context/secrets.md).
+        return project, secretbox.open_either(key, field(project.id), hook.secret_sealed)
     except secretbox.SealedError:
         # Fail loud: the hook verifies nothing until its secret is rotated (§16.2's rule).
         log.error(
@@ -288,7 +289,7 @@ def _opens(key: bytes | None, project_id: str, sealed: bytes) -> bool:
     if key is None:
         return False
     try:
-        secretbox.open_sealed(key, field(project_id), sealed)
+        secretbox.open_either(key, field(project_id), sealed)
     except secretbox.SealedError:
         return False
     return True

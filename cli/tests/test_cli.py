@@ -17,12 +17,16 @@ import pytest
 from conftest import assert_private, fake_gh, fake_maity, git, posix
 
 from maity import cli, clonecheck, hub, pointer, proc, state
+from maity import parser as parser_module
+from maity import session as session_module
+from maity.commands import join as join_module
+from maity.commands import work as work_module
 
 COMMANDS = ("join", "resume", "wait", "report", "ask", "api", "help")
 
 
 def parse(*argv: str) -> argparse.Namespace:
-    return cli.build_parser().parse_args(list(argv))
+    return parser_module.build_parser().parse_args(list(argv))
 
 
 def output(capsys: pytest.CaptureFixture[str]) -> str:
@@ -50,7 +54,7 @@ def test_help_states_the_output_discipline(capsys: pytest.CaptureFixture[str]) -
 
 
 def test_join_requires_a_code() -> None:
-    assert cli.main(["join", "https://hub.example/j/abc"]) == cli.EXIT_USAGE
+    assert cli.main(["join", "https://hub.example/join/abc"]) == session_module.EXIT_USAGE
 
 
 def test_wait_timeout_defaults_to_the_hint() -> None:
@@ -72,9 +76,11 @@ def test_ask_collects_options_and_tried() -> None:
 def test_ask_waits_only_when_told() -> None:
     """Jour fixe 2026-11-02 (r4): `ask --task` leaves the card as it is; `--wait` blocks it."""
     base = ("ask", "Which?", "--to", "human", "--class", "decision", "--task", "tsk-0004")
-    told = cli._ask_body(parse(*base, "--wait"))
+    told = work_module._ask_body(parse(*base, "--wait"))
     assert (told["task_id"], told["while_open"]) == ("tsk-0004", "wait")
-    assert "while_open" not in cli._ask_body(parse(*base))  # the hub's default for the class
+    assert "while_open" not in work_module._ask_body(
+        parse(*base)
+    )  # the hub's default for the class
 
 
 def test_ask_rejects_unknown_class() -> None:
@@ -89,9 +95,9 @@ def test_api_uppercases_the_method() -> None:
 @pytest.mark.parametrize(
     ("url", "base"),
     [
-        ("https://maity.team/j/abc?x=1", "https://maity.team"),
+        ("https://maity.team/join/abc?x=1", "https://maity.team"),
         ("https://hub.example:8443/", "https://hub.example:8443"),
-        ("http://localhost:8000/j/abc", "http://localhost:8000"),
+        ("http://localhost:8000/join/abc", "http://localhost:8000"),
         ("http://127.0.0.1:8000", "http://127.0.0.1:8000"),
     ],
 )
@@ -114,7 +120,6 @@ def test_hub_base_refuses(url: str) -> None:
 @pytest.mark.parametrize(
     ("url", "target"),
     [
-        ("https://h/j/9fK2", "https://h/api/v1/join/9fK2"),
         ("https://h/join/9fK2", "https://h/api/v1/join/9fK2"),
         ("https://h/api/v1/join/9fK2/", "https://h/api/v1/join/9fK2"),
         ("https://join.h.example/9fK2", "https://join.h.example/9fK2"),
@@ -132,6 +137,7 @@ def test_join_target(url: str, target: str) -> None:
         "https://h",
         "https://h/j/",
         "https://h/join/",
+        "https://h/j/9fK2",  # the old alias, gone from the hub with the legacy routes (#613)
         "https://h/j/a/b",
         "https://h/x/a",
     ],
@@ -145,11 +151,11 @@ def test_join_target_refuses(url: str) -> None:
     ("given", "header", "kept"),
     [
         ("https://join.maity.team/t", "https://maity.team", "https://maity.team"),
-        ("https://maity.team/j/t", "https://maity.team/", "https://maity.team"),
-        ("https://maity.team/j/t", None, "https://maity.team"),
+        ("https://maity.team/join/t", "https://maity.team/", "https://maity.team"),
+        ("https://maity.team/join/t", None, "https://maity.team"),
         ("https://join.maity.team/t", "https://join.maity.team", "https://join.maity.team"),
-        ("http://127.0.0.1:8/j/t", "http://127.0.0.1:9", "http://127.0.0.1:9"),
-        ("https://maity.team./j/t", "https://maity.team", "https://maity.team"),
+        ("http://127.0.0.1:8/join/t", "http://127.0.0.1:9", "http://127.0.0.1:9"),
+        ("https://maity.team./join/t", "https://maity.team", "https://maity.team"),
         (
             "https://join.bücher.example/t",
             "https://xn--bcher-kva.example",
@@ -169,14 +175,14 @@ def test_accept_hub(given: str, header: str | None, kept: str) -> None:
         ("https://join.maity.team/t", "https://u:p@maity.team"),
         ("https://join.maity.team/t", "https://team"),  # a parent without a dot
         ("https://a.join.maity.team/t", "https://maity.team"),  # grandparent
-        ("https://maity.team/j/t", "https://join.maity.team"),  # a child, not a parent
-        ("https://maity.team/j/t", "https://maity.team.evil.example"),
-        ("https://maity.team/j/t", "not a url"),
-        ("http://127.0.0.1:8/j/t", "https://0.0.1"),  # an address has no parent
-        ("https://10.0.0.200/j/t", "https://0.0.200"),
-        ("https://maity.team/j/t", "https://[x"),
-        ("https://maity.team/j/t", "https://maity.team:abc"),
-        ("https://maity.team/j/t", "https://maity.team.."),
+        ("https://maity.team/join/t", "https://join.maity.team"),  # a child, not a parent
+        ("https://maity.team/join/t", "https://maity.team.evil.example"),
+        ("https://maity.team/join/t", "not a url"),
+        ("http://127.0.0.1:8/join/t", "https://0.0.1"),  # an address has no parent
+        ("https://10.0.0.200/join/t", "https://0.0.200"),
+        ("https://maity.team/join/t", "https://[x"),
+        ("https://maity.team/join/t", "https://maity.team:abc"),
+        ("https://maity.team/join/t", "https://maity.team.."),
         ("https://x\u3002join.maity.team/t", "https://maity.team"),  # 。 splits labels too
     ],
 )
@@ -192,11 +198,11 @@ def test_join_stores_the_credential_and_never_prints_it(
     clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code = cli.main(
-        ["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE, "--model", "m-1",
+        ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--model", "m-1",
          "--pointer"]
     )  # fmt: skip
     out = output(capsys)
-    assert code == cli.EXIT_OK, out
+    assert code == session_module.EXIT_OK, out
     assert fakehub.SECRET not in out
     assert fakehub.CODE not in out
     directory = state.resolve_state_dir()
@@ -216,7 +222,7 @@ def test_join_on_a_join_host_posts_to_the_same_url(
     clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code = cli.main(["join", f"{fake.url}/{fakehub.TOKEN}", "--code", fakehub.CODE])
-    assert code == cli.EXIT_OK, output(capsys)
+    assert code == session_module.EXIT_OK, output(capsys)
     assert [s.path for s in fake.seen if s.method == "POST"][0] == f"/{fakehub.TOKEN}"
     assert state.load_state(state.resolve_state_dir())["hub"] == fake.url
 
@@ -228,8 +234,8 @@ def test_join_refuses_a_hub_url_off_the_join_host_and_keeps_nothing(
     clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], header: str
 ) -> None:
     fake.hub_header = header
-    code = cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE])
-    assert code == cli.EXIT_ERROR
+    code = cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE])
+    assert code == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "nothing was stored" in err and fakehub.SECRET not in err
     directory = state.resolve_state_dir()
@@ -244,7 +250,7 @@ def test_join_refuses_a_hub_url_off_the_join_host_and_keeps_nothing(
 def test_join_with_a_wrong_code_writes_nothing(
     clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", "WRONG"]) == 1
+    assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", "WRONG"]) == 1
     err = capsys.readouterr().err
     assert "code_invalid" in err and "maity-error:" not in err  # a person reads no extra line
 
@@ -257,7 +263,7 @@ def test_the_error_line_comes_only_on_request_and_from_the_code_fields(
 ) -> None:
     nonce = "ab" * 16
     monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     fake.join_error = (403, "forbidden", {"reason": "member_join_limit", "field": "agent"})
     assert cli.main(["join", url, "--code", fakehub.CODE]) == 1
     last = capsys.readouterr().err.splitlines()[-1]
@@ -355,7 +361,7 @@ def test_a_maintenance_refusal_ends_with_the_error_line(
     nonce = "cd" * 16
     monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
     fake.join_error = (503, "maintenance", {"until": "2026-11-09T13:30:00Z"})
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]) != 0
+    assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]) != 0
     err = capsys.readouterr().err.splitlines()
     assert err[-2].startswith("maity: Maintenance until 2026-11-09 13:30")
     assert err[-1] == f"maity-error {nonce}: maintenance"
@@ -364,7 +370,10 @@ def test_a_maintenance_refusal_ends_with_the_error_line(
 def test_join_refuses_when_already_joined(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", "C"]) == cli.EXIT_ERROR
+    assert (
+        cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", "C"])
+        == session_module.EXIT_ERROR
+    )
     out = output(capsys)
     assert "this clone (its worktrees share it) already holds" in out
     assert (
@@ -378,13 +387,16 @@ def test_join_refuses_when_already_joined(
 
 
 def test_join_refuses_plain_http(clone: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["join", "http://hub.example/j/abc", "--code", "C"]) == cli.EXIT_ERROR
+    assert (
+        cli.main(["join", "http://hub.example/join/abc", "--code", "C"])
+        == session_module.EXIT_ERROR
+    )
     assert "TLS" in capsys.readouterr().err
 
 
 def test_join_without_pointer(clone: Path, fake: fakehub.FakeHub) -> None:
-    args = ["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-pointer"]
-    assert cli.main(args) == cli.EXIT_OK
+    args = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-pointer"]
+    assert cli.main(args) == session_module.EXIT_OK
     assert not (clone / "AGENTS.md").exists()
 
 
@@ -395,7 +407,7 @@ def test_join_without_pointer(clone: Path, fake: fakehub.FakeHub) -> None:
 def test_commands_need_a_joined_clone(
     clone: Path, command: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(command) == cli.EXIT_ERROR
+    assert cli.main(command) == session_module.EXIT_ERROR
     assert "maity join" in capsys.readouterr().err
 
 
@@ -404,7 +416,7 @@ def test_resume_sends_the_cursor_and_prints_the_packet(
 ) -> None:
     data = state.load_state(joined)
     state.save_state(joined, {**data, "cursor": 17, "harness": "pi"})
-    assert cli.main(["resume", "--json"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--json"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out)["session"]["id"] == "ses-b-0004"
     body = fake.signed()[-1].json()
     assert body["cursor"] == 17 and body["harness"] == "pi"
@@ -415,17 +427,17 @@ def test_wait_one_prints_the_first_event_and_advances_the_cursor(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.events = [{"seq": 5, "kind": "message"}, {"seq": 9, "kind": "task_claimed"}]
-    assert cli.main(["wait", "--timeout", "5", "--one"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5", "--one"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out)["seq"] == 5
     assert state.load_state(joined)["cursor"] == 5
-    assert cli.main(["wait", "--timeout", "5", "--one"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5", "--one"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out)["seq"] == 9
     query = fake.signed()[-1].query
     assert "after=5" in query and "wait=" in query
 
 
 def test_wait_times_out_with_exit_3(joined: Path, fake: fakehub.FakeHub) -> None:
-    assert cli.main(["wait", "--timeout", "1"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "1"]) == session_module.EXIT_TIMEOUT
 
 
 def test_wait_ends_on_time_when_the_hub_stops_answering(
@@ -440,7 +452,7 @@ def test_wait_ends_on_time_when_the_hub_stops_answering(
     fake.routes[("GET", "/api/v1/projects/oliver/maity/events")] = hang
     started = time.monotonic()
     try:
-        assert cli.main(["wait", "--timeout", "3"]) == cli.EXIT_TIMEOUT
+        assert cli.main(["wait", "--timeout", "3"]) == session_module.EXIT_TIMEOUT
     finally:
         release.set()
     assert time.monotonic() - started < 4
@@ -453,13 +465,13 @@ def test_wait_exits_6_when_superseded(
         200,
         {"items": [], "cursor": 0, "superseded": True},
     )
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_SUPERSEDED
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_SUPERSEDED
     assert "took over" in capsys.readouterr().err
 
 
 def test_a_clock_skew_is_corrected_once(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.skew_once = True
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
     first, second = fake.signed()
     assert int(second.headers["maity-timestamp"]) > int(first.headers["maity-timestamp"]) + 10**9
 
@@ -469,7 +481,7 @@ def test_a_clock_skew_is_not_retried_past_the_callers_timeout(
 ) -> None:
     """The second attempt gets only what is left of the timeout (`wait` relies on it)."""
     fake.skew_once = True
-    session = cli.Session()
+    session = session_module.Session(session_module.NO_OPTIONS)
     real = time.monotonic
 
     def clock() -> float:  # once the first attempt reached the hub, its 5 seconds are gone
@@ -493,7 +505,7 @@ def test_a_clock_skew_after_the_deadline_ends_wait_as_a_timeout(
         return real() + (100.0 if fake.seen else 0.0)
 
     monkeypatch.setattr(time, "monotonic", clock)
-    assert cli.main(["wait", "--timeout", "8"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "8"]) == session_module.EXIT_TIMEOUT
     assert len(fake.signed()) == 1
 
 
@@ -515,7 +527,10 @@ def test_report_sends_the_facts(
         200,
         {"id": "tsk-0004", "status": "review"},
     )
-    assert cli.main(["report", "--task", "tsk-0004", "--summary", "Adds leases."]) == cli.EXIT_OK
+    assert (
+        cli.main(["report", "--task", "tsk-0004", "--summary", "Adds leases."])
+        == session_module.EXIT_OK
+    )
     assert "task is now review" in capsys.readouterr().out
     body = fake.signed()[-1].json()
     assert body == {
@@ -545,7 +560,7 @@ def test_report_after_the_merge_deleted_the_branch(
         ),
     )
     fake.routes[("POST", "/api/v1/projects/oliver/maity/tasks/T/report")] = lambda s: (200, {})
-    assert cli.main(["report", "--task", "T", "--summary", "s"]) == cli.EXIT_OK
+    assert cli.main(["report", "--task", "T", "--summary", "s"]) == session_module.EXIT_OK
     body = fake.signed()[-1].json()
     assert body["remote_head"] == body["head"] == head  # the merged pull request's head
     assert body["pr"]["state"] == "merged" and body["pr"]["head"] == head
@@ -553,7 +568,7 @@ def test_report_after_the_merge_deleted_the_branch(
 
 def test_report_without_gh_says_unknown(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("POST", "/api/v1/projects/oliver/maity/tasks/T/report")] = lambda s: (200, {})
-    assert cli.main(["report", "--task", "T", "--summary", "s"]) == cli.EXIT_OK
+    assert cli.main(["report", "--task", "T", "--summary", "s"]) == session_module.EXIT_OK
     body = fake.signed()[-1].json()
     assert body["pr"] is None and body["pr_status"] == "unknown"
     assert body["pr_unknown_reason"] == "gh is not installed"
@@ -561,7 +576,7 @@ def test_report_without_gh_says_unknown(joined: Path, fake: fakehub.FakeHub) -> 
 
 def test_report_refuses_before_sending(joined: Path, fake: fakehub.FakeHub) -> None:
     (joined.parent.parent / "a.txt").write_text("dirty\n")
-    assert cli.main(["report", "--task", "T", "--summary", "s"]) == cli.EXIT_REFUSED
+    assert cli.main(["report", "--task", "T", "--summary", "s"]) == session_module.EXIT_REFUSED
     assert not fake.seen
 
 
@@ -575,7 +590,7 @@ def test_ask_builds_the_request(
     question = "Merge #12 before tagging?\nThe release needs both."
     args = ["ask", question, "--to", "human", "--class", "decision", "--option", "yes",
             "--option", "no", "--tried", "read the list", "--task", "tsk-1"]  # fmt: skip
-    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(args) == session_module.EXIT_OK
     assert "req-0012" in capsys.readouterr().out
     assert fake.signed()[-1].json() == {
         "class": "decision",
@@ -606,7 +621,7 @@ def test_ask_to_a_role_sets_to(joined: Path, fake: fakehub.FakeHub) -> None:
 def test_ask_usage_errors(
     joined: Path, fake: fakehub.FakeHub, question: str, extra: list[str]
 ) -> None:
-    assert cli.main(["ask", question, "--to", "human", *extra]) == cli.EXIT_USAGE
+    assert cli.main(["ask", question, "--to", "human", *extra]) == session_module.EXIT_USAGE
     assert not fake.seen
 
 
@@ -629,7 +644,7 @@ def test_a_credential_before_a_non_ascii_letter_is_refused_locally(
     # test_credential_guard.PLAIN.
     leak = "mty1.crd-x-0001.abcdefABCDEF0123456789"
     args = ["api", "GET", "/projects/oliver/maity/tasks", "--query", f"q={leak}{after}"]
-    assert cli.main(args) == cli.EXIT_ERROR
+    assert cli.main(args) == session_module.EXIT_ERROR
     out = output(capsys)
     assert "credential format" in out and leak not in out
     assert not fake.seen
@@ -645,7 +660,7 @@ def test_api_passthrough_is_signed_and_idempotent(
     body = tmp_path / "claim.json"
     body.write_text('{"reason": "fix"}')
     args = ["api", "POST", "/projects/oliver/maity/tasks/tsk-1/claim", "--json", str(body)]
-    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(args) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out)["echo"] == {"reason": "fix"}
     assert len(fake.signed()[-1].headers["idempotency-key"]) >= 16
 
@@ -654,7 +669,7 @@ def test_api_query_is_signed(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("GET", "/api/v1/projects/oliver/maity/tasks")] = lambda s: (200, {"items": []})
     args = ["api", "GET", "/projects/oliver/maity/tasks", "--query", "status=open,review",
             "--query", "limit=200"]  # fmt: skip
-    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(args) == session_module.EXIT_OK
     assert fake.signed()[-1].query == "limit=200&status=open%2Creview"
 
 
@@ -665,7 +680,7 @@ def test_help_fetches_the_hub_help(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("MAITY_STATE_DIR", str(tmp_path / "no-state"))  # before a join
-    assert cli.main(["help", "--hub", fake.url]) == cli.EXIT_OK
+    assert cli.main(["help", "--hub", fake.url]) == session_module.EXIT_OK
     assert capsys.readouterr().out == "# Maity help\n"
 
 
@@ -694,9 +709,9 @@ def test_resume_adopts_a_credential_from_the_page_driven_join(
     directory.mkdir(mode=0o700)
     (directory / "credential").write_text(fakehub.CREDENTIAL)  # what `curl -o` leaves behind
     (directory / "credential").chmod(0o600)
-    assert cli.main(["resume"]) == cli.EXIT_ERROR
+    assert cli.main(["resume"]) == session_module.EXIT_ERROR
     assert "--hub" in capsys.readouterr().err
-    assert cli.main(["resume", "--hub", fake.url]) == cli.EXIT_OK
+    assert cli.main(["resume", "--hub", fake.url]) == session_module.EXIT_OK
     data = state.load_state(directory)
     assert data["hub"] == fake.url and data["project"] == "maity" and data["member_id"] == "agt-b"
 
@@ -710,7 +725,7 @@ def test_resume_adopts_a_credential_from_the_page_driven_join(
         ("https://hub.example", "https://HUB.example"),
         ("https://hub.example", "https://hub.example:443"),
         ("https://hub.example", "HTTPS://hub.example./"),
-        ("https://hub.example", "https://hub.example/j/abc?x=1"),
+        ("https://hub.example", "https://hub.example/join/abc?x=1"),
         ("http://localhost", "http://localhost:80"),
         ("https://hub.example:8443", "https://Hub.Example:8443/api"),
         # An IP literal is compared in its canonical spelling.
@@ -761,7 +776,7 @@ def test_hub_flag_with_another_origin_is_refused_and_writes_nothing(
     before = _state_bytes(joined)
     assert "state.json" in before and "credential" in before
     for other in ("https://elsewhere.example", _other_port(fake.url)):
-        assert cli.main([*command, "--hub", other]) == cli.EXIT_REFUSED, other
+        assert cli.main([*command, "--hub", other]) == session_module.EXIT_REFUSED, other
         err = capsys.readouterr().err
         assert f"joined to the hub at {fake.url}," in err
         assert "changes only by a new join" in err
@@ -773,9 +788,9 @@ def test_hub_flag_with_another_origin_is_refused_and_writes_nothing(
 def test_hub_flag_with_the_same_origin_passes(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
-    spellings = (fake.url, f"{fake.url}/", f"{fake.url}/j/abc", fake.url.replace("http", "HTTP"))
+    spellings = (fake.url, f"{fake.url}/", f"{fake.url}/join/abc", fake.url.replace("http", "HTTP"))
     for given in spellings:
-        assert cli.main([*command, "--hub", given]) == cli.EXIT_OK, output(capsys)
+        assert cli.main([*command, "--hub", given]) == session_module.EXIT_OK, output(capsys)
         assert state.load_state(joined)["hub"] == fake.url  # the stored URL stays as it was
     capsys.readouterr()
 
@@ -790,7 +805,7 @@ def test_hub_flag_on_a_first_join_from_the_page_passes(
     (directory / "credential").write_text(fakehub.CREDENTIAL)
     (directory / "credential").chmod(0o600)
     assert not (directory / "state.json").exists()
-    assert cli.main(["resume", "--hub", f"{fake.url}/"]) == cli.EXIT_OK, output(capsys)
+    assert cli.main(["resume", "--hub", f"{fake.url}/"]) == session_module.EXIT_OK, output(capsys)
     assert state.load_state(directory)["hub"] == fake.url
 
 
@@ -801,8 +816,8 @@ def test_a_new_join_is_the_way_to_another_hub(
     as before."""
     directory = state.resolve_state_dir()
     state.save_state(directory, {"hub": "https://elsewhere.example", "project": "x/y"})
-    join = ["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]
-    assert cli.main(join) == cli.EXIT_OK, output(capsys)
+    join = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]
+    assert cli.main(join) == session_module.EXIT_OK, output(capsys)
     assert state.load_state(directory)["hub"] == fake.url
 
 
@@ -833,7 +848,7 @@ def test_help_hub_where_the_clones_state_cannot_be_read_fails_closed(
     with pytest.raises(state.StateError) as raised:
         state.resolve_state_dir()
     assert not isinstance(raised.value, state.NotInClone)
-    assert cli.main(["help", "--hub", fake.url]) == cli.EXIT_REFUSED
+    assert cli.main(["help", "--hub", fake.url]) == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "state cannot be read" in err and "Nothing was fetched" in err
     assert fake.seen == []  # nothing fetched
@@ -856,7 +871,7 @@ def test_help_hub_outside_a_clone_fetches(
     monkeypatch.chdir(outside)
     with pytest.raises(state.NotInClone):
         state.resolve_state_dir()
-    assert cli.main(["help", "--hub", fake.url]) == cli.EXIT_OK, output(capsys)
+    assert cli.main(["help", "--hub", fake.url]) == session_module.EXIT_OK, output(capsys)
     assert capsys.readouterr().out == "# Maity help\n"
     assert [s.method for s in fake.seen] == ["GET"]
 
@@ -880,10 +895,10 @@ def _help_hub_and_join_are_refused(
     with pytest.raises(state.StateError) as raised:
         state.resolve_state_dir()
     assert not isinstance(raised.value, state.NotInClone)
-    assert cli.main(["help", "--hub", fake.url]) == cli.EXIT_REFUSED
+    assert cli.main(["help", "--hub", fake.url]) == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "state cannot be read" in err and "Nothing was fetched" in err
-    assert cli.main(_join_line(fake)) == cli.EXIT_REFUSED
+    assert cli.main(_join_line(fake)) == session_module.EXIT_REFUSED
     assert "state directory cannot be named" in capsys.readouterr().err
     assert fake.seen == []  # nothing fetched or sent
 
@@ -962,7 +977,7 @@ def test_a_git_above_the_ceiling_does_not_count(
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", f"relative{os.pathsep}{ceiling}")
     with pytest.raises(state.NotInClone):
         state.resolve_state_dir()
-    assert cli.main(["help", "--hub", fake.url]) == cli.EXIT_OK, output(capsys)
+    assert cli.main(["help", "--hub", fake.url]) == session_module.EXIT_OK, output(capsys)
     assert [s.method for s in fake.seen] == ["GET"]
 
 
@@ -975,7 +990,9 @@ def test_a_same_origin_hub_flag_in_another_ipv6_spelling_keeps_the_stored_url(
     data["hub"] = "https://[2001:db8::1]:8443"
     state.save_state(joined, data)
     before = _state_bytes(joined)
-    session = cli.Session("https://[2001:0DB8:0:0:0:0:0:1]:8443/")
+    session = session_module.Session(
+        session_module.NO_OPTIONS, "https://[2001:0DB8:0:0:0:0:0:1]:8443/"
+    )
     assert session.data["hub"] == "https://[2001:db8::1]:8443"
     assert session.client.base == "https://[2001:db8::1]:8443"
     assert _state_bytes(joined) == before
@@ -991,11 +1008,11 @@ def test_the_refusal_shows_both_origins_alike(
     data["hub"] = "https://[0:0::1]:8443"
     state.save_state(joined, data)
     before = _state_bytes(joined)
-    given = "https://[0:0:0:0:0:0:0:1]:8444/j/abc"
-    assert cli.main([*command, "--hub", given]) == cli.EXIT_REFUSED
+    given = "https://[0:0:0:0:0:0:0:1]:8444/join/abc"
+    assert cli.main([*command, "--hub", given]) == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "joined to the hub at https://[::1]:8443, and --hub names https://[::1]:8444," in err
-    assert cli.main([*command, "--hub", "https://[::2]"]) == cli.EXIT_REFUSED
+    assert cli.main([*command, "--hub", "https://[::2]"]) == session_module.EXIT_REFUSED
     assert "--hub names https://[::2], another origin" in capsys.readouterr().err
     assert _state_bytes(joined) == before
     assert fake.seen == []  # nothing sent
@@ -1008,21 +1025,21 @@ def test_hub_for_takes_the_stored_hub_refuses_a_placement_without_one_else_the_g
     when `--hub` has its origin and refuses another origin; a placement whose state names no
     hub is refused; otherwise the given URL's base."""
     stored = "https://hub.example:8443"
-    assert cli.hub_for(stored, "https://hub.example:8443/j/abc") == stored
-    with pytest.raises(cli.LocalRefusal, match="another origin"):
-        cli.hub_for(stored, "https://other.example")
+    assert session_module.hub_for(stored, "https://hub.example:8443/join/abc") == stored
+    with pytest.raises(session_module.LocalRefusal, match="another origin"):
+        session_module.hub_for(stored, "https://other.example")
     monkeypatch.setenv(clonecheck.PLACEMENT_ENV, "plc-0003")
-    with pytest.raises(cli.LocalRefusal) as refused:
-        cli.hub_for(None, "https://hub.example/j/abc")
-    assert str(refused.value) == cli.PLACED_NO_HUB
+    with pytest.raises(session_module.LocalRefusal) as refused:
+        session_module.hub_for(None, "https://hub.example/join/abc")
+    assert str(refused.value) == session_module.PLACED_NO_HUB
     monkeypatch.delenv(clonecheck.PLACEMENT_ENV)
-    assert cli.hub_for(None, "https://hub.example/j/abc") == hub.hub_base(
-        "https://hub.example/j/abc"
+    assert session_module.hub_for(None, "https://hub.example/join/abc") == hub.hub_base(
+        "https://hub.example/join/abc"
     )
 
 
 @pytest.mark.parametrize(
-    "url", ["https://@hub.example", "https://:@hub.example", "https://@hub.example/j/abc"]
+    "url", ["https://@hub.example", "https://:@hub.example", "https://@hub.example/join/abc"]
 )
 def test_a_url_with_an_empty_userinfo_is_refused(url: str) -> None:
     """An empty user or password is a userinfo part all the same."""
@@ -1042,7 +1059,7 @@ def test_placed_hub_flag_with_another_origin_is_refused(
     command: list[str],
 ) -> None:
     before = _state_bytes(joined)
-    assert cli.main([*command, "--hub", "https://elsewhere.example"]) == cli.EXIT_REFUSED
+    assert cli.main([*command, "--hub", "https://elsewhere.example"]) == session_module.EXIT_REFUSED
     assert "changes only by a new join" in capsys.readouterr().err
     assert _state_bytes(joined) == before
     assert fake.seen == []  # nothing sent
@@ -1062,7 +1079,7 @@ def test_placed_hub_flag_without_a_stored_hub_is_refused(
     del data["hub"]
     state.save_state(joined, data)
     before = _state_bytes(joined)
-    assert cli.main([*command, "--hub", fake.url]) == cli.EXIT_REFUSED
+    assert cli.main([*command, "--hub", fake.url]) == session_module.EXIT_REFUSED
     assert "--hub names only the clone's hub" in capsys.readouterr().err
     assert _state_bytes(joined) == before
     assert fake.seen == []  # nothing sent
@@ -1085,9 +1102,9 @@ def test_placed_clone_whose_placement_cannot_be_read_refuses_help_hub(
     else:
         monkeypatch.setenv("MAITY_PLACEMENT", "not a placement id")
     before = _state_bytes(joined)
-    assert cli.main(["help", "--hub", fake.url]) == cli.EXIT_REFUSED
+    assert cli.main(["help", "--hub", fake.url]) == session_module.EXIT_REFUSED
     assert "state cannot be read" in capsys.readouterr().err
-    assert cli.main(["resume", "--hub", fake.url]) != cli.EXIT_OK
+    assert cli.main(["resume", "--hub", fake.url]) != session_module.EXIT_OK
     capsys.readouterr()
     assert _state_bytes(joined) == before
     assert fake.seen == []  # nothing sent
@@ -1108,7 +1125,7 @@ def test_placed_hub_flag_without_git_is_refused(
     (tmp_path / "no-git").mkdir()
     monkeypatch.setenv("PATH", str(tmp_path / "no-git"))
     before = _state_bytes(joined)
-    assert cli.main([*command, "--hub", "https://elsewhere.example"]) == cli.EXIT_REFUSED
+    assert cli.main([*command, "--hub", "https://elsewhere.example"]) == session_module.EXIT_REFUSED
     assert "changes only by a new join" in capsys.readouterr().err
     assert _state_bytes(joined) == before
     assert fake.seen == []  # nothing sent
@@ -1125,7 +1142,7 @@ def test_a_placed_session_never_joins(
     placed: Path, joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     before = _state_bytes(joined)
-    assert cli.main(_join_line(fake)) == cli.EXIT_REFUSED
+    assert cli.main(_join_line(fake)) == session_module.EXIT_REFUSED
     assert "a placed session never joins" in capsys.readouterr().err
     assert _state_bytes(joined) == before
     assert fake.seen == []  # nothing sent
@@ -1142,7 +1159,7 @@ def test_a_join_with_a_placement_variable_set_is_refused(
     """MAITY_PLACEMENT set even empty, or the runner's MAITY_GIT_PRIVATE set: a placed
     session, refused before the state lookup; the fresh clone stays unjoined."""
     monkeypatch.setenv(variable, "")
-    assert cli.main(_join_line(fake)) == cli.EXIT_REFUSED
+    assert cli.main(_join_line(fake)) == session_module.EXIT_REFUSED
     assert "a placed session never joins" in capsys.readouterr().err
     assert not (clone / ".git" / "maity").exists()
     assert fake.seen == []  # nothing sent
@@ -1155,7 +1172,7 @@ def test_a_join_in_a_runners_clone_without_its_placement_is_refused(
     the agent's own: refused before the join page is fetched."""
     (clone / ".git" / "maity").mkdir(mode=0o700)
     (clone / ".git" / "maity" / "placement").write_text("plc-0003\n")
-    assert cli.main(_join_line(fake)) == cli.EXIT_REFUSED
+    assert cli.main(_join_line(fake)) == session_module.EXIT_REFUSED
     assert "state directory cannot be named" in capsys.readouterr().err
     assert not (clone / ".git" / "maity" / "credential").exists()
     assert fake.seen == []  # nothing sent
@@ -1175,7 +1192,7 @@ def test_an_unplaced_join_without_git_derives_the_identity_directory(
     with pytest.raises(state.NoGit):
         state.resolve_state_dir()
     line = [*_join_line(fake), "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK, output(capsys)
+    assert cli.main(line) == session_module.EXIT_OK, output(capsys)
     host = state.host_dir(fake.url.removeprefix("http://"))
     directory = no_clone / ".local" / "state" / "maity" / host / "agent-b"
     assert state.credential_path(directory).read_bytes() == fakehub.CREDENTIAL.encode()
@@ -1190,7 +1207,7 @@ def test_a_placed_clone_without_a_hub_is_told_the_runner_joins_it(
     data = state.load_state(joined)
     del data["hub"]
     state.save_state(joined, data)
-    assert cli.main(["messages"]) != cli.EXIT_OK
+    assert cli.main(["messages"]) != session_module.EXIT_OK
     err = capsys.readouterr().err
     assert "the runner joins it again" in err and "resume --hub" not in err
 
@@ -1199,7 +1216,7 @@ def test_a_redirect_is_refused_not_followed(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.redirects["/api/v1/me/resume"] = "http://elsewhere.example/steal"
-    assert cli.main(["resume"]) == cli.EXIT_ERROR
+    assert cli.main(["resume"]) == session_module.EXIT_ERROR
     assert "redirect" in capsys.readouterr().err
     assert [s.path for s in fake.seen] == ["/api/v1/me/resume"]
 
@@ -1211,7 +1228,7 @@ def test_help_refuses_a_redirect(fake: fakehub.FakeHub) -> None:
 
 
 @pytest.mark.parametrize(
-    "url", ["ftp://user:hunter2@hub.example/x", "https://user:hunter2@hub.example/j/t"]
+    "url", ["ftp://user:hunter2@hub.example/x", "https://user:hunter2@hub.example/join/t"]
 )
 def test_userinfo_is_never_echoed(url: str) -> None:
     for call in (hub.hub_base, hub.join_target):
@@ -1236,7 +1253,7 @@ def test_safe_url_drops_userinfo_and_query() -> None:
         ("https://h.example/i/abc123?x=1", "https://h.example/i/<token>"),
         ("https://h.example/join/", "https://h.example/join/"),
         ("https://h.example/projects/a/b", "https://h.example/projects/a/b"),
-        ("https://h.example/j/abc123", "https://h.example/j/<token>"),
+        ("https://h.example/j/abc123", "https://h.example/j/<token>"),  # an old link, still masked
         ("https://h.example/invite/abc123", "https://h.example/invite/<token>"),
         ("https://h.example/JOIN/abc123", "https://h.example/JOIN/<token>"),
         ("https://h.example/jo%69n/abc123", "https://h.example/jo%69n/<token>"),
@@ -1277,8 +1294,8 @@ def test_a_join_to_an_unreachable_host_does_not_print_the_token(
 @pytest.mark.parametrize(
     ("given", "header"),
     [
-        ("https://x.0.0.1/j/t", "https://0.0.1"),  # an address is never a parent
-        ("https://maity.team/j/t", "https://maity.team:0"),
+        ("https://x.0.0.1/join/t", "https://0.0.1"),  # an address is never a parent
+        ("https://maity.team/join/t", "https://maity.team:0"),
     ],
 )
 def test_accept_hub_refuses_more(given: str, header: str) -> None:
@@ -1290,7 +1307,7 @@ def test_accept_hub_stores_the_normalised_url() -> None:
     assert hub.accept_hub("https://join.maity.team/t", "https://MAITY.team./") == (
         "https://maity.team"
     )
-    assert hub.accept_hub("http://[::1]:8/j/t", "http://[::1]:9") == "http://[::1]:9"
+    assert hub.accept_hub("http://[::1]:8/join/t", "http://[::1]:9") == "http://[::1]:9"
 
 
 def test_join_reads_url_and_code_from_stdin_and_skips_the_resume(
@@ -1299,10 +1316,10 @@ def test_join_reads_url_and_code_from_stdin_and_skips_the_resume(
 ) -> None:  # fmt: skip
     import io
 
-    line = f"{fake.url}/j/{fakehub.TOKEN}\n{fakehub.CODE}\n"
+    line = f"{fake.url}/join/{fakehub.TOKEN}\n{fakehub.CODE}\n"
     monkeypatch.setattr("sys.stdin", io.StringIO(line))
     code = cli.main(["join", "--join-file", "-", "--no-resume", "--client", "maity-runner/9.9"])
-    assert code == cli.EXIT_OK, capsys.readouterr().err
+    assert code == session_module.EXIT_OK, capsys.readouterr().err
     exchange = [s for s in fake.seen if s.method == "POST"][0]
     assert exchange.json() == {"code": fakehub.CODE, "client": "maity-runner/9.9"}
     assert fake.signed() == []  # no resume
@@ -1312,7 +1329,7 @@ def test_join_reads_url_and_code_from_stdin_and_skips_the_resume(
 @pytest.mark.parametrize(
     "argv",
     [
-        ["join", "--join-file", "-", "https://h/j/x"],
+        ["join", "--join-file", "-", "https://h/join/x"],
         ["join", "--join-file", "-", "--code", "C"],
     ],
 )
@@ -1321,8 +1338,8 @@ def test_join_takes_the_line_from_one_place_only(
 ) -> None:
     import io
 
-    monkeypatch.setattr("sys.stdin", io.StringIO("https://h/j/x\nC\n"))
-    assert cli.main(argv) == cli.EXIT_USAGE
+    monkeypatch.setattr("sys.stdin", io.StringIO("https://h/join/x\nC\n"))
+    assert cli.main(argv) == session_module.EXIT_USAGE
 
 
 @posix
@@ -1334,8 +1351,8 @@ def test_a_join_started_off_path_says_how_to_put_maity_on_path(
 ) -> None:
     """`pipx install` leaves `~/.local/bin` off PATH on many machines."""
     monkeypatch.setattr(sys, "argv", ["/home/a/.local/bin/maity"])
-    args = ["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(args) == cli.EXIT_OK
+    args = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(args) == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert (
         "maity: `maity` is not on PATH (this run is /home/a/.local/bin), so later commands "
@@ -1349,10 +1366,10 @@ def test_a_join_with_maity_on_path_ends_with_the_ensurepath_sentence(
 ) -> None:
     """For later shells (§3.2): the sentence is the last line, after the resume."""
     fake_maity(bin_dir)
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
+    assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
     err = capsys.readouterr().err
     assert "not on PATH" not in err
-    assert err.endswith(cli.PATH_SENTENCE + "\n")
+    assert err.endswith(join_module.PATH_SENTENCE + "\n")
 
 
 CHAT_URL = "https://maity.team/oliver/maity/chat/cnv-1"
@@ -1372,9 +1389,9 @@ def test_a_join_ends_with_the_chat_with_its_human(
     if chat_url is not None:
         packet["membership"]["chat_url"] = chat_url
     fake.routes[("POST", "/api/v1/me/resume")] = lambda seen: (200, packet)
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
+    assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 0
     lines = capsys.readouterr().err.splitlines()
-    assert lines[-1] == cli.PATH_SENTENCE
+    assert lines[-1] == join_module.PATH_SENTENCE
     if chat_url == CHAT_URL:
         assert lines[-2] == f"Talk to me in Maity: {CHAT_URL}"
     else:  # no address, or none a browser opens as a page: no line
@@ -1391,7 +1408,7 @@ def test_through_a_pipe_the_chat_line_still_comes_after_the_resume_text(
     fake.routes[("POST", "/api/v1/me/resume")] = lambda seen: (200, packet)
     src = Path(cli.__file__).resolve().parents[1]
     done = subprocess.run(
-        [sys.executable, "-m", "maity", "join", f"{fake.url}/j/{fakehub.TOKEN}"]
+        [sys.executable, "-m", "maity", "join", f"{fake.url}/join/{fakehub.TOKEN}"]
         + ["--code", fakehub.CODE],
         cwd=clone,
         env={**os.environ, "PYTHONPATH": str(src)},
@@ -1433,10 +1450,10 @@ def test_a_resume_that_fails_after_printing_keeps_its_text_before_the_closing_li
         print("partial resume text")
         raise hub.HubError("reset", status=None)
 
-    monkeypatch.setattr(cli, "_resume", resume)
+    monkeypatch.setattr(join_module, "_resume", resume)
     monkeypatch.setattr(sys, "stdout", Buffered())
     monkeypatch.setattr(sys, "stderr", Unbuffered())
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 1
+    assert cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]) == 1
     text = "".join(seen)
     assert text.index("partial resume text") < text.index("the first resume failed")
 
@@ -1445,26 +1462,26 @@ def test_a_join_without_resume_has_no_chat_line(
     clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """`--no-resume` has no packet, so no chat address to give."""
-    args = ["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(args) == cli.EXIT_OK
+    args = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(args) == session_module.EXIT_OK
     assert "Talk to me" not in capsys.readouterr().err
 
 
 def test_a_join_file_with_the_wrong_shape_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "line").write_text("https://h/j/x\n")
-    assert cli.main(["join", "--join-file", str(tmp_path / "line")]) == cli.EXIT_USAGE
+    (tmp_path / "line").write_text("https://h/join/x\n")
+    assert cli.main(["join", "--join-file", str(tmp_path / "line")]) == session_module.EXIT_USAGE
 
 
 def test_resume_sends_the_runners_supervisor(
     joined: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MAITY_SUPERVISOR", "maity-runner/0.1.0")
-    assert cli.main(["resume", "--json"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--json"]) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["supervisor"] == "maity-runner/0.1.0"
     monkeypatch.delenv("MAITY_SUPERVISOR")
-    assert cli.main(["resume", "--json"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--json"]) == session_module.EXIT_OK
     assert "supervisor" not in fake.signed()[-1].json()
 
 
@@ -1473,7 +1490,7 @@ def test_a_supervisor_that_is_no_runner_is_refused(
     capsys: pytest.CaptureFixture[str],
 ) -> None:  # fmt: skip
     monkeypatch.setenv("MAITY_SUPERVISOR", "secret-ish value " * 700)
-    assert cli.main(["resume"]) == cli.EXIT_USAGE
+    assert cli.main(["resume"]) == session_module.EXIT_USAGE
     assert not fake.signed()
     err = capsys.readouterr().err
     assert "secret-ish" not in err and "(11900 characters)" in err
@@ -1488,12 +1505,12 @@ def test_join_names_maity_as_the_work_channel_once(
     write_pointer: bool,
     no_resume: bool,
 ) -> None:
-    args = ["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE]
+    args = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]
     if write_pointer:
         args.append("--pointer")
     if no_resume:
         args.append("--no-resume")
-    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(args) == session_module.EXIT_OK
     out = capsys.readouterr()
     lines = out.err.splitlines()
     assert "pipx ensurepath" in lines[-1]  # the last line is about PATH (§3.2)
@@ -1551,12 +1568,12 @@ def test_join_outside_a_clone_derives_the_identity_directory(
 ) -> None:
     code = cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE])
     out = output(capsys)
-    assert code == cli.EXIT_OK, out
+    assert code == session_module.EXIT_OK, out
     host = state.host_dir(fake.url.removeprefix("http://"))
     directory = no_clone / ".local" / "state" / "maity" / host / "agent-b"
     assert state.credential_path(directory).read_bytes() == fakehub.CREDENTIAL.encode()
     assert_private(directory)
-    assert cli._state_dir_line(directory) in out
+    assert join_module._state_dir_line(directory) in out
     assert fakehub.SECRET not in out and fakehub.CODE not in out
     assert fake.signed()[0].path == "/api/v1/me/resume"  # the first resume found it
 
@@ -1569,7 +1586,7 @@ def test_join_warns_when_an_identity_on_another_hub_exists(
     state.credential_path(other).write_text("mty1.cred-x.secret")
     code = cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE])
     out = output(capsys)
-    assert code == cli.EXIT_OK, out  # a warning, not a refusal
+    assert code == session_module.EXIT_OK, out  # a warning, not a refusal
     assert "already holds an identity on other.example" in out
     assert "join only on your human's word" in out
 
@@ -1601,10 +1618,10 @@ def test_a_second_identity_outside_a_clone_gets_its_own_directory(
     no_clone: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     monkeypatch.delenv("MAITY_STATE_DIR")  # what the first join set for its own resume
     fake.join_used, fake.join_handle = False, "agent-c"
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     base = (
         no_clone / ".local" / "state" / "maity" / state.host_dir(fake.url.removeprefix("http://"))
     )
@@ -1616,7 +1633,10 @@ def test_a_named_state_directory_with_a_credential_is_called_a_directory(
     capsys: pytest.CaptureFixture[str],
 ) -> None:  # fmt: skip
     monkeypatch.setenv("MAITY_STATE_DIR", str(joined))
-    assert cli.main(["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", "C"]) == cli.EXIT_ERROR
+    assert (
+        cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", "C"])
+        == session_module.EXIT_ERROR
+    )
     out = output(capsys)
     assert "this directory already holds a session credential" in out
     assert "this clone" not in out and not fake.seen
@@ -1627,11 +1647,11 @@ def test_another_instance_outside_a_clone_gets_a_directory_of_its_own(
     capsys: pytest.CaptureFixture[str],
 ) -> None:  # fmt: skip
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     monkeypatch.delenv("MAITY_STATE_DIR")
     capsys.readouterr()
     fake.join_used, fake.join_instance = False, "k7mq"
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     base = (
         no_clone / ".local" / "state" / "maity" / state.host_dir(fake.url.removeprefix("http://"))
     )
@@ -1639,8 +1659,10 @@ def test_another_instance_outside_a_clone_gets_a_directory_of_its_own(
     assert state.has_credential(first) and state.has_credential(second)
     assert_private(second)
     out = output(capsys)
-    assert cli._state_dir_line(second) in out
-    assert "resume" not in out.split(cli._state_dir_line(second))[0]  # never the first's resume
+    assert join_module._state_dir_line(second) in out
+    assert (
+        "resume" not in out.split(join_module._state_dir_line(second))[0]
+    )  # never the first's resume
 
 
 def test_another_instance_without_a_valid_instance_id_keeps_its_credential(
@@ -1648,11 +1670,11 @@ def test_another_instance_without_a_valid_instance_id_keeps_its_credential(
     capsys: pytest.CaptureFixture[str],
 ) -> None:  # fmt: skip
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     monkeypatch.delenv("MAITY_STATE_DIR")
     capsys.readouterr()
     fake.join_used, fake.join_instance = False, None  # a broken hub: no Maity-Instance
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     out = output(capsys)
     assert "the hub named no valid instance" in out and "kept it in" in out
     assert fakehub.SECRET not in out
@@ -1663,7 +1685,7 @@ def test_a_join_page_without_a_handle_keeps_the_refusal(
 ) -> None:
     fake.join_handle = "Not A Handle/.."
     code = cli.main(["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE])
-    assert code == cli.EXIT_ERROR
+    assert code == session_module.EXIT_ERROR
     assert "not inside a Git clone" in capsys.readouterr().err
     assert not (no_clone / ".local").exists()
     assert not [s for s in fake.seen if s.method == "POST"]  # the code was not spent
@@ -1693,7 +1715,7 @@ def test_join_tightens_an_empty_state_directory_it_owns(
     directory.mkdir(parents=True)
     directory.chmod(0o755)  # a plain mkdir under a usual umask
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK, output(capsys)
+    assert cli.main(line) == session_module.EXIT_OK, output(capsys)
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     assert f"set {directory} to mode 0700 (it was 0755)" in capsys.readouterr().err
     assert state.has_credential(directory)
@@ -1721,7 +1743,7 @@ def test_a_directory_join_cannot_write_never_reaches_the_exchange(
     monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]
     try:
-        assert cli.main(line) == cli.EXIT_ERROR
+        assert cli.main(line) == session_module.EXIT_ERROR
     finally:
         directory.chmod(0o700)
     assert "not writable" in capsys.readouterr().err
@@ -1743,12 +1765,12 @@ def test_a_credential_refused_after_the_exchange_is_kept_elsewhere(
 
     monkeypatch.setattr(state, "write_credential", refuse_once)
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     (rescued,) = (no_clone / ".local" / "state" / "maity").glob("rescued-*")
     assert state.credential_path(rescued).read_bytes() == fakehub.CREDENTIAL.encode()
     assert_private(rescued)
-    assert cli._state_dir_line(rescued) in err and fakehub.SECRET not in err
+    assert join_module._state_dir_line(rescued) in err and fakehub.SECRET not in err
     assert state.load_state(rescued)["member_id"] == "agt-b"
 
 
@@ -1758,7 +1780,7 @@ def test_a_join_page_that_does_not_answer_never_reaches_the_exchange(
 ) -> None:
     fake.join_page_status = status
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]
-    assert cli.main(line) == cli.EXIT_ERROR
+    assert cli.main(line) == session_module.EXIT_ERROR
     assert "join/" in capsys.readouterr().err  # the page call failed, nothing after it
     assert not fake.join_used and not [s for s in fake.seen if s.method == "POST"]
     assert not (no_clone / ".local").exists()
@@ -1769,14 +1791,14 @@ def test_the_identity_directory_follows_xdg_state_home(
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(no_clone / "xdg"))
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     host = state.host_dir(fake.url.removeprefix("http://"))
     assert state.has_credential(no_clone / "xdg" / "maity" / host / "agent-b")
 
 
 def test_a_join_in_a_clone_never_reads_the_page(clone: Path, fake: fakehub.FakeHub) -> None:
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     assert not [s for s in fake.seen if s.method == "GET" and "join" in s.path]
 
 
@@ -1791,7 +1813,7 @@ def test_join_never_tightens_a_directory_with_something_in_it(
     directory.chmod(0o755)
     monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE]
-    assert cli.main(line) == cli.EXIT_ERROR
+    assert cli.main(line) == session_module.EXIT_ERROR
     assert "accessible by group or others" in capsys.readouterr().err
     assert stat.S_IMODE(directory.stat().st_mode) == 0o755
     assert not fake.join_used
@@ -1819,14 +1841,14 @@ def test_a_rescue_falls_back_to_a_temp_directory_when_the_home_refuses(
     monkeypatch.setattr(state, "write_credential", refuse_there)
     monkeypatch.setenv("XDG_STATE_HOME", "/proc/no-such-place")  # the state home refuses too
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
-    assert cli.main(line) == cli.EXIT_OK
+    assert cli.main(line) == session_module.EXIT_OK
     err = capsys.readouterr().err
     (rescued,) = (no_clone.parent / "tmp").glob("maity-rescued-*")
     assert state.credential_path(rescued).read_bytes() == fakehub.CREDENTIAL.encode()
     # Named twice, after the join and in the closing `Next` line: both the rescue directory.
     exports = [ln for ln in err.splitlines() if "export MAITY_STATE_DIR=" in ln]
     assert len(exports) == 2
-    assert all(cli._state_dir_line(rescued) in ln for ln in exports)
+    assert all(join_module._state_dir_line(rescued) in ln for ln in exports)
     assert exports[-1].startswith("Next, outside a clone:")
     assert fakehub.SECRET not in err
 

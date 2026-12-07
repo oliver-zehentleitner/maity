@@ -59,7 +59,7 @@ MESSAGE = {
     "redacted",
     "redaction",
 }
-MENTION = {"member_id", "handle", "name", "instance", "field", "offset", "length"}
+MENTION = {"member_id", "handle", "name", "instance", "group", "field", "offset", "length"}
 PREVIEW = {"seq", "from", "body", "sent_at", "redacted"}
 STAY = {"conversation_id", "member_id", "joined_at", "left_at", "by", "reason"}
 
@@ -284,6 +284,34 @@ def test_a_message_pins_its_fields_and_the_window(
     assert away.get("/me/cross-chats").json()["items"][0]["unread"] == 0
 
 
+def test_a_long_form_two_participants_match_is_keyed_as_written_with_a_hand_made_row(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Defensive (§8.6, "Aliases"): the hub cannot write the alias row below, since
+    `handles.ensure_free` and `handles.rename` keep a handle and an alias apart within one
+    owner. It is inserted by hand to pin the key the chat's own resolver answers with."""
+    flow.project(owner, "other")
+    home = flow.agent(make_client, owner)
+    away = flow.agent(make_client, owner, "other")
+    chat = create(owner, home.id, away.id).json()
+    by_id = {p["member_id"]: p for p in chat["participants"]}
+    handle = by_id[home.id]["handle"]
+    with migrated.begin() as conn:  # the other agent's alias is its sibling's current handle
+        conn.execute(
+            insert(t.handle_alias).values(
+                agent_id=away.id, scope=owner.id, handle=handle, created_at=clock.now()
+            )
+        )
+    written = f"{owner.handle}/{handle}"
+    refused = owner.post(f"/me/cross-chats/{chat['id']}/messages", {"body": f"@{written} go"})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["code"] == "invalid"
+    assert refused.json()["error"]["details"] == {
+        "fields": {"body": "ambiguous_mention"},
+        "mentions": {written: sorted([by_id[home.id]["name"], by_id[away.id]["name"]])},
+    }
+
+
 def test_a_mention_wakes_the_agent_once_and_an_admin_does_not_read_it(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
@@ -429,6 +457,46 @@ def test_the_owner_pays_mentions_from_the_account(
         ).status_code
         == 201
     )
+
+
+def test_all_stays_text_in_a_cross_chat(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`@all` is a mention only in a project group chat (§8.6, §9.5): in a cross-project
+    chat it stays text, no entry stored, nobody pinged, notified or woken."""
+    monkeypatch.setattr(cross_chats, "OWNER_PINGS", Limiter(2, 600, name="test-owner-pings"))
+    monkeypatch.setattr(mentions, "PINGS", Limiter(2, 600, name="test-agent-pings"))
+    flow.project(owner, "other")
+    home = flow.agent(make_client, owner)
+    away = flow.agent(make_client, owner, "other")
+    home.resume()  # opened before the chat, so a wake would show in its packet
+    chat = create(owner, home.id, away.id).json()
+    url = f"/me/cross-chats/{chat['id']}/messages"
+    # Twice each, on budgets of two pings: an `@all` that pinged the others would not fit.
+    for who in (owner, owner, away, away):
+        sent = who.post(url, {"body": "@all release is tagged, @all"})
+        assert sent.status_code == 201, sent.text
+        assert sent.json()["mentions"] == []
+    with migrated.connect() as conn:
+        stored = conn.execute(
+            select(t.cross_chat_message.c.mentions).where(
+                t.cross_chat_message.c.conversation_id == chat["id"]
+            )
+        ).scalars()
+        assert [m or [] for m in stored] == [[]] * 4
+        assert conn.execute(select(t.cross_chat_mention_for)).all() == []
+        kinds = conn.execute(select(t.event.c.kind)).scalars().all()
+        assert "cross_chat_mention" not in kinds
+    for who in (owner, home, away):
+        assert [i["mentions_unread"] for i in who.get("/me/cross-chats").json()["items"]] == [0]
+    assert [c["mentions_unread"] for c in home.resume().json()["cross_chats"]] == [0]
+    # Both budgets are still whole: a real mention after them fits.
+    handle = next(p["handle"] for p in chat["participants"] if p["member_id"] == home.id)
+    assert owner.post(url, {"body": f"@{handle} now"}).status_code == 201
+    assert away.post(url, {"body": f"@{handle} now"}).status_code == 201
 
 
 def test_the_last_membership_and_isolation_and_an_owner_change(

@@ -58,6 +58,7 @@ from maity_hub import (
     request_stats,
     route_limits,
     rules,
+    secretbox,
     shared_budget,
     shared_counts,
     takeovers,
@@ -67,7 +68,7 @@ from maity_hub import (
 )
 from maity_hub import admin as instance_admin
 from maity_hub.auth import device_codes as codes
-from maity_hub.auth import known_sources, mail_factor, verifiers
+from maity_hub.auth import known_sources, mail_factor, second_factor, verifiers
 from maity_hub.auth import sign_in_settings as sign_in
 from maity_hub.compression import Compression
 from maity_hub.config import ConfigError, Settings
@@ -96,6 +97,7 @@ from maity_hub.routes import (
     board,
     bridges,
     briefing_view,
+    briefings,
     chat_access,
     contract_text,
     conversations,
@@ -292,6 +294,8 @@ def start_once(engine: Engine, settings: Settings) -> None:
         # A second factor the environment switched off is told, once (§2.8.5).
         source = sign_in.resolve(conn, settings)["second_factor"][1]
         sign_in.note_second_factor(conn, settings, "environment" if source == "env" else "admin")
+        # A rotation's start tells the humans whose recovery codes it ends, once (§2.8.1).
+        second_factor.tell_rotation(conn, settings.secret_key, settings.secret_key_old)
     # The agent firewall switched on (MAITY_AGENT_FIREWALL, §9.6, "The switch"): every open
     # group chat judged once, with the owners' allow entries, and each owner whose agent waits
     # asked; a no-op the second time and safe for pods starting together (`chat_gate.switch_on`).
@@ -441,6 +445,17 @@ def create_app(
     )
     shared_counts.configure(shared_engine)
     shared_budget.configure(shared_engine)
+    # During a rotation the key being replaced still reads what it sealed or keyed (§16.2,
+    # hub/context/secrets.md); nothing is written with it.
+    secretbox.configure(settings.secret_key_old, settings.secret_key)
+    if settings.secret_key is not None and settings.secret_key_old is not None:
+        log.warning(
+            "a key rotation is running: MAITY_SECRET_KEY_OLD (key id %s) is read next to "
+            "MAITY_SECRET_KEY (key id %s); run `maity-hub rekey`, and remove the old key once "
+            "it prints `left with old key 0`",
+            secretbox.key_id(settings.secret_key_old),
+            secretbox.key_id(settings.secret_key),
+        )
     known_sources.configure(settings.secret_key)  # the key of the sources' fingerprints (§2.1)
     read_limits.configure(settings.secret_key)  # the key of the read limit's log tags (§1.7)
     # Reads sealed verifiers with the key; seals new ones only with MAITY_SEAL_VERIFIERS, and
@@ -611,6 +626,7 @@ def create_app(
     app.include_router(sign_in_settings.router, prefix=prefix)
     app.include_router(me_session.router, prefix=prefix)
     app.include_router(briefing_view.router, prefix=prefix)
+    app.include_router(briefings.router, prefix=prefix)
     app.include_router(limit.router, prefix=prefix)
     app.include_router(limits_routes.router, prefix=prefix)
     app.include_router(site_values_routes.router, prefix=prefix)

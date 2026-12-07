@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, hub, onboarding, state
+from maity import __version__, clonecheck, hub, state, textsafe
 from maity.runner import limitread, loop, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
@@ -374,6 +374,11 @@ class Record:
     # holder. A Claude Code session not started in the holder does not deny it
     # (_note_former_layout).
     scratch_layout: str | None = None
+    # The read rules this start's Claude Code sandbox was given (tsk-667qbcp9ea4e;
+    # adapters.read_rules): `root` with the workspaces root hidden and its own clone and scratch
+    # opened again, None for a start with no Claude Code sandbox or a record from before. A
+    # running session keeps the rules it was started with (_note_earlier_rules).
+    read_rules: str | None = None
     # Codex's folder prompt at an interactive start: None while looked for, else `answered`,
     # `left` (a prompt the runner does not answer, until it is gone) or `none` (not seen in
     # time, or gone).
@@ -492,6 +497,14 @@ class Supervisor:
     # target name -> the running Claude Code placements last logged as still on the former
     # scratch layout there (`_note_former_layout`), so the line is written once per change.
     former_noted: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # target name -> the running Claude Code placements last logged as still on the read rules
+    # they were started with (`_note_earlier_rules`), so the line is written once per change.
+    earlier_rules_noted: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # (placement id, target name, workspaces root) whose start in the holder already asked for
+    # the Codex daemon left in the former-layout home there, in this runner process
+    # (_stop_former_codex_daemon, tsk-51ee14fexd7f). Kept here, never in the saved Record (A3094);
+    # a placement's entries go with its record.
+    former_codexd_checked: set[tuple[str, str, str]] = field(default_factory=set)
     # Targets whose scratch layout could not be told, each logged once with its cause until an
     # answer comes (_host_layout; review A2069).
     layout_unknown: set[str] = field(default_factory=set)
@@ -767,7 +780,7 @@ class Supervisor:
         probe = target.probes.get(harness)
         version = probe.version if probe is not None else None
         texts = watch.pane_texts(harness, version)
-        shown = backend.pane_has(session.name, texts) if interactive and alive and texts else None
+        shown = backend.pane_lines(session.name, texts) if interactive and alive and texts else None
         code = None if alive else session.exit_status
         limit_exit = (
             not alive and not interactive
@@ -1072,7 +1085,7 @@ class Supervisor:
         good = [p for p in placements if valid(p)]
         if len(good) != len(placements):
             ids = [
-                onboarding.inline(p.get("id") if isinstance(p, dict) else p)
+                textsafe.inline(p.get("id") if isinstance(p, dict) else p)
                 for p in placements
                 if not valid(p)
             ]
@@ -1233,7 +1246,14 @@ class Supervisor:
                         del self.records[pid]  # closed or gone: nothing left to report
                         self.notes.forget(pid)  # and nothing of the watch's kept for it
                         self.watching.pop(pid, None)
+                        self.former_codexd_checked = {
+                            k for k in self.former_codexd_checked if k[0] != pid
+                        }
                 self.first_tick = False
+                # After the placements were read and the sessions found adopted: which of them
+                # still run with the read rules of an earlier start (once per change).
+                for name in snapshots:
+                    self._note_earlier_rules(self.targets[name])
             running = {
                 name: sum(1 for s in found.values() if not s.dead and s.placement in labelled)
                 for name, found in snapshots.items()
@@ -1328,7 +1348,7 @@ class Supervisor:
                         )
                     except scratchop.OnTheWay as exc:  # a link, a foreign-owned or wrong-shaped
                         self.log(f"{p['id']}: scratch left on {target.name}: "  # name; logged once
-                                 f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                                 f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
                         continue
                     except (OSError, subprocess.SubprocessError) as exc:
                         self.log(f"{p['id']}: scratch not removed on {target.name}: {exc}")
@@ -1381,7 +1401,7 @@ class Supervisor:
             except scratchop.OnTheWay:
                 layout = "holder"
             except (OSError, subprocess.SubprocessError) as exc:
-                layout, cause = "unknown", onboarding.inline(str(exc))[:200]
+                layout, cause = "unknown", textsafe.inline(str(exc))[:200]
         with self.lock:
             first = layout == "unknown" and target.name not in self.layout_unknown
             if layout == "unknown":
@@ -1445,7 +1465,7 @@ class Supervisor:
             return True
         except scratchop.OnTheWay as exc:
             self.log(f"{p['id']}: TMPDIR left on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             return True
         except (OSError, subprocess.SubprocessError) as exc:
             self.log(f"{p['id']}: TMPDIR not removed on {target.name}: {exc}")
@@ -1470,10 +1490,10 @@ class Supervisor:
             return True
         except scratchop.OnTheWay as exc:  # a holder that is a link or another user's: left
             self.log(f"{p['id']}: password file left on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
         except (OSError, subprocess.SubprocessError) as exc:
             self.log(f"{p['id']}: password file not removed on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             return False
         return True
 
@@ -1585,7 +1605,7 @@ class Supervisor:
         if up:
             self.log(f"target {target.name}: reachable")
         else:
-            self.log(f"target {target.name}: unreachable ({onboarding.inline(why)[:200]})")
+            self.log(f"target {target.name}: unreachable ({textsafe.inline(why)[:200]})")
         self._advertise(None, now, force=True)
 
     # --- one placement ---------------------------------------------------------------------
@@ -2346,6 +2366,7 @@ class Supervisor:
                 rec.skill_key = skill.parent.name if skill is not None else None
             # Before `_context` removes the old TMPDIR leaf and before the session starts.
             self._stop_codex_daemon(p, harness, target, scratch, view)
+            self._stop_former_codex_daemon(p, harness, target, scratch, view)
             built = self._venvs(p, harness, place, target)
             if not self._wants(p["id"], p["generation"]):  # so may a build of the venvs
                 with self.lock:
@@ -2362,9 +2383,14 @@ class Supervisor:
             # `harness_refused` details is a closed contract list (§15.7); the cause is logged.
             # Nor without a scratch under a holder its sandbox denies (tsk-c7zzd440x8pn, A2045):
             # that deny keeps out every scratch made after the start.
-            why = adapters.scratch_refusal(context) or adapters.private_tmpdir_refusal(context)
+            # Nor where its sandbox cannot hide the workspaces root (tsk-667qbcp9ea4e): with
+            # the root hidden it reads its own clone and scratch there and nothing else.
+            why = (adapters.scratch_refusal(context) or adapters.private_tmpdir_refusal(context)
+                   or adapters.root_refusal(context))  # fmt: skip
             if why is not None:
                 raise workspace.Refused("harness_refused", why=why)
+            with self.lock:  # the read rules this session's sandbox is given
+                rec.read_rules = adapters.read_rules(context)
             launch = adapters.launch(context)
             if (scratch is not None and not workspace.scratch_in_tmp(harness.id)
                     and adapters.gets_test_cluster(harness.id)
@@ -2580,7 +2606,7 @@ class Supervisor:
         # The password holder first, so every sandbox of this start is denied a path that exists;
         # only here: an ssh host's sessions get no test cluster (adapters.pg_launch).
         holder = self._pg_holder(target) if target.as_user.here else None
-        private = self._private(target, place, scratch)
+        private = self._private(target, place, scratch, harness.id)
         if holder is not None:
             private = (*private, holder)
         pg_pass = None
@@ -2622,6 +2648,7 @@ class Supervisor:
             workspaces=target.workspaces.resolve() if target.as_user.here else target.workspaces,
             as_user=target.as_user,
             agent_path=target.agent_path,
+            agents_home=target.agents_home,
             resume=resume,
             git=self.cfg.git,
             scratch=scratch,
@@ -2688,7 +2715,7 @@ class Supervisor:
             # RuntimeError: a link loop above the skills directory, on Python before 3.13.
             # ValueError too (a decoding error, the review of #2089): the skill is never what
             # fails a start, so it is never counted as a crash.
-            self.log(f"{p['id']}: no Keep the Why skill: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no Keep the Why skill: {textsafe.inline(str(exc))[:200]}")
             return None
 
     def _venvs(
@@ -2710,7 +2737,7 @@ class Supervisor:
         try:
             git_dir = venvs.fetch(self.cfg.venvs_dir, p["id"], repository, branch)
         except (venvs.Unavailable, OSError) as exc:
-            self.log(f"{p['id']}: no dev venvs: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no dev venvs: {textsafe.inline(str(exc))[:200]}")
             return ()
         built = []
         for sub in local.clone_venvs:
@@ -2718,7 +2745,7 @@ class Supervisor:
                 lock = venvs.lock_of(git_dir, sub)
                 venv = venvs.build(self.cfg.venvs_dir, p["id"], sub, lock, place.repo).resolve()
             except (venvs.Unavailable, OSError, ValueError) as exc:
-                self.log(f"{p['id']}: no dev venv for {sub}: {onboarding.inline(str(exc))[:200]}")
+                self.log(f"{p['id']}: no dev venv for {sub}: {textsafe.inline(str(exc))[:200]}")
                 continue
             if not venvs.link(place.repo, sub, venv):
                 self.log(f"{p['id']}: dev venv for {sub} built; {sub}/.venv in the clone is "
@@ -2734,6 +2761,32 @@ class Supervisor:
             return target.agent_files.parent
         return config.home_of(target.as_user.user) if target.as_user.user else Path.home()
 
+    def _stop_former_codex_daemon(
+        self,
+        p: dict[str, Any],
+        harness: config.Harness,
+        target: Target,
+        scratch: Path | None,
+        view: GateView | None,
+    ) -> None:
+        """A placement that started in the former per-project layout and moved into the holder
+        left that home's daemon running: only its close stopped it, and a placement that keeps
+        running never closes (tsk-51ee14fexd7f). The first Codex start in the holder in this
+        runner process, per target and workspaces root, stops it too (`_stop_codex_daemon` with
+        `former_home`); that home is usually gone, which says nothing. The mark is not saved, so
+        the next runner process asks again (A3094), and it is per target, so a placement moved
+        to another host has that host's former home checked (A3095)."""
+        if harness.id != "codex" or scratch_layout(scratch) != "holder":
+            return
+        key = (p["id"], target.name, str(target.workspaces))
+        with self.lock:
+            if key in self.former_codexd_checked:
+                return
+            self.former_codexd_checked.add(key)
+        old = workspace.scratch_of(target.workspaces, p["project_id"], p["id"], target.host,
+                                   former=True)  # fmt: skip
+        self._stop_codex_daemon(p, harness, target, old, view, former_home=True)
+
     def _stop_codex_daemon(
         self,
         p: dict[str, Any],
@@ -2742,6 +2795,7 @@ class Supervisor:
         scratch: Path | None,
         view: GateView | None,
         closing: bool = False,
+        former_home: bool = False,
     ) -> None:
         """A Codex start stops the app-server daemon an earlier start left in the placement's
         CODEX_HOME (codexd): it is detached from the pane's process group, so a stop's TERM
@@ -2749,7 +2803,10 @@ class Supervisor:
         remove (tsk-n6sajs3gyh8h). In the start thread, outside the lock: it may take seconds.
         With the binary the session starts and the home its launch env names. A failed stop is
         logged and the start goes on. `closing`: the same stop when the placement is closed,
-        before its scratch goes (`_clear_scratch`); its log lines say the close goes on."""
+        before its scratch goes (`_clear_scratch`); its log lines say the close goes on.
+        `former_home`: the former layout's home, which a start in the holder also checks
+        (tsk-51ee14fexd7f). It is usually gone, which is no news, so that line is not logged;
+        every other line says it is about the former-layout home."""
         if harness.id != "codex":
             return
         found = (view or GateView.of(target, harness.id)).found
@@ -2759,7 +2816,10 @@ class Supervisor:
         going = "the close goes on" if closing else "the start goes on"
 
         def say(line: str) -> None:
-            self.log(f"{p['id']}: {line}")
+            if former_home and line.startswith("no codex-home yet"):
+                return
+            self.log(f"{p['id']}: former-layout home: {line}" if former_home
+                     else f"{p['id']}: {line}")  # fmt: skip
 
         # The agents' home as the target found it when it was set up or connected: no account
         # lookup or remote call outside the stop's deadline.
@@ -2779,7 +2839,7 @@ class Supervisor:
                 target.agents_home, target.agent_path, say, going,
             )  # fmt: skip
         except Exception as exc:  # noqa: BLE001 - a daemon stop never refuses the start
-            self.log(f"{p['id']}: the Codex app-server daemon stop failed: {type(exc).__name__}")
+            say(f"the Codex app-server daemon stop failed: {type(exc).__name__}")
 
     def _tmpdir(self, p: dict[str, Any], scratch: Path | None, target: Target) -> Path | None:
         """A short TMPDIR of the placement's own where its scratch's `tmp` leaves no room for a
@@ -2816,7 +2876,7 @@ class Supervisor:
             scratch.tmp_make_parent(parent, target.as_user)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
             self.log(f"the shared /tmp scratch parent was not pre-created on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
 
     def _tmp_scratch_parent(self, target: Target, harness: config.Harness) -> Path | None:
         """The agy per-user `/tmp` scratch parent to hide from this placement's sandbox, or None.
@@ -2869,7 +2929,7 @@ class Supervisor:
             raise workspace.Refused(
                 "harness_refused",
                 why=f"the scratch holder on {target.name} is not usable: "
-                f"{onboarding.inline(str(exc))[:200]}",
+                f"{textsafe.inline(str(exc))[:200]}",
             ) from None
         path = workspace.scratch_of(target.workspaces, p["project_id"], p["id"], target.host,
                                     former=former)  # fmt: skip
@@ -2881,7 +2941,7 @@ class Supervisor:
             self.log(f"{p['id']}: no scratch: a directory on the way to {path} is a link")
             return None
         except (OSError, subprocess.SubprocessError) as exc:  # a host's maity without it, too
-            self.log(f"{p['id']}: no scratch on {target.name}: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no scratch on {target.name}: {textsafe.inline(str(exc))[:200]}")
             return None
         return path
 
@@ -2910,6 +2970,30 @@ class Supervisor:
                      "these Claude Code placements still run on the former layout and can read "
                      f"them until restarted: {', '.join(found)}")  # fmt: skip
 
+    def _note_earlier_rules(self, target: Target) -> None:
+        """Log, once per change, the running Claude Code placements on `target` whose record
+        names no read rules (Record.read_rules is None), as a record written before the field
+        existed does not. Such a session runs with the read rules it was started with;
+        restarting it gives it the current ones, which the upgrade procedure does
+        (tsk-667qbcp9ea4e). Taken from what each start recorded. Not one known to run without
+        its sandbox (Record.sandbox False), which has no such rules. Named by id, so an
+        operator can see when none is left."""
+        with self.lock:
+            old = [p["id"] for p in self.desired
+                   if p.get("harness") == "claude-code"
+                   and (rec := self.records.get(p["id"])) is not None
+                   and rec.state == "running" and rec.read_rules is None
+                   and rec.sandbox is not False
+                   and (rec.target or self._default_target()) == target.name]  # fmt: skip
+            found = tuple(sorted(old))
+            if self.earlier_rules_noted.get(target.name, ()) == found:
+                return
+            self.earlier_rules_noted[target.name] = found
+        if found:
+            self.log(f"{target.name}: these Claude Code placements run with the read rules "
+                     "they were started with; restart each to give it the current ones: "
+                     f"{', '.join(found)}")  # fmt: skip
+
     def _pg_holder(self, target: Target) -> Path | None:
         """The test clusters' password holder (scratchop.PG_HOLDER) under `target`'s workspaces
         root, made 0700 before any settings of this start are written, so its path exists when
@@ -2921,7 +3005,7 @@ class Supervisor:
             target.as_user.pg("make", root, holder)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
             self.log(f"no test cluster password holder on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             return None
         return holder
 
@@ -2933,7 +3017,7 @@ class Supervisor:
         try:
             made = target.as_user.pg("make", holder.parent, leaf)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
-            self.log(f"{p['id']}: no MAITY_PG_DIR: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no MAITY_PG_DIR: {textsafe.inline(str(exc))[:200]}")
             return None
         if made.get("pg_pass") is not True:
             self.log(f"{p['id']}: no MAITY_PG_DIR: its password file is not one the runner made")
@@ -2960,7 +3044,7 @@ class Supervisor:
         try:
             uid = target.as_user.uid()
         except OSError as exc:
-            self.log(f"{p['id']}: no {what} on {target.name}: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no {what} on {target.name}: {textsafe.inline(str(exc))[:200]}")
             return None
         self._remove_stale(p, target, uid)
         with self.lock:
@@ -2970,7 +3054,7 @@ class Supervisor:
                 scratch.tmp_remove(workspace.tmp_scratch_of(uid, old), target.as_user)
             except (OSError, subprocess.SubprocessError) as exc:  # OnTheWay included
                 self.log(f"{p['id']}: previous {what} leaf not removed on {target.name}: "
-                         f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                         f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
                 if not isinstance(exc, scratchop.OnTheWay):  # a link or a foreign one: left
                     with self.lock:  # kept on record, tried again at the next start or close
                         kept = self.scratch_stale.setdefault(p["id"], [])
@@ -2995,7 +3079,7 @@ class Supervisor:
             scratch.tmp_make(path, target.as_user)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
             # The name stays recorded; the next start removes or replaces it, so it is not orphaned.
-            self.log(f"{p['id']}: no {what} on {target.name}: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no {what} on {target.name}: {textsafe.inline(str(exc))[:200]}")
             return None
         return path
 
@@ -3021,7 +3105,7 @@ class Supervisor:
                 continue  # not a leaf name the runner makes: nothing to remove
             except scratchop.OnTheWay as exc:
                 self.log(f"{p['id']}: earlier leaf left on {target.name}: "
-                         f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                         f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             except (OSError, subprocess.SubprocessError) as exc:
                 self.log(f"{p['id']}: earlier leaf not removed on {target.name}: {exc}")
                 left.append(leaf)
@@ -3053,12 +3137,15 @@ class Supervisor:
         return workspace.scratch_of(target.workspaces, p["project_id"], p["id"], target.host), False
 
     def _private(
-        self, target: Target, place: workspace.Workspace, scratch: Path | None = None
-    ) -> tuple[Path, ...]:
+        self, target: Target, place: workspace.Workspace, scratch: Path | None = None,
+        harness_id: str = "",
+    ) -> tuple[Path, ...]:  # fmt: skip
         """What the agent's sandbox may not read, as the agents' side of `target` sees it: its
         user's home secrets, its own files (every agent's socket, log and settings), the
         other clones' credentials and the other placements' scratch (all but `scratch`, its
-        own) it can list; here also the runner's state and config."""
+        own) it can list; here also the runner's state and config. For a harness whose `maity`
+        runs outside its sandbox (`harness_id`), `maity`'s own state in the home as well."""
+        outside = harness_id in MAITY_OUTSIDE_HARNESSES
         as_user = target.as_user
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         try:
@@ -3077,10 +3164,12 @@ class Supervisor:
             raise
         if not as_user.here:  # an ssh host: its home was read on connecting
             return private_paths(None, target.agent_files.parent, place.repo, others,
-                                 (target.agent_files,), here=False)  # fmt: skip
+                                 (target.agent_files,), here=False,
+                                 maity_outside=outside)  # fmt: skip
         home = config.home_of(as_user.user) if as_user.user else Path.home()
         return private_paths(self.cfg.state_dir, home, place.repo, others,
-                             (self.cfg.path, target.agent_files))  # fmt: skip
+                             (self.cfg.path, target.agent_files),
+                             maity_outside=outside)  # fmt: skip
 
     @property
     def as_user(self) -> AsUser:
@@ -3440,17 +3529,25 @@ HOME_SECRETS = (
     ".config/maity-runner", ".local/state/maity-runner", ".aws", ".azure", ".config/gcloud",
     ".kube", ".docker", ".local/share/opencode", ".config/opencode", ".gemini",
 )  # fmt: skip
+# In the agents' home too: where `maity` keeps the state of agents joined by hand outside a
+# clone (maity's state.py), which `maity` alone reads. Hidden from a sandbox outside which
+# `maity` runs (MAITY_OUTSIDE_HARNESSES: Claude Code's). Not from the others: Codex's `maity`
+# runs inside its sandbox and reads the home's own `env-secret` there for `maity resume`
+# (maity's environment.py), and agy keeps the test slots' default under it (tools/run_slot.sh).
+MAITY_HOME_STATE = (".local/state/maity",)
+MAITY_OUTSIDE_HARNESSES = ("claude-code",)
 
 
 def private_paths(
     state_dir: Path | None, home: Path, clone: Path, others: Sequence[Path] = (),
-    extra: Sequence[Path] = (), here: bool = True,
+    extra: Sequence[Path] = (), here: bool = True, maity_outside: bool = False,
 ) -> tuple[Path, ...]:  # fmt: skip
     """What no sandboxed command may read: the runner's state (on the runner's machine), the
     secrets in the agents' home, other clones' credentials (`others`) and `extra` (the
     runner's configuration, the agents' own files). A path that contains the clone is left
     out: it would hide the clone itself. Paths on an ssh host (`here` false) are never
-    resolved against this machine's file system."""
+    resolved against this machine's file system. With `maity_outside` (a harness whose `maity`
+    runs outside its sandbox), MAITY_HOME_STATE in the agents' home as well."""
 
     def norm(path: Path) -> Path:
         return path.resolve() if here else path
@@ -3460,7 +3557,8 @@ def private_paths(
     # configuration (resolved) would no longer be seen as one inside the other
     # (adapters.outermost).
     found = [*((norm(state_dir),) if state_dir else ()),
-             *(norm(home) / n for n in HOME_SECRETS)]  # fmt: skip
+             *(norm(home) / n for n in HOME_SECRETS),
+             *(norm(home) / n for n in (MAITY_HOME_STATE if maity_outside else ()))]  # fmt: skip
     found += [*others, *(norm(path) for path in extra)]
     return tuple(dict.fromkeys(p for p in found if p != clone and p not in clone.parents))
 

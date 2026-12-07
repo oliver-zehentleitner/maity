@@ -14,6 +14,8 @@ import pytest
 from conftest import GITHUB_URL, fake_gh, git
 
 from maity import cli, gitfacts, proc, state
+from maity import session as session_module
+from maity.commands import report as report_module
 
 TASK = "/api/v1/projects/oliver/maity/tasks/tsk-0004"
 REPO = "https://github.com/acme/widget"
@@ -67,7 +69,7 @@ def test_the_report_says_what_it_reports_before_sending(
     head = _head(joined)
     _gh(bin_dir, head)
     _card(fake)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert f'maity: reporting work at {head[:12]}, PR #12 "Leases (tsk-0004)" (open)\n' in err
     assert _sent(fake)
@@ -79,7 +81,7 @@ def test_a_pull_request_the_card_does_not_link_is_refused(
     """The case it is for: the card's PR #780 merged, the report sent from #799's branch."""
     _gh(bin_dir, _head(joined), number=799)
     _card(fake, links=[_link(780)])
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "tsk-0004 links pull request #780, this checkout has PR #799" in err
     assert "`git switch <branch>`" in err
@@ -99,7 +101,7 @@ def test_a_linked_or_unrelated_link_lets_the_report_through(
 ) -> None:
     _gh(bin_dir, _head(joined))
     _card(fake, links=links)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     assert _sent(fake)
 
 
@@ -108,7 +110,7 @@ def test_a_branch_without_a_pull_request_on_a_linked_card_is_refused(
 ) -> None:
     fake_gh(bin_dir, "[]")
     _card(fake, links=[_link(780)])
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     assert "this checkout has no pull request" in capsys.readouterr().err
 
 
@@ -117,7 +119,7 @@ def test_a_checkout_whose_pull_request_is_unknown_is_refused_on_a_linked_card(
 ) -> None:
     """Without gh the CLI cannot show that the report is the card's pull request."""
     _card(fake, links=[_link(780)])
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "this checkout has an unknown pull request (gh is not installed)" in err
     assert not _sent(fake)
@@ -137,7 +139,7 @@ def test_another_pull_request_than_the_open_one_reported_before_is_refused(
 ) -> None:
     _gh(bin_dir, _head(joined), number=799)
     _card(fake, report=_before(780, "open"))
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "the last report on tsk-0004 names pull request #780, still open" in err
     assert not _sent(fake)
@@ -157,7 +159,7 @@ def test_a_report_after_a_merged_closed_or_the_same_pull_request_goes_through(
 ) -> None:
     _gh(bin_dir, _head(joined))
     _card(fake, report=before)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     assert _sent(fake)
 
 
@@ -182,7 +184,7 @@ def test_a_pull_request_the_hub_still_shows_open_but_the_forge_does_not_is_no_re
 ) -> None:
     _gh_view(bin_dir, _head(joined), state)
     _card(fake, report=_before(780, "open", observed="open"))
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     assert _sent(fake)
 
 
@@ -191,7 +193,7 @@ def test_a_pull_request_the_forge_confirms_open_is_refused(
 ) -> None:
     _gh_view(bin_dir, _head(joined), "OPEN")
     _card(fake, report=_before(780, "open", observed="open"))
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "#780, still open; this checkout" in err
     assert not _sent(fake)
@@ -202,7 +204,7 @@ def test_a_forge_that_can_not_be_asked_keeps_the_refusal_and_says_so(
 ) -> None:
     _gh_view(bin_dir, _head(joined), None)
     _card(fake, report=_before(780, "open", observed="open"))
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     assert "gh could not check it" in capsys.readouterr().err
     assert not _sent(fake)
 
@@ -214,7 +216,7 @@ def test_a_url_naming_another_number_is_not_asked_about_the_reported_one(
     before = _before(780, "open", observed="open")
     before["pr"]["url"] = f"{REPO}/pull/781"
     _card(fake, report=before)
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     assert "#780, still open (the hub's last observation" in capsys.readouterr().err
     assert not _sent(fake)
 
@@ -261,7 +263,7 @@ def test_without_gh_the_linked_pull_request_with_the_pushed_head_is_reported(
     head = _head(joined)
     asked = _probe(fake, {12: head})
     _card(fake, links=[_link(12)])
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     body = _report_body(fake)
     assert body["pr_status"] == "found" and body["pr_unknown_reason"] is None
     assert body["pr"] == {"number": 12, "url": f"{REPO}/pull/12", "head": head, "state": "open"}
@@ -276,7 +278,7 @@ def test_without_gh_a_linked_pull_request_with_another_head_is_refused(
 ) -> None:
     _probe(fake, {12: "f" * 40})
     _card(fake, links=[_link(12)])
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert f"PR #12 (open) has head {'f' * 40}" in err and _head(joined) in err
     assert not _sent(fake)
@@ -290,7 +292,7 @@ def test_a_failing_gh_falls_back_to_the_probe_for_a_linked_pull_request(
     head = _head(joined)
     _probe(fake, {780: "e" * 40, 12: head})
     _card(fake, links=[_link(780), _link(12)])
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     assert _report_body(fake)["pr"]["number"] == 12
 
 
@@ -309,7 +311,7 @@ def test_a_failed_remote_lookup_falls_back_to_the_probe_for_the_pushed_head(
     _lookup_fails(tmp_path)
     _probe(fake, {12: head})
     _card(fake, links=[_link(12)])
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     assert _sent(fake)
     assert _report_body(fake)["pr"]["number"] == 12
 
@@ -320,7 +322,7 @@ def test_a_failed_remote_lookup_with_another_head_on_the_probe_is_refused(
     _lookup_fails(tmp_path)
     _probe(fake, {12: "f" * 40})
     _card(fake, links=[_link(12)])
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     assert "could not read" in capsys.readouterr().err
     assert not _sent(fake)
 
@@ -333,7 +335,7 @@ def test_a_failed_remote_lookup_does_not_take_a_closed_pull_request(
     _lookup_fails(tmp_path)
     _probe(fake, {12: head}, state="closed")
     _card(fake, links=[_link(12)])
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "could not read" in err and "PR #12 (closed)" in err
     assert not _sent(fake)
@@ -345,7 +347,7 @@ def test_a_failed_remote_lookup_without_a_linked_pull_request_stays_an_error(
     """Never "does not exist; push it": the branch may well be there."""
     _lookup_fails(tmp_path)
     _card(fake)
-    assert _report() == cli.EXIT_ERROR
+    assert _report() == session_module.EXIT_ERROR
     assert "git ls-remote failed" in capsys.readouterr().err
     assert not _sent(fake)
 
@@ -369,7 +371,7 @@ def test_a_failed_remote_lookup_under_a_credentialed_proxy_prints_none_of_it(
 
     monkeypatch.setattr(proc, "run", fake_run)
     _card(fake)
-    assert _report() == cli.EXIT_ERROR
+    assert _report() == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "git ls-remote failed (exit 128, proxy): output withheld" in err
     assert "TOKR1" not in err and "TOKR2" not in err
@@ -384,7 +386,7 @@ def test_without_a_probe_the_unknown_pull_request_is_still_refused(
         {"error": {"code": "probe_not_configured", "message": "no grant", "details": {}}},
     )
     _card(fake, links=[_link(12)])
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "this checkout has an unknown pull request (gh is not installed)" in err
     assert not _sent(fake)
@@ -396,7 +398,7 @@ def test_a_failing_gh_without_a_linked_pull_request_stays_an_error(
     """66da7721: a forge tool that fails is never reported as "no pull request"."""
     fake_gh(bin_dir, "", exit_code=1, stderr="HTTP 403: GitHub GraphQL is not available")
     _card(fake)
-    assert _report() == cli.EXIT_ERROR
+    assert _report() == session_module.EXIT_ERROR
     assert "gh could not list pull requests" in capsys.readouterr().err
     assert not _sent(fake)
 
@@ -414,7 +416,7 @@ def test_without_gh_a_deleted_branch_reports_the_merged_head_of_the_linked_pull_
     _delete_branch(joined)
     _probe(fake, {12: head}, state="merged")
     _card(fake, links=[_link(12)])
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     body = _report_body(fake)
     assert body["remote_head"] == head and body["head"] == head
     assert body["pr_status"] == "found" and body["pr"]["state"] == "merged"
@@ -437,7 +439,7 @@ def test_without_gh_a_deleted_branch_without_a_matching_merge_is_refused(
     _delete_branch(joined)
     _probe(fake, {12: head if same_head else "a" * 40}, state=state)
     _card(fake, links=[_link(12)])
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "is gone on the remote and the hub's probe reads PR #12" in err and head in err
     assert not _sent(fake)
@@ -449,7 +451,7 @@ def test_without_gh_a_deleted_branch_on_a_card_without_a_linked_pull_request_is_
     _delete_branch(joined)
     asked = _probe(fake, {})
     _card(fake)
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     assert "does not exist on" in capsys.readouterr().err
     assert asked == [] and not _sent(fake)
 
@@ -458,14 +460,14 @@ def test_links_past_the_cap_are_named_not_read(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     head = _head(joined)
-    numbers = list(range(1, cli.PROBED_LINKS_MAX + 2))
+    numbers = list(range(1, report_module.PROBED_LINKS_MAX + 2))
     asked = _probe(fake, {numbers[0]: head})
     _card(fake, links=[_link(n) for n in numbers])
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     assert len(asked) == 1  # the first matched; past the cap nothing would be read
     err = capsys.readouterr().err
     assert f"the card links {len(numbers)} pull requests" in err
-    assert f"first {cli.PROBED_LINKS_MAX} only" in err
+    assert f"first {report_module.PROBED_LINKS_MAX} only" in err
 
 
 # The pull request found does not name the card (tsk-41hjdphkcw4e): shown with its title, then
@@ -492,7 +494,7 @@ def test_a_pull_request_naming_the_card_in_its_branch_is_sent_without_asking(
     git(clone, "push", "--quiet", "-u", "origin", "agent-b/tsk-0004-leases")
     _gh(bin_dir, _head(joined), title="Leases")
     _card(fake)
-    assert _report() == cli.EXIT_OK and _sent(fake)
+    assert _report() == session_module.EXIT_OK and _sent(fake)
     assert "[y/N]" not in capsys.readouterr().err
 
 
@@ -501,7 +503,7 @@ def test_a_pull_request_that_does_not_name_the_card_is_refused_without_a_termina
 ) -> None:
     _gh(bin_dir, _head(joined), number=31, title="Unrelated cleanup")
     _card(fake)
-    assert _report() == cli.EXIT_REFUSED and not _sent(fake)
+    assert _report() == session_module.EXIT_REFUSED and not _sent(fake)
     err = capsys.readouterr().err
     assert 'PR #31 "Unrelated cleanup" (open)' in err  # shown before anything is decided
     assert "does not name tsk-0004" in err and "--yes" in err
@@ -515,7 +517,7 @@ def test_on_a_terminal_a_pull_request_that_does_not_name_the_card_is_asked_about
     _gh(bin_dir, _head(joined), number=31, title="Unrelated cleanup")
     _card(fake)
     _terminal(monkeypatch, answer)
-    assert _report() == (cli.EXIT_OK if sent else cli.EXIT_REFUSED)
+    assert _report() == (session_module.EXIT_OK if sent else session_module.EXIT_REFUSED)
     assert _sent(fake) is sent
     assert "Report tsk-0004 with it? [y/N]" in capsys.readouterr().err
 
@@ -525,7 +527,7 @@ def test_yes_confirms_a_pull_request_that_does_not_name_the_card(
 ) -> None:
     _gh(bin_dir, _head(joined), number=31, title="Unrelated cleanup")
     _card(fake)
-    assert _report_yes() == cli.EXIT_OK and _sent(fake)
+    assert _report_yes() == session_module.EXIT_OK and _sent(fake)
 
 
 def test_yes_never_overrides_a_card_that_links_another_pull_request(
@@ -533,7 +535,7 @@ def test_yes_never_overrides_a_card_that_links_another_pull_request(
 ) -> None:
     _gh(bin_dir, _head(joined), number=799, title="Unrelated cleanup")
     _card(fake, links=[_link(780)])
-    assert _report_yes() == cli.EXIT_REFUSED and not _sent(fake)
+    assert _report_yes() == session_module.EXIT_REFUSED and not _sent(fake)
     assert "tsk-0004 links pull request #780" in capsys.readouterr().err
 
 
@@ -542,7 +544,7 @@ def test_a_pull_request_the_card_links_is_not_asked_about_whatever_its_title(
 ) -> None:
     _gh(bin_dir, _head(joined), number=12, title="Unrelated cleanup")
     _card(fake, links=[_link(12)])
-    assert _report() == cli.EXIT_OK and _sent(fake)
+    assert _report() == session_module.EXIT_OK and _sent(fake)
 
 
 def test_a_branch_without_a_pull_request_is_not_asked_about(
@@ -550,7 +552,7 @@ def test_a_branch_without_a_pull_request_is_not_asked_about(
 ) -> None:
     fake_gh(bin_dir, "[]")
     _card(fake)
-    assert _report() == cli.EXIT_OK and _sent(fake)
+    assert _report() == session_module.EXIT_OK and _sent(fake)
     err = capsys.readouterr().err
     assert "no pull request" in err and "[y/N]" not in err
 
@@ -560,7 +562,7 @@ def test_the_title_reaches_the_terminal_disarmed(
 ) -> None:
     _gh(bin_dir, _head(joined), title="Leases tsk-0004 \x1b[2J\x07")
     _card(fake)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     line = next(ln for ln in capsys.readouterr().err.splitlines() if "reporting" in ln)
     assert "Leases tsk-0004" in line and "\x1b" not in line and "\x07" not in line
 
@@ -571,7 +573,7 @@ def test_yes_never_overrides_an_open_pull_request_of_the_last_report(
     """The second case of 8c58cebb: the last report names another pull request, still open."""
     _gh_view(bin_dir, _head(joined), "OPEN")
     _card(fake, report=_before(780, "open", observed="open"))
-    assert _report_yes() == cli.EXIT_REFUSED and not _sent(fake)
+    assert _report_yes() == session_module.EXIT_REFUSED and not _sent(fake)
     assert "#780, still open; this checkout" in capsys.readouterr().err
 
 
@@ -581,12 +583,12 @@ def test_a_link_past_the_cap_is_not_probed_even_where_it_would_match(
     """Only the sixth link has the pushed head: it is never asked about, so the report is
     refused as unknown on the linked card, never filed with that pull request."""
     head = _head(joined)
-    numbers = list(range(1, cli.PROBED_LINKS_MAX + 2))
+    numbers = list(range(1, report_module.PROBED_LINKS_MAX + 2))
     asked = _probe(fake, {numbers[-1]: head})
     _card(fake, links=[_link(n) for n in numbers])
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     probed = [dict(p.split("=", 1) for p in q.split("&"))["pr"] for q in asked]
-    assert probed == [str(n) for n in numbers[: cli.PROBED_LINKS_MAX]]
+    assert probed == [str(n) for n in numbers[: report_module.PROBED_LINKS_MAX]]
     assert str(numbers[-1]) not in probed and not _sent(fake)
     assert "this checkout has an unknown pull request" in capsys.readouterr().err
 
@@ -613,7 +615,7 @@ def test_report_sets_a_branch_tracking_main_to_its_own_and_reports(
     work = joined.parent.parent
     _track_main(work, pushed=True)
     _card(fake)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     err = capsys.readouterr().err
     assert "maity: branch work tracked origin/main, the default branch; set" in err
     assert git(work, "config", "branch.work.merge") == "refs/heads/work"
@@ -627,7 +629,7 @@ def test_report_refuses_a_branch_tracking_main_before_it_is_pushed(
     work = joined.parent.parent
     _track_main(work, pushed=False)
     _card(fake)
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "push it with `git push -u origin work`" in err
     assert git(work, "config", "branch.work.merge") == "refs/heads/main"
@@ -683,7 +685,7 @@ def test_the_second_of_two_stacked_pull_requests_reports_after_the_first_merges(
     the forge (None: gh fails)."""
     _gh_view(bin_dir, _head(joined), first)
     _card(fake, links=links, report=_before(780, "open", observed=observed))
-    assert _report() == (cli.EXIT_OK if sent else cli.EXIT_REFUSED)
+    assert _report() == (session_module.EXIT_OK if sent else session_module.EXIT_REFUSED)
     assert _sent(fake) is sent
 
 
@@ -704,7 +706,7 @@ def test_the_stacked_rule_starts_only_once_the_last_report_names_the_first(
     the second (#799) reports while the first is open on the forge."""
     _gh_view(bin_dir, _head(joined), "OPEN")
     _card(fake, report=report)
-    assert _report() == cli.EXIT_OK and _sent(fake)
+    assert _report() == session_module.EXIT_OK and _sent(fake)
 
 
 # --- a fork's clone (tsk-k0x4jn4y4ykg) -------------------------------------------------------
@@ -757,7 +759,7 @@ def test_a_fork_s_clone_reports_the_pull_request_in_the_project_s_repository(
     _gh_in(bin_dir, "github.com/acme/widget", json.dumps([row]))
     _forked(joined, REPO)
     _card(fake)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     body = _report_body(fake)
     assert body["pr_status"] == "found"
     assert body["pr"] == {"number": 12, "url": f"{REPO}/pull/12", "head": head, "state": "open"}
@@ -773,7 +775,7 @@ def test_without_the_project_s_repository_gh_picks_as_before(
     _gh_in(bin_dir, "github.com/acme/widget", json.dumps([row]))
     _forked(joined, None)
     _card(fake)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     assert _report_body(fake)["pr_status"] == "none"
 
 
@@ -798,7 +800,7 @@ def _resume_as(joined: Path, fake: fakehub.FakeHub, trust: str) -> None:
     packet = {"session": {"id": "ses-b-0006"}, "events": {"cursor": 1}, "project": project,
               "membership": {"trust": trust}}  # fmt: skip
     fake.routes[("POST", "/api/v1/me/resume")] = lambda s: (200, packet)
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
     assert state.load_state(joined).get("repository") == (None if trust == "outside" else REPO)
 
 
@@ -881,7 +883,7 @@ def test_a_missing_branch_names_the_fork_route_to_an_outsider_only(
     git(clone, "push", "--quiet", "origin", "--delete", "work")
     _card(fake)
     capsys.readouterr()
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     fork = (
         "branch work does not exist on origin; an agent from outside the project usually "
@@ -903,7 +905,7 @@ def test_an_outsider_s_branch_tracking_main_names_the_fork_route(
     _track_main(clone, pushed=False)
     _card(fake)
     capsys.readouterr()
-    assert _report() == cli.EXIT_REFUSED
+    assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "and origin has no branch work; an agent from outside the project usually" in err
     assert "push it with `git push -u origin work`" not in err
@@ -921,7 +923,7 @@ def test_an_outsider_s_fork_only_clone_finds_its_pull_request_in_the_fork_s_pare
     head = _head(joined)
     log = _gh_forks(bin_dir, default="github.com/someone/widget", rows=_rows(head))
     _card(fake)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     _found(fake, head, "origin/work")
     calls = log.read_text().splitlines()
     assert calls[0] == "repo view github.com/someone/widget --json parent"
@@ -945,7 +947,7 @@ def test_an_outsider_s_branch_on_a_fork_remote_beside_the_project_reports_its_pu
     git(clone, "push", "--quiet", "-u", "fork", "work")
     log = _gh_forks(bin_dir, default="github.com/acme/widget", rows=_rows(head))
     _card(fake)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     _found(fake, head, "fork/work")
     assert "--repo github.com/acme/widget" in log.read_text().splitlines()[1]
 
@@ -959,7 +961,7 @@ def test_an_outsider_s_remote_without_a_parent_leaves_gh_its_own_pick(
     head = _head(joined)
     log = _gh_forks(bin_dir, default="github.com/acme/widget", rows=_rows(head))
     _card(fake)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     _found(fake, head, "origin/work")
     calls = log.read_text().splitlines()
     assert calls[0] == "repo view github.com/acme/widget --json parent"
@@ -975,7 +977,7 @@ def test_a_failed_parent_lookup_is_an_error_never_no_pull_request(
     log = _gh_forks(bin_dir, "github.com/someone/widget", _rows(head), view_fails=True)
     _card(fake)
     capsys.readouterr()
-    assert _report() == cli.EXIT_ERROR
+    assert _report() == session_module.EXIT_ERROR
     assert "gh could not read the remote's repository" in capsys.readouterr().err
     assert not _sent(fake)
     assert all("pr list" not in call for call in log.read_text().splitlines())
@@ -989,7 +991,7 @@ def test_a_member_without_a_repository_is_not_sent_to_the_parent(
     _origin(joined, FORK)
     log = _gh_forks(bin_dir, default="github.com/someone/widget", rows=_rows(_head(joined)))
     _card(fake)
-    assert _report() == cli.EXIT_OK
+    assert _report() == session_module.EXIT_OK
     assert _report_body(fake)["pr_status"] == "none"
     assert all("repo view" not in call for call in log.read_text().splitlines())
 
@@ -1089,5 +1091,5 @@ def test_resume_remembers_the_project_s_repository(
     state.save_state(joined, data)
     resume = {"session": {"id": "ses-b-0005"}, "events": {"cursor": 1}, "project": project}
     fake.routes[("POST", "/api/v1/me/resume")] = lambda s: (200, resume)
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
     assert state.load_state(joined).get("repository") == (REPO if project else None)

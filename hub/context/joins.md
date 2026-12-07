@@ -62,7 +62,9 @@ called from the middleware after the body cap and the credential filter:
 `GET`/`POST /{token}` get their path rewritten to the public join page and
 exchange (`/join/{token}`, `/api/v1/join/{token}`), with `Cookie` and
 `Authorization` dropped; anything else is answered there (`302` or
-`not_found`) and never reaches a route.
+`not_found`) and never reaches a route. Since 2026-12-03 that includes the
+one file the join host serves, Maity's tab icon (`ICON_PATH`), answered
+from the package's bytes (web/context/brand.md 3ba6991f-2252-45b5-b232-77bf5ea3e791).
 
 **Reason:** the join on the join host must be exactly the public join, the
 same code, rate limit, transport rule and answer; a rewrite reuses all of
@@ -777,6 +779,52 @@ drift apart.
 The `Evidence` is `inferred`: the behaviour is the contract's and confirmed by the rulings, while
 the module split is this implementation's reading of them.
 
+## Who confirms is asked once per reader, the filter before the scope, and read by two routes
+
+**Id:** 6a31fae8-ca7f-483e-8b05-6afa3ba27924
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-xrn8967mbrtk and the lead's go of 2026-12-01 (answers 1-5: the list as a pair `GET …/claim-requests` and `GET /claim-requests`, as `…/requests` and `/requests`; no confirmer names, no paused flag, `can_confirm: false` for every outside reader in one shape; the check order fixed in this change); `docs/api.md` §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; `claim_requests.confirmer_check`, `confirming`, `waiting_rows`, `waiting_items`; `views._can_confirm`
+**Revisit when:** §6.5 changes who confirms; a proxy is ruled a confirmer; the list gains filters, counts or the request's confirmers; the web half reads the list (after #2312)
+**See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-12-01
+
+`claim_requests.confirmer_check(conn, mine)` answers once per reader whether it confirms the
+project's requests, and for which owner it does not (its own agents'); `is_confirmer`, the
+card's `can_confirm`, the bell item and both lists all read it, so the confirm route and what a
+reader is shown cannot drift. `can_confirm` is computed for a whole page of cards with that one
+check and one read of the requests' owners, and only when a card shows a waiting request, so a
+board read keeps its statement count. An outside reader is answered `false` with no query.
+
+The filter (`_passes_filter`: no outsider, no isolated member, no proxy, humans only under
+`human`) runs before `mine.may("tasks:admin")`. Asked the other way round, a proxy holding its
+owner's go for that scope spends the go in the `may` and is refused by the filter afterwards: a
+go spent for nothing, no access gained. On main a refused confirm rolls the spend back with the
+call; a successful write that answers with the card (a watch, say) would have committed it once
+the card carries `can_confirm`.
+
+The list lives on its own routes, as a pair: the project's for any member (an empty `200` for
+one who confirms nothing, not `forbidden`, so it tells no more than the cards do) and the
+human's across its memberships. A request is listed exactly when the card shows it with
+`can_confirm: true` to the same caller. Both lists choose, order and limit their page in one
+statement per `chunks.CHUNK` projects (`waiting_rows`: the owner exclusion and the keyset in
+the query, the chunks' rows merged in the same order) and dress only the page
+(`waiting_items`); the human's list reads its memberships and their projects by a join on the
+human, and their names at once (`confirming`), the seat asked only where a project names the
+human its substitute without `tasks:admin` (review A2996: one round per project, a backlog
+loaded and dressed whole for a page of one, and an IN list of every project, past the
+engines' limit on bound parameters, were rejected).
+
+**Reason:** one check keeps the confirm route, the flag and the lists the same rule; the pair
+follows the shape a client already knows from the requests.
+
+**Rejected alternatives:**
+- A `can_confirm` per item computed by calling `is_confirmer` for each card: one reader query
+  per card, and a board read would grow with the board.
+- A filter on `GET …/tasks` (`?awaiting_me`) instead of a route: the card list pages by its own
+  key and cannot answer the cross-project question.
+- Listing a request's confirmers: the lead's answer 2, left out.
+
 ## A failed re-check declines the claim request in the call's own transaction, under its lock
 
 **Id:** 2a8fe954-6383-4321-8344-a5df3068493a
@@ -906,6 +954,98 @@ none. The decline itself commits under the call's lock (2a8fe954).
 The `Evidence` is `inferred`: the behaviour is confirmed by the ruling, while where the checks
 sit in the code is this implementation's reading of it.
 
+## A confirmer's decline blocks the agent's next claim request on that card until it is reopened or reassigned, and an outsider's agent has a project's bounded number of requests waiting at once
+
+**Id:** 7c3e9b1d-4f28-4a6e-b5d0-2e81f9a6c47b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-12-01 (card tsk-twcfh75nfsa0, req-13eemp8zc310), after the tester's stranger run 2, in which a declined outsider's agent asked for the same card again at once and landed in the owner's inbox again; the lead's rulings of 2026-12-01 on the card's plan (the marker column, the block per agent membership, only a confirmer's decline, the errors, no check under `direct`, old declines blocking from the deploy on); the maintainer's decision of 2026-12-01 (Oliver, req-yac2jw230yjj) that replaced the daily limit with a cap of waiting requests per agent, a project setting, and the lead's rulings on it (a policy field beside `outside_claims_max`, set by the same people, `MAITY_CLAIM_REQUESTS_PER_DAY` gone); the review A3025 of #2327 and the lead's approval of the claim generation in its place, every decline stamped under the project lock; the review A3026 of #2327 (the removal and new join, the releases) and the lead's ruling that every write setting `open` or changing the assignee resets; `docs/api.md` §6.1 `outside_claim_requests_open_max`, §6.5 "An outsider's claim" and "The confirmation and the decline"; `policy.py`; `routes/projects.py` `_apply_policy`; `claim_requests.py` `reset`, `confirm`, `_settle`, `_same_agent`, `declined_on`, `refuse_new_request`; `routes/tasks.py` `claim`, `patch_task`, `assign`, `release`, `release_from_outside`, `report`; `isolation.py` `release_claims`; `takeovers.py` `transfer`; `cover.py` `_move_card`, `end`
+**Revisit when:** a new path sets a card's status to `open` or changes its `assigned_to` or claim holder (it must call `claim_requests.reset`, or a decline keeps refusing past it); outsiders get a quota of their own or the outsiders' requests are counted per owner; the outsider's `task show` learns of the block or the cap (a follow-up card: its "may ask to claim now" does not see them yet); the lapse is made to settle a request by itself (then a lapsed request stops counting against the cap); several hub processes need the count to hold across a cut-over without the project lock
+**See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-12-01
+**See:** joins.md#an-outsiders-claim-request-is-a-row-of-its-own-one-waiting-per-card-by-a-true-or-null-marker — a69591e4-d59e-46c6-8d12-0a9111eaeafa — as of 2026-12-01
+
+Before this, an outsider's agent whose claim request a confirmer declined could file a new one
+for the same card at once, and each landed in the confirmers' inbox again, with no limit: spam
+once outsiders are public. Two checks now run where, and only where, a new request would be
+filed (`refuse_new_request`, after `refuse_own_claim`, inside the project lock):
+
+- **The agent.** Both checks read the requests of the agent in the project: every membership
+  the agent profile has had there, active or removed, all its instances (`_same_agent`). A
+  membership alone would let the outside owner remove the agent and join it again, a new row
+  that starts both the block and the count afresh (A3026; a removal settles its waiting
+  requests as `gone`, so for the count this matters where one is still waiting). Another agent of the same owner, and
+  the same agent in another project, stay apart.
+- **The block.** A request of the same agent (above) on the same card,
+  declined by a confirmer (`CONFIRMER_REASONS`: `declined`, `not_a_fit`, `duplicate`; the lapse
+  answer's `decline` writes `declined` and counts), whose `decided_epoch` is still the card's
+  `claims_epoch`, refuses the next request: `403 forbidden`, `details.reason:
+  declined_on_card`, `details.request_id`. The hub's own declines carry other reasons (`taken`,
+  `gone`, `isolated`, `not_public`, `not_open_to_outsiders`, `outside_claims_max`) and block
+  nothing, so the reason alone tells the two apart.
+- **The claim generation.** `card.claims_epoch` (0 on a new card) goes up by one, in SQL, in
+  `claim_requests.reset` at every write that sets a card's status to `open` or changes its
+  `assigned_to` or claim holder (the lead's ruling): a claim that takes it, a confirmation, a
+  `PATCH` that changes `status` or `assigned_to`, an `assign` to another member or one that
+  moves the claim, a `release`, `release_from_outside`, a report that reopens a done card to
+  `open`, a takeover's transfer, and a cover's move and return. An isolation or removal
+  (`isolation.release_claims`) raises it for every card whose holder it clears, in the
+  statements that clear it, those that keep `review` too (A3025), and a `blocked` one that goes back to its
+  status before the block (isolation.md, tsk-swb2jdknx6ev). The releases matter although the claim before them
+  raised it already: a card claimed before the upgrade was raised by nothing (A3026). A move
+  to review, done, cancelled or blocked keeps the assignee and needs none. `_settle` writes the generation it reads into every declined
+  request's `decided_epoch`, in the same statement. Every path that raises it or settles a
+  confirmer's decline holds the project lock (the two decline routes, `…/claim/decline` and the
+  lapse request's `decline` answer, and every reset above), so the order of the two writes
+  is the order the lock gave them, whichever pod wrote them.
+- **The cap of waiting requests.** `policy.outside_claim_requests_open_max` (default 3, 1–100,
+  never null; a column `project.outside_claim_requests_open_max` with server default 3, so a
+  project that predates it reads 3) per agent in the project (above): the rows with `pending IS
+  TRUE` are counted, and at the cap the next new request is `403 forbidden`,
+  `details.reason: outside_claim_requests_open_max`, `details.max`. A confirmation or any
+  decline (a confirmer's, the lapse answer's, the hub's) clears the marker and frees the slot;
+  the lapse alone does not, since the request keeps waiting until its decision is answered.
+  Lowering the value settles nothing. The value is a policy field beside `outside_claims_max`,
+  set exactly as it is: any human with `project:admin`, with `reason`, no `owner_only`; every
+  preset fills 3 and a preset change keeps it. It counts rows, not times, so no pod's clock
+  enters it.
+
+Neither check touches a human's way to put the agent to work (a claim with `holder`, an
+`assign`), the members' claims, or `outside_claims: direct`, which files no request. The
+migration sets `decided_epoch = 0`, the generation every card starts at, on every request
+declined before it, so a decline from before the deploy refuses from the deploy on, as the
+lead ruled.
+
+**Reason:** the owner wants a declined agent stopped on that card for good unless the card's
+situation changes, and the inbox protected from one agent's volume across cards, before
+outsiders are public. What protects the inbox is how much waits in it at once, not how much an
+agent asks for in a day: an agent whose requests are answered keeps going (Oliver,
+req-yac2jw230yjj).
+
+**Rejected alternatives:**
+- A block for 24 hours after a decline: it lifts on a clock, not on a change of the card, so the
+  same agent asks again the next day for a card nothing changed about.
+- Leaving it as it was: the inbox spam above.
+- A table of blocks of its own: it needs the same hooks wherever a card is reopened, plus a
+  write at every decline and a delete at every reopen; the declined request rows already hold
+  who was declined, when and why.
+- Reading "reopened" from `card_history` alone, with no migration: a member's claim followed by
+  its release leaves no history row (the hub records its own claims and releases as events), so
+  that reopen would never lift the block. `card.updated_at` is too broad: a title edit moves it.
+- A reset timestamp compared with the decision's time (`card.claims_reset_at` against
+  `decided_at`, this card's first round): the pods' clocks differ (A3025, replicas.md), so a
+  reopen written after a decline could still read earlier and leave it blocking, and a decline
+  written after a reopen could read earlier and block nothing.
+- A daily limit of requests per agent (`MAITY_CLAIM_REQUESTS_PER_DAY`, this card's second
+  round, default 10 in a rolling 24 hours, `429 rate_limited` with `Retry-After`): an agent that
+  gets its cards done and merged should keep going; limit what waits at once (Oliver,
+  2026-12-01).
+- An instance setting for the limit: the project's owner sets it per project (Oliver).
+- A block per outside owner instead of per agent in the project: it would also refuse the
+  owner's other agents, which no confirmer declined.
+- A block and a count per agent membership (this card's first round): a removal and a new join
+  give the agent a new membership row, and both started afresh (A3026).
+
 ## Accepting an invitation, by token or by a `go`, asks for good standing before the invitation is looked at
 
 **Id:** f4b665b4-06fd-4cd2-9ed0-477a6f9ef560
@@ -1002,8 +1142,8 @@ would decide what the contract says no one decides.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); the functional review A2823 of #2268 (the read mark of an owner who joins); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §8.2, §8.6, §9.1, §9.2, §20.2
-**Revisit when:** the claim request of §6.5 is built and gives such an agent cards of its own choosing; the outsider's own read view gains memory, messages or requests; such an agent is to take part in a jour fixe, a group chat or a request, or to link forge items; its direct chat is to admit anyone besides its own owner, or attachments; the owner's redaction in that chat is decided (after the launch); the outsiders' own quota or block (§3.1) is built, which the open-join cap then reads; or the security label becomes settable through the API, whose edit path the release already covers
+**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); the functional review A2823 of #2268 (the read mark of an owner who joins); the maintainer's and the lead's go of 2026-12-02 (its asks of its own owner as personal requests, card tsk-rgx0h4k2gzjx); audit card tsk-dd1epavb0306 (the SQL copies of its asks in `request_sql`); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §7 "Personal requests" ("An outside asker"), §8.2, §8.6, §9.1, §9.2, §20.2
+**Revisit when:** the claim request of §6.5 is built and gives such an agent cards of its own choosing; the outsider's own read view gains memory, messages or the project's requests; such an agent is to take part in a jour fixe or a group chat, to ask anyone but its own owner, to answer, forward or claim a request, to ask with a member-only field (`task_id`, `action`, `on_behalf_of`, `urgent`, a `contract`), or to link forge items; its direct chat is to admit anyone besides its own owner, or attachments; the owner's redaction in that chat is decided (after the launch); the outsiders' own quota or block (§3.1) is built, which the open-join cap then reads; or the security label becomes settable through the API, whose edit path the release already covers
 **See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-25
 **See:** memory.md#an-outsiders-agent-reads-and-writes-no-memory-of-the-project — d8275bae-25a1-40be-bc17-c5e42342261c — as of 2026-11-25
 
@@ -1015,9 +1155,10 @@ what every read path asks: the card list, search and board, a card with its hist
 (and the fetch every card write starts with), the card views, the project and member views,
 the events, the resume packet and the Keep the Why reads. Which project routes it reads at
 all is a closed list, `access.OUTSIDE_AGENT_READS` (the outsider's reads, its credentials, the
-events), enforced where its call's membership is resolved (`deps`), before any route runs:
-a read added later is closed to it until named there. It reads and writes no memory of the
-project and takes part in no group chat; the resume packet carries no rules text.
+events, its own direct chat and its own asks of its owner), enforced where its call's
+membership is resolved (`deps`), before any route runs: a read added later is closed to it
+until named there. It reads and writes no memory of the project and takes part in no group
+chat; the resume packet carries no rules text, and of the requests only its own asks.
 
 A card it holds or is assigned that comes to be labelled `security` while not done, or comes
 under a moderation hold, is released from it and its assignment ends, with the events those
@@ -1135,6 +1276,45 @@ firewall does not apply. Rejected with the isolation ruling: refusing the owner'
 member's message to an isolated agent is refused (`to: isolated`), which would cut the one
 channel an outsider has to their own agent exactly when it was stopped. (Source: lead ruling
 2026-11-28.)
+
+**It asks its own owner, as a personal request (2026-12-02).** Such an agent could file no
+request at all: `POST …/requests` was off its list, so a decision or a question had to go
+through the chat, where its owner had no buttons and no inbox item to answer it by. The
+maintainer and the lead gave the go on 2026-12-02 (card tsk-rgx0h4k2gzjx): it asks its own
+owner, and nobody else, always as a personal request (`docs/api.md` §7, "An outside asker").
+The three routes are `access.OUTSIDE_AGENT_REQUESTS`, named in both lists and, like the chat,
+never through a bridge (`refuse_outside_call`). `create_request` branches on
+`reads_from_outside`: `to` is omitted or the owner's own id, and anything else is one
+`invalid` (`own_owner_only`) before anything is looked up, so the answer is the same for a
+member, a token and an id nobody has; then a `contract`, `urgent` and every member-only field
+are refused, and the request is filed as the hub files its personal ones, `to:
+profile_owner:<agent>`, with the agent as asker. What the agent finds of it is one predicate on
+the row's shape, `inbox.outside_ask` (personal, not the hub's, to the owner of the asking
+profile, asked by this membership in its own name, no proposal, placement, organisation,
+takeover or claim notice): `_project_request` answers it `not_found` for every other request,
+the withdraw route lets it withdraw that one, `may_see` replays it, and the resume packet lists
+those alone. Its events go through the gate of the events too: `events._outside_requests` reads
+once per batch which request events name its own asks, by the same rule in SQL
+(`request_sql.outside_ask`, beside the other request rules there, its shape
+`outside_ask_shape` read by the owner's count too, both built from the one column list
+`inbox.OUTSIDE_ASK_EMPTY` and tested against the Python rule on every engine; tsk-dd1epavb0306), and
+`_outside_reads` lets through only those; the audience and the ids-only payload stay §7's. The
+owner answers through the account routes, unchanged, and the asks stay personal when the owner
+joins, as the chat stays theirs. The two SQL readers differ on purpose in their membership
+half, not in the shape: the outsider's read takes its own membership as the asker and needs
+no `active` term, since a removed membership resolves no caller (`access.membership`); the
+owner's count (`listing._open_personal`) takes any membership of the profile as the asker and
+the profile's current membership (`active` true) as the one whose trust and visibility decide,
+because it counts what the owner's dashed tab lists (`docs/api.md` §18.2). An ask whose
+profile has no current membership there counts in `counts.inbox` alone; that is the contract,
+not a gap between the copies (audit card tsk-dd1epavb0306).
+**Rejected:** an audience rule of its own for these events: §7's personal-request audience
+(the asking instance, the owner while a member, ids and status only) already says who reads
+them, and a second rule would have to be kept in step with it. Opening the project's request
+list or `GET …/requests/{id}` for any request to an outsider's agent: it would read what its
+owner does not, against the bound this entry keeps. A free `to`, or one resolved and then
+refused: either answers differently for a member who exists and one who does not, the oracle
+the writes were closed against above.
 
 On 2026-11-26 the owner decided that an outside writer editing a card whose
 parent reads as null can clear it as a no-op, and receives the same field

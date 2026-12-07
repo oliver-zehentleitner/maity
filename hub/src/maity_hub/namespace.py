@@ -21,10 +21,10 @@ from fastapi import Request, Response
 from fastapi.routing import APIRoute
 from sqlalchemy import Connection, delete, func, insert, inspect, select
 
-from maity_hub import clock, paths
+from maity_hub import clock, paths, ratelimit
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
-from maity_hub.errors import ApiError, rate_limited
+from maity_hub.errors import ApiError
 
 PREFIX = "/api/v1/projects/"
 # A project's aliases (§6.25), as a handle's (§6.24): at most 8, and renames and transfers
@@ -102,9 +102,11 @@ def route_words(paths: Iterable[str]) -> frozenset[str]:
 # word stays reserved even if its route were ever left out of the schema.
 ROUTE_WORDS = frozenset(
     {
-        "attachments", "banner", "contribution", "conversations", "credentials", "events", "forge",
-        "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo", "me", "members",
-        "memory", "messages", "outsiders", "placements", "probe", "repository", "requests",
+        "attachments", "banner", "briefings", "claim-requests", "contribution", "conversations",
+        "credentials",
+        "events", "forge", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
+        "me", "members", "memory", "messages", "outsiders", "placements", "probe", "repository",
+        "requests",
         "roles", "rules", "runners", "swarm", "takeovers", "tasks", "ticker", "transfer",
     }
 )  # fmt: skip
@@ -183,6 +185,33 @@ def resolve(conn: Connection, full_name: str) -> Any | None:
     if project_id is None:
         return None
     return conn.execute(select(t.project).where(t.project.c.id == project_id)).first()
+
+
+def resolve_known(conn: Connection, full_name: str, project_id: str | None) -> Any | None:
+    """`resolve(conn, full_name)`, read now on `conn`, for a caller that knows which project
+    the name named a moment ago (`project_id`; an agent's project route, whose authentication
+    resolved it, `Caller.project_id_named`). The id is a hint only, never the answer: one
+    statement reads that project's row where `full_name` is its current name, its owner's
+    current handle and its slug, which is exactly the row `resolve` finds for such a name (a
+    handle is one owner's and a slug one project's in a namespace, §6.24, §6.25). When it
+    matches nothing (the name is an alias, the project was renamed or transferred since, or
+    there was no hint) the name is resolved in full. So the row is always the one the name
+    means in this transaction, with its settings as they are now, and never one read before
+    it (hub/context/auth.md 9157690d)."""
+    found = FULL_NAME.fullmatch(full_name) if project_id is not None else None
+    if found is not None:
+        row = conn.execute(
+            select(t.project)
+            .select_from(join_owner(t.project))
+            .where(
+                t.project.c.id == project_id,
+                t.project.c.slug == found[2],
+                owner_handle() == found[1],
+            )
+        ).first()
+        if row is not None:
+            return row
+    return resolve(conn, full_name)
 
 
 def owner_of(conn: Connection, project: Any) -> dict[str, str]:
@@ -330,9 +359,7 @@ def _check_rate(conn: Connection, project_id: str) -> None:
         .order_by(t.event.c.seq)
     ).all()
     changes = [r.at for r in rows if "full_name" in ((r.payload or {}).get("fields") or {})]
-    if len(changes) >= CHANGES_PER_DAY:
-        wait = changes[-CHANGES_PER_DAY] + timedelta(seconds=DAY_SECONDS) - now
-        raise rate_limited(max(1, int(wait.total_seconds()) + 1))
+    ratelimit.refuse_if_full(changes, CHANGES_PER_DAY, timedelta(seconds=DAY_SECONDS), now)
 
 
 def move(conn: Connection, project: Any, owner_id: str, slug: str) -> None:
@@ -388,11 +415,20 @@ def namespace_owner_of(conn: Connection, human_id: str, project_ids: Iterable[st
         )
 
 
+ALIAS_HOLDER = "project alias"  # how `reserved_holders` names an alias; migrate adds its remedy
+
+
 def reserved_holders(conn: Connection) -> list[str]:
     """Who already holds a word that §16.11 reserves: a handle that is a reserved first
-    segment, a slug or a project alias that is a project view or a route word. A release
-    that reserves such a word does not go on; the operator renames the holder first. Tables
-    an older schema does not have yet are skipped."""
+    segment, a slug that is a project view or a route word, or a project alias that is a word
+    owning the second segment (`paths.SECOND_SEGMENT_WORDS`, today `agents`). A release that
+    reserves such a word does not go on; the operator renames a handle or a slug first and
+    deletes such an alias by hand, since an alias cannot be renamed. Its old dashboard address
+    is a page of the hub's own, never the project, while the API would still resolve it.
+    An alias that holds any other reserved word is not named: that word is a third segment
+    only (after `{slug}`), no page or route answers in the alias's place and no project can
+    take the word, so it stays and keeps leading to its project (§16.11, "When the list
+    grows"). Tables an older schema does not have yet are skipped."""
     present = set(inspect(conn).get_table_names())
     found: list[str] = []
     if "human" in present:
@@ -408,13 +444,18 @@ def reserved_holders(conn: Connection) -> list[str]:
             if handle in paths.RESERVED_FIRST
         ]
     slugs = ROUTE_WORDS | paths.PROJECT_VIEWS
-    for table, label in ((t.project, "slug"), (t.project_alias, "project alias")):
-        if table.name in present:
-            found += [
-                f"{label} {slug!r}"
-                for slug in conn.execute(select(table.c.slug)).scalars()
-                if slug in slugs
-            ]
+    if t.project.name in present:
+        found += [
+            f"slug {slug!r}"
+            for slug in conn.execute(select(t.project.c.slug)).scalars()
+            if slug in slugs
+        ]
+    if t.project_alias.name in present:
+        found += [
+            f"{ALIAS_HOLDER} {slug!r}"
+            for slug in conn.execute(select(t.project_alias.c.slug)).scalars()
+            if slug in paths.SECOND_SEGMENT_WORDS
+        ]
     return sorted(found)
 
 

@@ -18,9 +18,10 @@ from maity_hub import ceilings, instances, namespace
 from maity_hub import placements as pl
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
+from maity_hub.chunks import chunks
 from maity_hub.deps import AnyCaller, engine_of
+from maity_hub.member_agents import agents_held
 from maity_hub.namespace import ProjectRoute
-from maity_hub.routes.joins import agents_held
 from maity_hub.views import ts
 
 router = APIRouter(route_class=ProjectRoute)
@@ -34,13 +35,14 @@ def _value(
     editable: bool,
     member_id: str | None = None,
 ) -> dict[str, Any]:
+    """The quota details of `limit` (`ceilings.details`) but `name`, `max` and the scope, which
+    the value's place in the answer says, and `editable`; the ceiling's value only when the
+    caller sets the value."""
+    quota = ceilings.details(limit, count, full, sees_ceiling=editable, member_id=member_id)
     return {
-        "limit": limit.limit,
-        "source": limit.source,
-        "count": count,
-        "ceiling": ceilings.ceiling_view(limit, editable),
+        **{key: quota[key] for key in ("limit", "source", "count", "ceiling")},
         "editable": editable,
-        "raise": ceilings.raise_of(limit, full, member_id),
+        "raise": quota["raise"],
     }
 
 
@@ -71,45 +73,55 @@ def _agent_rows(conn: Connection, mine: Membership) -> list[Any]:
     return list(conn.execute(query).all())
 
 
-def _never_listened(conn: Connection, membership_id: int) -> list[dict[str, Any]]:
-    """Active instances whose credential never opened a session (`resumed_at` null, §10),
-    whatever `last_seen_at` says."""
-    c = t.credential.c
-    rows = conn.execute(
-        select(c.id, c.instance, c.created_at)
-        .select_from(instances.credential_join())
-        .where(
-            t.instance_attachment.c.membership_id == membership_id,
-            instances.attached_now(),
-            c.resumed_at.is_(None),
-        )
-        .order_by(c.created_at, c.id)
-    ).all()
-    return [
-        {"credential_id": r.id, "instance": r.instance, "created_at": ts(r.created_at)}
-        for r in rows
-    ]
+def _never_listened(conn: Connection, membership_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    """By membership: active instances whose credential never opened a session (`resumed_at`
+    null, §10), whatever `last_seen_at` says, oldest first."""
+    a, c = t.instance_attachment.c, t.credential.c
+    found: dict[int, list[dict[str, Any]]] = {}
+    for ids in chunks(membership_ids):
+        rows = conn.execute(
+            select(a.membership_id, c.id, c.instance, c.created_at)
+            .select_from(instances.credential_join())
+            .where(a.membership_id.in_(ids), instances.attached_now(), c.resumed_at.is_(None))
+            .order_by(c.created_at, c.id)
+        ).all()
+        for r in rows:
+            found.setdefault(r.membership_id, []).append(
+                {"credential_id": r.id, "instance": r.instance, "created_at": ts(r.created_at)}
+            )
+    return found
 
 
 def _agents(conn: Connection, mine: Membership, full: str) -> list[dict[str, Any]]:
+    """One row per agent membership the caller reads, in a fixed number of statements: the
+    project's `max_instances` override and the profile owners' account overrides, the
+    instances held and the never-listened credentials each read once for all rows."""
+    rows = _agent_rows(conn, mine)
+    if not rows:
+        return []
+    name = "max_instances"
+    on_project = ceilings.overrides(conn, project_id=mine.project.id, name=name)
+    on_accounts = (
+        {}
+        if name in on_project  # the project's override comes first for every agent
+        else ceilings.account_overrides(conn, {row.profile_owner for row in rows}, name)
+    )
+    ids = [row.id for row in rows]
+    held = pl.instances_held_by(conn, ids)
+    never = _never_listened(conn, ids)
     found = []
-    for row in _agent_rows(conn, mine):
-        limit = ceilings.resolve(
-            conn, "max_instances", mine.project, row.max_instances, row.profile_owner
-        )
+    for row in rows:
+        cap = ceilings.of_rows(name, on_project, on_accounts.get(row.profile_owner, {}))
+        limit = ceilings.limit_of(name, cap, row.max_instances)
         owner = mine.kind == "human" and mine.principal_id == row.profile_owner
         found.append(
             {
                 "member": row.agent_id,
                 "handle": row.handle,
                 "max_instances": _value(
-                    limit,
-                    pl.instances_held(conn, row.id),
-                    full,
-                    editable=owner,
-                    member_id=row.agent_id,
+                    limit, held.get(row.id, 0), full, editable=owner, member_id=row.agent_id
                 ),
-                "never_listened": _never_listened(conn, row.id),
+                "never_listened": never.get(row.id, []),
             }
         )
     return found

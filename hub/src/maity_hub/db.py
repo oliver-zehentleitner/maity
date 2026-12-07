@@ -29,13 +29,17 @@ from sqlalchemy import (
     URL,
     Connection,
     Engine,
+    Insert,
     MetaData,
+    Table,
     create_engine,
     event,
     func,
+    insert,
     make_url,
     select,
 )
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -179,15 +183,21 @@ def _engine_options(
     return kwargs
 
 
+def _retry_dns(engine: Engine, pause: Callable[[float], None] | None = None) -> None:
+    """Every new connection of `engine` tries once more when its host does not resolve
+    (`connect_once_more_on_dns`): the one `do_connect` hook of the serving, listener and
+    health engines."""
+
+    @event.listens_for(engine, "do_connect")
+    def _connect(dialect: Any, _record: Any, cargs: Any, cparams: Any) -> Any:
+        return connect_once_more_on_dns(dialect.loaded_dbapi.connect, cargs, cparams, pause)
+
+
 def _hook(engine: Engine, pause: Callable[[float], None] | None) -> None:
     """The connect and transaction events of a serving engine (for the async engine, its
     `sync_engine`): the DNS retry off SQLite, the pragmas and `BEGIN IMMEDIATE` on it."""
     if engine.dialect.name != "sqlite":
-
-        @event.listens_for(engine, "do_connect")
-        def _connect(dialect: Any, _record: Any, cargs: Any, cparams: Any) -> Any:
-            return connect_once_more_on_dns(dialect.loaded_dbapi.connect, cargs, cparams, pause)
-
+        _retry_dns(engine, pause)
         return
     event.listen(engine, "connect", _sqlite_pragmas)
     event.listen(engine, "begin", _sqlite_begin_immediate)
@@ -337,11 +347,7 @@ def make_listener_engine(url: str) -> Engine:
             **LISTENER_KEEPALIVES,
         },
     )
-
-    @event.listens_for(engine, "do_connect")
-    def _connect(dialect: Any, _record: Any, cargs: Any, cparams: Any) -> Any:
-        return connect_once_more_on_dns(dialect.loaded_dbapi.connect, cargs, cparams)
-
+    _retry_dns(engine)
     return engine
 
 
@@ -365,11 +371,7 @@ def make_health_engine(engine: Engine) -> Engine | None:
         # No server-side statement timeout to set per session here: the driver stops waiting.
         kwargs["connect_args"]["read_timeout"] = HEALTH_STATEMENT_SECONDS
     health = create_engine(engine.url, **kwargs)
-
-    @event.listens_for(health, "do_connect")
-    def _connect(dialect: Any, _record: Any, cargs: Any, cparams: Any) -> Any:
-        return connect_once_more_on_dns(dialect.loaded_dbapi.connect, cargs, cparams)
-
+    _retry_dns(health)
     return health
 
 
@@ -379,6 +381,31 @@ def xact_lock(conn: Connection, name: str) -> None:
     PostgreSQL a no-op: SQLite writes one transaction at a time, and MariaDB runs one process."""
     if conn.dialect.name == "postgresql":
         conn.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(name, 0))))
+
+
+def insert_ignoring_duplicates(conn: Connection, table: Table) -> Insert:
+    """`INSERT` into `table` that skips a row whose key exists, waiting for a concurrent writer
+    of it first, on every database the hub runs on: `ON CONFLICT DO NOTHING` on PostgreSQL and
+    SQLite, `INSERT IGNORE` on MariaDB and MySQL. The caller adds `.values(...)`.
+
+    `INSERT IGNORE` is broader than a duplicate key: on MariaDB and MySQL it also turns other
+    errors of the row into warnings, such as a foreign key with no parent, a NULL in a NOT NULL
+    column or a value out of its column's range, and the row is then skipped or stored
+    adjusted. On PostgreSQL and SQLite the conflict clause skips only a uniqueness conflict and
+    leaves every other constraint the database enforces in effect (a NOT NULL, a CHECK, a
+    foreign key where it is enforced), so those still fail the statement. Whether a column's
+    type and range are enforced at all depends on the database: SQLite, for one, stores an
+    out-of-range value in a SMALLINT column. A caller that needs those errors on MariaDB checks
+    its values first.
+
+    `.returning(...)` (which rows were written) is for PostgreSQL and SQLite only: MySQL has
+    no RETURNING, and on MariaDB it is not relied on. The callers that add it (`auth.nonces`,
+    `worker_runs`) run on PostgreSQL alone, the one engine replicas run on."""
+    if conn.dialect.name == "postgresql":
+        return postgresql.insert(table).on_conflict_do_nothing()
+    if conn.dialect.name == "sqlite":
+        return sqlite.insert(table).on_conflict_do_nothing()
+    return insert(table).prefix_with("IGNORE")
 
 
 # The execution option that marks a transaction as one that only reads (`read_transaction`).
@@ -399,6 +426,18 @@ def read_transaction(engine: Engine) -> Iterator[Connection]:
         conn.execution_options(**{READ_ONLY: True})
         with conn.begin():
             yield conn
+
+
+@contextmanager
+def snapshot(engine: Engine) -> Iterator[Connection]:
+    """One transaction that reads one moment: REPEATABLE READ on the server engines, whose
+    default is READ COMMITTED (`_engine_options`); a SQLite transaction is serializable
+    already. For a read whose parts must agree with each other: the notifications' items,
+    counts and positions (§18.2), an export's authorization and the records it decides on
+    (§2.9). The level goes back to the engine's when the connection returns to the pool."""
+    options = {} if engine.dialect.name == "sqlite" else {"isolation_level": "REPEATABLE READ"}
+    with engine.connect().execution_options(**options) as conn, conn.begin():
+        yield conn
 
 
 def _sqlite_begin_immediate(conn: Any) -> None:

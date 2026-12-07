@@ -109,6 +109,12 @@ class FakeTmux:
     def pane_has(self, name: str, texts: Sequence[str]) -> frozenset[str] | None:
         return None if self.screen is None else frozenset(t for t in texts if t in self.screen)
 
+    def pane_lines(self, name: str, lines: Sequence[str]) -> frozenset[str] | None:
+        if self.screen is None:
+            return None
+        shown = {line.strip() for line in self.screen.splitlines()}
+        return frozenset(line for line in lines if line.strip() in shown)
+
     def type_text(self, name: str, text: str) -> None:
         self.typed.append((name, text))
         self.screen = f"{self.screen}{text}"  # the line shows in the pane
@@ -173,7 +179,7 @@ def _no_codex_daemon_stop(monkeypatch: pytest.MonkeyPatch) -> None:
     """No Codex start in this module runs the daemon stop: its probes name `/usr/bin/codex`,
     which no test may start (conftest's `codex_guard`). The stop's own behaviour is tested
     with a fake codex in test_codex_daemon.py, whose tests this fixture does not reach."""
-    monkeypatch.setattr(supervisor.Supervisor, "_stop_codex_daemon", lambda *args: None)
+    monkeypatch.setattr(supervisor.Supervisor, "_stop_codex_daemon", lambda *args, **kwargs: None)
 
 
 @pytest.fixture
@@ -863,7 +869,7 @@ class Pickups(Reports):
         return super().call(method, path, body=body)
 
 
-PICKUP = {"join_url": "https://hub.example/j/tok", "code": "AAAA-BBBB-CCCC", "pickup": 1}
+PICKUP = {"join_url": "https://hub.example/join/tok", "code": "AAAA-BBBB-CCCC", "pickup": 1}
 NEW = {"id": None, "handle": "agent-3", "member": False, "credential_expected": False}
 
 
@@ -1001,7 +1007,7 @@ def test_serve_logs_each_new_state_of_a_placement_once(
     assert logs.index(warning) < logs.index(failed)
     lines = [line for line in logs if line.startswith("plc-0003: ") and line != warning]
     assert lines == ["plc-0003: starting (generation 1)", failed]
-    assert not any("AAAA-BBBB-CCCC" in line or "/j/tok" in line for line in logs)
+    assert not any("AAAA-BBBB-CCCC" in line or "/join/tok" in line for line in logs)
 
 
 def _not_allowed(why: str) -> hub.HubError:
@@ -1080,7 +1086,7 @@ def test_a_refused_exchange_logs_one_warning_with_its_code(
     sup.update([placement(agent=NEW)])
     settle(sup)
     assert [x for x in logs if "warning:" in x] == [f"plc-0003: warning: {line}"]
-    assert not any("AAAA-BBBB-CCCC" in x or "/j/tok" in x for x in logs)
+    assert not any("AAAA-BBBB-CCCC" in x or "/join/tok" in x for x in logs)
 
 
 def test_a_failed_clone_logs_why_and_reports_only_the_code(
@@ -1489,11 +1495,11 @@ def test_run_join_keeps_url_and_code_off_the_command_line(
     monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
     monkeypatch.setenv("MAITY_STATE_DIR", "/elsewhere")
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/j/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, "code_invalid"
     )  # fmt: skip
     assert not any("SECRET-TOKEN" in a or "CODE-1234" in a for a in seen["argv"])
-    assert seen["input"] == "https://h/j/SECRET-TOKEN\nCODE-1234\n"
+    assert seen["input"] == "https://h/join/SECRET-TOKEN\nCODE-1234\n"
     assert seen["env"]["MAITY_STATE_DIR"] == str(place.credential.parent)
     assert re.fullmatch(r"[0-9a-f]{32}", seen["env"]["MAITY_ERROR_LINE"])
     assert "--no-resume" in seen["argv"] and "--join-file" in seen["argv"]
@@ -1509,12 +1515,12 @@ FORGED = "0" * 32  # a nonce that is not the call's own
         ("maity: join: forbidden: no\n  reason: member_join_limit\n"
          "maity-error {n}: forbidden member_join_limit\n", "member_join_limit"),
         ("maity: join: forbidden: refused\nmaity-error {n}: forbidden\n", "forbidden"),
-        ("maity: cannot reach https://h/j/SECRET-TOKEN: timed out\nmaity-error {n}: network\n",
+        ("maity: cannot reach https://h/join/SECRET-TOKEN: timed out\nmaity-error {n}: network\n",
          "network"),
         ("maity: join: odd: x\nmaity-error {n}: -\n", None),
         # Only the last line, only in its exact form, and only with this call's own nonce.
         ("Traceback (most recent call last):\n", None),
-        ("Traceback (most recent call last):\nValueError: cannot reach https://h/j/join: "
+        ("Traceback (most recent call last):\nValueError: cannot reach https://h/join/join: "
          "dummysecret:\n", None),
         ("maity: join: forbidden: refused\n  reason: dummysecret\n", None),
         ("maity-error {n}: instance_quota\nTraceback (most recent call last):\n", None),
@@ -1536,7 +1542,7 @@ def test_run_join_reports_the_hubs_code_from_the_error_line(
 
     monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/j/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, detail
     )  # fmt: skip
 
@@ -1547,9 +1553,8 @@ def test_run_join_against_a_hub(tmp_path: Path, fake: Any) -> None:
     clone = tmp_path / "clone"
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
-    assert supervisor.run_join(place, f"{fake.url}/j/{fakehub.TOKEN}", fakehub.CODE, tmp_path) == (
-        True, None
-    )  # fmt: skip
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
+    assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (True, None)
     assert place.credential.read_text() == fakehub.CREDENTIAL
     assert state.load_state(place.credential.parent)["member_id"] == "agt-b"
     exchange = [s for s in fake.seen if s.method == "POST"][0]
@@ -3360,7 +3365,7 @@ def test_run_join_reads_the_real_clis_error_line(
     clone = tmp_path / "clone"
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (False, detail)
     fake.join_error = None
     assert supervisor.run_join(place, url, "WRONG-CODE-0000", tmp_path) == (False, "code_invalid")
@@ -3377,7 +3382,7 @@ def test_run_join_imports_nothing_from_the_clone(tmp_path: Path, fake: Any) -> N
     place = workspace.Workspace(clone, "maity", "clone")
     runner_dir = tmp_path / "state"
     runner_dir.mkdir()
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert supervisor.run_join(place, url, fakehub.CODE, runner_dir) == (True, None)
     assert not marker.exists()
 
@@ -3597,6 +3602,22 @@ def test_a_configured_old_name_still_matches_through_the_aliases(world: Any) -> 
     sup.update([placement(n=4, project="oz/other", project_aliases=[])])
     settle(sup)
     assert ("failed", "project_refused", None) in states(reports)
+
+
+def test_placements_of_an_owner_with_a_long_handle_stay_in_the_list(world: Any) -> None:
+    """The hub's operator command once made accounts with a handle of up to 63 characters
+    (until hub commit cfeb2b8f), and the hub names their projects, and a project's earlier
+    names, by it: neither loses a placement (review round 1 of tsk-78pg4qz00d6t)."""
+    sup, *_ = world
+    owner = "o" * 40
+    sup.update(
+        [
+            placement(n=3, project=f"{owner}/maity"),
+            placement(n=4, project_aliases=[f"{owner}/maity"]),
+            placement(n=5, project=f"{'o' * 64}/maity"),
+        ]
+    )
+    assert [p["id"] for p in sup.desired] == ["plc-0003", "plc-0004"]
 
 
 @pytest.mark.parametrize(
@@ -4066,6 +4087,11 @@ def test_the_idle_reads_are_tmux_and_ps_calls(tmp_path: Path) -> None:
     assert backend.attached(SESSION) is True
     assert backend.pane_digest(SESSION) == hashlib.sha256(b"> hello\n").hexdigest()
     assert backend.pane_has(SESSION, ("hello", "Open restricted")) == frozenset({"hello"})
+    assert calls[-1][-4:] == ["capture-pane", "-p", "-t", f"={SESSION}:"]
+    # A whole line only, the spaces around it ignored: "hello" is part of "> hello" here.
+    assert backend.pane_lines(SESSION, ("hello", "> hello", "Open restricted")) == frozenset(
+        {"> hello"}
+    )
     assert calls[-1][-4:] == ["capture-pane", "-p", "-t", f"={SESSION}:"]
     assert backend.activity(session) == tmux.WAITING
     assert backend.activity(replace(session, pid=None)) is None
@@ -5129,7 +5155,9 @@ def test_a_start_hides_every_other_placements_scratch_but_not_its_own(world: Any
     assert own.parent.parent == holder_dir
     assert str(holder_dir) in filesystem["denyRead"]
     assert str(holder_dir) not in filesystem["denyWrite"]
-    assert filesystem["allowRead"] == [str(own)] and filesystem["allowWrite"] == [str(own)]
+    # tsk-667qbcp9ea4e: the clone is opened again too, under the root denied for reading.
+    assert filesystem["allowRead"] == [str(place.repo), str(own)]
+    assert filesystem["allowWrite"] == [str(own)]
     later = sup._scratch(placement(n=5), codex, target)
     assert later is not None and later.parent == own.parent and later not in ctx.private
     late = sup._scratch(placement(n=6, project_id="late"), codex, target)
@@ -5225,6 +5253,161 @@ def test_a_start_without_a_denied_scratch_holder_fails_closed(
     assert (rec.state, rec.reason, rec.detail) == ("failed", "harness_refused", None)
     assert not rec.crashes and backend.started == []
     assert any("no scratch could be made: x" in line for line in logs)
+
+
+def _claude_start(sup: supervisor.Supervisor, n: int = 3) -> adapters.Context:
+    """The context of a sandboxed Claude Code start of placement `n`, as `_start` builds it."""
+    target = sup.targets["local"]
+    claude = config.Harness("claude-code", ("supervised",), "supervised")
+    place = workspace.locate(sup.cfg.local.workspaces, "maity", f"agent-{n}")  # type: ignore[union-attr]
+    own = sup._scratch(placement(n=n), claude, target)
+    ctx = sup._context(placement(n=n), claude, place, target, scratch=own)
+    return replace(ctx, sandbox=True, binary="/usr/bin/claude")
+
+
+def test_a_claude_code_start_hides_the_workspaces_root_and_opens_its_own_directories(
+    world: Any,
+) -> None:
+    """tsk-667qbcp9ea4e: the start's context names the workspaces root resolved and the
+    agents' home, and its settings deny the root for reading, open the clone and the scratch
+    again, and deny the clone's own state directory last. A clone made after the settings were
+    built, in the same project or a new one, lies under a denied path and under none opened."""
+    sup, *_ = world
+    recorded(sup.cfg)
+    recorded(sup.cfg, n=4)
+    root = sup.cfg.local.workspaces.resolve()
+    ctx = _claude_start(sup)
+    assert ctx.workspaces == root and ctx.agents_home == sup.targets["local"].agents_home
+    assert adapters.root_refusal(ctx) is None
+    filesystem = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    deny = filesystem["denyRead"]
+    own_state = str(ctx.clone / ".git" / "maity")
+    other_state = str(root / "maity" / "agent-4" / ".git" / "maity")
+    assert deny[0] == str(root) and deny[-1] == own_state and other_state in deny
+    assert str(root) not in filesystem["denyWrite"] and own_state in filesystem["denyWrite"]
+    assert filesystem["allowRead"] == [str(ctx.clone), str(ctx.scratch)]
+    late = recorded(sup.cfg, n=5).path  # made after the settings were built
+    new_project = root / "late" / "agent-1"
+    assert str(late / ".git" / "maity") not in deny  # no entry by name: the root's covers it
+    for path in (late, late / ".git" / "maity", new_project, new_project / ".git" / "maity"):
+        assert any(path.is_relative_to(p) for p in deny), path
+        opened = [*filesystem["allowRead"], *filesystem["allowWrite"]]
+        assert not any(path.is_relative_to(p) for p in opened), path
+
+
+def test_a_start_where_the_root_cannot_be_hidden_fails_closed(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-667qbcp9ea4e: where adapters.root_refusal gives a reason, the start is refused like
+    the two refusals above: `harness_refused` with no detail, no crash count, the reason in the
+    runner's log, and no read rules on its record. The rule itself is tested in test_adapters;
+    a stub placement stands in here."""
+    sup, backend, reports, _, logs = world
+    recorded(sup.cfg)
+    monkeypatch.setattr(adapters, "root_refusal", lambda ctx: "the root cannot be hidden: x")
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    assert (rec.state, rec.reason, rec.detail) == ("failed", "harness_refused", None)
+    assert not rec.crashes and backend.started == [] and rec.read_rules is None
+    assert any("the root cannot be hidden: x" in line for line in logs)
+    assert all(b["detail"] is None for _, b in reports.sent)
+
+
+def test_the_rule_refuses_a_claude_code_start_whose_agents_home_lies_under_the_root(
+    world: Any,
+) -> None:
+    """The refusal's condition on a real start's context: with the agents' home under the
+    workspaces root the root cannot be hidden, and the reason names the home."""
+    sup, *_ = world
+    recorded(sup.cfg)
+    root = sup.cfg.local.workspaces.resolve()
+    sup.targets["local"].agents_home = root / "home"
+    why = adapters.root_refusal(_claude_start(sup))
+    assert why is not None and "the agents' home" in why and str(root) in why
+
+
+def test_a_start_records_the_read_rules_it_was_given(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The placement's record names the read rules of its start (Record.read_rules), and
+    keeps them across a save and a load; a start with no Claude Code sandbox has none."""
+    sup, *_ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    assert sup.records["plc-0003"].read_rules is None  # a stub: no Claude Code sandbox
+    assert adapters.read_rules(_claude_start(sup)) == adapters.ROOT_RULES == "root"
+    recorded(sup.cfg, n=4)
+    monkeypatch.setattr(adapters, "read_rules", lambda ctx: adapters.ROOT_RULES)
+    sup.update([placement(), placement(n=4)])
+    settle(sup)
+    assert sup.records["plc-0004"].read_rules == "root"
+    sup.save()
+    again = supervisor.Supervisor(sup.cfg, sup.backend, sup.client, sup.log, sup.probes)
+    again.load()
+    assert again.records["plc-0004"].read_rules == "root"
+    assert again.records["plc-0003"].read_rules is None
+
+
+def test_the_log_names_claude_placements_still_running_with_earlier_read_rules(
+    world: Any,
+) -> None:
+    """tsk-667qbcp9ea4e: a session runs with the read rules it was started with. The runner
+    logs, once per change, the running Claude Code placements whose record names no read rules
+    (a record written before the field existed), by id; not one restarted since, one known to run
+    without its sandbox, one that is not running, or another harness's."""
+    sup, backend, _, _, logs = world
+    target = sup.targets["local"]
+    mark = "run with the read rules they were started with"
+    sup.update([placement(n=n, harness="claude-code") for n in (3, 4, 5, 6)]
+               + [placement(n=7)])  # fmt: skip
+    sup.records["plc-0003"] = supervisor.Record(state="running", target="local")
+    sup.records["plc-0004"] = supervisor.Record(state="running", target="local",
+                                                read_rules="root")  # fmt: skip
+    sup.records["plc-0005"] = supervisor.Record(state="running", target="local", sandbox=False)
+    sup.records["plc-0006"] = supervisor.Record(state="stopped", target="local")
+    sup.records["plc-0007"] = supervisor.Record(state="running", target="local")
+    sup._note_earlier_rules(target)
+    lines = [line for line in logs if mark in line]
+    assert len(lines) == 1 and lines[0].endswith(": plc-0003")
+    assert "restart each to give it the current ones" in lines[0]
+    sup._note_earlier_rules(target)  # nothing changed: not logged again
+    assert sum(mark in line for line in logs) == 1
+    sup.records["plc-0003"].read_rules = "root"  # restarted: none is left, and nothing is said
+    sup._note_earlier_rules(target)
+    assert sum(mark in line for line in logs) == 1 and sup.earlier_rules_noted["local"] == ()
+
+
+def test_a_tick_names_an_adopted_claude_session_with_earlier_read_rules(world: Any) -> None:
+    """After the runner's own restart an adopted Claude Code session is named in the log by
+    the first tick that has read the placements, without any start."""
+    sup, backend, _, _, logs = world
+    recorded(sup.cfg)
+    backend.live["maity_maity_agent-3"] = tmux.Session(
+        "maity_maity_agent-3", False, None, 99, "plc-0003", 1
+    )
+    sup.update([placement(harness="claude-code")])
+    sup.tick()
+    said = [line for line in logs if "run with the read rules they were started with" in line]
+    assert len(said) == 1 and "plc-0003" in said[0] and backend.started == []
+    sup.tick()
+    assert sum("read rules they were started with" in line for line in logs) == 1
+
+
+def test_maitys_own_state_in_the_home_is_private_to_a_claude_code_start_only(
+    world: Any,
+) -> None:
+    """`~/.local/state/maity` is among a Claude Code start's private paths, whose `maity` runs
+    outside its sandbox, and not among a Codex, agy or stub start's."""
+    sup, *_ = world
+    place = recorded(sup.cfg)
+    target = sup.targets["local"]
+    kept = Path.home().resolve() / ".local" / "state" / "maity"
+    assert kept in sup._private(target, place, None, "claude-code")
+    for other in ("codex", "antigravity", "opencode", "stub", ""):
+        assert kept not in sup._private(target, place, None, other), other
+    assert sup._private(target, place) == sup._private(target, place, None, "codex")
 
 
 def _stat_mode(path: Path) -> int:
