@@ -3,7 +3,8 @@
 
 `tests/test_list_rows.py` holds the guard: every GET route under `/api/v1/` that answers a
 list (`items`) is named by a `@flat_rows` test, or is in its `NOT_LISTS` or `CATALOGS`. Why 3
-and 30, and how the routes are found: `hub/context/testing.md`."""
+and 30, and how the routes are found: `hub/context/testing.md`. The list-row test modules share
+`owner` (imported as the fixture), `project_of` and `rows_under` from here."""
 
 from __future__ import annotations
 
@@ -11,9 +12,12 @@ from collections.abc import Callable
 from typing import Any, TypeVar
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 
-from tests.statements import listening
+from maity_hub import tables as t
+from tests import flow
+from tests.conftest import ClientFactory
+from tests.statements import count_answer
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -59,10 +63,39 @@ def flat_rows(*routes: str) -> Callable[[F], F]:
     return marker
 
 
+@pytest.fixture
+def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
+    """A human with the project `maintainer/maity`; a test module imports it as the fixture."""
+    human = flow.human(make_client, migrated)
+    flow.project(human)
+    return human
+
+
+def project_of(engine: Engine, slug: str = "maity") -> str:
+    """The id of the project `slug` (`owner`'s by default)."""
+    with engine.connect() as conn:
+        found: str = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == slug)
+        ).scalar_one()
+    return found
+
+
 def _rows(answer: Any) -> int:
     rows = answer.json()["items"]
     assert isinstance(rows, list), answer.text
     return len(rows)
+
+
+def rows_under(*keys: str) -> Callable[[Any], int]:
+    """`rows` for `same_for_3_and_30` where the list sits under a key of its own, not
+    `items`: the rows of the answer's lists under `keys`, together."""
+
+    def rows(answer: Any) -> int:
+        body = answer.json()
+        assert all(isinstance(body[key], list) for key in keys), answer.text
+        return sum(len(body[key]) for key in keys)
+
+    return rows
 
 
 def same_for_3_and_30(
@@ -85,23 +118,13 @@ def same_for_3_and_30(
     Returns the two counts."""
     first = call()
     assert first.status_code == 200, first.text
-    measured: list[Any] = []
 
     def counted() -> tuple[int, int]:
-        seen = [0]
-
-        def heard(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
-            # SQLite's `PRAGMA query_only`, switched on a pooled connection whose last use was a
-            # write (`db.read_transaction`): which connection the pool hands out decides it, not
-            # the rows. Seen with a minute between the two counts of `…/overview`.
-            if not statement.lstrip().upper().startswith("PRAGMA"):
-                seen[0] += 1
-
-        with listening(engine, heard, async_engines):
-            measured.append(call())
-        answer = measured.pop()
+        # Without SQLite's `PRAGMA query_only` (`statements.counts`): which pooled connection
+        # a call gets decides it, not the rows.
+        seen, answer = count_answer(engine, call, async_engines)
         assert answer.status_code == 200, answer.text
-        return seen[0], rows(answer)
+        return seen, rows(answer)
 
     grow(3)
     small, few = counted()

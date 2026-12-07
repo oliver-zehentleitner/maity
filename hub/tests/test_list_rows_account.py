@@ -8,7 +8,6 @@ import secrets
 from datetime import timedelta
 from typing import Any
 
-import pytest
 from sqlalchemy import Engine, func, insert, select, update
 
 from maity_hub import avatars, clock, namespace
@@ -16,25 +15,11 @@ from maity_hub import tables as t
 from maity_hub.ids import new_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.list_rows import flat_rows, same_for_3_and_30
+from tests.list_rows import flat_rows, project_of, rows_under, same_for_3_and_30
+from tests.list_rows import owner as owner  # noqa: F401  (the fixture)
 from tests.test_chat_access import allow, deny, profile
 from tests.test_cross_chats import create
 from tests.test_public_projects_team import pages
-
-
-@pytest.fixture
-def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
-    human = flow.human(make_client, migrated)
-    flow.project(human)
-    return human
-
-
-def _project_id(engine: Engine, slug: str = "maity") -> str:
-    with engine.connect() as conn:
-        found: str = conn.execute(
-            select(t.project.c.id).where(t.project.c.slug == slug)
-        ).scalar_one()
-    return found
 
 
 def _humans(engine: Engine, n: int) -> list[str]:
@@ -57,7 +42,7 @@ def test_the_agents_cost_the_same_for_3_and_for_30(owner: flow.Human, migrated: 
 def test_a_soul_s_versions_cost_the_same_for_3_and_for_30(
     owner: flow.Human, migrated: Engine
 ) -> None:
-    agent = factory.agent(migrated, _project_id(migrated), owner.id)
+    agent = factory.agent(migrated, project_of(migrated), owner.id)
     written = [0]
 
     def grow(n: int) -> None:
@@ -89,7 +74,7 @@ def test_the_agent_s_soul_versions_cost_the_same_for_3_and_for_30(
 ) -> None:
     """The agent's own list (§19.1): every second version the agent's, written from the
     project, so `by.project` is read too."""
-    project_id = _project_id(migrated)
+    project_id = project_of(migrated)
     stored = factory.agent(migrated, project_id, owner.id)
     agent = flow.Agent(
         make_client(), stored.value, stored.credential_id, stored.agent_id, stored.instance
@@ -195,7 +180,7 @@ def test_the_chats_across_projects_cost_the_same_for_3_and_for_30(
     owner: flow.Human, migrated: Engine
 ) -> None:
     flow.project(owner, "second")
-    projects = {slug: _project_id(migrated, slug) for slug in ("maity", "second")}
+    projects = {slug: project_of(migrated, slug) for slug in ("maity", "second")}
     added = [0]
 
     def grow(n: int) -> None:
@@ -295,7 +280,7 @@ def test_the_preferences_versions_cost_the_same_for_3_and_for_30(
 def test_the_own_reports_cost_the_same_for_3_and_for_30(
     owner: flow.Human, migrated: Engine
 ) -> None:
-    project_id = _project_id(migrated)
+    project_id = project_of(migrated)
     with migrated.connect() as conn:
         member = conn.execute(
             select(t.membership.c.id).where(t.membership.c.human_id == owner.id)
@@ -343,7 +328,7 @@ def test_the_own_reports_cost_the_same_for_3_and_for_30_with_public_pages(
     people, the agents, the agents' projects and the pages are read once for the list."""
     reporter = flow.human(pages(make_client), migrated)
     flow.project(reporter)
-    project_id = _project_id(migrated)
+    project_id = project_of(migrated)
     with migrated.connect() as conn:
         member = conn.execute(
             select(t.membership.c.id).where(t.membership.c.human_id == reporter.id)
@@ -439,17 +424,6 @@ def test_the_projects_cost_the_same_for_3_and_for_30(owner: flow.Human, migrated
 # counts the list there.
 
 
-def _under(*keys: str) -> Any:
-    """`rows` for `same_for_3_and_30`: the rows of the answer's lists under `keys`, together."""
-
-    def rows(answer: Any) -> int:
-        body = answer.json()
-        assert all(isinstance(body[key], list) for key in keys), answer.text
-        return sum(len(body[key]) for key in keys)
-
-    return rows
-
-
 def _shared_projects(engine: Engine, n: int, *human_ids: str) -> None:
     """n more projects, each with every one of `human_ids` as an active member (the first as
     the owner)."""
@@ -480,7 +454,7 @@ def test_the_chat_access_lists_cost_the_same_for_3_and_for_30(
         "/me/chat-access",
         lambda: owner.get("/me/chat-access"),
         grow,
-        rows=_under("allow", "deny"),
+        rows=rows_under("allow", "deny"),
     )
 
 
@@ -493,7 +467,7 @@ def test_the_caller_s_projects_in_me_cost_the_same_for_3_and_for_30(
         "/me",
         lambda: owner.get("/me"),
         lambda n: _shared_projects(migrated, n, owner.id),
-        rows=_under("projects"),
+        rows=rows_under("projects"),
     )
 
 
@@ -513,7 +487,7 @@ def test_the_broadcast_choice_s_agents_cost_the_same_for_3_and_for_30(
         "/me/broadcasts",
         lambda: owner.get("/me/broadcasts"),
         grow,
-        rows=_under("agents"),
+        rows=rows_under("agents"),
     )
 
 
@@ -526,7 +500,7 @@ def test_the_preferences_projects_cost_the_same_for_3_and_for_30(
         "/me/preferences",
         lambda: owner.get("/me/preferences"),
         lambda n: _shared_projects(migrated, n, owner.id),
-        rows=_under("projects"),
+        rows=rows_under("projects"),
     )
 
 
@@ -543,5 +517,5 @@ def test_a_person_s_projects_cost_the_same_for_3_and_for_30(
         "/people/{}",
         lambda: owner.get("/people/colleague"),
         lambda n: _shared_projects(migrated, n, other, owner.id),
-        rows=_under("projects"),
+        rows=rows_under("projects"),
     )

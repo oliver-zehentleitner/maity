@@ -18,7 +18,7 @@ from maity_hub.views import ts
 from tests import factory, flow
 from tests.concurrency import finished, race, waiting
 from tests.conftest import ClientFactory
-from tests.statements import listening
+from tests.statements import count_ok, listening
 
 PROJECT = "/projects/maintainer/maity"
 ADMIN_PROJECT = "/admin/projects/maintainer/maity/limits"
@@ -116,16 +116,7 @@ def test_the_admin_project_view_reads_its_overrides_once(
     every value set."""
 
     def statements() -> int:
-        seen = [0]
-
-        def heard(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
-            if not statement.lstrip().upper().startswith("PRAGMA"):
-                seen[0] += 1
-
-        with listening(migrated, heard, async_engines=False):
-            answer = admin.get(ADMIN_PROJECT)
-        assert answer.status_code == 200, answer.text
-        return seen[0]
+        return count_ok(migrated, lambda: admin.get(ADMIN_PROJECT), async_engines=False)
 
     assert admin.patch(ADMIN_PROJECT, {"max_placements": 20}).status_code == 200
     admin.get(ADMIN_PROJECT)  # a first read's one-time writes are not counted
