@@ -3274,9 +3274,9 @@ def test_avatar_size_source_takes_only_avatar_images_sources_and_the_upgrade_sto
     it is gone the upgrade adds the check, which then refuses such a row, and the downgrade
     drops it again."""
     from sqlalchemy import delete, insert, select
-    from sqlalchemy.exc import IntegrityError
 
     from maity_hub import tables as t
+    from tests.test_schema import CHECK_FAILED  # MariaDB: OperationalError 4025
 
     rev = "20261207005429_avatar_size_sourc"
     before = _before(engine, rev)
@@ -3304,7 +3304,8 @@ def test_avatar_size_source_takes_only_avatar_images_sources_and_the_upgrade_sto
     for source in ("forge", "generated"):
         with engine.begin() as conn:
             conn.execute(size(source, f"hum-{source}"))
-    with pytest.raises(IntegrityError), engine.begin() as conn:
+    # The constraint's name in the error, so that no other failure passes for it.
+    with pytest.raises(CHECK_FAILED, match="ck_avatar_size_source"), engine.begin() as conn:
         conn.execute(size("motif", "hum-odd"))
     downgrade(engine, before)
     with engine.begin() as conn:  # the check is gone with the downgrade
