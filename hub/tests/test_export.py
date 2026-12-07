@@ -258,6 +258,21 @@ def test_an_edited_note_carries_its_mark_and_the_reason_only_where_the_caller_ed
     assert "The admin's own words" not in response.text
 
 
+@pytest.mark.parametrize("by", [True, False, None, "7", 7.0])
+def test_an_edit_mark_whose_editor_is_no_row_id_reads_as_not_edited(by: Any) -> None:
+    """The mark's `by` is a membership row id (§6.16); a JSON `true`, `false`, a string or a
+    float is none, so the note reads as not edited rather than naming row 1 or 0."""
+    from maity_hub import export as exporting
+
+    mark = {"by": by, "at": "2026-12-07T00:00:00Z", "reason": "x"}
+    assert exporting._edited(mark, {1, 7}, {1: "hum-one", 7: "hum-seven"}) is None
+    assert exporting._edited({**mark, "by": 7}, {7}, {7: "hum-seven"}) == {
+        "at": "2026-12-07T00:00:00Z",
+        "by": "hum-seven",
+        "reason": "x",
+    }
+
+
 def test_redacted_stays_redacted(owner: flow.Human, colleague: flow.Human) -> None:
     theirs = card(owner, "Owner's card")
     message = say(colleague, "Something I regret")

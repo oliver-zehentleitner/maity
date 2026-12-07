@@ -1456,7 +1456,8 @@ def _card_notes(
 
 
 def _edit_mark(mark: Any) -> bool:
-    return isinstance(mark, dict) and isinstance(mark.get("by"), int)
+    by = mark.get("by") if isinstance(mark, dict) else None
+    return isinstance(by, int) and not isinstance(by, bool)  # a membership row id
 
 
 def _edited(mark: Any, my_ids: set[int], editors: dict[int, str]) -> dict[str, Any] | None:
