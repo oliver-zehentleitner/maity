@@ -396,7 +396,7 @@ def test_a_root_whose_name_contains_dots_is_still_below(tmp_path: Path, name: st
     home plainly below such a root is still accepted."""
     root = tmp_path / name
     home = root / "h"
-    assert agents_codexd.below(root, home) == ("h",)
+    assert agents_codexd.below(str(root), str(home)) == ("h",)
     agents = AgentsSide()
     logs = stop(agents, root, home)
     assert agents.runs and all(is_check(argv, root, "h") or argv[0] != "sh"
@@ -1030,6 +1030,39 @@ def test_the_agents_side_command_prints_one_token_and_refuses_other_arguments(
                 ["end-updater", str(tmp_path), str(home), "x"],
                 ["end-updater", str(tmp_path), str(home), "99"]):  # fmt: skip
         assert agents_codexd.main(bad) == 2, bad
+
+
+@pytest.mark.parametrize("side, component", [("root", "."), ("root", ".."), ("home", "."),
+                                            ("home", "..")])  # fmt: skip
+def test_the_end_updater_command_refuses_a_dot_component_in_root_or_home(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    side: str,
+    component: str,
+) -> None:
+    """The agents' side command keeps the two argument strings as given down to `below`.
+    A `.` or `..` in the root or in the home, separately, is refused (`unreadable`)
+    before any directory is opened (the walk is stubbed by watching `os.open`). On
+    Python 3.11 and 3.12 these cases fail if `main` wraps the strings in Path first:
+    Path drops a `.`, so the check sees the normalised spelling and proceeds."""
+    opened: list[object] = []
+    real_open = os.open
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        opened.append(args[0] if args else kwargs)
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr("maity.runner.codexd.os.open", spy)
+    base = f"{tmp_path}/r"
+    Path(base).mkdir()
+    if side == "root":
+        root, home = f"{base}/{component}", f"{base}/{component}/h"
+    else:
+        root, home = base, (f"{base}/./h" if component == "." else f"{base}/x/../h")
+    assert agents_codexd.main(["end-updater", root, home, "0"]) == 0
+    assert capsys.readouterr().out == "unreadable\n"
+    assert opened == []
 
 
 @pytest.mark.parametrize(("timeout", "wait"), [(5.0, "3"), (2.5, "1.5"), (1.0, "0"), (0.4, "0")])

@@ -21,6 +21,7 @@ from maity.runner.codexd import UPDATER_DIR as UPDATER_DIR
 from maity.runner.codexd import UPDATER_PID as UPDATER_PID
 from maity.runner.codexd import UPDATER_TOKENS as UPDATER_TOKENS
 from maity.runner.codexd import UPDATER_WAIT as UPDATER_WAIT
+from maity.runner.codexd import _as_given as _as_given
 from maity.runner.codexd import below as below
 from maity.runner.codexd import end_updater as end_updater
 
@@ -98,7 +99,7 @@ def stop_codex_daemon(
     logged. A stop that fails or is skipped leaves the old daemon running, and the new session
     may still reach it. One log line for anything but a clean stop; nothing raises. The check
     and the stop are not atomic."""
-    parts = below(root, home)
+    parts = below(_as_given(root), _as_given(home))
     if parts is None:
         log(f"the codex-home is not below its root; no Codex app-server daemon stopped, {then}")
         return

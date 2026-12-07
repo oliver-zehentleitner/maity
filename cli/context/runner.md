@@ -9344,9 +9344,9 @@ Not decided; it needs a design and a card of its own.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-qe9rknfkrkya (follow-up of tsk-n6sajs3gyh8h, P3 from review A2486); the lead's order, 2026-12-07, to check the spelling as given, before any normalisation, as #2516 did
+**Source:** card tsk-qe9rknfkrkya (follow-up of tsk-n6sajs3gyh8h, P3 from review A2486); the lead's order, 2026-12-07, to check the spelling as given, before any normalisation, as #2516 did; the review of #2526 (seq 292990, 293054) and the lead's order, 2026-12-07, to keep the command's argument strings down to `below`
 **See:** runner.md — a0398852-94d9-4b31-b0d5-d337cbd74498 — as of 2026-12-07
-**Revisit when:** pathlib stops dropping a `.` from `str` and `.parts`, or the given spelling is no longer available on the Path (`_raw_path`)
+**Revisit when:** pathlib stops dropping a `.` from a Path on 3.11 and 3.12, or a new caller of `end_updater` or `below` is added that only has a Path
 
 `below(root, home)`, the Codex daemon-stop path check, also refuses a root
 whose given spelling contains a `.` or `..` component. This is defence in
@@ -9358,15 +9358,19 @@ a `.` on the way is still seen after pathlib has dropped it from `.parts`.
 A component that merely contains dots (`.hidden`, `a..b`) is still accepted.
 
 The spelling is the text as given, split on `/` as it came, not `Path.parts`
-or a resolved form. `below` (and `stop_codex_daemon`) take a string or a
-Path: a string is the form that still holds a `.` on every supported
-Python, because constructing `Path` first drops a `.` on 3.11 and that
-spelling cannot be recovered. On 3.13 a Path still holds the given text on
-`_raw_path` (it keeps `..` in `.parts` on every version). That is the same
-approach as `gitleftovers._names` (#2516), which splits the repo path as it
-came because PurePosixPath would drop a `.` before it could be seen. That
-helper stays private to leftovers (it is a pair of strings, `under` and
-`repo`, and also refuses an empty component); the split is not extracted.
+or a resolved form. `below` takes only strings: constructing `Path` first
+drops a `.` on Python 3.11 and 3.12, and that spelling cannot be recovered.
+The agents' side command (`end-updater`) keeps the two argument strings
+from `main` down to `below`, the same way `stop_codex_daemon` already
+handed strings through. `Path` is built only after the check, for the
+directory walk and for `_is_updater`. Callers that still hold a Path
+(`stop_codex_daemon` and `end_updater` from the supervisor) take a string
+from `_raw_path` when it exists, else `os.fspath`; the command path never
+uses that fallback. That split is the same approach as `gitleftovers._names`
+(#2516), which splits the repo path as it came because PurePosixPath would
+drop a `.` before it could be seen. That helper stays private to leftovers
+(it is a pair of strings, `under` and `repo`, and also refuses an empty
+component); the split is not extracted.
 
 **Reason:** a root `/a/../b` with a home under that same spelling was
 accepted, because `relative_to` looks only at the parts below the root and
@@ -9384,3 +9388,9 @@ never passing such a root and on pathlib keeping the dots in `.parts`.
 - Checking only `Path.parts` (the previous check, and the first form of
   this change): on Python 3.13 a `.` is already gone from `.parts`, so
   `/a/./b` and a trailing `/r/.` would still be accepted.
+- Letting `below` accept a Path and fall back to `os.fspath` when
+  `_raw_path` is absent: on 3.11 and 3.12 the agents' side command had
+  already wrapped the arguments in Path, so the fallback saw the
+  normalised spelling and a root or home of `/r/.` or `/r/./h` was
+  accepted. The command must keep the strings; `below` must not paper
+  over a Path that has already dropped a `.`.

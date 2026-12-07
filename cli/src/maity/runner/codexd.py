@@ -91,13 +91,14 @@ def _record(raw: bytes) -> tuple[int, str, int] | None:
     return pid, boot, ticks
 
 
-def _read_record(root: Path, home: Path) -> tuple[int, str, int] | str:
+def _read_record(root: Path | str, home: Path | str) -> tuple[int, str, int] | str:
     """Codex's record of the loop in `home`, reached from `root` one directory at a time with
     no link followed at any step (the root itself included), as `(pid, boot id, start ticks)`,
     or the token for why there is none. A home not plainly below `root` is `unreadable`."""
-    parts = below(root, home)
+    parts = below(_as_given(root), _as_given(home))
     if parts is None:
         return "unreadable"
+    root, home = Path(root), Path(home)
     flags = os.O_RDONLY | os.O_NOFOLLOW
     opened: list[int] = []
     try:
@@ -159,7 +160,7 @@ def _exited(pidfd: int, wait: float) -> bool:
 
 
 def end_updater(
-    root: Path, home: Path, wait: float = UPDATER_WAIT, proc: Path = Path("/proc")
+    root: Path | str, home: Path | str, wait: float = UPDATER_WAIT, proc: Path = Path("/proc")
 ) -> str:
     """End the updater loop Codex recorded in `home` (below `root`), run as the loop's own
     user, and say how it went (UPDATER_TOKENS). The pid is opened as a pidfd first, then
@@ -172,6 +173,7 @@ def end_updater(
     record = _read_record(root, home)
     if isinstance(record, str):
         return record
+    home = Path(home)
     pid, boot, ticks = record
     try:
         pidfd = os.pidfd_open(pid)
@@ -204,49 +206,44 @@ def main(args: Sequence[str] | None = None) -> int:
     if len(words) not in (3, 4) or words[0] != "end-updater":
         print(usage, file=sys.stderr)
         return 2
-    root, home = Path(words[1]), Path(words[2])
+    root, home = words[1], words[2]
     try:
         wait = float(words[3]) if len(words) == 4 else UPDATER_WAIT
     except ValueError:
         wait = -1.0
-    if not root.is_absolute() or not home.is_absolute() or not 0 <= wait <= DEADLINE:
+    if not os.path.isabs(root) or not os.path.isabs(home) or not 0 <= wait <= DEADLINE:
         print(usage, file=sys.stderr)
         return 2
     print(end_updater(root, home, wait))
     return 0
 
 
-def _spelling(path: Path | str) -> str:
-    """The path's spelling as given, before pathlib drops a `.`. A string is used as it
-    came. A Path keeps that text on `_raw_path` where the attribute exists (Python 3.13+);
-    otherwise `os.fspath` (which, like `.parts`, has already dropped a `.`)."""
+def _as_given(path: Path | str) -> str:
+    """The spelling to hand to `below`: a string as given. A Path is used only when a
+    caller has no string left (`stop_codex_daemon` and `end_updater` from the supervisor);
+    `_raw_path` is preferred, else `os.fspath`, which has already dropped a `.` before
+    3.13. The agents' side command never takes this path: it keeps the two argument
+    strings from `main` down to `below`."""
     if isinstance(path, str):
         return path
     raw = getattr(path, "_raw_path", None)
     return raw if isinstance(raw, str) and raw else os.fspath(path)
 
 
-def _has_dot_component(path: Path | str) -> bool:
-    """Whether the given spelling contains a `.` or `..` component, before any
-    normalisation. The text is split as it came, as `gitleftovers._names` does (#2516):
-    PurePosixPath would drop a `.` before it could be seen."""
-    return any(part in (".", "..") for part in _spelling(path).split("/"))
-
-
-def below(root: Path | str, home: Path | str) -> tuple[str, ...] | None:
+def below(root: str, home: str) -> tuple[str, ...] | None:
     """The components of `home` below `root`, or None when `home` is not plainly below it
     (a relative root, a `.` or `..` in the root's given spelling, elsewhere, `root`
-    itself, or a `.` or `..` on the way). The spelling is checked as given, before any
-    normalisation: a root `/a/../b` is refused, not taken as `/b`. Prefer a string (or a
-    Path that still holds `_raw_path`): constructing `Path` first drops a `.` on Python
-    3.11, and that spelling cannot be recovered."""
-    root_path, home_path = Path(root), Path(home)
-    if not root_path.is_absolute():
+    itself, or a `.` or `..` on the way). `root` and `home` are the spellings as given,
+    split on `/` before any normalisation: a root `/a/../b` is refused, not taken as
+    `/b`. Only strings: constructing `Path` first drops a `.` on Python 3.11 and 3.12."""
+    if not os.path.isabs(root):
         return None
-    if _has_dot_component(root) or _has_dot_component(home):
+    if any(part in (".", "..") for part in root.split("/")) or any(
+        part in (".", "..") for part in home.split("/")
+    ):
         return None
     try:
-        parts = home_path.relative_to(root_path).parts
+        parts = Path(home).relative_to(Path(root)).parts
     except ValueError:
         return None
     if not parts or any(part in (".", "..") for part in parts):
