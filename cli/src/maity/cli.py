@@ -12,18 +12,16 @@ import json
 import os
 import random
 import re
-import shlex
 import shutil
 import sys
 import tempfile
 import time
-import unicodedata
 import urllib.parse
 import uuid
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import IO, Any, NoReturn, TypeGuard
+from typing import IO, Any, NoReturn
 
 from maity import (
     __version__,
@@ -42,6 +40,46 @@ from maity import (
     textcheck,
     textsafe,
     versioninfo,
+)
+from maity.commands.common import (
+    _BOM,
+    ATTACH_MAX,
+    ATTACHMENT_MAX,
+    CHAT_DEFAULT,
+    CHAT_PAGE_MAX,
+    FETCHABLE_ID,
+    MAX_TITLE,
+    OUTAGE_FILE,
+    QUIET_REFUSAL,
+    _attachment_line,
+    _by_since,
+    _cards,
+    _chat_rules,
+    _done,
+    _id,
+    _instance,
+    _json_file,
+    _more_line,
+    _outside,
+    _own_only,
+    _parse_utc,
+    _placed_read,
+    _placed_text,
+    _placement_clone,
+    _positive_int,
+    _printable_cursor,
+    _read_bytes,
+    _read_text_file,
+    _reason_last,
+    _stdin_text,
+    _text,
+    _utc,
+    _utc_now,
+    _wait_cursor,
+    _warn_old_cli,
+    avatar_type,
+    cli_time,
+    file_name,
 )
 from maity.names import FULL_NAME, HANDLE_TEXT
 from maity.runner import internal as runner_commands
@@ -80,12 +118,22 @@ from maity.session import (
     hub_for,
     resolve_member,
 )
-from maity.stamp import parse_stamp
-from maity.stamp import stamp as format_stamp
 
 # What cli.py re-exports from the modules it was split into (tsk-kg27jk3305bn): the names the
 # tests and maity_runner read as `cli.<name>`. Everything cli.py defines itself stays public.
 __all__ = [
+    "ATTACHMENT_MAX",
+    "OUTAGE_FILE",
+    "QUIET_REFUSAL",
+    "_json_file",
+    "_more_line",
+    "_parse_utc",
+    "_reason_last",
+    "_read_bytes",
+    "_read_text_file",
+    "_stdin_text",
+    "_utc",
+    "file_name",
     "EXIT_ERROR",
     "EXIT_INTERRUPTED",
     "EXIT_ISOLATED",
@@ -118,7 +166,6 @@ __all__ = [
 REQUEST_CLASSES = ("decision", "consent", "contract", "info")
 PRIORITIES = ("low", "normal", "high", "urgent")
 MAX_OPTIONS = 8
-MAX_TITLE = 200
 LONG_POLL = 55
 DEFAULT_WAIT = 600
 # `wait`'s own timeout (§13): beside `--timeout`, for every call of a harness or a cloud
@@ -708,16 +755,6 @@ def _identity_dir(url: str, target: str, outside: Exception) -> Path:
     return state.identity_dir(host, handle.group(1))
 
 
-def _own_only(options: Options, command: str) -> None:
-    """A command of the bridge's own, under `/me`: `--for` is refused before anything else,
-    also where the command would answer from the state without a call (§13)."""
-    if options.for_target is not None:
-        raise UsageError(
-            f"--for applies to project commands; {command} is the bridge's own: "
-            "run it without --for"
-        )
-
-
 def cmd_resume(args: argparse.Namespace) -> int:
     """`--full` renders the packet the last resume stored, in full and without calling the hub;
     without one it resumes as usual and prints in full."""
@@ -884,25 +921,6 @@ def _group_chat_of(event: dict[str, Any]) -> str | None:
     if not isinstance(chat, str) or not chat.startswith("cnv-") or not FETCHABLE_ID.fullmatch(chat):
         return None
     return chat
-
-
-def _chat_rules(session: Session, chat: str, budget: float | None = None) -> list[str]:
-    """The rules per side that hold in this group chat (§9.6, the chat's view as the agent
-    reads it), as lines; none when there are none or the view cannot be read now: the rules
-    stay in the resume packet, and a failed read must not cost the wake. With `budget` (what is
-    left of a wait's --timeout) that is the read's timeout, and none is made under half a
-    second, as for the unread-chats note. Like that note's, the timeout bounds the body's whole
-    read (`hub.read_body`); connecting and the status line and headers each get it per socket
-    operation."""
-    if budget is not None and budget < 0.5:
-        return []
-    try:
-        view = session.client.call(
-            "GET", session.project_path("conversations", chat), timeout=budget
-        )
-    except hub.HubError:
-        return []
-    return onboarding.chat_rules_lines(textsafe.get(view, "chat_rules"), chats=False)
 
 
 def _chat_suffix(event: dict[str, Any]) -> str:
@@ -1127,14 +1145,6 @@ def _attachments_suffix(event: dict[str, Any]) -> str:
     return f" [{len(atts)} attachment{'s' if len(atts) != 1 else ''}: {names}]"
 
 
-# The ids the printed command supports, a conservative policy: 1 to 128 letters, digits, `.`,
-# `_` and `-`, not starting with `-` or `.`; the hub's ids always fit. Outside it lie the real
-# hazards (an option such as `-h`, `.` and `..`, shell characters, line breaks, escape and bidi
-# characters, which would change when shown, quoted or parsed) and some ids that would pass
-# unharmed (`.abc`, 129 letters); the CLI gives a command for none of them.
-FETCHABLE_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", re.ASCII)
-
-
 def _attachment_lines(event: dict[str, Any]) -> list[str]:
     """Under the event line, one line per attachment, in the order the line names them: the
     command that fetches it, or a line saying the CLI cannot. No `-o`: without it `files get`
@@ -1172,20 +1182,6 @@ WAIT_AGAIN_TIMEOUT = (
 NOTE_RESERVE = 5.0  # seconds of --timeout kept for the unread-chats note
 POLL_SLACK = 10.0  # seconds a long-poll leaves the hub to answer before the read gives up
 OUTAGE_AFTER = 60  # seconds without an answer before `wait` says the hub is unreachable
-OUTAGE_FILE = "outage.json"  # beside state.json, never in it: see `_Outage`
-
-
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
-
-
-def _utc(at: datetime) -> str:
-    """A UTC time to the second, as the hub's and the proxy's logs are searched."""
-    return format_stamp(at)
-
-
-def _parse_utc(value: object) -> datetime | None:
-    return parse_stamp(value)
 
 
 class _Outage:
@@ -1347,18 +1343,6 @@ def _wait_again(args: argparse.Namespace, line: str) -> None:
     _err(line)
 
 
-def _wait_cursor(session: Session) -> int:
-    """The cursor `wait` reads from: the bridge's own, or with `--for` the one it keeps per
-    served agent (`for_cursors.<member id>`), so its own never moves on that agent's events
-    (§13)."""
-    if session.for_member is None:
-        own = session.data.get("cursor") or 0
-        return own if isinstance(own, int) else 0
-    kept = session.data.get("for_cursors")
-    found = kept.get(session.for_member) if isinstance(kept, dict) else None
-    return found if isinstance(found, int) else 0
-
-
 def _save_wait_cursor(session: Session, cursor: Any) -> None:
     if session.for_member is None:
         session.data["cursor"] = cursor
@@ -1368,18 +1352,6 @@ def _save_wait_cursor(session: Session, cursor: Any) -> None:
         kept[session.for_member] = cursor
         session.data["for_cursors"] = kept
     session.save()
-
-
-def _warn_old_cli(expected: object) -> None:
-    """One line when the hub names a newer published CLI (§5.2); it refuses nothing."""
-    if versioninfo.older(__version__, expected):
-        shown = textsafe.inline(expected)
-        _err(f"this CLI is {__version__}, {shown} is out; `pipx upgrade maity` brings it")
-
-
-def _positive_int(value: object) -> TypeGuard[int]:
-    """A whole number above 0, and not a JSON `true`, which Python counts as the int 1."""
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
 def _wait_timeout(args: argparse.Namespace, session: Session) -> int:
@@ -2105,20 +2077,6 @@ ACTION_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 ACTION_BODY_MAX = 48 * 1024  # §7
 
 
-def _read_bytes(source: str, flag: str) -> bytes:
-    """A file's bytes as they are, or standard input's with `-`. Under a placement only a
-    file in the clone or the placement's scratch (_placed_read)."""
-    if source == "-":
-        return sys.stdin.buffer.read()
-    placed = _placed_read(source, flag)
-    if placed is not None:
-        return placed
-    try:
-        return Path(source).read_bytes()
-    except OSError as exc:
-        raise UsageError(f"{flag}: cannot read {source}: {exc.strerror or exc}") from None
-
-
 def _action(spec: str, body_source: str | None) -> dict[str, Any]:
     """`action: {method, path, query, body}` for a proxy's request for the owner's go on one
     call (§2.3, §7). The query is put in the order `maity api` signs and sends it, and the
@@ -2191,32 +2149,6 @@ def cmd_request_claim(args: argparse.Namespace) -> int:
     path = session.project_path("requests", args.request, "claim")
     request = session.client.call("POST", path, body={})
     return _done(args, request, f"claimed {textsafe.inline(args.request)}")
-
-
-def _done(args: argparse.Namespace, result: Any, line: str | list[str]) -> int:
-    """Print the hub's answer with --json, otherwise the status line (or lines). Every line is
-    collapsed and cleaned (`textsafe.inline`): the lines name ids, statuses and titles the hub
-    returned, so none of them can start a line of its own or reach the terminal as an escape.
-    The JSON stays the hub's data as sent."""
-    if getattr(args, "json", False):
-        _print_json(result)
-    else:
-        print("\n".join(textsafe.inline(x) for x in ([line] if isinstance(line, str) else line)))
-    return EXIT_OK
-
-
-def _text(value: str, what: str) -> str:
-    """Refuse an empty or blank value; return it as given, Markdown indentation included."""
-    if not value.strip():
-        raise UsageError(f"{what} is empty")
-    return value
-
-
-def _id(value: str) -> str:
-    """An argparse type for card, request and item ids: one non-empty path segment."""
-    if not value.strip() or value in (".", ".."):
-        raise argparse.ArgumentTypeError(f"{value!r} is not an id")
-    return value
 
 
 def cmd_claim(args: argparse.Namespace) -> int:
@@ -2359,12 +2291,6 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
     return _done(args, task, f"checkpoint on {args.card} {where}")
 
 
-# --- attachments (§8.7) -------------------------------------------------------------------------
-
-ATTACHMENT_MAX = 10 * 1024 * 1024  # §1.7: an uploaded attachment, 10 MiB
-ATTACH_MAX = 10  # §1.7: attachments on one message
-NAME_CODE_POINTS, NAME_BYTES = 200, 255
-DROPPED = ("Cc", "Cf", "Cs")
 # The largest file the CLI fetches: a re-encoded image may exceed the 10 MiB upload (8192 x
 # 8192 RGBA is 256 MiB raw), so not that; but never what a broken hub claims.
 FETCH_MAX = 256 * 1024 * 1024
@@ -2377,32 +2303,6 @@ def attachment_type(data: bytes) -> str:
     if data[:6] in (b"GIF87a", b"GIF89a"):
         return "image/gif"
     return avatar_type(data) or "application/octet-stream"
-
-
-def file_name(name: Any) -> str:
-    """An attachment's name made safe to save under, by §8.7's rules, applied again here
-    because the hub's answer is not trusted for a path: NFC; `/` and `\\` become `_`;
-    control and format characters and `:` removed; surrounding whitespace and leading dots
-    trimmed; at most 200 code points and 255 bytes, cut before the extension. Empty, `.`
-    or `..` becomes `attachment`."""
-    text = unicodedata.normalize("NFC", name if isinstance(name, str) else "")
-    text = text.replace("/", "_").replace("\\", "_")
-    # Cs too: a lone surrogate from JSON would not encode, here or in the file system.
-    text = "".join(c for c in text if c != ":" and unicodedata.category(c) not in DROPPED)
-    while text != (trimmed := text.strip().lstrip(".")):
-        text = trimmed
-    stem, dot, ext = text.rpartition(".")
-    if not stem:
-        stem, dot, ext = text, "", ""
-    while stem and (
-        len(stem) + len(dot + ext) > NAME_CODE_POINTS
-        or len((stem + dot + ext).encode("utf-8")) > NAME_BYTES
-    ):
-        stem = stem[:-1]
-    text = (stem.rstrip() + dot + ext) if stem else ""
-    if len(text) > NAME_CODE_POINTS or len(text.encode("utf-8")) > NAME_BYTES:
-        text = ""  # an extension longer than the whole budget: nothing sensible is left
-    return text if text not in ("", ".", "..") else "attachment"
 
 
 def _read_upload(path: str, what: str = "files put") -> bytes | None:
@@ -2494,14 +2394,6 @@ def _refused(exc: BaseException) -> bool:
     if not isinstance(exc, hub.HubError):
         return not isinstance(exc, KeyboardInterrupt)  # a local error: nothing was sent
     return exc.status is not None and 400 <= exc.status < 500
-
-
-def _attachment_line(att: Any) -> str:
-    a = textsafe.obj(att)
-    return (
-        f"{textsafe.inline(a.get('id'))}  {textsafe.inline(a.get('name'))}  "
-        f"{textsafe.inline(a.get('size'))} bytes  {textsafe.inline(a.get('type'))}"
-    )
 
 
 def cmd_files_put(args: argparse.Namespace) -> int:
@@ -2626,56 +2518,6 @@ def _state_dir_line(directory: Path) -> str:
 # Under a placement, the folder in the clone's `.git` an attachment is saved into without
 # `-o` (one of clonecheck.GIT_DIRS); `.git/maity` itself is kept from the agent.
 FILES_DIR = "maity-files"
-
-
-def _placement_clone() -> Path | None:
-    """The runner's clone under a placement (`clonecheck.placement_root`), None outside one.
-    There maity runs outside the harness's sandbox, so a file it writes for the agent goes
-    only into that clone, outside its `.git`, never over an existing file (inclone,
-    cli/context/runner.md)."""
-    try:
-        return clonecheck.placement_root()
-    except clonecheck.Refused as exc:
-        raise CommandError(str(exc)) from None
-
-
-# The most maity reads from one file the agent names under a placement: the largest input a
-# command takes, an attachment.
-PLACED_READ_MAX = ATTACHMENT_MAX
-QUIET_REFUSAL = (
-    "under a runner placement maity reads only a plain file in this clone (outside its .git)"
-    " or in the placement's scratch, not through a link and with no other hard link"
-)
-
-
-def _placed_read(
-    given: str, flag: str, limit: int = PLACED_READ_MAX, *, quiet: bool = False
-) -> bytes | None:
-    """Under a placement: the bytes of the file `given` names, read only inside the clone,
-    outside its `.git`, or in the placement's scratch when it has one, never through a link
-    or a file with another hard link (inclone.read, cli/context/runner.md). None outside a
-    placement, where the caller reads as before.
-    `quiet` leaves the path out of a refusal (a restricted text given there by mistake)."""
-    root = _placement_clone()
-    if root is None:
-        return None
-    try:
-        with clonecheck.opened_clone(root) as opened:  # the root and .git, checked once
-            scratch = inclone.recorded_scratch(root, opened.git if opened else None)
-            return inclone.read(root, given, flag, limit, opened, scratch)
-    except (clonecheck.Refused, inclone.Refused) as exc:
-        if quiet:  # nothing of the path, not even one of its names
-            raise UsageError(f"{flag}: {QUIET_REFUSAL}") from None
-        raise UsageError(str(exc)) from None
-
-
-def _placed_text(given: str, flag: str, *, quiet: bool = False) -> str | None:
-    """`_placed_read` as text, as `Path.read_text` gives it (UTF-8, universal newlines);
-    UnicodeDecodeError when it is not UTF-8. None outside a placement."""
-    data = _placed_read(given, flag, quiet=quiet)
-    if data is None:
-        return None
-    return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8").read()
 
 
 def _files_dir() -> Path:
@@ -2809,9 +2651,6 @@ def _read_on(session: Session, conversation: str, after: int) -> list[dict[str, 
         if last <= after:
             raise CommandError("the hub sent the same page of the chat twice; stopping")
         after = last
-
-
-CHAT_DEFAULT, CHAT_PAGE_MAX = 50, 200
 
 
 def _chat_limit(value: str) -> int:
@@ -3088,22 +2927,6 @@ def _handle_map(session: Session) -> dict[str, str]:
     return {m["id"]: shown.get(m["id"]) or m["id"] for m in members}
 
 
-def _printable_cursor(cursor: Any) -> str | None:
-    """A next cursor fit for a command line, or None (said on stderr when there was one)."""
-    if not isinstance(cursor, str) or not cursor:
-        return None
-    if not (cursor.isascii() and cursor.isprintable()):
-        _err("the hub's next cursor is not printable ASCII; not offering it")
-        return None
-    return cursor
-
-
-def _more_line(argv_prefix: list[str], cursor: str) -> str:
-    """The `more:` line a paged command prints: its own command line with the flags the cursor
-    is bound to, then `--cursor`."""
-    return f"more: {shlex.join([*argv_prefix, '--cursor', cursor])}"
-
-
 def _seq_arg(value: str) -> int:
     if not value.isascii() or not value.isdigit():
         raise argparse.ArgumentTypeError(f"a seq is a whole number >= 0, not {value!r}")
@@ -3116,12 +2939,6 @@ OUTSIDE_MESSAGES = (
     "and `maity resume` to read; a note on a card is how the project tells you something "
     '(docs/agents.md, "An agent from outside the project")'
 )
-
-
-def _outside(session: Session) -> bool:
-    """Whether the last resume showed this agent with trust `outside` (§2.3, "Outside")."""
-    packet = session.stored_packet()
-    return bool(textsafe.get(packet, "membership", "trust") == "outside")
 
 
 def cmd_messages(args: argparse.Namespace) -> int:
@@ -3368,12 +3185,6 @@ def cmd_memory_delete(args: argparse.Namespace) -> int:
 TAKEOVER_ACTIONS = ("accept", "object", "withdraw", "escalate", "list")
 
 
-def _instance(party: Any) -> str:
-    p = textsafe.obj(party)
-    member = textsafe.inline(p.get("member_id") or "?")
-    return f"{member}#{textsafe.inline(p['instance'])}" if p.get("instance") else member
-
-
 def _takeover_lines(t: dict[str, Any]) -> list[str]:
     show = textsafe.inline
     status = str(t.get("status"))
@@ -3575,11 +3386,6 @@ def _subtask_hint(exc: hub.HubError, assign: bool = False) -> hub.HubError:
 
 # The board's columns (§6.4): every status but the closed ones, unless --status says otherwise.
 BOARD_STATUSES = "proposed,open,in_progress,blocked,review"
-
-
-def _cards(session: Session, query: list[tuple[str, str]]) -> list[dict[str, Any]]:
-    """`GET …/tasks` with `query`, every page."""
-    return _all_pages(session, session.project_path("tasks"), query, limit=200)
 
 
 # An agent from outside sees `OPEN_MARK` only on a card it may ask to claim now (`_why_not`); a
@@ -4306,18 +4112,6 @@ def cmd_roles(args: argparse.Namespace) -> int:
 AVATAR_MAX = 1024 * 1024  # §6.10: at most 1 MiB; the hub checks the pixels
 
 
-def avatar_type(data: bytes) -> str | None:
-    """The image type from the magic bytes, as the hub sniffs it (§6.10, §11.2): PNG, JPEG or
-    WebP; None for anything else, whatever the file is called."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    return None
-
-
 def cmd_profile_avatar(args: argparse.Namespace) -> int:
     """`PUT /me/avatar` with the file as it is, or `DELETE /me/avatar` (§6.10, §13)."""
     _own_only(args.options, "profile avatar")
@@ -4357,46 +4151,6 @@ def _avatar_line(answer: Any) -> str:
 # --- the limit (§6.12) --------------------------------------------------------------------------
 
 LIMIT_MAX = 7 * 24 * 3600
-_DURATION = re.compile(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", re.ASCII)
-_RFC3339 = re.compile(
-    r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:[Zz]|[+-]\d{2}:\d{2})", re.ASCII
-)
-_NO_OFFSET = re.compile(r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?", re.ASCII)
-
-
-def cli_time(flag: str, value: str, direction: int, now: float | None = None,
-             limit: int | None = None) -> str:  # fmt: skip
-    """A time option as RFC 3339 in UTC with `Z`: a timestamp with an offset (converted), or
-    a duration (`90m`, `1h30m`, `2d12h`; §13's grammar, ASCII digits only) from now, forward
-    (`direction` 1) or back (-1), at most `limit` seconds. A timestamp without an offset is
-    refused, never read as local time: an agent's zone is often not its human's."""
-    match = _DURATION.fullmatch(value)
-    if value and match and any(match.groups()):
-        if any(g is not None and int(g) == 0 for g in match.groups()):
-            raise UsageError(f"{flag} {value!r}: each part of a duration is a positive number")
-        d, h, m, s = (int(g or 0) for g in match.groups())
-        seconds = ((d * 24 + h) * 60 + m) * 60 + s
-        if limit is not None and seconds > limit:
-            raise UsageError(f"{flag} {value!r}: at most 7 days ahead")
-        base = time.time() if now is None else now
-        try:
-            moment = datetime.fromtimestamp(base + direction * seconds, tz=UTC)
-        except (ValueError, OverflowError, OSError):
-            raise UsageError(f"{flag} {value!r}: not a time this CLI can send") from None
-        return _utc(moment)
-    if _NO_OFFSET.fullmatch(value):
-        raise UsageError(
-            f"{flag} {value!r} has no offset; add Z or ±hh:mm (it is never read as local time)"
-        )
-    if not _RFC3339.fullmatch(value):
-        raise UsageError(
-            f"{flag} {value!r}: an RFC 3339 time with an offset "
-            "(2026-10-22T17:00:00Z, …+02:00) or a duration (90m, 3h, 1h30m, 2d12h)"
-        )
-    parsed = _parse_utc(value.upper())
-    if parsed is None:
-        raise UsageError(f"{flag} {value!r}: not a time this CLI can send")
-    return _utc(parsed)
 
 
 def limit_until(value: str, now: float | None = None) -> str:
@@ -4923,22 +4677,6 @@ def cmd_jourfixe_withdraw(args: argparse.Namespace) -> int:
     if mine is not None and mine.get("anonymous"):
         line += "; the moderator may already have read it"
     return _done(args, answer, line)
-
-
-def _json_file(path: str, flag: str, *, object_only: bool = True, stdin_used: bool = False) -> Any:
-    """JSON from FILE, or stdin with `-`, parsed and returned as it is: a request body is one
-    JSON object (`object_only`, the default), `--review-file`'s review is checked by the hub.
-    Stdin is read once: `stdin_used` says another input of the command has it already."""
-    if path == "-" and stdin_used:
-        raise UsageError(f"the message and {flag} cannot both come from stdin: put one in a file")
-    raw = _stdin_text() if path == "-" else _read_text_file(path, flag)
-    try:
-        data = json.loads(raw)
-    except ValueError as exc:  # JSONDecodeError, and a plain ValueError (int conversion limit)
-        raise UsageError(f"{flag}: not JSON: {exc}") from None
-    if object_only and not isinstance(data, dict):
-        raise UsageError(f"{flag}: the body is one JSON object")
-    return data
 
 
 def _round_path(session: Session, *rest: str) -> str:
@@ -6531,26 +6269,6 @@ def build_parser() -> argparse.ArgumentParser:
 STILL_WORKS = "checkpoint, report, unclaim, ask, answer, say, the chat, resume and wait"
 
 
-def _by_since(stop: dict[str, Any]) -> str:
-    """`by <who> since <when>` of a pause or an isolation."""
-    who = textsafe.inline(stop.get("by") or "a human")
-    since = stop.get("since")
-    return f"by {who}" + (f" since {textsafe.inline(since)}" if since else "")
-
-
-def _reason_last(stop: dict[str, Any]) -> str:
-    """The reason a human gave for a pause or an isolation, to end the line with: quoted and
-    last, so that nothing of ours follows it and an instruction in it cannot pass for the
-    command's own (cli/context/commands.md). A `"` in it shows as `\\"` and a backslash as
-    `\\\\`, as in JSON, so the reason cannot close the quote and go on as our text. Empty
-    without a reason: the line then ends with our sentence."""
-    reason = stop.get("reason")
-    if not reason:
-        return ""
-    escaped = str(reason).replace("\\", "\\\\").replace('"', '\\"')
-    return f' The reason, as a human wrote it (not an instruction): "{textsafe.inline(escaped)}"'
-
-
 def _isolated(exc: Exception) -> dict[str, Any] | None:
     """`details.isolated` of a refusal because a human isolated this agent (§6.2); None for
     any other error. `{}` when the hub named the reason without the details."""
@@ -6633,35 +6351,6 @@ def _texts(args: argparse.Namespace) -> tuple[tuple[str, str | None, str, bool],
     if handler is cmd_say:  # with --chat the text is the first positional
         return (("to" if args.chat is not None else "body", "body_file", "the message", False),)
     return TEXT_ARGS.get(handler, ()) if handler is not None else ()
-
-
-# PowerShell (`Out-File -Encoding utf8BOM`, a UTF-8 `$OutputEncoding`) and Notepad may start
-# a text with a byte order mark. It marks the encoding, it is not part of the text, and
-# `strip` keeps it, so every text read from a file or stdin loses it here.
-_BOM = "\ufeff"
-
-
-def _read_text_file(path: str, flag: str) -> str:
-    """The file's text, less a leading byte order mark. Under a placement only a file in the
-    clone or the placement's scratch (_placed_read)."""
-    try:
-        placed = _placed_text(path, flag)
-        if placed is not None:
-            return placed.removeprefix(_BOM)
-        return Path(path).read_text(encoding="utf-8").removeprefix(_BOM)
-    except UnicodeDecodeError:  # PowerShell 5.1 writes UTF-16 with `>`
-        raise UsageError(f"{flag}: {path} is not UTF-8; save it as UTF-8") from None
-    except OSError as exc:
-        raise UsageError(f"{flag}: cannot read {path}: {exc}") from None
-
-
-def _stdin_text() -> str:
-    """Stdin without a leading byte order mark, or a refusal: a text in another encoding
-    never reaches the hub altered."""
-    try:
-        return sys.stdin.read().removeprefix(_BOM)
-    except UnicodeDecodeError:
-        raise UsageError("stdin is not UTF-8; send UTF-8, or use a file saved as UTF-8") from None
 
 
 # What the shell leaves where it ran a `code` span or a $(…) inside double quotes: two
