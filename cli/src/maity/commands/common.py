@@ -152,7 +152,29 @@ def _id(value: str) -> str:
     return value
 
 
-# --- attachments (§8.7) -------------------------------------------------------------------------
+def _whole(low: int, high: int | None, name: str) -> Callable[[str], int]:
+    """An argparse type for a whole number from `low` to `high`, or `low` and up with `high`
+    None: ASCII digits only, so no sign, no space, no `_` and no other script's digits, all of
+    which int() would take. Every refusal reads `<low> to <high>, not '<value>'` (`>= <low>`
+    without an upper bound) after argparse's `argument <option>:`. `name` is the type's
+    __name__, which the parser golden records."""
+    bound = f">= {low}" if high is None else f"{low} to {high}"
+
+    def whole(value: str) -> int:
+        if value.isascii() and value.isdigit():
+            try:
+                number = int(value)
+            except ValueError:  # past int()'s digit limit: far out of any range here
+                number = -1
+            if number >= low and (high is None or number <= high):
+                return number
+        raise argparse.ArgumentTypeError(f"{bound}, not {value!r}")
+
+    whole.__name__ = whole.__qualname__ = name
+    return whole
+
+
+# --- attachments (§8.7)-------------------------------------------------------------------------
 
 ATTACHMENT_MAX = 10 * 1024 * 1024  # §1.7: an uploaded attachment, 10 MiB
 ATTACH_MAX = 10  # §1.7: attachments on one message

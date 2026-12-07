@@ -16,6 +16,7 @@ from maity.commands.common import (
     _more_line,
     _outside,
     _printable_cursor,
+    _whole,
 )
 from maity.session import (
     _FAILED_CODE,
@@ -37,10 +38,7 @@ def _handle_map(session: Session) -> dict[str, str]:
     return {m["id"]: shown.get(m["id"]) or m["id"] for m in members}
 
 
-def _seq_arg(value: str) -> int:
-    if not value.isascii() or not value.isdigit():
-        raise argparse.ArgumentTypeError(f"a seq is a whole number >= 0, not {value!r}")
-    return int(value)
+_seq_arg = _whole(0, None, "_seq_arg")
 
 
 OUTSIDE_MESSAGES = (
