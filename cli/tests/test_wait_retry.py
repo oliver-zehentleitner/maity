@@ -36,9 +36,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
     monkeypatch.setattr(cli, "time", clock)
     # The outage clock reads the wall time; here it moves with the fake monotonic one.
-    monkeypatch.setattr(
-        cli, "_utc_now", lambda: EPOCH + timedelta(seconds=clock.now), raising=False
-    )
+    monkeypatch.setattr(cli, "_utc_now", lambda: EPOCH + timedelta(seconds=clock.now))
     return clock
 
 

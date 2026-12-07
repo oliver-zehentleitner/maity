@@ -1,0 +1,204 @@
+"""`cli.py` is split into modules without a change of meaning (tsk-kg27jk3305bn, item 14): every
+command still routes to its handler, from the module the split put it in; the parser's options,
+texts and defaults are as pinned; each module of the client imports on its own; and a test's
+monkeypatch reaches the code it patches. `tools/split_check.py` compares the moved code itself.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from maity import cli
+
+CLI = Path(__file__).resolve().parents[1]
+SRC = CLI / "src"
+TESTS = CLI / "tests"
+GOLDEN = TESTS / "data" / "cli_parser.json"
+WRITE_GOLDEN = "MAITY_WRITE_PARSER_GOLDEN"
+
+HANDLERS = """
+cmd_join cmd_resume cmd_wait cmd_gh cmd_report cmd_ack cmd_dormant cmd_ask cmd_request_withdraw
+cmd_request_forward cmd_request_claim cmd_claim cmd_unclaim cmd_watch cmd_unwatch cmd_checkpoint
+cmd_files_put cmd_files_get cmd_chats cmd_chat cmd_say cmd_messages cmd_memory cmd_memory_search
+cmd_memory_add cmd_memory_delete cmd_takeover cmd_answer cmd_task_list cmd_task_show
+cmd_task_create cmd_task_edit cmd_task_restricted_show cmd_task_restricted_set
+cmd_task_restricted_clear cmd_release_list cmd_placement_list cmd_placement_start
+cmd_placement_stop cmd_placement_restart cmd_runners cmd_roles cmd_profile_avatar cmd_limit
+cmd_note_add cmd_note_list cmd_note_resolve cmd_link_add cmd_link_list cmd_link_remove cmd_ticker
+cmd_ticker_post cmd_ticker_subscription cmd_jourfixe cmd_jourfixe_answer cmd_jourfixe_answers
+cmd_jourfixe_withdraw cmd_jourfixe_statement cmd_jourfixe_post cmd_jourfixe_step
+cmd_jourfixe_report cmd_jourfixe_start cmd_jourfixe_moderators cmd_jourfixe_opt_out
+cmd_jourfixe_report_to cmd_release_show cmd_release_tick cmd_api cmd_help cmd_uuid
+""".split()
+
+# The module each handler lives in once its group has moved; every other handler is in maity.cli.
+HOMES: dict[str, str] = {}
+
+# The client's modules: a monkeypatch on one of them is checked below.
+CLIENT = re.compile(r"maity\.(?:cli|session|parser|commands\.[a-z_]+)")
+
+
+def parsers(
+    parser: argparse.ArgumentParser, path: tuple[str, ...] = ()
+) -> Iterator[tuple[tuple[str, ...], argparse.ArgumentParser]]:
+    yield path, parser
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, sub in action.choices.items():
+                yield from parsers(sub, (*path, name))
+
+
+def test_every_command_routes_to_its_handler_where_the_split_put_it() -> None:
+    routed: dict[str, Any] = {}
+    for _, parser in parsers(cli.build_parser()):
+        handler = parser.get_default("handler")
+        name = getattr(handler, "__name__", "")
+        if name.startswith("cmd_") and not handler.__module__.startswith("maity.runner"):
+            routed[name] = handler  # the runner's agents'-side ops are maity.runner's own
+    assert sorted(routed) == sorted(HANDLERS)
+    for name, handler in routed.items():
+        # TEXT_ARGS and the handler sets in cli.py compare handlers by identity.
+        assert getattr(cli, name) is handler, name
+        assert handler.__module__ == HOMES.get(name, "maity.cli"), name
+
+
+def _shown(value: Any) -> Any:
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    return repr(value)
+
+
+def _action(action: argparse.Action) -> dict[str, Any]:
+    choices = action.choices
+    return {
+        "class": type(action).__name__,
+        "option_strings": list(action.option_strings),
+        "dest": action.dest,
+        "nargs": _shown(action.nargs),
+        "const": _shown(action.const),
+        "default": _shown(action.default),
+        "type": getattr(action.type, "__name__", _shown(action.type)),
+        "choices": list(choices) if choices is not None else None,
+        "required": action.required,
+        "help": action.help,
+        "metavar": _shown(action.metavar),
+    }
+
+
+def structure() -> dict[str, Any]:
+    pages: dict[str, Any] = {}
+    for path, parser in parsers(cli.build_parser()):
+        handler = parser.get_default("handler")
+        pages[" ".join(("maity", *path))] = {
+            "prog": parser.prog,
+            "description": parser.description,
+            "epilog": parser.epilog,
+            "formatter": getattr(parser.formatter_class, "__name__", None),
+            "handler": getattr(handler, "__name__", None) if handler is not None else None,
+            "actions": [_action(a) for a in parser._actions],
+        }
+    return pages
+
+
+def test_the_parser_is_as_pinned() -> None:
+    """Every page's options, help texts, choices, defaults and handler, as at the split's base. The
+    rendered help differs between Python versions; split_check compares it against the base."""
+    now = structure()
+    if os.environ.get(WRITE_GOLDEN) == "1":
+        GOLDEN.write_text(json.dumps(now, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    pinned = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    assert sorted(now) == sorted(pinned)
+    for page, shape in pinned.items():
+        assert now[page] == shape, page
+
+
+def client_modules() -> list[str]:
+    package = SRC / "maity"
+    names = ["maity.cli"]
+    names += [f"maity.{n}" for n in ("session", "parser") if (package / f"{n}.py").is_file()]
+    for path in sorted((package / "commands").glob("*.py")):
+        if path.name != "__init__.py":
+            names.append(f"maity.commands.{path.stem}")
+    return names
+
+
+@pytest.mark.parametrize("module", client_modules())
+def test_each_module_of_the_client_imports_on_its_own(module: str) -> None:
+    """Imported first, in a fresh interpreter: no module depends on cli.py having loaded first."""
+    done = subprocess.run(
+        [sys.executable, "-c", f"import {module}"],
+        env={**os.environ, "PYTHONPATH": str(SRC)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+def patchable(module: str) -> set[str]:
+    """The names `module` binds at its top level and its own code also reads: a monkeypatch on
+    one reaches that code. A name it only re-exports (bound by an import, read nowhere in it)
+    is not among them: patching it there reaches no caller."""
+    spec = importlib.util.find_spec(module)
+    assert spec is not None and spec.origin is not None
+    tree = ast.parse(Path(spec.origin).read_text(encoding="utf-8"))
+    bound: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            bound.update(n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name))
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            bound.update((a.asname or a.name).split(".")[0] for a in node.names)
+    read = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    return bound & read
+
+
+def test_a_monkeypatch_on_the_client_reaches_the_code_it_patches() -> None:
+    """`monkeypatch.setattr(module, "name", …)` on a client module names something the module
+    binds and its own code reads, and never with raising=False: a patch of a name the module
+    only re-exports, or of one it no longer has, would test nothing."""
+    found = []
+    for path in sorted(TESTS.glob("test_*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        aliases: dict[str, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                for alias in node.names:
+                    if CLIENT.fullmatch(f"{node.module}.{alias.name}"):
+                        aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname and CLIENT.fullmatch(alias.name):
+                        aliases[alias.asname] = alias.name
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "setattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id in aliases
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+            ):
+                continue
+            module, name = aliases[node.args[0].id], node.args[1].value
+            where = f"{path.name}:{node.lineno}"
+            found.append(where)
+            assert not any(k.arg == "raising" for k in node.keywords), where
+            assert name in patchable(module), f"{where}: no code in {module} reads its {name}"
+    assert found  # the check sees the patches it is about

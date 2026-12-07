@@ -1,6 +1,6 @@
 PY ?= $(shell [ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)
 
-.PHONY: check lint format typecheck test dev lock lock-check release-build
+.PHONY: check lint format typecheck test split-check split-deps split-ranges parser-golden dev lock lock-check release-build
 
 check: lint typecheck test
 
@@ -22,6 +22,24 @@ typecheck:
 
 test:
 	$(PY) -m pytest -q
+
+# tools/split_check.py: that code moved out of src/maity/cli.py since BASE is moved unchanged,
+# with the same help and routing (`make split-check BASE=<commit>`); `split-deps` lists what each
+# top-level definition of the client's modules uses (NAMES="a b" for some), `split-ranges` the
+# lines of each definition of MODULE (maity.cli by default).
+split-check:
+	@test -n "$(BASE)" || { echo "split-check: give BASE=<commit>"; exit 2; }
+	$(PY) tools/split_check.py check $(BASE)
+
+split-deps:
+	$(PY) tools/split_check.py deps $(NAMES)
+
+split-ranges:
+	$(PY) tools/split_check.py ranges $(MODULE)
+
+# Writes tests/data/cli_parser.json, the parser's options and texts that test_cli_split pins.
+parser-golden:
+	MAITY_WRITE_PARSER_GOLDEN=1 $(PY) -m pytest -q tests/test_cli_split.py -k pinned
 
 # The tools from requirements/dev.txt with their hashes, the CLI and the runner editable without
 # build isolation (setuptools comes from the lock), as CI installs them.
