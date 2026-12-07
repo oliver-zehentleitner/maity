@@ -16,10 +16,11 @@ from contextlib import contextmanager
 import pytest
 from alembic import command
 from sqlalchemy import Connection, Engine, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from maity_hub import db
 from maity_hub.db import current_revision, make_engine, migrate
+from maity_hub.errors import driver_code
 
 KNOWN_SOURCE = "20261105120000_known_source"
 PUBLIC_STATS = "20261106180000_public_stats"
@@ -79,6 +80,7 @@ def _until(condition: Callable[[], bool], what: str) -> None:
 # looks (its timeout is longer than the test), and the migration closes the cycle with a wait
 # that begins after the hub's: so the migration finds it, in every run (tsk-ayhxy28bcnap).
 HUB_DEADLOCK_TIMEOUT = "10min"
+INSUFFICIENT_PRIVILEGE = "42501"  # the SQLSTATE of a setting refused to a role
 # Longer than every wait of the test, so only the deadlock ends the migration's first attempt.
 MIGRATE_LOCK_TIMEOUT = 120.0
 
@@ -107,11 +109,21 @@ def _migrate_beside(
                 outcome["migrate"] = error
 
         with hub.connect() as conn, gate.connect() as holder:
-            holder.execute(text(f"LOCK TABLE {held} IN ACCESS SHARE MODE"))
             transaction = conn.begin()
-            # A superuser's setting: CI's role and with_postgres.sh's are superusers, and a role
-            # that may not set it fails here, not later as the victim.
-            conn.execute(text(f"SET LOCAL deadlock_timeout = '{HUB_DEADLOCK_TIMEOUT}'"))
+            # A superuser's setting: CI's role and with_postgres.sh's are superusers. A role that
+            # may not set it (42501) cannot fix the order, so the test is skipped, before the
+            # third session holds anything and before a thread starts; any other error fails.
+            try:
+                conn.execute(text(f"SET LOCAL deadlock_timeout = '{HUB_DEADLOCK_TIMEOUT}'"))
+            except DBAPIError as error:
+                transaction.rollback()
+                if driver_code(error) != INSUFFICIENT_PRIVILEGE:
+                    raise
+                pytest.skip(
+                    "the database role may not set deadlock_timeout (it is no superuser), so"
+                    " the test cannot keep the hub's session from being the deadlock's victim"
+                )
+            holder.execute(text(f"LOCK TABLE {held} IN ACCESS SHARE MODE"))
             conn.execute(text(f"SELECT count(*) FROM {first}"))
 
             def read() -> None:
