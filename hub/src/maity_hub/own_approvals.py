@@ -43,9 +43,7 @@ def outside_agent(conn: Connection, project: Any, agent_id: str) -> bool:
     The membership is the active row, else the most recent (a reporter who has left). Trust
     and mark belong to their row: §2.3's one way out of `outside` is removal and a member's
     fresh join, which makes a new row without either (the lead's ruling of 2026-11-23)."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, agent_id)
     if owner is None:
         return True
     row = conn.execute(
@@ -93,10 +91,7 @@ def _excluded_owners(conn: Connection, card: Any) -> set[str]:
     agents = _workers(conn, card)
     if not agents:
         return set()
-    rows = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id.in_(agents))
-    ).scalars()
-    return {str(owner) for owner in rows if owner is not None}
+    return set(agent_owners.owners_of(conn, agents).values())
 
 
 def _live_account(conn: Connection, human_id: str) -> bool:
@@ -135,9 +130,7 @@ def signer_when_posted(conn: Connection, project: Any, row: Any, bridged: bool) 
         return _live_account(conn, str(row.human_id))
     if row.trust == scopes.OUTSIDE or row.joined_outside:
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, row.agent_id)
     return (
         owner is not None
         and agent_owners.owner_is_member(conn, project.id, str(owner))
@@ -171,10 +164,8 @@ def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]
     picked by the setting."""
     if outside_agent(conn, project, agent_id):
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    if owner is None or str(owner) in excluded:
+    owner = agent_owners.owner_of(conn, agent_id)
+    if owner is None or owner in excluded:
         return False
     standing = conn.execute(
         select(t.membership.c.trust, t.membership.c.role_base).where(

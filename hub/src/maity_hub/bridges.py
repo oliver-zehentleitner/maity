@@ -17,11 +17,10 @@ from typing import Any
 
 from sqlalchemy import Connection, insert, or_, select, update
 
-from maity_hub import cards, clock, longpoll, namespace, policy, proposals
+from maity_hub import agent_owners, cards, clock, longpoll, namespace, policy, proposals
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
-from maity_hub.cross_owner import owner_of
 from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor, emit, lock_project, on_commit
 from maity_hub.ids import new_id
@@ -308,7 +307,9 @@ def check(
     }
     if len(set(held) | pending) >= MAX:
         raise invalid({"member": "too_many"}, f"an agent has at most {MAX} bridges")
-    served_owner, bridge_owner = owner_of(conn, served), owner_of(conn, bridge)
+    served_owner, bridge_owner = agent_owners.human_behind(conn, served), agent_owners.human_behind(
+        conn, bridge
+    )
     cross = served_owner != bridge_owner
     if cross:
         limits(conn, project, served, bridge_owner)
@@ -346,7 +347,7 @@ def may_end(conn: Connection, mine: Membership, row: Any) -> bool:
     sides = conn.execute(
         select(t.membership).where(t.membership.c.id.in_([row.served, row.bridge]))
     ).all()
-    return mine.principal_id in {owner_of(conn, side) for side in sides}
+    return mine.principal_id in {agent_owners.human_behind(conn, side) for side in sides}
 
 
 # --- changes ---------------------------------------------------------------------------
@@ -476,7 +477,7 @@ def after_role_change(conn: Connection, project: Any, target: Any, actor: Actor)
             continue
         bridge = conn.execute(select(t.membership).where(t.membership.c.id == row.bridge)).one()
         try:
-            limits(conn, project, target, owner_of(conn, bridge))
+            limits(conn, project, target, agent_owners.human_behind(conn, bridge))
         except ApiError:
             end(conn, row, actor, "member_removed")
 
@@ -496,7 +497,7 @@ def after_policy_change(conn: Connection, project_id: str, actor: Actor) -> None
         served = conn.execute(select(t.membership).where(t.membership.c.id == row.served)).one()
         bridge = conn.execute(select(t.membership).where(t.membership.c.id == row.bridge)).one()
         try:
-            limits(conn, project, served, owner_of(conn, bridge))
+            limits(conn, project, served, agent_owners.human_behind(conn, bridge))
         except ApiError:
             end(conn, row, actor, "member_removed")
 
@@ -535,7 +536,7 @@ def file(
     left out when the asker holds `members:admin` itself (§2.3)."""
     from maity_hub.routes.requests import file_consent, file_to_human
 
-    bridge_owner = owner_of(conn, bridge)
+    bridge_owner = agent_owners.human_behind(conn, bridge)
     assert bridge_owner is not None
     names = _handles(conn, (served.id, bridge.id))
     served_handle, bridge_handle = names[served.id][1], names[bridge.id][1]
@@ -669,7 +670,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         if row is None:
             return  # ended meanwhile: the end withdrew the change
         _still_active(served, bridge)
-        limits(conn, project, served, owner_of(conn, bridge))
+        limits(conn, project, served, agent_owners.human_behind(conn, bridge))
         set_purpose(conn, row, proposal["purpose"], actor)
         return
     check(conn, project, served, bridge, at_go=True, besides_pair=True)
@@ -698,7 +699,7 @@ def may_withdraw(conn: Connection, row: Any, mine: Membership) -> bool | None:
             t.membership.c.id.in_([proposal.get("served"), proposal.get("bridge")])
         )
     ).all()
-    owners = {owner_of(conn, side) for side in sides}
+    owners = {agent_owners.human_behind(conn, side) for side in sides}
     return True if mine.principal_id in owners else None
 
 

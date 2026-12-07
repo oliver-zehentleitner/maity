@@ -350,9 +350,7 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
         return "outsider: the project is not open to outsiders' agents now"
     if blocked(conn, row.project_id, row.created_by) is not None:
         return "outsider: its creator is blocked in the project"
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, row.agent_id)
     if owner != row.created_by:
         return "outsider: its creator no longer owns the profile"
     if member is not None:
