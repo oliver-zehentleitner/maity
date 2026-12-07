@@ -230,6 +230,19 @@ class Caller:
         )
 
 
+def account_status_of(conn: Connection, caller: Caller) -> str:
+    """The calling human's `account_status`, which a session's good standing depends on
+    (§2.7.5, `sessions.good_standing`): as authentication read it with the session on this
+    call, else the account's row now. Never stored with a session, so an approval holds from
+    the account's next call on."""
+    if caller.account_status is not None:
+        return caller.account_status
+    status: str = conn.execute(
+        select(t.human.c.account_status).where(t.human.c.id == caller.principal_id)
+    ).scalar_one()
+    return status
+
+
 def _count_read(conn: Connection, facts: RequestFacts, key: str) -> None:
     """The read limit per credential (§1.7 "Reads per credential"): a `GET` or `HEAD` of the
     API counts against `key`, the credential's id or the session's hash; past the limit it is

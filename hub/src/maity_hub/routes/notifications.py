@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from maity_hub import card_watches, clock, db, longpoll, namespace, wakeups
 from maity_hub import tables as t
 from maity_hub.access import membership, reads_from_outside
-from maity_hub.auth.caller import Caller, session_alive
+from maity_hub.auth.caller import Caller, account_status_of, session_alive
 from maity_hub.deps import AnyCaller, engine_of, reader_of, settings_of, wait_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, unauthenticated
 from maity_hub.namespace import ProjectRoute
@@ -451,7 +451,9 @@ async def read_notifications(
             found = items.derive(conn, where)
             chosen = _chosen(conn, request, human_id, where, found, body)
         with engine_of(request).begin() as conn:
-            skipped = listing.mark(conn, where, found, chosen, session)
+            skipped = listing.mark(
+                conn, where, found, chosen, session, account_status=account_status_of(conn, caller)
+            )
         with _snapshot(request) as conn:
             where = items.scope(conn, human_id, settings_of(request).public_url)
             counts = listing.counts(conn, where, items.count_items(conn, where))

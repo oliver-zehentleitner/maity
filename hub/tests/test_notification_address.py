@@ -193,7 +193,9 @@ def test_a_human_without_a_password_needs_an_old_session(
         session = conn.execute(
             select(t.human_session).order_by(t.human_session.c.created_at)
         ).all()[-1]
-        human = SimpleNamespace(id=owner.id, handle="maintainer", password_hash=None)
+        human = SimpleNamespace(
+            id=owner.id, handle="maintainer", password_hash=None, account_status="active"
+        )
         status = preferences.patch(
             conn,
             step_up=lambda: None,
@@ -308,7 +310,9 @@ def test_only_a_session_in_good_standing_decides_or_replaces_a_held_change(
 ) -> None:
     owner = verified(make_client, migrated, "old@example.org")
     hub = mail_env()
-    human = SimpleNamespace(id=owner.id, handle="maintainer", password_hash=None)
+    human = SimpleNamespace(
+        id=owner.id, handle="maintainer", password_hash=None, account_status="active"
+    )
     weak = SimpleNamespace(
         public_id="hss-weak",
         method="device_code",

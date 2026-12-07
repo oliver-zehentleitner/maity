@@ -23,7 +23,7 @@ from sqlalchemy import Connection, delete, false, func, insert, or_, select, tru
 from maity_hub import admin, clock, secretbox, shared_counts, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import mail_factor, passwords, sessions, totp
-from maity_hub.auth.caller import Caller, session_expires_at
+from maity_hub.auth.caller import Caller, account_status_of, session_expires_at
 from maity_hub.auth.permitted import API, Calls
 from maity_hub.auth.sign_in_settings import second_factor_policy
 from maity_hub.chunks import slices
@@ -237,19 +237,19 @@ def gate(conn: Connection, hub: Settings, caller: Caller, method: str, path: str
     below = path.removeprefix(API)
     if current == "second_factor" and not SECOND_STEP_CALLS.admits(method, below):
         raise refused("second_factor_required", "this session owes the second factor")
-    if current == "enrolment" and _moved_call(row, method, below):
+    if current == "enrolment" and _moved_call(conn, caller, row, method, below):
         return  # a session in good standing moved into enrolment keeps "This was me" (§2.8.5)
     if current == "enrolment" and not ENROLMENT_CALLS.admits(method, below):
         raise refused("second_factor_enrolment_required", "set up the second factor first")
 
 
-def _moved_call(row: Any, method: str, path: str) -> bool:
+def _moved_call(conn: Connection, caller: Caller, row: Any, method: str, path: str) -> bool:
     """Whether the call is one a session moved into enrolment keeps (§2.8.5): only a session
     whose sign-in was complete before it was moved (a fresh enrolment sign-in is not), and
     only while it is in good standing."""
-    if not row.sign_in_complete or not sessions.good_standing(row):
+    if not row.sign_in_complete or not MOVED_ENROLMENT_CALLS.admits(method, path):
         return False
-    return MOVED_ENROLMENT_CALLS.admits(method, path)
+    return sessions.good_standing(row, account_status=account_status_of(conn, caller))
 
 
 def _session(conn: Connection, id_hash: str) -> Any:
@@ -846,7 +846,7 @@ def require_proof(conn: Connection, caller: Caller) -> Any:
         if row.password_at is None or now - row.password_at >= FRESH:
             raise refused("reauthentication_required", "give your password again first")
         return row
-    if not sessions.good_standing(row):
+    if not sessions.good_standing(row, account_status=human.account_status):
         raise refused("not_in_good_standing", "only a session in good standing may do this")
     if now - row.created_at < TRUSTED_AGE:
         raise refused("session_too_new", "this session is too new for this")
