@@ -847,7 +847,9 @@ OUTSIDE_REQUEST = "outside_request:"
 def _outside_requests(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
     """For a reader with trust `outside`, `outside_request:<id>` for each request the batch's
     request events name that it asked of its own owner, decided in one statement on the rows
-    by the shape `inbox.outside_ask` reads; nothing for any other reader."""
+    by `request_sql.outside_ask`, the SQL of `inbox.outside_ask`; nothing for any other reader."""
+    from maity_hub import request_sql  # it reads `inbox`, whose imports read this module
+
     if getattr(membership, "trust", None) != OUTSIDE or membership.agent_id is None:
         return set()
     named = {
@@ -859,21 +861,7 @@ def _outside_requests(conn: Connection, rows: Sequence[Any], membership: Any) ->
         return set()
     r = t.request.c
     found = conn.execute(
-        select(r.id).where(
-            r.id.in_(named),
-            r.personal.is_(True),
-            r.filed_by.is_(None),
-            r.to_kind == "profile_owner",
-            r.to_profile == membership.agent_id,
-            r.asked_by == membership.id,
-            r.on_behalf_of.is_(None),
-            r.proposal.is_(None),
-            r.placement_id.is_(None),
-            r.org_id.is_(None),
-            r.takeover_id.is_(None),
-            r.claim_notice.is_(None),
-            r.claim_request_id.is_(None),
-        )
+        select(r.id).where(r.id.in_(named), request_sql.outside_ask(membership))
     ).scalars()
     return {f"{OUTSIDE_REQUEST}{request_id}" for request_id in found}
 

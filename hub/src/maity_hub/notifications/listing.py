@@ -134,8 +134,11 @@ def _open_personal(conn: Connection, human_id: str) -> list[Any]:
     human, served), the profile theirs now. So an isolated or held agent's ask counts in
     `counts.inbox` alone, as its tab lists it not, and the ask of a membership since removed
     counts again once the profile joined again, as its tab lists it again by the profile
-    (tsk-7bdmppqfma8r). The shape is restated here: a change there is a change here."""
-    from maity_hub import public_members, public_people
+    (tsk-7bdmppqfma8r). The shape is `request_sql.outside_ask_shape`, the one SQL copy of
+    `inbox.outside_ask_shape`; the rest is the owner's side, which `inbox.outside_ask` (the
+    outsider's own read) has not: its asker any membership of the profile, the profile's
+    current membership (`now`, `active` true) the one the tab reads."""
+    from maity_hub import public_members, public_people, request_sql
 
     c = t.request.c
     asker = t.membership.alias("asker")
@@ -145,19 +148,11 @@ def _open_personal(conn: Connection, human_id: str) -> list[Any]:
     outside_ask = and_(
         # The owner's account served: else the members the outsider reads name no agent of theirs.
         true() if public_people.served(conn, human) else false(),
-        c.filed_by.is_(None),
-        c.to_kind == "profile_owner",
+        request_sql.outside_ask_shape(),
         asker.c.agent_id == c.to_profile,
         now.c.trust == OUTSIDE,
         public_members.agent_shown(now.c, c.to_profile),
         agent.owner_id == human_id,
-        c.on_behalf_of.is_(None),
-        c.proposal.is_(None),
-        c.placement_id.is_(None),
-        c.org_id.is_(None),
-        c.takeover_id.is_(None),
-        c.claim_notice.is_(None),
-        c.claim_request_id.is_(None),
     )
     # No join multiplies a request: `asker` and the profile by their keys, `now` by the
     # unique (project_id, agent_id, active), which holds one active membership per profile and
