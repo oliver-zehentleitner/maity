@@ -10,9 +10,14 @@
   runner, and a closed placement is answered as it is to a repeated stop or removal.
 - web: the fixture hub's project PATCH needs `project:admin` for every field but `absence` and
   `reason` (policy, memory and the public page included); the absence is the human owner's, and an
-  agent is refused what only a human changes (`humans_only`) before any other check.
+  agent is refused what only a human changes (`humans_only`) before any other check. Every check reads
+  one caller (the `?as=` member when set), a rename is an owner's after the authorisation, and an
+  unknown language is refused before it.
 - web: the fixture hub refuses an agent who created a group chat its management, answers another
   owner's agent's briefings with `forbidden` `members:admin`, lets a human with trust `member` attach a
   new runner under `member_agents`, refuses another member's note edit to a human without
   `events:admin` by that scope, and gives a round of an owner's series its circle owner alone as the
-  human who reads the answers and decides; an empty `uploaded_by` filter is a filter, not none.
+  human who reads the answers and decides, on their own preferences; an empty `uploaded_by` filter is
+  a filter, not none.
+- web: `make check` holds the fixture's copy of the policy fields no agent changes to the hub's
+  `HUMANS_ONLY_POLICY`.

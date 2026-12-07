@@ -1949,6 +1949,7 @@ HUB_SRC_FILES = {
     "scopes": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "scopes.py"),
     "admin_agents": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "admin_agents.py"),
     "middleware": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "middleware.py"),
+    "projects": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "routes", "projects.py"),
 }
 
 
@@ -2026,6 +2027,7 @@ def _excluded_roles(node):
 
 LIST_WORD = r"[a-z0-9][a-z0-9-]*"  # a word list's entry: a first segment, a slug word, a role
 SCOPE_WORD = r"[a-z0-9][a-z0-9:-]*"  # a scope, `tasks:write`
+POLICY_WORD = r"[a-z][a-z0-9_]*"  # a policy field, `spawn_requests`
 
 
 def _line_at(src, offset):
@@ -2161,7 +2163,8 @@ def check_hub_lists():
     (tsk-808exssdj9wt): the reserved first segments (paths.RESERVED_FIRST), the slug words
     (namespace.ROUTE_WORDS and paths.PROJECT_VIEWS), the built-in roles and their scopes
     (scopes._ROLE_SCOPES), the scopes trust owner and admin add and those only a human holds
-    (scopes.GOVERNANCE, scopes.HUMAN_ONLY), the roles an admin agent gives (admin_agents.AGENT_ROLES) and the paths
+    (scopes.GOVERNANCE, scopes.HUMAN_ONLY), the roles an admin agent gives (admin_agents.AGENT_ROLES), the policy
+    fields no agent changes in a project PATCH (routes/projects.HUMANS_ONLY_POLICY) and the paths
     a maintenance window lets through (middleware.MAINTENANCE_OPEN). Read as text from hub/src,
     so this stays on the standard library; compared as sets, so the order is the copy's own.
 
@@ -2244,6 +2247,11 @@ def check_hub_lists():
         scopes = hub_list("scopes", name)
         if scopes is not None:
             compare(api, api_src, name, scopes, "hub/src/maity_hub/scopes.py " + name, SCOPE_WORD)
+    # The policy fields no agent changes in a project PATCH: the fixture's _refuse_for_agents reads its copy.
+    policy = hub_list("projects", "HUMANS_ONLY_POLICY")
+    if policy is not None:
+        compare(api, api_src, "PATCH_HUMANS_ONLY_POLICY", policy,
+                "hub/src/maity_hub/routes/projects.py HUMANS_ONLY_POLICY", POLICY_WORD)
     # The paths a running window lets through, compared as text. The hub's regex is
     # `re.compile` of one string and nothing else, holding the two named exceptions at fixed
     # places: `bootstrap|` right after `health|maintenance|` (the fixture answers GET /bootstrap

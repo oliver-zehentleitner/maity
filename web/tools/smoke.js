@@ -7779,8 +7779,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("PATCH links (refused at the field)", "owner", () => A.patch(P, { links: 5 }), "invalid");
     await probe("PATCH repository", "proxy", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
     await probe("PATCH repository", "adminAgent", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
-    await probe("PATCH settings.ticker", "proxy", () => A.patch(P, { settings: { ticker: 5 } }), "forbidden:project:admin");
-    await probe("PATCH settings.language", "proxy", () => A.patch(P, { settings: { language: "xx" } }), "forbidden:project:admin");
+    // Schema-valid values (SettingsIn: ticker an object, language a known one, projects.py:404-409); an unknown
+    // language is invalid before any authorisation.
+    await probe("PATCH settings.ticker", "proxy", () => A.patch(P, { settings: { ticker: { enabled: false } } }), "forbidden:project:admin");
+    await probe("PATCH settings.language", "proxy", () => A.patch(P, { settings: { language: "de" } }), "forbidden:project:admin");
+    await probe("PATCH settings.language unknown", "proxy", () => A.patch(P, { settings: { language: "xx" } }), "invalid");
     await probe("PATCH settings.restricted_access", "proxy", () => A.patch(P, { settings: { restricted_access: { mode: "bad" } } }), "forbidden:project:admin");
     const longBriefing = { settings: { onboarding: { briefing: "x".repeat(200000) } } };
     await probe("PATCH settings.onboarding", "proxy", () => A.patch(P, longBriefing), "forbidden:project:admin");
@@ -7992,7 +7995,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await probe("an owner's series round's answers after its series is gone, not its circle owner", "owner", circleRead("jfr-scope-circle-gone"), "not_found");
       await probe("deciding in an owner's series as a human who is not its circle owner", "owner", report("jfr-scope-circle"), "forbidden:may_not_decide");
       await probe("an owner's series round's answers, as its circle owner with trust member", "auditor", circleRead("jfr-scope-circle-read-mine"), "ok");
-      await probe("deciding in an owner's series as its circle owner with trust member", "auditor", report("jfr-scope-circle-mine"), "ok");
+      // A human decides on their own preferences (triage._basis_errors, :86-87): basis.human_id is the decider.
+      const ownBasis = { decision: { outcome: "reject", reason: "My own preferences decide this.", basis: { rules_version: 1, human_id: meId, preferences_version: 0 } } };
+      await probe("deciding in an owner's series as its circle owner with trust member", "auditor", report("jfr-scope-circle-mine", ownBasis), "ok");
+      await probe("deciding in an owner's series as its circle owner on another human's preferences", "auditor", report("jfr-scope-circle-mine"), "invalid");
     } finally {
       jfx.rounds = rounds.filter((r) => !String(r.id).startsWith("jfr-scope-"));
       jfx.series = seriesWas;
@@ -8026,7 +8032,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("PATCH setup (read only)", "auditor", () => A.patch(P, { setup: { maity_badge: true } }), "invalid");
     await probe("PATCH absence", "proxy", () => A.patch(P, { absence: { until: "2027-01-04T00:00:00Z", scope: "all" } }), "forbidden");
     await probe("PATCH policy.spawn_requests", "adminAgent", () => A.patch(P, { policy: { spawn_requests: "off" }, reason: "x" }), "forbidden:humans_only");
-    await probe("PATCH settings.language", "adminAgent", () => A.patch(P, { settings: { language: "xx" } }), "forbidden:humans_only");
+    await probe("PATCH settings.language", "adminAgent", () => A.patch(P, { settings: { language: "de" } }), "forbidden:humans_only");
     // A runner enrollment attached here (runners._attach_right): without members:admin, a human with trust
     // member under policy.member_agents on (joins.require_member_rule), else forbidden members:admin.
     const enrollsWas = sf["runner-enrollments.json"].items.length;
@@ -19071,6 +19077,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "mock as an owner with trust member: their agent's role within the limits, a project role by its base; ops, one on ops, areas and another's agent refused "
     + JSON.stringify([owDocs.role_base, owDeployer.details, owNone.details]));
   win.location.search = "";
+  // The mock read ?as= when it was loaded (since 18923 the admin agent's): loaded again without it, so the
+  // cases below run as the signed-in owner, not under the last ?as= member.
+  vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
 
   // The Keep the Why commitment (docs/api.md §6.23): the policy in Settings, the Members mark, the why on a report,
   // the notification's way to the agent. Quiet where the commitment is optional.
