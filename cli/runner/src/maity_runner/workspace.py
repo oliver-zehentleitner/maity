@@ -151,6 +151,17 @@ def _no_rule_glob(path: Path) -> None:
         )
 
 
+def agents_root(root: Path, remote: str | bool = "") -> Path:
+    """The workspaces `root` as the agents' side names it: resolved here, as given on an ssh
+    host, whose path is a remote one the runner's file system knows nothing of and which the
+    configuration confines (REMOTE_PATH). `remote` is the target's `host`, or `not as_user.here`
+    where only the user is at hand; a falsy one is this machine. The one place the clone's
+    path (locate), the scratch (scratch_of), its holder and the password holder are built
+    from, and the root the sandbox deny lists and the other clones' credentials are named
+    under, so no one of them can name another root than the rest."""
+    return root if remote else root.resolve()
+
+
 def scratch_of(
     root: Path, project: str, placement_id: str, host: str = "", former: bool = False
 ) -> Path:
@@ -163,7 +174,7 @@ def scratch_of(
     runner reaches it only from the root down (scratchop)."""
     if not (TOKEN.fullmatch(project) and SCRATCH_ID.fullmatch(placement_id)):
         raise Refused("workspace_in_use", "workspace_unrecorded")
-    base = root if host else root.resolve()
+    base = agents_root(root, host)
     if former:
         path = base / project / SCRATCH / placement_id
     else:
@@ -175,7 +186,7 @@ def scratch_of(
 
 def scratch_holder_of(root: Path, host: str = "") -> Path:
     """The holder of every scratch under `root`, `<root>/.scratch` (scratch_of)."""
-    return (root if host else root.resolve()) / SCRATCH
+    return agents_root(root, host) / SCRATCH
 
 
 def uses_folder(harness_id: str) -> bool:
@@ -219,9 +230,9 @@ def locate(root: Path, project: str, clone: str, host: str = "", folder: bool = 
     tokens cannot leave it either way."""
     if not (TOKEN.fullmatch(project) and TOKEN.fullmatch(clone)):
         raise Refused("workspace_in_use", "workspace_unrecorded")
+    base = agents_root(root, host)
     if host:
-        return Workspace(root / project / clone, project, clone, host, folder)
-    base = root.resolve()
+        return Workspace(base / project / clone, project, clone, host, folder)
     path = (base / project / clone).resolve()
     if path.parent.parent != base:
         raise Refused("workspace_in_use", "workspace_unrecorded")

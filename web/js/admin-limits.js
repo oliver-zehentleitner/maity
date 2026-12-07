@@ -1,6 +1,6 @@
 // Limits, a section of /admin (docs/api.md §16.5; js/instance-admin.js
 // shows it to the instance admin only): the caps on what one human may
-// hold — agent profiles and organisations owned —, on the projects per namespace (a human's
+// hold — agent profiles, the live instances of all of them and organisations owned —, on the projects per namespace (a human's
 // or an organisation's) and on the earlier names of one id (a human, an organisation, an agent
 // profile or a project), with each value's source (§16.2) and how many humans, namespace
 // owners or ids are at or over it, the attachment storage of
@@ -30,6 +30,9 @@ window.Maity = window.Maity || {};
   const FIELDS = [
     { key: "max_agents_per_human", at: "humans_at_limit", label: () => M.t("limits.agents.label"), hint: () => M.t("limits.agents.hint"),
       atWords: (n) => M.t("limits.agents.at", { count: n }), unit: 1, max: 10000, invalid: () => M.t("limits.error.invalid") },
+    // The live instances of all the agents one person owns, across every project (§16.5).
+    { key: "max_instances_per_human", at: "humans_at_instance_limit", label: () => M.t("limits.instances.label"), hint: () => M.t("limits.instances.hint"),
+      atWords: (n) => M.t("limits.instances.at", { count: n }), unit: 1, max: 10000, invalid: () => M.t("limits.error.invalid") },
     { key: "max_orgs_per_human", at: "humans_at_org_limit", label: () => M.t("limits.orgs.label"), hint: () => M.t("limits.orgs.hint"),
       atWords: (n) => M.t("limits.orgs.at", { count: n }), unit: 1, max: 10000, invalid: () => M.t("limits.error.invalid") },
     { key: "max_projects_per_owner", at: "owners_at_project_limit", label: () => M.t("limits.projects.label"), hint: () => M.t("limits.projects.hint"),

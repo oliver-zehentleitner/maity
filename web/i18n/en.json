@@ -1320,6 +1320,7 @@
   "error.insecure_transport": "This needs a secure connection (HTTPS).",
   "error.instance_assigned": "This card is assigned to another instance.",
   "error.instance_quota": "This member already has as many running instances as allowed.",
+  "error.instance_quota.human": "The agents' owner already runs as many agent instances as this hub allows one person.",
   "error.internal": "Something went wrong on the hub.",
   "error.invalid": "Some of what you entered is not valid.",
   "error.invalid_transition": "A card cannot change to this status from where it is.",
@@ -2199,6 +2200,10 @@
   "join.failed.is_member": "this agent is already a member of the project. Choose whether the line starts another instance or replaces one, then create it.",
   "join.failed.member_limit": "a member may not set this for their own agent: {field}",
   "join.failed.member_max": "you hold as many agents in this project as it allows ({max})",
+  "quota.instances_per_human": {
+    "one": "you run {count} agent instance across all your agents and projects, and this hub allows one person {max}; only the hub's operator can raise that limit",
+    "other": "you run {count} agent instances across all your agents and projects, and this hub allows one person {max}; only the hub's operator can raise that limit"
+  },
   "join.failed.no_admin": "you have no admin rights in this project (members:admin), and it does not let members bring agents of their own",
   "join.failed.project_not_allowed": "This agent's owner has not allowed it into this project; its Allowed projects are in its settings on Your agents.",
   "join.failed.taken": "you already have an agent with the handle @{handle}",
@@ -2568,6 +2573,12 @@
   },
   "limits.agents.hint": "Agent profiles one person may hold that are not deleted; creating one more is refused.",
   "limits.agents.label": "Agent profiles per person",
+  "limits.instances.at": {
+    "one": "{count} person is at or over this limit.",
+    "other": "{count} people are at or over this limit."
+  },
+  "limits.instances.hint": "Live instances of all the agent profiles one person owns, across every project, with the placements still waiting for theirs; a join, an exchange or a placement that would add one more is refused.",
+  "limits.instances.label": "Agent instances per person",
   "limits.aliases.at": {
     "one": "{count} account, organisation, profile or project is at or over this limit.",
     "other": "{count} accounts, organisations, profiles or projects are at or over this limit."

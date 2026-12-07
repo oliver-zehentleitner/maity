@@ -9393,6 +9393,47 @@ the other head in the clone needs none of it and covers a review.
 the sandbox, for a checked-out other head under Claude Code and opencode.
 Not decided; it needs a design and a card of its own.
 
+## The workspaces root as the agents' side names it has one helper, `workspace.agents_root`
+
+**Id:** b97a3653-6bf2-4a11-8b8a-f420a3d686e6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-ev3tbfynctj9 (audit round 4, tsk-hgnbapyw7hnh), 2026-12-07; the coordinating agent's go on that card
+**Revisit when:** a target kind other than this machine and an ssh host is added, or a caller needs the root resolved on an ssh host
+
+`workspace.agents_root(root, remote)` returns `root` as given when `remote`
+is truthy (an ssh host: the target's `host`, or `not as_user.here` where only
+the user is at hand) and `root.resolve()` otherwise. It is the one place the
+expression is written. Its callers: `scratch_of`, `scratch_holder_of` and
+`locate` in `workspace`; the layout probe, the password file removal, the git
+leftovers cleanup, the scratch holder at a start, `_pg_holder`, the sandbox
+context's `workspaces` and `other_credentials` / `other_scratches` in
+`supervisor`; and the `check` lines for antigravity, codex and Claude Code in
+`commands`. The password holder and its file stay `root / scratchop.PG_HOLDER`
+at their two callers: the join is not the duplicated part.
+
+**Reason:** the clone's path and the scratch are built under the root as the
+agents' side names it, and the password file, the holder and the sandbox deny
+lists (`ctx.workspaces`, the other clones' credentials, the other scratches)
+must name that same root, or a deny names a path the session never sees. The
+expression sat inline at fourteen places, three added with #2032 and one with
+#2516; a fifteenth that forgot the ssh half would resolve a remote path on this
+machine. Where one name is built once, none of them can drift. A pure
+refactor: every caller kept its own condition's meaning (`host` and
+`as_user.here` are the same fact, `Target.host` is empty exactly where
+`AsUser.here` is true), and tests pin a local root that is a link and an ssh
+root for each caller.
+
+**Rejected alternatives:**
+- A `Target.root` property: three callers have no `Target` (`scratch_of`,
+  `locate`, `other_scratches`) and the `check` lines only an `AsUser`.
+- Moving the glob check (`_no_rule_glob`) into the helper: it applies to the
+  built scratch and clone path, not to the root, and an ssh path skips it.
+- Passing the helper `as_user` instead of a flag: `scratch_of`, `locate` and
+  `scratch_holder_of` already take the `host` string, and their callers in the
+  tests and in `operate` would change for no gain.
+
 ## `below` refuses a root whose given spelling contains a `.` or `..` component
 
 **Id:** 71b42a8f-1d61-43bc-9d4c-502f4062d87a

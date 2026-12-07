@@ -31,13 +31,15 @@ from maity_hub import (
     moderation,
     namespace,
     outsiders,
+    owner_instances,
     paths,
 )
 from maity_hub import placements as pl
 from maity_hub import tables as t
 from maity_hub.access import Membership, OutsideOwner, member_row, membership, outside_owner
 from maity_hub.auth.caller import Caller
-from maity_hub.deps import AnyCaller, engine_of
+from maity_hub.config import Settings
+from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import (
     ApiError,
     forbidden,
@@ -431,7 +433,7 @@ def create_placement(
             if missing.code != "not_found":
                 raise
             # An outsider's own agent on their own runner, as that agent's join (§3.1).
-            return _outsider_places(conn, caller, slug, body)
+            return _outsider_places(conn, caller, slug, body, settings_of(request))
         # The profile of their own a human names by id alone first, before the project, as
         # join creation, the exchange and the profile's deletion take it (§6.3): a placement
         # that admits it then counts as its use, and a deletion cannot commit between the
@@ -497,6 +499,12 @@ def create_placement(
                 adding=0 if credential_id else 1,
                 caller_id=mine.principal_id if mine.kind == "human" else None,
             )
+        if credential_id is None:
+            # Then the owner's value, across all their agents and projects (§15.5, §16.5): a
+            # placement that creates a profile (its creator's, a human with the right) or
+            # admits one included.
+            owner = named.owner_id if named is not None else mine.principal_id
+            owner_instances.refuse(conn, settings_of(request), owner, adding=1)
         values = {
             **agent_values,
             **spec,
@@ -526,7 +534,7 @@ def create_placement(
 
 
 def _outsider_places(
-    conn: Connection, caller: Caller, slug: str, body: PlacementCreate
+    conn: Connection, caller: Caller, slug: str, body: PlacementCreate, settings: Settings
 ) -> idempotency.Outcome:
     """An outsider places an agent of their own on a runner of their own (§3.1, "An
     outsider's agent on their own runner"; the contract arbiter's ruling of 2026-11-29 on
@@ -656,6 +664,8 @@ def _outsider_places(
             adding=0 if credential_id else 1,
             caller_id=human,
         )
+    if credential_id is None:  # the owner's value after the membership's (§15.5, §16.5)
+        owner_instances.refuse(conn, settings, human, adding=1)
     reservations = [(joins.OUTSIDER_JOINS_HOUR, human), (joins.OUTSIDER_JOINS_DAY, human)]
     if first:
         reservations.append((joins.OUTSIDER_FIRST_JOINS_DAY, arrival))
