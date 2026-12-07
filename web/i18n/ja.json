@@ -2374,6 +2374,7 @@
   "landing.item.tile.add": "タイルを追加",
   "landing.json.confirm_all": "エディタ内の下書き全体を、インポートしたもので置き換えますか? 保存を押すまで、何も保存されません。",
   "landing.json.confirm_page": "エディタ内の {lang} ページを、インポートしたもので置き換えますか? 保存を押すまで、何も保存されません。",
+  "landing.json.enabled_kind": "enabled は true か false である必要があります",
   "landing.json.export": "下書きをエクスポート",
   "landing.json.exported": "下書きを、JSON として上のフィールドに出力しました。",
   "landing.json.hint": "ランディングページ用にハブが受け付ける本文 (enabled、default_language、pages、footer)、または 1 言語のページ (title、description、sections) を貼り付けるか選んでください。インポートするとエディタ内の下書きが置き換えられ、ハブが確認します。保存を押すまで、何も保存されません。",

@@ -2450,6 +2450,7 @@ window.MAITY_I18N["en"] = {
   "landing.item.tile.add": "Add tile",
   "landing.json.confirm_all": "Replace the whole draft in the editor with the imported one? Nothing is saved until you press Save.",
   "landing.json.confirm_page": "Replace the {lang} page in the editor with the imported one? Nothing is saved until you press Save.",
+  "landing.json.enabled_kind": "enabled must be true or false",
   "landing.json.export": "Export the draft",
   "landing.json.exported": "The draft is in the field above, as JSON.",
   "landing.json.hint": "Paste or choose the body the hub takes for the landing page (enabled, default_language, pages, footer), or one language's page (title, description, sections). Importing replaces the draft in the editor and lets the hub check it; nothing is saved until you press Save.",

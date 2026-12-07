@@ -557,6 +557,8 @@ window.Maity = window.Maity || {};
         const whole = isObject(data) && isObject(data.pages);
         const one = isObject(data) && !whole && Array.isArray(data.sections);
         if (!whole && !one) { io.fail(M.t("jsonio.not_loaded"), { message: M.t("landing.json.shape") }); json.focus(); return false; }
+        // An enabled that is neither true nor false refuses the file before anything is asked or sent: read as on or off, it could put a page live that the file meant to keep off.
+        if (whole && "enabled" in data && typeof data.enabled !== "boolean") { io.fail(M.t("jsonio.not_loaded"), { message: M.t("landing.json.enabled_kind") }); json.focus(); return false; }
         const target = lang || "en";
         if (!window.confirm(whole ? M.t("landing.json.confirm_all") : M.t("landing.json.confirm_page", { lang: target }))) return false;
         const before = { draft, lang };
