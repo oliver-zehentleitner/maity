@@ -20,7 +20,7 @@ from maity_hub import ceilings, clock, events, limits, write_guard
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from maity_hub.errors import invalid, not_found
-from maity_hub.views import ts
+from maity_hub.views import handles_of, ts
 
 UNLIMITED = ceilings.UNLIMITED
 # The lowest value of each of the four (§6.31): a project may hold no placement and let no
@@ -98,16 +98,12 @@ def patch(
         )
 
 
-def _handles(conn: Connection, rows: dict[str, Any]) -> dict[str, str | None]:
-    """The handles of the humans who set `rows`, in one statement."""
-    ids = {row.updated_by for row in rows.values() if row.updated_by is not None}
-    if not ids:
-        return {}
-    found = conn.execute(select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(ids)))
-    return {row.id: row.handle for row in found}
+def _handles(conn: Connection, rows: dict[str, Any]) -> dict[str, str]:
+    """The handles of the humans who set `rows`, in one statement (`views.handles_of`)."""
+    return handles_of(conn, (row.updated_by for row in rows.values()))
 
 
-def _field(handles: dict[str, str | None], row: Any, value: object, source: str) -> dict[str, Any]:
+def _field(handles: dict[str, str], row: Any, value: object, source: str) -> dict[str, Any]:
     by = None
     if row is not None and row.updated_by is not None:
         by = {"kind": "human", "id": row.updated_by, "handle": handles.get(row.updated_by)}

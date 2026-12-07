@@ -123,12 +123,9 @@ def view(
 
 def handles_now(conn: Connection, rows: Sequence[Any]) -> dict[str, str]:
     """Per invitation by handle, the bound account's current handle: a rename shows."""
-    invitees = {row.invitee_id for row in rows if row.invitee_id is not None}
-    if not invitees:
-        return {}
-    current = dict(
-        conn.execute(select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(invitees))).all()
-    )
+    from maity_hub.views import handles_of
+
+    current = handles_of(conn, (row.invitee_id for row in rows))
     return {row.id: current[row.invitee_id] for row in rows if row.invitee_id in current}
 
 
