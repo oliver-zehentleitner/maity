@@ -159,6 +159,25 @@ def test_link_list_shows_what_the_hub_observed(
     assert json.loads(capsys.readouterr().out) == links
 
 
+def test_link_list_shows_the_hubs_text_cleaned(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Every field of a link is the hub's or a forge's text: an escape in any of them is shown,
+    # never sent to the terminal, and a line break cannot start a line of its own.
+    esc = chr(0x1B)
+    links = [
+        {"id": f"lnk-1{esc}[2J", "kind": "issue", "forge_url": f"https://f/{esc}]0;t",
+         "observed": {"found": True, "title": f"a\nNext: {esc}[31m", "state": "open"}},
+        {"id": "lnk-2", "kind": "url", "url": f"https://u/{esc}c", "label": f"l{esc}[1m"},
+    ]  # fmt: skip
+    fake.routes[("GET", BASE)] = lambda s: (200, {"id": "tsk-0004", "links": links})
+    assert cli.main(["link", "list", "tsk-0004"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert esc not in out
+    assert "lnk-1\\x1b[2J  issue  https://f/\\x1b]0;t  (open: a\\nNext: \\x1b[31m)" in out
+    assert "lnk-2  url  l\\x1b[1m  https://u/\\x1bc" in out
+
+
 def test_link_remove(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("DELETE", f"{BASE}/links/lnk-0007")] = lambda s: (200, {"id": "lnk-0007"})
     assert cli.main(["link", "remove", "tsk-0004", "lnk-0007"]) == cli.EXIT_OK
