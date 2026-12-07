@@ -395,6 +395,9 @@ window.Maity = window.Maity || {};
       return d;
     };
     let draft = editable(saved);
+    // The draft as the hub takes it: the body of a save, and what Export writes.
+    const bodyOf = () => ({ enabled: !!draft.enabled, default_language: draft.default_language, pages: draft.pages, footer: draft.footer,
+      variants: draft.variants, campaigns: draft.campaigns });
     let lang = draft.default_language || Object.keys(draft.pages)[0] || "en";
     // The page being edited: the main page (null) or a variant's slug.
     let which = null;
@@ -496,8 +499,7 @@ window.Maity = window.Maity || {};
         onsubmit: async (e) => {
           e.preventDefault();
           status.busy(M.t("landing.saving"));
-          const body = { enabled: !!draft.enabled, default_language: draft.default_language, pages: draft.pages, footer: draft.footer,
-            variants: draft.variants, campaigns: draft.campaigns };
+          const body = bodyOf();
           try {
             // A sensitive call (§2.8.4): the second factor asked for here when the hub wants it.
             saved = await M.stepUp.run(() => M.api.patch(LANDING, body), stepSlot, M.t("landing.save.step_up"));
@@ -549,13 +551,14 @@ window.Maity = window.Maity || {};
       hint: M.t("landing.json.hint"),
       exportLabel: M.t("landing.json.export"),
       exported: () => M.t("landing.json.exported"),
-      body: () => ({ enabled: !!draft.enabled, default_language: draft.default_language, pages: draft.pages, footer: draft.footer,
-        variants: draft.variants, campaigns: draft.campaigns }),
+      body: () => bodyOf(),
       load: async (data, io) => {
         // The body of PATCH …/landing, or one language's page.
         const whole = isObject(data) && isObject(data.pages);
         const one = isObject(data) && !whole && Array.isArray(data.sections);
         if (!whole && !one) { io.fail(M.t("jsonio.not_loaded"), { message: M.t("landing.json.shape") }); json.focus(); return false; }
+        // An enabled that is neither true nor false refuses the file before anything is asked or sent: read as on or off, it could put a page live that the file meant to keep off.
+        if (whole && "enabled" in data && typeof data.enabled !== "boolean") { io.fail(M.t("jsonio.not_loaded"), { message: M.t("landing.json.enabled_kind") }); json.focus(); return false; }
         const target = lang || "en";
         if (!window.confirm(whole ? M.t("landing.json.confirm_all") : M.t("landing.json.confirm_page", { lang: target }))) return false;
         const before = { draft, lang };
@@ -620,6 +623,15 @@ window.Maity = window.Maity || {};
     terms: { save: () => M.t("legal.terms.save"), confirm: () => M.t("legal.terms.confirm"), down: () => M.t("legal.terms.down"), saved: () => M.t("legal.terms.saved") },
   };
 
+  // Whether `langs` can be a legal page's languages (§16.7.1), for its own import and the whole
+  // site's (js/site-io.js): one to ten language tags, each with a title and a text, both strings.
+  // What they say is the hub's to check.
+  function legalShapeOk(langs) {
+    const tags = isObject(langs) ? Object.keys(langs) : [];
+    return tags.length > 0 && tags.length <= 10 && tags.every((t) => LANG.test(t) && isObject(langs[t])
+      && typeof langs[t].title === "string" && typeof langs[t].markdown === "string");
+  }
+
   function legalPage(key, label, served, current, defaultLanguage, done) {
     const status = M.statusLine();
     const errors = {};
@@ -682,12 +694,11 @@ window.Maity = window.Maity || {};
       body: () => draft,
       load: async (data, io) => {
         const langs = isObject(data) && Object.hasOwn(data, key) ? data[key] : data;
-        const tags = isObject(langs) ? Object.keys(langs) : [];
-        if (!tags.length || tags.length > 10 || !tags.every((t) => LANG.test(t) && isObject(langs[t])
-          && typeof langs[t].title === "string" && typeof langs[t].markdown === "string")) {
+        if (!legalShapeOk(langs)) {
           io.fail(M.t("jsonio.not_loaded"), { message: M.t("jsonio.legal.shape") });
           return false;
         }
+        const tags = Object.keys(langs);
         if (!window.confirm(M.t("jsonio.legal.confirm", { page: label }))) return false;
         io.busy(M.t("jsonio.checking"));
         // The hub checks it by its preview call, which stores nothing (§16.7.1).
@@ -742,6 +753,8 @@ window.Maity = window.Maity || {};
     return p;
   }
 
-  M.landing = { section, TYPES };
-  M.legal = { section: legalSection, links };
+  // SLUG and CODE are read by js/register.js when it draws, shapeOk by js/site-io.js when it checks a file:
+  // both after every script has loaded.
+  M.landing = { section, SLUG, CODE };
+  M.legal = { section: legalSection, links, shapeOk: legalShapeOk };
 })(window.Maity);

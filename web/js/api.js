@@ -1678,7 +1678,8 @@ window.Maity = window.Maity || {};
     });
   }
   // §16.7.2: at most 5 variants by slug, each {pages} as the main page's;
-  // at most 200 campaigns {code, label}, codes unique.
+  // at most 200 campaigns {code, label}, codes unique. The slug and code patterns are the hub's
+  // (landing.py VARIANT_SLUG, CAMPAIGN_CODE), written here too: the fixture loads before js/landing.js.
   function landingVariants(vs, errors) {
     if (!vs || typeof vs !== "object" || Array.isArray(vs) || Object.keys(vs).length > 5) { errors.variants = "invalid"; return; }
     const slugs = Object.keys(vs);
@@ -2926,12 +2927,15 @@ window.Maity = window.Maity || {};
         .forEach((x) => mine.push({ full_name: x.full_name, name: x.name, shared: false }));
       mine.sort((a, b) => (a.full_name < b.full_name ? -1 : 1));
       const member = !!orgRole(org);
-      if (!member && org.public_page !== "on" && !mine.length) fail(404, "not_found", "no such person or organisation", path);
-      // The switch stands in for the hub's store here: the real hub serves no
-      // organisation page yet and answers page_served false (hub/context/public-pages.md
-      // 4423561d); the fixture keeps the true branch drawn (web/context/organisations.md efe947bc).
+      // The switch stands in for the hub's store here (web/context/organisations.md efe947bc): the
+      // real hub answers page_served true while it serves the organisation's page, which is while
+      // public pages are on, the switch is on and no moderation hold stands (§6.27, §16.8;
+      // hub public_orgs.served, routes/people.py). The fixture has no instance switch, and a
+      // deleted organisation is gone from its list; a hold is `moderation`, as the other routes read it.
+      const served = org.public_page === "on" && !org.moderation;
+      if (!member && !served && !mine.length) fail(404, "not_found", "no such person or organisation", path);
       const out = Object.assign({ kind: "organisation", handle: org.handle, display_name: org.display_name, avatar_url: member ? org.avatar_url || null : null,
-        page_served: org.public_page === "on" }, listed(mine));
+        page_served: served }, listed(mine));
       // Members read each other's names, not each other's pictures (§6.10).
       if (member) out.members = (orgsData().members[org.id] || []).map((x) => ({ handle: x.handle, display_name: x.display_name, avatar_url: null, role: x.role }));
       return out;

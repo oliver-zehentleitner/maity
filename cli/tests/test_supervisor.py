@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -1265,6 +1266,195 @@ def test_a_stale_worktree_registration_without_its_working_tree_is_cleared_on_st
     assert sup.records["plc-0003"].reason is None
     assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
     assert not admin.exists()
+
+
+def test_a_killed_gits_leftovers_are_removed_on_start_and_logged(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gc killed with the last session left `gc.pid` and an empty `HEAD.lock`: the start
+    removes both before the clone check (which would refuse `HEAD.lock`), logs each with its
+    size and mtime, keeps a lock with content and names it, and the session starts
+    (gitleftovers, tsk-t21af5gdhsnz)."""
+    sup, backend, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    git = place.repo / ".git"
+    (git / "gc.pid").write_text("12 agents03")
+    (git / "HEAD.lock").write_bytes(b"")
+    (git / "index.lock").write_text("busy")  # content: kept (and a plain clone's file anyway)
+    os.utime(git / "gc.pid", (1_700_000_000, 1_700_000_000))
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert sup.records["plc-0003"].reason is None
+    assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
+    assert not (git / "gc.pid").exists() and not (git / "HEAD.lock").exists()
+    assert (git / "index.lock").read_text() == "busy"
+    when = supervisor.stamp(1_700_000_000)
+    assert f"plc-0003: removed .git/gc.pid left by a killed git (size 11, mtime {when})" in logs
+    assert any(
+        line.startswith("plc-0003: removed .git/HEAD.lock left by a killed git (size 0, mtime ")
+        for line in logs
+    )
+    assert "plc-0003: kept .git/index.lock: not_empty (4 bytes)" in logs
+
+
+def test_leftovers_are_not_touched_while_the_placement_has_a_live_session(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live session is adopted, never started: the start task does not run, so nothing in
+    its `.git` is removed while its git may be holding a lock."""
+    sup, backend, reports, _, _ = world
+    place = recorded(sup.cfg)
+    (place.repo / ".git" / "gc.pid").write_text("12 agents03")
+    (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
+    called: list[Any] = []
+    monkeypatch.setattr(AsUser, "git_leftovers", lambda self, under, repo: called.append(repo))
+    backend.live["maity_maity_agent-3"] = tmux.Session(
+        "maity_maity_agent-3", False, None, 99, "plc-0003", 1
+    )
+    sup.update([placement()])
+    sup.tick()
+    assert states(reports) == [("running", "adopted", None)]
+    assert backend.started == [] and called == []
+    assert (place.repo / ".git" / "gc.pid").exists()
+    assert (place.repo / ".git" / "HEAD.lock").exists()
+
+
+def test_a_failed_leftover_clearing_is_logged_and_the_start_goes_on_to_the_check(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ssh host's older `maity` has no `git-leftovers` op: the start logs it and goes on,
+    and the clone check names what is left."""
+    sup, backend, reports, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
+
+    def fails(self: Any, under: Any, repo: Any) -> Any:
+        raise OSError("git leftovers failed: invalid choice")
+
+    monkeypatch.setattr(AsUser, "git_leftovers", fails)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert "plc-0003: git leftovers not cleared: git leftovers failed: invalid choice" in logs
+    assert sup.records["plc-0003"].detail == "not_a_plain_clone"
+    assert not backend.started
+
+
+@pytest.mark.parametrize("given", ["link", "relative"])
+def test_a_workspaces_root_through_a_link_or_relative_still_clears_the_leftovers(
+    world: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, given: str
+) -> None:
+    """A local target's clone path is built from the resolved root (workspace.locate), so the
+    root the cleanup is anchored at is resolved as well: a configured root through a link, or
+    a relative one, still reaches the clone instead of reading it as outside the root."""
+    sup, _, _, _, logs = world
+    assert sup.cfg.local is not None
+    real = sup.cfg.local.workspaces
+    place = new_clone(sup.cfg)
+    (place.repo / ".git" / "gc.pid").write_text("1 host")
+    (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
+    if given == "link":
+        root = tmp_path / "ws-link"
+        root.symlink_to(real, target_is_directory=True)
+    else:
+        monkeypatch.chdir(real.parent)
+        root = Path(real.name)
+    target = SimpleNamespace(as_user=RUNNER, workspaces=root, host="")
+    sup._clear_git_leftovers(placement(agent=NEW), place, "agent-3", target)
+    assert not (place.repo / ".git" / "gc.pid").exists()
+    assert not (place.repo / ".git" / "HEAD.lock").exists()
+    assert not any("skipped" in line for line in logs), logs
+
+
+def test_a_failing_existence_probe_is_logged_and_the_start_goes_on(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The probe for the clone's `.git` runs on the agents' side as well (sudo, ssh): when it
+    raises, the cleanup logs one line and the start goes on to the workspace preparation."""
+    sup, backend, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    real = AsUser.exists
+    failed: list[Path] = []
+
+    def exists(self: Any, path: Path, kind: str = "-e") -> bool:
+        # The cleanup's probe is the first for `.git` as a directory; later steps of the
+        # start ask again and get the real answer.
+        if path == place.repo / ".git" and kind == "-d" and not failed:
+            failed.append(path)
+            raise OSError("probe failed\n\x1b[2Jforged")
+        return real(self, path, kind)
+
+    monkeypatch.setattr(AsUser, "exists", exists)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert "plc-0003: git leftovers not cleared: probe failed\\n\\x1b[2Jforged" in logs
+    assert sup.records["plc-0003"].reason is None
+    assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
+
+
+def test_a_forged_answer_cannot_flood_the_log(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most as many lines as there are allowed names, whatever length the list has."""
+    sup, _, _, _, logs = world
+    place = new_clone(sup.cfg)
+    many = [{"path": ".git/gc.pid", "size": 1, "mtime": 1}] * 100
+    monkeypatch.setattr(
+        AsUser, "git_leftovers", lambda self, under, repo: {"removed": many, "kept": many}
+    )
+    assert sup.cfg.local is not None
+    target = SimpleNamespace(as_user=RUNNER, workspaces=sup.cfg.local.workspaces, host="")
+    sup._clear_git_leftovers(placement(agent=NEW), place, "agent-3", target)
+    assert len([line for line in logs if "removed .git/gc.pid" in line]) == 5
+    assert len([line for line in logs if "kept .git/gc.pid" in line]) == 5
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"removed": [{"path": ".git/gc.pid", "size": 3, "mtime": 300_000_000_000}], "kept": []},
+        {"removed": [{"path": ".git/gc.pid", "size": 3, "mtime": -(10**18)}], "kept": []},
+        {"removed": [{"path": ".git/gc.pid", "size": True, "mtime": True}], "kept": []},
+        {"removed": 7, "kept": "x"},
+        {"removed": [None, 3, "x"], "kept": [[1]]},
+        {"removed": [{"path": ".git/gc.pid\n2026 plc-0004: forged", "size": 1, "mtime": 1}]},
+        {"kept": [{"path": ".git/HEAD.lock", "why": "\x1b[31mred\nforged", "size": "9"}]},
+        {"skipped": "link\nplc-0004: forged"},
+        ["not", "a", "dict"],
+        RuntimeError("boom\nplc-0004: forged \x1b[2J"),
+    ],
+    ids=["mtime-far", "mtime-negative", "bools", "not-lists", "not-dicts", "path-newline",
+         "why-ansi", "skipped-newline", "not-a-dict", "raises"],
+)  # fmt: skip
+def test_an_untrusted_leftovers_answer_never_fails_the_start_or_forges_a_log_line(
+    world: Any, monkeypatch: pytest.MonkeyPatch, answer: Any
+) -> None:
+    """What the agents' side answers (an mtime the agent set, JSON from another user or an ssh
+    host) is checked field by field: the start goes on, and only allowed paths, ints and the
+    fixed codes reach the log; no newline or escape gets through."""
+    sup, backend, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    new_clone(sup.cfg)
+
+    def returns(self: Any, under: Any, repo: Any) -> Any:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(AsUser, "git_leftovers", returns)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert sup.records["plc-0003"].reason is None
+    assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
+    for line in logs:
+        assert "\n" not in line and "\x1b" not in line, line
+        assert "forged" not in line or "\\n" in line, line  # only ever escaped
+    mine = [line for line in logs if "git" in line and "plc-0003" in line]
+    assert not any("plc-0004: forged" in line and "\\n" not in line for line in mine)
 
 
 def test_a_foreign_workspace_with_a_leftover_is_refused_before_pruning(

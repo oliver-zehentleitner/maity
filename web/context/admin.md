@@ -238,6 +238,39 @@ new section type. Drawing inside try/catch and restoring the draft
 afterwards: it would hide real drawing bugs and leave a half-built
 editor behind.
 
+## The landing editor's import refuses an enabled that is not true or false, before it asks or calls
+
+**Id:** eb8d82ac-b83d-4708-b1e5-f3578469803e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on the card tsk-6yr82sew83fg, 2026-12-07 (refuse with a clear message, the file stays unloaded; the reason below is the one given with it), from item 67 of the analysis on tsk-qakd8fczebba; the coordinator's word on the same card, 2026-12-07, for the place in the flow and the sentence
+**Revisit when:** the landing setting gets another field that is true or false, or the editor's import takes over the whole site's check
+**See:** admin.md#the-landing-page-is-imported-and-exported-as-json-in-its-editor-an-import-is-checked-by-the-preview-call-and-saved-only-by-save — c174a492-2691-4887-9507-e1ba2e805a1f — as of 2026-12-07
+**See:** admin.md#the-whole-site-is-one-json-maity-site1-checked-part-by-part-and-saved-in-turn-by-the-dashboard — 3b7c4d67-90b2-497a-9dd7-1f7a7ddfb7bd — as of 2026-12-07
+
+A whole landing body whose `enabled` is there and is neither `true` nor
+`false` is not loaded into the editor: "Not loaded: enabled must be true
+or false", said in the import's own line, before the question that
+replaces the draft and before the preview call. The draft, the language
+and the page shown stay as they were. `true` and `false` load as before,
+a body without the key keeps the editor's value, and one language's page
+has no such key. The refusal for a footer, variants or campaigns of the
+wrong kind stays where it was, after the question and the check.
+
+**Reason:** a file that means off could go live through a careless Save:
+the editor read the value as on or off, so `"false"` or `"no"` became on.
+The editor turned the value into true or false before a save, so the
+hub's own refusal of a wrong kind never applied, and the preview call
+ignores `enabled` (§16.7). The whole site's import already refuses the
+same value for the same field. The kind of a value is known from the
+file alone, so nothing has to be asked or sent first.
+
+**Rejected alternative:** reading it by truthiness, as before: the one
+field that decides whether visitors see the page would take its value
+from a slip in the file. The words of the other wrong-kind refusal,
+which name the footer, variants and campaigns: untrue for this field.
+
 ## Landing variants are edited one at a time in the landing editor; campaigns sit beside the privacy hint, their counts in Statistics
 
 **Id:** 43d9837f-64fd-44d8-9527-1e590092ad38

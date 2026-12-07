@@ -2405,6 +2405,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "landing.item.tile.add": "添加图块",
   "landing.json.confirm_all": "用导入的内容替换编辑器中的整份草稿？在你按“保存”之前不会保存任何内容。",
   "landing.json.confirm_page": "用导入的内容替换编辑器中的 {lang} 页面？在你按“保存”之前不会保存任何内容。",
+  "landing.json.enabled_kind": "enabled 必须是 true 或 false",
   "landing.json.export": "导出草稿",
   "landing.json.exported": "草稿已以 JSON 形式放在上方的字段中。",
   "landing.json.hint": "粘贴或选择 hub 接受的落地页内容（enabled、default_language、pages、footer），或某一种语言的页面（title、description、sections）。导入会替换编辑器中的草稿并让 hub 检查；在你按“保存”之前不会保存任何内容。",

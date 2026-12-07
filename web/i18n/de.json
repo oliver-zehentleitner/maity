@@ -2419,6 +2419,7 @@
   "landing.item.tile.add": "Kachel hinzufügen",
   "landing.json.confirm_all": "Den ganzen Entwurf im Editor durch den importierten ersetzen? Nichts wird gespeichert, bis du auf Speichern drückst.",
   "landing.json.confirm_page": "Die Seite {lang} im Editor durch die importierte ersetzen? Nichts wird gespeichert, bis du auf Speichern drückst.",
+  "landing.json.enabled_kind": "enabled muss true oder false sein",
   "landing.json.export": "Entwurf exportieren",
   "landing.json.exported": "Der Entwurf steht oben im Feld, als JSON.",
   "landing.json.hint": "Füge den Body, den der Hub für die Startseite annimmt (enabled, default_language, pages, footer), oder die Seite einer Sprache (title, description, sections) ein oder wähle ihn aus. Der Import ersetzt den Entwurf im Editor und lässt den Hub ihn prüfen; nichts wird gespeichert, bis du auf Speichern drückst.",
