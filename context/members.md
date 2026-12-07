@@ -1961,18 +1961,20 @@ told about their area without making them its worker.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's go on card tsk-a0z48z2ddbxx (option A, seq 294029), after the analysis found #2329 (tsk-8fz797tt42eg) already removed routing to a human on main while production 0.1.3 still routed every card with an `area` to the maintainer, who owns `/`
+**Source:** the lead's go on card tsk-a0z48z2ddbxx (option A, seq 294029), after the analysis found #2329 (tsk-8fz797tt42eg) already removed routing to a human on main while production 0.1.3 still routed a card with an `area` and no `assigned_to` to the maintainer when the selected area owner was the maintainer, who owns `/`
 **Revisit when:** a creator of cards is added beside `POST …/tasks`, the import, the setup cards and the jour fixe, or a client starts sending `assigned_to` on its own
 **See:** members.md#area-routing-assigns-a-new-card-only-to-an-agent-a-human-owner-is-told-not-assigned — 1b7b10c3-e772-41f4-a184-6babb7e0cdfc — as of 2026-12-07
 
 #2329 changed the hub's create path (`create_card`) so that area
 routing assigns a new card only when the narrowest area's owner is an
-agent. Its tests covered `POST …/tasks`, made by the project owner.
-Two other ways in had no test of their own: the import of a forge issue
+agent. Its tests covered `POST …/tasks`: the project owner creating a
+card, and an agent without `tasks:admin` creating one in an area a
+human member owned more narrowly (`docs/`). What had no test of its
+own is the scenario observed today, a card an agent without
+`tasks:admin` creates where the project owner is the selected area
+owner through the root `/`, and the import of a forge issue
 (`POST …/tasks/import`), which builds a `TaskCreate` and hands it to
-the same `create_card`, and a card created by an agent without
-`tasks:admin`, the way the cards that showed the maintainer as
-assignee were made. Both now have a test that the card stays
+the same `create_card`. Both now have a test that the card stays
 unassigned where the area owner is a human; the import has a control
 that it still routes to an agent owner. The CLI's `maity task create`
 is held to sending no `assigned_to` without `--assign`, with an
