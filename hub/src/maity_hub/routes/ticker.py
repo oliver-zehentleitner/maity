@@ -230,6 +230,11 @@ def _since(raw: str | None) -> datetime | None:
         since = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         raise invalid({"since": "invalid"}) from None
+    # A date alone with an offset-like suffix (`2026-10-22Z`, `2026-10-22+02:00`) passes the
+    # suffix test, and `fromisoformat` reads the sign as the separator: a naive time, which
+    # `in_utc` and the comparison with the items' times cannot take.
+    if since.tzinfo is None:
+        raise invalid({"since": "invalid"}, "since needs an offset")
     # Only compared in Python, which takes it, but refused as every other time input is (§1.1).
     if in_utc(since) is None:
         raise invalid({"since": "out_of_range"}, OUT_OF_RANGE)

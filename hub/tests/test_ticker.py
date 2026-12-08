@@ -465,6 +465,19 @@ def test_a_since_outside_the_years_1_to_9999_in_utc_is_out_of_range(
     assert plain.json()["error"]["details"]["fields"] == {"since": "invalid"}
 
 
+@pytest.mark.parametrize(
+    "since", ["0001-01-01Z", "0001-01-01%2B02:00", "9999-12-31Z", "9999-12-31-02:00", "2026-10-22Z"]
+)
+def test_a_since_without_a_time_is_invalid_never_a_500(owner: flow.Human, since: str) -> None:
+    """A date with an offset-like suffix parses as a naive date-time (the sign is read as the
+    separator): it has no zone, so it is `invalid` like any `since` without one (§17.9)."""
+    refused = owner.get(f"/projects/maintainer/maity/ticker?since={since}")
+    assert (refused.status_code, refused.json()["error"]["details"]["fields"]) == (
+        400,
+        {"since": "invalid"},
+    )
+
+
 # --- §17.2, §17.3, §17.5 the hub's decisions ---------------------------------------------
 
 
