@@ -40,7 +40,7 @@ since agents need `maity join` but not the runner.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08; the coordinator's round 3 order after reviews 295291 and 295309 (the remote as git prints it, not stripped), 2026-12-08
+**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08; the coordinator's round 3 order after reviews 295291 and 295309 (the remote as git prints it, not stripped), and its round 4 order after reviews 295421 and 295408 (read as bytes, no newline translation), 2026-12-08
 **Revisit when:** the runner is to clone a repository whose path is not `owner/name` (the hub stores nested groups off github.com), or owners ask for a narrower glob
 
 `limits.repositories` accepts `host/owner/name` and one wildcard form,
@@ -94,7 +94,13 @@ their case.
   it from git so: `git remote get-url` loses only the one newline that
   ends the record, the configured URLs are read NUL-separated
   (`git config -z`), and a remote that is empty or only whitespace is
-  reported as a mismatch, not skipped. Only a configuration entry
+  reported as a mismatch, not skipped. Both are read as bytes, not as
+  text: text mode turns a CR and a CRLF into an LF, which would hide a CR
+  at the end of a value behind the record's own newline. Only these two
+  reads are raw; other callers keep text. A CR is a control character, so a
+  remote with one anywhere names no repository, and so does one that is not
+  valid UTF-8 (its bad bytes are carried as lone surrogates, which the
+  grammar refuses, never replaced by another character). Only a configuration entry
   (`parse`, `problem`, `normalise_repository`) has the whitespace around it
   dropped first, as the runner has always taken its entries; whitespace
   inside an entry is refused. A bracketed IPv6 host stays a host in the
@@ -165,6 +171,13 @@ reading is in doubt must not match anything.
   the report (the third version, reviews 295291 and 295309): a clone whose
   remote had whitespace around it matched in the join and the report while
   the runner refused it.
+- Reading git's output in text mode for these two values (the fourth
+  version, reviews 295421 and 295408): universal newlines turned CRLF and a
+  lone CR into LF before the single record newline was removed, so a
+  remote ending in a CR could match. Changing every caller to bytes was not
+  needed and was left alone.
+- Decoding with `errors="replace"` for a value git holds: two different
+  bad bytes would become the same character and compare equal.
 - Refusing whitespace around configuration entries too: the runner has
   always taken them and a TOML string may carry it; the entry is the
   operator's text, not a value git reads.

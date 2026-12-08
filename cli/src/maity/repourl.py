@@ -48,7 +48,9 @@ from dataclasses import dataclass
 
 # What no repository holds and what a URL parser and git could read differently: whitespace
 # and control characters (urlsplit deletes tab, CR and LF), `?`, `#`, a backslash, `%`.
-_AMBIGUOUS = re.compile(r"[\s\x00-\x1f\x7f?#\\%]")
+# `\ud800-\udfff`: a byte that was not UTF-8, as `surrogateescape` carries it, so that the value
+# names no repository (it is never replaced by another character).
+_AMBIGUOUS = re.compile(r"[\s\x00-\x1f\x7f?#\\%\ud800-\udfff]")
 _SCHEME_URL = re.compile(r"\A([A-Za-z][A-Za-z0-9+.-]*)://")
 # git's `helper::address` form (transport.c: a run of scheme characters, maybe none, then
 # `::`): a remote helper, never a host, whatever follows.

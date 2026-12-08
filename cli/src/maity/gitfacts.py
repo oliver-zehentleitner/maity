@@ -84,15 +84,31 @@ def _git(cwd: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def _run_git_raw(cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    """`_run_git` with the output as the bytes git wrote: no newline translation (a CR or a
+    CRLF in a value stays), no decoding yet."""
+    try:
+        return proc.git(cwd, *args, raw=True)
+    except proc.ToolError as exc:
+        raise FactsError(str(exc)) from exc
+
+
+def _decode(data: bytes) -> str:
+    """A value git printed, as text. Bytes that are not UTF-8 become lone surrogates, which
+    `maity.repourl` refuses: such a value names no repository, and is not changed into another
+    one (a replacement character would let two different values compare equal)."""
+    return data.decode("utf-8", errors="surrogateescape")
+
+
 def _git_value(cwd: Path, *args: str) -> str | None:
-    """The one value a git command prints, as git holds it: only the single newline that ends
-    the record is removed, never spaces, tabs or a newline that is part of the value. None
+    """The one value a git command prints, as git holds it: only the single LF that ends the
+    record is removed, never spaces, tabs, a CR or a newline that is part of the value. None
     when the command fails."""
-    result = _run_git(cwd, *args)
+    result = _run_git_raw(cwd, *args)
     if result.returncode != 0:
         return None
     out = result.stdout
-    return out[:-1] if out.endswith("\n") else out
+    return _decode(out[:-1] if out.endswith(b"\n") else out)
 
 
 # What a failed git or gh command is said to be while a proxy that carries credentials is set:
@@ -226,10 +242,10 @@ def _remote_url(cwd: Path, remote: str) -> str:
     remote, which is then the remote itself. Every configured URL is checked before git is
     asked (`_check_upstream`)."""
     # NUL ends each value (`-z`): a value with a newline or spaces around it stays as written.
-    result = _run_git(cwd, "config", "-z", "--get-all", f"remote.{remote}.url")
-    if result.returncode != 0 or "\0" not in result.stdout:
+    result = _run_git_raw(cwd, "config", "-z", "--get-all", f"remote.{remote}.url")
+    if result.returncode != 0 or b"\0" not in result.stdout:
         return remote
-    return result.stdout.partition("\0")[0]
+    return _decode(result.stdout.partition(b"\0")[0])
 
 
 def _parent_repository(cwd: Path, remote: str) -> str | None:

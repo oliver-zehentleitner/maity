@@ -45,6 +45,11 @@ PADDED = [
     pytest.param(EXPECTED + " ", id="trailing-space"),
     pytest.param("\t" + EXPECTED, id="leading-tab"),
     pytest.param(EXPECTED + "\n", id="trailing-newline"),
+    pytest.param(EXPECTED + "\r", id="trailing-cr"),
+    pytest.param(EXPECTED + "\r\n", id="trailing-crlf"),
+    pytest.param("https://github.com/acme\r/widget", id="cr-inside"),
+    pytest.param("\r" + EXPECTED, id="leading-cr"),
+    pytest.param("\r", id="only-a-cr"),
     pytest.param(" ", id="only-a-space"),
     pytest.param("\n", id="only-a-newline"),
 ]
@@ -79,6 +84,37 @@ def test_the_reports_remote_url_is_read_as_configured(clone: Path, url: str) -> 
     assert gitfacts._remote_url(clone, "origin") == url
     assert gitfacts.remote_host(gitfacts._remote_url(clone, "origin")) is None
     assert gitfacts.gh_repository(gitfacts._remote_url(clone, "origin")) is None
+
+
+def test_a_cr_ending_the_upstream_is_not_hidden_by_the_origin(clone: Path) -> None:
+    """A CR at the end of a value is no part of git's record terminator: it stays, so the
+    upstream is a mismatch, not the expected URL with its CR dropped."""
+    git(clone, "remote", "add", "upstream", EXPECTED)
+    _set_remote(clone, "upstream", EXPECTED + "\r")
+    assert gitfacts.repository_mismatch(clone, EXPECTED) == "upstream"
+
+
+def test_a_cr_inside_the_first_of_several_configured_urls_stays(clone: Path) -> None:
+    first = "https://github.com/a\rcme/widget"
+    _set_remote(clone, "origin", first)
+    git(clone, "config", "--add", "remote.origin.url", EXPECTED)
+    assert gitfacts._remote_url(clone, "origin") == first
+    assert gitfacts.remote_host(first) is None
+
+
+def test_a_remote_that_is_not_utf8_names_no_repository(clone: Path) -> None:
+    """The bytes git holds are decoded strictly in effect: a byte that is not UTF-8 is not
+    replaced by a character, the value names no repository and equals no other."""
+    _set_remote(clone, "origin", EXPECTED)
+    config = clone / ".git" / "config"
+    data = config.read_bytes()
+    assert EXPECTED.encode() in data
+    config.write_bytes(data.replace(EXPECTED.encode(), EXPECTED.encode() + b"\xff"))
+    assert gitfacts.repository_mismatch(clone, EXPECTED) == "origin"
+    url = gitfacts._remote_url(clone, "origin")
+    assert url.startswith(EXPECTED) and url != EXPECTED
+    assert gitfacts.remote_host(url) is None
+    assert gitfacts.gh_repository(url) is None
 
 
 def test_the_first_configured_url_is_read_whole(clone: Path) -> None:
