@@ -19,12 +19,14 @@ that is only `.git` or `*.git`). The user is dropped, the port is kept: `host:22
 is removed, so an empty segment stays empty and is refused by `problem` or compares unequal.
 
 Both readers check the syntax before they normalise and fail closed: a value that two readers
-could take for two repositories names no repository (None). That is a value with whitespace,
-a control character, `?`, `#`, `\\` or `%` anywhere; a `://` that does not start a URL of a
-known transport (http, https, ssh, git, git+ssh, ssh+git); git's `transport::address` helper
-form; a user with a character outside RFC 3986's user info or more than one `@`, and an `@`
-in the path of the scp or bare form; a host that is not a name of ASCII letters, digits, `.`,
-`_` and `-` or a valid bracketed IPv6 address; a port that is not 1 to 65535 in ASCII digits.
+could take for two repositories names no repository (None). `parse` drops whitespace around a
+configuration entry first; `remote` reads the remote raw. Then it is a value with whitespace, a
+control character, `?`, `#`, `\\` or `%` anywhere; a `://` that does not start a URL of a known
+transport (http, https, ssh, git, git+ssh, ssh+git); git's `transport::address` helper form,
+wherever it would be read (before an IPv6 host too); a user with a character outside RFC 3986's
+user info or more than one `@`, and an `@` in the path of the scp or bare form or a `:` in the
+user of the scp form; a host that is not a name of ASCII letters, digits, `.`, `_` and `-` or a
+valid bracketed IPv6 address; a port that is not 1 to 65535 in ASCII digits.
 A URL is read by `urllib.parse.urlsplit` as well, and a host or port it reads differently
 names no repository either.
 
@@ -48,6 +50,9 @@ from dataclasses import dataclass
 # and control characters (urlsplit deletes tab, CR and LF), `?`, `#`, a backslash, `%`.
 _AMBIGUOUS = re.compile(r"[\s\x00-\x1f\x7f?#\\%]")
 _SCHEME_URL = re.compile(r"\A([A-Za-z][A-Za-z0-9+.-]*)://")
+# git's `helper::address` form (transport.c: a run of scheme characters, maybe none, then
+# `::`): a remote helper, never a host, whatever follows.
+_HELPER = re.compile(r"\A[A-Za-z0-9+.-]*::")
 _TRANSPORTS = frozenset({"http", "https", "ssh", "git", "git+ssh", "ssh+git"})
 _DRIVE = re.compile(r"\A[A-Za-z]:[\\/]")
 _PORT = re.compile(r"[0-9]{1,5}")
@@ -176,10 +181,15 @@ def _url(value: str) -> Repo | None:
 def _scp(value: str) -> tuple[str, str] | None:
     """`(host, path)` of git's scp form `[user@]host:path` (an IPv6 host in brackets), or None
     when `value` is not that form: no `:` before the first `/`, git's `transport::address`
-    helper form, or a malformed user or host. The host part ends at the first `:` (after the
-    `]` of an IPv6 host); the path is everything after it."""
+    helper form (refused before any branch, so before an IPv6 host too), a `:` in the user, or
+    a malformed user or host. The host part ends at the first `:` (after the `]` of an IPv6
+    host); the path is everything after it."""
+    if _HELPER.match(value):
+        return None  # `transport::address`, a remote helper, not a host
     bracket = value.find("[")
     if bracket != -1 and (bracket == 0 or value[bracket - 1] == "@"):
+        if ":" in value[:bracket]:
+            return None  # a `:` before the host: as in the name form, no user takes one
         end = value.find("]", bracket)
         if end == -1 or value[end + 1 : end + 2] != ":":
             return None
@@ -201,12 +211,14 @@ def _scp(value: str) -> tuple[str, str] | None:
 
 
 def _checked(value: str) -> str | None:
-    """`value` stripped, or None when it is empty or ambiguous before any form is read: a
-    character in `_AMBIGUOUS`, or a `://` that does not start a URL."""
-    value = value.strip()
+    """`value`, or None when it is empty or ambiguous before any form is read: a character in
+    `_AMBIGUOUS` (whitespace at either end too), a `://` that does not start a URL, or git's
+    `helper::address` form."""
     if not value or _AMBIGUOUS.search(value):
         return None
     if "://" in value and not _SCHEME_URL.match(value):
+        return None
+    if _HELPER.match(value):
         return None
     return value
 
@@ -215,8 +227,9 @@ def parse(value: str) -> Repo | None:
     """The repository a runner configuration entry or a project's repository URL names, or
     None (a local path, a malformed or ambiguous value). Reads a URL, the scp form, with
     `host:2222/o/n` as port 2222 when two path segments or more follow the digits, and the
-    bare `[user@]host[:port]/path`."""
-    text = _checked(value)
+    bare `[user@]host[:port]/path`. Whitespace around an entry is dropped first, as the
+    runner has always taken its entries (a TOML string may carry it); inside it is refused."""
+    text = _checked(value.strip())
     if text is None:
         return None
     if _SCHEME_URL.match(text):
@@ -246,7 +259,8 @@ def remote(value: str) -> Repo | None:
     """The repository a Git remote names, read by its transport as git reads it, or None (a
     local path, a bare `host/path`, a transport helper, a malformed or ambiguous value). In
     the scp form the path is everything after the colon: `git@host:2222/o/n` is path
-    `2222/o/n` on the default port."""
+    `2222/o/n` on the default port. The remote is read raw, as git holds it: whitespace or a
+    newline around it is no part of a repository, so such a remote names none."""
     text = _checked(value)
     if text is None:
         return None

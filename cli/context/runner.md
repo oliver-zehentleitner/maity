@@ -40,7 +40,7 @@ since agents need `maity join` but not the runner.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08
+**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08
 **Revisit when:** the runner is to clone a repository whose path is not `owner/name` (the hub stores nested groups off github.com), or owners ask for a narrower glob
 
 `limits.repositories` accepts `host/owner/name` and one wildcard form,
@@ -75,16 +75,26 @@ their case.
   be read as two repositories names none (fails closed): whitespace or a
   control character, `?`, `#`, a backslash or `%` anywhere; a `://` that
   does not start a URL of a known transport (http, https, ssh, git,
-  git+ssh, ssh+git); git's `transport::address` helper form; a user with a
-  character outside RFC 3986's user info or more than one `@`, and an `@`
-  in the path of the scp or bare form; a host that
-  is not a name of ASCII letters, digits, `.`, `_` and `-` or a valid
+  git+ssh, ssh+git); git's `transport::address` helper form, refused
+  before any form is read, so also where a bracketed IPv6 host follows it;
+  a user with a character outside RFC 3986's user info or more than one
+  `@`, an `@` in the path of the scp or bare form, a `:` in the user of the
+  scp form; a host that is not a name of ASCII letters, digits, `.`, `_` and `-` or a valid
   bracketed IPv6 address; a port that is not 1 to 65535 in ASCII digits
   (matched whole, `\Z` and `fullmatch`, since `$` also matches before a
   trailing newline). A URL is also read by `urllib.parse.urlsplit`, and a
   host or port it reads differently names no repository. A remote that
   names none is a mismatch for the join's check and for the clone's
-  origin, unless it is the same text.
+  origin, unless it is the same raw text.
+- A Git remote is read raw, as git holds it, and compared raw: whitespace
+  or a newline at either end is whitespace "anywhere", so such a remote
+  names no repository and equals only its own exact text; nothing strips
+  it first, neither the reader nor the exact-text comparison of the
+  clone's origin nor the join's fallback key. Only a configuration entry
+  (`parse`, `problem`, `normalise_repository`) has the whitespace around it
+  dropped first, as the runner has always taken its entries; whitespace
+  inside an entry is refused. A bracketed IPv6 host stays a host in the
+  scp form (`git@[2001:db8::1]:o/n`).
 - No other `/` is removed and no segments are merged: `o/n/.git`,
   `o/n//`, `//o/n` and `o/*.git` keep their empty or extra segments and
   are refused, as the hub refuses an empty segment and an empty last name
@@ -141,6 +151,15 @@ reading is in doubt must not match anything.
 - Stripping every leading and trailing `/` around `.git`: it merged
   segments (`o/n/.git` into `o/n`), cleaning a malformed path into another
   repository.
+- Stripping a remote before reading or comparing it (the second version,
+  review 295179): two different raw remotes then compared equal, and the
+  key named a repository for a value git holds otherwise.
+- Checking for the helper form only in the branch for a host name (the
+  second version, review 295211): a helper form with a bracketed IPv6 host
+  took the other branch and read as an ssh repository.
+- Refusing whitespace around configuration entries too: the runner has
+  always taken them and a TOML string may carry it; the entry is the
+  operator's text, not a value git reads.
 
 ## `pair` reads only `[hub]` of an existing file and refuses before sending
 

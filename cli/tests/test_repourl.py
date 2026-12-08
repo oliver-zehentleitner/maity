@@ -133,6 +133,23 @@ TABLE: list[tuple[str, str | None, str | None, str | None]] = [
     ("../o/n", None, None, None),
     ("./team/project", None, None, None),
     ("~/team/project", None, None, None),
+    # a Git remote is read as git has it, raw: whitespace or a newline around it names no
+    # repository (a configuration entry may carry surrounding spaces, as TOML holds them)
+    (" https://github.com/o/n", "github.com/o/n", None, None),
+    ("https://github.com/o/n\n", "github.com/o/n", None, None),
+    ("git@github.com:o/n ", "github.com/o/n", None, None),
+    ("\tgit@github.com:o/n", "github.com/o/n", None, None),
+    # git's `helper::address` form names no repository in any position, a bracketed IPv6
+    # host after it included; a bracketed IPv6 host in the scp form stays a host
+    ("ext::sh@[::1]:o/n", None, None, None),
+    ("http::user@[::1]:o/n", None, None, None),
+    ("foo::git@[2001:db8::1]:o/n", None, None, None),
+    ("::git@[::1]:o/n", None, None, None),
+    ("ext::git@github.com:o/n", None, None, None),
+    ("user:x@[::1]:o/n", None, None, None),
+    ("git@[2001:db8::1]:o/n", "[2001:db8::1]/o/n", "[2001:db8::1]/o/n", "2001:db8::1"),
+    ("git@[2001:DB8::1]:o/n.git", "[2001:db8::1]/o/n", "[2001:db8::1]/o/n", "2001:db8::1"),
+    ("[::1]:o/n", "[::1]/o/n", "[::1]/o/n", "::1"),
 ]
 
 
@@ -144,7 +161,7 @@ def test_the_wrappers_read_a_repository_by_one_grammar(
     assert config.normalise_repository(value) == (entry if entry is not None else value.strip())
     assert repourl.remote_key(value) == remote
     where, _, path = (remote or "").partition("/")
-    assert gitfacts.repository_key(value) == ((where, path) if remote else ("", value.strip()))
+    assert gitfacts.repository_key(value) == ((where, path) if remote else ("", value))
     assert gitfacts.remote_host(value) == host
 
 
@@ -236,3 +253,34 @@ def test_the_clone_origin_is_compared_as_a_git_remote() -> None:
     assert not workspace.same_origin("https://a@b@github.com/o/n", project)
     assert not workspace.same_origin("/srv/git/x://github.com/o/n", project)
     assert not workspace.same_origin("github.com/o/n", project)  # a local path to git
+
+
+def test_a_remote_with_surrounding_whitespace_matches_nothing_else() -> None:
+    """A remote is compared as git holds it, raw: a space or a newline around a valid remote,
+    or around a local path, makes it a value that names no repository and equals only its
+    own exact text."""
+    project = "https://github.com/o/n"
+    for padded in (" " + project, project + "\n", "\t" + project, project + " "):
+        assert workspace.same_origin(padded, padded)
+        assert not workspace.same_origin(padded, project)
+        assert not workspace.same_origin(project, padded)
+        assert gitfacts.repository_key(padded) == ("", padded)
+        assert gitfacts.repository_key(padded) != gitfacts.repository_key(project)
+        assert gitfacts.remote_host(padded) is None
+    local = "/srv/git/n"
+    for other in (local + " ", " " + local, local + "\n"):
+        assert not workspace.same_origin(other, local)
+        assert not workspace.same_origin(local, other)
+        assert gitfacts.repository_key(other) != gitfacts.repository_key(local)
+
+
+def test_a_remote_helper_names_no_repository_in_any_position() -> None:
+    """git's `helper::address` form is a transport helper, not a host, also where a bracketed
+    IPv6 host follows; it never matches the repository on that host."""
+    for helper in ("ext::sh@[::1]:o/n", "http::user@[::1]:o/n", "foo::git@[::1]:o/n"):
+        assert repourl.remote(helper) is None
+        assert repourl.parse(helper) is None
+        assert repourl.problem(helper) is not None
+        assert not workspace.same_origin(helper, "https://[::1]/o/n")
+        assert not workspace.same_origin(helper, "ssh://git@[::1]/o/n")
+    assert workspace.same_origin("git@[::1]:o/n", "ssh://git@[::1]/o/n")

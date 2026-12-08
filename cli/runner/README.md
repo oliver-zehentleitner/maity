@@ -121,7 +121,10 @@ the same normalisation: scheme and user dropped, one trailing `/` and one
 entry may also be written as an https or ssh URL or in git's scp form,
 `git@host:owner/name`. In an entry, digits after the colon followed by
 `owner/name` are a port (`git@host:2222/owner/name`); in a clone's remote
-git reads them as part of the path, so the runner does too. Owner and
+git reads them as part of the path, so the runner does too. A clone's
+remote is read as git holds it: with whitespace around it, or as a
+transport helper (`helper::address`), it matches no repository. Spaces
+around an entry are dropped. Owner and
 name are one segment each, as the hub takes them: letters, digits, `.`,
 `_` and `-`, never `.` or `..`, not ending in `.git` or `.atom`. A local
 path, a value with a space, a control character, `?`, `#`, `\` or `%`,

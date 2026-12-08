@@ -644,10 +644,11 @@ def repository_key(value: str) -> tuple[str, str]:
     (`maity.repourl.remote`): the user dropped, the port kept, so a fork and an upstream, and
     the same path on another port, are different repositories; in the scp form the digits
     after the colon are path, not a port. A value naming no repository (a local path, a bare
-    `host/path`, a malformed or ambiguous remote) gives `("", value)`, equal to no other."""
+    `host/path`, a malformed or ambiguous remote, whitespace around it included) gives
+    `("", value)` with the raw value, equal to no other value."""
     repo = repourl.remote(value)
     if repo is None:
-        return "", value.strip()
+        return "", value
     where, _, path = repourl.key(repo).partition("/")
     return where, path
 

@@ -23,9 +23,13 @@
   `git@host:2222/owner/name` the digits are part of the path, not a port; a port needs an
   `ssh://` URL. In runner entries `host:2222/owner/name` stays port 2222.
 - cli: a remote, or a clone's origin, that does not parse as one repository (a malformed or
-  ambiguous URL or scp address, a transport helper such as `ext::`) never counts as matching
-  the project's repository: the join warns, and the runner refuses to reuse such a clone
-  unless its origin is exactly the placement's repository URL.
+  ambiguous URL or scp address, a transport helper such as `ext::` in any form, also before
+  a bracketed IPv6 host, or whitespace or a newline around it) never counts as matching the
+  project's repository: the join warns, and the runner refuses to reuse such a clone unless
+  its origin is exactly, character for character, the placement's repository URL. A remote
+  is read as git holds it, nothing stripped; only configuration entries have spaces around
+  them dropped. A bracketed IPv6 host in git's scp form (`git@[2001:db8::1]:owner/name`)
+  stays a host.
 - cli: `maity report` lowercases the host of a scp-form remote it names (`C:/…` on a
   non-Windows host reads as host `c`, as git reads it), and treats a remote that does not
   parse as one repository as not on a GitHub host.

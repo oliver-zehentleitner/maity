@@ -317,11 +317,11 @@ def recorded_layout(record: Any) -> bool:
 
 
 def same_origin(url: str, repository: str) -> bool:
-    """Whether the clone's origin `url` is `repository`: the same text, or both read as Git
-    remotes by their transport (`maity.repourl.remote`) to the same key. A remote that names
-    no repository (a malformed or ambiguous one) equals no other value: it fails closed
-    (cli/context/runner.md)."""
-    if url.strip() == repository.strip():
+    """Whether the clone's origin `url` is `repository`: the same raw text, or both read as Git
+    remotes by their transport (`maity.repourl.remote`) to the same key. Nothing is stripped:
+    a remote that names no repository (a malformed or ambiguous one, whitespace around it
+    included) equals no other value: it fails closed (cli/context/runner.md)."""
+    if url == repository:
         return True
     found = repourl.remote_key(url)
     return found is not None and found == repourl.remote_key(repository)
