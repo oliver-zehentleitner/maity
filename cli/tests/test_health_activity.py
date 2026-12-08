@@ -101,8 +101,8 @@ def _running(sup: Any, clock: Clock, p: dict[str, Any]) -> None:
 
 
 def test_a_tool_bound_end_is_hung_tool_resumed_and_held_at_the_cap(
-    world: Any,
-) -> None:  # noqa: F811
+    world: Any,  # noqa: F811 - test_supervisor's fixture
+) -> None:
     sup, backend, reports, clock, _ = world
     _running(sup, clock, placement())
     for _ in range(sup.cfg.limits.restart.crash_cap - 1):
@@ -120,8 +120,8 @@ def test_a_tool_bound_end_is_hung_tool_resumed_and_held_at_the_cap(
 
 
 def test_run_and_activity_go_only_to_a_hub_whose_placements_carry_health(
-    world: Any,
-) -> None:  # noqa: F811
+    world: Any,  # noqa: F811 - test_supervisor's fixture
+) -> None:
     sup, _, reports, clock, logs = world
     _running(sup, clock, placement())
     assert all("run" not in b and "last_activity_at" not in b for _, b in reports.sent)

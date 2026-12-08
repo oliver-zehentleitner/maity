@@ -782,8 +782,9 @@ def tool_max_seconds(placement: dict[str, Any]) -> int:
     """`tool_call_max_minutes` of the placement's `health.settings` in seconds: an integer
     from 1 to 1440 (§15.14), else the default of 120."""
     value = ((placement.get("health") or {}).get("settings") or {}).get("tool_call_max_minutes")
-    good = isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1440
-    return (value if good else 120) * 60
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1440:
+        return value * 60
+    return 120 * 60
 
 
 # --- Claude Code ------------------------------------------------------------------------------

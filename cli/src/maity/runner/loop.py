@@ -96,10 +96,12 @@ class Activity:
 
     @classmethod
     def of(cls, spec: dict[str, Any]) -> Activity:
-        tools = spec.get("tools") if isinstance(spec.get("tools"), dict) else {}
-        bound = spec.get("tool_max")
-        good = isinstance(bound, (int, float)) and not isinstance(bound, bool) and bound > 0
-        return cls(spec.get("activity") or None, tools, float(bound) if good else TOOL_CALL_MAX)
+        given, bound = spec.get("tools"), spec.get("tool_max")
+        tools: dict[str, list[dict[str, Any]]] = given if isinstance(given, dict) else {}
+        limit = TOOL_CALL_MAX
+        if isinstance(bound, (int, float)) and not isinstance(bound, bool) and bound > 0:
+            limit = float(bound)
+        return cls(spec.get("activity") or None, tools, limit)
 
     def write(self, force: bool = False) -> None:
         now = self.now()
@@ -353,10 +355,11 @@ def _run_reaped(
     never name another session's or placement's processes (the hard safety requirement in
     cli/context/runner.md). The loop itself runs in the tmux pane's own, separate group and is
     never touched."""
-    piped = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT} if activity else {}
-    proc = subprocess.Popen(
-        argv, env={**os.environ, **env}, start_new_session=True, **piped
-    )  # noqa: S603
+    out = subprocess.PIPE if activity is not None else None
+    err = subprocess.STDOUT if activity is not None else None
+    proc = subprocess.Popen(  # noqa: S603
+        argv, env={**os.environ, **env}, start_new_session=True, stdout=out, stderr=err
+    )
     bounded = False
     try:
         if activity is not None:
@@ -464,14 +467,14 @@ def main(args: Sequence[str] | None = None) -> int:
     # TURN_TIMEOUT applies, so the plain `_run_reaped` is used.
     # With an `activity` file in the spec, the turn's output is read for it (Activity).
     activity = Activity.of(spec)
-    watched = {"activity": activity} if activity.path else {}
+    watched = activity if activity.path else None
     run: Callable[[list[str], dict[str, str]], int]
     if not spec.get("reap_process_group"):
-        run = functools.partial(_run, **watched)
+        run = functools.partial(_run, activity=watched)
     elif bound := spec.get("turn_timeout"):
-        run = functools.partial(_run_reaped, timeout=float(bound), **watched)
+        run = functools.partial(_run_reaped, timeout=float(bound), activity=watched)
     else:
-        run = functools.partial(_run_reaped, **watched)
+        run = functools.partial(_run_reaped, activity=watched)
     waits = lambda: _wait(clone if isinstance(clone, str) else None)  # noqa: E731
     return Loop(spec, run, waits, activity=activity).main()
 

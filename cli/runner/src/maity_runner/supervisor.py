@@ -484,7 +484,7 @@ class Record:
         """Whether the next report differs from the last one taken in its activity alone, which
         writes no line of the runner's log."""
 
-        def bare(key: list[Any] | None) -> list[Any] | None:
+        def bare(key: list[Any]) -> list[Any]:
             tail = key[-1] if key else None
             return key[:-1] if isinstance(tail, list) and tail[:1] == ["health"] else key
 
@@ -2174,8 +2174,10 @@ class Supervisor:
         if not isinstance(data, dict) or data.get("run") not in ("open", "waiting"):
             return
         at = data.get("last_activity_at")
-        good = isinstance(at, (int, float)) and not isinstance(at, bool)
-        at = min(float(at), now) if good else None
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            at = min(float(at), now)
+        else:
+            at = None
         if data["run"] != rec.run:
             if data["run"] == "waiting":
                 rec.hung_exits = []
