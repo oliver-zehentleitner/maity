@@ -2369,18 +2369,20 @@ window.Maity = window.Maity || {};
   // A route's declared query in its order, every bad one in one 400 with pydantic's type (errors.py:364-371):
   // { int: [default, ge, le] } as readInts, a list of words a Literal (literal_error), "bool" pydantic's lax
   // words (bool_parsing; the value is the bool it names), "datetime" the fixture's canonical form, a date
-  // with an optional time and zone, each part in its calendar's and clock's range (else
-  // datetime_from_date_parsing, as pydantic's lax path answers once the date fallback fails too),
+  // with an optional time and zone, each part in its calendar's and clock's range (queryDatetime),
   // { min, max } a text's length in code points (string_too_short/long).
   const PYDANTIC_BOOL = ["0", "off", "f", "false", "n", "no", "1", "on", "t", "true", "y", "yes"];
   const laxTrue = (raw) => ["1", "on", "t", "true", "y", "yes"].includes(String(raw).toLowerCase());
   const QUERY_DATETIME = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[Zz]|[+-](\d{2}):?(\d{2}))?)?$/;
+  // The reason a closed_after is refused, or null: not of the canonical shape datetime_from_date_parsing,
+  // of that shape but impossible (year 0, the hub's run; Feb 31, 25:61, inferred) datetime_parsing.
   function queryDatetime(raw) {
     const d = QUERY_DATETIME.exec(raw);
-    if (!d) return false;
+    if (!d) return "datetime_from_date_parsing";
     const [y, mo, day, h, mi, s, oh, om] = d.slice(1).map((x) => Number(x || 0));
     const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    return mo >= 1 && mo <= 12 && day >= 1 && day <= days[mo - 1] && h <= 23 && mi <= 59 && s <= 59 && oh <= 23 && om <= 59;
+    const possible = y >= 1 && mo >= 1 && mo <= 12 && day >= 1 && day <= days[mo - 1] && h <= 23 && mi <= 59 && s <= 59 && oh <= 23 && om <= 59;
+    return possible ? null : "datetime_parsing";
   }
   function queryArgs(query, path, spec) {
     const fields = {};
@@ -2392,7 +2394,7 @@ window.Maity = window.Maity || {};
       const n = [...raw].length;
       const bad = Array.isArray(rule) ? !rule.includes(raw) && "literal_error"
         : rule === "bool" ? !PYDANTIC_BOOL.includes(raw.toLowerCase()) && "bool_parsing"
-          : rule === "datetime" ? !queryDatetime(raw) && "datetime_from_date_parsing"
+          : rule === "datetime" ? queryDatetime(raw)
             : n < rule.min ? "string_too_short" : n > rule.max && "string_too_long";
       if (bad) fields[name] = bad;
       else if (rule === "bool") out[name] = laxTrue(raw);
