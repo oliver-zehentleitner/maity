@@ -19,10 +19,9 @@ from urllib.parse import urlsplit
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import Connection, insert, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import Connection, select, update
 
-from maity_hub import clock, handles, http_cache, jcs, site_values
+from maity_hub import clock, db, handles, http_cache, jcs, site_values
 from maity_hub import tables as t
 from maity_hub.errors import invalid
 from maity_hub.views import ts
@@ -743,23 +742,18 @@ def lock(conn: Connection) -> None:
     before it is read: two edits at once run one after the other, so neither loses the
     other's fields and the first creation cannot race into a duplicate key. An edit
     that is refused rolls the made row back with it."""
-    try:
-        with conn.begin_nested():
-            conn.execute(
-                insert(t.instance_landing).values(
-                    id=ROW,
-                    enabled=False,
-                    default_language="en",
-                    pages={},
-                    footer=None,
-                    updated_at=clock.now(),
-                    updated_by=None,
-                )
-            )
-    except IntegrityError:
-        pass  # it exists; lock it below
-    conn.execute(
-        select(t.instance_landing.c.id).where(t.instance_landing.c.id == ROW).with_for_update()
+    db.ensure_row(
+        conn,
+        t.instance_landing,
+        {"id": ROW},
+        {
+            "enabled": False,
+            "default_language": "en",
+            "pages": {},
+            "footer": None,
+            "updated_at": clock.now(),
+            "updated_by": None,
+        },
     )
 
 

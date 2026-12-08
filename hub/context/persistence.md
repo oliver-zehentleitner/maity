@@ -519,6 +519,47 @@ a read before it.
   `depends_on` changes stored a cycle, and a claim racing a cancel
   answered 500.
 
+## One `ensure_row` for "insert the row if absent, then lock it"; each caller keeps its order and lock
+
+**Id:** b719e05a-37e0-475d-bde4-24b6499b3f18
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the clean-up card tsk-dzpzpn5xrm5j (from the audit tsk-hgnbapyw7hnh), item 2; the copies on `main` at `faf9dbf1`; `tests/test_ensure_row.py`
+**See:** notifications.md#a-second-first-write-of-the-same-humans-settings-finds-the-row-the-first-made — 7caa2c14-307e-461c-95c8-34aedab837c8 — as of 2026-12-08
+**Revisit when:** a server engine runs at `REPEATABLE READ`, or a caller needs a shared lock (`FOR SHARE`) on a row it may have to make
+
+Seven callers made a row if it was missing and then locked it, each with its own savepoint,
+`except IntegrityError` and locking read: the address and registration locks
+(`mail.address.take_lock`), the handle lock, the landing and legal settings rows, the mail
+budget (`mail.outbox._admit`), the notification mail state and the notification settings row
+(`notifications.address.row_of`). They now call `db.ensure_row(conn, table, key, defaults, *,
+read_first, lock)`. The two choices the copies differed on are arguments, set per caller to what
+it did: `read_first` (the mail budget, the mail state and the settings row read first, since
+their row almost always exists; the lock rows and the two instance settings insert first) and
+`lock` (only the notification mail state reads without `FOR UPDATE`). A row that a sweep deletes
+between the insert and the read (`forget_locks`) is made once more and a second miss raises,
+which only the address lock did before; for the others such a miss was not possible in practice
+(their rows are not deleted while in use) and would have gone on unlocked or raised
+`NoResultFound`. The card's `write_guard.ensure_row` is gone since the account lock rows are made
+at account creation (tsk-447hj5cxcjvc), so it was not one of the callers.
+
+**Reason:** the pattern is subtle on MariaDB (next-key locks, the duplicate-key deadlock that the
+settings write retries) and on SQLite (no `FOR UPDATE`), so it is written and tested once, on all
+three engines; keeping each caller's order and lock mode keeps the change behaviour-neutral on the
+hot lock paths (registration, handles, the mail budget).
+
+**Rejected alternatives:**
+- **Read first everywhere, as the card sketched (`ensure_locked`, read, insert when missing, lock
+  again):** it would change the order of the four insert-first callers on hot lock paths, and a
+  read-first insert on MariaDB is what can end in a duplicate-key deadlock under three first
+  writers at once (notifications.md 7caa2c14); the order stays a per-caller argument instead.
+- **Insert first everywhere (`INSERT … ON CONFLICT DO NOTHING`, then lock):** a write for a row
+  that nearly always exists on the settings and budget paths, and `INSERT IGNORE` on MariaDB turns
+  other errors into warnings (`insert_ignoring_duplicates`).
+- **Also take the other savepoint inserts (contacts, avatars, campaigns, known sources and more):**
+  they insert and go on without locking the row, a different pattern; not this helper's.
+
 ## A transaction that only reads takes no write lock on SQLite
 
 **Id:** 465ebcb0-2264-41e3-9370-ac9ff49fc9c6

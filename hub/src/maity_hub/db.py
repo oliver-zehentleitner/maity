@@ -40,7 +40,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.dialects import postgresql, sqlite
-from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlalchemy.util import await_only
@@ -406,6 +406,45 @@ def insert_ignoring_duplicates(conn: Connection, table: Table) -> Insert:
     if conn.dialect.name == "sqlite":
         return sqlite.insert(table).on_conflict_do_nothing()
     return insert(table).prefix_with("IGNORE")
+
+
+def ensure_row(
+    conn: Connection,
+    table: Table,
+    key: dict[str, Any],
+    defaults: dict[str, Any] | None = None,
+    *,
+    read_first: bool = False,
+    lock: bool = True,
+) -> Any:
+    """The row of `table` at `key`, made from `key` and `defaults` when there is none, and
+    locked `FOR UPDATE` until commit when `lock` (SQLite's write transaction already holds the
+    database). The one place for "insert the row if absent, then lock it"
+    (hub/context/persistence.md "One ensure_row").
+
+    The insert runs in a savepoint, and a duplicate key means another transaction made the row
+    first: the read after it waits for that transaction and finds its row. `read_first` reads
+    (and locks) before the insert, for rows that almost always exist; without it the insert
+    comes first. Each caller keeps the order it had. A row deleted between the insert and the
+    read (a lock row a sweep forgets) is made once more; a second empty read raises rather than
+    going on unlocked."""
+    query = select(table).where(*(table.c[name] == value for name, value in key.items()))
+    if lock:
+        query = query.with_for_update()
+    for _attempt in range(2):
+        if read_first:
+            found = conn.execute(query).first()
+            if found is not None:
+                return found
+        try:
+            with conn.begin_nested():
+                conn.execute(insert(table).values(**key, **(defaults or {})))
+        except IntegrityError:
+            pass  # it exists, or another transaction made it at the same moment: read it below
+        found = conn.execute(query).first()
+        if found is not None:
+            return found
+    raise RuntimeError(f"the row in {table.name} vanished twice")
 
 
 # The execution option that marks a transaction as one that only reads (`read_transaction`).

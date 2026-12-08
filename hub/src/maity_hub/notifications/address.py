@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import Connection, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import admin, catalog, clock
+from maity_hub import admin, catalog, clock, db
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, passwords, sessions
 from maity_hub.auth.single_use import recipient_over
@@ -73,27 +73,26 @@ NO_PENDING_ORIGIN: dict[str, Any] = {
 def row_of(conn: Connection, human_id: str, *, lock: bool = False) -> Any:
     """The human's settings row. A read of a human who never changed anything finds none
     and sees the defaults; the row is made by the first write (`lock=True`)."""
-    query = select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
-    found = conn.execute(query.with_for_update() if lock else query).first()
-    if found is not None:
-        return found
     if not lock:
-        return _NONE
-    try:
-        with conn.begin_nested():
-            conn.execute(
-                insert(t.notification_settings).values(
-                    human_id=human_id,
-                    preferences={},
-                    address_status="none",
-                    epoch=0,
-                    hard_failures=0,
-                    updated_at=clock.now(),
-                )
-            )
-    except IntegrityError:  # a first write of the same human committed between our read and insert
-        pass
-    return conn.execute(query.with_for_update()).one()
+        found = conn.execute(
+            select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
+        ).first()
+        return _NONE if found is None else found
+    # Read and locked first, the insert only when missing: the row almost always exists
+    # (hub/context/notifications.md 7caa2c14).
+    return db.ensure_row(
+        conn,
+        t.notification_settings,
+        {"human_id": human_id},
+        {
+            "preferences": {},
+            "address_status": "none",
+            "epoch": 0,
+            "hard_failures": 0,
+            "updated_at": clock.now(),
+        },
+        read_first=True,
+    )
 
 
 def verified_row(conn: Connection, human_id: str) -> Any:
