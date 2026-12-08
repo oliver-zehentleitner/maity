@@ -2255,9 +2255,12 @@ window.Maity = window.Maity || {};
     return c;
   }
   const participantOf = (m, at, seq) => ({ member_id: m.id, kind: m.kind, handle: m.handle, owner_id: m.kind === "agent" ? m.owner_id : null, joined_at: at, joined_seq: seq });
-  function windowOf(c, memberId) {
+  function windowAfter(c, memberId) {
     const p = c.view.participants.find((x) => x.member_id === memberId);
-    return c.items.filter((x) => x.seq > (p ? p.joined_seq : 0));
+    return p ? p.joined_seq : 0;
+  }
+  function windowOf(c, memberId) {
+    return c.items.filter((x) => x.seq > windowAfter(c, memberId));
   }
   // §9.3 pins: the caller's own, "<slug>/<id>", at most 20 across projects.
   function pinsOf() {
@@ -2321,12 +2324,69 @@ window.Maity = window.Maity || {};
     }
     return { activity: parsed[0], position: parsed[1], band: Number(band) };
   }
-  function pageLimit(query, path) {
-    const raw = query.get("limit");
-    if (raw === null) return 50;
-    const limit = Number(raw);
-    if (!Number.isInteger(limit) || String(limit) !== raw || limit < 1 || limit > 200) fail(400, "invalid", "limit", path, { fields: { limit: "invalid" } });
-    return limit;
+  // A list's integer arguments as FastAPI's `Query(ge=, le=)` reads them before the route runs
+  // (errors.py:364-371): every bad one in one 400, each with pydantic's type of failure. The
+  // fixture's canonical form is ASCII digits with an optional "-"; spec is { name: [default, ge, le] }.
+  const SEQ_MAX = "9223372036854775807";
+  // readInts adds its reasons to `fields`, beside a route's other query constraints, which
+  // refuseFields then answers in one 400.
+  function readInts(query, spec, fields) {
+    const out = {};
+    Object.entries(spec).forEach(([name, [def, low, high]]) => {
+      const raw = query.get(name);
+      if (raw === null) { out[name] = def; return; }
+      if (!/^-?\d+$/.test(raw)) { fields[name] = "int_parsing"; return; }
+      if (BigInt(raw) < BigInt(low)) fields[name] = "greater_than_equal";
+      else if (BigInt(raw) > BigInt(high)) fields[name] = "less_than_equal";
+      else out[name] = Number(raw);
+    });
+    return out;
+  }
+  function refuseFields(fields, path) {
+    if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+  }
+  function queryInts(query, path, spec) {
+    const fields = {};
+    const out = readInts(query, spec, fields);
+    refuseFields(fields, path);
+    return out;
+  }
+  // `limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX)`, 50 and 200 on most lists.
+  function pageLimit(query, path, def = 50, max = 200, low = 1) {
+    return queryInts(query, path, { limit: [def, low, max] }).limit;
+  }
+  // The lists that read `limit` themselves (events.py:180-184, ticker.py:261-263,
+  // project_messages.py:55-59): ASCII digits, 1 to 200, else null for their `out_of_range`.
+  function digitsLimit(query) {
+    const raw = query.get("limit") === null ? "50" : query.get("limit");
+    return /^\d+$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 200 ? Number(raw) : null;
+  }
+  // A fixture list's offset cursor, checked for its form only: the digits of an offset (no leading
+  // zero), else `cursor: invalid` as the hub refuses a cursor it cannot read (paging.py:62-63). A
+  // well-formed offset is taken as given, whether or not the list gave it out.
+  function offsetCursor(query, path) {
+    const raw = query.get("cursor");
+    if (raw === null) return 0;
+    if (!/^(0|[1-9]\d{0,8})$/.test(raw)) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
+    return Number(raw);
+  }
+  // A chat's page of messages (conversations.py:935-1002, cross_chats.py:744-794), `all` oldest
+  // first and `windowSeq` the seq the reader's window starts after: `before` reads back to the
+  // first message, cursor 0; otherwise after max(after, window), cursor the last seq or that start;
+  // `earlier` is the page's first seq while an older message exists. `messageArgs` runs before
+  // the chat is looked up, as the hub's query and its `before: with_after` do.
+  function messageArgs(query, path) {
+    const args = queryInts(query, path, { after: [null, 0, SEQ_MAX], before: [null, 1, SEQ_MAX], limit: [50, 1, 200] });
+    if (args.after !== null && args.before !== null) fail(400, "invalid", "after or before, not both", path, { fields: { before: "with_after" } });
+    return args;
+  }
+  function messagesPage(all, windowSeq, args) {
+    const back = args.before !== null;
+    const start = back ? null : Math.max(args.after || 0, windowSeq);
+    const rows = back ? all.filter((x) => x.seq < args.before).slice(-args.limit) : all.filter((x) => x.seq > start).slice(0, args.limit);
+    const cursor = back ? 0 : (rows.length ? rows[rows.length - 1].seq : start);
+    const earlier = rows.length && all.some((x) => x.seq < rows[0].seq) ? rows[0].seq : null;
+    return { rows, back, cursor, earlier };
   }
   // One page of an already banded list. `comesAfter` is the hub's cut: later
   // bands, then, in the same band, older activity, then the tie past the cursor.
@@ -3272,14 +3332,15 @@ window.Maity = window.Maity || {};
     }],
     // §19.2: an entry belongs to its store; a deleted one keeps its row without the text.
     ["GET", /^\/projects\/([^/]+)\/memory$/, (m, body, path, query) => {
+      // memory.py:244-245: limit 50, 1 to 200; a cursor the list gave out.
+      const limit = pageLimit(query, path);
+      const start = offsetCursor(query, path);
       const q = (query.get("q") || "").toLowerCase();
       const items = mockMemory.filter((e) => (!query.get("store") || e.store === query.get("store"))
         && (!query.get("member_id") || e.member_id === query.get("member_id"))
         && (!query.get("role") || e.role === query.get("role"))
         && (!q || (e.text || "").toLowerCase().includes(q) || e.tags.includes(q))
         && (query.get("deleted") === "true" || !e.deleted)).slice().reverse();
-      const limit = Number(query.get("limit") || 50);
-      const start = Number(query.get("cursor") || 0);
       return { items: items.slice(start, start + limit), next_cursor: start + limit < items.length ? String(start + limit) : null };
     }],
     ["POST", /^\/projects\/([^/]+)\/memory$/, (m, body, path) => {
@@ -3402,13 +3463,18 @@ window.Maity = window.Maity || {};
     // fixtures do not keep apart).
     ["GET", /^\/me\/notifications$/, (m, body, path, query) => {
       const n = fixtures()["notifications.json"];
-      const limit = query.get("limit") === null ? 20 : Number(query.get("limit"));
-      if (!Number.isInteger(limit) || limit < 0 || limit > 50) fail(400, "invalid", "limit is 0 to 50", path, { fields: { limit: "invalid" } });
+      // notifications.py:113-114: limit 20, 0 to 50, and a cursor of at most 512 characters, together.
+      const fields = {};
+      const { limit } = readInts(query, { limit: [20, 0, 50] }, fields);
+      if (query.get("cursor") !== null && [...query.get("cursor")].length > 512) fields.cursor = "string_too_long";
+      refuseFields(fields, path);
       const { counts, by_project: byProject } = notificationCounts();
       const kinds = query.get("kind") ? query.get("kind").split(",") : null;
       (kinds || []).forEach((k) => {
         if (!ITEM_KINDS.includes(k)) fail(400, "invalid", "the request does not validate", path, { fields: { kind: "unknown" } });
       });
+      // Checked beside after too (notifications.py:131-134).
+      const offset = offsetCursor(query, path);
       const projects = query.get("project") ? query.get("project").split(",") : null;
       const view = (x) => {
         const out = Object.assign({}, x);
@@ -3431,7 +3497,6 @@ window.Maity = window.Maity || {};
           : Math.max(a, ha) + "." + Math.max(b, hb);
         return { counts, by_project: byProject, items: listed.map(view), sessions_rev: sessionsRev(), next_cursor: null, next_after: next, server_time: nowIso() };
       }
-      const offset = Number(query.get("cursor") || 0);
       const ordered = items.slice().sort(inOrder).reverse();
       const listed = ordered.slice(offset, offset + limit);
       // §18.2 "Pinned": every unread security item, newest first, at most 50, whatever
@@ -3483,8 +3548,11 @@ window.Maity = window.Maity || {};
       return Object.assign({}, writePrefs(text, { kind: "human", id: me().member.id, handle: me().member.handle }, null, null), { projects: prefs().projects });
     }],
     ["GET", /^\/me\/preferences\/versions$/, (m, body, path, query) => {
-      const limit = Number(query.get("limit") || 50);
-      const before = query.get("cursor") === null ? Infinity : Number(query.get("cursor"));
+      // preferences.py:129-134: limit 50, 1 to 200; the cursor a version's digits.
+      const limit = pageLimit(query, path);
+      const raw = query.get("cursor");
+      if (raw !== null && !/^\d+$/.test(raw)) fail(400, "invalid", "the request does not validate", path, { fields: { cursor: "invalid" } });
+      const before = raw === null ? Infinity : Number(raw);
       const all = prefs().versions.filter((v) => v.version < before);
       const page = all.slice(0, limit);
       return { items: page, next_cursor: all.length > limit ? String(page[page.length - 1].version) : null };
@@ -4137,11 +4205,12 @@ window.Maity = window.Maity || {};
     // §9.6 "The lists": checked as the hub checks them (chat_access.py), the same details.fields.
     ["GET", /^\/me\/chat-access$/, () => JSON.parse(JSON.stringify(chatAccess()))],
     ["GET", /^\/me\/chat-access\/history$/, (m, body, path, query) => {
-      const limit = Math.min(Number(query.get("limit") || 50), 200);
+      const limit = pageLimit(query, path); // chat_access.py:84
       const all = chatAccessHistory();
       const after = query.get("cursor");
-      const from = after ? all.findIndex((i) => String(i.seq) === after) + 1 : 0;
-      if (after && from === 0) fail(400, "invalid", "cursor", path, { fields: { cursor: "invalid" } });
+      // An empty cursor is one too, refused as paging.unseq refuses it (chat_access_history.py:331-332).
+      const from = after !== null ? all.findIndex((i) => String(i.seq) === after) + 1 : 0;
+      if (after !== null && from === 0) fail(400, "invalid", "cursor", path, { fields: { cursor: "invalid" } });
       const items = all.slice(from, from + limit);
       return { items: JSON.parse(JSON.stringify(items)), next_cursor: from + limit < all.length ? String(items[items.length - 1].seq) : null };
     }],
@@ -4296,22 +4365,28 @@ window.Maity = window.Maity || {};
       return { expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z") };
     }],
     ["GET", /^\/admin\/users$/, (m, body, path, query) => {
-      if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path, { scope: "instance:admin" });
+      // admin.py:28-47: q, disabled, limit and cursor refused together before the right; then
+      // disabled=true is an empty page before the cursor is read; limit 50, 1 to 200; the cursor
+      // the last handle shown, the next page the handles after it, an empty one invalid.
+      const fields = {};
       const q = query.get("q");
-      if (q !== null && ([...q].length < 1 || [...q].length > 64)) fail(400, "invalid", "q is 1 to 64 characters", path, { fields: { q: "string_too_long" } });
+      if (q !== null && ([...q].length < 1 || [...q].length > 64)) fields.q = q ? "string_too_long" : "string_too_short";
       const d = query.get("disabled");
-      if (d !== null && d !== "true" && d !== "false") fail(400, "invalid", "disabled is true or false", path, { fields: { disabled: "not_boolean" } });
+      if (d !== null && d !== "true" && d !== "false") fields.disabled = "bool_parsing";
+      const { limit } = readInts(query, { limit: [50, 1, 200] }, fields);
+      const after = query.get("cursor");
+      if (after !== null && [...after].length > 64) fields.cursor = "string_too_long";
+      refuseFields(fields, path);
+      if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path, { scope: "instance:admin" });
+      if (d === "true") return { items: [], next_cursor: null };
+      if (after === "") fail(400, "invalid", "the request does not validate", path, { fields: { cursor: "invalid" } });
       const all = fixtures()["admin-users.json"].items
         .filter((u) => !q || (u.handle + "\n" + u.display_name + "\n" + (u.email || "")).toLowerCase().includes(q.toLowerCase()))
         .filter((u) => d === null || String(u.disabled) === d)
-        .sort((a, b) => a.handle.localeCompare(b.handle));
-      // §1.4: limit 1–200, the cursor one this list gave out.
-      const limit = Number(query.get("limit") || 50);
-      const start = Number(query.get("cursor") || 0);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 200) fail(400, "invalid", "limit is 1 to 200", path, { fields: { limit: "out_of_range" } });
-      if (!Number.isInteger(start) || start < 0) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid_cursor" } });
-      const items = all.slice(start, start + limit);
-      return { items, next_cursor: start + limit < all.length ? String(start + limit) : null };
+        .filter((u) => after === null || u.handle > after)
+        .sort((a, b) => (a.handle < b.handle ? -1 : 1));
+      const items = all.slice(0, limit);
+      return { items, next_cursor: all.length > limit ? items[items.length - 1].handle : null };
     }],
     // Runners (docs/api.md §15.2–§15.3), instance level.
     ["GET", /^\/runners$/, () => ({ items: runnersFile().items.filter((r) => !r.removed_at), next_cursor: null })],
@@ -5397,12 +5472,15 @@ window.Maity = window.Maity || {};
     // The log in fixture mode: fixtures/<slug>/events.json, the project
     // messages there and the ones posted in this tab (§8.3, oldest first).
     ["GET", /^\/projects\/([^/]+)\/events$/, (m, body, path, query) => {
+      // events.py:170-191: after a seq or "latest" (not_a_seq), then limit 50, 1 to 200 (out_of_range).
+      const after = query.get("after");
+      if (after !== null && after !== "latest" && (!/^\d+$/.test(after) || BigInt(after) > BigInt(SEQ_MAX))) fail(400, "invalid", "the request does not validate", path, { fields: { after: "not_a_seq" } });
+      const limit = digitsLimit(query);
+      if (limit === null) fail(400, "invalid", "the request does not validate", path, { fields: { limit: "out_of_range" } });
       project(m[1], path);
       const log = eventsOf(m[1]);
       const head = log.length ? log[log.length - 1].seq : 0;
-      const after = query.get("after");
       if (after === "latest") return { items: [], cursor: head, server_time: nowIso(), superseded: false };
-      const limit = Math.min(200, Number(query.get("limit") || 50));
       const items = log.filter((e) => e.seq > Number(after || 0) && readable(m[1], e)).slice(0, limit).map(served);
       return { items, cursor: items.length ? items[items.length - 1].seq : Math.max(head, Number(after || 0)), server_time: nowIso(), superseded: false };
     }],
@@ -5451,35 +5529,29 @@ window.Maity = window.Maity || {};
     // §17.9: the ticker in its compact form, per reader, newest first, paged
     // by an opaque cursor bound to the filters; after= oldest first.
     ["GET", /^\/projects\/([^/]+)\/ticker$/, (m, body, path, query) => {
-      project(m[1], path);
-      const t = tickerOf(m[1]);
+      // ticker.py:252-281: type, for, limit and after refused together, then since, then the cursor,
+      // all before the membership.
       const TYPES = ["merge", "contract", "decision", "deploy", "release", "note"];
       const types = query.get("type") ? query.get("type").split(",") : null;
       const errors = {};
       if (types && types.some((x) => !TYPES.includes(x))) errors.type = "invalid";
       if (query.get("for") !== null && !["me", "all"].includes(query.get("for"))) errors.for = "invalid";
-      const limit = query.get("limit") === null ? 50 : Number(query.get("limit"));
-      if (!Number.isInteger(limit) || limit < 1 || limit > 200) errors.limit = "invalid";
-      const since = query.get("since");
-      if (since !== null && (!/(Z|[+-]\d{2}:\d{2})$/.test(since) || Number.isNaN(Date.parse(since)))) errors.since = "invalid";
+      const limit = digitsLimit(query);
+      if (limit === null) errors.limit = "out_of_range";
       // after= reads forward and is never beside a cursor, which goes on in its own page's order (hub routes/ticker.py).
       if (query.get("after") !== null && (!/^\d+$/.test(query.get("after")) || query.get("cursor") !== null)) errors.after = "invalid";
-      if (Object.keys(errors).length) fail(400, "invalid", "invalid query", path, { fields: errors });
+      if (Object.keys(errors).length) fail(400, "invalid", "the request does not validate", path, { fields: errors });
+      const since = query.get("since");
+      if (since !== null && (!/(Z|[+-]\d{2}:\d{2})$/.test(since) || Number.isNaN(Date.parse(since)))) fail(400, "invalid", "since needs an offset", path, { fields: { since: "invalid" } });
       const area = query.get("area");
       const under = (p) => area && (area === "/" || p === area || p.startsWith(area.endsWith("/") ? area : area + "/"));
       const filterKey = [query.get("for") || "all", query.get("type") || "", area || "", since || ""].join("|");
-      let items = t.items.filter((e) => tickerReadable(e)).map((e) => tickerItem(m[1], e))
-        .filter((x) => (!types || types.includes(x.type) || (types.includes("contract") && x.type === "merge" && x.contract))
-          && (!area || x.areas.some(under) || x._paths.some(under))
-          && (query.get("for") !== "me" || x.for_me)
-          && (!since || Date.parse(x.at) >= Date.parse(since)));
-      const clean = (x) => { const y = Object.assign({}, x); delete y._paths; return y; };
       // Opaque to the page: "<seq>~<the filters it was made for>", with a leading "+" when
-      // its page read forward, oldest first, which the next page goes on in.
+      // its page read forward, oldest first, which the next page goes on in; an empty one is none.
       const cursor = query.get("cursor");
       let after = query.get("after") === null ? null : Number(query.get("after"));
       let before = null;
-      if (cursor !== null) {
+      if (cursor) {
         const ascending = cursor.startsWith("+");
         const raw = ascending ? cursor.slice(1) : cursor;
         const at = raw.indexOf("~");
@@ -5487,6 +5559,13 @@ window.Maity = window.Maity || {};
         if (at < 1 || !Number.isInteger(seqOf) || raw.slice(at + 1) !== filterKey) fail(400, "invalid", "a cursor for other filters", path, { fields: { cursor: "invalid" } });
         if (ascending) after = seqOf; else before = seqOf;
       }
+      project(m[1], path);
+      let items = tickerOf(m[1]).items.filter((e) => tickerReadable(e)).map((e) => tickerItem(m[1], e))
+        .filter((x) => (!types || types.includes(x.type) || (types.includes("contract") && x.type === "merge" && x.contract))
+          && (!area || x.areas.some(under) || x._paths.some(under))
+          && (query.get("for") !== "me" || x.for_me)
+          && (!since || Date.parse(x.at) >= Date.parse(since)));
+      const clean = (x) => { const y = Object.assign({}, x); delete y._paths; return y; };
       if (after !== null) items = items.filter((x) => x.seq > after).sort((a, b) => a.seq - b.seq);
       else items = items.filter((x) => before === null || x.seq < before).sort((a, b) => b.seq - a.seq);
       const page = items.slice(0, limit);
@@ -5883,8 +5962,7 @@ window.Maity = window.Maity || {};
     ["GET", /^\/projects\/([^/]+)\/overview$/, (m, body, path, query) => {
       const after = query.get("closed_after");
       if (after !== null && Number.isNaN(Date.parse(after))) fail(400, "invalid", "closed_after is no time", path, { fields: { closed_after: "invalid" } });
-      const limit = query.get("limit") === null ? 10 : Number(query.get("limit"));
-      if (!Number.isInteger(limit) || limit < 1 || limit > 50) fail(400, "invalid", "limit is 1 to 50", path, { fields: { limit: "invalid" } });
+      const limit = pageLimit(query, path, 10, 50); // overview.py:197
       const cards = file(m[1], "tasks.json", path).items;
       const counts = { proposed: 0, open: 0, in_progress: 0, blocked: 0, review: 0, done: 0, cancelled: 0 };
       cards.forEach((t) => {
@@ -6030,7 +6108,6 @@ window.Maity = window.Maity || {};
       if (typeof body.body !== "string" || !body.body.length) fail(400, "invalid", "body: missing", path, { fields: { body: "missing" } });
       const note = ((fixtures()[m[1] + "/task-notes.json"] || {})[m[2]] || []).find((n) => n.id === m[3]);
       if (!note) fail(404, "not_found", "Not found", path);
-      if (project(m[1], path).state === "archived") fail(409, "project_closed", "the project is closed", path);
       const who = me().member;
       const own = note.author && note.author.member_id === who.id;
       const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : null;
@@ -6046,6 +6123,8 @@ window.Maity = window.Maity || {};
       const text = String(body.body || "");
       if (!text.trim()) fail(400, "invalid", "body: missing", path, { fields: { body: "missing" } });
       if (utf8Bytes(text) > 4096) fail(400, "invalid", "body: too_long", path, { fields: { body: "too_long" } });
+      // A closed project after the right, the redaction, the version and the body (board.py:650-666).
+      if (project(m[1], path).state === "archived") fail(409, "project_closed", "the project is archived", path);
       Object.assign(note, { body: text, edited: { by: { member_id: who.id, handle: who.handle, kind: who.kind }, at: nowIso(), reason }, version: note.version + 1 });
       return note;
     }],
@@ -6097,18 +6176,19 @@ window.Maity = window.Maity || {};
     // §8.8: the project's messages but chats, newest first from the log,
     // a removed one as its tombstone; `after` reads oldest first.
     ["GET", /^\/projects\/([^/]+)\/messages$/, (m, body, path, query) => {
-      project(m[1], path);
-      const LISTED = ["interface_change", "blocker", "go_request", "review_result", "handover", "notice", "update"];
-      const errors = {};
-      const types = query.getAll("type").flatMap((x) => x.split(","));
-      if (types.some((x) => !LISTED.includes(x))) errors.type = "unknown";
-      const limit = query.get("limit") === null ? 50 : Number(query.get("limit"));
-      if (!Number.isInteger(limit) || limit < 1 || limit > 200) errors.limit = "invalid";
-      const bound = (k) => { const v = query.get(k); if (v !== null && !/^\d+$/.test(v)) errors[k] = "invalid"; return v === null ? null : Number(v); };
+      // project_messages.py:157-161, one refusal at a time before the membership: limit 50, 1 to
+      // 200 (out_of_range), after then before a seq (not_a_seq), both `before: with_after`, a type.
+      const refuse = (field, reason) => fail(400, "invalid", "the request does not validate", path, { fields: { [field]: reason } });
+      const limit = digitsLimit(query);
+      if (limit === null) refuse("limit", "out_of_range");
+      const bound = (k) => { const v = query.get(k); if (v !== null && (!/^\d+$/.test(v) || BigInt(v) > BigInt(SEQ_MAX))) refuse(k, "not_a_seq"); return v === null ? null : Number(v); };
       const after = bound("after");
       const before = bound("before");
-      if (after !== null && before !== null) errors.after = "invalid";
-      if (Object.keys(errors).length) fail(400, "invalid", "invalid query", path, { fields: errors });
+      if (after !== null && before !== null) refuse("before", "with_after");
+      const LISTED = ["interface_change", "blocker", "go_request", "review_result", "handover", "notice", "update"];
+      const types = query.getAll("type").flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean);
+      if (types.some((x) => !LISTED.includes(x))) refuse("type", "unknown");
+      project(m[1], path);
       const filter = types.length ? [...new Set(types)].sort() : null;
       const filterKey = [query.get("after") || "", query.get("before") || "", (filter || []).join(",")].join("|");
       const item = (e) => {
@@ -7180,25 +7260,13 @@ window.Maity = window.Maity || {};
       return stay;
     }],
     ["GET", /^\/me\/cross-chats\/([^/]+)\/messages$/, (m, body, path, query) => {
+      const args = messageArgs(query, path); // cross_chats.py:246-251
       const chat = crossChatOf(decodeURIComponent(m[1]), path);
       crossReadable(chat, path);
-      if (query.get("after") !== null && query.get("before") !== null) fail(400, "invalid", "after or before", path, { fields: { before: "invalid" } });
-      const limit = Math.min(200, Number(query.get("limit") || 50) || 50);
       const stay = chat.participants.find((p) => p.member_id === me().member.id);
-      const windowAfter = stay ? stay.joined_seq || 0 : 0;
-      let rows;
-      if (query.get("before") !== null) rows = chat.items.filter((x) => x.seq < Number(query.get("before"))).slice(-limit);
-      else {
-        const start = Math.max(Number(query.get("after") || 0), windowAfter);
-        rows = chat.items.filter((x) => x.seq > start).slice(0, limit);
-        if (rows.length) chat.read[me().member.id] = Math.max(chat.read[me().member.id] || 0, rows[rows.length - 1].seq);
-      }
-      const first = rows.length ? rows[0].seq : null;
-      return {
-        items: rows.map((row) => crossMessage(chat, row)),
-        cursor: rows.length && query.get("before") === null ? rows[rows.length - 1].seq : 0,
-        earlier: first !== null && chat.items.some((x) => x.seq < first) ? first : null,
-      };
+      const { rows, back, cursor, earlier } = messagesPage(chat.items, stay ? stay.joined_seq || 0 : 0, args);
+      if (!back && rows.length) chat.read[me().member.id] = Math.max(chat.read[me().member.id] || 0, rows[rows.length - 1].seq);
+      return { items: rows.map((row) => crossMessage(chat, row)), cursor, earlier };
     }],
     ["POST", /^\/me\/cross-chats\/([^/]+)\/messages$/, (m, body, path) => {
       const chat = crossChatOf(decodeURIComponent(m[1]), path);
@@ -7365,24 +7433,12 @@ window.Maity = window.Maity || {};
       return { conversation_id: m[2], member_id: m[3], joined_at: gone.joined_at, left_at: nowIso(), by: me().member.id, reason: self ? "left" : "removed" };
     }],
     ["GET", /^\/projects\/([^/]+)\/conversations\/(cnv-[^/]+)\/messages$/, (m, body, path, query) => {
+      const args = messageArgs(query, path); // conversations.py:941-946
       const c = groupChat(m[1], m[2], path);
       const item = groupItem(m[1], c, path);
       if (!item) fail(404, "not_found", "Not found", path);
-      if (query.get("after") !== null && query.get("before") !== null) fail(400, "invalid", "after or before", path, { fields: { before: "invalid" } });
-      const limit = Math.min(200, Number(query.get("limit") || 50));
-      const win = windowOf(c, me().member.id);
-      let items;
-      if (query.get("before") !== null) {
-        const older = c.items.filter((x) => x.seq < Number(query.get("before")));
-        items = older.slice(-limit);
-      } else {
-        items = win.filter((x) => x.seq > Number(query.get("after") || 0)).slice(0, limit);
-        if (item.access === "participant" && items.length) c.read[me().member.id] = Math.max(c.read[me().member.id] || 0, items[items.length - 1].seq);
-      }
-      // earlier: the seq to pass as before; for a window with nothing in it
-      // yet, everything said so far lies before it.
-      const first = items.length ? items[0].seq : (win.length ? win[0].seq : (c.items.length ? c.items[c.items.length - 1].seq + 1 : null));
-      const earlier = first !== null && c.items.some((x) => x.seq < first) ? first : null;
+      const { rows: items, back, cursor, earlier } = messagesPage(c.items, windowAfter(c, me().member.id), args);
+      if (!back && item.access === "participant" && items.length) c.read[me().member.id] = Math.max(c.read[me().member.id] || 0, items[items.length - 1].seq);
       // An admin's reason is shown to it and the chat's former humans only (§8.5).
       const shown = (x) => {
         const v = messageView(withTombstones(m[1], x));
@@ -7394,7 +7450,7 @@ window.Maity = window.Maity || {};
         }
         return v;
       };
-      return { items: items.map(shown), cursor: items.length ? items[items.length - 1].seq : null, earlier };
+      return { items: items.map(shown), cursor, earlier };
     }],
     ["POST", /^\/projects\/([^/]+)\/conversations\/(cnv-[^/]+)\/messages$/, (m, body, path) => {
       const c = groupChat(m[1], m[2], path);
@@ -7477,25 +7533,17 @@ window.Maity = window.Maity || {};
     // the limit messages below it, marking nothing; earlier the page's
     // lowest seq while older ones exist.
     ["GET", /^\/projects\/([^/]+)\/conversations\/([^/]+)\/messages$/, (m, body, path, query) => {
+      const args = messageArgs(query, path); // conversations.py:941-946; a direct chat's window is 0
       const conv = keyed(m[1], "conversations.json", m[2], path);
-      if (query.get("after") !== null && query.get("before") !== null) fail(400, "invalid", "after or before", path, { fields: { before: "invalid" } });
-      const limit = Math.min(200, Number(query.get("limit") || 200));
-      let items;
-      if (query.get("before") !== null) {
-        items = conv.items.filter((x) => x.seq < Number(query.get("before"))).slice(-limit);
-      } else {
-        const after = Number(query.get("after") || 0);
-        items = conv.items.filter((x) => x.seq > after).slice(0, limit);
-        items.forEach((x) => { x.seen_by_human = true; });
-      }
-      const earlier = items.length && conv.items.some((x) => x.seq < items[0].seq) ? items[0].seq : null;
+      const { rows: items, back, cursor, earlier } = messagesPage(conv.items, 0, args);
+      if (!back) items.forEach((x) => { x.seen_by_human = true; });
       return {
         items: items.map((x) => {
           const copy = messageView(withTombstones(m[1], x));
           delete copy.seen_by_human;
           return copy;
         }),
-        cursor: query.get("before") !== null ? 0 : (items.length ? items[items.length - 1].seq : (conv.items.length ? conv.items[conv.items.length - 1].seq : null)),
+        cursor,
         earlier,
       };
     }],

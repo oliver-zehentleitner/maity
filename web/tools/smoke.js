@@ -2841,7 +2841,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const uFocus = uProto.focus;
   uProto.focus = function () { document.activeElement = this; };
   btn(main, "Load more").click(); await tick(); await tick();
-  expect(userRows().length === 2 && uPaths[uPaths.length - 1].includes("cursor=1"), "users: Load more reads the next page by its cursor");
+  // The hub's cursor is the last handle shown (admin.py:44-47), not an offset.
+  expect(userRows().length === 2 && /[?&]cursor=[a-z]/.test(uPaths[uPaths.length - 1]), "users: Load more reads the next page by its cursor " + uPaths[uPaths.length - 1]);
   expect(document.activeElement === userRows()[1].querySelector("th"), "users: after Load more the focus is on the first new row");
   uProto.focus = uFocus; document.activeElement = undefined;
   // A cursor belongs to its filter: typing ends the old paging at once, and the
@@ -7734,6 +7735,74 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(ocOutside) === JSON.stringify(['forbidden:{"reason":"outside_trust"}', 'forbidden:{"reason":"outside_trust"}'])
     && (await win.Maity.api.get("/projects/maintainer/maity/tasks/" + ocCard.id)).title === ocTitle,
     "fixture hub: trust outside naming open_to_outsiders is refused on POST and PATCH, whatever the value, and nothing changes " + JSON.stringify(ocOutside));
+  // The fixture hub's paging (tsk-808exssdj9wt): each list's limit and cursor as its hub route reads them. A
+  // FastAPI Query(ge=, le=) answers pydantic's reason, every bad argument at once; events, ticker and project
+  // messages their own out_of_range and not_a_seq; a chat's arguments before the chat is looked up.
+  {
+    const A = win.Maity.api;
+    const P = "/projects/maintainer/maity";
+    const pgSay = (p) => A.get(p).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details && e.details.fields));
+    const pgBad = [[P + "/memory?limit=0", { limit: "greater_than_equal" }], [P + "/memory?limit=x", { limit: "int_parsing" }],
+      [P + "/memory?cursor=x", { cursor: "invalid" }], ["/me/notifications?limit=51", { limit: "less_than_equal" }],
+      ["/me/notifications?limit=-1", { limit: "greater_than_equal" }], ["/me/notifications?cursor=-1", { cursor: "invalid" }],
+      ["/me/preferences/versions?limit=201", { limit: "less_than_equal" }], ["/me/preferences/versions?cursor=v2", { cursor: "invalid" }],
+      ["/me/chat-access/history?limit=ten", { limit: "int_parsing" }], ["/admin/users?limit=0", { limit: "greater_than_equal" }],
+      ["/admin/users?cursor=", { cursor: "invalid" }], [P + "/overview?limit=51", { limit: "less_than_equal" }],
+      [P + "/claim-requests?limit=0", { limit: "greater_than_equal" }], [P + "/events?limit=0", { limit: "out_of_range" }],
+      [P + "/events?after=x&limit=0", { after: "not_a_seq" }], [P + "/ticker?limit=x", { limit: "out_of_range" }],
+      [P + "/messages?limit=201&after=x", { limit: "out_of_range" }], [P + "/messages?after=1&before=9", { before: "with_after" }],
+      [P + "/conversations/cnv-0007/messages?limit=0&after=-1", { after: "greater_than_equal", limit: "greater_than_equal" }],
+      [P + "/conversations/cnv-0007/messages?after=1&before=9", { before: "with_after" }],
+      [P + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }],
+      ["/me/cross-chats/xch-0001/messages?limit=x", { limit: "int_parsing" }],
+      ["/me/cross-chats/xch-nope/messages?after=1&before=9", { before: "with_after" }],
+      // Round 1: a route's query constraints in one answer; disabled=false still reads the empty cursor;
+      // the ticker's since only after type, for, limit and after; an empty chat-access cursor.
+      ["/admin/users?limit=0&cursor=" + "x".repeat(65), { limit: "greater_than_equal", cursor: "string_too_long" }],
+      ["/admin/users?disabled=false&cursor=", { cursor: "invalid" }],
+      ["/me/notifications?limit=51&cursor=" + "x".repeat(513), { limit: "less_than_equal", cursor: "string_too_long" }],
+      [P + "/ticker?since=bad&type=nope&limit=x", { type: "invalid", limit: "out_of_range" }], [P + "/ticker?since=2026-01-01", { since: "invalid" }],
+      ["/me/chat-access/history?cursor=", { cursor: "invalid" }]];
+    const pgWrong = [];
+    for (const [p, fields] of pgBad) {
+      const got = await pgSay(p);
+      if (got !== "invalid:" + JSON.stringify(fields)) pgWrong.push(p + " " + got);
+    }
+    expect(!pgWrong.length, "fixture hub paging: each list refuses a bad limit, cursor or seq as its hub route does " + JSON.stringify(pgWrong));
+    // A page and the next by its cursor: memory by an offset the list gave out, the users by the last handle (admin.py:44-47).
+    const memOne = await A.get(P + "/memory?limit=1");
+    const memTwo = await A.get(P + "/memory?limit=1&cursor=" + memOne.next_cursor);
+    const usOne = await A.get("/admin/users?limit=1");
+    const usTwo = await A.get("/admin/users?limit=1&cursor=" + encodeURIComponent(usOne.next_cursor));
+    // disabled=true is the hub's empty page before the cursor is read (admin.py:40-41).
+    const usOff = await A.get("/admin/users?disabled=true&cursor=");
+    expect(JSON.stringify(usOff) === JSON.stringify({ items: [], next_cursor: null }), "fixture hub paging: the users with disabled=true are an empty page, an empty cursor not read " + JSON.stringify(usOff));
+    expect(memOne.items.length === 1 && memOne.next_cursor === "1" && memTwo.items.length === 1 && memTwo.items[0].id !== memOne.items[0].id
+      && usOne.next_cursor === usOne.items[0].handle && usTwo.items.length === 1 && usTwo.items[0].handle > usOne.next_cursor,
+    "fixture hub paging: memory and the users read their next page by the cursor the list gave " + JSON.stringify([memOne.next_cursor, usOne.next_cursor]));
+    // A chat's cursor (conversations.py:960-1000, cross_chats.py:758-788): 0 after a before page; an empty after
+    // page the start it read from; earlier null on an empty page; a direct chat's page 50 without a limit.
+    const far = 9000000;
+    const pgChats = [P + "/conversations/cnv-0007/messages", P + "/conversations/agt-a/messages", "/me/cross-chats/xch-0001/messages"];
+    const pgCursors = [];
+    for (const c of pgChats) {
+      const back = await A.get(c + "?before=" + far + "&limit=2");
+      const ahead = await A.get(c + "?after=" + far);
+      pgCursors.push([back.cursor, back.items.length, ahead.cursor, ahead.earlier].join("|"));
+    }
+    const direct = win.Maity.api.fixturesLive()["maity/conversations.json"]["agt-a"].items;
+    const directWas = direct.length;
+    const directTop = direct[directWas - 1];
+    let directPage = null;
+    try {
+      for (let k = 1; k <= 51; k++) direct.push(Object.assign({}, directTop, { id: "evt-pg" + k, seq: far + k }));
+      directPage = await A.get(P + "/conversations/agt-a/messages?after=" + far);
+    } finally { direct.length = directWas; }
+    expect(JSON.stringify(pgCursors) === JSON.stringify(pgChats.map(() => "0|2|" + far + "|"))
+      && directPage.items.length === 50 && directPage.cursor === far + 50 && directPage.earlier === far + 1,
+    "fixture hub paging: a chat's cursor is 0 after a before page and the start after an empty after page, a direct page 50 by default "
+      + JSON.stringify([pgCursors, directPage && [directPage.items.length, directPage.cursor]]));
+  }
   // The fixture hub's scopes as the hub's scopes._granted gives them (scopeIn, tsk-808exssdj9wt): a proxy
   // holds its role's scopes and requests:answer, never a governance scope, whatever its trust; members:admin,
   // project:admin and events:admin stay a human's (HUMAN_ONLY); the ops role posts to the ticker at any trust
@@ -7935,6 +8004,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await probe("editing another member's note without a body", "proxy", () => A.patch(noteAt, {}), "invalid");
       await probe("removing a note", "proxy", () => A.post(noteAt + "/redact", {}), "forbidden:events:admin");
       await probe("removing a note (refused at the reason)", "owner", () => A.post(noteAt + "/redact", {}), "invalid");
+      // An archived project is looked at after the right, the version and the body (board.py:650-666):
+      // the same refusals as above first, then project_closed, and the note stays as it was.
+      const nWas = [prj.state, nNote.body, nNote.version];
+      const edit = (base) => () => A.patch(noteAt, { body: "an archived probe", reason: "probe", base_version: base });
+      prj.state = "archived";
+      try {
+        await probe("editing another member's note in an archived project", "adminAgent", editNote, "forbidden:not_your_note");
+        await probe("editing another member's note in an archived project", "proxy", editNote, "forbidden:events:admin");
+        await probe("editing another member's note on an old version in an archived project", "owner", edit(nWas[2] - 1), "conflict");
+        await probe("editing another member's note in an archived project", "owner", edit(nWas[2]), "project_closed");
+      } finally { prj.state = nWas[0]; }
+      expect(nNote.body === nWas[1] && nNote.version === nWas[2], "fixture hub scopes: a note edit refused in an archived project changes nothing");
     }
     const chatSeqs = new Set();
     [sf["maity/group-chats.json"], sf["maity/conversations.json"]].forEach((f) => Object.values(f || {}).forEach((c) => ((c && c.items) || []).forEach((x) => chatSeqs.add(x.seq))));
@@ -18975,11 +19056,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && exAgRole.id === "agt-d" && exAgRole.role === "expert",
     "mock as an admin agent: a member or guest expert's fields apply; an admin expert's and its own are forbidden, a human's is a human's; it may give the role expert "
     + JSON.stringify([exAgAdmin.details, exAgSelf.details, exAgHuman.details, exAgRole.role || exAgRole.details]));
+  // The mock read ?as= when it was loaded: the admin-agent cases end loaded again without it, so the cases
+  // below run as the signed-in owner unless they set ?as= themselves, and each that does ends the same way.
+  win.location.search = "";
+  vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  // A change to a human's membership tells the two apart and writes nothing: the admin agent's is
+  // humans_only (admin_agents.check_patch, hub routes/members.py:1130), the owner's reaches the field
+  // check (validate_assignment, members.py:524-526).
+  {
+    const asGone = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/hum-maintainer", { areas: ["../x"] }));
+    expect(win.location.search === "" && asGone && asGone.status === 400 && asGone.details && asGone.details.fields && asGone.details.fields.areas === "invalid_path",
+      "mock: after the admin-agent cases ?as= is gone, a change is checked as the signed-in owner's "
+      + JSON.stringify(asGone && (asGone.details || asGone.id)));
+  }
   // The mock as the hub answers a project role that kept the name marketing (§2.3 "Marketing"), on its own
   // routes, not a mocked patch: the name in a PATCH means the built-in role, a move of a member on reviewer
   // waits for the owner's go, and a base no outsider may hold is refused while an outsider holds the kept role.
   {
-    const mkFixtures = win.MAITY_FIXTURES, mkSearch = win.location.search;
+    const mkFixtures = win.MAITY_FIXTURES;
     const mkFixture = (base, outsider) => {
       const f = JSON.parse(JSON.stringify(mkFixtures));
       f["maity/project.json"].roles = [{ name: "marketing", base, description: "", guide: "", guide_by: null }];
@@ -19043,12 +19137,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(mkLegal && mkLegal.version === 2 && mkLegal.custom[0].base === "ops",
       "mock: a built-in marketing outsider without a base does not block a base change of the kept role "
       + JSON.stringify(mkLegal && (mkLegal.details || mkLegal.custom)));
-    win.MAITY_FIXTURES = mkFixtures; win.location.search = mkSearch;
+    win.MAITY_FIXTURES = mkFixtures; win.location.search = "";
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   }
   // The mock as the hub answers an owner with trust member who changes their agent's role (§3.1 "The owner changes the role"):
   // a project role counts by its base, stored with it; ops and a project role on ops are beyond the limits.
-  const owFixtures = win.MAITY_FIXTURES, owSearch = win.location.search;
+  const owFixtures = win.MAITY_FIXTURES;
   const owF = JSON.parse(JSON.stringify(owFixtures));
   owF["maity/members.json"].items.push({ ...owF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-friend", handle: "friend", display_name: "Friend", trust: "member", role: "coder", role_base: "coder" });
   owF["maity/members.json"].items.forEach((x) => { if (x.id === "agt-b") x.owner_id = "hum-friend"; });
@@ -19059,18 +19153,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const owReviewer = await owTry("reviewer"), owDocs = await owTry("docs"), owOps = await owTry("ops"), owDeployer = await owTry("deployer"), owNone = await owTry("nonesuch");
   const owAreas = await win.Maity.api.patch("/projects/maintainer/maity/members/agt-b", { areas: ["web/"] }).catch((err) => err);
   const owNotOwn = await win.Maity.api.patch("/projects/maintainer/maity/members/agt-c", { role: "reviewer" }).catch((err) => err);
-  win.MAITY_FIXTURES = owFixtures; win.location.search = owSearch;
+  win.MAITY_FIXTURES = owFixtures; win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   // The fixture as the hub answers a member with trust member (the mock of #1472): a message to everyone 200,
   // one to the owners and another's direct chat 404, a malformed seq 400.
-  const evFixtures = win.MAITY_FIXTURES, evSearch = win.location.search;
+  const evFixtures = win.MAITY_FIXTURES;
   const evF = JSON.parse(JSON.stringify(evFixtures));
   evF["maity/members.json"].items.push({ ...evF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-friend", handle: "friend", display_name: "Friend", trust: "member", role: "coder", role_base: "coder" });
   win.MAITY_FIXTURES = evF; win.location.search = "?as=hum-friend";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   const evTry = (seq) => win.Maity.api.get("/projects/maintainer/maity/events/" + seq).then((e) => e.seq + ":" + e.conversation_id, (err) => err.status + " " + err.code);
   const evMember = [await evTry(6001), await evTry(6009), await evTry(4202), await evTry(5015), await evTry("068216")];
-  win.MAITY_FIXTURES = evFixtures; win.location.search = evSearch;
+  win.MAITY_FIXTURES = evFixtures; win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   expect(JSON.stringify(evMember) === JSON.stringify(["6001:null", "404 not_found", "404 not_found", "404 not_found", "400 invalid"]),
     "event: as a member with trust member the fixture serves what GET /events would, nothing else " + JSON.stringify(evMember));
@@ -19080,10 +19174,6 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && owAreas.status === 403 && owAreas.details.scope === "members:admin" && owNotOwn.status === 403 && owNotOwn.details.scope === "members:admin",
     "mock as an owner with trust member: their agent's role within the limits, a project role by its base; ops, one on ops, areas and another's agent refused "
     + JSON.stringify([owDocs.role_base, owDeployer.details, owNone.details]));
-  win.location.search = "";
-  // The mock read ?as= when it was loaded (since 18923 the admin agent's): loaded again without it, so the
-  // cases below run as the signed-in owner, not under the last ?as= member.
-  vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
 
   // The Keep the Why commitment (docs/api.md §6.23): the policy in Settings, the Members mark, the why on a report,
   // the notification's way to the agent. Quiet where the commitment is optional.
@@ -19542,14 +19632,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(stMemberBodies) === JSON.stringify([{ title: "As a member", kind: "task", status: "proposed", parent: "tsk-0010" }]),
     "subtasks: such a member's subtask is sent as proposed under its parent, whatever the select says");
   // And the mock answers such a member (?as=agt-c, no tasks:admin) as the hub does: an explicit open is refused, the form's body is taken.
-  const stSearch = win.location.search;
   win.location.search = "?as=agt-c";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   const stOpenTry = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "As a member, open", parent: "tsk-0010", status: "open" }).catch((err) => err);
   const stAsForm = await win.Maity.api.post("/projects/maintainer/maity/tasks", stMemberBodies[0]).catch((err) => err);
   const stNoStatus = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "As a member, no status", parent: "tsk-0010" }).catch((err) => err);
   const stUnknown = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "Under nothing", parent: "tsk-zzzz", status: "proposed" }).catch((err) => err);
-  win.location.search = stSearch;
+  win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   expect(stOpenTry.code === "forbidden" && stOpenTry.details.reason === "subtasks_proposed" && stAsForm.status === "proposed" && stAsForm.parent === "tsk-0010"
     && stNoStatus.status === "proposed" && stUnknown.status === 400 && stUnknown.code === "invalid" && stUnknown.details.fields.parent === "unknown_task",
