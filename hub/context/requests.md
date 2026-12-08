@@ -54,13 +54,13 @@ outsider the members' ids (§6.2). An agent on `/requests/{id}` gets `humans_onl
   every project listing, and a boolean says that in one word. The CHECK keeps the two
   from disagreeing.
 
-## A personal request is a request row addressed to a human; most keep a project, a few belong to none, and a placement's notice may have no asker
+## A personal request is a request row addressed to a human; most keep a project, a few belong to none, and a placement's flapping notice may have no asker
 
 **Id:** 486fede1-f2ff-45b5-a276-31448bcdd60a
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the code at main 43e2c728 (`routes/requests.py` and every module that files a personal request, found by its `file_*` calls and `to_kind` writes; `tables.py` `to_shape`, `personal_shape`, `scope_known`); review A977 of #1916 (the two jour fixe shapes); docs/api.md §7 "Personal requests", §6.2, §6.26; the clean-up card tsk-jy01skphpb6y; the lead's decision of 2026-11-17 on the §7 withdrawal wording (card tsk-hbehkvr07s9s); review A992 of #1916 and the lead's decision of 2026-11-17 that the contract says what is built (card tsk-m80nbn1k7axh); the `scope_known` CHECK came with commit aec28415 (organisations, part 2), `to_kind: "human"` with 49263526 (a human's preferences, §19.4); the flapping notice and the asker-less shape from #2552 (`placements._flagged`, `placements.agent_of`, `file_hub_notice` taking a null member) and docs/api.md §15.14 "Flapping", recorded by the Keep the Why steward pass over #2544 to #2558 (card tsk-0vpvpvn1v2yk) on the lead's decision, seq 298088
+**Source:** the code at main 43e2c728 (`routes/requests.py` and every module that files a personal request, found by its `file_*` calls and `to_kind` writes; `tables.py` `to_shape`, `personal_shape`, `scope_known`); review A977 of #1916 (the two jour fixe shapes); docs/api.md §7 "Personal requests", §6.2, §6.26; the clean-up card tsk-jy01skphpb6y; the lead's decision of 2026-11-17 on the §7 withdrawal wording (card tsk-hbehkvr07s9s); review A992 of #1916 and the lead's decision of 2026-11-17 that the contract says what is built (card tsk-m80nbn1k7axh); the `scope_known` CHECK came with commit aec28415 (organisations, part 2), `to_kind: "human"` with 49263526 (a human's preferences, §19.4); the flapping notice and the asker-less shape from #2552 (`placements._flagged`, `placements.agent_of`, `file_hub_notice` taking a null member; the outage's guard in `placements.outage_reported`) and docs/api.md §15.14 "Flapping", recorded by the Keep the Why steward pass over #2544 to #2558 (card tsk-0vpvpvn1v2yk) on the lead's decision, seq 298088
 **See:** requests.md#a-personal-request-is-a-request-row-with-the-askers-project-hidden-from-every-project-route-but-the-askers — a753a0f6-a606-43dd-86db-3431a1679721 — as of 2026-11-17
 **See:** jour-fixe.md#a-proposals-decision-request-is-asked-by-the-moderators-membership — 872ac41e-f165-4860-bbe3-ab63f1e35e58 — as of 2026-12-08
 **Revisit when:** a personal request needs a table of its own, a request without a project gets an asker or events, a request with a project and no asker reaches anyone but the profile's owner, or the hub starts to file the cross-owner takeover notice or the project-texts notice and consent (the open point below)
@@ -110,13 +110,17 @@ it through the account record. `_locked_personal` takes the human's row in place
 project's lock for the hub's own ones but the report request, found by their shape: the
 digest, and the request to chat with an owner's agents too.
 
-`asked_by` is the agent's membership for every hub notice but one shape: since #2552,
-`file_hub_notice` takes a null member, and a placement's notices (the outage's and the
-flapping one) pass the placement's membership, which is null while the placement admits a
-profile that is not yet a member (`placements.agent_of`, §15.6). Such a notice keeps its
-project and its `to_profile`, has no asker, and its events still reach only the profile's
-owner, and only while the owner is a member. A placement whose profile is still to be
-created has no profile to name, and the flapping notice is not filed for it.
+`asked_by` is the agent's membership for every hub notice but one: since #2552,
+`file_hub_notice` takes a null member, and the flapping notice passes the placement's
+membership, which is null while the placement admits a profile that is not yet a member
+(`placements.agent_of`, §15.6). It is filed whenever `agent_of` names a profile, so such a
+placement's flapping notice keeps its project and its `to_profile`, has no asker, and its
+events still reach only the profile's owner, and only while the owner is a member. A
+placement whose profile is still to be created has no profile to name and gets no flapping
+notice. The outage notice always has an asker: `outage_reported` opens an outage only for a
+placement with a membership (`membership_id is not None`), so a placement without one
+files no outage notice at all, and every other caller of `file_hub_notice` passes a
+membership.
 
 The project's request routes:
 
@@ -144,11 +148,11 @@ a snapshot of who was asked. Why the later requests were allowed no project inst
 stand-in one is not recorded; the contract describes each of them as belonging to no
 project (an organisation's, one about every project of the human's agents, one of the
 instance), and the CHECK names exactly those shapes, so no other request can lose its
-project. The asker-less placement notice keeps its project, since the placement belongs to
+project. The asker-less flapping notice keeps its project, since the placement belongs to
 one; it has no asker because the profile it is about has no membership in that project yet
-to ask with, and the owner it is filed to does not depend on one. That the null was chosen
-over another asker is the reading of #2552's code and contract text, not a recorded
-decision.
+to ask with, and the owner it is filed to does not depend on one. Which notices have no
+asker is the code's fact above; why #2552 filed the flapping notice with no asker rather
+than skip it as the outage does, or name another asker, is not recorded.
 
 **Rejected alternatives:**
 - A table of its own (a753a0f6): a second set of answer, withdraw and event code for the
@@ -156,7 +160,7 @@ decision.
 - A nullable `project_id` for every personal request: rejected in a753a0f6 because every
   project query would need a guard; the `scope_known` CHECK confines the null to the
   shapes above instead. Whether that was weighed when they came in: unknown.
-- For the asker-less placement notice: alternatives unknown; #2552 records none. A
+- For the asker-less flapping notice: alternatives unknown; #2552 records none. A
   non-null `asked_by` for hub-filed requests was the rule 872ac41e kept for the jour fixe,
   which this shape no longer holds to.
 
