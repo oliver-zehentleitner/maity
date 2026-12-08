@@ -57,6 +57,7 @@ from maity_hub.ids import new_id
 from maity_hub.models import Effort, Strict
 from maity_hub.routes.events import FALLBACK_SECONDS, answer, parse_after, parse_limit
 from maity_hub.routes.joins import admission_holds, join_link, outside_origin
+from maity_hub.routes.limit import RFC3339
 from maity_hub.runners import (
     event_project_ids,
     listening_key,
@@ -544,9 +545,12 @@ class Status(Strict):
     @field_validator("last_activity_at", mode="before")
     @classmethod
     def _timestamp_text(cls, value: Any) -> Any:
-        """An RFC 3339 string or `null` (§1, §15.7), never a number pydantic would read."""
+        """An RFC 3339 string or `null` (§1, §15.7): its text is checked before pydantic reads
+        it, which would take a number or a numeric string ("42") as seconds since 1970."""
         if value is not None and not isinstance(value, str):
             raise PydanticCustomError("datetime_type", "a timestamp is an RFC 3339 string")
+        if value is not None and not RFC3339.fullmatch(value):
+            raise PydanticCustomError("format", "a timestamp is RFC 3339 with an offset")
         return value
 
     @field_validator("run", "nudge", mode="before")

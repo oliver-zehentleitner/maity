@@ -463,11 +463,16 @@ def held(placement: Any) -> bool:
     return stopped_or_closed(placement) and placement.workspace_state in HELD
 
 
+# The runner's own `since` in a stored report (`report`): the hub's, never served.
+SINCE_REPORTED = "since_reported"
+
+
 def shown_report(report: dict[str, Any] | None, *, logs: bool) -> dict[str, Any] | None:
     """`reported` as a reader sees it; without `logs` a finding comes without its `log`."""
     if report is None:
         return None
-    shown = {k: v for k, v in report.items() if k not in ("seq", "session_hint")}
+    hidden = ("seq", "session_hint", SINCE_REPORTED)
+    shown = {k: v for k, v in report.items() if k not in hidden}
     if not logs and shown.get("finding") is not None:
         shown["finding"] = without_log(shown["finding"])
     return shown
@@ -1717,6 +1722,9 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         "crash_window_seconds": body.get("crash_window_seconds"),
         "deadline_at": _stamp(body.get("deadline_at")),
         "since": clock.rfc3339(clamp_since(body["since"], placement.reported, now)),
+        # The runner's own `since`, unclamped: kept only to tell a state entered again from the
+        # same one reported again (`_activity_only`), never served (`shown_report`).
+        SINCE_REPORTED: clock.rfc3339(body["since"]),
         "target": body["target"],
         # What the runner found (§15.7), stored as sent; `null` when the report has none.
         "finding": stored_finding(body.get("finding"), now),
@@ -1785,15 +1793,16 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
     return after
 
 
-_NOT_COMPARED = ("last_activity_at", "since", "reported_at")
+_NOT_COMPARED = ("last_activity_at", "since", SINCE_REPORTED, "reported_at")
 
 
 def _activity_only(placement: Any, fields: dict[str, Any], body: dict[str, Any]) -> bool:
     """Whether a current `running` report changes nothing but `last_activity_at` (§15.14).
     Only `running`: any other state repeated goes the whole way, outage and close included.
-    `since` counts as unchanged when the runner's own value is not after the stored one, as
-    when it sends the same value and only the hub's clamp would move it; a later one is the
-    state entered again. `reported_at` is the hub's own time."""
+    `since` is compared as the runner sent it, never as the hub clamped it, in either
+    direction: the same value is no new entry, another one is the state entered again. A
+    report stored before the runner's own value was kept compares with its `since`.
+    `reported_at` is the hub's own time."""
     stored = placement.reported
     if stored is None or fields["state"] != "running":
         return False
@@ -1801,7 +1810,7 @@ def _activity_only(placement: Any, fields: dict[str, Any], body: dict[str, Any])
         return False
     if fields.get("last_activity_at") == stored.get("last_activity_at"):
         return False
-    if body["since"] > _parsed(stored["since"]):
+    if fields[SINCE_REPORTED] != stored.get(SINCE_REPORTED, stored["since"]):
         return False
     keys = (set(fields) | set(stored)) - set(_NOT_COMPARED)
     return all(fields.get(k) == stored.get(k) for k in keys)

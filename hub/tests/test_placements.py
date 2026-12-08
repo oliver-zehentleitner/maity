@@ -1329,6 +1329,65 @@ def test_a_state_entered_again_with_activity_is_a_report_of_its_own(setup: Setup
     assert len(events_of(setup, "placement_reported")) == 2
 
 
+def test_a_state_entered_after_a_since_clamped_up_writes_its_event(setup: Setup) -> None:
+    # The runner's own `since` is compared, not the one the hub clamped up to the last report.
+    body = placed(setup, mode="supervised")
+    report(setup, body, 1, state="starting", since="2026-10-22T12:59:00Z")
+    report(setup, body, 2, run="open", since="2026-10-22T13:00:00Z", last_activity_at=None)
+    entered = report(
+        setup,
+        body,
+        3,
+        run="open",
+        since="2026-10-22T13:01:00Z",
+        last_activity_at="2999-01-01T00:00:00Z",
+    )
+    assert entered.status_code == 200, entered.text
+    assert len(events_of(setup, "placement_reported")) == 3
+
+
+def test_the_same_future_since_with_new_activity_is_activity_only(setup: Setup) -> None:
+    # A `since` ahead of hub time is clamped down; sent again unchanged, it is no new entry.
+    body = placed(setup, mode="supervised")
+    future = "2999-01-01T00:00:00Z"
+    report(setup, body, 1, run="open", since=future, last_activity_at="2026-10-22T13:00:00Z")
+    busy = report(setup, body, 2, run="open", since=future, last_activity_at="2999-01-01T00:00:00Z")
+    assert busy.status_code == 200, busy.text
+    assert len(events_of(setup, "placement_reported")) == 1
+
+
+def test_the_runners_own_since_is_never_served(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    answer = report(setup, body, 1, run="open", since="2999-01-01T00:00:00Z").json()
+    assert "since_reported" not in answer["reported"]
+    assert "since_reported" not in get(setup, body["id"])["reported"]
+    [event] = events_of(setup, "placement_reported")
+    assert "since_reported" not in event["payload"]
+    with setup.engine.begin() as conn:
+        stored = conn.execute(
+            select(t.placement.c.reported).where(t.placement.c.id == body["id"])
+        ).scalar_one()
+    assert stored["since_reported"] == "2999-01-01T00:00:00Z"  # kept for the comparison only
+
+
+def test_a_report_stored_before_the_runners_own_since_compares_with_since(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    report(setup, body, 1, run="open", last_activity_at="2026-10-22T13:00:00Z")
+    with setup.engine.begin() as conn:
+        stored = conn.execute(
+            select(t.placement.c.reported).where(t.placement.c.id == body["id"])
+        ).scalar_one()
+        older = {k: v for k, v in stored.items() if k != "since_reported"}
+        conn.execute(
+            update(t.placement).where(t.placement.c.id == body["id"]).values(reported=older)
+        )
+    busy = report(
+        setup, body, 2, run="open", since=older["since"], last_activity_at="2999-01-01T00:00:00Z"
+    )
+    assert busy.status_code == 200, busy.text
+    assert len(events_of(setup, "placement_reported")) == 1
+
+
 def test_a_repeated_failed_report_with_activity_takes_the_normal_path(setup: Setup) -> None:
     body = placed(setup, mode="supervised")
     failed = {"state": "failed", "reason": "crash_loop"}
@@ -1342,6 +1401,8 @@ def test_a_repeated_failed_report_with_activity_takes_the_normal_path(setup: Set
     ("body", "fields"),
     [
         ({"last_activity_at": 42}, {"last_activity_at": "datetime_type"}),
+        ({"last_activity_at": "42"}, {"last_activity_at": "format"}),
+        ({"last_activity_at": "2026-10-22"}, {"last_activity_at": "format"}),
         ({"run": None}, {"run": "literal_error"}),
         ({"nudge": None}, {"nudge": "model_type"}),
         ({"nudge": {"id": "n" * 65, "outcome": "woken"}}, {"nudge.id": "string_too_long"}),
@@ -1360,6 +1421,13 @@ def test_last_activity_at_takes_an_explicit_null(setup: Setup) -> None:
     taken = report(setup, body, 1, state="starting", last_activity_at=None)
     assert taken.status_code == 200, taken.text
     assert "last_activity_at" not in taken.json()["reported"]
+
+
+def test_last_activity_at_takes_a_timestamp_with_an_offset(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    taken = report(setup, body, 1, run="open", last_activity_at="2026-10-22T15:00:00+02:00")
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["reported"]["last_activity_at"] == "2026-10-22T13:00:00Z"
 
 
 def test_an_older_generations_run_is_taken_after_a_change_to_interactive(setup: Setup) -> None:
