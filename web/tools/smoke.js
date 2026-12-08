@@ -27254,6 +27254,45 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       }
       win.confirm = () => true;
     }
+    // A default_language the file leaves out or gives as something other than a non-empty text (tsk-w0xt30etrwjq): a missing one
+    // keeps the editor's, as a missing footer does; a wrong kind refuses the import, as a footer of the wrong kind does.
+    {
+      const dlPatches = lePatches.length;
+      const dlTab = (t) => leBox().querySelector(".lp-tabs").querySelectorAll("button").find((b) => b.textContent === t).click();
+      const dlDefault = () => (byId("lp-default-language") || {}).value;
+      // What Export writes is the draft: put back at the end, so the cases after this block find the draft they had.
+      btn(js(), "Export the draft").click(); await tick();
+      const dlBefore = byId("lp-json").value;
+      const dlPage = (title) => ({ title, description: "x", sections: [] });
+      // The editor's default language is de, the first page in the files below is en.
+      byId("lp-json").value = JSON.stringify({ default_language: "de", pages: { en: dlPage("Kept"), de: dlPage("Kept") } });
+      await jsLoad();
+      dlTab("en"); await tick();
+      expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Kept", "landing JSON: the editor's default language set to de for the cases below " + dlDefault());
+      const dlMissing = JSON.stringify({ pages: { en: dlPage("Missing field"), de: dlPage("Missing field") } });
+      const dlPosts = pvPosts.length;
+      byId("lp-json").value = dlMissing;
+      await jsLoad();
+      dlTab("en"); await tick();
+      expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Missing field" && pvPosts.length === dlPosts + 1
+        && pvPosts[pvPosts.length - 1][1].default_language === "de" && text(main).includes("checked by the hub") && lePatches.length === dlPatches,
+        "landing JSON: a body without default_language keeps the editor's default language and is checked with it " + dlDefault() + " " + JSON.stringify(pvPosts[pvPosts.length - 1][1].default_language));
+      for (const dl of ["", 5, null, ["de"], {}]) {
+        byId("lp-json").value = JSON.stringify({ default_language: dl, pages: { en: dlPage("Wrong kind"), de: dlPage("Wrong kind") } });
+        await jsLoad();
+        expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Missing field" && text(main).includes("Not loaded: the footer and variants must be objects and campaigns a list")
+          && lePatches.length === dlPatches,
+          "landing JSON: a default_language that is not a non-empty text refuses the import, and says so " + JSON.stringify(dl) + " " + dlDefault());
+      }
+      // A default_language that is a non-empty text loads as it is.
+      byId("lp-json").value = JSON.stringify({ default_language: "en", pages: { en: dlPage("Given"), de: dlPage("Given") } });
+      await jsLoad();
+      expect(dlDefault() === "en" && byId("lp-pages-en-title").value === "Given" && lePatches.length === dlPatches,
+        "landing JSON: a default_language that is a non-empty text is taken from the file " + dlDefault());
+      byId("lp-json").value = dlBefore;
+      await jsLoad();
+      dlTab("en"); await tick();
+    }
     // A part of the wrong kind (sections no list): the hub names it, the draft stays, nothing breaks.
     byId("lp-json").value = JSON.stringify({ default_language: "en", pages: { en: { title: "Broken", description: "x", sections: 5 } } });
     await jsLoad();
