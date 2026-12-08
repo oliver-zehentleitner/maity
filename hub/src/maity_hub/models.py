@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import re
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from pydantic import (
     AfterValidator,
+    AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -18,6 +22,49 @@ from maity_hub.plain_text import plain_name
 
 HANDLE_PATTERN = r"^[a-z0-9][a-z0-9-]{1,30}$"
 SLUG_PATTERN = r"^[a-z0-9][a-z0-9-]{1,62}$"
+
+# RFC 3339 with its offset: a time without one is never read as some local time.
+RFC3339 = re.compile(
+    r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([Zz]|[+-]\d{2}:\d{2})", re.ASCII
+)
+OUT_OF_RANGE = "a timestamp falls in the years 1 to 9999 once in UTC"
+
+
+def in_utc(moment: datetime) -> datetime | None:
+    """`moment` in UTC, or None when it falls outside the years 1 to 9999 there: a time such as
+    `0001-01-01T00:00:00+02:00` is in range as written, and its conversion raises
+    `OverflowError`, which would otherwise be a 500 wherever the hub first converts it."""
+    try:
+        return moment.astimezone(UTC)
+    except OverflowError:
+        return None
+
+
+def _rfc3339_text(value: Any) -> Any:
+    """An RFC 3339 string (§1.1): its text is checked before pydantic reads it, which would
+    take a number or a numeric string ("42") as seconds since 1970. `null` only reaches this
+    for a required field, which refuses it as a field without `null` would."""
+    if not isinstance(value, str):
+        raise PydanticCustomError("datetime_type", "a timestamp is an RFC 3339 string")
+    if not RFC3339.fullmatch(value):
+        raise PydanticCustomError("format", "a timestamp is RFC 3339 with an offset")
+    return value
+
+
+def _in_range(value: datetime) -> datetime:
+    """The time as given, once it is known to convert to UTC (`in_utc`)."""
+    if in_utc(value) is None:
+        raise PydanticCustomError("out_of_range", OUT_OF_RANGE)
+    return value
+
+
+InRange = Annotated[AwareDatetime, AfterValidator(_in_range)]
+"""An aware time that converts to UTC: `out_of_range` otherwise. Its text is not checked."""
+
+Timestamp = Annotated[AwareDatetime, BeforeValidator(_rfc3339_text), AfterValidator(_in_range)]
+"""A timestamp a client sends (§1.1): RFC 3339 text with an offset (`datetime_type` for
+anything but a string, `format` for other text), and a time in the years 1 to 9999 once in UTC
+(`out_of_range`). `Timestamp | None` takes `null`; the value itself is kept as sent."""
 
 Effort = Annotated[str, StringConstraints(pattern=r"^[a-z]{1,16}$")]
 """A reasoning effort's shape (§15.3, §15.5), as a runner offers it and a placement names it;

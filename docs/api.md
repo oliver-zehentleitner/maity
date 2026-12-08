@@ -91,7 +91,14 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   read and uploaded, §8.7). The HTML rendering of the join page is
   documentation with links; it has no form and performs no call (§3.2).
 - Timestamps are RFC 3339 in UTC with a `Z` suffix and second precision:
-  `2026-10-21T13:41:10Z`. Durations are integer seconds.
+  `2026-10-21T13:41:10Z`. Durations are integer seconds. A timestamp a
+  client sends may carry another offset; one that falls outside the years
+  0001 to 9999 once converted to UTC (`0001-01-01T00:00:00+02:00`,
+  `9999-12-31T23:59:59-02:00`) is `invalid` with
+  `details.fields.<field>: "out_of_range"` (§1.3; not built yet for the
+  `closed_after` query and a project absence's `until`). A runner's timestamps
+  (§15.7, §15.8, §15.16) are RFC 3339 text: a number is `datetime_type`,
+  other text `format`.
 - Identifiers are opaque strings chosen by the hub. Examples in this
   document use a readable prefix (`agt-b`, `tsk-0004`, `req-0012`,
   `rel-0001`, `crd-b-0003`, `ses-b-0003`); clients never parse them.

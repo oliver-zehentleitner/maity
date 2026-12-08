@@ -171,6 +171,9 @@ def test_until_is_rfc_3339_with_an_offset_within_seven_days(
     assert refused(soon.strftime("%Y-%m-%d")) == "format"
     assert refused(z(now[0] - timedelta(minutes=1))) == "past"
     assert refused(z(now[0] + timedelta(days=7, seconds=1))) == "too_far"
+    # In range as written, outside it once in UTC: refused, never a 500 (§1.1).
+    assert refused("0001-01-01T00:00:00+02:00") == "out_of_range"
+    assert refused("9999-12-31T23:59:59-02:00") == "out_of_range"
     # Another offset is converted and stored in UTC.
     plus_two = (soon + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S+02:00")
     response = agent.post("/me/limit", {"until": plus_two})

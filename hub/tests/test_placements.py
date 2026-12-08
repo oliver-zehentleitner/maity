@@ -1415,10 +1415,20 @@ def test_health_fields_take_only_their_wire_forms(
     assert (response.status_code, response.json()["error"]["details"]["fields"]) == (400, fields)
 
 
-@pytest.mark.parametrize("field", ["since", "retry_at", "deadline_at"])
+@pytest.mark.parametrize("field", ["since", "retry_at", "deadline_at", "last_activity_at"])
 @pytest.mark.parametrize(
     ("value", "code"),
-    [(42, "datetime_type"), ("42", "format"), ("2026-10-22", "format"), (True, "datetime_type")],
+    [
+        (42, "datetime_type"),
+        ("42", "format"),
+        ("2026-10-22", "format"),
+        (True, "datetime_type"),
+        # In range as written, outside it once in UTC: never a 500 (§1.1).
+        ("0001-01-01T00:00:00+02:00", "out_of_range"),
+        ("0001-01-01T01:59:59.999999+02:00", "out_of_range"),
+        ("9999-12-31T23:59:59-02:00", "out_of_range"),
+        ("9999-12-31T22:00:00-02:00", "out_of_range"),
+    ],
 )
 def test_status_timestamps_take_only_rfc_3339_text(
     setup: Setup, field: str, value: Any, code: str
@@ -1461,9 +1471,35 @@ def test_since_stays_required_and_not_null(setup: Setup) -> None:
     payload |= {"restarts": 0, "target": "local"}
     path = f"/api/v1/runner/placements/{body['id']}/status"
     missing = send(setup.client, setup.runner, "POST", path, payload)
-    assert missing.json()["error"]["details"]["fields"] == {"since": "missing"}
+    assert (missing.status_code, missing.json()["error"]["details"]["fields"]) == (
+        400,
+        {"since": "missing"},
+    )
     null = report(setup, body, 1, since=None)
-    assert null.json()["error"]["details"]["fields"] == {"since": "datetime_type"}
+    assert (null.status_code, null.json()["error"]["details"]["fields"]) == (
+        400,
+        {"since": "datetime_type"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "field", "stored"),
+    [
+        # The edges of the range, once in UTC, are taken.
+        ({"since": "0001-01-01T02:00:00+02:00"}, "since", None),
+        ({"state": "stopping", "deadline_at": "9999-12-31T21:59:59-02:00"}, "deadline_at",
+         "9999-12-31T23:59:59Z"),
+        ({"state": "exited", "retry_at": "9999-12-31T23:59:59Z"}, "retry_at",
+         "9999-12-31T23:59:59Z"),
+    ],
+)  # fmt: skip
+def test_status_timestamps_at_the_edges_of_the_range_are_taken(
+    setup: Setup, body: dict[str, Any], field: str, stored: str | None
+) -> None:
+    taken = report(setup, placed(setup), 1, **body)
+    assert taken.status_code == 200, taken.text
+    if stored is not None:
+        assert taken.json()["reported"][field] == stored
 
 
 def test_last_activity_at_takes_an_explicit_null(setup: Setup) -> None:

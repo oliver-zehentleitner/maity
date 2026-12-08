@@ -618,3 +618,40 @@ def test_hello_refuses_what_it_cannot_show_or_trust(
     payload = {"client": "maity-cli/0.3.0", "capabilities": CAPABILITIES, **body}
     response = send(make_client(), runner, "POST", "/api/v1/runner/hello", payload)
     assert (response.status_code, error(response)) == (400, "invalid")
+
+
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        (42, "datetime_type"),
+        ("42", "format"),
+        ("2026-10-22", "format"),
+        ("2026-10-22T13:00:00", "format"),
+        ("0001-01-01T00:00:00+02:00", "out_of_range"),
+        ("9999-12-31T23:59:59-02:00", "out_of_range"),
+    ],
+)
+def test_a_targets_unreachable_since_is_rfc_3339_text_in_range(
+    make_client: ClientFactory, owner: flow.Human, value: Any, code: str
+) -> None:
+    runner = paired(make_client, owner)
+    target = {**CAPABILITIES["targets"][0], "reachable": False, "unreachable_since": value}
+    response = hello(make_client(), runner, capabilities={**CAPABILITIES, "targets": [target]})
+    assert (response.status_code, response.json()["error"]["details"]["fields"]) == (
+        400,
+        {"capabilities.targets.0.unreachable_since": code},
+    )
+
+
+def test_a_targets_unreachable_since_keeps_null_omission_and_the_value_sent(
+    make_client: ClientFactory, owner: flow.Human
+) -> None:
+    runner = paired(make_client, owner)
+    plain = {k: v for k, v in CAPABILITIES["targets"][0].items() if k != "unreachable_since"}
+    for target in (
+        plain,
+        {**plain, "unreachable_since": None},
+        {**plain, "reachable": False, "unreachable_since": "2026-10-22T13:00:00Z"},
+    ):
+        response = hello(make_client(), runner, capabilities={**CAPABILITIES, "targets": [target]})
+        assert response.status_code == 200, response.text
