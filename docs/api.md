@@ -26740,7 +26740,10 @@ restart that clears is the first of a new window (the lead's ruling on
 the card, seq 296585). The hub learns of a start after an exit from the
 step in the report's `restarts`; the exit it followed is the stored
 report's, when that is an `exited` or `rate_limited` report of the same
-generation and the step is one. Starts the hub did not see one by one
+generation and the step is one. A start after an exit that first waited
+for a slot or for approval (`pending`, `capacity` or `awaiting_operator`)
+is a step too (maity-runner after 0.1.1); the stored report is then the
+wait's, so it counts without a reason. Starts the hub did not see one by one
 (the runner coalesced its reports while the hub was unreachable) count
 without a reason, after a `network` exit too: a known limit. It also
 emits `placement_flapping` when it sets the flag, with the reasons of the

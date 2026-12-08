@@ -2527,7 +2527,11 @@ class Supervisor:
             return 0
         if join and self.client is None:
             return 0
-        retrying = rec.state in ("exited", "rate_limited")
+        # A start after an exit counts, also one that waited for a slot or for approval first
+        # (`exit_before`): the hub's flapping window counts the step in `restarts` (§15.14).
+        retrying = rec.state in ("exited", "rate_limited") or (
+            rec.state == "pending" and rec.exit_before is not None
+        )
         rec.calm()
         rec.folder_prompt = None
         rec.watch_looked_at, rec.watch_verdict, rec.watch_seen = None, None, None  # a new run

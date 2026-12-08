@@ -28,6 +28,7 @@ from test_supervisor import (
 )
 from test_supervisor_watch import QUIET_PAST_GRACE, drain, joined_then_quiet, make, running
 
+from maity import state
 from maity.runner import loop
 
 FLAP = {**HEALTH, "flapping": True, "flapping_since": "2026-12-08T10:00:00Z"}
@@ -367,6 +368,60 @@ def test_a_first_start_waiting_for_capacity_starts_once_when_flagged(world: Any)
     settle(sup)
     assert [s[0] for s in backend.started] == [OTHER, SESSION]
     assert holds(logs) == 0
+
+
+def test_a_restart_after_a_capacity_wait_after_an_exit_counts(world: Any) -> None:
+    """The hub's flapping window counts the step in `restarts` (runner_starts): a start after
+    an exit is one there even when it waited for a slot first."""
+    sup, backend, reports, _, _ = world
+    capacity_after_an_exit(world)
+    assert last_of(reports)["restarts"] == 0
+    free_the_slot(world, HEALTH)
+    settle(sup)
+    assert [s[0] for s in backend.started] == [SESSION, OTHER, SESSION]
+    body = last_of(reports)
+    assert (body["state"], body["restarts"]) == ("starting", 1)
+
+
+def test_a_restart_after_an_approval_wait_after_an_exit_counts(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    sup.cfg = replace(sup.cfg, limits=replace(sup.cfg.limits, require_local_approval=True))
+    state.save_state(sup.cfg.state_dir, {PID: 1}, name=supervisor.APPROVED_FILE)
+    recorded(sup.cfg)
+    sup.update([placement(health=HEALTH)])
+    settle(sup)
+    clock.now += 1
+    backend.exit(SESSION, 1)
+    sup.tick()
+    retry_at = sup.records[PID].retry_at
+    assert retry_at is not None
+    state.save_state(sup.cfg.state_dir, {}, name=supervisor.APPROVED_FILE)  # taken back
+    clock.now = retry_at + 1
+    sup.tick()
+    waiting = last_of(reports)
+    assert (waiting["state"], waiting["reason"], waiting["restarts"]) == (
+        "pending", "awaiting_operator", 0
+    )  # fmt: skip
+    state.save_state(sup.cfg.state_dir, {PID: 2}, name=supervisor.APPROVED_FILE)
+    settle(sup)
+    assert len(backend.started) == 2
+    body = last_of(reports)
+    assert (body["state"], body["restarts"]) == ("starting", 1)
+
+
+def test_a_first_start_after_a_capacity_wait_is_no_restart(world: Any) -> None:
+    sup, backend, reports, _, _ = world
+    one_slot(world)
+    sup.update([placement(4, health=HEALTH)])
+    settle(sup)
+    sup.update([placement(3, health=HEALTH), placement(4, health=HEALTH)])
+    sup.tick()
+    assert (sup.records[PID].state, sup.records[PID].reason) == ("pending", "capacity")
+    free_the_slot(world, HEALTH)
+    settle(sup)
+    assert [s[0] for s in backend.started] == [OTHER, SESSION]
+    body = last_of(reports)
+    assert (body["state"], body["restarts"]) == ("starting", 0)
 
 
 def test_the_loops_own_runs_are_not_told_of_the_flag(tmp_path: Path) -> None:

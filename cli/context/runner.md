@@ -9770,9 +9770,14 @@ generation (PR 2555 round 1, Google 297829, the lead seq 297863).
 (persisted in actual.json, so the rule holds across a runner restart);
 `_hold` reports the wait as `exited` with them and `retry_at: null`,
 never with `capacity`. The field is the signal, not `started_at` or
-`crashes`: those outlive a new generation, while `exit_before` is
-cleared by a start, an adoption, a stop and a new generation. A first
-start that waits for capacity has none and starts once.
+`crashes`: both outlive a stop, and `started_at` a new generation too
+(a new generation resets `crashes`), while `exit_before` is cleared by
+a start, an adoption, a stop and a new generation. A first start that
+waits for capacity has none and starts once. The same field makes such
+a start count in `restarts` when the flag is off (follow-up PR after
+PR 2555, the lead seq 297983): the hub's flapping window counts the
+step in `restarts` (`runner_starts`), so a start after an exit that
+waited for a slot or for approval first would otherwise go uncounted.
 
 **Reason:** the contract asks for a hold, not for a slower restart: an
 agent that restarted six times in an hour is not stable, and a person
