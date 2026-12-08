@@ -257,11 +257,6 @@ LIMIT_EXITS: dict[str, tuple[int, ...]] = {}
 LIMIT_FILE = "limit.json"
 # The loop's account of its runs for the runner (loop.Activity, §15.14).
 ACTIVITY_FILE = "activity.json"
-# The JSON output lines that open and close a tool call, per harness (loop.Activity): only
-# what a real run of that harness and version verified (§15.7, "Recognition"). None yet: no
-# harness runs where this was built, so the tool backstop is inactive for every harness and
-# its supervised output stays the harness's plain text.
-TOOL_EVENTS: dict[str, dict[str, list[dict[str, Any]]]] = {}
 
 
 class NotYet(Exception):
@@ -766,25 +761,11 @@ def _supervised(
             # harness has shown its signal (§15.7); until then a limit exits like a crash.
             "limit": {"exit_codes": list(LIMIT_EXITS.get(ctx.harness.id, ())),
                       "file": str(ctx.agent_dir / LIMIT_FILE)},
-            # Activity and the tool backstop (§15.14): the bound from the placement's
-            # `health.settings`, the contract's default without them.
+            # The loop's account of its runs for the runner (§15.14, loop.Activity).
             "activity": str(ctx.agent_dir / ACTIVITY_FILE),
-            "tools": TOOL_EVENTS.get(ctx.harness.id, {}),
-            "tool_max": tool_max_seconds(ctx.placement),
-            **({"resume": True} if ctx.resume else {}),  # after a `hung` end (§15.14)
         },  # fmt: skip
     )
-    argv = [*ctx.as_user.runner_module("loop"), "--spec", str(spec)]
-    return Launch(argv, env, resumed=ctx.resume)
-
-
-def tool_max_seconds(placement: dict[str, Any]) -> int:
-    """`tool_call_max_minutes` of the placement's `health.settings` in seconds: an integer
-    from 1 to 1440 (§15.14), else the default of 120."""
-    value = ((placement.get("health") or {}).get("settings") or {}).get("tool_call_max_minutes")
-    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1440:
-        return value * 60
-    return 120 * 60
+    return Launch([*ctx.as_user.runner_module("loop"), "--spec", str(spec)], env)
 
 
 # --- Claude Code ------------------------------------------------------------------------------

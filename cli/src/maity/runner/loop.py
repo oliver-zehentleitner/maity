@@ -20,13 +20,16 @@ within `crash_window`, with the runner's backoff between runs.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import json
 import os
 import random
+import select
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -59,91 +62,71 @@ EXIT_FOLDER = {"workspace_not_bare": 24, "workspace_in_repository": 25}
 # runs it again nor counts it: a turn that long is past `quick_exit`, so a counted retry would
 # reset the crash count and never reach the cap. The loop waits for the next event instead.
 EXIT_TURN = 26
-# One tool call stayed open past `tool_call_max_minutes` and the loop ended the run (§15.14):
-# the runner reports `exited`, `hung`, `tool` and starts the loop again, resuming the session.
-EXIT_TOOL = 27
-TOOL_CALL_MAX = 120 * 60.0  # the contract's default when the spec names none
-ACTIVITY_EVERY = 10.0  # an output line alone rewrites the activity file at most this often
-POLL = 1.0  # how often a running turn is checked against its bounds
-
-
-def _at(event: dict[str, Any], path: str) -> Any:
-    """`a.b` in a JSON object, None where it is missing."""
-    value: Any = event
-    for key in path.split("."):
-        value = value.get(key) if isinstance(value, dict) else None
-    return value
+ACTIVITY_EVERY = 10.0  # output alone rewrites the activity file at most this often
+POLL = 1.0  # how often a running turn is checked against its bound
+CHUNK = 65536  # the most of the harness's output passed on to the pane at once
+PUMP_POLL = 0.2  # how often a pump waiting for output checks whether its turn has ended
+JOIN = 1.0  # how long the end of a turn waits for the last output before the pump stops
+# Whether the pump can wait on its pipe with a timeout (`select` takes pipes on POSIX only).
+WAITS_ON_PIPES = sys.platform != "win32"
 
 
 @dataclass
 class Activity:
     """What the loop tells the runner about its runs (§15.14), in the spec's `activity` file:
     `run` (`open` while a run is, `waiting` while the loop waits for an event), the time of the
-    latest output line, and since when a tool call is open. A tool call is recognised only by
-    the spec's `tools` table, `{"open": [rule], "close": [rule]}`, each rule a set of dotted
-    keys a JSON output line must hold with those values; the adapter fills it only from a
-    verified run of that harness (§15.7, "Recognition"), so an empty table never opens one."""
+    latest output or loop call, and `waits`, how many times a run ended and the loop went to
+    wait, so a break the runner did not see between two reads is still counted. The output's
+    content is never read: any of it is activity."""
 
     path: str | None = None
-    tools: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    tool_max: float = TOOL_CALL_MAX
     now: Callable[[], float] = time.time
     run: str = "open"
     last: float | None = None
-    tool_since: float | None = None
-    open_tools: int = 0
+    waits: int = 0
     written: float = 0.0
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     @classmethod
     def of(cls, spec: dict[str, Any]) -> Activity:
-        given, bound = spec.get("tools"), spec.get("tool_max")
-        tools: dict[str, list[dict[str, Any]]] = given if isinstance(given, dict) else {}
-        limit = TOOL_CALL_MAX
-        if isinstance(bound, (int, float)) and not isinstance(bound, bool) and bound > 0:
-            limit = float(bound)
-        return cls(spec.get("activity") or None, tools, limit)
+        path = spec.get("activity")
+        return cls(path if isinstance(path, str) and path else None)
 
     def write(self, force: bool = False) -> None:
+        """The file, replaced whole: written to a new temporary file in the same folder
+        (created exclusively, never through a link) and renamed over it, so the runner reads
+        the last complete one and no planted name redirects the write. The caller holds the
+        lock."""
         now = self.now()
         if self.path is None or (not force and now - self.written < ACTIVITY_EVERY):
             return
         self.written = now
-        data = {"run": self.run, "last_activity_at": self.last, "tool_since": self.tool_since}
+        data = {"run": self.run, "last_activity_at": self.last, "waits": self.waits}
+        folder, name = os.path.split(self.path)
         try:
-            with open(f"{self.path}.new", "w", encoding="utf-8") as fh:
-                json.dump(data, fh)
-            os.replace(f"{self.path}.new", self.path)
+            fd, temp = tempfile.mkstemp(prefix=f".{name}.", suffix=".new", dir=folder or ".")
         except OSError:  # the runner then reads the last one, or none
-            pass
+            return
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            os.replace(temp, self.path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(temp)
 
     def state(self, run: str) -> None:
-        self.run, self.last, self.open_tools, self.tool_since = run, self.now(), 0, None
-        self.write(force=True)
+        with self.lock:
+            if run == "waiting" and self.run != "waiting":
+                self.waits += 1
+            self.run, self.last = run, self.now()
+            self.write(force=True)
 
-    def line(self, text: str) -> None:
-        self.last, force = self.now(), False
-        try:
-            event = json.loads(text)
-        except ValueError:
-            event = None
-        if isinstance(event, dict):
-
-            def hit(kind: str) -> bool:
-                return any(isinstance(rule, dict) and rule
-                           and all(_at(event, k) == v for k, v in rule.items())
-                           for rule in self.tools.get(kind) or [])  # fmt: skip
-
-            if hit("open"):
-                self.open_tools += 1
-                self.tool_since, force = self.tool_since or self.last, True
-            elif hit("close") and self.open_tools:
-                self.open_tools -= 1
-                if not self.open_tools:
-                    self.tool_since, force = None, True
-        self.write(force)
-
-    def overdue(self) -> bool:
-        return self.tool_since is not None and self.now() - self.tool_since >= self.tool_max
+    def seen(self) -> None:
+        """Output came from the run."""
+        with self.lock:
+            self.last = self.now()
+            self.write()
 
 
 def check_folder(folder: str) -> None:
@@ -225,9 +208,6 @@ class Loop:
             started = self.now()
             self.activity.state("open")
             code = self.run(argv, self.spec.get("env") or {})
-            if code == EXIT_TOOL:  # the runner reports it `hung`, `tool` and resumes (§15.14)
-                self.log("a tool call stayed open past its bound; the run was ended")
-                return code
             if code == 0:
                 self.clean = True
                 return None
@@ -246,8 +226,7 @@ class Loop:
             argv = self.spec["again"]
 
     def main(self) -> int:
-        # After a `hung` end the runner starts the loop resuming the session (§15.14).
-        stop = self.turn(self.spec["again" if self.spec.get("resume") else "first"])
+        stop = self.turn(self.spec["first"])
         if stop is not None:
             return stop
         handed: int | None = None  # the seq of the event the last run was started for
@@ -289,52 +268,73 @@ def _seq(out: str) -> int | None:
     return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
 
 
-def _pump(stream: Any, activity: Activity) -> None:
-    """The harness's output, stdout and stderr together, passed on to the pane line by line
-    as it came, each line noted as activity."""
-    for raw in iter(stream.readline, b""):
-        sys.stdout.buffer.write(raw)
-        sys.stdout.flush()
-        activity.line(raw.decode("utf-8", errors="replace"))
+def _pump(stream: Any, activity: Activity, stop: threading.Event) -> None:
+    """The harness's output, stdout and stderr together, passed on to the pane as each chunk
+    comes (a line not yet ended included), each chunk noted as activity. Its content is never
+    read. Ends at the end of the output, or once `stop` is set: the turn is over, and nothing
+    a leftover of it writes later reaches the pane or the activity."""
+    fd = stream.fileno()
+    pane = getattr(sys.stdout, "buffer", None)
+    while not stop.is_set():
+        if WAITS_ON_PIPES:
+            try:
+                ready, _, _ = select.select([fd], [], [], PUMP_POLL)
+            except (OSError, ValueError):  # closed under it: the turn is over
+                return
+            if not ready:
+                continue
+        try:
+            chunk = os.read(fd, CHUNK)
+        except OSError:
+            return
+        if not chunk or stop.is_set():
+            return
+        if pane is not None:
+            try:
+                pane.write(chunk)
+                pane.flush()
+            except (OSError, ValueError):  # the pane is gone: the run is still read
+                pass
+        activity.seen()
 
 
 def _run(argv: list[str], env: dict[str, str], *, activity: Activity | None = None) -> int:
     """One turn in the loop's own process group. With `activity`, its output is read
-    (`_pump`) and a tool call open past its bound ends the turn: TERM, KILL after
-    REAP_GRACE, EXIT_TOOL."""
+    (`_pump`) on the way to the pane."""
     if activity is None:
         return subprocess.run(argv, env={**os.environ, **env}, check=False).returncode  # noqa: S603
     proc = subprocess.Popen(  # noqa: S603
         argv, env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
-    code = _watched(proc, activity, None)
-    if code == EXIT_TOOL:
-        proc.terminate()
-        try:
-            proc.wait(timeout=REAP_GRACE)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-    return code
+    return _watched(proc, activity, None)
 
 
 def _watched(proc: subprocess.Popen[bytes], activity: Activity, timeout: float | None) -> int:
-    """Wait for the turn while `_pump` reads its output: its exit code, EXIT_TOOL when a tool
-    call stayed open past its bound, EXIT_TURN past `timeout`. Never ends the process."""
-    reader = threading.Thread(target=_pump, args=(proc.stdout, activity), daemon=True)
+    """Wait for the turn while `_pump` reads its output: its exit code, EXIT_TURN past
+    `timeout`. Never ends the process. The pump is stopped and its pipe closed before this
+    returns (on POSIX the pump has then ended; elsewhere one blocked in a read ends at the
+    pipe's end and passes nothing on), so no pump of this turn outlasts it."""
+    assert proc.stdout is not None  # noqa: S101 - started with a pipe
+    stop = threading.Event()
+    reader = threading.Thread(target=_pump, args=(proc.stdout, activity, stop), daemon=True)
     reader.start()
     started = time.monotonic()
-    while True:
-        try:
-            code = proc.wait(timeout=POLL)
-            reader.join(timeout=1.0)  # the last lines, unless a leftover holds the pipe open
-            return code
-        except subprocess.TimeoutExpired:
-            pass
-        if activity.overdue():
-            return EXIT_TOOL
-        if timeout is not None and time.monotonic() - started >= timeout:
-            return EXIT_TURN
+    try:
+        while True:
+            try:
+                code = proc.wait(timeout=POLL)
+                reader.join(timeout=JOIN)  # the last output, unless a leftover holds the pipe
+                return code
+            except subprocess.TimeoutExpired:
+                pass
+            if timeout is not None and time.monotonic() - started >= timeout:
+                return EXIT_TURN
+    finally:
+        stop.set()
+        if WAITS_ON_PIPES:
+            reader.join(timeout=PUMP_POLL + JOIN)
+        if not reader.is_alive():
+            proc.stdout.close()
 
 
 def _run_reaped(
@@ -364,7 +364,7 @@ def _run_reaped(
     try:
         if activity is not None:
             code = _watched(proc, activity, timeout)
-            bounded = code in (EXIT_TURN, EXIT_TOOL) and proc.poll() is None
+            bounded = code == EXIT_TURN and proc.poll() is None
         else:
             code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:

@@ -1,10 +1,13 @@
 """Placement health, runner part 1a (docs/api.md §15.14, tsk-z23zf1bb41qy): a supervised run's
-activity read from its output, `run` and `last_activity_at` for a hub whose placements carry
-`health`, and the tool backstop that ends a run past `tool_call_max_minutes`."""
+activity read from its output, and `run` and `last_activity_at` for a hub whose placements
+carry `health`."""
 
 from __future__ import annotations
 
 import json
+import os
+import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -13,110 +16,172 @@ import pytest
 from maity_runner import adapters, supervisor
 from test_supervisor import Clock, placement, recorded, settle, states, world  # noqa: F401
 
+from maity import hub
 from maity.runner import loop
 
-# A table for the tests only: no harness has a verified one yet (adapters.TOOL_EVENTS).
-TOOLS = {"open": [{"type": "item.started", "item.type": "command"}],
-         "close": [{"type": "item.completed", "item.type": "command"}]}  # fmt: skip
 NAME, PID = "maity_maity_agent-3", "plc-0003"
+HEALTH = {"flapping": False, "settings": {}}
+RESTART = {"initial": 1, "factor": 2, "max": 4, "crash_window": 60, "crash_cap": 3,
+           "quick_exit": 10}  # fmt: skip
 
 
-def test_a_tool_call_opens_only_by_the_table(tmp_path: Path) -> None:
-    clock = Clock()
-    file = tmp_path / "activity.json"
-    act = loop.Activity(str(file), TOOLS, 60.0, now=clock)
-    act.state("open")
-    act.line("plain text is activity, never a tool call")
-    act.line(json.dumps({"type": "item.started", "item": {"type": "message"}}))
-    assert act.tool_since is None
-    act.line(json.dumps({"type": "item.started", "item": {"type": "command"}}))
-    assert act.tool_since == clock.now and not act.overdue()
-    assert json.loads(file.read_text())["tool_since"] == clock.now
-    clock.now += 60
-    assert act.overdue()
-    act.line(json.dumps({"type": "item.completed", "item": {"type": "command"}}))
-    assert act.tool_since is None and not act.overdue()
-    empty = loop.Activity(None, {}, 1.0, now=clock)  # an empty table never opens one
-    empty.line(json.dumps({"type": "item.started", "item": {"type": "command"}}))
-    assert empty.tool_since is None and adapters.TOOL_EVENTS == {}
+class Pane:
+    """The loop's stdout: what reached it, and when."""
+
+    def __init__(self) -> None:
+        self.buffer = self
+        self.got: list[tuple[float, bytes]] = []
+
+    def write(self, data: bytes) -> int:
+        self.got.append((time.monotonic(), bytes(data)))
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def text(self) -> bytes:
+        return b"".join(chunk for _, chunk in self.got)
 
 
-def test_a_codex_reviewer_silent_after_one_job_while_running_is_ended_at_the_tool_bound(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def _in_thread(call: Any, within: float) -> Any:
+    """`call()`'s result, or a failure when it has not returned `within` seconds."""
+    result: list[Any] = []
+    worker = threading.Thread(target=lambda: result.append(call()), daemon=True)
+    worker.start()
+    worker.join(within)
+    assert result, f"did not return within {within} s"
+    return result[0]
+
+
+# --- the loop --------------------------------------------------------------------------------
+
+
+def test_a_partial_line_reaches_the_pane_before_the_run_exits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Tonight's case in the form the contract covers: the harness did one job, opened a call
-    that never returns, and stays alive and silent while the placement shows `running`. The
-    loop ends the run at `tool_call_max_minutes` (EXIT_TOOL) instead of holding it forever."""
-    monkeypatch.setattr(loop, "POLL", 0.05)
-    act = loop.Activity(str(tmp_path / "activity.json"), TOOLS, 0.5)
-    opened = json.dumps({"type": "item.started", "item": {"type": "command"}})
-    script = f"echo job done; echo '{opened}'; exec sleep 300"
-    started = time.monotonic()
-    assert loop._run(["sh", "-c", script], {}, activity=act) == loop.EXIT_TOOL
-    assert time.monotonic() - started < 15
-    assert "job done" in capsys.readouterr().out  # the output still reaches the pane
-    assert act.last is not None
+    pane = Pane()
+    monkeypatch.setattr(sys, "stdout", pane)
+    act = loop.Activity(str(tmp_path / "activity.json"))
+    script = "printf 'progress 1/2'; sleep 1.5; printf ' done'"
+    assert _in_thread(lambda: loop._run(["sh", "-c", script], {}, activity=act), 15) == 0
+    ended = time.monotonic()
+    first = next(at for at, chunk in pane.got if b"progress 1/2" in chunk)
+    assert ended - first >= 1.0  # passed on as it came, not at the exit
+    assert pane.text() == b"progress 1/2 done" and act.last is not None
 
 
-def test_the_loop_reports_its_runs_and_stops_for_the_tool_bound(tmp_path: Path) -> None:
-    file = tmp_path / "activity.json"
-    spec = {"first": ["first"], "again": ["again"], "resume": True,
-            "restart": {"initial": 1, "factor": 2, "max": 4, "crash_window": 60,
-                        "crash_cap": 3, "quick_exit": 10}}  # fmt: skip
-    ran: list[tuple[list[str], str]] = []
+def test_output_is_never_parsed_so_a_deeply_nested_line_cannot_stop_the_pump(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewers' probe: a line of 20,000 brackets, then more than a pipe holds. A pump
+    that died on it would leave the pipe full and the run blocked for ever."""
+    pane = Pane()
+    monkeypatch.setattr(sys, "stdout", pane)
+    act = loop.Activity(str(tmp_path / "activity.json"))
+    script = ("python3 -c \"import sys; sys.stdout.write('[' * 20000 + ']' * 20000 + '\\n'"
+              " + 'x' * 131072); sys.stdout.flush()\"")  # fmt: skip
+    assert _in_thread(lambda: loop._run(["sh", "-c", script], {}, activity=act), 20) == 0
+    assert len(pane.text()) == 40001 + 131072
+
+
+def test_no_pump_of_a_turn_outlasts_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A leftover of the turn holds the pipe and writes after the harness exited: nothing of
+    it reaches the pane or the activity once the turn is over."""
+    pane = Pane()
+    monkeypatch.setattr(sys, "stdout", pane)
+    act = loop.Activity(str(tmp_path / "activity.json"))
+    script = "(sleep 2; echo late) & echo early"
+    assert _in_thread(lambda: loop._run(["sh", "-c", script], {}, activity=act), 15) == 0
+    last = act.last
+    time.sleep(2.5)
+    assert pane.text() == b"early\n" and act.last == last
+
+
+def test_an_ordinary_exit_27_is_run_again_as_any_exit(tmp_path: Path) -> None:
+    codes = [27, 0]
+    ran: list[list[str]] = []
 
     def run(argv: list[str], env: dict[str, str]) -> int:
-        ran.append((argv, json.loads(file.read_text())["run"]))
-        return 0 if len(ran) == 1 else loop.EXIT_TOOL
+        ran.append(argv)
+        return codes.pop(0)
 
-    seen: list[str] = []
+    the_loop = loop.Loop({"first": ["first"], "again": ["again"], "restart": RESTART}, run,
+                         lambda: (0, "", ""), sleep=lambda s: None, log=lambda _: None,
+                         activity=loop.Activity(str(tmp_path / "activity.json")))  # fmt: skip
+    assert the_loop.turn(["first"]) is None
+    assert ran == [["first"], ["again"]] and len(the_loop.crashes) == 1
+
+
+def test_the_loop_counts_each_break_between_runs(tmp_path: Path) -> None:
+    file = tmp_path / "activity.json"
+    spec = {"first": ["first"], "again": ["again"], "restart": RESTART}
+    ran: list[dict[str, Any]] = []
+    seen: list[dict[str, Any]] = []
+
+    def run(argv: list[str], env: dict[str, str]) -> int:
+        ran.append(json.loads(file.read_text()))
+        return 0
 
     def wait() -> tuple[int, str, str]:
-        seen.append(json.loads(file.read_text())["run"])
-        return 0, '{"seq": 5}', ""
+        seen.append(json.loads(file.read_text()))
+        if len(seen) == 3:
+            raise SystemExit  # enough
+        return (3, "", "") if len(seen) == 2 else (0, f'{{"seq": {len(seen)}}}', "")
 
     the_loop = loop.Loop(spec, run, wait, sleep=lambda s: None, log=lambda _: None,
                          activity=loop.Activity(str(file)))  # fmt: skip
-    assert the_loop.main() == loop.EXIT_TOOL
-    # After a `hung` end the loop starts resuming; each run open, the wait between `waiting`.
-    assert ran == [(["again"], "open"), (["again"], "open")] and seen == ["waiting"]
+    with pytest.raises(SystemExit):
+        the_loop.main()
+    assert [(r["run"], r["waits"]) for r in ran] == [("open", 0), ("open", 1)]
+    # A wait that timed out and starts again is the same break, not a new one.
+    assert [(s["run"], s["waits"]) for s in seen] == [("waiting", 1), ("waiting", 2),
+                                                      ("waiting", 2)]  # fmt: skip
+    assert set(ran[0]) == {"run", "last_activity_at", "waits"}
 
 
-def test_the_tool_bound_comes_from_the_placements_health() -> None:
-    assert adapters.tool_max_seconds({}) == 120 * 60
-    health = {"health": {"settings": {"tool_call_max_minutes": 5}}}
-    assert adapters.tool_max_seconds(health) == 300
-    for bad in (0, 1441, True, "5"):
-        settings = {"tool_call_max_minutes": bad}
-        assert adapters.tool_max_seconds({"health": {"settings": settings}}) == 7200
+def test_the_activity_file_is_written_through_no_planted_link(tmp_path: Path) -> None:
+    tmp_path = tmp_path / "agent"
+    tmp_path.mkdir()
+    file = tmp_path / "activity.json"
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    (tmp_path / "activity.json.new").symlink_to(victim)  # the name the first version used
+    act = loop.Activity(str(file))
+    act.state("open")
+    assert victim.read_text() == "keep" and json.loads(file.read_text())["run"] == "open"
+    file.unlink()
+    file.symlink_to(victim)  # a link in the file's own place is replaced, never followed
+    act.state("waiting")
+    assert victim.read_text() == "keep" and not file.is_symlink()
+    assert json.loads(file.read_text())["run"] == "waiting"
+    assert sorted(os.listdir(tmp_path)) == ["activity.json", "activity.json.new", "victim.txt"]
 
 
-def _running(sup: Any, clock: Clock, p: dict[str, Any]) -> None:
-    recorded(sup.cfg)
-    sup.update([p])
+# --- the supervisor --------------------------------------------------------------------------
+
+
+def _running(sup: Any, clock: Clock, *ps: dict[str, Any]) -> None:
+    for p in ps:
+        recorded(sup.cfg, int(p["id"][-1]))
+    sup.update(list(ps))
     settle(sup)
     clock.now += supervisor.RUNNING_AFTER
     sup.tick()
-    assert sup.records[PID].state == "running"
+    assert all(sup.records[p["id"]].state == "running" for p in ps)
 
 
-def test_a_tool_bound_end_is_hung_tool_resumed_and_held_at_the_cap(
-    world: Any,  # noqa: F811 - test_supervisor's fixture
-) -> None:
-    sup, backend, reports, clock, _ = world
-    _running(sup, clock, placement())
-    for _ in range(sup.cfg.limits.restart.crash_cap - 1):
-        backend.exit(NAME, loop.EXIT_TOOL)
-        sup.tick()
-        rec = sup.records[PID]
-        assert states(reports)[-1] == ("exited", "hung", "tool") and rec.resume
-        clock.now = (rec.retry_at or clock.now) + 1
-        settle(sup)
-        clock.now += supervisor.RUNNING_AFTER
-        sup.tick()
-    backend.exit(NAME, loop.EXIT_TOOL)
-    sup.tick()
-    assert states(reports)[-1] == ("failed", "hung", "tool")
+def _activity(sup: Any, pid: str, text: str) -> None:
+    files = sup.targets["local"].agent_files / "agents" / pid
+    files.mkdir(parents=True, exist_ok=True)
+    (files / adapters.ACTIVITY_FILE).write_text(text)
+
+
+def _file(run: str, at: float | None, waits: int = 0) -> str:
+    return json.dumps({"run": run, "last_activity_at": at, "waits": waits})
+
+
+def _of(reports: Any, pid: str) -> list[dict[str, Any]]:
+    return [b for p, b in reports.sent if p == pid]
 
 
 def test_run_and_activity_go_only_to_a_hub_whose_placements_carry_health(
@@ -125,26 +190,142 @@ def test_run_and_activity_go_only_to_a_hub_whose_placements_carry_health(
     sup, _, reports, clock, logs = world
     _running(sup, clock, placement())
     assert all("run" not in b and "last_activity_at" not in b for _, b in reports.sent)
-    files = sup.targets["local"].agent_files / "agents" / PID
-    files.mkdir(parents=True, exist_ok=True)
-    (files / adapters.ACTIVITY_FILE).write_text(
-        json.dumps({"run": "open", "last_activity_at": clock.now - 5, "tool_since": None})
-    )
-    sup.update([placement(health={"flapping": False, "settings": {}})])
+    _activity(sup, PID, _file("open", clock.now - 5))
+    sup.update([placement(health=HEALTH)])
     sup.tick()
     body = reports.sent[-1][1]
     assert body["run"] == "open" and body["last_activity_at"] == supervisor.stamp(clock.now - 5)
     noted = len(logs)
     # Activity alone: read at most every ACTIVITY_READ, reported at most once a minute.
-    (files / adapters.ACTIVITY_FILE).write_text(
-        json.dumps({"run": "open", "last_activity_at": clock.now + 20, "tool_since": None})
-    )
+    _activity(sup, PID, _file("open", clock.now + 20))
     clock.now += supervisor.ACTIVITY_READ
     sup.tick()
     assert reports.sent[-1][1] is body
-    (files / adapters.ACTIVITY_FILE).write_text(
-        json.dumps({"run": "waiting", "last_activity_at": clock.now, "tool_since": None})
-    )
+    _activity(sup, PID, _file("waiting", clock.now, 1))
     clock.now += supervisor.ACTIVITY_READ
     sup.tick()
     assert reports.sent[-1][1]["run"] == "waiting" and len(logs) == noted  # no log line for it
+
+
+def test_a_short_wait_between_two_reads_is_reported_and_the_next_run_follows(
+    world: Any,  # noqa: F811 - test_supervisor's fixture
+) -> None:
+    """The reviewers' probe: the loop waited and opened the next run between two reads. The
+    hub still gets `waiting`, then `open`, so it opens a new run."""
+    sup, _, reports, clock, _ = world
+    _running(sup, clock, placement(health=HEALTH))
+    _activity(sup, PID, _file("open", clock.now))
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()
+    _activity(sup, PID, _file("open", clock.now, 1))  # one break since, not seen as such
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()
+    sup.tick()
+    runs = [b["run"] for b in _of(reports, PID) if "run" in b]
+    assert runs == ["open", "waiting", "open"]
+
+
+def test_a_held_waiting_goes_before_the_next_open_until_the_hub_takes_it(
+    world: Any,  # noqa: F811 - test_supervisor's fixture
+) -> None:
+    sup, _, reports, clock, _ = world
+    _running(sup, clock, placement(health=HEALTH))
+    _activity(sup, PID, _file("open", clock.now))
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()
+    reports.fail = [hub.HubError("down", status=None) for _ in range(3)]  # no answer, 3 times
+    _activity(sup, PID, _file("open", clock.now, 1))
+    for _ in range(3):
+        clock.now += supervisor.ACTIVITY_READ
+        sup.tick()
+    assert sup.records[PID].run == "waiting" and sup.records[PID].run_next == "open"
+    assert not reports.fail
+    sup.tick()
+    sup.tick()
+    runs = [b["run"] for b in _of(reports, PID) if "run" in b]
+    assert runs[-2:] == ["waiting", "open"]
+
+
+@pytest.mark.parametrize("bad", ["NaN", "-Infinity", "-1e20", "1e400", '"soon"', "true"])
+def test_a_bad_time_in_one_placements_file_leaves_the_others_reports_intact(
+    world: Any, bad: str  # noqa: F811 - test_supervisor's fixture
+) -> None:
+    """The reviewers' probe: the file is the agents', and one placement's must never stop the
+    reports of another."""
+    sup, _, reports, clock, _ = world
+    good = placement(4, health=HEALTH)
+    _running(sup, clock, placement(health=HEALTH), good)
+    _activity(sup, PID, '{"run": "open", "last_activity_at": ' + bad + ', "waits": 0}')
+    at = clock.now - 5
+    _activity(sup, "plc-0004", _file("open", at))
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()
+    assert _of(reports, "plc-0004")[-1]["run"] == "open"
+    assert _of(reports, "plc-0004")[-1]["last_activity_at"] == supervisor.stamp(at)
+    assert all(b.get("last_activity_at") is None for b in _of(reports, PID))
+    assert sup.records[PID].activity_at is None
+
+
+def test_a_record_whose_report_cannot_be_built_leaves_the_others_reports_intact(
+    world: Any,  # noqa: F811 - test_supervisor's fixture
+) -> None:
+    """However a bad time got onto a record (a saved record from before the strict read),
+    building its report never stops the batch, and the time is dropped from the record."""
+    sup, _, reports, clock, logs = world
+    _running(sup, clock, placement(health=HEALTH), placement(4, health=HEALTH))
+    sent = len(reports.sent)
+    sup.records[PID].activity_at = float("nan")
+    sup.records["plc-0004"].activity_at = clock.now - 5
+    sup.tick()
+    assert [p for p, _ in reports.sent[sent:]] == ["plc-0004"]
+    assert any("report for plc-0003 not built" in line for line in logs)
+    assert sup.records[PID].activity_at is None
+    noted = len(logs)
+    sup.tick()  # as it was last reported: nothing new to send, nothing logged again
+    assert len(logs) == noted
+
+
+def test_only_a_well_formed_activity_file_is_taken() -> None:
+    now = 1_800_000_000.0
+    read = supervisor._activity_read
+    assert read({"run": "open", "last_activity_at": now - 1, "waits": 2}, now) == (
+        "open", now - 1, 2)  # fmt: skip
+    assert read({"run": "waiting", "last_activity_at": now + 99, "waits": 0}, now) == (
+        "waiting", now, 0)  # fmt: skip
+    assert read({"run": "open", "last_activity_at": None, "waits": 0}, now) == ("open", None, 0)
+    bads: list[Any] = [
+        None, [], {"run": "open", "last_activity_at": now, "waits": 0, "tool_since": None},
+        {"run": "closed", "last_activity_at": now, "waits": 0},
+        {"run": "open", "last_activity_at": now, "waits": -1},
+        {"run": "open", "last_activity_at": now, "waits": True},
+        {"run": "open", "last_activity_at": now, "waits": 2**31},
+        {"run": "open", "last_activity_at": float("nan"), "waits": 0},
+        {"run": "open", "last_activity_at": -1e20, "waits": 0},
+        {"run": "open", "last_activity_at": 1.0, "waits": 0},
+        {"run": "open", "last_activity_at": 10**400, "waits": 0},
+    ]  # fmt: skip
+    for bad in bads:
+        assert read(bad, now) is None
+
+
+def test_an_earlier_runs_activity_file_is_cleared_at_a_start(
+    world: Any,  # noqa: F811 - test_supervisor's fixture
+) -> None:
+    sup, _, _, clock, _ = world
+    _activity(sup, PID, _file("waiting", clock.now - 999, 7))
+    file = sup.targets["local"].agent_files / "agents" / PID / adapters.ACTIVITY_FILE
+    _running(sup, clock, placement(health=HEALTH))
+    assert not file.exists()
+    rec = sup.records[PID]
+    assert rec.waits == 0 and rec.run is None  # nothing of the earlier run taken
+
+
+def test_an_exit_27_of_a_supervised_session_is_an_ordinary_exit(
+    world: Any,  # noqa: F811 - test_supervisor's fixture
+) -> None:
+    sup, backend, reports, clock, _ = world
+    _running(sup, clock, placement())
+    backend.exit(NAME, 27)
+    sup.tick()
+    assert states(reports)[-1] == ("exited", None, None)
+    assert sup.records[PID].hung_exits == [] and not sup.records[PID].resume
