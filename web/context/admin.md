@@ -226,6 +226,18 @@ looked up among the editor's own types only (`Object.hasOwn`), so a
 never taken for something every object inherits. Save asks for the
 step-up (§2.8.4) the hub requires for this call.
 
+**Reason:** the preview call already validates a draft exactly as a
+save does, so the import reuses it instead of a second check in the
+page that could drift from the hub's. Drawing the import into the
+editor before anything is stored lets the admin read and fix it there.
+
+**Rejected alternative:** saving on import, with a confirmation: one
+click from a file to visitors, without the editor in between. A check
+of the JSON in the page: a copy of the hub's rules that ages with each
+new section type. Drawing inside try/catch and restoring the draft
+afterwards: it would hide real drawing bugs and leave a half-built
+editor behind.
+
 ## The landing editor's import keeps the editor's default language where the file has none, and refuses one that is not a non-empty text
 
 **Id:** bb7bf812-de69-4643-9bb7-453e047e3206
@@ -251,27 +263,18 @@ page is unchanged.
 `en`, whenever the field was missing or empty, so a file without the
 field could switch the draft's default language without a word, against
 the rule above that a field left out keeps what the editor has. A wrong
-kind went to the preview call as it was and was refused only by the
-hub. The whole site's import already keeps the saved value where the
-field is missing and refuses an empty one.
+kind that is falsy, such as `null`, fell back the same way to the first
+page or `en`; one that is truthy went to the preview call as it was,
+was refused by the hub, and still replaced the draft ("Loaded into the
+editor, but the hub refuses parts of it"). The whole site's import
+already keeps the saved value where the field is missing and refuses an
+empty one.
 
 **Rejected alternative:** always keeping the draft's value where the
 field is missing, with no fallback to the first page: a fresh import of
 a full landing into an editor without a default language would then have
 none. Its own sentence for this field, as `enabled` got: the card asks
 for the words the editor already uses for a wrong kind.
-
-**Reason:** the preview call already validates a draft exactly as a
-save does, so the import reuses it instead of a second check in the
-page that could drift from the hub's. Drawing the import into the
-editor before anything is stored lets the admin read and fix it there.
-
-**Rejected alternative:** saving on import, with a confirmation: one
-click from a file to visitors, without the editor in between. A check
-of the JSON in the page: a copy of the hub's rules that ages with each
-new section type. Drawing inside try/catch and restoring the draft
-afterwards: it would hide real drawing bugs and leave a half-built
-editor behind.
 
 ## The landing editor's import refuses an enabled that is not true or false, before it asks or calls
 

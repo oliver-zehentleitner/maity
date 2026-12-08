@@ -27189,7 +27189,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       dlTab("en"); await tick();
       expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Kept", "landing JSON: the editor's default language set to de for the cases below " + dlDefault());
       const dlMissing = JSON.stringify({ pages: { en: dlPage("Missing field"), de: dlPage("Missing field") } });
-      let dlPosts = pvPosts.length;
+      const dlPosts = pvPosts.length;
       byId("lp-json").value = dlMissing;
       await jsLoad();
       dlTab("en"); await tick();
@@ -27197,7 +27197,6 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && pvPosts[pvPosts.length - 1][1].default_language === "de" && text(main).includes("checked by the hub") && lePatches.length === dlPatches,
         "landing JSON: a body without default_language keeps the editor's default language and is checked with it " + dlDefault() + " " + JSON.stringify(pvPosts[pvPosts.length - 1][1].default_language));
       for (const dl of ["", 5, null, ["de"], {}]) {
-        dlPosts = pvPosts.length;
         byId("lp-json").value = JSON.stringify({ default_language: dl, pages: { en: dlPage("Wrong kind"), de: dlPage("Wrong kind") } });
         await jsLoad();
         expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Missing field" && text(main).includes("Not loaded: the footer and variants must be objects and campaigns a list")
