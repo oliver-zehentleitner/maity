@@ -90,9 +90,10 @@ already marks a round's message (§20.5) and the thread's view names its round.
 
 **Id:** 872ac41e-f165-4860-bbe3-ab63f1e35e58
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** implementation session, 2026-10-25 (jour fixe, part 3a)
+**Verification:** contradicted — `asked_by` is nullable and several requests have none: an organisation's invitation (`org_id`, the inviter in `asked_by_human`), the owner's digest of instances that are not listening (`file_hub_digest`, no asker and no project), and since #2552 a placement's flapping notice (`file_hub_notice` with a null member while its profile is not yet a member); see requests.md 486fede1. Found by the Keep the Why steward pass over #2544 to #2558, flagged on the lead's decision, seq 298088
 **Revisit when:** requests get an asker that is the hub itself, or a human owner moderates rounds and files proposals to the owner
 
 The hub files a `to_owner` proposal as an ordinary `decision` request
