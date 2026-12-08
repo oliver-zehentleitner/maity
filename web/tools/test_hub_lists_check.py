@@ -216,6 +216,24 @@ got = run(edit_hub=("scopes", "GOVERNANCE = (", "GOVERNANCE_GONE = ("))
 expect(len(got) == 1 and "scopes.py:1: no module-level `GOVERNANCE = ...`" in got[0],
        "GOVERNANCE missing in scopes.py: a finding there naming it", got)
 
+# --- PATCH_HUMANS_ONLY_POLICY: policy field words, held to routes/projects.py HUMANS_ONLY_POLICY both ways.
+POL = 'const PATCH_HUMANS_ONLY_POLICY = ["spawn_consent_by", '
+got = run(edit_api=(POL, 'const PATCH_HUMANS_ONLY_POLICY = ["badge", "spawn_consent_by", '))
+expect(len(got) == 1 and "PATCH_HUMANS_ONLY_POLICY differs" in got[0] and "has ['badge']" in got[0],
+       "a humans-only policy field the hub does not have is a difference", got)
+got = run(edit_api=(POL, 'const PATCH_HUMANS_ONLY_POLICY = ['))
+expect(len(got) == 1 and "PATCH_HUMANS_ONLY_POLICY differs" in got[0] and "lacks ['spawn_consent_by']" in got[0],
+       "a humans-only policy field the copy lacks is a difference", got)
+got = run(edit_hub=("projects", 'HUMANS_ONLY_POLICY = {\n    "spawn_consent_by",', 'HUMANS_ONLY_POLICY = {\n    "badge",\n    "spawn_consent_by",'))
+expect(len(got) == 1 and "PATCH_HUMANS_ONLY_POLICY differs" in got[0] and "lacks ['badge']" in got[0],
+       "a policy field the hub makes humans-only that the copy lacks is a difference", got)
+got = run(edit_api=(POL, 'const PATCH_HUMANS_ONLY_POLICY = [...MORE, "spawn_consent_by", '))
+expect(len(got) == 1 and "PATCH_HUMANS_ONLY_POLICY is not in the canonical form" in got[0],
+       "a policy copy that is no list of field literals is a finding, never parsed", got)
+got = run(edit_hub=("projects", "HUMANS_ONLY_POLICY = {", "HUMANS_ONLY_POLICY_GONE = {"))
+expect(len(got) == 1 and "projects.py:1: no module-level `HUMANS_ONLY_POLICY = ...`" in got[0],
+       "HUMANS_ONLY_POLICY missing in routes/projects.py: a finding there naming it", got)
+
 # --- MAINTENANCE_OPEN: re.compile of one string, the two exceptions at their fixed places.
 MAIL = 'r"|/mail/sign-in/[^/]+"'
 middleware_src = Path(check.HUB_SRC_FILES["middleware"]).read_text(encoding="utf-8")
