@@ -25,7 +25,8 @@ hub-mariadb.yml's own rule (its checkouts are commits of main) is tools/test_mar
 this workflow is a file of its own and leaves that one untouched. The rules for the path list:
 
 - locks: every .py file under hub/src/maity_hub/ (the migrations aside, listed as a whole) that
-  calls `.with_for_update(` or `xact_lock(`;
+  calls `.with_for_update(`, `xact_lock(` or `db.ensure_row(` (the insert-then-lock helper, which
+  takes the row lock for its callers);
 - race tests: hub/tests/concurrency.py, every hub/tests/test_*.py that imports it, and every one
   whose name holds race, concurren, lock or deadlock;
 - FIXED below, one reason each.
@@ -70,7 +71,7 @@ FIXED = {
 }
 
 SRC = "hub/src/maity_hub"
-LOCK_CALL = re.compile(r"\.with_for_update\(|\bxact_lock\(")
+LOCK_CALL = re.compile(r"\.with_for_update\(|\bxact_lock\(|\bdb\.ensure_row\(")
 RACE_IMPORT = re.compile(
     r"^[ \t]*(?:from[ \t]+tests\.concurrency[ \t]+import\b|from[ \t]+tests[ \t]+import[ \t][^\n]*\bconcurrency\b|import[ \t]+tests\.concurrency\b)",
     re.M,

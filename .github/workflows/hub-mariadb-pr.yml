@@ -8,7 +8,7 @@ name: hub-mariadb-pr
 # with no cache, and on the pull request's merge commit, as ci.yml tests it. The 11.4 suite runs in four shards.
 #
 # The path list is exact and tools/test_mariadb_pr_workflow.py holds it: every file under hub/src/maity_hub/ that
-# calls `.with_for_update(` or `xact_lock(`, every test file that uses tests/concurrency.py or is named for a race,
+# calls `.with_for_update(`, `xact_lock(` or `db.ensure_row(`, every test file that uses tests/concurrency.py or is named for a race,
 # a lock or concurrency, and the fixed entries that test names. A new locking file fails that test until it is here.
 on:
   pull_request:
@@ -77,6 +77,7 @@ on:
       - "hub/tests/test_address_lock.py"
       - "hub/tests/test_bell_confirm.py"
       - "hub/tests/test_concurrency.py"
+      - "hub/tests/test_ensure_row.py"
       - "hub/tests/test_contacts.py"
       - "hub/tests/test_invitation_by_handle.py"
       - "hub/tests/test_join_pickup.py"
