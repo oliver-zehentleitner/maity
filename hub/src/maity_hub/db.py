@@ -427,7 +427,12 @@ def ensure_row(
     (and locks) before the insert, for rows that almost always exist; without it the insert
     comes first. Each caller keeps the order it had. A row deleted between the insert and the
     read (a lock row a sweep forgets) is made once more; a second empty read raises rather than
-    going on unlocked."""
+    going on unlocked.
+
+    An empty `key` raises `ValueError` before any statement: the read would have no condition and
+    take the table's first row, locked, as "the" row."""
+    if not key:
+        raise ValueError(f"ensure_row needs a non-empty key for {table.name}")
     query = select(table).where(*(table.c[name] == value for name, value in key.items()))
     if lock:
         query = query.with_for_update()
