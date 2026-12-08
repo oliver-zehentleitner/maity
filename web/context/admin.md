@@ -238,6 +238,44 @@ new section type. Drawing inside try/catch and restoring the draft
 afterwards: it would hide real drawing bugs and leave a half-built
 editor behind.
 
+## The landing editor's import keeps the editor's default language where the file has none, and refuses one that is not a non-empty text
+
+**Id:** bb7bf812-de69-4643-9bb7-453e047e3206
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the card tsk-w0xt30etrwjq, split from item 67 of the analysis on tsk-qakd8fczebba, and the lead's go on it, 2026-12-08 (a whole landing file without `default_language` may still take the file's first page where the draft has none)
+**Revisit when:** the editor's import takes over the whole site's check, or the landing setting's default language can be empty in the draft
+**See:** admin.md#the-landing-page-is-imported-and-exported-as-json-in-its-editor-an-import-is-checked-by-the-preview-call-and-saved-only-by-save — c174a492-2691-4887-9507-e1ba2e805a1f — as of 2026-12-08
+**See:** admin.md#the-landing-editors-import-refuses-an-enabled-that-is-not-true-or-false-before-it-asks-or-calls — eb8d82ac-b83d-4708-b1e5-f3578469803e — as of 2026-12-08
+
+A whole landing body that leaves out `default_language` keeps the
+default language the editor has; where the draft has none either, the
+file's first page is taken, or `en` where the file has no pages. A
+`default_language` that is there and is not a non-empty text (`""`, a
+number, `null`, a list, an object) refuses the import with the words
+for a footer, variants or campaigns of the wrong kind, after the
+question and the preview call, as those do; the draft stays as it was.
+A non-empty text is taken from the file as before, and one language's
+page is unchanged.
+
+**Reason:** before, the editor took the first page in the file, or
+`en`, whenever the field was missing or empty, so a file without the
+field could switch the draft's default language without a word, against
+the rule above that a field left out keeps what the editor has. A wrong
+kind that is falsy, such as `null`, fell back the same way to the first
+page or `en`; one that is truthy went to the preview call as it was,
+was refused by the hub, and still replaced the draft ("Loaded into the
+editor, but the hub refuses parts of it"). The whole site's import
+already keeps the saved value where the field is missing and refuses an
+empty one.
+
+**Rejected alternative:** always keeping the draft's value where the
+field is missing, with no fallback to the first page: a fresh import of
+a full landing into an editor without a default language would then have
+none. Its own sentence for this field, as `enabled` got: the card asks
+for the words the editor already uses for a wrong kind.
+
 ## The landing editor's import refuses an enabled that is not true or false, before it asks or calls
 
 **Id:** eb8d82ac-b83d-4708-b1e5-f3578469803e
