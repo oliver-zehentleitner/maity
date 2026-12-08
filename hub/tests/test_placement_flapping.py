@@ -490,3 +490,243 @@ def test_the_request_is_withdrawn_on_clear_stop_and_close(
         assert flapping(setup, body["id"]) is (how == "stopped")  # a stop keeps the flag
     with setup.engine.connect() as conn:
         assert pl.row(conn, body["id"]).flapping_request_id is None
+
+
+def _withdrawn_events(s: Setup, request_id: str) -> int:
+    e = t.event.c
+    with s.engine.connect() as conn:
+        return int(
+            conn.execute(
+                select(func.count()).where(
+                    e.kind == "request_withdrawn", e.subject_id == request_id
+                )
+            ).scalar_one()
+        )
+
+
+def test_a_repeated_stop_withdraws_once_and_leaves_nothing_open(
+    setup: Setup, now: list[datetime]
+) -> None:
+    # The second stop returns before any withdrawal (`set_desired`): nothing is left to do.
+    body = placed(setup)
+    path = f"/projects/maintainer/maity/placements/{body['id']}"
+    flapped(setup, Runner(setup, body))
+    for _ in range(2):
+        stopped = setup.owner.patch(path, {"desired": "stopped"})
+        assert stopped.status_code == 200, stopped.text
+    [request] = _flapping_requests(setup)
+    assert request.status == "withdrawn"
+    assert _withdrawn_events(setup, request.id) == 1
+    with setup.engine.connect() as conn:
+        assert pl.row(conn, body["id"]).flapping_request_id is None
+    assert flapping(setup, body["id"])
+
+
+def _late_start(runner: Runner) -> None:
+    """A start the runner reports after the hub asked it to stop: coalesced, no exit."""
+    runner.restarts += 1
+    runner.send(state="running")
+
+
+@pytest.mark.parametrize("how", ["stopped", "closing"])
+def test_a_late_sixth_start_after_a_stop_or_while_closing_files_no_request(
+    setup: Setup, now: list[datetime], how: str
+) -> None:
+    # As for an outage (§15.7): a placement that is not to run has no owner to ask. The flag
+    # and the event still come, as the starts were made.
+    body = placed(setup)
+    path = f"/projects/maintainer/maity/placements/{body['id']}"
+    runner = Runner(setup, body)
+    for _ in range(5):
+        runner.exit_and_start()
+    if how == "stopped":
+        assert setup.owner.patch(path, {"desired": "stopped"}).status_code == 200
+    else:
+        assert setup.owner.delete(path).status_code == 200
+        with setup.engine.connect() as conn:
+            assert pl.row(conn, body["id"]).closing is not None
+    _late_start(runner)
+    with setup.engine.connect() as conn:
+        placement = pl.row(conn, body["id"])
+    assert placement.flapping_since is not None
+    assert placement.flapping_request_id is None
+    assert _flapping_requests(setup) == []
+    assert len(_flapping_events(setup)) == 1
+
+
+def test_a_profile_awaiting_its_first_membership_gets_its_owners_request(
+    setup: Setup, now: list[datetime]
+) -> None:
+    # The placement admits a profile that is no member yet (§15.6): it still has an owner.
+    body = placed(setup)
+    with setup.engine.begin() as conn:
+        conn.execute(
+            update(t.placement)
+            .where(t.placement.c.id == body["id"])
+            .values(membership_id=None, agent_id=setup.agent.id)
+        )
+    flapped(setup, Runner(setup, body))
+    [request] = _flapping_requests(setup)
+    assert (request.status, request.to_human) == ("open", setup.owner.id)
+    handle, name = body["agent"]["handle"], body["runner"]["name"]
+    assert request.title == f"{handle} on {name} keeps restarting"
+    with setup.engine.connect() as conn:
+        assert pl.row(conn, body["id"]).flapping_request_id == request.id
+    assert (
+        setup.owner.patch(
+            f"/projects/maintainer/maity/placements/{body['id']}", {"desired": "stopped"}
+        ).json()["desired"]
+        == "stopped"
+    )
+    assert [r.status for r in _flapping_requests(setup)] == ["withdrawn"]
+
+
+def test_the_runner_stream_carries_placement_flapping_with_no_runner_actor(
+    setup: Setup, now: list[datetime]
+) -> None:
+    body = placed(setup)
+    cursor = stream(setup.client, setup.runner, "after=latest").json()["cursor"]
+    flapped(setup, Runner(setup, body))
+    items = stream(setup.client, setup.runner, f"after={cursor}").json()["items"]
+    [item] = [e for e in items if e["kind"] == "placement_flapping"]
+    assert item["payload"]["placement_id"] == body["id"]
+    assert item["payload"]["flapping_since"] == clock.rfc3339(now[0])
+    e = t.event.c
+    with setup.engine.connect() as conn:
+        assert conn.execute(
+            select(e.actor_runner_id, e.actor_membership).where(e.kind == "placement_flapping")
+        ).one() == (None, None)
+
+
+def test_a_start_with_no_reason_reads_unknown_in_the_summary(
+    setup: Setup, now: list[datetime]
+) -> None:
+    body = placed(setup)
+    runner = Runner(setup, body)
+    runner.restarts = 6  # coalesced: the hub saw none of the exits
+    runner.send(state="running")
+    [event] = _flapping_events(setup)
+    assert event.payload["reasons"] == [None] * 6
+    [request] = _flapping_requests(setup)
+    assert request.summary.endswith("last reasons: " + ", ".join(["unknown"] * 6) + ".")
+
+
+@pytest.mark.parametrize("how", ["cleared", "stopped", "closed"])
+def test_a_seen_request_stays_answered_on_clear_stop_and_close(
+    setup: Setup, now: list[datetime], how: str
+) -> None:
+    body = placed(setup)
+    path = f"/projects/maintainer/maity/placements/{body['id']}"
+    flapped(setup, Runner(setup, body))
+    [request] = _flapping_requests(setup)
+    seen = setup.owner.post(f"/requests/{request.id}/answer", {"reply_id": "seen"})
+    assert seen.status_code == 200, seen.text
+    assert flapping(setup, body["id"])  # seeing it is no clearing
+    if how == "cleared":
+        restart(setup.owner, body["id"])
+    elif how == "stopped":
+        assert setup.owner.patch(path, {"desired": "stopped"}).status_code == 200
+    else:
+        assert setup.owner.delete(path).status_code == 200
+    [after] = _flapping_requests(setup)
+    assert (after.status, after.withdraw_reason) == ("answered", None)
+    assert _withdrawn_events(setup, request.id) == 0
+    if how == "stopped":
+        assert flapping(setup, body["id"])
+
+
+def test_a_second_cycle_files_a_fresh_request(setup: Setup, now: list[datetime]) -> None:
+    body = placed(setup)
+    runner = Runner(setup, body)
+    flapped(setup, runner)
+    restarted = restart(setup.owner, body["id"])
+    runner.generation(restarted["generation"])
+    for _ in range(5):
+        runner.exit_and_start()
+    assert flapping(setup, body["id"])
+    first, second = _flapping_requests(setup)
+    assert (first.status, second.status) == ("withdrawn", "open")
+    assert len(_flapping_events(setup)) == 2
+    with setup.engine.connect() as conn:
+        assert pl.row(conn, body["id"]).flapping_request_id == second.id
+
+
+def test_an_agents_reset_is_refused_while_flapping(
+    setup: Setup, now: list[datetime], make_client: ClientFactory
+) -> None:
+    body = placed(setup)
+    flapped(setup, Runner(setup, body))
+    ops = flow.agent(make_client, setup.owner, role="ops")
+    refused = ops.post(
+        f"/projects/maintainer/maity/placements/{body['id']}/restart", {"fresh_session": True}
+    )
+    assert_flapping(refused, now[0])
+    after = get(setup, body["id"])
+    assert after["generation"] == body["generation"]
+    assert flapping(setup, body["id"])
+
+
+def _code(response: Any) -> tuple[int, str]:
+    return response.status_code, response.json()["error"]["code"]
+
+
+def test_earlier_refusals_win_over_placement_flapping(
+    setup: Setup, now: list[datetime], make_client: ClientFactory
+) -> None:
+    body = placed(setup)
+    path = f"/projects/maintainer/maity/placements/{body['id']}"
+    flapped(setup, Runner(setup, body))
+    change = {"model": "opus", "reason": "smarter"}
+    # Its own agent, trust member, may not propose: `forbidden`.
+    assert _code(setup.agent.patch(path, change)) == (403, "forbidden")
+    assert _code(setup.agent.post(f"{path}/restart")) == (403, "forbidden")
+    # An agent off the runner's side: `runner_owner_only`.
+    other = member(make_client, setup.engine, "admin")
+    their_ops = flow.agent(make_client, other, role="ops")
+    for response in (their_ops.patch(path, change), their_ops.post(f"{path}/restart")):
+        assert _code(response) == (403, "forbidden")
+        assert response.json()["error"]["details"]["reason"] == "runner_owner_only"
+    # A closing placement: `invalid_transition`.
+    ops = flow.agent(make_client, setup.owner, role="ops")
+    assert setup.owner.delete(path).status_code == 200
+    assert _code(ops.patch(path, change)) == (409, "invalid_transition")
+    assert _code(ops.post(f"{path}/restart")) == (409, "invalid_transition")
+
+
+def test_proposals_off_refuses_a_change_before_placement_flapping(
+    setup: Setup, now: list[datetime], make_client: ClientFactory
+) -> None:
+    body = placed(setup)
+    path = f"/projects/maintainer/maity/placements/{body['id']}"
+    flapped(setup, Runner(setup, body))
+    turned = setup.owner.patch(
+        "/projects/maintainer/maity", {"policy": {"spawn_requests": "off"}, "reason": "go"}
+    )
+    assert turned.status_code == 200, turned.text
+    ops = flow.agent(make_client, setup.owner, role="ops")
+    assert _code(ops.patch(path, {"model": "opus", "reason": "smarter"})) == (403, "forbidden")
+    # A restart is no proposal: `off` does not refuse it, the flag does.
+    assert_flapping(ops.post(f"{path}/restart"), now[0])
+    after = get(setup, body["id"])
+    assert (after["model"], after["generation"]) == (body["model"], body["generation"])
+
+
+def test_an_open_consent_answers_approval_pending_before_placement_flapping(
+    setup: Setup, now: list[datetime], make_client: ClientFactory
+) -> None:
+    body = placed(setup)
+    path = f"/projects/maintainer/maity/placements/{body['id']}"
+    ops = flow.agent(make_client, setup.owner, role="ops")
+    proposed = ops.patch(path, {"model": "opus", "reason": "smarter"})
+    assert proposed.status_code == 200, proposed.text
+    request_id = proposed.json()["approval"]["request_id"]
+    flapped(setup, Runner(setup, body))
+    for response in (
+        ops.patch(path, {"model": "sonnet", "reason": "cheaper"}),
+        ops.post(f"{path}/restart"),
+    ):
+        assert _code(response) == (409, "approval_pending")
+        assert response.json()["error"]["details"] == {"request": request_id}
+    after = get(setup, body["id"])
+    assert (after["model"], after["generation"]) == (body["model"], body["generation"])
+    assert after["approval"]["request_id"] == request_id

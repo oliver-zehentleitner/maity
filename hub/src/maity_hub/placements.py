@@ -1861,11 +1861,11 @@ def outage_reported(conn: Connection, placement: Any, report: dict[str, Any]) ->
 
 
 def _agent_and_runner_name(conn: Connection, placement: Any) -> tuple[Any, str | None]:
-    """The placement's agent profile (`id`, `handle`) and its runner's name, for a notice."""
+    """The placement's agent profile (`id`, `handle`), its membership's or the one it admits
+    (`agent_of`), and its runner's name, for a notice."""
+    profile = t.agent_profile.c
     agent = conn.execute(
-        select(t.agent_profile.c.id, t.agent_profile.c.handle)
-        .join(t.membership, t.membership.c.agent_id == t.agent_profile.c.id)
-        .where(t.membership.c.id == placement.membership_id)
+        select(profile.id, profile.handle).where(profile.id == agent_of(conn, placement))
     ).one()
     runner_name: str | None = conn.execute(
         select(t.runner.c.name).where(t.runner.c.id == placement.runner_id)
@@ -2008,8 +2008,11 @@ def _flagged(conn: Connection, placement: Any) -> None:
         },
         subject=("placement", placement.id),
     )
-    if placement.membership_id is None:
-        return  # a profile still to be made has no owner to ask
+    # A late start after a stop, or while closing, asks no one, as an outage does (§15.7). A
+    # profile admitted before its first membership has an owner to ask; one still to be made
+    # has no profile the request could name.
+    if placement.desired != "running" or agent_of(conn, placement) is None:
+        return
     from maity_hub.routes.requests import file_hub_notice
 
     agent, runner_name = _agent_and_runner_name(conn, placement)
@@ -2055,7 +2058,8 @@ def refuse_flapping(conn: Connection, placement: Any, actor: Actor | None) -> No
     raise Refusal(
         409,
         "placement_flapping",
-        "the placement keeps restarting: a human or an agent with trust admin looks first",
+        "the placement keeps restarting: a human or an agent with trust admin or owner looks"
+        " first",
         {"flapping_since": _stamp(placement.flapping_since)},
     )
 
