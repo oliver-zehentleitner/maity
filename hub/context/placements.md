@@ -1240,6 +1240,7 @@ want. A jump counts at most six rows, all a flag needs.
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-abr1bpa64717 (the follow-up of the review of PR #2549, which had added the text check to `Status` after PR #2548); the plan and the lead's rulings on it, seq 297009; card tsk-jcm3p17vza9v (the follow-ups: `closed_after`, an absence's `until`, the ticker's `since`) and the lead's ruling on its plan, seq 297396, and its review (a date-only ticker `since`), seq 297476 and 297544; `models.Timestamp`, `models.InRange`, `models.in_utc`; docs/api.md §1.1, §1.3, §6.1, §6.4, §6.11, §15.7, §15.8, §15.16, §17.9
+**Verification:** corroborated — hub-mariadb on main at 0b0acb81 (run 48147040883) passed the full suite on MariaDB 11.4 (12612 passed), the year-500 workspace test included, so the year-1000 bound named under the rejected alternatives is not needed; MariaDB 11.8 ran only a subset (reserved words, migrations, schema, notifications, retention) without that test
 **Revisit when:** a runner's capability timestamps are served in UTC rather than as sent, or the hub stores a time outside the database's documented range (MariaDB `DATETIME` from year 1000) and an engine refuses it
 
 Nine timestamps a runner sends are a `models.Timestamp`: `Status`
