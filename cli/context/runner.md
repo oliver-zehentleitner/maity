@@ -9764,7 +9764,7 @@ A `pending` that follows such an exit is held too: once its backoff is
 over, a placement whose slot another took meanwhile waits as `pending`,
 `capacity` (or for approval), and a flag arriving during that wait would
 otherwise let the freed slot start it, a second start on the same
-generation (PR 2555 round 1, Google 297829, the lead seq 297863).
+generation (PR 2555 round 1, the reviewer, seq 297829, the lead seq 297863).
 `pending` overwrites reason, detail and exit code, so entering it from
 `exited` or `rate_limited` saves them in `Record.exit_before`
 (persisted in actual.json, so the rule holds across a runner restart);
@@ -9773,11 +9773,12 @@ never with `capacity`. The field is the signal, not `started_at` or
 `crashes`: both outlive a stop, and `started_at` a new generation too
 (a new generation resets `crashes`), while `exit_before` is cleared by
 a start, an adoption, a stop and a new generation. A first start that
-waits for capacity has none and starts once. The same field makes such
-a start count in `restarts` when the flag is off (follow-up PR after
-PR 2555, the lead seq 297983): the hub's flapping window counts the
-step in `restarts` (`runner_starts`), so a start after an exit that
-waited for a slot or for approval first would otherwise go uncounted.
+waits for capacity has none and starts once. The same field makes the
+restart after an exit that waited for a slot or for approval first
+count in `restarts` when the flag is off (follow-up PR after PR 2555,
+the lead seq 297983): the hub's flapping window counts the step in
+`restarts` (`runner_starts`), so that restart would otherwise go
+uncounted. A first start that waits for capacity counts 0.
 
 **Reason:** the contract asks for a hold, not for a slower restart: an
 agent that restarted six times in an hour is not stable, and a person

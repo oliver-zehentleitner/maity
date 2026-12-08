@@ -1921,7 +1921,7 @@ def end_outage(conn: Connection, placement: Any, reason: str) -> None:
 
 FLAPPING_RESTARTS = 6  # restarts of one placement within FLAPPING_WINDOW set the flag
 FLAPPING_WINDOW = timedelta(hours=1)
-# The states a start after an exit follows: the runner raises `restarts` only from these.
+# The stored report states that carry an exit reason: a single step over one counts with it.
 EXIT_STATES = ("exited", "rate_limited")
 NOT_COUNTED = "network"  # an outage of the provider says nothing about the agent
 

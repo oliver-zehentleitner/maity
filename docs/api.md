@@ -26742,10 +26742,16 @@ step in the report's `restarts`; the exit it followed is the stored
 report's, when that is an `exited` or `rate_limited` report of the same
 generation and the step is one. A start after an exit that first waited
 for a slot or for approval (`pending`, `capacity` or `awaiting_operator`)
-is a step too (maity-runner after 0.1.1); the stored report is then the
-wait's, so it counts without a reason. Starts the hub did not see one by one
-(the runner coalesced its reports while the hub was unreachable) count
-without a reason, after a `network` exit too: a known limit. It also
+is a step too (maity-runner after 0.1.1). The hub need not have stored
+the wait's report: the runner replaces a report it has not delivered yet
+with a newer one. What the step counts as depends on the report the hub
+stored: a stored `exited` or `rate_limited` report gives it that exit's
+reason, so a start after `network` is not counted; a stored `pending`
+report gives it none, so it counts toward the window even after a
+`network` exit. That case is a known limit, as are the starts the hub
+did not see one by one (the runner coalesced its reports while the hub
+was unreachable): they too count without a reason, also after a
+`network` exit. It also
 emits `placement_flapping` when it sets the flag, with the reasons of the
 last six counted restarts (`restart` for a restart, `null` where the hub
 saw no reason), files the owner's request, and refuses as below. As for
