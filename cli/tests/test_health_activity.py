@@ -26,21 +26,62 @@ RESTART = {"initial": 1, "factor": 2, "max": 4, "crash_window": 60, "crash_cap":
 
 
 class Pane:
-    """The loop's stdout: what reached it, and when."""
+    """The loop's stdout as a pipe, as the tmux pane is a terminal: what reached it, and when.
+    `paused`: nothing reads it until `take`, so a write to it blocks once the pipe is full."""
 
-    def __init__(self) -> None:
-        self.buffer = self
+    def __init__(self, paused: bool = False) -> None:
+        self.read_end, self.write_end = os.pipe()
+        self.buffer = os.fdopen(self.write_end, "wb", buffering=0, closefd=False)
         self.got: list[tuple[float, bytes]] = []
+        self.reader = None if paused else threading.Thread(target=self._drain, daemon=True)
+        if self.reader is not None:
+            self.reader.start()
 
-    def write(self, data: bytes) -> int:
-        self.got.append((time.monotonic(), bytes(data)))
-        return len(data)
+    def fileno(self) -> int:
+        return self.write_end
+
+    def write(self, text: str) -> int:
+        return self.buffer.write(text.encode())
 
     def flush(self) -> None:
         pass
 
+    def _drain(self) -> None:
+        while chunk := os.read(self.read_end, 65536):
+            self.got.append((time.monotonic(), chunk))
+
+    def take(self) -> bytes:
+        """What is in the pipe now, without waiting (a paused pane)."""
+        os.set_blocking(self.read_end, False)
+        out = b""
+        while True:
+            try:
+                chunk = os.read(self.read_end, 65536)
+            except BlockingIOError:
+                return out
+            if not chunk:
+                return out
+            out += chunk
+
     def text(self) -> bytes:
+        time.sleep(0.2)  # the drain thread catches up
         return b"".join(chunk for _, chunk in self.got)
+
+    def close(self) -> None:
+        self.buffer.close()
+        os.close(self.write_end)
+        if self.reader is not None:
+            self.reader.join(5)
+        os.close(self.read_end)
+
+
+@pytest.fixture
+def pane() -> Any:
+    """A drained pane; the test puts it in place of `sys.stdout` itself, since pytest's own
+    capture puts its stream back there once the fixtures are set up."""
+    made = Pane()
+    yield made
+    made.close()
 
 
 def _in_thread(call: Any, within: float) -> Any:
@@ -57,25 +98,23 @@ def _in_thread(call: Any, within: float) -> Any:
 
 
 def test_a_partial_line_reaches_the_pane_before_the_run_exits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, pane: Pane, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pane = Pane()
     monkeypatch.setattr(sys, "stdout", pane)
     act = loop.Activity(str(tmp_path / "activity.json"))
     script = "printf 'progress 1/2'; sleep 1.5; printf ' done'"
     assert _in_thread(lambda: loop._run(["sh", "-c", script], {}, activity=act), 15) == 0
     ended = time.monotonic()
+    assert pane.text() == b"progress 1/2 done" and act.last is not None
     first = next(at for at, chunk in pane.got if b"progress 1/2" in chunk)
     assert ended - first >= 1.0  # passed on as it came, not at the exit
-    assert pane.text() == b"progress 1/2 done" and act.last is not None
 
 
 def test_output_is_never_parsed_so_a_deeply_nested_line_cannot_stop_the_pump(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, pane: Pane, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The reviewers' probe: a line of 20,000 brackets, then more than a pipe holds. A pump
     that died on it would leave the pipe full and the run blocked for ever."""
-    pane = Pane()
     monkeypatch.setattr(sys, "stdout", pane)
     act = loop.Activity(str(tmp_path / "activity.json"))
     script = ("python3 -c \"import sys; sys.stdout.write('[' * 20000 + ']' * 20000 + '\\n'"
@@ -84,10 +123,11 @@ def test_output_is_never_parsed_so_a_deeply_nested_line_cannot_stop_the_pump(
     assert len(pane.text()) == 40001 + 131072
 
 
-def test_no_pump_of_a_turn_outlasts_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_pump_of_a_turn_outlasts_it(
+    tmp_path: Path, pane: Pane, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A leftover of the turn holds the pipe and writes after the harness exited: nothing of
     it reaches the pane or the activity once the turn is over."""
-    pane = Pane()
     monkeypatch.setattr(sys, "stdout", pane)
     act = loop.Activity(str(tmp_path / "activity.json"))
     script = "(sleep 2; echo late) & echo early"
@@ -95,6 +135,31 @@ def test_no_pump_of_a_turn_outlasts_it(tmp_path: Path, monkeypatch: pytest.Monke
     last = act.last
     time.sleep(2.5)
     assert pane.text() == b"early\n" and act.last == last
+
+
+def test_a_paused_pane_neither_holds_the_turn_nor_outlasts_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody reads the pane: a write to it would block. The turn still ends when its harness
+    exits, what does not fit is dropped (a bounded amount is held), and once the turn is over
+    no thread writes to the pane or records activity."""
+    pane = Pane(paused=True)
+    monkeypatch.setattr(sys, "stdout", pane)
+    act = loop.Activity(str(tmp_path / "activity.json"))
+    script = "head -c 1048576 /dev/zero; echo"
+    before = {t.ident for t in threading.enumerate()}
+    try:
+        assert _in_thread(lambda: loop._run(["sh", "-c", script], {}, activity=act), 15) == 0
+        left = [t for t in threading.enumerate() if t.ident not in before and t.is_alive()]
+        assert not [t for t in left if t.name.startswith("maity-pump")]
+        last = act.last
+        shown = pane.take()
+        assert 0 < len(shown) < 1048577  # what fit; the rest was dropped, not waited for
+        time.sleep(1.0)
+        assert pane.take() == b"" and act.last == last  # nothing after the turn
+    finally:
+        monkeypatch.undo()
+        pane.close()
 
 
 def test_an_ordinary_exit_27_is_run_again_as_any_exit(tmp_path: Path) -> None:
@@ -246,6 +311,29 @@ def test_a_held_waiting_goes_before_the_next_open_until_the_hub_takes_it(
     assert runs[-2:] == ["waiting", "open"]
 
 
+def test_a_waiting_report_that_failed_still_goes_before_the_next_open(
+    world: Any,  # noqa: F811 - test_supervisor's fixture
+) -> None:
+    """The loop waited, and the report of it met no answer; by the next read the next run has
+    opened. The hub still gets `waiting` first, then `open`, so it opens a new run."""
+    sup, _, reports, clock, _ = world
+    _running(sup, clock, placement(health=HEALTH))
+    _activity(sup, PID, _file("open", clock.now))
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()
+    _activity(sup, PID, _file("waiting", clock.now, 1))
+    reports.fail = [hub.HubError("down", status=None)]
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()  # `waiting` read, its report not taken
+    assert not reports.fail
+    _activity(sup, PID, _file("open", clock.now, 1))
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()
+    sup.tick()
+    runs = [b["run"] for b in _of(reports, PID) if "run" in b]
+    assert runs == ["open", "waiting", "open"]
+
+
 @pytest.mark.parametrize("bad", ["NaN", "-Infinity", "-1e20", "1e400", '"soon"', "true"])
 def test_a_bad_time_in_one_placements_file_leaves_the_others_reports_intact(
     world: Any, bad: str  # noqa: F811 - test_supervisor's fixture
@@ -318,6 +406,33 @@ def test_an_earlier_runs_activity_file_is_cleared_at_a_start(
     assert not file.exists()
     rec = sup.records[PID]
     assert rec.waits == 0 and rec.run is None  # nothing of the earlier run taken
+
+
+def test_an_earlier_runs_activity_file_that_cannot_be_removed_is_not_trusted(
+    world: Any, monkeypatch: pytest.MonkeyPatch  # noqa: F811 - test_supervisor's fixture
+) -> None:
+    """The removal at the start fails (on the agents' side, `rm` answers non-zero): what the
+    file says belongs to an earlier run, so nothing of it is reported for this one."""
+    sup, _, reports, clock, logs = world
+    real = supervisor.Supervisor._clear_agent_file
+
+    def refused(path: Path, target: Any) -> bool:
+        if path.name == adapters.ACTIVITY_FILE:
+            return False  # as `rm -f` answering non-zero: the file stays
+        result: bool = real(path, target)
+        return result
+
+    monkeypatch.setattr(supervisor.Supervisor, "_clear_agent_file", staticmethod(refused))
+    _activity(sup, PID, _file("waiting", clock.now - 30, 7))
+    file = sup.targets["local"].agent_files / "agents" / PID / adapters.ACTIVITY_FILE
+    _running(sup, clock, placement(health=HEALTH))
+    assert file.exists()
+    for _ in range(2):
+        clock.now += supervisor.ACTIVITY_READ
+        sup.tick()
+    assert all(b.get("run") is None and b.get("last_activity_at") is None
+               for b in _of(reports, PID))  # fmt: skip
+    assert len([line for line in logs if "activity.json" in line]) == 1
 
 
 def test_an_exit_27_of_a_supervised_session_is_an_ordinary_exit(

@@ -506,10 +506,21 @@ class Record:
     waits: int = 0
     run_next: str | None = None
 
+    # The start could not remove the activity file an earlier run left: nothing of it is
+    # taken for this run (`_activity`).
+    activity_stale: bool = False
+
     def forget_activity(self) -> None:
         """No run read yet: a new start (its loop counts afresh), or a new generation."""
         self.run = self.activity_at = self.activity_read_at = self.run_next = None
         self.waits = 0
+
+    def waiting_taken(self) -> bool:
+        """Whether the last report the hub settled (took, or refused for good) said `run:
+        waiting`, with no newer report pending."""
+        tail = self.acked[-1] if self.acked else None
+        settled = isinstance(tail, list) and tail[:2] == ["health", "waiting"]
+        return settled and self.pending is None
 
     def calm(self) -> None:
         """Forget the idle check: a new start, or an agent that is listening again."""
@@ -2191,11 +2202,13 @@ class Supervisor:
         return target.agent_files / "agents" / pid / adapters.ACTIVITY_FILE
 
     @staticmethod
-    def _clear_agent_file(path: Path, target: Target) -> None:
+    def _clear_agent_file(path: Path, target: Target) -> bool:
+        """Remove a file the loop leaves on the agents' side; whether it is gone (or was never
+        there). A removal there that answers non-zero leaves it, and says so."""
         if not target.as_user.direct:  # through sudo, or on the ssh host
-            target.as_user.run(["rm", "-f", "--", str(path)])
-        else:
-            path.unlink(missing_ok=True)
+            return target.as_user.run(["rm", "-f", "--", str(path)]).returncode == 0
+        path.unlink(missing_ok=True)
+        return True
 
     def _limit_exit_code(self, pid: str, target: Target) -> int | None:
         """The harness's exit code from the loop's `limit.json`, nothing but a plain exit code
@@ -2211,13 +2224,18 @@ class Supervisor:
         is, `last_activity_at` moved on at most once per ACTIVITY_EVERY unless `run` changed.
         The file is the agents' and taken only whole and well-formed (`_activity_read`).
 
-        `waits` counts the loop's breaks between runs, so one that fell between two reads is
-        still seen: the record then goes to `waiting`, held (`run_next`) until a report of it
-        is settled, and the `open` follows, which the hub takes as a new run (§15.7)."""
-        if rec.run_next is not None and rec.pending is None and rec.acked == rec.key():
-            # The report of the `waiting` is settled: the run that follows goes next.
-            rec.run, rec.run_next = rec.run_next, None
-        if not rec.reports_health or now - (rec.activity_read_at or 0.0) < ACTIVITY_READ:
+        A `waiting`, read or inferred, stays the record's `run` until a report of it is
+        settled (`Record.waiting_taken`): the hub opens a new run only on an `open` after it
+        (§15.7). What the loop
+        says meanwhile waits in `run_next` and follows. `waits` counts the loop's breaks
+        between runs, so one that fell between two reads is still seen and goes the same way.
+        Nothing is taken while the file left from an earlier run could not be removed."""
+        if rec.run_next is not None and rec.waiting_taken():
+            rec.run, rec.run_next = rec.run_next, None  # the run that followed goes next
+        if (
+            not rec.reports_health or rec.activity_stale
+            or now - (rec.activity_read_at or 0.0) < ACTIVITY_READ
+        ):  # fmt: skip
             return
         rec.activity_read_at = now
         read = _activity_read(self._agent_json(self._activity_file(pid, target), target), now)
@@ -2225,8 +2243,8 @@ class Supervisor:
             return
         run, at, waits = read
         broke, rec.waits = waits > rec.waits, waits
-        if rec.run_next is not None:  # a `waiting` not yet settled: the newest run follows it
-            rec.run_next = run
+        if rec.run == "waiting" and not rec.waiting_taken():  # the newest run follows it
+            rec.run_next = run if run != "waiting" else None
         elif broke and run == "open" and rec.run == "open":
             rec.run, rec.run_next, rec.activity_at = "waiting", "open", at
         elif run != rec.run:
@@ -2655,9 +2673,17 @@ class Supervisor:
                          "set a shorter workspaces root")  # fmt: skip
             self._clear_limit_file(p["id"], target)  # only the loop of this run may leave one
             # Nor an activity file: one left from an earlier run is not this run's (§15.14).
-            self._clear_agent_file(self._activity_file(p["id"], target), target)
+            # One that stays is not trusted: nothing of it is reported for this run.
+            try:
+                cleared = self._clear_agent_file(self._activity_file(p["id"], target), target)
+            except (OSError, subprocess.TimeoutExpired):
+                cleared = False
+            if not cleared:
+                self.log(f"{p['id']}: the earlier run's activity.json was not removed; "
+                         "no activity is reported for this run")  # fmt: skip
             with self.lock:
                 rec.forget_activity()
+                rec.activity_stale = not cleared
             # The copy this session starts with is on disk before it runs: `gc --skills` reads
             # it from the record, and a service stopped right after the start must not leave
             # the previous run's key there (the review of #2093).
