@@ -535,6 +535,9 @@ class Record:
         # A finding moves it too, only once there is one: a record from before keeps its key.
         key = [self.state, self.reason, self.detail, self.generation, self.restarts]
         key = [*key, self.finding_n] if self.finding_n else key
+        # A held exit (a flapping placement, `_hold`) is reported again, now with `retry_at:
+        # null`, though its state, reason and detail are those of the backoff before it.
+        key = [*key, "held"] if self.state == "exited" and self.retry_at is None else key
         # The activity last, as one item, so a change of it alone is told apart (`quiet`).
         return [*key, ["health", self.run, self.activity_at]] if self.reports_health else key
 
@@ -1739,6 +1742,9 @@ class Supervisor:
         total = sum(alive.values())
         started = self._step(p, target, mine, blocking, now, total, alive[where])
         alive[where] += started
+        rec = self.records.get(p["id"])
+        if not started and rec is not None:
+            self._hold(p, rec, now)  # an exit `_step` entered: held in the report of this tick
 
     def _choose(
         self,
@@ -1888,6 +1894,8 @@ class Supervisor:
             # entered now (auth, held or a restart), never a start in its place (Gemini A1941).
             # A restart end of an agent paused meanwhile goes on below, as any gone session.
             return 0
+        if self._hold(p, rec, now):
+            return 0
         if rec.state == "failed" or (rec.retry_at is not None and now < rec.retry_at):
             return 0
         if self.cfg.limits.require_local_approval and pid not in approved(self.cfg.state_dir):
@@ -1899,6 +1907,23 @@ class Supervisor:
             rec.enter(now, "pending", "capacity")
             return 0
         return self._launch(p, rec, now, target)
+
+    def _hold(self, p: dict[str, Any], rec: Record, now: float) -> bool:
+        """While the hub's `health.flapping` is `true`, no start after an exit (§15.14,
+        "Flapping"): an exit with a restart to come, a crash's backoff, a provider limit's,
+        the own check's or the watch's, becomes `exited` with its reason and `retry_at: null`,
+        said once. A limit's `reset_unknown` goes with `rate_limited`. Whether it holds: the
+        flag cleared on the same generation starts it at once, a new generation as any."""
+        health = p.get("health")
+        flapping = isinstance(health, dict) and health.get("flapping") is True
+        if not flapping or rec.state not in ("exited", "rate_limited"):
+            return False
+        if rec.state == "rate_limited" or rec.retry_at is not None:
+            detail = rec.detail if rec.state == "exited" else None
+            rec.enter(now, "exited", rec.reason, detail=detail, retry_at=None)
+            self.note(p["id"], "held: the placement keeps restarting (flapping); "
+                      "a person or a lead starts it again")  # fmt: skip
+        return True
 
     def _stop(
         self, rec: Record, session: Session, p: dict[str, Any], now: float, backend: Tmux
