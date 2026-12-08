@@ -14,9 +14,10 @@ by `problem` or by the caller's own check, never cleaned into another repository
 
 Two cases where the forms meet:
 
-- `host:2222/o/n` without a user is the port form when what follows the digits has two path
-  segments or more (the runner has always read config entries so). With a user
-  (`git@host:2222/o/n`) it is git's scp form: path `2222/o/n` on the default port.
+- `[user@]host:2222/o/n` is the port form when what follows the digits has two path segments
+  or more, as the runner has always read its config entries; git itself would read the scp
+  form's `2222/o/n` as the path. `git@host:1234/name` (one segment after the digits) is the
+  scp form, owner `1234`.
 - On Windows a drive path (`C:\\x`, `C:/x`) is a local path, as git reads it there; elsewhere
   git reads `C:/x` as host `C`, and so does `parse`.
 
@@ -114,12 +115,12 @@ def parse(value: str, bare: bool = True) -> Repo | None:
         return None
     colon, slash = value.find(":"), value.find("/")
     if colon != -1 and (slash == -1 or colon < slash):
-        user, at, host = value[:colon].rpartition("@")
+        host = value[:colon].rpartition("@")[2]
         path = value[colon + 1 :]
         if not host:
             return None
         digits, _, after = path.partition("/")
-        if not at and _PORT.match(digits) and len(_strip(after).split("/")) >= 2:
+        if _PORT.match(digits) and len(_strip(after).split("/")) >= 2:
             try:
                 return Repo(_lower(host), _port(digits), _strip(after))
             except _BadPort:

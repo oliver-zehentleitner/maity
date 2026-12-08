@@ -257,7 +257,7 @@ DEFAULTS = (
 EXPLAIN = (
     "Required: hub.url, limits.projects, limits.repositories, one [harness.<id>].\n"
     'limits.repositories: "host/owner/name" or "host/owner/*", also as an https or ssh URL or\n'
-    'git@host:owner/name; scheme, user, a trailing / and .git are dropped, the host lowercased\n'
+    "git@host:owner/name; scheme, user, a trailing / and .git are dropped, the host lowercased\n"
     "and a port kept, the same as for the project's repository.\n"
     "Unknown keys are refused. Defaults:\n"
 )

@@ -38,8 +38,9 @@ TABLE: list[tuple[str, str | None, str | None]] = [
     ("ssh://git@gitlab.example:2222/a/b", "gitlab.example:2222/a/b", "gitlab.example"),
     ("gitlab.example:2222/a/b", "gitlab.example:2222/a/b", "gitlab.example"),
     ("ssh://git@[::1]:22/a/b", "[::1]:22/a/b", "::1"),
-    # with a user it is git's scp form: path 2222/a/b on the default port
-    ("git@gitlab.example:2222/a/b", "gitlab.example/2222/a/b", "gitlab.example"),
+    ("git@gitlab.example:2222/a/b", "gitlab.example:2222/a/b", "gitlab.example"),
+    # digits with one segment after them are an owner, not a port
+    ("git@github.com:1234/n.git", "github.com/1234/n", "github.com"),
     ("https://github.com:99999/o/n", None, None),
     # bare entries keep the case of owner and name, and the owner-wide wildcard
     ("github.com/o/n", "github.com/o/n", None),

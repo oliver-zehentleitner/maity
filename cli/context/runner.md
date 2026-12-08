@@ -59,9 +59,9 @@ host lowercased (ASCII letters only); owner and name keep their case.
   widened by it.
 - The port is kept: `host:2222/owner/name` and `host/owner/name` are two
   repositories, for the runner's allowlist and for the join's check alike.
-  `host:2222/a/b` without a user is the port form (what the runner's
-  entries have always meant); with a user, `git@host:2222/a/b`, it is git's
-  scp form, path `2222/a/b`.
+  `host:2222/a/b` and `git@host:2222/a/b` are the port form when two path
+  segments follow the digits, as the runner's entries have always been
+  read; `git@host:1234/name` is the scp form with owner `1234`.
 - Owner and name are no wider than the hub takes them (§6.1): one segment
   each of letters, digits, `.`, `_` and `-`, at most 255, never `.` or
   `..`, not ending in `.git` or `.atom`. A malformed entry is refused with
