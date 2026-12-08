@@ -52,6 +52,21 @@ def test_a_missing_row_is_made_from_key_and_defaults_and_then_found(
     assert found.admitted == 3 and _count(migrated, t.mail_budget) == 1
 
 
+def test_an_empty_key_is_refused_before_any_statement(migrated: Engine) -> None:
+    """Without a key the read has no condition and would take the table's first row, locked."""
+    with migrated.begin() as conn:
+        _handle(conn)
+        statements: list[Any] = []
+
+        @event.listens_for(conn, "before_execute")
+        def seen(conn: Any, statement: Any, *args: Any) -> None:
+            statements.append(statement)
+
+        with pytest.raises(ValueError, match="non-empty key"):
+            db.ensure_row(conn, t.handle_lock, {})
+        assert statements == []
+
+
 def test_a_row_deleted_between_the_insert_and_the_read_is_made_once_more(
     migrated: Engine,
 ) -> None:

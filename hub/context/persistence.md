@@ -560,6 +560,41 @@ hot lock paths (registration, handles, the mail budget).
 - **Also take the other savepoint inserts (contacts, avatars, campaigns, known sources and more):**
   they insert and go on without locking the row, a different pattern; not this helper's.
 
+## `db.ensure_row` refuses an empty key; the MariaDB path rule counts a bare `ensure_row(` but not `_ensure_row(`
+
+**Id:** c7129728-8b78-4028-a13e-8b2b86f33520
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the follow-up card tsk-fb2157z46q9f, from the non-blocking P3s of the review of #2543 (merged as `ec97dd38`)
+**See:** persistence.md#one-ensure_row-for-insert-the-row-if-absent-then-lock-it-each-caller-keeps-its-order-and-lock — b719e05a-37e0-475d-bde4-24b6499b3f18 — as of 2026-12-08
+**See:** https://github.com/oliver-zehentleitner/maity — 273d7464-1bcc-42f3-ae9d-435ffa21d002 — as of 2026-12-08
+
+Two small follow-ups to `db.ensure_row`, and nothing else from that review:
+
+- **The MariaDB-on-PR lock rule** (`LOCK_CALL` in `tools/test_mariadb_pr_workflow.py`) matched only
+  `db.ensure_row(`. It is now `(?<!\w)(?:db\.)?ensure_row\(`, so a caller that imports the helper
+  bare (`from maity_hub.db import ensure_row`, then `ensure_row(`) is counted too. The lookbehind
+  keeps `second_factor._ensure_row(` out: that is a private helper of the second factor that reads
+  and inserts without a lock. The stand-in sources of the pattern test have one case each way.
+  Today no hub source calls the helper bare, so the workflow's path list does not change.
+- **An empty key** makes `db.ensure_row` raise `ValueError` before any statement. Without a key the
+  read has no condition and would return the table's first row, locked, as "the" row. No caller
+  passes an empty key; the guard is for the next one.
+
+**Reason:** both are cheap guards against a later mistake (a new bare-import caller that MariaDB on
+a pull request would not see, a key built from nothing) and change no behaviour today.
+
+**Left as it was, from the same review:**
+- **The broad `except IntegrityError` around the savepoint insert:** a duplicate key means the row
+  exists, but another integrity error (a NOT NULL or CHECK violation) is swallowed the same way.
+  That error is not lost: the read then finds no row, the second attempt meets it again, and
+  "vanished twice" raises. It is not a regression of #2543 (the seven copies caught it the same
+  way) and it fails closed, so narrowing the catch was judged not worth changing.
+- **The landing lock reads the settings row twice:** `landing.lock` now reads through
+  `db.ensure_row`, which inserts and then reads, where the lock it calls next reads again. One more
+  read of a one-row settings table, not a regression, so it stays.
+
 ## A transaction that only reads takes no write lock on SQLite
 
 **Id:** 465ebcb0-2264-41e3-9370-ac9ff49fc9c6
