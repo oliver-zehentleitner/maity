@@ -8,13 +8,15 @@
   digits, `.`, `_` and `-`, a host or port that is not one) instead of only "expected
   host/owner/name". Owner and name are held to the hub's shape: one segment each of at most
   255 characters, never `.` or `..`, not ending in `.git` or `.atom`.
-- cli: repository entries that were taken before are refused now: a local path (also `./x`,
-  `../x`, `~/x` and a drive path such as `C:/x`), a value with a space, a control character,
-  `?`, `#`, `\` or `%`, a `://` that does not start an http, https, ssh or git URL, an empty
-  path segment or a `.git` that is a segment of its own (`host/o/n/.git`, `host/o/n//`), a
-  user with more than one `@` or an `@` after the host, and a host with an empty label or one
-  that starts or ends with `-`. Only one trailing `/` and one `.git` at the end of the name
-  are dropped.
+- cli: a repository entry is refused, with its reason, when it is a local path (`./x`, `../x`,
+  `~/x`, a drive path such as `C:/x`, `file://`), has a space, a control character, `?`, `#`,
+  `\` or `%`, a `://` that does not start an http, https, ssh or git URL, an empty path
+  segment or a `.git` that is a segment of its own (`host/o/n/.git`, `host/o/n//`), a user
+  with more than one `@` or an `@` after the host, or a host with an empty label or one that
+  starts or ends with `-`. Newly refused are `./x`, `../x`, `host/o/n//`, `host/o/n/.git`, a
+  doubled `@`, an `@` after the host, an unknown scheme such as `foo://` and such hosts; the
+  others were refused before with "expected host/owner/name". Only one trailing `/` and one
+  `.git` at the end of the name are dropped.
 - cli: the join's warning that the clone's remote does not match the project's repository
   keeps the port, as the runner does: a remote on `host:2222` is another repository than one
   on `host`. A remote in git's scp form is read as git reads it, so in
