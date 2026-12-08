@@ -562,13 +562,15 @@ window.Maity = window.Maity || {};
         const target = lang || "en";
         if (!window.confirm(whole ? M.t("landing.json.confirm_all") : M.t("landing.json.confirm_page", { lang: target }))) return false;
         const before = { draft, lang };
-        // Footer, variants and campaigns as in the whole site's import: a value of the wrong kind refuses, never the draft's in its place.
-        const wrongKind = whole && (("footer" in data && !isObject(data.footer)) || ("variants" in data && !isObject(data.variants)) || ("campaigns" in data && !Array.isArray(data.campaigns)));
+        // Footer, variants, campaigns and default_language as in the whole site's import: a value of the wrong kind refuses, never the draft's in its place.
+        const wrongKind = whole && (("footer" in data && !isObject(data.footer)) || ("variants" in data && !isObject(data.variants)) || ("campaigns" in data && !Array.isArray(data.campaigns))
+          || ("default_language" in data && (typeof data.default_language !== "string" || !data.default_language)));
         let next;
         if (whole) {
           // A field the body leaves out keeps what the editor has, as a PATCH keeps the stored one (§16.7).
           next = { enabled: "enabled" in data ? !!data.enabled : !!draft.enabled,
-            default_language: data.default_language || Object.keys(data.pages)[0] || "en",
+            // A missing default_language keeps the draft's; only where the draft has none is the file's first page taken, or en.
+            default_language: "default_language" in data ? data.default_language : draft.default_language || Object.keys(data.pages)[0] || "en",
             pages: data.pages, footer: isObject(data.footer) ? data.footer : draft.footer,
             variants: isObject(data.variants) ? data.variants : draft.variants, campaigns: Array.isArray(data.campaigns) ? data.campaigns : draft.campaigns };
         } else {
