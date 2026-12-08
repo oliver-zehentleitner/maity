@@ -7781,10 +7781,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       [U + "/ticker?since=2026-01-01", { since: "invalid" }], [U + "/messages?limit=201", { limit: "out_of_range" }],
       [U + "/messages?after=1&before=9", { before: "with_after" }],
       [U + "/conversations/cnv-0007/messages?limit=0", { limit: "greater_than_equal" }],
-      [U + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }]];
+      [U + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }],
+      // Round 1: every declared field of a list in one answer, in the route's order; the conversations, the
+      // requests, the events' wait and the ticker's cursor before the membership.
+      [U + "/tasks?q=", { q: "string_too_short" }],
+      [U + "/tasks?limit=0&q=&order=nope&closed_after=x", { closed_after: "datetime_from_date_parsing", order: "literal_error", q: "string_too_short", limit: "greater_than_equal" }],
+      [U + "/memory?store=x&role=" + "r".repeat(25) + "&q=&deleted=maybe&limit=0",
+        { store: "literal_error", role: "string_too_long", q: "string_too_short", deleted: "bool_parsing", limit: "greater_than_equal" }],
+      [U + "/events?wait=x&after=x", { wait: "not_a_number" }], [U + "/ticker?cursor=x", { cursor: "invalid" }],
+      [U + "/conversations?observed=maybe&limit=0", { observed: "bool_parsing", limit: "greater_than_equal" }],
+      [U + "/conversations?renew=yes", { renew: "not_a_boolean" }],
+      [U + "/requests?limit=0&sort=x", { limit: "greater_than_equal" }], [U + "/requests?sort=x", { sort: "unknown" }]];
     const ukGood = [U + "/memory?limit=1", U + "/memory?cursor=x", U + "/overview?limit=5", U + "/tasks?limit=1", U + "/tasks?status=done&limit=20",
       U + "/claim-requests?limit=1", U + "/events?after=0&limit=5", U + "/ticker?type=merge&limit=5", U + "/messages?limit=5",
-      U + "/conversations/cnv-0007/messages?after=1", U + "/conversations/agt-a/messages?limit=5", U + "/members?limit=0", U + "/requests?status=x"];
+      U + "/conversations/cnv-0007/messages?after=1", U + "/conversations/agt-a/messages?limit=5", U + "/members?limit=0", U + "/roles?limit=0",
+      U + "/tasks?closed_after=2026-01-01T00:00:00Z&order=updated&q=a", U + "/memory?store=team&deleted=TRUE", U + "/events?wait=0&after=latest",
+      U + "/conversations?observed=true&renew=false", U + "/conversations?cursor=x", U + "/requests?sort=date&status=x",
+      // A cursor the hub reads after the membership.
+      U + "/messages?cursor=x"];
     const ukWrong = [];
     for (const [p, fields] of ukBad) {
       const got = await ukSay(p);
@@ -7796,10 +7810,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     const ukWrite = await A.post(U + "/messages?limit=0", { type: "notice", to: "all", body: "x" }).then(() => "ok", (e) => e.status + ":" + e.code);
     const ukOld = await ukSay("/projects/maity/ticker?limit=x");
+    // An agent: its authentication resolves the project first (deps.py:93-101), 404 before any query.
+    const ukMe = win.Maity.api.fixturesLive()["me.json"].member;
+    ukMe.kind = "agent";
+    const ukAgent = [];
+    for (const [p] of ukBad.slice(0, 3)) ukAgent.push(await ukSay(p));
+    ukMe.kind = "human";
     const ukKeys = Object.keys(win.Maity.api.fixturesLive()).filter((k) => /nobody|nowhere|unresolved|\u0000/.test(k));
-    expect(!ukWrong.length && ukWrite === "404:not_found" && ukOld.startsWith("410:project_path_outdated:") && !ukKeys.length,
-      "fixture hub: an unknown project's list answers a bad query's 400 before its 404, every other route 404 as before, nothing stored for it "
-      + JSON.stringify([ukWrong, ukWrite, ukOld, ukKeys]));
+    expect(!ukWrong.length && ukWrite === "404:not_found" && ukOld.startsWith("410:project_path_outdated:") && !ukKeys.length
+      && ukAgent.every((x) => x === "404:not_found:undefined"),
+      "fixture hub: an unknown project's list answers a human's bad query with 400 before its 404, an agent 404 first, every other route 404 as before, nothing stored for it "
+      + JSON.stringify([ukWrong, ukWrite, ukOld, ukKeys, ukAgent]));
+    // A known project: the declared query in one answer for every caller, before the project's files.
+    const knSay = [await pgSay(P + "/tasks?closed_after=x&order=nope&q=&limit=0"), await pgSay(P + "/memory?store=x&deleted=maybe"),
+      await pgSay(P + "/events?wait=-1"), await pgSay(P + "/conversations?observed=x&limit=201"), await pgSay(P + "/requests?sort=x"),
+      await pgSay(P + "/tasks?status=done&closed_after=2026-01-01T00:00:00Z&order=board&q=x&limit=5")];
+    expect(JSON.stringify(knSay) === JSON.stringify(['invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}',
+      'invalid:{"store":"literal_error","deleted":"bool_parsing"}', 'invalid:{"wait":"not_a_number"}', 'invalid:{"observed":"bool_parsing","limit":"less_than_equal"}',
+      'invalid:{"sort":"unknown"}', "ok"]),
+    "fixture hub: a known project's lists refuse their declared query together, each field with pydantic's reason " + JSON.stringify(knSay));
     // A page and the next by its cursor: memory by an offset the list gave out, the users by the last handle (admin.py:44-47).
     const memOne = await A.get(P + "/memory?limit=1");
     const memTwo = await A.get(P + "/memory?limit=1&cursor=" + memOne.next_cursor);
@@ -23176,6 +23205,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const held = await M_.api.get("/projects/stranger/tool/tasks/tsk-t005").then(() => "read", (err) => err.code);
       expect(JSON.stringify(t2.related) === "[]" && held === "not_found",
         "fixture hub: a held card is not_found to an outsider and no card they read names it " + JSON.stringify([t2.related, held]));
+      // The outsider's task list reads its query as a member's does (tasks.py:795-798, tsk-ysc3eq8rm7ta).
+      const otQuery = await M_.api.get("/projects/stranger/tool/tasks?closed_after=x&order=nope&q=&limit=0").then(() => "ok", (err) => err.code + ":" + JSON.stringify(err.details.fields));
+      expect(otQuery === 'invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}',
+        "fixture hub: an outsider's task list refuses closed_after, order, q and limit together, each with pydantic's reason " + otQuery);
     }
     // The outsider's Join an agent is the Team page's head's, as a member's (tsk-62ymtm5q4evk): the
     // tab's own head holds no slot or button of its own for it, on any view.

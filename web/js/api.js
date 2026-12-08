@@ -265,9 +265,10 @@ window.Maity = window.Maity || {};
   // goes on under UNRESOLVED, a slug no fixture holds, to the lists of ARGUED alone: they read their
   // query first and answer its 400 as the hub's query constraints and parsers do before the
   // membership read (access.py `gate`: a stranger to a private or unknown project is not gated),
-  // then 404 where they first read the project. Every other route answers 404 here, as before.
+  // then 404 where they first read the project. Every other route answers 404 here, as before, and so
+  // does every route for an agent, whose authentication resolves the project first (deps.py:93-101).
   const UNRESOLVED = "\u0000unresolved";
-  const ARGUED = /^\/projects\/[^/]+\/(memory|overview|tasks|claim-requests|events|ticker|messages|conversations\/[^/]+\/messages)$/;
+  const ARGUED = /^\/projects\/[^/]+\/(memory|overview|tasks|claim-requests|events|ticker|messages|requests|conversations(?:\/[^/]+\/messages)?)$/;
   // A list that reads no project file of its own (memory, a group chat's messages): 404 for UNRESOLVED
   // only, so a known project's fixture without project.json (guestlab's read-along) answers as before.
   function unresolvedGone(slug, path) {
@@ -281,7 +282,7 @@ window.Maity = window.Maity || {};
     if (slug) return "/projects/" + slug + (m[3] || "");
     if (!m[2] || fixtureSlugs().includes(first)) fail(410, "project_path_outdated", "this address of a project is no longer served", fullPath);
     const unresolved = "/projects/" + UNRESOLVED + (m[3] || "");
-    if (method === "GET" && ARGUED.test(unresolved)) return unresolved;
+    if (method === "GET" && me().member.kind === "human" && ARGUED.test(unresolved)) return unresolved;
     return fail(404, "not_found", "Not found", fullPath);
   }
 
@@ -823,7 +824,8 @@ window.Maity = window.Maity || {};
     // GET …/tasks, the list and the board; GET …/tasks/{id}, …/history and …/notes
     if (rest === "/tasks") {
       // routes/tasks.py `list_tasks` for an outsider: the same filters as a member's, among the
-      // cards they read; a `parent` naming a hidden card lists nothing.
+      // cards they read; a `parent` naming a hidden card lists nothing. The query as a member's first.
+      queryArgs(query, fullPath, TASK_QUERY);
       const keep = statusFilter(query, "all");
       const q = query.get("q");
       const norm = (value) => String(value || "").normalize("NFKC").toLowerCase();
@@ -2364,6 +2366,31 @@ window.Maity = window.Maity || {};
     refuseFields(fields, path);
     return out;
   }
+  // A route's declared query in its order, every bad one in one 400 with pydantic's type (errors.py:364-371):
+  // { int: [default, ge, le] } as readInts, a list of words a Literal (literal_error), "bool" pydantic's lax
+  // words (bool_parsing), "datetime" the fixture's canonical form, a date with an optional time and zone
+  // (else datetime_from_date_parsing), { min, max } a text's length in code points (string_too_short/long).
+  const PYDANTIC_BOOL = ["0", "off", "f", "false", "n", "no", "1", "on", "t", "true", "y", "yes"];
+  const QUERY_DATETIME = /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$/;
+  function queryArgs(query, path, spec) {
+    const fields = {};
+    const out = {};
+    Object.entries(spec).forEach(([name, rule]) => {
+      if (rule.int) { Object.assign(out, readInts(query, { [name]: rule.int }, fields)); return; }
+      const raw = query.get(name);
+      if (raw === null) return;
+      const n = [...raw].length;
+      const bad = Array.isArray(rule) ? !rule.includes(raw) && "literal_error"
+        : rule === "bool" ? !PYDANTIC_BOOL.includes(raw.toLowerCase()) && "bool_parsing"
+          : rule === "datetime" ? (!QUERY_DATETIME.test(raw) || Number.isNaN(Date.parse(raw.slice(0, 10)))) && "datetime_from_date_parsing"
+            : n < rule.min ? "string_too_short" : n > rule.max && "string_too_long";
+      if (bad) fields[name] = bad;
+    });
+    refuseFields(fields, path);
+    return out;
+  }
+  // tasks.py:795-798, the members' list and an outsider's alike.
+  const TASK_QUERY = { closed_after: "datetime", order: ["board", "updated"], q: { min: 1, max: 200 }, limit: { int: [50, 1, 200] } };
   // `limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX)`, 50 and 200 on most lists.
   function pageLimit(query, path, def = 50, max = 200, low = 1) {
     return queryInts(query, path, { limit: [def, low, max] }).limit;
@@ -3345,8 +3372,10 @@ window.Maity = window.Maity || {};
     }],
     // §19.2: an entry belongs to its store; a deleted one keeps its row without the text.
     ["GET", /^\/projects\/([^/]+)\/memory$/, (m, body, path, query) => {
-      // memory.py:244-245: limit 50, 1 to 200, then the membership; a cursor the list gave out.
-      const limit = pageLimit(query, path);
+      // memory.py:239-244: store, role, q, deleted and limit (50, 1 to 200), then the membership; a cursor
+      // the list gave out.
+      const { limit } = queryArgs(query, path, { store: ["team", "role", "community"], role: { min: 0, max: 24 },
+        q: { min: 1, max: 200 }, deleted: "bool", limit: { int: [50, 1, 200] } });
       unresolvedGone(m[1], path);
       const start = offsetCursor(query, path);
       const q = (query.get("q") || "").toLowerCase();
@@ -5486,7 +5515,9 @@ window.Maity = window.Maity || {};
     // The log in fixture mode: fixtures/<slug>/events.json, the project
     // messages there and the ones posted in this tab (§8.3, oldest first).
     ["GET", /^\/projects\/([^/]+)\/events$/, (m, body, path, query) => {
-      // events.py:170-191: after a seq or "latest" (not_a_seq), then limit 50, 1 to 200 (out_of_range).
+      // events.py:189-191: wait (deps.py:297-300, not_a_number), after a seq or "latest" (not_a_seq), then
+      // limit 50, 1 to 200 (out_of_range).
+      if (query.get("wait") !== null && !/^\d+$/.test(query.get("wait"))) fail(400, "invalid", "the request does not validate", path, { fields: { wait: "not_a_number" } });
       const after = query.get("after");
       if (after !== null && after !== "latest" && (!/^\d+$/.test(after) || BigInt(after) > BigInt(SEQ_MAX))) fail(400, "invalid", "the request does not validate", path, { fields: { after: "not_a_seq" } });
       const limit = digitsLimit(query);
@@ -5927,6 +5958,9 @@ window.Maity = window.Maity || {};
       return event;
     }],
     ["GET", /^\/projects\/([^/]+)\/requests$/, (m, body, path, query) => {
+      // requests.py:1961-1963: limit, then the sort, before the membership.
+      queryArgs(query, path, { limit: { int: [50, 1, 200] } });
+      if (![null, "priority", "date", "agent"].includes(query.get("sort"))) fail(400, "invalid", "the request does not validate", path, { fields: { sort: "unknown" } });
       const keep = statusFilter(query, "open");
       return { items: file(m[1], "requests.json", path).items.filter(keep), next_cursor: null };
     }],
@@ -6015,10 +6049,9 @@ window.Maity = window.Maity || {};
         reports };
     }],
     ["GET", /^\/projects\/([^/]+)\/tasks$/, (m, body, path, query) => {
-      // tasks.py:797-798: q and limit are the route's query constraints, read before the membership.
+      // tasks.py:795-798: closed_after, order, q and limit together, before the membership.
+      const { limit } = queryArgs(query, path, TASK_QUERY);
       const q = query.get("q");
-      if (q !== null && (!q || [...q].length > 200)) fail(400, "invalid", "search must be 1–200 characters", path);
-      const limit = pageLimit(query, path);
       const keep = statusFilter(query, "all");
       let items = file(m[1], "tasks.json", path).items.filter(keep);
       if (q !== null) {
@@ -7182,6 +7215,9 @@ window.Maity = window.Maity || {};
     // newest activity first inside each; with observed=true also the group
     // chats read along as an agent's owner. The cursor carries the band.
     ["GET", /^\/projects\/([^/]+)\/conversations$/, (m, body, path, query) => {
+      // conversations.py:428-436: observed and limit, then renew, before the reader; the cursor after it.
+      queryArgs(query, path, { observed: "bool", limit: { int: [50, 1, 200] } });
+      if (![null, "true", "false"].includes(query.get("renew"))) fail(400, "invalid", "the request does not validate", path, { fields: { renew: "not_a_boolean" } });
       const items = conversationList(m, path, query);
       const activity = conversationActivity;
       return hideJoined(pageBands(items, query, path, bandScope(query, false), activity,

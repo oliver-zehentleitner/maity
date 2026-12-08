@@ -5,7 +5,7 @@
   together with the route's other query constraints in one answer, at its own default and maximum
   (memory, notifications, preference versions, chat-access history, users, overview, claim requests,
   conversation lists and tasks); the events, the ticker and the project messages answer their own
-  `out_of_range` and `not_a_seq`, and on a known project the ticker refuses type, for, limit and
+  `out_of_range` and `not_a_seq`, and the ticker refuses type, for, limit and
   after together, then since, then the cursor, before the membership. A malformed offset cursor is
   `cursor: invalid`, a well-formed numeric one is taken as given; the users are paged after the last
   handle, and `disabled=true` lists none before the cursor is read. A limit of the fixture: a seq past
