@@ -252,6 +252,11 @@ def _agent_ref(conn: Connection, placement: Any) -> tuple[str | None, str]:
     return None, placement.new_handle
 
 
+def agent_handle(conn: Connection, placement: Any) -> str:
+    """The agent's handle alone: one read, no name, picture or owner."""
+    return _agent_ref(conn, placement)[1]
+
+
 def _name(conn: Connection, placement: Any, handle: str) -> str:
     """The agent's global name (§6.3): the runner view shows it outside one project."""
     owner = profile_owner(conn, placement)
@@ -1334,39 +1339,54 @@ def runner_removed(conn: Connection, runner_id: str, by: str) -> list[str]:
     return still
 
 
+def close_for(
+    conn: Connection,
+    placement: Any,
+    closed_reason: str,
+    why: str,
+    actor: Actor | None,
+    by: str | None,
+    *,
+    escape_closing: bool = False,
+) -> Any:
+    """End a placement a person or the hub ends from outside (§15.5): withdraw its open
+    request (`why` is what the request says), then close the uniform way, which closes at
+    once what nobody will report on (a proposal not approved yet, never seen by the runner,
+    included). `escape_closing` is the `DELETE` escape, for a runner that never reports: a
+    placement already closing closes at once."""
+    withdraw_open_request(conn, placement, why, actor)
+    current = row(conn, placement.id)
+    if escape_closing and placement.closing is not None:
+        return close_now(conn, current, closed_reason, actor, by)
+    return close_uniform(conn, current, closed_reason, actor, by)
+
+
 def detached(
     conn: Connection, project_id: str, runner_id: str, actor: Actor | None, by: str | None
 ) -> None:
     for placement in active_rows(
         conn, t.placement.c.project_id == project_id, t.placement.c.runner_id == runner_id
     ):
-        withdrawn = withdraw_open_request(conn, placement, "the runner was detached", actor)
-        if withdrawn and placement.approval_status != "approved":
-            close_now(conn, placement, "detached", actor, by)  # never seen by the runner
-            continue
-        close_uniform(conn, row(conn, placement.id), "detached", actor, by)
+        close_for(conn, placement, "detached", "the runner was detached", actor, by)
 
 
 def project_archived(
     conn: Connection, project_id: str, actor: Actor | None, by: str | None
 ) -> None:
     for placement in active_rows(conn, t.placement.c.project_id == project_id):
-        withdrawn = withdraw_open_request(conn, placement, "the project was archived", actor)
-        if withdrawn and placement.approval_status != "approved":
-            close_now(conn, placement, "project_archived", actor, by)  # never seen by the runner
-            continue
-        close_uniform(conn, row(conn, placement.id), "project_archived", actor, by)
+        close_for(conn, placement, "project_archived", "the project was archived", actor, by)
 
 
-def revoke_unused_joins(conn: Connection, *where: Any) -> None:
+def revoke_unused_joins(conn: Connection, *where: Any, now: datetime | None = None) -> None:
     """Revoke the runner pickups (§15.9) that `where` selects and nobody exchanged yet: a
     stopped or closed placement, or a runner without its credential, mints no agent. The
-    exchange checks the placement and the runner again under the lock as well."""
+    exchange checks the placement and the runner again under the lock as well. `now` is the
+    time the caller stamps its other rows with in the same transaction."""
     j = t.join_link.c
     conn.execute(
         update(t.join_link)
         .where(j.placement_id.is_not(None), j.used_at.is_(None), j.revoked_at.is_(None), *where)
-        .values(revoked_at=clock.now())
+        .values(revoked_at=clock.now() if now is None else now)
     )
 
 
@@ -1445,17 +1465,32 @@ def settle(
         close_now(conn, row(conn, placement.id), "refused", actor, by)
 
 
+def require_live(conn: Connection, runner_id: str) -> None:
+    """A start needs a runner with a live credential (§15.5)."""
+    if live_credential_id(conn, runner_id) is None:
+        raise Refusal(409, "runner_revoked", "the runner has no live credential")
+
+
+def require_open(project: Any) -> None:
+    """`desired: running` in an accepted or archived project is `project_closed` (§15.5)."""
+    if project.state in CLOSED_STATES:
+        raise Refusal(409, "project_closed", f"the project is {project.state}")
+
+
+def require_allowed(conn: Connection, placement: Any, project: Any) -> None:
+    """The agent's owner still allows the placement's project for its membership (§6.3)."""
+    if not allowed_projects.admits_membership(conn, placement.membership_id, project):
+        raise allowed_projects.not_allowed()
+
+
 def _still_allowed(conn: Connection, placement: Any) -> None:
     """A `go` approves what the rules allow now, not what they allowed when it was
     proposed: the runner still has a live credential and offers the spec, and the project
     is still open. Otherwise the answer is refused and the request stays open."""
-    if live_credential_id(conn, placement.runner_id) is None:
-        raise Refusal(409, "runner_revoked", "the runner has no live credential")
+    require_live(conn, placement.runner_id)
     project = conn.execute(select(t.project).where(t.project.c.id == placement.project_id)).one()
-    if project.state in CLOSED_STATES:
-        raise Refusal(409, "project_closed", f"the project is {project.state}")
-    if not allowed_projects.admits_membership(conn, placement.membership_id, project):
-        raise allowed_projects.not_allowed()  # nobody gives a go for what cannot start (§6.3)
+    require_open(project)
+    require_allowed(conn, placement, project)  # nobody gives a go for what cannot start (§6.3)
     spec = {**view_spec(placement), **(placement.pending_change or {})}
     runner = _runner(conn, placement.runner_id)
     check_offered(runner, spec)

@@ -15,6 +15,7 @@ from maity_hub import events, moderation
 from maity_hub import placements as pl
 from maity_hub import tables as t
 from maity_hub.config import KTW_SKILL_COMMIT, KTW_SKILL_SOURCE
+from maity_hub.routes import placements as placement_routes
 from maity_hub.routes import runner as runner_routes
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -939,6 +940,64 @@ def test_detaching_and_archiving_close_the_uniform_way(
     assert get(setup, other["id"])["closed_reason"] == "project_archived"  # never reported
 
 
+# The three ways a placement is ended from outside, each with the reason it closes under:
+# a detach of its runner, the archive of its project and a DELETE of the placement.
+ENDINGS = pytest.mark.parametrize("ending", ["detach", "archive", "delete"])
+CLOSED_AS = {"detach": "detached", "archive": "project_archived", "delete": "removed"}
+
+
+def end(setup: Setup, ending: str, placement: dict[str, Any]) -> None:
+    if ending == "detach":
+        setup.owner.delete(f"/projects/maintainer/maity/runners/{setup.runner.id}")
+    elif ending == "archive":
+        setup.owner.patch("/projects/maintainer/maity", {"state": "archived", "reason": "over"})
+    else:
+        setup.owner.delete(f"/projects/maintainer/maity/placements/{placement['id']}")
+
+
+@ENDINGS
+def test_every_ending_closes_a_proposal_the_runner_never_saw_at_once(
+    setup: Setup, make_client: ClientFactory, ending: str
+) -> None:
+    proposed = place(setup, admin_agent(make_client, setup), reason="try").json()
+    request_id = proposed["approval"]["request_id"]
+    end(setup, ending, proposed)
+    closed = get(setup, proposed["id"])
+    assert (closed["active"], closed["closed_reason"]) == (False, CLOSED_AS[ending])
+    assert setup.owner.get(f"/requests/{request_id}").json()["status"] == "withdrawn"
+
+
+@ENDINGS
+def test_every_ending_stops_what_runs_and_closes_on_its_terminal_report(
+    setup: Setup, ending: str
+) -> None:
+    body = placed(setup)
+    report(setup, body, 1)
+    end(setup, ending, body)
+    closing = get(setup, body["id"])
+    assert (closing["active"], closing["desired"], closing["closed_reason"]) == (
+        True,
+        "stopped",
+        None,
+    )
+    assert len(events_of(setup, "agent_stop_requested")) == 1
+    report(setup, body, 2, state="stopped", reason="stopped_by_hub")
+    closed = get(setup, body["id"])
+    assert (closed["active"], closed["closed_reason"]) == (False, CLOSED_AS[ending])
+
+
+@pytest.mark.parametrize("ending", ["detach", "archive"])
+def test_only_a_delete_escapes_a_placement_that_is_closing(setup: Setup, ending: str) -> None:
+    body = placed(setup)
+    report(setup, body, 1)
+    setup.owner.delete(f"/projects/maintainer/maity/placements/{body['id']}")
+    end(setup, ending, body)  # a detach or an archive waits for the runner's report as before
+    waiting = get(setup, body["id"])
+    assert (waiting["active"], waiting["desired"]) == (True, "stopped")
+    escape = setup.owner.delete(f"/projects/maintainer/maity/placements/{body['id']}").json()
+    assert (escape["active"], escape["closed_reason"]) == (False, "removed")
+
+
 def test_a_revoked_runner_closes_what_is_closing(setup: Setup) -> None:
     body = placed(setup)
     report(setup, body, 1)
@@ -1408,6 +1467,12 @@ def test_the_runner_shapes_match_the_constants() -> None:
     assert typing.get_args(runner_routes.Harness) == pl.HARNESSES
     assert typing.get_args(runner_routes.Mode) == pl.MODES
     assert typing.get_args(runner_routes.REPORTED_STATES) == pl.STATES
+    workspace = runner_routes.WorkspaceReport.model_fields["state"].annotation
+    assert typing.get_args(workspace) == pl.WORKSPACE_STATES
+
+
+def test_the_retention_shape_matches_the_constant() -> None:
+    assert typing.get_args(placement_routes.Retention) == pl.RETENTIONS
 
 
 # --- review of #111 -------------------------------------------------------------------------

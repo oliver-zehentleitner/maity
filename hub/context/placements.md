@@ -1180,3 +1180,67 @@ and reaches nothing.
 - "`set_aside` follows the same owner rule as revoke" (the first text):
   undefined, since the report comes with a runner credential, not a
   member's; replaced by the rule above (A2497).
+
+## One rule for when a placement may start, one close for what ends it from outside
+
+**Id:** 2b1fd437-a82e-48a2-a1a2-31ea6ad6c39e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-j0vqtv3zhacw (the clean-up audit of runners and placements, items 4 to 9); the lead's go on its plan with the answers to its four questions, seq 295650
+**See:** placements.md#every-runner-credential-revocation-carries-its-consequences-a-re-pair-keeps-what-is-closing — e0dcc15d-55a3-4503-b3bc-8707d12c1bc4 — as of 2026-12-08
+**Revisit when:** `errors.install` stops answering a subclass of `ApiError` like `ApiError`, or mypy accepts a `Literal` built from a tuple
+
+No behaviour changed; the code that decided the same thing in two places
+decides it once.
+
+- `placements.Refusal` is an `ApiError`, and the app's handler answers a
+  subclass with its status, code, message and details. The routes no longer
+  catch a `Refusal` to build an equal `ApiError` (six places and the
+  `_refused` helper); one raised in `placements` reaches the answer as it is.
+  A new `Refusal` that sets `headers` or `log_reason` reaches it too, which
+  the rebuilt `ApiError` would have dropped.
+- A start's rules are in `placements`: `require_live` (a runner with a live
+  credential), `require_open` (the project is not accepted or archived) and
+  `require_allowed` (the agent's owner still allows the project). The routes
+  and `_still_allowed`, the check of a `go`, call them, so the code and the
+  message of a refused start are one for a new placement, a restart, a
+  `desired: running` and an answer.
+- `close_for` is the one way a person's or the hub's ending of a placement
+  from outside closes it: withdraw its open request, then close the uniform
+  way (§15.5), which closes at once what nobody will report on, a proposal
+  the runner never saw included. A detach of the runner, the archive of the
+  project and a `DELETE` call it. Only the `DELETE` passes `escape_closing`:
+  a placement already closing closes at once, the escape for a runner that
+  never reports. A detach or an archive of a closing placement waits for the
+  runner's report as before.
+- `revoke_unused_joins` takes the caller's `now`, and the pickup passes its
+  own, so the revocation, the new pickup and its expiry carry one time.
+- The consent request of a proposed placement or change names the agent by
+  `agent_handle`, one row, instead of a placement view with its runner,
+  project, avatar, owner and request.
+- `WORKSPACE_STATES` and `RETENTIONS` stay, and tests tie them to the
+  runner report's `state` and the placement's `workspace_retention`, as they
+  tie the harnesses, modes and states.
+
+**Reason:** a rule written twice drifts (`_require_open` and
+`_still_allowed` already said the same thing in two types), and the
+conversion of a refusal back into an equal error was a no-op that would
+have hidden a field added to the error.
+
+**Rejected alternatives:**
+- Building the route models' `Literal`s from the tuples (`Literal[HARNESSES]`
+  or `Literal[*HARNESSES]`): runs, but mypy refuses it as an invalid
+  `Literal` parameter, so the tie is a test.
+- Deleting `WORKSPACE_STATES` and `RETENTIONS` as unread: the other three
+  enumerations stay with their tie tests, and these two are the same kind.
+- Letting every ending escape a closing placement: a detach or an archive
+  would close what is still stopping before the runner's terminal report;
+  only a person's `DELETE` asks for that.
+- Keeping the separate "close at once if the runner never saw it" branch in
+  `close_for`: the uniform close already closes a placement that is not
+  approved at once, so the branch decided nothing and no test could tell it
+  was there.
+- Giving `revoke_unused_joins` no `now` and letting the pickup's revocation
+  carry the helper's clock: the two times differ only by the time between
+  two reads, but the rows of one transaction stay on one time.
