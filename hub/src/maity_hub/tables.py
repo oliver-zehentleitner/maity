@@ -1634,6 +1634,8 @@ placement = Table(
     # again, and the notice the hub filed to the profile's owner for it.
     Column("outage_since", UtcDateTime),
     Column("outage_request_id", String(ID)),
+    # Since when it keeps restarting (§15.14, "Flapping"); null while it does not.
+    Column("flapping_since", UtcDateTime),
     Column("reported_seq", Integer, nullable=False),
     Column("session_hint", String(TITLE)),
     # Set when the placement closes the uniform way (§15.5): the reason it will close with.
@@ -1655,6 +1657,22 @@ placement = Table(
         "membership_id IS NOT NULL OR new_handle IS NOT NULL OR agent_id IS NOT NULL",
         name="names_an_agent",
     ),
+    **MYSQL_TABLE,
+)
+
+# A placement's restarts of the last hour that may count toward flapping (§15.14): a start
+# the runner reported after an exit (`reason` the exit it followed, as far as the hub saw it;
+# one after `network` does not count), a restart (§15.6), a nudge that resumed.
+placement_restart = Table(
+    "placement_restart",
+    metadata,
+    Column("n", BIG_ID, primary_key=True, autoincrement=True),
+    _ref("placement_id", "placement.id", nullable=False),
+    Column("at", UtcDateTime, nullable=False),
+    Column("source", String(16), nullable=False),  # runner, restart, nudge
+    Column("reason", String(32)),
+    Index("ix_placement_restart_placement", "placement_id", "at"),
+    sqlite_autoincrement=True,
     **MYSQL_TABLE,
 )
 

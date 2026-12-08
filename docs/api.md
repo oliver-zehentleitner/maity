@@ -26437,10 +26437,11 @@ cause.
   trigger of its own there and cannot decide `wait_deaf` or
   `never_joined`; its own check and the restart policy act as before,
   and a refused pickup is reported with its finding as above.
-- **Flapping.** Not built yet, and not part of the watch. The watch
+- **Flapping.** Not part of the watch (below, "Flapping": the hub
+  counts it, the runner does not honour it yet). The watch
   needs nothing of it and keeps to its rule: a watch restart is a
-  start after an exit that is not `network`, so it counts as one when
-  flapping comes, and while `health.flapping` is `true` the runner
+  start after an exit that is not `network`, so it counts as one,
+  and while `health.flapping` is `true` the runner
   starts nothing by itself, a watch restart included.
 - **The grace becomes the owner's.** The watch's four settings are the
   runner's for now (`[limits.watch]`, docs/runners.md). Once the hub carries
@@ -26707,6 +26708,20 @@ sources are:
 One restart counts once: a nudge that ended a silent run and resumed it
 counts as that nudge, not also as the start after its `exited`
 (`reason: hung`), and likewise in `restarts`.
+
+What the hub builds of it today (tsk-z23zf1bb41qy): it counts the starts
+and restarts, sets `flapping` and `flapping_since`, serves them, and
+clears them as below. A clearing also starts the count over: the
+restart that clears is the first of a new window (the lead's ruling on
+the card, seq 296585). The hub learns of a start after an exit from the
+step in the report's `restarts`; the exit it followed is the stored
+report's, when that is an `exited` or `rate_limited` report of the same
+generation and the step is one. Starts the hub did not see one by one
+(the runner coalesced its reports while the hub was unreachable) count
+without a reason, after a `network` exit too: a known limit. The
+refusals (`placement_flapping`), the event and the owner's request are
+not built yet, there is no nudge yet, and the runner does not honour the
+flag yet.
 
 A placement that starts again and again is not stable, and someone has
 to look at why.
