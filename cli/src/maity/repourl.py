@@ -1,52 +1,67 @@
 """One reading of a repository URL or a Git remote for the CLI and the runner.
 
-Three forms name a repository, and `parse` reads each of them the same way everywhere:
+Two readers share one grammar:
 
-- a URL, `scheme://[user@]host[:port]/path` (https, ssh, or any other scheme);
-- git's scp form, `[user@]host:path`, where a `:` comes before any `/`;
-- a bare `host[:port]/path`, the form the runner's configuration and the dashboard write.
+- `parse` reads a repository entry of the runner's configuration (`limits.repositories`, the
+  keys of `[repositories.*]`) or a project's repository URL: a URL `scheme://[user@]host
+  [:port]/path`, git's scp form `[user@]host:path` or a bare `host[:port]/path`, the form the
+  dashboard writes. There `host:2222/o/n` and `git@host:2222/o/n` carry port 2222 when two
+  path segments or more follow the digits, as the runner has always read its entries.
+- `remote` reads a Git remote (a clone's origin, the join's remotes, the remote `maity report`
+  asks gh about) as git reads it, by its transport: a URL, or the scp form, whose path is what
+  follows the colon, digits and all (`git@host:2222/o/n` is path `2222/o/n` on the default
+  port). A bare `host/o/n` is a local path to git and names no host.
 
 What comes out is a `Repo`: the host with ASCII letters lowercased, the port or None, and the
-path without a leading or trailing `/` and without one `.git` that ends its last segment
-(not a segment that is only `.git` or `*.git`). The user is dropped, the
-port is kept: `host:2222/o/n` and `host/o/n` are two repositories (cli/context/runner.md). The
-path keeps its case and anything else in it, so a malformed path stays malformed and is refused
-by `problem` or by the caller's own check, never cleaned into another repository.
+path with one trailing `/` dropped and one `.git` that ends its last segment (not a segment
+that is only `.git` or `*.git`). The user is dropped, the port is kept: `host:2222/o/n` and
+`host/o/n` are two repositories (cli/context/runner.md). Segment boundaries stay: no other `/`
+is removed, so an empty segment stays empty and is refused by `problem` or compares unequal.
 
-Two cases where the forms meet:
+Both readers check the syntax before they normalise and fail closed: a value that two readers
+could take for two repositories names no repository (None). That is a value with whitespace,
+a control character, `?`, `#`, `\\` or `%` anywhere; a `://` that does not start a URL of a
+known transport (http, https, ssh, git, git+ssh, ssh+git); git's `transport::address` helper
+form; a user with a character outside RFC 3986's user info or more than one `@`, and an `@`
+in the path of the scp or bare form; a host that is not a name of ASCII letters, digits, `.`,
+`_` and `-` or a valid bracketed IPv6 address; a port that is not 1 to 65535 in ASCII digits.
+A URL is read by `urllib.parse.urlsplit` as well, and a host or port it reads differently
+names no repository either.
 
-- `[user@]host:2222/o/n` is the port form when what follows the digits has two path segments
-  or more, as the runner has always read its config entries; git itself would read the scp
-  form's `2222/o/n` as the path. `git@host:1234/name` (one segment after the digits) is the
-  scp form, owner `1234`.
-- On Windows a drive path (`C:\\x`, `C:/x`) is a local path, as git reads it there; elsewhere
-  git reads `C:/x` as host `C`, and so does `parse`.
+On Windows a drive path (`C:\\x`, `C:/x`) is a local path, as git reads a remote there;
+elsewhere git reads `C:/x` as host `C`, and so does `remote`. A configuration entry in that
+shape is refused everywhere: it is a local path on the host the file may move to.
 
-`parse` decides only the reading; whether a URL may be cloned stays with the runner's own gate
+Neither reader decides what may be cloned; that stays with the runner's own gate
 (`maity_runner.config.repository_url_ok`). Standard library only, no network.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import urllib.parse
 from dataclasses import dataclass
 
-# A URL form starts with an RFC 3986 scheme and `://`; a `://` anywhere else (a local path
-# `/srv/git/x://github.com/o/n`, an scp path, git's `ext::` helper) does not start a URL.
-_SCHEME_URL = re.compile(r"\A[A-Za-z][A-Za-z0-9+.-]*://")
-_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
-_PORT = re.compile(r"\A[0-9]{1,5}\Z")
+# What no repository holds and what a URL parser and git could read differently: whitespace
+# and control characters (urlsplit deletes tab, CR and LF), `?`, `#`, a backslash, `%`.
+_AMBIGUOUS = re.compile(r"[\s\x00-\x1f\x7f?#\\%]")
+_SCHEME_URL = re.compile(r"\A([A-Za-z][A-Za-z0-9+.-]*)://")
+_TRANSPORTS = frozenset({"http", "https", "ssh", "git", "git+ssh", "ssh+git"})
+_DRIVE = re.compile(r"\A[A-Za-z]:[\\/]")
+_PORT = re.compile(r"[0-9]{1,5}")
+# RFC 3986 user info (unreserved, sub-delims and `:`), without percent escapes.
+_USERINFO = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:-]+")
+# A host as a remote may name it: a DNS name or an ssh alias.
+_NAME = re.compile(r"[A-Za-z0-9._-]+")
 # A config entry's host (after lowercasing): labels of letters and digits, hyphens only
 # inside. So `.`, `..`, an empty label (`a..b`) and a label that starts or ends with `-` are no
 # host name.
 _LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
-_HOST = re.compile(rf"\A{_LABEL}(?:\.{_LABEL})*\Z")
+_HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
 # One segment of `owner/name`, the hub's own (hub/src/maity_hub/forge.py `SEGMENT`, §6.1).
-_SEGMENT = re.compile(r"\A[A-Za-z0-9._-]{1,255}\Z")
-# What a URL parser and git could read differently, and what no repository path holds.
-_NOISE = re.compile(r"[\s#?\\%]")
+_SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
 _UPPER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
@@ -63,111 +78,187 @@ def _lower(host: str) -> str:
 
 
 def _strip(path: str) -> str:
-    """`path` without leading and trailing `/` and without one `.git` that ends its last
-    segment. A last segment that is only `.git` (`o/n/.git`) or `*.git` (`o/*.git`) stays:
-    dropping it would clean a malformed path into `o/n` or `o/*`, another repository."""
-    path = path.strip("/")
+    """`path` without one trailing `/` and without one `.git` that ends its last segment, as
+    the hub stores a URL (§6.1). A last segment that is only `.git` (`o/n/.git`) or `*.git`
+    stays, and no other `/` is dropped: removing either would merge segments into another
+    repository (`o/n/.git` into `o/n`, `o/n//` into `o/n`)."""
+    if path.endswith("/"):
+        path = path[:-1]
     last = path.rpartition("/")[2]
     if len(last) > len(".git") and last.endswith(".git") and last != "*.git":
         path = path[: -len(".git")]
     return path
 
 
-class _BadPort(ValueError):
-    """A port that is not 1 to 65535."""
-
-
 def _port(text: str) -> int | None:
-    """The port of `text`, None for none (empty); `_BadPort` for one that is not 1 to 65535."""
-    if not text:
+    """The port `text` names, 1 to 65535 in ASCII digits only (a whole-field match, so no
+    trailing newline either); None for anything else, the empty text included."""
+    if not _PORT.fullmatch(text) or not 0 < int(text) < 65536:
         return None
-    if not _PORT.match(text) or not 0 < int(text) < 65536:
-        raise _BadPort(text)
     return int(text)
 
 
-_AUTHORITY_ENDS = "/?#\\"
+def _host(text: str) -> str | None:
+    """`text` as a host, lowercased: a name or a bracketed IPv6 address; None otherwise."""
+    if text.startswith("["):
+        if not text.endswith("]"):
+            return None
+        try:
+            ipaddress.IPv6Address(text[1:-1])
+        except ValueError:
+            return None
+        return _lower(text)
+    if not _NAME.fullmatch(text) or text in (".", ".."):
+        return None
+    return _lower(text)
+
+
+def _user(text: str) -> tuple[str, str] | None:
+    """`(user, rest)` of `[user@]rest`, `user` empty for none; None for more than one `@` or a
+    user outside RFC 3986's user info."""
+    if text.count("@") > 1:
+        return None
+    user, at, rest = text.rpartition("@")
+    if at and not _USERINFO.fullmatch(user):
+        return None
+    return user, rest
+
+
+def _authority(text: str) -> tuple[str, int | None] | None:
+    """`(host, port)` of a URL's authority `[user@]host[:port]`, checked whole before the user
+    is dropped; None when any part of it is not well formed."""
+    split = _user(text)
+    if split is None:
+        return None
+    hostport = split[1]
+    if hostport.startswith("["):
+        end = hostport.find("]")
+        if end == -1:
+            return None
+        name, after = hostport[: end + 1], hostport[end + 1 :]
+    else:
+        name, colon, digits = hostport.partition(":")
+        after = colon + digits
+    host = _host(name)
+    if host is None:
+        return None
+    if not after:
+        return host, None
+    port = _port(after[1:]) if after.startswith(":") else None
+    if port is None:
+        return None
+    return host, port
 
 
 def _url(value: str) -> Repo | None:
-    """The repository a URL `scheme://[user@]host[:port][/path]` names, read by
-    `urllib.parse.urlsplit`: the authority ends at `/`, `?` or `#`, as for git and RFC 3986
-    (`https://evil.com?@github.com/o/n` is host `evil.com`, with an empty path and the query
-    `@github.com/o/n`). A backslash ends the authority too, where urlsplit lets it run on
-    (`https://evil.com\\@github.com/o/n` would be host `github.com`): the authority is cut there
-    and read on its own, and what follows the backslash is path. A query or fragment stays in
-    the path, so it is not cleaned away. None when urlsplit refuses the URL (a bad port, an
-    invalid IPv6 host), when it names no host or port 0, or when tab, CR or LF stand in it
-    (urlsplit would delete them, and `https://host:22\\n/o/n` would be port 22)."""
-    if any(c in value for c in "\t\r\n"):
+    """The repository a URL of a known transport names, or None. The authority ends at the
+    first `/` (`?`, `#` and a backslash never reach here) and is checked whole; then
+    `urllib.parse.urlsplit` reads the same URL, and a host or port it reads differently names
+    no repository."""
+    match = _SCHEME_URL.match(value)
+    if match is None or match.group(1).lower() not in _TRANSPORTS:
         return None
-    scheme_end = value.index("://") + 3
-    rest = value[scheme_end:]
-    ends = [i for i in (rest.find(d) for d in _AUTHORITY_ENDS) if i != -1]
-    end = min(ends) if ends else len(rest)
-    authority, remainder = rest[:end], rest[end:]
+    authority, slash, path = value[match.end() :].partition("/")
+    found = _authority(authority)
+    if found is None:
+        return None
+    host, port = found
     try:
-        parts = urllib.parse.urlsplit(value[: scheme_end + end] + "/")
-        port = parts.port
+        parts = urllib.parse.urlsplit(value)
+        their_port = parts.port
     except ValueError:
         return None
-    hostname = parts.hostname
-    if not hostname or port == 0:
+    if parts.hostname != host.strip("[]") or their_port != port:
         return None
-    # An IPv6 literal keeps its brackets in the key, as the runner's entries have always had.
-    host = f"[{hostname}]" if authority.rpartition("@")[2].startswith("[") else hostname
-    # The path, with a query, a fragment or a backslash and what follows it kept in it.
-    return Repo(_lower(host), port, _strip(remainder))
+    return Repo(host, port, _strip(path))
 
 
-def parse(value: str, bare: bool = True) -> Repo | None:
-    """The repository `value` names, or None when it names no host: a local path, a drive
-    path on Windows, a URL without a host or with a port that is not 1 to 65535. With
-    `bare=False` a `host/path` without a scheme is a local path too, as git reads a remote."""
-    repo = _parse(value, bare)
-    if repo is None or not _is_host(repo.host):
+def _scp(value: str) -> tuple[str, str] | None:
+    """`(host, path)` of git's scp form `[user@]host:path` (an IPv6 host in brackets), or None
+    when `value` is not that form: no `:` before the first `/`, git's `transport::address`
+    helper form, or a malformed user or host. The host part ends at the first `:` (after the
+    `]` of an IPv6 host); the path is everything after it."""
+    bracket = value.find("[")
+    if bracket != -1 and (bracket == 0 or value[bracket - 1] == "@"):
+        end = value.find("]", bracket)
+        if end == -1 or value[end + 1 : end + 2] != ":":
+            return None
+        left, path = value[: end + 1], value[end + 2 :]
+    else:
+        colon, slash = value.find(":"), value.find("/")
+        if colon == -1 or (slash != -1 and slash < colon):
+            return None
+        left, path = value[:colon], value[colon + 1 :]
+        if path.startswith(":"):
+            return None  # `transport::address`, a remote helper, not a host
+    if "/" in left or "@" in path:
+        return None  # an `@` after the colon could be read as a user of another host
+    split = _user(left)
+    if split is None:
         return None
-    return repo
+    host = _host(split[1])
+    return (host, path) if host is not None else None
 
 
-def _is_host(host: str) -> bool:
-    """Whether `host` (lowercased) can be a host. A relative local path `./o/n` or `../o/n`
-    reads `.` or `..` before the `/`, and neither is a host."""
-    return host not in (".", "..")
-
-
-def _parse(value: str, bare: bool) -> Repo | None:
+def _checked(value: str) -> str | None:
+    """`value` stripped, or None when it is empty or ambiguous before any form is read: a
+    character in `_AMBIGUOUS`, or a `://` that does not start a URL."""
     value = value.strip()
-    if not value:
+    if not value or _AMBIGUOUS.search(value):
         return None
-    if _SCHEME_URL.match(value):
-        return _url(value)
-    if os.name == "nt" and _DRIVE.match(value):
+    if "://" in value and not _SCHEME_URL.match(value):
         return None
-    colon, slash = value.find(":"), value.find("/")
-    if colon != -1 and (slash == -1 or colon < slash):
-        host = value[:colon].rpartition("@")[2]
-        path = value[colon + 1 :]
-        if not host:
-            return None
+    return value
+
+
+def parse(value: str) -> Repo | None:
+    """The repository a runner configuration entry or a project's repository URL names, or
+    None (a local path, a malformed or ambiguous value). Reads a URL, the scp form, with
+    `host:2222/o/n` as port 2222 when two path segments or more follow the digits, and the
+    bare `[user@]host[:port]/path`."""
+    text = _checked(value)
+    if text is None:
+        return None
+    if _SCHEME_URL.match(text):
+        return _url(text)
+    if _DRIVE.match(text):
+        return None  # a local path where the file is read on Windows
+    scp = _scp(text)
+    if scp is not None:
+        host, path = scp
         digits, _, after = path.partition("/")
-        # A tab, CR or LF where a port could stand (`git@host:22\n/o/n`) is no port and no
-        # repository: not read as the scp path `22\n/o/n` either.
-        if any(c in digits for c in "\t\r\n"):
-            return None
         if _PORT.fullmatch(digits) and len(_strip(after).split("/")) >= 2:
-            try:
-                return Repo(_lower(host), _port(digits), _strip(after))
-            except _BadPort:
-                return None
-        return Repo(_lower(host), None, _strip(path))
-    if not bare:
+            port = _port(digits)
+            return Repo(host, port, _strip(after)) if port is not None else None
+        return Repo(host, None, _strip(path))
+    if ":" in text.partition("/")[0]:
+        return None  # an scp form with a malformed user or host
+    authority, _, path = text.partition("/")
+    if "@" in path:
+        return None  # could be read as a user of another host
+    found = _authority(authority)
+    if found is None:
         return None
-    authority, _, path = value.partition("/")
-    host = authority.rpartition("@")[2]
-    if not host:
+    return Repo(found[0], found[1], _strip(path))
+
+
+def remote(value: str) -> Repo | None:
+    """The repository a Git remote names, read by its transport as git reads it, or None (a
+    local path, a bare `host/path`, a transport helper, a malformed or ambiguous value). In
+    the scp form the path is everything after the colon: `git@host:2222/o/n` is path
+    `2222/o/n` on the default port."""
+    text = _checked(value)
+    if text is None:
         return None
-    return Repo(_lower(host), None, _strip(path))
+    if _SCHEME_URL.match(text):
+        return _url(text)
+    if os.name == "nt" and _DRIVE.match(text):
+        return None
+    scp = _scp(text)
+    if scp is None:
+        return None
+    host, path = scp
+    return Repo(host, None, _strip(path))
 
 
 def key(repo: Repo) -> str:
@@ -178,16 +269,22 @@ def key(repo: Repo) -> str:
 
 
 def normalise(value: str) -> str | None:
-    """`key(parse(value))`, or None when `value` names no host."""
+    """`key(parse(value))`, or None when `value` names no repository."""
     repo = parse(value)
     return key(repo) if repo is not None else None
 
 
+def remote_key(value: str) -> str | None:
+    """`key(remote(value))`, or None when the remote names no repository."""
+    repo = remote(value)
+    return key(repo) if repo is not None else None
+
+
 def host(url: str) -> str | None:
-    """The host of a Git remote (a URL or the scp form), lowercased; None for a local path, a
-    bare `host/path` (git reads that as a path) and a URL without a host."""
-    repo = parse(url, bare=False)
-    return (repo.host.strip("[]") or None) if repo is not None else None
+    """The host of a Git remote (a URL or the scp form), lowercased, an IPv6 address without
+    its brackets; None when `remote` reads no repository from it."""
+    repo = remote(url)
+    return repo.host.strip("[]") if repo is not None else None
 
 
 def problem(value: str, wildcard: bool = False) -> str | None:
@@ -197,12 +294,15 @@ def problem(value: str, wildcard: bool = False) -> str | None:
     and `-`, never `.` or `..`, not ending in `.git` or `.atom`."""
     if not value.strip():
         return "empty"
-    if _NOISE.search(value.strip()):
-        return "a space, `#`, `?`, `\\` or `%` is no part of a repository"
+    if _AMBIGUOUS.search(value.strip()):
+        return "a space, a control character, `#`, `?`, `\\` or `%` is no part of a repository"
     repo = parse(value)
     if repo is None:
-        return "no host (a local path, or a port that is not 1 to 65535)"
-    if not _HOST.match(repo.host):
+        return (
+            "no host (a local path, a malformed or ambiguous user, host or port, or a port "
+            "that is not 1 to 65535)"
+        )
+    if not _HOST.fullmatch(repo.host):
         return f"the host {repo.host!r} is not a host name (letters, digits, `.` and `-`)"
     segments = repo.path.split("/") if repo.path else []
     if len(segments) != 2:
@@ -217,7 +317,7 @@ def problem(value: str, wildcard: bool = False) -> str | None:
     for segment in segments:
         if segment in (".", ".."):
             return f"{segment!r} is no owner or name"
-        if not _SEGMENT.match(segment):
+        if not _SEGMENT.fullmatch(segment):
             return (
                 f"{segment!r}: owner and name take letters, digits, `.`, `_` and `-` only "
                 "(1 to 255)"

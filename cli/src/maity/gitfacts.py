@@ -276,8 +276,8 @@ def pull_request_state(cwd: Path, url: str) -> str | None:
 
 def remote_host(url: str) -> str | None:
     """The host of a Git remote URL (https, ssh, or scp-like `git@host:path`), lowercased; None
-    for a path or a URL without a host (`maity.repourl.host`, which also has the Windows
-    drive-path rule)."""
+    for a path, a URL without a host or a malformed or ambiguous remote (`maity.repourl.host`,
+    which also has the Windows drive-path rule)."""
     return repourl.host(url)
 
 
@@ -640,11 +640,12 @@ def mismatches(facts: Facts, outside: bool = False) -> list[str]:
 
 
 def repository_key(value: str) -> tuple[str, str]:
-    """`(host[:port], owner/name)` of an HTTPS, SSH, scp-style or bare remote, as
-    `maity.repourl` reads it: the user dropped, the port kept, so a fork and an upstream, and
-    the same path on another port, are different repositories. A value naming no host gives
-    `("", value)`."""
-    repo = repourl.parse(value)
+    """`(host[:port], path)` of a Git remote, read by its transport as git reads it
+    (`maity.repourl.remote`): the user dropped, the port kept, so a fork and an upstream, and
+    the same path on another port, are different repositories; in the scp form the digits
+    after the colon are path, not a port. A value naming no repository (a local path, a bare
+    `host/path`, a malformed or ambiguous remote) gives `("", value)`, equal to no other."""
+    repo = repourl.remote(value)
     if repo is None:
         return "", value.strip()
     where, _, path = repourl.key(repo).partition("/")

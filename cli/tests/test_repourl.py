@@ -1,6 +1,7 @@
-"""One reading of a repository URL (`maity.repourl`) behind the three wrappers that used to parse
-it each their own way: the runner's `normalise_repository`, the join check's `repository_key` and
-`maity report`'s `remote_host` (cli/context/runner.md). Every row holds for all three."""
+"""One grammar for a repository URL (`maity.repourl`) behind the three wrappers that used to
+parse it each their own way: the runner's `normalise_repository` reads a configuration entry
+(`repourl.parse`), the join check's `repository_key` and `maity report`'s `remote_host` read a
+Git remote by its transport (`repourl.remote`), cli/context/runner.md."""
 
 from __future__ import annotations
 
@@ -9,83 +10,149 @@ from pathlib import Path
 
 import pytest
 from conftest import git
-from maity_runner import config
+from maity_runner import config, workspace
 
 from maity import gitfacts, repourl
 
 NT = os.name == "nt"
 
-# (value, the key all three compare by or None for no host, the host `remote_host` gives).
-# `remote_host` reads a Git remote, and git reads a bare `host/owner/name` as a local path.
-TABLE: list[tuple[str, str | None, str | None]] = [
-    ("https://github.com/o/n", "github.com/o/n", "github.com"),
+# (value, the key a configuration entry compares by, the key a Git remote compares by, the
+# host `remote_host` gives); None for no repository. The two readings differ only where git
+# reads a value otherwise than the runner's configuration: a bare `host/owner/name` is a local
+# path to git, and in git's scp form the digits after the colon are path, not a port.
+TABLE: list[tuple[str, str | None, str | None, str | None]] = [
+    ("https://github.com/o/n", "github.com/o/n", "github.com/o/n", "github.com"),
     # .git, a trailing slash and an uppercase host, alone and together
-    ("https://github.com/o/n.git", "github.com/o/n", "github.com"),
-    ("https://github.com/o/n/", "github.com/o/n", "github.com"),
-    ("https://GitHub.com/o/n.git/", "github.com/o/n", "github.com"),
-    ("HTTPS://GITHUB.COM/O/N", "github.com/O/N", "github.com"),
-    ("  github.com/o/n.git/  ", "github.com/o/n", None),
+    ("https://github.com/o/n.git", "github.com/o/n", "github.com/o/n", "github.com"),
+    ("https://github.com/o/n/", "github.com/o/n", "github.com/o/n", "github.com"),
+    ("https://GitHub.com/o/n.git/", "github.com/o/n", "github.com/o/n", "github.com"),
+    ("HTTPS://GITHUB.COM/O/N", "github.com/O/N", "github.com/O/N", "github.com"),
+    ("  github.com/o/n.git/  ", "github.com/o/n", None, None),
+    (
+        "https://example.org/team/project.git",
+        "example.org/team/project",
+        "example.org/team/project",
+        "example.org",
+    ),
     # user@: dropped, a password with it
-    ("ssh://git@github.com/o/n.git", "github.com/o/n", "github.com"),
-    ("https://x-access-token:secret@github.com/o/n", "github.com/o/n", "github.com"),
-    ("user@github.com/o/n", "github.com/o/n", None),
+    ("ssh://git@github.com/o/n.git", "github.com/o/n", "github.com/o/n", "github.com"),
+    (
+        "https://x-access-token:secret@github.com/o/n",
+        "github.com/o/n",
+        "github.com/o/n",
+        "github.com",
+    ),
+    ("user@github.com/o/n", "github.com/o/n", None, None),
     # the scp form
-    ("git@github.com:o/n.git", "github.com/o/n", "github.com"),
-    ("git@GitHub.com:o/n/", "github.com/o/n", "github.com"),
-    ("host-alias:b.git", "host-alias/b", "host-alias"),
-    # a port: kept, so the same path on another port is another repository
-    ("http://user@Git.Example:8443/o/n.git/", "git.example:8443/o/n", "git.example"),
-    ("ssh://git@gitlab.example:2222/a/b", "gitlab.example:2222/a/b", "gitlab.example"),
-    ("gitlab.example:2222/a/b", "gitlab.example:2222/a/b", "gitlab.example"),
-    ("ssh://git@[::1]:22/a/b", "[::1]:22/a/b", "::1"),
-    ("git@gitlab.example:2222/a/b", "gitlab.example:2222/a/b", "gitlab.example"),
-    # digits with one segment after them are an owner, not a port
-    ("git@github.com:1234/n.git", "github.com/1234/n", "github.com"),
-    ("https://github.com:99999/o/n", None, None),
+    ("git@github.com:o/n.git", "github.com/o/n", "github.com/o/n", "github.com"),
+    ("git@GitHub.com:o/n/", "github.com/o/n", "github.com/o/n", "github.com"),
+    ("host-alias:b.git", "host-alias/b", "host-alias/b", "host-alias"),
+    # a port in a URL: kept, so the same path on another port is another repository
+    (
+        "http://user@Git.Example:8443/o/n.git/",
+        "git.example:8443/o/n",
+        "git.example:8443/o/n",
+        "git.example",
+    ),
+    (
+        "ssh://git@gitlab.example:2222/a/b",
+        "gitlab.example:2222/a/b",
+        "gitlab.example:2222/a/b",
+        "gitlab.example",
+    ),
+    ("ssh://git@[::1]:22/a/b", "[::1]:22/a/b", "[::1]:22/a/b", "::1"),
+    # digits after the colon: a port in a configuration entry when two segments follow them,
+    # as the runner has always read its entries; path in a Git remote, as git reads it
+    (
+        "gitlab.example:2222/a/b",
+        "gitlab.example:2222/a/b",
+        "gitlab.example/2222/a/b",
+        "gitlab.example",
+    ),
+    (
+        "git@gitlab.example:2222/a/b",
+        "gitlab.example:2222/a/b",
+        "gitlab.example/2222/a/b",
+        "gitlab.example",
+    ),
+    ("git@github.com:1234/n.git", "github.com/1234/n", "github.com/1234/n", "github.com"),
+    ("https://github.com:99999/o/n", None, None, None),
     # bare entries keep the case of owner and name, and the owner-wide wildcard
-    ("github.com/o/n", "github.com/o/n", None),
-    ("github.com/O/N", "github.com/O/N", None),
-    ("github.com/o/*", "github.com/o/*", None),
+    ("github.com/o/n", "github.com/o/n", None, None),
+    ("github.com/O/N", "github.com/O/N", None, None),
+    ("github.com/o/*", "github.com/o/*", None, None),
     # no host
-    ("/srv/git/b.git", None, None),
-    ("https:///a/b.git", None, None),
-    ("", None, None),
-    # a drive path is a local path on Windows; elsewhere git reads `C:` as a host, as here
-    ("C:\\Users\\a\\b.git", None if NT else "c/\\Users\\a\\b", None if NT else "c"),
-    ("C:/Users/a/b.git", None if NT else "c/Users/a/b", None if NT else "c"),
-    # the authority of a URL ends at `?`, `#` or a backslash, as for `urllib.parse.urlsplit`
-    # and git: no host comes from after one of them
-    ("https://evil.com?@github.com/o/n", "evil.com/?@github.com/o/n", "evil.com"),
-    ("https://evil.com#@github.com/o/n", "evil.com/#@github.com/o/n", "evil.com"),
-    ("https://evil.com\\@github.com/o/n", "evil.com/\\@github.com/o/n", "evil.com"),
-    # only a scheme at the start makes a URL; a `://` in a local path or an scp path does not
-    ("/srv/git/x://github.com/o/n", None, None),
-    ("://github.com/o/n", None, None),
-    ("git@evil.com:foo://github.com/o/n", "evil.com/foo://github.com/o/n", "evil.com"),
-    ("ext::foo://github.com/o/n", "ext/:foo://github.com/o/n", "ext"),
-    # a `.git` that is a segment of its own stays, rather than being cleaned into `o/n`
-    ("github.com/o/n/.git", "github.com/o/n/.git", None),
-    ("https://github.com/o/n/.git", "github.com/o/n/.git", "github.com"),
-    ("github.com/o/n//.git", "github.com/o/n//.git", None),
-    # a port with an embedded newline is no port
-    ("https://github.com:22\n/o/n", None, None),
-    ("git@github.com:22\n/o/n", None, None),
-    ("github.com:22\n/o/n", None, None),
+    ("/srv/git/b.git", None, None, None),
+    ("https:///a/b.git", None, None, None),
+    ("file:///srv/git/o/n", None, None, None),
+    ("", None, None, None),
+    # a drive path: a local path for a configuration entry everywhere, and for a Git remote on
+    # Windows; elsewhere git reads `C:` as a host, as here
+    ("C:/Users/a/b.git", None, None if NT else "c//Users/a/b", None if NT else "c"),
+    # syntax is checked before anything is normalised, and an ambiguous value names no
+    # repository: whitespace or a control character, `?`, `#`, a backslash or `%` anywhere
+    ("https://evil.com?@github.com/o/n", None, None, None),
+    ("https://evil.com#@github.com/o/n", None, None, None),
+    ("https://evil.com\\@github.com/o/n", None, None, None),
+    ("C:\\Users\\a\\b.git", None, None, None),
+    ("https://github.com/o/n?x=1", None, None, None),
+    ("https://github.com/o%2fn", None, None, None),
+    # only a known transport at the start makes a URL; a `://` elsewhere, or git's
+    # `transport::address` helper form, names no repository
+    ("/srv/git/x://github.com/o/n", None, None, None),
+    ("://github.com/o/n", None, None, None),
+    ("git@evil.com:foo://github.com/o/n", None, None, None),
+    ("ext::foo://github.com/o/n", None, None, None),
+    ("ext::ssh://git@github.com/o/n", None, None, None),
+    ("foo://github.com/o/n", None, None, None),
+    # the user info is checked whole before it is dropped: one `@`, RFC 3986 characters only
+    ("https://a@b@github.com/o/n", None, None, None),
+    ("https://@github.com/o/n", None, None, None),
+    ("https://u[x]@github.com/o/n", None, None, None),
+    ("git@b@github.com:o/n", None, None, None),
+    ("x:y@github.com/o/n", None, None, None),
+    ("github.com/o@evil.com/n", None, None, None),
+    # a host is a name or a valid bracketed IPv6 address; a port is 1 to 65535 in ASCII digits
+    ("https://[abc]/o/n", None, None, None),
+    ("https://a[b]/o/n", None, None, None),
+    ("https://github.com:/o/n", None, None, None),
+    ("https://github.com:0/o/n", None, None, None),
+    ("https://github.com:+22/o/n", None, None, None),
+    ("https://github.com:22\n/o/n", None, None, None),
+    ("git@github.com:22\n/o/n", None, None, None),
+    ("github.com:22\n/o/n", None, None, None),
+    ("github.com:0/o/n", None, "github.com/0/o/n", "github.com"),
+    # a `.git` or a `/` is removed only where it ends the path: segments are never merged
+    ("github.com/o/n/.git", "github.com/o/n/.git", None, None),
+    ("https://github.com/o/n/.git", "github.com/o/n/.git", "github.com/o/n/.git", "github.com"),
+    ("github.com/o/n//.git", "github.com/o/n//.git", None, None),
+    ("https://github.com/o/n//", "github.com/o/n/", "github.com/o/n/", "github.com"),
+    ("https://github.com//o/n", "github.com//o/n", "github.com//o/n", "github.com"),
     # a relative local path names no host
-    ("./o/n", None, None),
-    ("../o/n", None, None),
+    ("./o/n", None, None, None),
+    ("../o/n", None, None, None),
+    ("./team/project", None, None, None),
+    ("~/team/project", None, None, None),
 ]
 
 
-@pytest.mark.parametrize(("value", "key", "host"), TABLE)
-def test_all_three_wrappers_read_a_repository_alike(
-    value: str, key: str | None, host: str | None
+@pytest.mark.parametrize(("value", "entry", "remote", "host"), TABLE)
+def test_the_wrappers_read_a_repository_by_one_grammar(
+    value: str, entry: str | None, remote: str | None, host: str | None
 ) -> None:
-    assert repourl.normalise(value) == key
-    assert config.normalise_repository(value) == (key if key is not None else value.strip())
-    where, _, path = (key or "").partition("/")
-    assert gitfacts.repository_key(value) == ((where, path) if key else ("", value.strip()))
+    assert repourl.normalise(value) == entry
+    assert config.normalise_repository(value) == (entry if entry is not None else value.strip())
+    assert repourl.remote_key(value) == remote
+    where, _, path = (remote or "").partition("/")
+    assert gitfacts.repository_key(value) == ((where, path) if remote else ("", value.strip()))
     assert gitfacts.remote_host(value) == host
+
+
+def test_a_trailing_newline_is_no_port_for_a_direct_caller() -> None:
+    """The digits are matched whole, not up to a newline `$` would let through."""
+    assert repourl.parse("gitlab.example:22\n/a/b") is None
+    assert repourl.remote("ssh://git@gitlab.example:22\n/a/b") is None
+    assert repourl.parse("gitlab.example:22/a/b") == repourl.Repo("gitlab.example", 22, "a/b")
 
 
 # (entry, refused with this text or None for accepted) for a `[repositories.*]` key; the
@@ -115,6 +182,18 @@ ENTRIES: list[tuple[str, str | None]] = [
     ("../o/n", "no host"),
     (".github.com/o/n", "is not a host name"),
     ("a..b/o/n", "is not a host name"),
+    # an ordinary DNS host, and its .git form, against the local paths refused around it
+    ("example.org/team/project", None),
+    ("example.org/team/project.git", None),
+    ("https://example.org/team/project.git", None),
+    ("./team/project", "no host"),
+    ("~/team/project", "no host"),
+    ("C:/team/project", "no host"),
+    ("file:///srv/team/project", "no host"),
+    ("github.com/o/n//", "found 3 path segment(s)"),
+    ("github.com//o/n", "found 3 path segment(s)"),
+    ("github.com/o/.git", "do not end in `.git` or `.atom`"),
+    ("https://a@b@github.com/o/n", "no host"),
 ]
 
 
@@ -140,3 +219,20 @@ def test_the_join_check_keeps_the_port(clone: Path) -> None:
     assert gitfacts.repository_mismatch(clone, expected) == "origin"
     git(clone, "remote", "set-url", "origin", "git@GitLab.example:acme/widget.git")
     assert gitfacts.repository_mismatch(clone, expected) is None
+
+
+def test_the_clone_origin_is_compared_as_a_git_remote() -> None:
+    """The runner's check that an existing clone's origin is the placement's repository reads
+    both by their transport, and an origin that names no repository matches nothing else."""
+    project = "https://github.com/o/n"
+    assert workspace.same_origin("git@GitHub.com:o/n.git", project)
+    assert workspace.same_origin("ssh://git@github.com/o/n", project)
+    assert workspace.same_origin("/srv/git/n", "/srv/git/n")  # the same text
+    # git reads the digits after an scp colon as path: not the repository on port 2222
+    assert not workspace.same_origin(
+        "git@gitlab.example:2222/o/n", "ssh://git@gitlab.example:2222/o/n"
+    )
+    assert not workspace.same_origin("https://evil.com?@github.com/o/n", project)
+    assert not workspace.same_origin("https://a@b@github.com/o/n", project)
+    assert not workspace.same_origin("/srv/git/x://github.com/o/n", project)
+    assert not workspace.same_origin("github.com/o/n", project)  # a local path to git
