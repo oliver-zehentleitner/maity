@@ -149,6 +149,8 @@ def test_a_placement_has_the_contract_shape(setup: Setup) -> None:
         "updated_by",
         "updated_at",
         "reported",
+        "health",  # the check-in state and the settings that apply (§15.14)
+        "nudge",  # the latest nudge, null before the first (§15.14)
         "session_hint",
         "logs_hint",
     }
@@ -203,6 +205,8 @@ def test_the_runner_reads_the_placement_with_its_repository(setup: Setup) -> Non
             "paused": False,
             "dormant": False,
         },
+        "health": {"flapping": False, "settings": dict(pl.HEALTH_DEFAULTS)},  # §15.14
+        "nudge": None,
         "seq": 0,
     }
     packet = hello(setup.client, setup.runner).json()
@@ -1249,6 +1253,86 @@ def test_a_report_carries_the_fresh_sessions_of_its_generation(setup: Setup) -> 
     assert get(setup, body["id"])["reported"]["sessions"] == 1
     negative = report(setup, body, 3, sessions=-1)
     assert negative.status_code == 400, negative.text
+
+
+# --- placement health (§15.7, §15.14) ---------------------------------------------------------
+
+
+def test_a_report_stores_run_and_last_activity_at(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    older = report(setup, body, 1)  # a runner from before them sends neither
+    assert older.status_code == 200, older.text
+    assert {"run", "last_activity_at"}.isdisjoint(get(setup, body["id"])["reported"])
+    taken = report(setup, body, 2, run="open", last_activity_at="2999-01-01T00:00:00Z")
+    assert taken.status_code == 200, taken.text
+    reported = get(setup, body["id"])["reported"]
+    assert reported["run"] == "open"
+    assert reported["last_activity_at"] < "2999"  # clamped like `since`
+    assert "open_run" not in taken.json()  # the hub opens no run yet (§15.15)
+    early = report(setup, body, 3, run="waiting", last_activity_at="2000-01-01T00:00:00Z")
+    assert early.status_code == 200, early.text
+    stored = get(setup, body["id"])["reported"]
+    assert stored["last_activity_at"] == reported["reported_at"]  # not before the last report
+
+
+@pytest.mark.parametrize(
+    ("mode", "body", "fields"),
+    [
+        ("supervised", {"state": "exited", "run": "open"}, {"run": "only_with_running"}),
+        ("interactive", {"run": "open"}, {"run": "only_supervised"}),
+    ],
+)
+def test_run_goes_with_a_running_supervised_placement(
+    setup: Setup, mode: str, body: dict[str, Any], fields: dict[str, str]
+) -> None:
+    response = report(setup, placed(setup, mode=mode), 1, **body)
+    assert (response.status_code, response.json()["error"]["details"]["fields"]) == (400, fields)
+
+
+def test_a_nudge_outcome_is_checked_and_ignored_without_a_nudge(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    wrong = report(setup, body, 1, nudge={"id": "ndg-1", "outcome": "made_up"})
+    assert wrong.status_code == 400, wrong.text
+    taken = report(setup, body, 1, nudge={"id": "ndg-1", "outcome": "woken"})
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["nudge"] is None and "nudge" not in taken.json()["reported"]
+
+
+def test_a_report_of_activity_only_writes_no_event(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    report(setup, body, 1, run="open", last_activity_at="2026-10-22T13:00:00Z")
+    since = get(setup, body["id"])["reported"]["since"]
+    busy = report(setup, body, 2, run="open", last_activity_at="2026-10-22T13:05:00Z")
+    assert busy.status_code == 200, busy.text
+    assert len(events_of(setup, "placement_reported")) == 1
+    stored = get(setup, body["id"])["reported"]
+    assert stored["since"] == since  # the state was not entered again
+    assert stored["last_activity_at"] > "2026-10-22T13:00:00Z"
+    assert busy.json()["seq"] == 2
+    report(setup, body, 3, run="waiting", last_activity_at="2026-10-22T13:06:00Z")
+    assert len(events_of(setup, "placement_reported")) == 2  # a change of `run` is one
+
+
+def test_placements_carry_health_with_the_default_settings(setup: Setup) -> None:
+    body = placed(setup)
+    settings = {"hang_after_minutes": 30, "reply_within_minutes": 10, "tool_call_max_minutes": 120}
+    view = get(setup, body["id"])
+    assert view["health"] == {
+        "state": "ok",
+        "asked_at": None,
+        "reply_by": None,
+        "flapping": False,
+        "flapping_since": None,
+        "settings": settings,
+    }
+    assert view["nudge"] is None
+    runner = {"flapping": False, "settings": settings}
+    items = call(setup.client, setup.runner, "GET", "/api/v1/runner/placements").json()["items"]
+    assert [(p["health"], p["nudge"]) for p in items] == [(runner, None)]
+    answer = report(setup, body, 1).json()
+    assert (answer["health"], answer["nudge"]) == (runner, None)
+    packet = hello(setup.client, setup.runner).json()
+    assert [p["health"] for p in packet["placements"]] == [runner]
 
 
 # Who revoked and why, as `auth.revocation.revoke` stores it; "runner_owner" and "owner" name a

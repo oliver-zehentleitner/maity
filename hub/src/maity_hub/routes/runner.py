@@ -499,6 +499,13 @@ class Quota(Strict):
         return self
 
 
+class NudgeOutcome(Strict):
+    """What came of the placement's latest nudge (§15.7, §15.14)."""
+
+    id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[\x21-\x7e]+$")]
+    outcome: Literal["woken", "resumed", "left_running"]
+
+
 class Status(Strict):
     seq: int = Field(ge=1, le=2**31 - 1)
     observed_generation: int = Field(ge=0, le=2**31 - 1)
@@ -521,6 +528,10 @@ class Status(Strict):
     # What the runner's watch found (§15.7), checked by `pl.check_finding` so that a refusal
     # names the contract's codes; a runner from before it sends none.
     finding: Any = None
+    # Placement health (§15.7, §15.14); a runner from before it sends none of them.
+    last_activity_at: AwareDatetime | None = None
+    run: Literal["open", "waiting"] | None = None
+    nudge: NudgeOutcome | None = None
 
 
 def _check_codes(body: Status) -> None:
@@ -535,6 +546,8 @@ def _check_codes(body: Status) -> None:
         errors["reason"] = "not_with_state"
     if body.quota is not None and body.reason != "capacity":
         errors["quota"] = "only_with_capacity"
+    if body.run is not None and body.state != "running":
+        errors["run"] = "only_with_running"  # a report not `running` carries no run (§15.7)
     if body.reason == "join_failed" and body.detail is not None:
         # Any hub error code (§15.7), also one that names a detail of another reason.
         if not pl.JOIN_DETAIL_CODE.fullmatch(body.detail):
@@ -620,6 +633,13 @@ def report_status(
         placement = _own_placement(conn, runner_id, placement_id)
         events.lock_project(conn, placement.project_id)
         placement = pl.row(conn, placement.id)  # as it is under the lock
+        if (
+            body.run is not None
+            and placement.mode != "supervised"
+            and body.observed_generation == placement.generation
+        ):
+            # Supervised only (§15.7); a report of an older generation may predate a mode change.
+            raise invalid({"run": "only_supervised"})
         try:
             after = pl.report(conn, placement, body.model_dump(), caller.runner_actor())
         except pl.Refusal as refusal:
