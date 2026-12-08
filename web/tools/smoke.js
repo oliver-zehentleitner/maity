@@ -2841,7 +2841,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const uFocus = uProto.focus;
   uProto.focus = function () { document.activeElement = this; };
   btn(main, "Load more").click(); await tick(); await tick();
-  expect(userRows().length === 2 && uPaths[uPaths.length - 1].includes("cursor=1"), "users: Load more reads the next page by its cursor");
+  // The hub's cursor is the last handle shown (admin.py:44-47), not an offset.
+  expect(userRows().length === 2 && /[?&]cursor=[a-z]/.test(uPaths[uPaths.length - 1]), "users: Load more reads the next page by its cursor " + uPaths[uPaths.length - 1]);
   expect(document.activeElement === userRows()[1].querySelector("th"), "users: after Load more the focus is on the first new row");
   uProto.focus = uFocus; document.activeElement = undefined;
   // A cursor belongs to its filter: typing ends the old paging at once, and the
@@ -7734,6 +7735,64 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(ocOutside) === JSON.stringify(['forbidden:{"reason":"outside_trust"}', 'forbidden:{"reason":"outside_trust"}'])
     && (await win.Maity.api.get("/projects/maintainer/maity/tasks/" + ocCard.id)).title === ocTitle,
     "fixture hub: trust outside naming open_to_outsiders is refused on POST and PATCH, whatever the value, and nothing changes " + JSON.stringify(ocOutside));
+  // The fixture hub's paging (tsk-808exssdj9wt): each list's limit and cursor as its hub route reads them. A
+  // FastAPI Query(ge=, le=) answers pydantic's reason, every bad argument at once; events, ticker and project
+  // messages their own out_of_range and not_a_seq; a chat's arguments before the chat is looked up.
+  {
+    const A = win.Maity.api;
+    const P = "/projects/maintainer/maity";
+    const pgSay = (p) => A.get(p).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details && e.details.fields));
+    const pgBad = [[P + "/memory?limit=0", { limit: "greater_than_equal" }], [P + "/memory?limit=x", { limit: "int_parsing" }],
+      [P + "/memory?cursor=x", { cursor: "invalid" }], ["/me/notifications?limit=51", { limit: "less_than_equal" }],
+      ["/me/notifications?limit=-1", { limit: "greater_than_equal" }], ["/me/notifications?cursor=-1", { cursor: "invalid" }],
+      ["/me/preferences/versions?limit=201", { limit: "less_than_equal" }], ["/me/preferences/versions?cursor=v2", { cursor: "invalid" }],
+      ["/me/chat-access/history?limit=ten", { limit: "int_parsing" }], ["/admin/users?limit=0", { limit: "greater_than_equal" }],
+      ["/admin/users?cursor=", { cursor: "invalid" }], [P + "/overview?limit=51", { limit: "less_than_equal" }],
+      [P + "/claim-requests?limit=0", { limit: "greater_than_equal" }], [P + "/events?limit=0", { limit: "out_of_range" }],
+      [P + "/events?after=x&limit=0", { after: "not_a_seq" }], [P + "/ticker?limit=x", { limit: "out_of_range" }],
+      [P + "/messages?limit=201&after=x", { limit: "out_of_range" }], [P + "/messages?after=1&before=9", { before: "with_after" }],
+      [P + "/conversations/cnv-0007/messages?limit=0&after=-1", { after: "greater_than_equal", limit: "greater_than_equal" }],
+      [P + "/conversations/cnv-0007/messages?after=1&before=9", { before: "with_after" }],
+      [P + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }],
+      ["/me/cross-chats/xch-0001/messages?limit=x", { limit: "int_parsing" }],
+      ["/me/cross-chats/xch-nope/messages?after=1&before=9", { before: "with_after" }]];
+    const pgWrong = [];
+    for (const [p, fields] of pgBad) {
+      const got = await pgSay(p);
+      if (got !== "invalid:" + JSON.stringify(fields)) pgWrong.push(p + " " + got);
+    }
+    expect(!pgWrong.length, "fixture hub paging: each list refuses a bad limit, cursor or seq as its hub route does " + JSON.stringify(pgWrong));
+    // A page and the next by its cursor: memory by an offset the list gave out, the users by the last handle (admin.py:44-47).
+    const memOne = await A.get(P + "/memory?limit=1");
+    const memTwo = await A.get(P + "/memory?limit=1&cursor=" + memOne.next_cursor);
+    const usOne = await A.get("/admin/users?limit=1");
+    const usTwo = await A.get("/admin/users?limit=1&cursor=" + encodeURIComponent(usOne.next_cursor));
+    expect(memOne.items.length === 1 && memOne.next_cursor === "1" && memTwo.items.length === 1 && memTwo.items[0].id !== memOne.items[0].id
+      && usOne.next_cursor === usOne.items[0].handle && usTwo.items.length === 1 && usTwo.items[0].handle > usOne.next_cursor,
+    "fixture hub paging: memory and the users read their next page by the cursor the list gave " + JSON.stringify([memOne.next_cursor, usOne.next_cursor]));
+    // A chat's cursor (conversations.py:960-1000, cross_chats.py:758-788): 0 after a before page; an empty after
+    // page the start it read from; earlier null on an empty page; a direct chat's page 50 without a limit.
+    const far = 9000000;
+    const pgChats = [P + "/conversations/cnv-0007/messages", P + "/conversations/agt-a/messages", "/me/cross-chats/xch-0001/messages"];
+    const pgCursors = [];
+    for (const c of pgChats) {
+      const back = await A.get(c + "?before=" + far + "&limit=2");
+      const ahead = await A.get(c + "?after=" + far);
+      pgCursors.push([back.cursor, back.items.length, ahead.cursor, ahead.earlier].join("|"));
+    }
+    const direct = win.Maity.api.fixturesLive()["maity/conversations.json"]["agt-a"].items;
+    const directWas = direct.length;
+    const directTop = direct[directWas - 1];
+    let directPage = null;
+    try {
+      for (let k = 1; k <= 51; k++) direct.push(Object.assign({}, directTop, { id: "evt-pg" + k, seq: far + k }));
+      directPage = await A.get(P + "/conversations/agt-a/messages?after=" + far);
+    } finally { direct.length = directWas; }
+    expect(JSON.stringify(pgCursors) === JSON.stringify(pgChats.map(() => "0|2|" + far + "|"))
+      && directPage.items.length === 50 && directPage.cursor === far + 50 && directPage.earlier === far + 1,
+    "fixture hub paging: a chat's cursor is 0 after a before page and the start after an empty after page, a direct page 50 by default "
+      + JSON.stringify([pgCursors, directPage && [directPage.items.length, directPage.cursor]]));
+  }
   // The fixture hub's scopes as the hub's scopes._granted gives them (scopeIn, tsk-808exssdj9wt): a proxy
   // holds its role's scopes and requests:answer, never a governance scope, whatever its trust; members:admin,
   // project:admin and events:admin stay a human's (HUMAN_ONLY); the ops role posts to the ticker at any trust
@@ -7935,6 +7994,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await probe("editing another member's note without a body", "proxy", () => A.patch(noteAt, {}), "invalid");
       await probe("removing a note", "proxy", () => A.post(noteAt + "/redact", {}), "forbidden:events:admin");
       await probe("removing a note (refused at the reason)", "owner", () => A.post(noteAt + "/redact", {}), "invalid");
+      // An archived project is looked at after the right, the version and the body (board.py:650-666):
+      // the same refusals as above first, then project_closed, and the note stays as it was.
+      const nWas = [prj.state, nNote.body, nNote.version];
+      const edit = (base) => () => A.patch(noteAt, { body: "an archived probe", reason: "probe", base_version: base });
+      prj.state = "archived";
+      try {
+        await probe("editing another member's note in an archived project", "adminAgent", editNote, "forbidden:not_your_note");
+        await probe("editing another member's note in an archived project", "proxy", editNote, "forbidden:events:admin");
+        await probe("editing another member's note on an old version in an archived project", "owner", edit(nWas[2] - 1), "conflict");
+        await probe("editing another member's note in an archived project", "owner", edit(nWas[2]), "project_closed");
+      } finally { prj.state = nWas[0]; }
+      expect(nNote.body === nWas[1] && nNote.version === nWas[2], "fixture hub scopes: a note edit refused in an archived project changes nothing");
     }
     const chatSeqs = new Set();
     [sf["maity/group-chats.json"], sf["maity/conversations.json"]].forEach((f) => Object.values(f || {}).forEach((c) => ((c && c.items) || []).forEach((x) => chatSeqs.add(x.seq))));
