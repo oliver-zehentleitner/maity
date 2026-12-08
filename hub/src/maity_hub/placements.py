@@ -1109,6 +1109,7 @@ def set_desired(
     changed = _write(conn, placement.id, by, desired=desired, **cleared)
     if desired == "stopped":
         revoke_unused_joins(conn, t.join_link.c.placement_id == placement.id)
+        withdraw_flapping_request(conn, placement.id, "the agent was stopped")
         if terminal(placement.reported) and is_current(placement):
             end_outage(conn, changed, "the agent was stopped")  # nothing left to stop
     if desired == "stopped" and tell_agent:
@@ -1194,6 +1195,7 @@ def close_now(
     if placement.active is None:
         return placement
     end_outage(conn, placement, "the placement was closed")
+    withdraw_flapping_request(conn, placement.id, "the placement was closed")
     if placement.desired == "running" and closed_reason in STOP_TOLD:
         # Every change to `desired: stopped` tells the agent (§15.10), a close at once too.
         _stop_requested(conn, placement, actor, by)
@@ -1231,6 +1233,7 @@ def close_uniform(
         return close_now(conn, placement, closed_reason, actor, by)
     # Deleted, or its project archived (§15.7): over now, not when the runner reports.
     end_outage(conn, placement, "the placement is closing")
+    withdraw_flapping_request(conn, placement.id, "the placement is closing")
     stopping = placement.desired != "stopped"
     changed = _write(conn, placement.id, by, desired="stopped", closing=closed_reason)
     if stopping:
@@ -1857,17 +1860,23 @@ def outage_reported(conn: Connection, placement: Any, report: dict[str, Any]) ->
         _open_outage(conn, placement, report)
 
 
+def _agent_and_runner_name(conn: Connection, placement: Any) -> tuple[Any, str | None]:
+    """The placement's agent profile (`id`, `handle`), its membership's or the one it admits
+    (`agent_of`), and its runner's name, for a notice."""
+    profile = t.agent_profile.c
+    agent = conn.execute(
+        select(profile.id, profile.handle).where(profile.id == agent_of(conn, placement))
+    ).one()
+    runner_name: str | None = conn.execute(
+        select(t.runner.c.name).where(t.runner.c.id == placement.runner_id)
+    ).scalar()
+    return agent, runner_name
+
+
 def _open_outage(conn: Connection, placement: Any, report: dict[str, Any]) -> None:
     from maity_hub.routes.requests import file_hub_notice
 
-    agent = conn.execute(
-        select(t.agent_profile.c.id, t.agent_profile.c.handle)
-        .join(t.membership, t.membership.c.agent_id == t.agent_profile.c.id)
-        .where(t.membership.c.id == placement.membership_id)
-    ).one()
-    runner_name = conn.execute(
-        select(t.runner.c.name).where(t.runner.c.id == placement.runner_id)
-    ).scalar()
+    agent, runner_name = _agent_and_runner_name(conn, placement)
     reason = _one_line(report.get("reason"))
     why = reason if report.get("detail") is None else f"{reason}, {_one_line(report['detail'])}"
     runner_log = ""
@@ -1963,12 +1972,95 @@ def restarted(conn: Connection, placement_id: str, source: str, reasons: list[st
     ).scalar_one()
     if counted < FLAPPING_RESTARTS:
         return False
-    return bool(
-        conn.execute(
-            update(t.placement)
-            .where(t.placement.c.id == placement_id, t.placement.c.flapping_since.is_(None))
-            .values(flapping_since=now)
-        ).rowcount
+    flagged = conn.execute(
+        update(t.placement)
+        .where(t.placement.c.id == placement_id, t.placement.c.flapping_since.is_(None))
+        .values(flapping_since=now)
+    ).rowcount
+    if flagged:
+        _flagged(conn, row(conn, placement_id))
+    return bool(flagged)
+
+
+def _flagged(conn: Connection, placement: Any) -> None:
+    """The flag was set: `placement_flapping` to the runner, the agent and the profile's
+    owner, and the owner's personal request to look at why (§15.14)."""
+    r = t.placement_restart.c
+    last = conn.execute(
+        select(r.source, r.reason)
+        .where(r.placement_id == placement.id, or_(r.reason.is_(None), r.reason != NOT_COUNTED))
+        .order_by(r.n.desc())
+        .limit(FLAPPING_RESTARTS)
+    ).all()
+    reasons = [x.reason or ("restart" if x.source == "restart" else None) for x in reversed(last)]
+    agent_id = _principal(conn, placement.membership_id)
+    the_agent = [f"member:{agent_id}"] if agent_id else []
+    owner = f"member:{profile_owner(conn, placement)}"
+    events.emit(
+        conn,
+        placement.project_id,
+        "placement_flapping",
+        list(dict.fromkeys([runner_audience(placement.runner_id), *the_agent, owner])),
+        {
+            "placement_id": placement.id,
+            "flapping_since": _stamp(placement.flapping_since),
+            "reasons": reasons,
+        },
+        subject=("placement", placement.id),
+    )
+    # A late start after a stop, or while closing, asks no one, as an outage does (§15.7). A
+    # profile admitted before its first membership has an owner to ask; one still to be made
+    # has no profile the request could name.
+    if placement.desired != "running" or agent_of(conn, placement) is None:
+        return
+    from maity_hub.routes.requests import file_hub_notice
+
+    agent, runner_name = _agent_and_runner_name(conn, placement)
+    why = ", ".join(_one_line(reason or "unknown") for reason in reasons)
+    request_id = file_hub_notice(
+        conn,
+        placement.project_id,
+        placement.membership_id,
+        agent.id,
+        f"{agent.handle} on {runner_name or placement.id} keeps restarting",
+        f"Placement {placement.id} on runner {runner_name or '-'} restarted"
+        f" {FLAPPING_RESTARTS} times within an hour; last reasons: {why}.",
+    )
+    conn.execute(
+        update(t.placement)
+        .where(t.placement.c.id == placement.id)
+        .values(flapping_request_id=request_id)
+    )
+
+
+def withdraw_flapping_request(conn: Connection, placement_id: str, reason: str) -> None:
+    """Withdraw the owner's request for the flag while it is open: on a clearing, a stop
+    or a close, as for an outage (§15.7); a stop keeps the flag itself."""
+    request_id = conn.execute(
+        select(t.placement.c.flapping_request_id).where(t.placement.c.id == placement_id)
+    ).scalar()
+    if request_id is None:
+        return
+    from maity_hub.routes.requests import withdraw_hub_notice
+
+    withdraw_hub_notice(conn, request_id, reason)
+    conn.execute(
+        update(t.placement).where(t.placement.c.id == placement_id).values(flapping_request_id=None)
+    )
+
+
+def refuse_flapping(conn: Connection, placement: Any, actor: Actor | None) -> None:
+    """An agent's restart or change of spec, a proposed one too, while the placement is
+    flapping: refused unless the agent's trust is `admin` or `owner` (§15.14). The caller
+    never asks this for a human, whose own action is never refused."""
+    if placement.flapping_since is None or clears_flapping(conn, placement, actor):
+        return
+    raise Refusal(
+        409,
+        "placement_flapping",
+        "the placement keeps restarting: a human or an agent with trust admin or owner looks"
+        " first",
+        {"flapping_since": _stamp(placement.flapping_since)},
     )
 
 
@@ -1996,6 +2088,7 @@ def clears_flapping(conn: Connection, placement: Any, actor: Actor | None) -> bo
 
 def _clear_flapping(conn: Connection, placement_id: str) -> None:
     """The flag goes, and with it every restart recorded: the next window starts afresh."""
+    withdraw_flapping_request(conn, placement_id, "someone with the right restarted or changed it")
     conn.execute(
         update(t.placement).where(t.placement.c.id == placement_id).values(flapping_since=None)
     )
