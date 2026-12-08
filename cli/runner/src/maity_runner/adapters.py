@@ -255,6 +255,8 @@ EXCLUDE_MAX = 256 * 1024
 # Exit codes that are a harness's provider limit, per harness: only what a real run verified.
 LIMIT_EXITS: dict[str, tuple[int, ...]] = {}
 LIMIT_FILE = "limit.json"
+# The loop's account of its runs for the runner (loop.Activity, §15.14).
+ACTIVITY_FILE = "activity.json"
 
 
 class NotYet(Exception):
@@ -759,6 +761,8 @@ def _supervised(
             # harness has shown its signal (§15.7); until then a limit exits like a crash.
             "limit": {"exit_codes": list(LIMIT_EXITS.get(ctx.harness.id, ())),
                       "file": str(ctx.agent_dir / LIMIT_FILE)},
+            # The loop's account of its runs for the runner (§15.14, loop.Activity).
+            "activity": str(ctx.agent_dir / ACTIVITY_FILE),
         },  # fmt: skip
     )
     return Launch([*ctx.as_user.runner_module("loop"), "--spec", str(spec)], env)
