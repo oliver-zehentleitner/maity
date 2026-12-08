@@ -1415,6 +1415,57 @@ def test_health_fields_take_only_their_wire_forms(
     assert (response.status_code, response.json()["error"]["details"]["fields"]) == (400, fields)
 
 
+@pytest.mark.parametrize("field", ["since", "retry_at", "deadline_at"])
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [(42, "datetime_type"), ("42", "format"), ("2026-10-22", "format"), (True, "datetime_type")],
+)
+def test_status_timestamps_take_only_rfc_3339_text(
+    setup: Setup, field: str, value: Any, code: str
+) -> None:
+    response = report(setup, placed(setup), 1, **{field: value})
+    assert (response.status_code, response.json()["error"]["details"]["fields"]) == (
+        400,
+        {field: code},
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"since": "2026-10-22T15:00:00+02:00"}, "since"),
+        ({"state": "exited", "retry_at": "2026-10-22T15:00:00+02:00"}, "retry_at"),
+        ({"state": "stopping", "deadline_at": "2026-10-22T15:00:00+02:00"}, "deadline_at"),
+    ],
+)
+def test_status_timestamps_take_an_offset_and_store_utc(
+    setup: Setup, body: dict[str, Any], field: str
+) -> None:
+    taken = report(setup, placed(setup), 1, **body)
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["reported"][field] == "2026-10-22T13:00:00Z"
+
+
+@pytest.mark.parametrize("field", ["retry_at", "deadline_at"])
+def test_optional_status_timestamps_take_null_and_omission(setup: Setup, field: str) -> None:
+    body = placed(setup)
+    assert report(setup, body, 1, **{field: None}).status_code == 200
+    taken = report(setup, body, 2, state="exited")
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["reported"][field] is None
+
+
+def test_since_stays_required_and_not_null(setup: Setup) -> None:
+    body = placed(setup)
+    payload = {"seq": 1, "observed_generation": body["generation"], "state": "running"}
+    payload |= {"restarts": 0, "target": "local"}
+    path = f"/api/v1/runner/placements/{body['id']}/status"
+    missing = send(setup.client, setup.runner, "POST", path, payload)
+    assert missing.json()["error"]["details"]["fields"] == {"since": "missing"}
+    null = report(setup, body, 1, since=None)
+    assert null.json()["error"]["details"]["fields"] == {"since": "datetime_type"}
+
+
 def test_last_activity_at_takes_an_explicit_null(setup: Setup) -> None:
     # PR 2544's runner sends it on `starting` and for an interactive placement.
     body = placed(setup)
