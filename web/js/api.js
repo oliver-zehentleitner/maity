@@ -2361,8 +2361,9 @@ window.Maity = window.Maity || {};
     const raw = query.get("limit") === null ? "50" : query.get("limit");
     return /^\d+$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 200 ? Number(raw) : null;
   }
-  // A fixture list's offset cursor: one it gave out, the digits of an offset, else `cursor: invalid`
-  // as the hub refuses a cursor it did not make (paging.py:62-63).
+  // A fixture list's offset cursor, checked for its form only: the digits of an offset (no leading
+  // zero), else `cursor: invalid` as the hub refuses a cursor it cannot read (paging.py:62-63). A
+  // well-formed offset is taken as given, whether or not the list gave it out.
   function offsetCursor(query, path) {
     const raw = query.get("cursor");
     if (raw === null) return 0;
