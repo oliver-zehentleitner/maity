@@ -40,7 +40,7 @@ since agents need `maity join` but not the runner.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08
+**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08; the coordinator's round 3 order after reviews 295291 and 295309 (the remote as git prints it, not stripped), 2026-12-08
 **Revisit when:** the runner is to clone a repository whose path is not `owner/name` (the hub stores nested groups off github.com), or owners ask for a narrower glob
 
 `limits.repositories` accepts `host/owner/name` and one wildcard form,
@@ -90,7 +90,11 @@ their case.
   or a newline at either end is whitespace "anywhere", so such a remote
   names no repository and equals only its own exact text; nothing strips
   it first, neither the reader nor the exact-text comparison of the
-  clone's origin nor the join's fallback key. Only a configuration entry
+  clone's origin nor the join's fallback key. The join and the report read
+  it from git so: `git remote get-url` loses only the one newline that
+  ends the record, the configured URLs are read NUL-separated
+  (`git config -z`), and a remote that is empty or only whitespace is
+  reported as a mismatch, not skipped. Only a configuration entry
   (`parse`, `problem`, `normalise_repository`) has the whitespace around it
   dropped first, as the runner has always taken its entries; whitespace
   inside an entry is refused. A bracketed IPv6 host stays a host in the
@@ -157,6 +161,10 @@ reading is in doubt must not match anything.
 - Checking for the helper form only in the branch for a host name (the
   second version, review 295211): a helper form with a bracketed IPv6 host
   took the other branch and read as an ssh repository.
+- Reading the remote's URL through git's stripped output for the join and
+  the report (the third version, reviews 295291 and 295309): a clone whose
+  remote had whitespace around it matched in the join and the report while
+  the runner refused it.
 - Refusing whitespace around configuration entries too: the runner has
   always taken them and a TOML string may carry it; the entry is the
   operator's text, not a value git reads.

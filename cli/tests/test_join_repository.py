@@ -40,6 +40,54 @@ def test_upstream_preferred_over_fork_origin(clone: Path) -> None:
     assert gitfacts.repository_mismatch(clone, EXPECTED) == "upstream"
 
 
+PADDED = [
+    pytest.param(" " + EXPECTED, id="leading-space"),
+    pytest.param(EXPECTED + " ", id="trailing-space"),
+    pytest.param("\t" + EXPECTED, id="leading-tab"),
+    pytest.param(EXPECTED + "\n", id="trailing-newline"),
+    pytest.param(" ", id="only-a-space"),
+    pytest.param("\n", id="only-a-newline"),
+]
+
+
+def _set_remote(clone: Path, name: str, url: str) -> None:
+    """The remote's URL exactly as given (`git config` quotes what it must), no rewriting."""
+    git(clone, "config", "--unset-all", f"url.{clone.parent / 'remote.git'}.insteadOf")
+    git(clone, "config", f"remote.{name}.url", url)
+
+
+@pytest.mark.parametrize("url", PADDED)
+def test_a_remote_with_whitespace_around_it_is_a_mismatch(clone: Path, url: str) -> None:
+    """The remote is read from git as it is held, not stripped: whitespace around a valid URL
+    (or nothing else) names no repository, and the join names the remote."""
+    _set_remote(clone, "origin", url)
+    assert gitfacts.repository_mismatch(clone, EXPECTED) == "origin"
+
+
+def test_a_padded_upstream_is_not_skipped_for_the_origin(clone: Path) -> None:
+    git(clone, "remote", "add", "upstream", EXPECTED)
+    _set_remote(clone, "upstream", EXPECTED + " ")
+    git(clone, "config", "remote.origin.url", EXPECTED)
+    assert gitfacts.repository_mismatch(clone, EXPECTED) == "upstream"
+
+
+@pytest.mark.parametrize("url", PADDED)
+def test_the_reports_remote_url_is_read_as_configured(clone: Path, url: str) -> None:
+    """`_remote_url` hands `remote_host` and `gh_repository` the value as written: no host, no
+    repository for a padded one, where the stripped value named github.com."""
+    _set_remote(clone, "origin", url)
+    assert gitfacts._remote_url(clone, "origin") == url
+    assert gitfacts.remote_host(gitfacts._remote_url(clone, "origin")) is None
+    assert gitfacts.gh_repository(gitfacts._remote_url(clone, "origin")) is None
+
+
+def test_the_first_configured_url_is_read_whole(clone: Path) -> None:
+    _set_remote(clone, "origin", EXPECTED + "\n")
+    git(clone, "config", "--add", "remote.origin.url", "https://github.com/acme/other")
+    assert gitfacts._remote_url(clone, "origin") == EXPECTED + "\n"
+    assert gitfacts._remote_url(clone, "nonesuch") == "nonesuch"
+
+
 def test_no_remote_and_no_clone_do_not_block(clone: Path, tmp_path: Path) -> None:
     git(clone, "remote", "remove", "origin")
     assert gitfacts.repository_mismatch(clone, EXPECTED) is None

@@ -84,6 +84,17 @@ def _git(cwd: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def _git_value(cwd: Path, *args: str) -> str | None:
+    """The one value a git command prints, as git holds it: only the single newline that ends
+    the record is removed, never spaces, tabs or a newline that is part of the value. None
+    when the command fails."""
+    result = _run_git(cwd, *args)
+    if result.returncode != 0:
+        return None
+    out = result.stdout
+    return out[:-1] if out.endswith("\n") else out
+
+
 # What a failed git or gh command is said to be while a proxy that carries credentials is set:
 # the first class, in this order, with a phrase in its error output, matched without case;
 # else "other". The name always comes from this table, never from the output. Under such a
@@ -214,8 +225,11 @@ def _remote_url(cwd: Path, remote: str) -> str:
     as written, before insteadOf (A3000). A branch pushed with `-u <url>` has the URL as its
     remote, which is then the remote itself. Every configured URL is checked before git is
     asked (`_check_upstream`)."""
-    urls = _git(cwd, "config", "--get-all", f"remote.{remote}.url")
-    return urls.splitlines()[0] if urls else remote
+    # NUL ends each value (`-z`): a value with a newline or spaces around it stays as written.
+    result = _run_git(cwd, "config", "-z", "--get-all", f"remote.{remote}.url")
+    if result.returncode != 0 or "\0" not in result.stdout:
+        return remote
+    return result.stdout.partition("\0")[0]
 
 
 def _parent_repository(cwd: Path, remote: str) -> str | None:
@@ -661,8 +675,8 @@ def repository_mismatch(cwd: Path, expected: str) -> str | None:
     """
     try:
         for name in ("upstream", "origin"):
-            actual = _git(cwd, "remote", "get-url", name)
-            if actual:
+            actual = _git_value(cwd, "remote", "get-url", name)
+            if actual is not None:  # an empty or whitespace-only remote names no repository
                 return name if repository_key(actual) != repository_key(expected) else None
     except (FactsError, ValueError):
         pass
