@@ -261,14 +261,28 @@ window.Maity = window.Maity || {};
     "requests", "roles", "rules", "runners", "settings", "swarm", "takeovers", "tasks", "team", "ticker", "transfer", "why"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
   // one-segment path (/projects/maity/tasks) is refused as the hub refuses
-  // it (410), never routed to another project.
-  function namespaced(path, fullPath) {
+  // it (410), never routed to another project. An unknown project (or one the caller cannot see)
+  // goes on under UNRESOLVED, a slug no fixture holds, to the lists of ARGUED alone: they read their
+  // query first and answer its 400 as the hub's query constraints and parsers do before the
+  // membership read (access.py `gate`: a stranger to a private or unknown project is not gated),
+  // then 404 where they first read the project. Every other route answers 404 here, as before, and so
+  // does every route for an agent, whose authentication resolves the project first (deps.py:93-101).
+  const UNRESOLVED = "\u0000unresolved";
+  const ARGUED = /^\/projects\/[^/]+\/(memory|overview|tasks|claim-requests|events|ticker|messages|requests|conversations(?:\/[^/]+\/messages)?)$/;
+  // A list that reads no project file of its own (memory, a group chat's messages): 404 for UNRESOLVED
+  // only, so a known project's fixture without project.json (guestlab's read-along) answers as before.
+  function unresolvedGone(slug, path) {
+    if (slug === UNRESOLVED) fail(404, "not_found", "Not found", path);
+  }
+  function namespaced(path, fullPath, method) {
     const m = /^\/projects\/([^/]+)(?:\/([^/]+))?(\/.*)?$/.exec(path);
     if (!m) return path;
     const first = decodeURIComponent(m[1]);
     const slug = m[2] ? slugOfFull(first + "/" + decodeURIComponent(m[2])) : null;
     if (slug) return "/projects/" + slug + (m[3] || "");
     if (!m[2] || fixtureSlugs().includes(first)) fail(410, "project_path_outdated", "this address of a project is no longer served", fullPath);
+    const unresolved = "/projects/" + UNRESOLVED + (m[3] || "");
+    if (method === "GET" && me().member.kind === "human" && ARGUED.test(unresolved)) return unresolved;
     return fail(404, "not_found", "Not found", fullPath);
   }
 
@@ -810,7 +824,8 @@ window.Maity = window.Maity || {};
     // GET …/tasks, the list and the board; GET …/tasks/{id}, …/history and …/notes
     if (rest === "/tasks") {
       // routes/tasks.py `list_tasks` for an outsider: the same filters as a member's, among the
-      // cards they read; a `parent` naming a hidden card lists nothing.
+      // cards they read; a `parent` naming a hidden card lists nothing. The query as a member's first.
+      queryArgs(query, fullPath, TASK_QUERY);
       const keep = statusFilter(query, "all");
       const q = query.get("q");
       const norm = (value) => String(value || "").normalize("NFKC").toLowerCase();
@@ -2310,7 +2325,7 @@ window.Maity = window.Maity || {};
   }
   // The cursor carries the band (§1.4). Its scope names this order
   // (`bands=pinned-top`), so a cursor from the earlier order is refused.
-  const bandScope = (query, across) => "bands=" + BAND_ORDER + "&observed=" + (query.get("observed") === "true" ? "true" : "false") + (across ? "&me=true" : "");
+  const bandScope = (query, across) => "bands=" + BAND_ORDER + "&observed=" + (laxTrue(query.get("observed")) ? "true" : "false") + (across ? "&me=true" : "");
   const cursorText = (activity, position, scope) => btoa(JSON.stringify([activity, position, scope])).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   function cursorParts(text, scope, path) {
     let parsed = null;
@@ -2351,6 +2366,44 @@ window.Maity = window.Maity || {};
     refuseFields(fields, path);
     return out;
   }
+  // A route's declared query in its order, every bad one in one 400 with pydantic's type (errors.py:364-371):
+  // { int: [default, ge, le] } as readInts, a list of words a Literal (literal_error), "bool" pydantic's lax
+  // words (bool_parsing; the value is the bool it names), "datetime" the fixture's canonical form, a date
+  // with an optional time and zone, each part in its calendar's and clock's range (queryDatetime),
+  // { min, max } a text's length in code points (string_too_short/long).
+  const PYDANTIC_BOOL = ["0", "off", "f", "false", "n", "no", "1", "on", "t", "true", "y", "yes"];
+  const laxTrue = (raw) => ["1", "on", "t", "true", "y", "yes"].includes(String(raw).toLowerCase());
+  const QUERY_DATETIME = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[Zz]|[+-](\d{2}):?(\d{2}))?)?$/;
+  // The reason a closed_after is refused, or null, as the hub's runs answer (lotse seq 295239): a malformed
+  // or impossible one (Feb 31, 25:61) datetime_from_date_parsing, year 0 of that shape datetime_parsing.
+  function queryDatetime(raw) {
+    const d = QUERY_DATETIME.exec(raw);
+    if (!d) return "datetime_from_date_parsing";
+    const [y, mo, day, h, mi, s, oh, om] = d.slice(1).map((x) => Number(x || 0));
+    const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    const possible = mo >= 1 && mo <= 12 && day >= 1 && day <= days[mo - 1] && h <= 23 && mi <= 59 && s <= 59 && oh <= 23 && om <= 59;
+    return !possible ? "datetime_from_date_parsing" : y === 0 ? "datetime_parsing" : null;
+  }
+  function queryArgs(query, path, spec) {
+    const fields = {};
+    const out = {};
+    Object.entries(spec).forEach(([name, rule]) => {
+      if (rule.int) { Object.assign(out, readInts(query, { [name]: rule.int }, fields)); return; }
+      const raw = query.get(name);
+      if (raw === null) return;
+      const n = [...raw].length;
+      const bad = Array.isArray(rule) ? !rule.includes(raw) && "literal_error"
+        : rule === "bool" ? !PYDANTIC_BOOL.includes(raw.toLowerCase()) && "bool_parsing"
+          : rule === "datetime" ? queryDatetime(raw)
+            : n < rule.min ? "string_too_short" : n > rule.max && "string_too_long";
+      if (bad) fields[name] = bad;
+      else if (rule === "bool") out[name] = laxTrue(raw);
+    });
+    refuseFields(fields, path);
+    return out;
+  }
+  // tasks.py:795-798, the members' list and an outsider's alike.
+  const TASK_QUERY = { closed_after: "datetime", order: ["board", "updated"], q: { min: 1, max: 200 }, limit: { int: [50, 1, 200] } };
   // `limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX)`, 50 and 200 on most lists.
   function pageLimit(query, path, def = 50, max = 200, low = 1) {
     return queryInts(query, path, { limit: [def, low, max] }).limit;
@@ -2459,7 +2512,7 @@ window.Maity = window.Maity || {};
       };
     });
     const groups = Object.values(groupChats(m[1])).map((g) => groupItem(m[1], g, path)).filter(Boolean)
-      .filter((g) => g.access === "participant" || query.get("observed") === "true")
+      .filter((g) => g.access === "participant" || laxTrue(query.get("observed")))
       .map((g) => {
         const c = groupChats(m[1])[g.id];
         const win = windowOf(c, me().member.id);
@@ -3332,15 +3385,18 @@ window.Maity = window.Maity || {};
     }],
     // §19.2: an entry belongs to its store; a deleted one keeps its row without the text.
     ["GET", /^\/projects\/([^/]+)\/memory$/, (m, body, path, query) => {
-      // memory.py:244-245: limit 50, 1 to 200; a cursor the list gave out.
-      const limit = pageLimit(query, path);
+      // memory.py:239-244: store, role, q, deleted and limit (50, 1 to 200), then the membership; a cursor
+      // the list gave out.
+      const { limit, deleted } = queryArgs(query, path, { store: ["team", "role", "community"], role: { min: 0, max: 24 },
+        q: { min: 1, max: 200 }, deleted: "bool", limit: { int: [50, 1, 200] } });
+      unresolvedGone(m[1], path);
       const start = offsetCursor(query, path);
       const q = (query.get("q") || "").toLowerCase();
       const items = mockMemory.filter((e) => (!query.get("store") || e.store === query.get("store"))
         && (!query.get("member_id") || e.member_id === query.get("member_id"))
         && (!query.get("role") || e.role === query.get("role"))
         && (!q || (e.text || "").toLowerCase().includes(q) || e.tags.includes(q))
-        && (query.get("deleted") === "true" || !e.deleted)).slice().reverse();
+        && (deleted || !e.deleted)).slice().reverse();
       return { items: items.slice(start, start + limit), next_cursor: start + limit < items.length ? String(start + limit) : null };
     }],
     ["POST", /^\/projects\/([^/]+)\/memory$/, (m, body, path) => {
@@ -5472,7 +5528,9 @@ window.Maity = window.Maity || {};
     // The log in fixture mode: fixtures/<slug>/events.json, the project
     // messages there and the ones posted in this tab (§8.3, oldest first).
     ["GET", /^\/projects\/([^/]+)\/events$/, (m, body, path, query) => {
-      // events.py:170-191: after a seq or "latest" (not_a_seq), then limit 50, 1 to 200 (out_of_range).
+      // events.py:189-191: wait (deps.py:297-300, not_a_number), after a seq or "latest" (not_a_seq), then
+      // limit 50, 1 to 200 (out_of_range).
+      if (query.get("wait") !== null && !/^\d+$/.test(query.get("wait"))) fail(400, "invalid", "the request does not validate", path, { fields: { wait: "not_a_number" } });
       const after = query.get("after");
       if (after !== null && after !== "latest" && (!/^\d+$/.test(after) || BigInt(after) > BigInt(SEQ_MAX))) fail(400, "invalid", "the request does not validate", path, { fields: { after: "not_a_seq" } });
       const limit = digitsLimit(query);
@@ -5913,6 +5971,9 @@ window.Maity = window.Maity || {};
       return event;
     }],
     ["GET", /^\/projects\/([^/]+)\/requests$/, (m, body, path, query) => {
+      // requests.py:1961-1963: limit, then the sort, before the membership.
+      queryArgs(query, path, { limit: { int: [50, 1, 200] } });
+      if (![null, "priority", "date", "agent"].includes(query.get("sort"))) fail(400, "invalid", "the request does not validate", path, { fields: { sort: "unknown" } });
       const keep = statusFilter(query, "open");
       return { items: file(m[1], "requests.json", path).items.filter(keep), next_cursor: null };
     }],
@@ -6001,11 +6062,12 @@ window.Maity = window.Maity || {};
         reports };
     }],
     ["GET", /^\/projects\/([^/]+)\/tasks$/, (m, body, path, query) => {
+      // tasks.py:795-798: closed_after, order, q and limit together, before the membership.
+      const { limit } = queryArgs(query, path, TASK_QUERY);
+      const q = query.get("q");
       const keep = statusFilter(query, "all");
       let items = file(m[1], "tasks.json", path).items.filter(keep);
-      const q = query.get("q");
       if (q !== null) {
-        if (!q || [...q].length > 200) fail(400, "invalid", "search must be 1–200 characters", path);
         const norm = (value) => String(value || "").normalize("NFKC").toLowerCase();
         const needle = norm(q);
         items = items.map((card) => {
@@ -6025,7 +6087,6 @@ window.Maity = window.Maity || {};
         const at = (c) => [["done", "cancelled"].indexOf(c.status), c.closed_at ? 0 : 1, c.closed_at || "", c.id];
         const before = (x, y) => x[0] - y[0] || x[1] - y[1] || (x[2] > y[2] ? -1 : x[2] < y[2] ? 1 : 0) || (x[3] < y[3] ? -1 : x[3] > y[3] ? 1 : 0);
         const sorted = items.slice().sort((a, b) => before(at(a), at(b)));
-        const limit = pageLimit(query, path);
         const given = query.get("cursor");
         let after = null;
         if (given !== null) {
@@ -6385,6 +6446,7 @@ window.Maity = window.Maity || {};
     // (a member's list, `not_found` from outside, `[]` for a member who confirms nothing), and the
     // same across the human's memberships with each item's `project` (an agent `forbidden`).
     ["GET", /^\/projects\/([^/]+)\/claim-requests$/, (m, body, path, query) => {
+      pageLimit(query, path); // tasks.py:2210, before the membership
       if (!trustIn(m[1]) || trustIn(m[1]) === "outside") fail(404, "not_found", "Not found", path);
       return waitingPage(waitingIn(m[1], path), query, path, "project " + m[1]);
     }],
@@ -7166,6 +7228,9 @@ window.Maity = window.Maity || {};
     // newest activity first inside each; with observed=true also the group
     // chats read along as an agent's owner. The cursor carries the band.
     ["GET", /^\/projects\/([^/]+)\/conversations$/, (m, body, path, query) => {
+      // conversations.py:428-436: observed and limit, then renew, before the reader; the cursor after it.
+      queryArgs(query, path, { observed: "bool", limit: { int: [50, 1, 200] } });
+      if (![null, "true", "false"].includes(query.get("renew"))) fail(400, "invalid", "the request does not validate", path, { fields: { renew: "not_a_boolean" } });
       const items = conversationList(m, path, query);
       const activity = conversationActivity;
       return hideJoined(pageBands(items, query, path, bandScope(query, false), activity,
@@ -7434,6 +7499,7 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/projects\/([^/]+)\/conversations\/(cnv-[^/]+)\/messages$/, (m, body, path, query) => {
       const args = messageArgs(query, path); // conversations.py:941-946
+      unresolvedGone(m[1], path);
       const c = groupChat(m[1], m[2], path);
       const item = groupItem(m[1], c, path);
       if (!item) fail(404, "not_found", "Not found", path);
@@ -7624,13 +7690,15 @@ window.Maity = window.Maity || {};
       // A public project read from outside (§2.3): its own routes, before any other.
       const outside = outsideRead(method, path, query, fullPath, body);
       if (outside !== undefined) return withCanConfirm(null, JSON.parse(JSON.stringify(outside)), true);
-      path = namespaced(path, fullPath);
+      path = namespaced(path, fullPath, method);
       for (const [verb, pattern, handler] of routes) {
         if (verb !== method) continue;
         const match = pattern.exec(path);
         // Hand out copies, like a network answer would; a card's can_confirm is the reader's (§6.4).
         if (match) {
           const answer = JSON.parse(JSON.stringify(handler(match, body || {}, fullPath, query, headers || null)));
+          // An unknown project's list answers its query's 400 or 404 inside the route, never an answer.
+          if (path.startsWith("/projects/" + UNRESOLVED + "/")) fail(404, "not_found", "Not found", fullPath);
           const cards = /^\/projects\/([^/]+)\/tasks(\/|$)/.exec(path);
           return cards ? withCanConfirm(cards[1], answer, false) : answer;
         }

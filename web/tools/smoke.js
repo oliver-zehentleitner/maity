@@ -7769,6 +7769,85 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       if (got !== "invalid:" + JSON.stringify(fields)) pgWrong.push(p + " " + got);
     }
     expect(!pgWrong.length, "fixture hub paging: each list refuses a bad limit, cursor or seq as its hub route does " + JSON.stringify(pgWrong));
+    // An unknown project (tsk-ysc3eq8rm7ta): a list reads its query before the membership, as the hub's query
+    // constraints and parsers do, so a bad query is its 400 and a good one 404; a cursor read after the
+    // membership, a route without such arguments, a write and an old one-segment address answer as before.
+    const U = "/projects/nobody/nowhere";
+    const ukSay = (p) => A.get(p).then(() => "ok", (e) => e.status + ":" + e.code + ":" + JSON.stringify(e.details && e.details.fields));
+    const ukBad = [[U + "/memory?limit=0", { limit: "greater_than_equal" }], [U + "/overview?limit=51", { limit: "less_than_equal" }],
+      [U + "/tasks?limit=0", { limit: "greater_than_equal" }], [U + "/tasks?status=done&limit=201", { limit: "less_than_equal" }],
+      [U + "/claim-requests?limit=x", { limit: "int_parsing" }], [U + "/events?after=x", { after: "not_a_seq" }],
+      [U + "/events?limit=0", { limit: "out_of_range" }], [U + "/ticker?type=nope&limit=x", { type: "invalid", limit: "out_of_range" }],
+      [U + "/ticker?since=2026-01-01", { since: "invalid" }], [U + "/messages?limit=201", { limit: "out_of_range" }],
+      [U + "/messages?after=1&before=9", { before: "with_after" }],
+      [U + "/conversations/cnv-0007/messages?limit=0", { limit: "greater_than_equal" }],
+      [U + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }],
+      // Round 1: every declared field of a list in one answer, in the route's order; the conversations, the
+      // requests, the events' wait and the ticker's cursor before the membership.
+      [U + "/tasks?q=", { q: "string_too_short" }],
+      [U + "/tasks?limit=0&q=&order=nope&closed_after=x", { closed_after: "datetime_from_date_parsing", order: "literal_error", q: "string_too_short", limit: "greater_than_equal" }],
+      [U + "/memory?store=x&role=" + "r".repeat(25) + "&q=&deleted=maybe&limit=0",
+        { store: "literal_error", role: "string_too_long", q: "string_too_short", deleted: "bool_parsing", limit: "greater_than_equal" }],
+      [U + "/events?wait=x&after=x", { wait: "not_a_number" }], [U + "/ticker?cursor=x", { cursor: "invalid" }],
+      [U + "/conversations?observed=maybe&limit=0", { observed: "bool_parsing", limit: "greater_than_equal" }],
+      [U + "/conversations?renew=yes", { renew: "not_a_boolean" }],
+      [U + "/requests?limit=0&sort=x", { limit: "greater_than_equal" }], [U + "/requests?sort=x", { sort: "unknown" }]];
+    const ukGood = [U + "/memory?limit=1", U + "/memory?cursor=x", U + "/overview?limit=5", U + "/tasks?limit=1", U + "/tasks?status=done&limit=20",
+      U + "/claim-requests?limit=1", U + "/events?after=0&limit=5", U + "/ticker?type=merge&limit=5", U + "/messages?limit=5",
+      U + "/conversations/cnv-0007/messages?after=1", U + "/conversations/agt-a/messages?limit=5", U + "/members?limit=0", U + "/roles?limit=0",
+      U + "/tasks?closed_after=2026-01-01T00:00:00Z&order=updated&q=a", U + "/memory?store=team&deleted=TRUE", U + "/events?wait=0&after=latest",
+      U + "/conversations?observed=true&renew=false", U + "/conversations?cursor=x", U + "/requests?sort=date&status=x",
+      // A cursor the hub reads after the membership.
+      U + "/messages?cursor=x"];
+    const ukWrong = [];
+    for (const [p, fields] of ukBad) {
+      const got = await ukSay(p);
+      if (got !== "400:invalid:" + JSON.stringify(fields)) ukWrong.push(p + " " + got);
+    }
+    for (const p of ukGood) {
+      const got = await ukSay(p);
+      if (got !== "404:not_found:undefined") ukWrong.push(p + " " + got);
+    }
+    const ukWrite = await A.post(U + "/messages?limit=0", { type: "notice", to: "all", body: "x" }).then(() => "ok", (e) => e.status + ":" + e.code);
+    const ukOld = await ukSay("/projects/maity/ticker?limit=x");
+    // An agent: its authentication resolves the project first (deps.py:93-101), 404 before any query.
+    const ukMe = win.Maity.api.fixturesLive()["me.json"].member;
+    ukMe.kind = "agent";
+    const ukAgent = [];
+    for (const [p] of ukBad.slice(0, 3)) ukAgent.push(await ukSay(p));
+    ukMe.kind = "human";
+    const ukKeys = Object.keys(win.Maity.api.fixturesLive()).filter((k) => /nobody|nowhere|unresolved|\u0000/.test(k));
+    expect(!ukWrong.length && ukWrite === "404:not_found" && ukOld.startsWith("410:project_path_outdated:") && !ukKeys.length
+      && ukAgent.every((x) => x === "404:not_found:undefined"),
+      "fixture hub: an unknown project's list answers a human's bad query with 400 before its 404, an agent 404 first, every other route 404 as before, nothing stored for it "
+      + JSON.stringify([ukWrong, ukWrite, ukOld, ukKeys, ukAgent]));
+    // A known project: the declared query in one answer for every caller, before the project's files.
+    const knSay = [await pgSay(P + "/tasks?closed_after=x&order=nope&q=&limit=0"), await pgSay(P + "/memory?store=x&deleted=maybe"),
+      await pgSay(P + "/events?wait=-1"), await pgSay(P + "/conversations?observed=x&limit=201"), await pgSay(P + "/requests?sort=x"),
+      await pgSay(P + "/tasks?status=done&closed_after=2026-01-01T00:00:00Z&order=board&q=x&limit=5")];
+    expect(JSON.stringify(knSay) === JSON.stringify(['invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}',
+      'invalid:{"store":"literal_error","deleted":"bool_parsing"}', 'invalid:{"wait":"not_a_number"}', 'invalid:{"observed":"bool_parsing","limit":"less_than_equal"}',
+      'invalid:{"sort":"unknown"}', "ok"]),
+    "fixture hub: a known project's lists refuse their declared query together, each field with pydantic's reason " + JSON.stringify(knSay));
+    // Rounds 2 to 4: closed_after is a whole datetime, its year from 1, its date in the calendar and its time on
+    // the clock, with the hub's reasons (its runs): Feb 31 and 25:61 datetime_from_date_parsing, year 0
+    // datetime_parsing, still one answer with every bad field, on a known and an unknown project; a leap day and
+    // year 1 stand.
+    const Y0 = "closed_after=0000-01-01T00:00:00Z";
+    const Y0ALL = '{"closed_after":"datetime_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}';
+    const dtSay = [await pgSay(P + "/tasks?closed_after=2026-02-31T00:00:00Z"), await pgSay(P + "/tasks?closed_after=2026-01-01T25:61:00Z&order=nope"),
+      await pgSay(P + "/tasks?status=done&closed_after=2028-02-29T23:59:59Z"), await pgSay(P + "/tasks?" + Y0),
+      await pgSay(P + "/tasks?" + Y0 + "&order=nope&q=&limit=0"), await pgSay(P + "/tasks?status=done&closed_after=0001-01-01T00:00:00Z"),
+      await ukSay(U + "/tasks?" + Y0), await ukSay(U + "/tasks?" + Y0 + "&order=nope&q=&limit=0"), await ukSay(U + "/tasks?closed_after=0001-01-01T00:00:00Z")];
+    expect(JSON.stringify(dtSay) === JSON.stringify(['invalid:{"closed_after":"datetime_from_date_parsing"}',
+      'invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error"}', "ok", 'invalid:{"closed_after":"datetime_parsing"}',
+      "invalid:" + Y0ALL, "ok", '400:invalid:{"closed_after":"datetime_parsing"}', "400:invalid:" + Y0ALL, "404:not_found:undefined"]),
+    "fixture hub: an impossible date or clock in closed_after is datetime_from_date_parsing, year 0 datetime_parsing, beside every other bad field in one answer; year 1 stands " + JSON.stringify(dtSay));
+    // observed is the bool the hub types: TRUE and yes are true, in the page and in its cursor's scope.
+    const obPage = async (v) => { const r = await A.get(P + "/conversations?limit=1&observed=" + v); return r.items.map((c) => c.id).join(",") + "|" + r.next_cursor; };
+    const obSay = [await obPage("true"), await obPage("TRUE"), await obPage("yes")];
+    expect(obSay[0] === obSay[1] && obSay[0] === obSay[2] && !obSay[0].endsWith("|null"),
+      "fixture hub: observed=TRUE and observed=yes read as true, the page and its cursor as for true " + JSON.stringify(obSay));
     // A page and the next by its cursor: memory by an offset the list gave out, the users by the last handle (admin.py:44-47).
     const memOne = await A.get(P + "/memory?limit=1");
     const memTwo = await A.get(P + "/memory?limit=1&cursor=" + memOne.next_cursor);
@@ -21682,6 +21761,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("memory-deleted").checked = true; byId("memory-deleted").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
     expect(mmText().includes("because: out of date") && !mmText().includes("The probe needs"), "memory: its row says who and why, the text is gone");
     byId("memory-deleted").checked = false; byId("memory-deleted").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    // deleted is the bool the hub types (memory.py:243): yes and TRUE list the deleted entry as true does, no as false.
+    const mmIds = async (v) => (await mmGet("/projects/maintainer/maity/memory?deleted=" + v)).items.map((e) => e.id).join(",");
+    const mmBool = [await mmIds("yes"), await mmIds("TRUE"), await mmIds("true"), await mmIds("no"), await mmIds("false")];
+    expect(mmBool[0] === mmBool[2] && mmBool[1] === mmBool[2] && mmBool[3] === mmBool[4] && mmBool[2] !== mmBool[4] && mmBool[2].includes("mem-1"),
+      "memory: deleted=yes and deleted=TRUE read as true, deleted=no as false " + JSON.stringify(mmBool));
     // A failed read after a change leaves no old entries under the new filter (c47w on #1026).
     win.Maity.api.get = (p, o) => (/\/memory\?/.test(p) ? Promise.reject(new win.Maity.api.ApiError("nope", 500, p, "x", {})) : mmGet(p, o));
     byId("memory-store").value = "community"; byId("memory-store").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
@@ -23145,6 +23229,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const held = await M_.api.get("/projects/stranger/tool/tasks/tsk-t005").then(() => "read", (err) => err.code);
       expect(JSON.stringify(t2.related) === "[]" && held === "not_found",
         "fixture hub: a held card is not_found to an outsider and no card they read names it " + JSON.stringify([t2.related, held]));
+      // The outsider's task list reads its query as a member's does (tasks.py:795-798, tsk-ysc3eq8rm7ta).
+      const otQuery = await M_.api.get("/projects/stranger/tool/tasks?closed_after=x&order=nope&q=&limit=0").then(() => "ok", (err) => err.code + ":" + JSON.stringify(err.details.fields));
+      expect(otQuery === 'invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}',
+        "fixture hub: an outsider's task list refuses closed_after, order, q and limit together, each with pydantic's reason " + otQuery);
     }
     // The outsider's Join an agent is the Team page's head's, as a member's (tsk-62ymtm5q4evk): the
     // tab's own head holds no slot or button of its own for it, on any view.
