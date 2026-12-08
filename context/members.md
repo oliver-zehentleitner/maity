@@ -1954,3 +1954,43 @@ told about their area without making them its worker.
 - Migrating existing cards off the human owner. Not done: those cards
   are reassigned by hand; why by hand and not by a migration is not
   recorded.
+
+## The import and a creating agent without `tasks:admin` are held to routing's agent-only rule, like `POST …/tasks`
+
+**Id:** 07d29bdd-7329-4981-86a0-b277fb5a143b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's go on card tsk-a0z48z2ddbxx (option A, seq 294029), after the analysis found #2329 (tsk-8fz797tt42eg) already removed routing to a human on main while production 0.1.3 still routed a card with an `area` and no `assigned_to` to the maintainer when the selected area owner was the maintainer, who owns `/`
+**Revisit when:** a creator of cards is added beside `POST …/tasks`, the import, the setup cards and the jour fixe, or a client starts sending `assigned_to` on its own
+**See:** members.md#area-routing-assigns-a-new-card-only-to-an-agent-a-human-owner-is-told-not-assigned — 1b7b10c3-e772-41f4-a184-6babb7e0cdfc — as of 2026-12-07
+
+#2329 changed the hub's create path (`create_card`) so that area
+routing assigns a new card only when the narrowest area's owner is an
+agent. Its tests covered `POST …/tasks`: the project owner creating a
+card, and an agent without `tasks:admin` creating one in an area a
+human member owned more narrowly (`docs/`). What had no test of its
+own is the scenario observed today, a card an agent without
+`tasks:admin` creates where the project owner is the selected area
+owner through the root `/`, and the import of a forge issue
+(`POST …/tasks/import`), which builds a `TaskCreate` and hands it to
+the same `create_card`. Both now have a test that the card stays
+unassigned where the area owner is a human; the import has a control
+that it still routes to an agent owner. The CLI's `maity task create`
+is held to sending no `assigned_to` without `--assign`, with an
+`area` given too.
+
+**Reason:** cards made after #2329 kept showing the maintainer as
+assignee, because production ran 0.1.3. The tests pin the two paths
+the analysis traced those cards to, so a later change that gives the
+import its own routing, or lets a client fill `assigned_to`, fails a
+test instead of showing up as cards on the maintainer's name. The
+human guide's wording of "by area" said nothing about humans never
+being routed to; it now matches §6.2.
+
+**Rejected alternatives:**
+- A hotfix of 0.1.3 with #2329 alone. Rejected by the lead: 0.1.4 is
+  the next release and carries the fix.
+- Testing the import through a mocked `create_card`. Rejected: the
+  point is that the import reaches the routing of `create_card`, which
+  only the whole route shows.
