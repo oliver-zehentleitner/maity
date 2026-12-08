@@ -6,6 +6,7 @@ loop's own runs are left as they are."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,11 @@ def world(tmp_path: Path) -> Any:
 
 def last(reports: Any) -> dict[str, Any]:
     body: dict[str, Any] = reports.sent[-1][1]
+    return body
+
+
+def last_of(reports: Any, pid: str = PID) -> dict[str, Any]:
+    body: dict[str, Any] = [b for p, b in reports.sent if p == pid][-1]
     return body
 
 
@@ -254,6 +260,113 @@ def test_a_second_hold_after_a_clear_is_said_again(world: Any) -> None:
     clock.now += 3600
     settle(sup)
     assert len(backend.started) == 2 and holds(logs) == 2
+
+
+OTHER = "maity_maity_agent-4"
+
+
+def one_slot(world: Any) -> None:
+    """Room for one session, and two placements' clones: plc-0003 and plc-0004."""
+    sup = world[0]
+    sup.cfg = replace(sup.cfg, limits=replace(sup.cfg.limits, max_agents=1))
+    recorded(sup.cfg, 3)
+    recorded(sup.cfg, 4)
+
+
+def free_the_slot(world: Any, flag: dict[str, Any]) -> None:
+    """plc-0004 is stopped and its session ends: the one slot is free again."""
+    sup, backend, _, _, _ = world
+    sup.update([placement(3, health=flag), placement(4, health=HEALTH, desired="stopped")])
+    sup.tick()
+    backend.exit(OTHER, 143)
+    sup.tick()
+
+
+def capacity_after_an_exit(world: Any) -> dict[str, Any]:
+    """plc-0003 exits with a backoff; plc-0004 takes the one slot meanwhile; at retry_at
+    plc-0003 waits for capacity. Returns the exit's report."""
+    sup, backend, reports, clock, _ = world
+    one_slot(world)
+    sup.update([placement(3, health=HEALTH)])
+    settle(sup)
+    clock.now += 1
+    backend.exit(SESSION, 1)
+    sup.tick()
+    exited = last_of(reports)
+    assert exited["state"] == "exited" and exited["retry_at"] is not None
+    sup.update([placement(3, health=HEALTH), placement(4, health=HEALTH)])
+    settle(sup)
+    assert [s[0] for s in backend.started] == [SESSION, OTHER]
+    retry_at = sup.records[PID].retry_at
+    assert retry_at is not None
+    clock.now = retry_at + 1
+    sup.tick()
+    rec = sup.records[PID]
+    assert (rec.state, rec.reason, rec.exit_code) == ("pending", "capacity", None)
+    return exited
+
+
+def test_a_capacity_wait_after_an_exit_is_held_when_the_flag_arrives(world: Any) -> None:
+    sup, backend, reports, clock, logs = world
+    exited = capacity_after_an_exit(world)
+    sup.update([placement(3, health=FLAP), placement(4, health=HEALTH)])
+    sup.tick()
+    body = last_of(reports)  # the exit's own reason, detail and code, never `capacity`
+    assert (body["state"], body["reason"], body["detail"]) == ("exited", None, None)
+    assert body["exit_code"] == exited["exit_code"] == 1 and body["retry_at"] is None
+    free_the_slot(world, FLAP)
+    for _ in range(3):
+        clock.now += 3600
+        settle(sup)
+    assert [s[0] for s in backend.started] == [SESSION, OTHER]  # no second start of plc-0003
+    assert sup.records[PID].state == "exited" and holds(logs) == 1
+
+
+def test_a_held_capacity_wait_survives_a_runner_restart(world: Any) -> None:
+    sup, backend, reports, clock, logs = world
+    capacity_after_an_exit(world)
+    again = supervisor.Supervisor(
+        sup.cfg, backend, reports, logs.append, sup.probes, now=clock, rand=lambda: 0.5
+    )
+    again.load()
+    assert again.records[PID].state == "pending"
+    again.update([placement(3, health=FLAP), placement(4, health=HEALTH)])
+    again.tick()
+    body = last_of(reports)
+    assert (body["state"], body["reason"], body["exit_code"], body["retry_at"]) == (
+        "exited", None, 1, None
+    )  # fmt: skip
+    free_the_slot((again, *world[1:]), FLAP)
+    clock.now += 3600
+    settle(again)
+    assert [s[0] for s in backend.started] == [SESSION, OTHER]
+
+
+def test_a_cleared_flag_starts_a_held_capacity_wait(world: Any) -> None:
+    sup, backend, _, clock, _ = world
+    capacity_after_an_exit(world)
+    sup.update([placement(3, health=FLAP), placement(4, health=HEALTH)])
+    sup.tick()
+    free_the_slot(world, CLEAR)
+    settle(sup)
+    assert [s[0] for s in backend.started] == [SESSION, OTHER, SESSION]
+
+
+def test_a_first_start_waiting_for_capacity_starts_once_when_flagged(world: Any) -> None:
+    sup, backend, reports, clock, logs = world
+    one_slot(world)
+    sup.update([placement(4, health=HEALTH)])
+    settle(sup)
+    sup.update([placement(3, health=HEALTH), placement(4, health=HEALTH)])
+    sup.tick()
+    assert (sup.records[PID].state, sup.records[PID].reason) == ("pending", "capacity")
+    sup.update([placement(3, health=FLAP), placement(4, health=HEALTH)])
+    sup.tick()
+    assert sup.records[PID].state == "pending"  # a first start is no start after an exit
+    free_the_slot(world, FLAP)
+    settle(sup)
+    assert [s[0] for s in backend.started] == [OTHER, SESSION]
+    assert holds(logs) == 0
 
 
 def test_the_loops_own_runs_are_not_told_of_the_flag(tmp_path: Path) -> None:

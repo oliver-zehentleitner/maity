@@ -9742,7 +9742,7 @@ test on each assertion.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-z23zf1bb41qy, 2026-12-08: the contract in docs/api.md §15.14 ("Flapping"; "the runner starts no run by itself after an exit; it reports `exited` with `retry_at: null`"); the plan for PR B and the lead's answers to its questions (seq 297642); the hub's part in PR 2550 (A1) and PR 2552 (A2); `supervisor.py` (`_hold`, its call in `_step` and `_place`, `Record.key`); tests in `cli/tests/test_supervisor_flapping.py`
+**Source:** card tsk-z23zf1bb41qy, 2026-12-08: the contract in docs/api.md §15.14 ("Flapping"; "the runner starts no run by itself after an exit; it reports `exited` with `retry_at: null`"); the plan for PR B and the lead's answers to its questions (seq 297642); the hub's part in PR 2550 (A1) and PR 2552 (A2); the lead's go for round 1 (seq 297863); `supervisor.py` (`_hold`, its call in `_step` and `_place`, `_wait_after_exit`, `Record.key`, `Record.exit_before`); tests in `cli/tests/test_supervisor_flapping.py`
 **See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-08
 **Revisit when:** the hub sends a clearing without a new generation (a nudge), so the same-generation start at the next pass is reached in practice; the owners find two requests for one quota exit of a flapping placement too many; §15.7 gains a `detail` for a held exit; the supervised loop's own runs are to be counted as restarts
 
@@ -9759,6 +9759,20 @@ instead of a backoff that the next tick withdraws. A held exit has
 `held` in its report key: its state, reason and detail are those of the
 backoff report before it, and without the marker the hub would never
 get the `null`. The hold is written to the log once, when it begins.
+
+A `pending` that follows such an exit is held too: once its backoff is
+over, a placement whose slot another took meanwhile waits as `pending`,
+`capacity` (or for approval), and a flag arriving during that wait would
+otherwise let the freed slot start it, a second start on the same
+generation (PR 2555 round 1, Google 297829, the lead seq 297863).
+`pending` overwrites reason, detail and exit code, so entering it from
+`exited` or `rate_limited` saves them in `Record.exit_before`
+(persisted in actual.json, so the rule holds across a runner restart);
+`_hold` reports the wait as `exited` with them and `retry_at: null`,
+never with `capacity`. The field is the signal, not `started_at` or
+`crashes`: those outlive a new generation, while `exit_before` is
+cleared by a start, an adoption, a stop and a new generation. A first
+start that waits for capacity has none and starts once.
 
 **Reason:** the contract asks for a hold, not for a slower restart: an
 agent that restarted six times in an hour is not stable, and a person

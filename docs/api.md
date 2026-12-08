@@ -26760,8 +26760,12 @@ limit's, the end by its own check or by the watch, a failed start) is
 reported `exited` with that exit's `reason` and `detail` and `retry_at:
 null`, a provider limit as `exited`, `reason: quota`, without `detail`;
 a backoff still pending when the flag arrives is cancelled the same
-way. It writes one line of its log per hold. A running agent is left
-running; its next exit is held. A first start, a start after a stop
+way, and so is a wait for a free slot (`pending`, `capacity`) or for
+approval that followed such an exit: it is reported `exited` with the
+exit's own `reason`, `detail` and `exit_code`, never `capacity`. It
+writes one line of its log per hold. A running agent is left
+running; its next exit is held. A first start (waiting for a slot or
+not), a start after a stop
 (`desired: running` again is a person's act, not an exit) and a new
 generation start as ever, and the supervised loop's runs within one
 session are no starts and go on. A hold survives the runner's restart.
