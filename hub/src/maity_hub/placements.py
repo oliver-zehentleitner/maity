@@ -1129,7 +1129,7 @@ def change_spec(
     """Apply a change of the spec: a new generation, so a running agent restarts on it. One
     by a human or an agent with trust `admin` or `owner` clears flapping (§15.14)."""
     changed = _write(conn, placement.id, by, generation=placement.generation + 1, **change)
-    if placement.flapping_since is not None and clears_flapping(conn, actor):
+    if placement.flapping_since is not None and clears_flapping(conn, placement, actor):
         _clear_flapping(conn, placement.id)
         changed = row(conn, placement.id)
     announce(conn, placement.id, "placement_updated", actor, reason)
@@ -1172,7 +1172,7 @@ def restart(
         **OUTCOME_CLEARED,
     )
     # It counts toward flapping (§15.14); one that clears it is the first of a new window.
-    if placement.flapping_since is not None and clears_flapping(conn, actor):
+    if placement.flapping_since is not None and clears_flapping(conn, placement, actor):
         _clear_flapping(conn, placement.id)
     restarted(conn, placement.id, "restart", [None])
     changed = row(conn, placement.id)
@@ -1792,7 +1792,9 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         subject=("placement", placement.id),
     )
     if current and restarted(conn, placement.id, "runner", runner_starts(placement, fields)):
-        announce(conn, placement.id, "placement_updated", actor)  # the runner reads the flag
+        # The hub's own event, not the runner's: a runner never reads what it caused
+        # (`events.runner_reads`), and it is the runner that must read the flag.
+        announce(conn, placement.id, "placement_updated", None)
     if current:
         # A rate limit is the agent's limit (§6.12, §15.7); the next other report ends it.
         availability.runner_reported(conn, placement, body["state"], body.get("retry_at"), actor)
@@ -1970,10 +1972,11 @@ def restarted(conn: Connection, placement_id: str, source: str, reasons: list[st
     )
 
 
-def clears_flapping(conn: Connection, actor: Actor | None) -> bool:
+def clears_flapping(conn: Connection, placement: Any, actor: Actor | None) -> bool:
     """Whether the action clears flapping (§15.14): a human's, or an agent's with trust
-    `admin` or `owner` in the project. Any other agent's does not."""
-    if actor is None:
+    `admin` or `owner` in the placement's project. Any other agent's does not, nor one
+    bridged for a served member, nor a membership inactive or of another project."""
+    if actor is None or actor.bridge is not None:
         return False
     if actor.human_id is not None:
         return True  # a human who is no member of the project
@@ -1981,7 +1984,9 @@ def clears_flapping(conn: Connection, actor: Actor | None) -> bool:
         return False
     member = conn.execute(
         select(t.membership.c.human_id, t.membership.c.trust).where(
-            t.membership.c.id == actor.membership_id
+            t.membership.c.id == actor.membership_id,
+            t.membership.c.project_id == placement.project_id,
+            t.membership.c.active.is_(True),
         )
     ).first()
     return member is not None and (

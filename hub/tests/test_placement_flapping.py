@@ -7,14 +7,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import func, insert, select, update
 
-from maity_hub import clock
+from maity_hub import clock, events
+from maity_hub import placements as pl
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
-from tests.test_placements import Setup, get, placed, report, runner_view
+from tests.test_placements import Setup, allow_instances, get, placed, report, runner_view
 from tests.test_placements import setup as setup  # noqa: F401  (the fixture)
+from tests.test_runner_stream import attach, hello, member, stream
+from tests.test_runners import paired
 
 
 @pytest.fixture
@@ -54,6 +57,12 @@ def flapping(s: Setup, placement_id: str) -> bool:
     return bool(health["flapping"])
 
 
+def updates_since(s: Setup, cursor: Any) -> int:
+    """The `placement_updated` events the runner's stream carries after `cursor`."""
+    items = stream(s.client, s.runner, f"after={cursor}").json()["items"]
+    return sum(1 for e in items if e["kind"] == "placement_updated")
+
+
 def restart(who: Any, placement_id: str) -> dict[str, Any]:
     response = who.post(f"/projects/maintainer/maity/placements/{placement_id}/restart")
     assert response.status_code == 200, response.text
@@ -70,7 +79,9 @@ def test_six_starts_after_exits_within_an_hour_set_flapping(
         runner.exit_and_start()
     assert not flapping(setup, body["id"])
     now[0] += timedelta(minutes=10)
+    cursor = stream(setup.client, setup.runner, "after=latest").json()["cursor"]
     runner.exit_and_start()
+    assert updates_since(setup, cursor) == 1  # the runner learns of the flag
     view = get(setup, body["id"])
     assert view["health"]["flapping"] is True
     assert view["health"]["flapping_since"] == clock.rfc3339(now[0])
@@ -78,8 +89,10 @@ def test_six_starts_after_exits_within_an_hour_set_flapping(
         "flapping": True,
         "settings": view["health"]["settings"],
     }
+    cursor = stream(setup.client, setup.runner, "after=latest").json()["cursor"]
     runner.exit_and_start()  # the flag stays, and so does its time
     assert get(setup, body["id"])["health"]["flapping_since"] == clock.rfc3339(now[0])
+    assert updates_since(setup, cursor) == 0  # and is not announced again
 
 
 def test_only_the_last_hour_counts(setup: Setup, now: list[datetime]) -> None:
@@ -242,6 +255,96 @@ def test_a_humans_go_on_a_proposed_change_clears(
     assert answered.status_code == 200, answered.text
     after = get(setup, body["id"])
     assert (after["model"], after["health"]["flapping"]) == ("opus", False)
+
+
+def test_a_runner_owners_go_from_outside_the_project_clears(
+    setup: Setup, now: list[datetime], make_client: ClientFactory
+) -> None:
+    # The runner's owner answers its placement's consent member or not (§15.6); their go on
+    # a proposed change of spec clears as their restart does (§15.14, review of PR 2550).
+    other = member(make_client, setup.engine, "admin")
+    theirs = flow.agent(make_client, other, role="member")
+    allow_instances(setup.engine, theirs.id, 2)
+    their_ops = flow.agent(make_client, other, role="ops")
+    their_runner = paired(make_client, other)
+    assert attach(other, their_runner).status_code in (200, 201)
+    assert hello(make_client(), their_runner).status_code == 200
+    created = other.post(
+        "/projects/maintainer/maity/placements",
+        {"agent": {"id": theirs.id}, "runner": their_runner.id, "harness": "claude-code"},
+    )
+    assert created.status_code == 201, created.text
+    placement_id = created.json()["id"]
+    with setup.engine.begin() as conn:  # six restarts within the hour, as reported
+        for _ in range(6):
+            conn.execute(
+                insert(t.placement_restart).values(
+                    placement_id=placement_id, at=now[0], source="runner"
+                )
+            )
+        conn.execute(
+            update(t.placement)
+            .where(t.placement.c.id == placement_id)
+            .values(flapping_since=now[0])
+        )
+    path = f"/projects/maintainer/maity/placements/{placement_id}"
+    proposed = their_ops.patch(path, {"model": "opus", "reason": "smarter"})
+    assert proposed.status_code == 200, proposed.text
+    request_id = proposed.json()["approval"]["request_id"]
+    with setup.engine.begin() as conn:  # they leave the project; their runner stays attached
+        conn.execute(
+            update(t.membership).where(t.membership.c.human_id == other.id).values(active=None)
+        )
+        before = conn.execute(select(func.max(t.event.c.seq))).scalar_one()
+    answered = other.post(f"/requests/{request_id}/answer", {"reply_id": "go"})
+    assert answered.status_code == 200, answered.text
+    after = get(setup, placement_id)
+    assert (after["model"], after["health"]["flapping"]) == ("opus", False)
+    e = t.event.c
+    with setup.engine.connect() as conn:
+        assert not conn.execute(
+            select(t.placement_restart).where(t.placement_restart.c.placement_id == placement_id)
+        ).first()
+        actors = conn.execute(
+            select(e.actor_human_id, e.actor_membership).where(
+                e.kind == "placement_updated", e.seq > before
+            )
+        ).all()
+    assert [tuple(a) for a in actors] == [(other.id, None)]
+
+
+def _membership_id(s: Setup, agent: flow.Agent, slug: str) -> int:
+    with s.engine.connect() as conn:
+        return int(
+            conn.execute(
+                select(t.membership.c.id)
+                .join(t.project, t.project.c.id == t.membership.c.project_id)
+                .where(t.membership.c.agent_id == agent.id, t.project.c.slug == slug)
+            ).scalar_one()
+        )
+
+
+@pytest.mark.parametrize("case", ["another_project", "inactive", "bridged"])
+def test_an_admins_membership_clears_only_active_in_the_project_and_unbridged(
+    setup: Setup, make_client: ClientFactory, case: str
+) -> None:
+    body = placed(setup)
+    flow.project(setup.owner, "elsewhere")
+    slug = "elsewhere" if case == "another_project" else "maity"
+    admin = flow.agent(make_client, setup.owner, slug, role="admin")
+    membership_id = _membership_id(setup, admin, slug)
+    bridge = {"member_id": "x", "instance": None, "bridge_id": "brg-x"}
+    actor = events.Actor(membership_id, bridge=bridge if case == "bridged" else None)
+    with setup.engine.begin() as conn:
+        placement = pl.row(conn, body["id"])
+        assert pl.clears_flapping(conn, placement, events.Actor(membership_id)) is (
+            case != "another_project"
+        )
+        if case == "inactive":
+            conn.execute(
+                update(t.membership).where(t.membership.c.id == membership_id).values(active=None)
+            )
+        assert pl.clears_flapping(conn, placement, actor) is False
 
 
 def test_an_agents_direct_change_of_spec_does_not_clear(

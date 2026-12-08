@@ -3547,8 +3547,10 @@ def answer_personal(
             not_listening_digest.record_seen(conn, row, caller.human_id)
         actor = caller.actor(member.id) if member is not None else None
         outcome = "go" if body.reply_id == "go" else "no"
-        # A placement's consent (§15.6): `go` approves, any other answer refuses.
-        placements.settle(conn, row, outcome, actor, caller.human_id)
+        # A placement's consent (§15.6): `go` approves, any other answer refuses. The runner's
+        # owner answers it member or not, and acts as the human who is none (§8.1), so the
+        # go of a proposed change of spec clears flapping as their restart does (§15.14).
+        placements.settle(conn, row, outcome, actor or caller.nonmember_actor(), caller.human_id)
         proposals.settle(
             conn,
             _row(conn, row.id),
