@@ -2243,6 +2243,49 @@ def test_the_flapping_downgrade_drops_the_restarts_and_the_flag_and_returns(
         assert conn.execute(select(t.placement.c.flapping_since)).scalars().all() == [None]
 
 
+def test_the_flapping_request_downgrade_drops_the_column_and_the_upgrade_keeps_the_placement(
+    make_client: Any, migrated: Engine
+) -> None:
+    """20261208150000 down and up again with a placement that names its request: the downgrade
+    drops the column and keeps the row; the upgrade keeps the row with the column null."""
+    from sqlalchemy import inspect, select, update
+
+    from maity_hub import tables as t
+    from tests import flow
+    from tests.test_placements import REPOSITORY, Setup, allow_instances, placed
+    from tests.test_runner_stream import attach, hello
+    from tests.test_runners import paired
+
+    revision = "20261208150000_plc_flapping_req"
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, repository={"url": REPOSITORY})
+    runner = paired(make_client, owner)
+    attach(owner, runner)
+    client = make_client()
+    assert hello(client, runner).status_code == 200
+    agent = flow.agent(make_client, owner, role="member")
+    allow_instances(migrated, agent.id, 2)
+    body = placed(Setup(owner, runner, client, agent, migrated))
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.placement)
+            .where(t.placement.c.id == body["id"])
+            .values(flapping_request_id="req-migration")
+        )
+    downgrade(migrated, _before(migrated, revision))
+    assert current_revision(migrated) == _before(migrated, revision)
+    assert "flapping_request_id" not in {
+        c["name"] for c in inspect(migrated).get_columns("placement")
+    }
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.placement.c.id)).scalars().all() == [body["id"]]
+    migrate(migrated)
+    assert current_revision(migrated) == head_revision(migrated)
+    with migrated.connect() as conn:
+        rows = conn.execute(select(t.placement.c.id, t.placement.c.flapping_request_id)).all()
+    assert [tuple(r) for r in rows] == [(body["id"], None)]
+
+
 # What 20261121120000_inst_attach moves from `credential` to `instance_attachment` and from
 # `agent_session` to `agent_session_project` (§6.17, §5.3).
 _ATTACHMENT_MOVED = (
