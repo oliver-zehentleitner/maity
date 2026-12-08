@@ -222,6 +222,12 @@ NUDGE_LINE = (
 # The runner's watch (§15.14): how long work below the harness counts as work while the hub
 # says the session is not listening, until the hub carries `health.settings`.
 TOOL_CALL_MAX_MINUTES = 120
+# A supervised run's activity file is read at most once per ACTIVITY_READ; `last_activity_at`
+# alone moves a report at most once per ACTIVITY_EVERY (§15.14: at most once a minute).
+ACTIVITY_READ, ACTIVITY_EVERY = 30.0, 60.0
+# What an activity file may hold (`_activity_read`): no time before 2020-01-01 UTC, no
+# count of breaks a loop could not reach.
+ACTIVITY_FLOOR, ACTIVITY_WAITS_MAX = 1577836800.0, 2**31 - 1
 # How far past a trigger's moment a placements read must have started to count as fresh: the
 # hub's `server_time` has whole seconds, so the clock offset may move by up to one second
 # between the read and the check (Gemini A2049).
@@ -318,6 +324,38 @@ def _when(mtime: Any) -> str:
         return utc_stamp(mtime)
     except (ValueError, OverflowError, OSError):
         return "unknown"
+
+
+def _activity_read(data: Any, now: float) -> tuple[str, float | None, int] | None:
+    """The loop's activity file as the agents' side left it (loop.Activity): `run`, open or
+    waiting; `last_activity_at`, null or a finite time from ACTIVITY_FLOOR on, clamped to
+    `now`; `waits`, an integer from 0 to ACTIVITY_WAITS_MAX. None when any of them is not
+    so, or the file holds anything else: nothing is taken from it then."""
+    if not isinstance(data, dict) or set(data) != {"run", "last_activity_at", "waits"}:
+        return None
+    run, at, waits = data["run"], data["last_activity_at"], data["waits"]
+    if run not in ("open", "waiting"):
+        return None
+    if not isinstance(waits, int) or isinstance(waits, bool):
+        return None
+    if not 0 <= waits <= ACTIVITY_WAITS_MAX:
+        return None
+    if at is None:
+        return run, None, waits
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return None
+    try:
+        moment = float(at)
+    except OverflowError:  # an integer past what a float holds
+        return None
+    if not math.isfinite(moment) or not ACTIVITY_FLOOR <= moment:
+        return None
+    return run, min(moment, now), waits
+
+
+def _refuse_constant(name: str) -> Any:
+    """`json.loads`'s hook for NaN and the infinities, which no file of the loop holds."""
+    raise ValueError(f"not a JSON number: {name}")
 
 
 def _entries(value: Any, most: int) -> list[dict[str, Any]]:
@@ -456,6 +494,35 @@ class Record:
     finding_n: int = 0
     reports_finding: bool = False
     finding_refused: int = 0  # the finding_n the hub refused once: a second refusal drops it
+    # A supervised run's activity (§15.14), read from the loop's file, and whether the hub
+    # takes it: one whose placements carry `health` takes `run` and `last_activity_at`.
+    run: str | None = None
+    activity_at: float | None = None
+    activity_read_at: float | None = None
+    reports_health: bool = False
+    # The loop's count of its breaks between runs last read, and the `run` that follows a
+    # `waiting` held until a report of it is settled (`_activity`), with its own time: a break
+    # between two reads still reaches the hub, which opens a new run on the next `open`.
+    waits: int = 0
+    run_next: str | None = None
+    run_next_at: float | None = None
+
+    # The start could not remove the activity file an earlier run left: nothing of it is
+    # taken for this run (`_activity`).
+    activity_stale: bool = False
+
+    def forget_activity(self) -> None:
+        """No run read yet: a new start (its loop counts afresh), or a new generation."""
+        self.run = self.activity_at = self.activity_read_at = None
+        self.run_next = self.run_next_at = None
+        self.waits = 0
+
+    def waiting_taken(self) -> bool:
+        """Whether the last report the hub settled (took, or refused for good) said `run:
+        waiting`, with no newer report pending."""
+        tail = self.acked[-1] if self.acked else None
+        settled = isinstance(tail, list) and tail[:2] == ["health", "waiting"]
+        return settled and self.pending is None
 
     def calm(self) -> None:
         """Forget the idle check: a new start, or an agent that is listening again."""
@@ -467,13 +534,27 @@ class Record:
         # report of `running` carries it; a key of its own would send `starting` twice.
         # A finding moves it too, only once there is one: a record from before keeps its key.
         key = [self.state, self.reason, self.detail, self.generation, self.restarts]
-        return [*key, self.finding_n] if self.finding_n else key
+        key = [*key, self.finding_n] if self.finding_n else key
+        # The activity last, as one item, so a change of it alone is told apart (`quiet`).
+        return [*key, ["health", self.run, self.activity_at]] if self.reports_health else key
+
+    def quiet(self) -> bool:
+        """Whether the next report differs from the last one taken in its activity alone, which
+        writes no line of the runner's log."""
+
+        def bare(key: list[Any]) -> list[Any]:
+            tail = key[-1] if key else None
+            return key[:-1] if isinstance(tail, list) and tail[:1] == ["health"] else key
+
+        return self.acked is not None and bare(self.key()) == bare(self.acked)
 
     def enter(self, now: float, state_: str, reason: str | None = None, **fields: Any) -> None:
         if (state_, reason) != (self.state, self.reason):
             self.since = now
         self.state, self.reason = state_, reason
         self.detail = fields.pop("detail", None)
+        if state_ != "running":  # no run is open (§15.7); the next start's loop says so again
+            self.run = self.run_next = self.run_next_at = None
         if state_ not in ("exited", "failed", "stopped", "rate_limited"):
             self.exit_code = None
         for name, value in fields.items():
@@ -1721,9 +1802,11 @@ class Supervisor:
         rec.target = target.name
         rec.reports_sessions = "fresh_session" in p
         rec.reports_finding = watch.takes_finding(p)
+        rec.reports_health = "health" in p
         if rec.generation != generation:
             rec.generation, rec.restarts, rec.crashes, rec.retry_at = generation, 0, [], None
             rec.hung_exits, rec.resume, rec.sessions = [], False, 0
+            rec.forget_activity()
             rec.state = rec.reason = rec.detail = None
             rec.waiting = None
             rec.exit_code = None
@@ -1785,6 +1868,8 @@ class Supervisor:
                     rec.calm()  # paused or dormant: the own check neither nudges nor ends it
                 elif not self._prompt_shown(p, mine, backend):  # no line into a prompt
                     self._idle(p, rec, mine, backend, now)
+            if rec.state == "running" and p.get("mode") != "interactive":
+                self._activity(pid, rec, target, now)
             return 0
         if mine is not None and mine.dead:
             # Dead before the watch's TERM: it ended on its own, and goes where it would have
@@ -2112,17 +2197,70 @@ class Supervisor:
         return target.agent_files / "agents" / pid / adapters.LIMIT_FILE
 
     def _clear_limit_file(self, pid: str, target: Target) -> None:
-        path = self._limit_file(pid, target)
+        self._clear_agent_file(self._limit_file(pid, target), target)
+
+    def _activity_file(self, pid: str, target: Target) -> Path:
+        assert target.agent_files is not None  # noqa: S101 - connected before a launch
+        return target.agent_files / "agents" / pid / adapters.ACTIVITY_FILE
+
+    @staticmethod
+    def _clear_agent_file(path: Path, target: Target) -> bool:
+        """Remove a file the loop leaves on the agents' side; whether it is gone (or was never
+        there). A removal there that answers non-zero leaves it, and says so."""
         if not target.as_user.direct:  # through sudo, or on the ssh host
-            target.as_user.run(["rm", "-f", "--", str(path)])
-        else:
-            path.unlink(missing_ok=True)
+            return target.as_user.run(["rm", "-f", "--", str(path)]).returncode == 0
+        path.unlink(missing_ok=True)
+        return True
 
     def _limit_exit_code(self, pid: str, target: Target) -> int | None:
-        """The harness's exit code from the loop's `limit.json`. The file is on the agents'
-        side, which may have written or replaced it: a regular file only, never followed
-        through a link, at most limitread.LIMIT_BYTES, and nothing but a plain exit code taken."""
-        path, as_user = self._limit_file(pid, target), target.as_user
+        """The harness's exit code from the loop's `limit.json`, nothing but a plain exit code
+        taken."""
+        data = self._agent_json(self._limit_file(pid, target), target)
+        code = data.get("exit_code") if isinstance(data, dict) else None
+        valid = isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255
+        return code if valid else None
+
+    def _activity(self, pid: str, rec: Record, target: Target, now: float) -> None:
+        """A supervised run's activity from the loop's file (loop.Activity, §15.14), read at
+        most once per ACTIVITY_READ, for a hub whose placements carry `health`: `run` as it
+        is, `last_activity_at` moved on at most once per ACTIVITY_EVERY unless `run` changed.
+        The file is the agents' and taken only whole and well-formed (`_activity_read`).
+
+        A `waiting`, read or inferred, stays the record's `run` until a report of it is
+        settled (`Record.waiting_taken`): the hub opens a new run only on an `open` after it
+        (§15.7). What the loop says meanwhile waits in `run_next`, with its own time in
+        `run_next_at`, and follows with that time. `waits` counts the loop's breaks between
+        runs, so one that fell between two reads is still seen and goes the same way. Nothing
+        is taken while the file left from an earlier run could not be removed."""
+        if rec.run_next is not None and rec.waiting_taken():  # the run that followed goes next
+            rec.run, rec.activity_at = rec.run_next, rec.run_next_at
+            rec.run_next = rec.run_next_at = None
+        if (
+            not rec.reports_health or rec.activity_stale
+            or now - (rec.activity_read_at or 0.0) < ACTIVITY_READ
+        ):  # fmt: skip
+            return
+        rec.activity_read_at = now
+        read = _activity_read(self._agent_json(self._activity_file(pid, target), target), now)
+        if read is None:
+            return
+        run, at, waits = read
+        broke, rec.waits = waits > rec.waits, waits
+        if rec.run == "waiting" and not rec.waiting_taken():  # the newest run follows it
+            rec.run_next, rec.run_next_at = (run, at) if run != "waiting" else (None, None)
+        elif broke and run == "open" and rec.run == "open":
+            rec.run, rec.activity_at = "waiting", at
+            rec.run_next, rec.run_next_at = "open", at
+        elif run != rec.run:
+            rec.run, rec.activity_at = run, at
+        elif at is not None and (rec.activity_at is None or at - rec.activity_at >= ACTIVITY_EVERY):
+            rec.activity_at = at
+
+    def _agent_json(self, path: Path, target: Target) -> Any:
+        """A small JSON file the loop wrote on the agents' side, which may have written or
+        replaced it: a regular file only, never followed through a link, at most
+        limitread.LIMIT_BYTES; None for anything else."""
+        as_user = target.as_user
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         under = str(target.agent_files)  # the agents' directory: read from it down
         try:
@@ -2135,12 +2273,9 @@ class Supervisor:
                 raw = done.stdout if done.returncode == 0 else ""
             else:
                 raw = limitread.read(str(path), under=under) or ""
-            data = json.loads(raw)
-        except Exception:  # noqa: BLE001 - whatever the agents' side left there, no exit code
+            return json.loads(raw, parse_constant=_refuse_constant)
+        except Exception:  # noqa: BLE001 - whatever the agents' side left there: nothing
             return None
-        code = data.get("exit_code") if isinstance(data, dict) else None
-        valid = isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255
-        return code if valid else None
 
     # --- starting --------------------------------------------------------------------------
 
@@ -2541,6 +2676,18 @@ class Supervisor:
                          f"{scratch / adapters.PG} would not fit a Unix socket path; "
                          "set a shorter workspaces root")  # fmt: skip
             self._clear_limit_file(p["id"], target)  # only the loop of this run may leave one
+            # Nor an activity file: one left from an earlier run is not this run's (§15.14).
+            # One that stays is not trusted: nothing of it is reported for this run.
+            try:
+                cleared = self._clear_agent_file(self._activity_file(p["id"], target), target)
+            except (OSError, subprocess.TimeoutExpired):
+                cleared = False
+            if not cleared:
+                self.log(f"{p['id']}: the earlier run's activity.json was not removed; "
+                         "no activity is reported for this run")  # fmt: skip
+            with self.lock:
+                rec.forget_activity()
+                rec.activity_stale = not cleared
             # The copy this session starts with is on disk before it runs: `gc --skills` reads
             # it from the record, and a service stopped right after the start must not leave
             # the previous run's key there (the review of #2093).
@@ -3504,6 +3651,11 @@ class Supervisor:
             "session_hint": rec.session_hint if rec.state in ("starting", "running") else None,
             # What the watch found (§15.7), once, and only to a hub that takes it.
             **({"finding": rec.finding} if rec.reports_finding and rec.finding else {}),
+            # A supervised run's activity (§15.14), only to a hub whose placements carry
+            # `health`: an older one refuses a report with a field it does not know.
+            **({"last_activity_at": stamp(rec.activity_at)} if rec.reports_health else {}),
+            **({"run": rec.run} if rec.reports_health and rec.run and rec.state == "running"
+               else {}),  # fmt: skip
         }
 
     def _report(self, desired: list[dict[str, Any]]) -> None:
@@ -3523,14 +3675,7 @@ class Supervisor:
                     not held and key != rec.acked
                     and (rec.pending is None or rec.pending["key"] != key)
                 ):  # fmt: skip
-                    rec.seq = max(rec.seq, p.get("seq") or 0) + 1  # validated in update()
-                    body = self._body(rec)
-                    rec.pending = {"key": key, "body": body}
-                    # The finding stays on the record until a report carrying it is taken
-                    # (Codex A1940): a body that replaces this one before then carries it on.
-                    if "finding" in body:
-                        rec.pending["finding_n"] = rec.finding_n
-                    self.note(p["id"], _state_text(rec))  # the line `changed` writes
+                    self._pend(p, rec, key)
                 if rec.pending is not None:
                     outgoing.append((p["id"], rec, rec.pending))
         if not outgoing or self.client is None:
@@ -3540,6 +3685,26 @@ class Supervisor:
             again: dict[str, Any] | None = pending
             while again is not None:
                 again = self._send(pid, rec, again)
+
+    def _pend(self, p: dict[str, Any], rec: Record, key: list[Any]) -> None:
+        """The next report of `rec`, with the next `seq`, as its `pending`. A body that cannot
+        be built leaves the record as it was, so the other placements' reports still go: the
+        activity the agents' side gave is dropped, and the next tick builds it without."""
+        try:
+            body = self._body(rec)
+        except Exception as exc:  # noqa: BLE001 - one record never stops the rest
+            self.log(f"report for {p['id']} not built: {type(exc).__name__}")
+            rec.activity_at = None
+            return
+        rec.seq = max(rec.seq, p.get("seq") or 0) + 1  # validated in update()
+        body["seq"] = rec.seq
+        rec.pending = {"key": key, "body": body}
+        # The finding stays on the record until a report carrying it is taken (Codex A1940):
+        # a body that replaces this one before then carries it on.
+        if "finding" in body:
+            rec.pending["finding_n"] = rec.finding_n
+        if not rec.quiet():
+            self.note(p["id"], _state_text(rec))  # the line `changed` writes
 
     def _send(self, pid: str, rec: Record, pending: dict[str, Any]) -> dict[str, Any] | None:
         """POST one report (§15.8). Returns the report to send at once in its place, with the

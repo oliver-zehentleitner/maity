@@ -670,7 +670,7 @@ def test_the_spec_flag_picks_the_reaping_run(
         spec = tmp_path / f"loop-{flag}.json"
         spec.write_text(json.dumps({"first": [], "again": [], "reap_process_group": flag}))
         assert loop.main(["--spec", str(spec)]) == 0
-    assert picked == [loop._run_reaped, loop._run]
+    assert [p.func for p in picked] == [loop._run_reaped, loop._run]
 
 
 def _alive(pid: int) -> bool:
