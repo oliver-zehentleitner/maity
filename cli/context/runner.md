@@ -34,25 +34,104 @@ since agents need `maity join` but not the runner.
 - Ignoring unknown keys with a warning: a warning on a service's start is
   easily missed, and the key decides what agents may touch.
 
-## Repository entries and project URLs go through one normalisation
+## Repository entries, project URLs and Git remotes go through one normalisation
 
 **Id:** b1571548-5a54-476c-bb1c-b32a669cf7e7
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22
-**Revisit when:** a forge is supported whose repository paths are not `owner/name`, or owners ask for a narrower glob
+**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08; the coordinator's round 3 order after reviews 295291 and 295309 (the remote as git prints it, not stripped), and its round 4 order after reviews 295421 and 295408 (read as bytes, no newline translation), 2026-12-08
+**Revisit when:** the runner is to clone a repository whose path is not `owner/name` (the hub stores nested groups off github.com), or owners ask for a narrower glob
 
 `limits.repositories` accepts `host/owner/name` and one wildcard form,
-`host/owner/*`. Config entries and the project's `repository.url` are
-both reduced by `normalise_repository`: scheme and user dropped, trailing
-`/` and `.git` stripped, host lowercased; owner and name keep their case.
+`host/owner/*`. Config entries (`limits.repositories` and the keys of
+`[repositories.*]`), the project's `repository.url`, the clone's `origin`,
+the join's advisory check against the clone's remotes and the host of a
+remote that `maity report` asks gh about are all read by one grammar in
+`maity.repourl`, with two readers: `parse` for configuration entries and
+project URLs (`normalise_repository` in the runner), `remote` for Git
+remotes (`repository_key` and `remote_host` in `gitfacts`, and the runner's
+check that an existing clone's origin is the placement's repository).
+The wrappers are thin and held to one test table. Scheme and user are
+dropped, one trailing `/` and one `.git` that ends the last segment
+removed, the host lowercased (ASCII letters only); owner and name keep
+their case.
+
+- The scp form `git@host:owner/name` is accepted in config entries and
+  normalised to `host/owner/name`. `repository_url_ok` stays the gate for
+  what the runner may clone (https or ssh URLs of `owner/name`) and is not
+  widened by it.
+- The port is kept: `host:2222/owner/name` and `host/owner/name` are two
+  repositories, for the runner's allowlist and for the join's check alike.
+- Digits after an scp-style colon are a port only in a configuration
+  entry: `host:2222/a/b` and `git@host:2222/a/b` there carry port 2222
+  when two path segments follow the digits, as the runner's entries have
+  always been read, and `git@host:1234/name` is owner `1234`. A Git remote
+  is read by its transport, as git reads it: in the scp form everything
+  after the colon is path, so the remote `git@host:2222/a/b` is path
+  `2222/a/b` on the default port, and a port needs the `ssh://` URL. A
+  bare `host/owner/name` is a local path to git and names no remote.
+- Syntax is checked before anything is normalised, and a value that could
+  be read as two repositories names none (fails closed): whitespace or a
+  control character, `?`, `#`, a backslash or `%` anywhere; a `://` that
+  does not start a URL of a known transport (http, https, ssh, git,
+  git+ssh, ssh+git); git's `transport::address` helper form, refused
+  before any form is read, so also where a bracketed IPv6 host follows it;
+  a user with a character outside RFC 3986's user info or more than one
+  `@`, an `@` in the path of the scp or bare form, a `:` in the user of the
+  scp form; a host that is not a name of ASCII letters, digits, `.`, `_` and `-` or a valid
+  bracketed IPv6 address; a port that is not 1 to 65535 in ASCII digits
+  (matched whole, `\Z` and `fullmatch`, since `$` also matches before a
+  trailing newline). A URL is also read by `urllib.parse.urlsplit`, and a
+  host or port it reads differently names no repository. A remote that
+  names none is a mismatch for the join's check and for the clone's
+  origin, unless it is the same raw text.
+- A Git remote is read raw, as git holds it, and compared raw: whitespace
+  or a newline at either end is whitespace "anywhere", so such a remote
+  names no repository and equals only its own exact text; nothing strips
+  it first, neither the reader nor the exact-text comparison of the
+  clone's origin nor the join's fallback key. The join and the report read
+  it from git so: `git remote get-url` loses only the one newline that
+  ends the record, the configured URLs are read NUL-separated
+  (`git config -z`), and a remote that is empty or only whitespace is
+  reported as a mismatch, not skipped. Both are read as bytes, not as
+  text: text mode turns a CR and a CRLF into an LF, which would hide a CR
+  at the end of a value behind the record's own newline. Only these two
+  reads are raw; other callers keep text. A CR is a control character, so a
+  remote with one anywhere names no repository, and so does one that is not
+  valid UTF-8 (its bad bytes are carried as lone surrogates, which the
+  grammar refuses, never replaced by another character). Only a configuration entry
+  (`parse`, `problem`, `normalise_repository`) has the whitespace around it
+  dropped first, as the runner has always taken its entries; whitespace
+  inside an entry is refused. A bracketed IPv6 host stays a host in the
+  scp form (`git@[2001:db8::1]:o/n`).
+- No other `/` is removed and no segments are merged: `o/n/.git`,
+  `o/n//`, `//o/n` and `o/*.git` keep their empty or extra segments and
+  are refused, as the hub refuses an empty segment and an empty last name
+  once `.git` is dropped.
+- Owner and name are no wider than the hub takes them (§6.1): one segment
+  each of letters, digits, `.`, `_` and `-`, at most 255, never `.` or
+  `..`, not ending in `.git` or `.atom`. A config entry's host is labels
+  of letters and digits with hyphens only inside, so a local path (`/x`,
+  `./x`, `../x`, `~/x`, a drive path `C:/x` on any system) is refused. A
+  malformed entry is refused with what is wrong with it
+  (`maity.repourl.problem`).
 
 **Reason:** the dashboard writes `github.com/owner/name` while the hub
 stores URLs like `https://GitHub.com/owner/name.git`. Normalising only one
 side would make a runner refuse its own project. One owner-wide form
 covers the real case (all of an organisation's repositories) without a
-glob language whose matches an operator has to reason about.
+glob language whose matches an operator has to reason about. Three parsers
+for the same values had drifted apart: the runner turned
+`git@github.com:o/n` into `github.com:o/n` and refused it as "expected
+host/owner/name", which did not say why, while the join's check read the
+scp form and dropped the port the runner kept. Accepting the scp form
+admits no other repository, it only removes that refusal; keeping the
+port is the stricter of the two rules. A remote is compared with what git
+would fetch from it, so it is read as git reads it; the port convention
+is the runner's own, for the entries an operator writes. The keys decide
+whether an existing clone is reused for a placement, so a value whose
+reading is in doubt must not match anything.
 
 **Rejected alternatives:**
 - General globs in owner and name (an early draft of this module): `*`
@@ -60,6 +139,48 @@ glob language whose matches an operator has to reason about.
   needed them.
 - Lowercasing owner and name too: forges differ on case sensitivity of
   paths, so only the host, which is case-insensitive everywhere, is folded.
+- Refusing the scp form in config entries with a clear message: it would
+  keep a refusal for a form that names the same repository, where reading
+  it costs nothing.
+- Dropping the port, as the join's check did: two services on one host
+  would count as one repository for the runner's allowlist.
+- Widening `repository_url_ok` to clone the scp form or nested paths: the
+  clone gate is a security boundary, not part of this normalisation.
+- The port convention for Git remotes too (the first version of this
+  module, review 295092): git reads the digits as path, so the key would
+  name a repository other than the one the remote fetches.
+- A hand-rolled reading of the URL form that found `://` anywhere and
+  ended the authority only at `/` (the first version, reviews 294813 and
+  295092): the key could name another host than the remote's.
+- Reading a URL with urlsplit alone: it lets the authority run past a
+  backslash and deletes tab, CR and LF, so its reading is checked against
+  the grammar rather than trusted.
+- Keeping a query or fragment in the path, or dropping it as
+  `repository_key` once did: either way a malformed remote gets a key; no
+  repository URL needs one, so the value is refused.
+- Stripping every leading and trailing `/` around `.git`: it merged
+  segments (`o/n/.git` into `o/n`), cleaning a malformed path into another
+  repository.
+- Stripping a remote before reading or comparing it (the second version,
+  review 295179): two different raw remotes then compared equal, and the
+  key named a repository for a value git holds otherwise.
+- Checking for the helper form only in the branch for a host name (the
+  second version, review 295211): a helper form with a bracketed IPv6 host
+  took the other branch and read as an ssh repository.
+- Reading the remote's URL through git's stripped output for the join and
+  the report (the third version, reviews 295291 and 295309): a clone whose
+  remote had whitespace around it matched in the join and the report while
+  the runner refused it.
+- Reading git's output in text mode for these two values (the fourth
+  version, reviews 295421 and 295408): universal newlines turned CRLF and a
+  lone CR into LF before the single record newline was removed, so a
+  remote ending in a CR could match. Changing every caller to bytes was not
+  needed and was left alone.
+- Decoding with `errors="replace"` for a value git holds: two different
+  bad bytes would become the same character and compare equal.
+- Refusing whitespace around configuration entries too: the runner has
+  always taken them and a TOML string may carry it; the entry is the
+  operator's text, not a value git reads.
 
 ## `pair` reads only `[hub]` of an existing file and refuses before sending
 

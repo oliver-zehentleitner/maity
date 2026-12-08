@@ -198,19 +198,63 @@ def test_required_keys() -> None:
     assert "harness: required" in found
 
 
-@pytest.mark.parametrize(
-    ("given", "normal"),
-    [
-        ("https://GitHub.com/o/n.git", "github.com/o/n"),
-        ("https://github.com/o/n/", "github.com/o/n"),
-        ("http://user@Git.Example:8443/o/n.git/", "git.example:8443/o/n"),
-        ("github.com/o/n", "github.com/o/n"),
-        ("github.com/O/N", "github.com/O/N"),
-        ("github.com/o/*", "github.com/o/*"),
-    ],
-)
-def test_normalise_repository(given: str, normal: str) -> None:
-    assert config.normalise_repository(given) == normal
+# Repository entries in any form `maity.repourl` reads (tests/test_repourl.py has the table).
+REPOSITORIES = """\
+[hub]
+url = "https://hub.example"
+state_dir = "/srv/state"
+
+[limits]
+projects = ["oliver/maity"]
+repositories = {repositories}
+
+[harness.stub]
+{extra}
+"""
+
+
+def _parse(repositories: str, extra: str = "") -> config.Config:
+    text = REPOSITORIES.format(repositories=repositories, extra=extra)
+    return config.parse(tomllib.loads(text), Path("runner.toml"))
+
+
+def _problems(repositories: str, extra: str = "") -> list[str]:
+    with pytest.raises(config.ConfigError) as info:
+        _parse(repositories, extra)
+    return info.value.problems
+
+
+def test_the_scp_form_is_a_config_entry_normalised_to_host_owner_name() -> None:
+    cfg = _parse(
+        '["git@github.com:o/n.git", "git@GitHub.com:team/*"]',
+        '\n[repositories."git@github.com:o/n.git"]\nallow = ["make test"]\n',
+    )
+    assert cfg.limits.repositories == ("github.com/o/n", "github.com/team/*")
+    assert list(cfg.repositories) == ["github.com/o/n"]
+    assert config.repository_allowed("https://github.com/o/n", cfg.limits.repositories)
+    assert config.repository_allowed("https://github.com/team/x", cfg.limits.repositories)
+    # The clone's gate is unchanged: the project's URL in scp form is still no URL to clone.
+    assert not config.repository_allowed("git@github.com:o/n", cfg.limits.repositories)
+
+
+def test_a_port_is_another_repository() -> None:
+    cfg = _parse('["gitlab.example:2222/o/n"]')
+    assert config.repository_allowed("ssh://git@gitlab.example:2222/o/n", cfg.limits.repositories)
+    assert not config.repository_allowed("https://gitlab.example/o/n", cfg.limits.repositories)
+
+
+def test_a_malformed_entry_is_refused_with_what_is_wrong() -> None:
+    (found,) = _problems('["github.com/o", "github.com/o/n"]')
+    assert found == (
+        "limits.repositories: expected host/owner/name or host/owner/* (no other wildcard): "
+        "'github.com/o' (expected owner/name after the host, found 1 path segment(s))"
+    )
+    (found,) = _problems('["github.com/o/n"]', '\n[repositories."github.com/o/*"]\n')
+    assert found == "repositories.github.com/o/*: expected host/owner/name: no wildcard here"
+    (found,) = _problems('["github.com/o/n"]', '\n[repositories."github.com/o/.."]\n')
+    assert (
+        found == "repositories.github.com/o/..: expected host/owner/name: '..' is no owner or name"
+    )
 
 
 def test_repositories_are_normalised_and_matched_alike() -> None:

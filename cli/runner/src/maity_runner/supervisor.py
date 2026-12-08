@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, hub, state, textsafe
+from maity import __version__, clonecheck, hub, repourl, state, textsafe
 from maity.runner import gitleftovers, limitread, loop, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
@@ -2782,7 +2782,7 @@ class Supervisor:
                 h
                 for h in (
                     urllib.parse.urlsplit(self.cfg.hub_url).hostname,
-                    urllib.parse.urlsplit(p["workspace"].get("repository") or "").hostname,
+                    repourl.host(p["workspace"].get("repository") or ""),
                 )
                 if h
             ),

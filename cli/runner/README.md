@@ -115,8 +115,21 @@ release, which `check` notes as unchecked
 `[maity] update` is not carried out yet; `check` and `serve` refuse it.
 
 Repository entries and the project's repository URL are compared after
-the same normalisation: scheme dropped, trailing `/` and `.git` stripped,
-host lowercased. `host/owner/*` is the only wildcard.
+the same normalisation: scheme and user dropped, one trailing `/` and one
+`.git` at the end of the name dropped, host lowercased, a port kept
+(`host:2222/owner/name` is another repository than `host/owner/name`). An
+entry may also be written as an https or ssh URL or in git's scp form,
+`git@host:owner/name`. In an entry, digits after the colon followed by
+`owner/name` are a port (`git@host:2222/owner/name`); in a clone's remote
+git reads them as part of the path, so the runner does too. A clone's
+remote is read as git holds it: with whitespace around it, or as a
+transport helper (`helper::address`), it matches no repository. Spaces
+around an entry are dropped. Owner and
+name are one segment each, as the hub takes them: letters, digits, `.`,
+`_` and `-`, never `.` or `..`, not ending in `.git` or `.atom`. A local
+path, a value with a space, a control character, `?`, `#`, `\` or `%`,
+an empty path segment and a malformed user, host or port are refused,
+each with what is wrong with it. `host/owner/*` is the only wildcard.
 
 A repository can get more than the default grant, in a table of its own:
 

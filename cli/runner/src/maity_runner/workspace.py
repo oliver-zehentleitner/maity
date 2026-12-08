@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, proc, redact, state
+from maity import clonecheck, proc, redact, repourl, state
 
 # A project as the hub names it since the namespace (§6.25): `<owner>/<slug>`.
 from maity.names import FULL_NAME as FULL_NAME
@@ -316,6 +316,17 @@ def recorded_layout(record: Any) -> bool:
     return isinstance(record, dict) and record.get("layout") == FOLDER
 
 
+def same_origin(url: str, repository: str) -> bool:
+    """Whether the clone's origin `url` is `repository`: the same raw text, or both read as Git
+    remotes by their transport (`maity.repourl.remote`) to the same key. Nothing is stripped:
+    a remote that names no repository (a malformed or ambiguous one, whitespace around it
+    included) equals no other value: it fails closed (cli/context/runner.md)."""
+    if url == repository:
+        return True
+    found = repourl.remote_key(url)
+    return found is not None and found == repourl.remote_key(repository)
+
+
 def inspect(
     cfg: config.Config,
     workspace: Workspace,
@@ -330,7 +341,7 @@ def inspect(
     found = owned(cfg, workspace, agent, placement_id)
     plain(workspace, as_user)
     url = origin(workspace.repo, as_user)
-    if url is None or config.normalise_repository(url) != config.normalise_repository(repository):
+    if url is None or not same_origin(url, repository):
         raise Refused("workspace_in_use", "origin_mismatch")
     return found
 
