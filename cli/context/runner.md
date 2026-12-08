@@ -34,25 +34,50 @@ since agents need `maity join` but not the runner.
 - Ignoring unknown keys with a warning: a warning on a service's start is
   easily missed, and the key decides what agents may touch.
 
-## Repository entries and project URLs go through one normalisation
+## Repository entries, project URLs and Git remotes go through one normalisation
 
 **Id:** b1571548-5a54-476c-bb1c-b32a669cf7e7
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22
-**Revisit when:** a forge is supported whose repository paths are not `owner/name`, or owners ask for a narrower glob
+**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08
+**Revisit when:** the runner is to clone a repository whose path is not `owner/name` (the hub stores nested groups off github.com), or owners ask for a narrower glob
 
 `limits.repositories` accepts `host/owner/name` and one wildcard form,
-`host/owner/*`. Config entries and the project's `repository.url` are
-both reduced by `normalise_repository`: scheme and user dropped, trailing
-`/` and `.git` stripped, host lowercased; owner and name keep their case.
+`host/owner/*`. Config entries (`limits.repositories` and the keys of
+`[repositories.*]`), the project's `repository.url`, the clone's `origin`,
+the join's advisory check against the clone's remotes and the host of a
+remote that `maity report` asks gh about are all read by one function,
+`maity.repourl.parse`; `normalise_repository` (runner), `repository_key`
+and `remote_host` (`gitfacts`) are thin wrappers over it, held to one test
+table. Scheme and user are dropped, trailing `/` and `.git` stripped, the
+host lowercased (ASCII letters only); owner and name keep their case.
+
+- The scp form `git@host:owner/name` is accepted in config entries and
+  normalised to `host/owner/name`. `repository_url_ok` stays the gate for
+  what the runner may clone (https or ssh URLs of `owner/name`) and is not
+  widened by it.
+- The port is kept: `host:2222/owner/name` and `host/owner/name` are two
+  repositories, for the runner's allowlist and for the join's check alike.
+  `host:2222/a/b` without a user is the port form (what the runner's
+  entries have always meant); with a user, `git@host:2222/a/b`, it is git's
+  scp form, path `2222/a/b`.
+- Owner and name are no wider than the hub takes them (§6.1): one segment
+  each of letters, digits, `.`, `_` and `-`, at most 255, never `.` or
+  `..`, not ending in `.git` or `.atom`. A malformed entry is refused with
+  what is wrong with it (`maity.repourl.problem`).
 
 **Reason:** the dashboard writes `github.com/owner/name` while the hub
 stores URLs like `https://GitHub.com/owner/name.git`. Normalising only one
 side would make a runner refuse its own project. One owner-wide form
 covers the real case (all of an organisation's repositories) without a
-glob language whose matches an operator has to reason about.
+glob language whose matches an operator has to reason about. Three parsers
+for the same values had drifted apart: the runner turned
+`git@github.com:o/n` into `github.com:o/n` and refused it as "expected
+host/owner/name", which did not say why, while the join's check read the
+scp form and dropped the port the runner kept. Accepting the scp form
+admits no other repository, it only removes that refusal; keeping the
+port is the stricter of the two rules.
 
 **Rejected alternatives:**
 - General globs in owner and name (an early draft of this module): `*`
@@ -60,6 +85,13 @@ glob language whose matches an operator has to reason about.
   needed them.
 - Lowercasing owner and name too: forges differ on case sensitivity of
   paths, so only the host, which is case-insensitive everywhere, is folded.
+- Refusing the scp form in config entries with a clear message: it would
+  keep a refusal for a form that names the same repository, where reading
+  it costs nothing.
+- Dropping the port, as the join's check did: two services on one host
+  would count as one repository for the runner's allowlist.
+- Widening `repository_url_ok` to clone the scp form or nested paths: the
+  clone gate is a security boundary, not part of this normalisation.
 
 ## `pair` reads only `[hub]` of an existing file and refuses before sending
 

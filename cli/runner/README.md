@@ -115,8 +115,14 @@ release, which `check` notes as unchecked
 `[maity] update` is not carried out yet; `check` and `serve` refuse it.
 
 Repository entries and the project's repository URL are compared after
-the same normalisation: scheme dropped, trailing `/` and `.git` stripped,
-host lowercased. `host/owner/*` is the only wildcard.
+the same normalisation: scheme and user dropped, trailing `/` and `.git`
+stripped, host lowercased, a port kept (`host:2222/owner/name` is another
+repository than `host/owner/name`). An entry may also be written as an
+https or ssh URL or in git's scp form, `git@host:owner/name`. Owner and
+name are one segment each, as the hub takes them: letters, digits, `.`,
+`_` and `-`, never `.` or `..`, not ending in `.git` or `.atom`; a
+malformed entry is refused with what is wrong with it. `host/owner/*` is
+the only wildcard.
 
 A repository can get more than the default grant, in a table of its own:
 

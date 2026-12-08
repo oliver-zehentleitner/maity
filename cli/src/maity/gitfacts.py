@@ -16,7 +16,7 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-from maity import clonecheck, proc, textsafe
+from maity import clonecheck, proc, repourl, textsafe
 from maity.redact import without_userinfo
 
 
@@ -145,10 +145,7 @@ def gh_repository(url: str | None) -> str | None:
     from the clone's remotes, as before."""
     if not isinstance(url, str) or not url.strip():
         return None
-    try:
-        host, path = repository_key(url)
-    except ValueError:
-        return None
+    host, path = repository_key(url)
     if host not in gh_hosts() or not _REPO_PATH.match(path):
         return None
     if any(part in (".", "..") for part in path.split("/")):
@@ -278,14 +275,10 @@ def pull_request_state(cwd: Path, url: str) -> str | None:
 
 
 def remote_host(url: str) -> str | None:
-    """The host of a Git remote URL (https, ssh, or scp-like `git@host:path`); None for a path
-    or a URL without a host."""
-    if "://" in url:
-        return urllib.parse.urlsplit(url).hostname
-    if os.name == "nt" and re.match(r"^[A-Za-z]:[\\/]", url):
-        return None  # a drive path there; elsewhere git reads `C:/…` as host `C`, as here
-    match = re.match(r"^(?:[^@/]+@)?([^:/]+):", url)
-    return match.group(1) if match else None
+    """The host of a Git remote URL (https, ssh, or scp-like `git@host:path`), lowercased; None
+    for a path or a URL without a host (`maity.repourl.host`, which also has the Windows
+    drive-path rule)."""
+    return repourl.host(url)
 
 
 def _forge_unknown(cwd: Path, remote: str | None) -> str | None:
@@ -647,20 +640,15 @@ def mismatches(facts: Facts, outside: bool = False) -> list[str]:
 
 
 def repository_key(value: str) -> tuple[str, str]:
-    """Compare HTTPS, SSH and scp-style remotes without treating forks as upstreams."""
-    value = value.strip()
-    if "://" in value:
-        parsed = urllib.parse.urlsplit(value)
-        host, path = (parsed.hostname or "").lower(), parsed.path
-    else:
-        host, sep, path = value.partition(":")
-        if not sep:
-            host, _, path = value.partition("/")
-        host = host.rpartition("@")[2].lower()
-    path = path.strip("/")
-    if path.endswith(".git"):
-        path = path[:-4].rstrip("/")
-    return host, path
+    """`(host[:port], owner/name)` of an HTTPS, SSH, scp-style or bare remote, as
+    `maity.repourl` reads it: the user dropped, the port kept, so a fork and an upstream, and
+    the same path on another port, are different repositories. A value naming no host gives
+    `("", value)`."""
+    repo = repourl.parse(value)
+    if repo is None:
+        return "", value.strip()
+    where, _, path = repourl.key(repo).partition("/")
+    return where, path
 
 
 def repository_mismatch(cwd: Path, expected: str) -> str | None:
