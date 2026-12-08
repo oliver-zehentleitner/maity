@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import Connection, delete, func, insert, select, true, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import clock, mentions, namespace, paths, ratelimit
+from maity_hub import clock, db, mentions, namespace, paths, ratelimit
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.models import HANDLE_PATTERN
@@ -136,16 +136,7 @@ def org_id_of(conn: Connection, handle: str) -> str | None:
 
 def lock(conn: Connection, scope: str, handle: str) -> None:
     """Take the lock of `handle` in `scope`, making its row first when there is none."""
-    try:
-        with conn.begin_nested():
-            conn.execute(insert(t.handle_lock).values(scope=scope, handle=handle))
-    except IntegrityError:
-        pass  # there already
-    conn.execute(
-        select(t.handle_lock.c.handle)
-        .where(t.handle_lock.c.scope == scope, t.handle_lock.c.handle == handle)
-        .with_for_update()
-    ).first()
+    db.ensure_row(conn, t.handle_lock, {"scope": scope, "handle": handle})
 
 
 def holder(conn: Connection, scope: str, handle: str) -> str | None:

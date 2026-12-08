@@ -1321,7 +1321,7 @@ def test_a_new_profiles_placement_reads_its_handle_under_the_handles_lock(setup:
 
     project = first(lambda x: x.startswith("SELECT project.id,") and "WHERE project.id =" in x)
     handle = first(lambda x: x.startswith("INSERT INTO handle_lock "))
-    locked = first(lambda x: x.startswith("SELECT handle_lock.handle \nFROM handle_lock"))
+    locked = first(lambda x: x.startswith("SELECT handle_lock.") and "FROM handle_lock" in x)
     holder = first(lambda x: "FROM handle_alias" in x)
     assert project < handle < locked < holder, statements
     if setup.engine.dialect.name != "sqlite":  # SQLite renders no lock clause

@@ -20,9 +20,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, Engine, delete, func, insert, select, update
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 
-from maity_hub import clock, worker_runs, write_guard
+from maity_hub import clock, db, worker_runs, write_guard
 from maity_hub import tables as t
 from maity_hub.mail import headers, settings, smtp
 from maity_hub.mail.environment import MailEnvironment
@@ -280,18 +280,9 @@ def _admit(conn: Connection, kind: str, budget: int) -> bool:
     admitted, not when it is sent: one that then fails for good keeps its place, which is
     the strict side of a budget against abuse."""
     now = clock.now()
-    row = conn.execute(
-        select(t.mail_budget).where(t.mail_budget.c.kind == kind).with_for_update()
-    ).first()
-    if row is None:
-        try:
-            with conn.begin_nested():
-                conn.execute(insert(t.mail_budget).values(kind=kind, window_start=now, admitted=0))
-        except IntegrityError:
-            pass  # another worker made it at the same moment
-        row = conn.execute(
-            select(t.mail_budget).where(t.mail_budget.c.kind == kind).with_for_update()
-        ).one()
+    row = db.ensure_row(
+        conn, t.mail_budget, {"kind": kind}, {"window_start": now, "admitted": 0}, read_first=True
+    )
     admitted = row.admitted
     window = row.window_start
     if now - window >= timedelta(hours=1):

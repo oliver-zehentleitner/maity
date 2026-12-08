@@ -25,9 +25,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, Engine, func, insert, select, update
-from sqlalchemy.exc import IntegrityError
 
-from maity_hub import catalog, clock, worker_runs
+from maity_hub import catalog, clock, db, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import second_factor
 from maity_hub.mail import outbox
@@ -339,21 +338,10 @@ def _immediate_this_hour(conn: Connection, human_id: str, now: datetime) -> int:
 
 
 def _state(conn: Connection, human_id: str) -> Any:
-    found = conn.execute(
-        select(t.notification_mail_state).where(t.notification_mail_state.c.human_id == human_id)
-    ).first()
-    if found is None:
-        try:
-            with conn.begin_nested():  # another process may make it at the same moment
-                conn.execute(insert(t.notification_mail_state).values(human_id=human_id))
-        except IntegrityError:
-            pass
-        found = conn.execute(
-            select(t.notification_mail_state).where(
-                t.notification_mail_state.c.human_id == human_id
-            )
-        ).one()
-    return found
+    # Read without a lock, as before; another process may make the row at the same moment.
+    return db.ensure_row(
+        conn, t.notification_mail_state, {"human_id": human_id}, read_first=True, lock=False
+    )
 
 
 def _set_state(conn: Connection, human_id: str, **values: Any) -> None:
