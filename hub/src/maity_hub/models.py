@@ -33,7 +33,11 @@ OUT_OF_RANGE = "a timestamp falls in the years 1 to 9999 once in UTC"
 def in_utc(moment: datetime) -> datetime | None:
     """`moment` in UTC, or None when it falls outside the years 1 to 9999 there: a time such as
     `0001-01-01T00:00:00+02:00` is in range as written, and its conversion raises
-    `OverflowError`, which would otherwise be a 500 wherever the hub first converts it."""
+    `OverflowError`, which would otherwise be a 500 wherever the hub first converts it.
+
+    `moment` must be aware: a caller refuses a naive time first, with its own reason
+    (`AwareDatetime`, `needs_a_zone`, the RFC 3339 pattern). A naive one would be read as the
+    host's local time, and at the edges `astimezone` raises `ValueError`, not `OverflowError`."""
     try:
         return moment.astimezone(UTC)
     except OverflowError:

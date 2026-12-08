@@ -100,14 +100,15 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   RFC 3339 with an offset `format`, and a date the calendar does not have
   (`2026-02-31T00:00:00Z`) is refused with the parser's reason,
   `datetime_from_date_parsing`. One of them, `POST /me/limit`'s `until`
-  (§6.12) or a maintenance window's `from` and `until` (§16.12) that falls
-  outside the years 0001 to 9999 once converted to UTC
+  (§6.12), a maintenance window's `from` and `until` (§16.12), the
+  `closed_after` query of `GET …/tasks` (§6.4) and of the overview
+  (§6.11), a project absence's `until` (§6.1) or the ticker's `since`
+  (§17.9) that falls outside the years 0001 to 9999 once converted to UTC
   (`0001-01-01T00:00:00+02:00`, `9999-12-31T23:59:59-02:00`) is `invalid`
-  with `details.fields.<field>: "out_of_range"` (§1.3). Other inputs keep
+  with `details.fields.<field>: "out_of_range"` (§1.3; for an absence the
+  field is `absence`), after that input's own checks. Other inputs keep
   their own rules: a finding's `seen_at` and `log[].at` stay UTC with `Z`
-  and whole seconds, else `invalid` (§15.7), and the `closed_after`
-  query, a project absence's `until` and the ticker's `since` (§17.9)
-  have no range check yet.
+  and whole seconds, else `invalid` (§15.7).
 - Identifiers are opaque strings chosen by the hub. Examples in this
   document use a readable prefix (`agt-b`, `tsk-0004`, `req-0012`,
   `rel-0001`, `crd-b-0003`, `ses-b-0003`); clients never parse them.
@@ -8290,7 +8291,10 @@ agent packet and in the inbox header, and emits `absence_changed`. With
 an `until` it also makes the owner `limited` for cover (§6.12); `until`
 is at most 90 days ahead (`invalid`, `details.fields.absence: "too_far"`,
 otherwise), so an absence cannot hold the project's cover open without
-end. The
+end. An `until` without an offset is `invalid` with
+`details.fields.absence: "needs_a_zone"`, never read as some local time,
+and one before the year 0001 once converted to UTC with
+`"out_of_range"` (§1.1). The
 admin team and the proxy act within the scope by policy. In V1 it sits on
 the project because the project has one human; a per-membership absence
 is the revisit when invitations land.
@@ -9764,7 +9768,7 @@ not `done` or `cancelled`, for every kind and every caller.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
-| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes before one `status=all` list instead; a `depends_on` or `parent` id outside the window is shown as an id |
+| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339 with an offset, `invalid` with `needs_a_zone` without one and `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes before one `status=all` list instead; a `depends_on` or `parent` id outside the window is shown as an id |
 | `POST /projects/{owner}/{slug}/tasks` | `tasks:write` | `{title, body?, kind?, label?, needs?, open_to_outsiders?, area?, status?: proposed\|open, assigned_to?, depends_on?, ships_with?, parent?, related?, milestone?, ktw_ref?, release?, contract?, review?, links?, reason?}` (`review` on a review leg, §6.32; not built yet, tsk-j8zf7dygh2ja); `201`; `project_closed` when archived; `reason` required in `plan`/`review`; `assigned_to` needs `tasks:admin`, or `line:lead` for the caller or a member of its reach (§2.3, "The manager") |
 | `GET /projects/{owner}/{slug}/tasks/{id}` | `project:read` | |
 | `PATCH /projects/{owner}/{slug}/tasks/{id}` | holder, creator or `tasks:admin`; `assigned_to` alone also `line:lead` within its reach (§2.3); a status-only change `review→done` or `review→in_progress` also by whoever holds done authority under the policy (`tasks:review` for `reviewer`, `tasks:test` for `tester`, either for `reviewer_and_tester`), and a merged `blocked→done` (§6.6) by the done authority under `reviewer` or `tester` | `title`, `body`, `label`, `needs`, `open_to_outsiders`, `area`, `status`, `depends_on`, `ships_with`, `parent`, `related`, `milestone` (§6.33, not built), `ktw_ref`, `assigned_to` (admin; `line:lead` within its reach, §2.3; never naming an outsider's agent by the human who owns it, `forbidden` with `not_a_confirmer` and nothing of the call taking effect, the lead's ruling of 2026-11-25, §6.5 "Who confirms"), `release.pull_requests_typed`, `release.checklist`, `release.milestone` (§6.7, §6.33), `contract` (§6.8); `approve` with a `review→done` under `reviewer_and_tester` (above); never `links`, `notes`, `imported_from`, `approvals` (`invalid`, `read_only`). On a review leg (§6.32; not built yet, tsk-j8zf7dygh2ja) also `review` (only its `vendor`, `eligible` and `exclude`, while the leg is `open`) and `review_note` (required on closing the leg to `done` or `cancelled` without a result, written as a note in the same step). Every change is recorded in the card's history (§6.15) |
@@ -12406,7 +12410,9 @@ GET /api/v1/projects/oliver/maity/overview?closed_after=2026-10-08T00:00:00Z
 - No caching beyond the probe's own. The counts are read at call time,
   in one transaction.
 - Errors: `not_found` across projects as everywhere. `invalid` with
-  `details.fields.closed_after` or `.limit`.
+  `details.fields.closed_after` (`needs_a_zone` without an offset,
+  `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1) or
+  `.limit`.
 
 **Why one endpoint, and only for these three.** Project, members and the
 Keep the Why export already come in one call each, and the dashboard
@@ -31233,7 +31239,10 @@ first, as on the events endpoint (§8.3), without `wait`. Filters: `type`
 included, and `contract` as in §17.8; any other value is `invalid`), `area` (items whose `paths` or
 `areas` fall under it), `for` = `me` (items whose `reasons` hold an entry
 for the caller, muted ones included, §17.8) or `all` (default), `since`
-(RFC 3339 with an offset; without one `invalid`). Paging as for every
+(a date and time with an offset, seconds optional: `2026-10-22T10:00Z`
+is taken; without an offset, a date alone included (`2026-10-22Z`,
+`2026-10-22+02:00`), `invalid`; outside the years 0001 to 9999 once in
+UTC `out_of_range`, §1.1). Paging as for every
 listing (§1.4): `limit` default 50, maximum 200, `next_cursor` `null` on
 the last page, a cursor valid for one filter set. Each item:
 

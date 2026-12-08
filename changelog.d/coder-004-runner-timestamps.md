@@ -11,6 +11,6 @@
   and stored as sent. `null` and omission stay as they were, and a value with an offset is still
   stored and served as the runner sent it.
 - hub: the workspace report's `removes_at` and `remove_requested_at` take only RFC 3339 text with
-  an offset, in the same way. Every runner release sends these times as `YYYY-MM-DDTHH:MM:SSZ`.
+  an offset, in the same way. No runner sends the workspace report yet (docs/api.md §15.5).
 - hub: a time before the year 1000 is served with its four-digit year (`0500-06-01T12:00:00Z`);
   it was written as `500-06-01T12:00:00Z` on Linux.
