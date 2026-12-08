@@ -19087,11 +19087,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && exAgRole.id === "agt-d" && exAgRole.role === "expert",
     "mock as an admin agent: a member or guest expert's fields apply; an admin expert's and its own are forbidden, a human's is a human's; it may give the role expert "
     + JSON.stringify([exAgAdmin.details, exAgSelf.details, exAgHuman.details, exAgRole.role || exAgRole.details]));
+  // The mock read ?as= when it was loaded: the admin-agent cases end loaded again without it, so the cases
+  // below run as the signed-in owner unless they set ?as= themselves, and each that does ends the same way.
+  win.location.search = "";
+  vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  // A change to a human's membership tells the two apart and writes nothing: the admin agent's is
+  // humans_only (admin_agents.check_patch, hub routes/members.py:1130), the owner's reaches the field
+  // check (validate_assignment, members.py:524-526).
+  {
+    const asGone = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/hum-maintainer", { areas: ["../x"] }));
+    expect(win.location.search === "" && asGone && asGone.status === 400 && asGone.details && asGone.details.fields && asGone.details.fields.areas === "invalid_path",
+      "mock: after the admin-agent cases ?as= is gone, a change is checked as the signed-in owner's "
+      + JSON.stringify(asGone && (asGone.details || asGone.id)));
+  }
   // The mock as the hub answers a project role that kept the name marketing (§2.3 "Marketing"), on its own
   // routes, not a mocked patch: the name in a PATCH means the built-in role, a move of a member on reviewer
   // waits for the owner's go, and a base no outsider may hold is refused while an outsider holds the kept role.
   {
-    const mkFixtures = win.MAITY_FIXTURES, mkSearch = win.location.search;
+    const mkFixtures = win.MAITY_FIXTURES;
     const mkFixture = (base, outsider) => {
       const f = JSON.parse(JSON.stringify(mkFixtures));
       f["maity/project.json"].roles = [{ name: "marketing", base, description: "", guide: "", guide_by: null }];
@@ -19155,12 +19168,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(mkLegal && mkLegal.version === 2 && mkLegal.custom[0].base === "ops",
       "mock: a built-in marketing outsider without a base does not block a base change of the kept role "
       + JSON.stringify(mkLegal && (mkLegal.details || mkLegal.custom)));
-    win.MAITY_FIXTURES = mkFixtures; win.location.search = mkSearch;
+    win.MAITY_FIXTURES = mkFixtures; win.location.search = "";
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   }
   // The mock as the hub answers an owner with trust member who changes their agent's role (§3.1 "The owner changes the role"):
   // a project role counts by its base, stored with it; ops and a project role on ops are beyond the limits.
-  const owFixtures = win.MAITY_FIXTURES, owSearch = win.location.search;
+  const owFixtures = win.MAITY_FIXTURES;
   const owF = JSON.parse(JSON.stringify(owFixtures));
   owF["maity/members.json"].items.push({ ...owF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-friend", handle: "friend", display_name: "Friend", trust: "member", role: "coder", role_base: "coder" });
   owF["maity/members.json"].items.forEach((x) => { if (x.id === "agt-b") x.owner_id = "hum-friend"; });
@@ -19171,18 +19184,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const owReviewer = await owTry("reviewer"), owDocs = await owTry("docs"), owOps = await owTry("ops"), owDeployer = await owTry("deployer"), owNone = await owTry("nonesuch");
   const owAreas = await win.Maity.api.patch("/projects/maintainer/maity/members/agt-b", { areas: ["web/"] }).catch((err) => err);
   const owNotOwn = await win.Maity.api.patch("/projects/maintainer/maity/members/agt-c", { role: "reviewer" }).catch((err) => err);
-  win.MAITY_FIXTURES = owFixtures; win.location.search = owSearch;
+  win.MAITY_FIXTURES = owFixtures; win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   // The fixture as the hub answers a member with trust member (the mock of #1472): a message to everyone 200,
   // one to the owners and another's direct chat 404, a malformed seq 400.
-  const evFixtures = win.MAITY_FIXTURES, evSearch = win.location.search;
+  const evFixtures = win.MAITY_FIXTURES;
   const evF = JSON.parse(JSON.stringify(evFixtures));
   evF["maity/members.json"].items.push({ ...evF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-friend", handle: "friend", display_name: "Friend", trust: "member", role: "coder", role_base: "coder" });
   win.MAITY_FIXTURES = evF; win.location.search = "?as=hum-friend";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   const evTry = (seq) => win.Maity.api.get("/projects/maintainer/maity/events/" + seq).then((e) => e.seq + ":" + e.conversation_id, (err) => err.status + " " + err.code);
   const evMember = [await evTry(6001), await evTry(6009), await evTry(4202), await evTry(5015), await evTry("068216")];
-  win.MAITY_FIXTURES = evFixtures; win.location.search = evSearch;
+  win.MAITY_FIXTURES = evFixtures; win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   expect(JSON.stringify(evMember) === JSON.stringify(["6001:null", "404 not_found", "404 not_found", "404 not_found", "400 invalid"]),
     "event: as a member with trust member the fixture serves what GET /events would, nothing else " + JSON.stringify(evMember));
@@ -19192,10 +19205,6 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && owAreas.status === 403 && owAreas.details.scope === "members:admin" && owNotOwn.status === 403 && owNotOwn.details.scope === "members:admin",
     "mock as an owner with trust member: their agent's role within the limits, a project role by its base; ops, one on ops, areas and another's agent refused "
     + JSON.stringify([owDocs.role_base, owDeployer.details, owNone.details]));
-  win.location.search = "";
-  // The mock read ?as= when it was loaded (since 18923 the admin agent's): loaded again without it, so the
-  // cases below run as the signed-in owner, not under the last ?as= member.
-  vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
 
   // The Keep the Why commitment (docs/api.md §6.23): the policy in Settings, the Members mark, the why on a report,
   // the notification's way to the agent. Quiet where the commitment is optional.
@@ -19654,14 +19663,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(stMemberBodies) === JSON.stringify([{ title: "As a member", kind: "task", status: "proposed", parent: "tsk-0010" }]),
     "subtasks: such a member's subtask is sent as proposed under its parent, whatever the select says");
   // And the mock answers such a member (?as=agt-c, no tasks:admin) as the hub does: an explicit open is refused, the form's body is taken.
-  const stSearch = win.location.search;
   win.location.search = "?as=agt-c";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   const stOpenTry = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "As a member, open", parent: "tsk-0010", status: "open" }).catch((err) => err);
   const stAsForm = await win.Maity.api.post("/projects/maintainer/maity/tasks", stMemberBodies[0]).catch((err) => err);
   const stNoStatus = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "As a member, no status", parent: "tsk-0010" }).catch((err) => err);
   const stUnknown = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "Under nothing", parent: "tsk-zzzz", status: "proposed" }).catch((err) => err);
-  win.location.search = stSearch;
+  win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   expect(stOpenTry.code === "forbidden" && stOpenTry.details.reason === "subtasks_proposed" && stAsForm.status === "proposed" && stAsForm.parent === "tsk-0010"
     && stNoStatus.status === "proposed" && stUnknown.status === 400 && stUnknown.code === "invalid" && stUnknown.details.fields.parent === "unknown_task",
