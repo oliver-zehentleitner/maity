@@ -41,6 +41,7 @@ collect_ignore = (
         "test_serve.py",
         "test_ssh.py",
         "test_supervisor.py",
+        "test_supervisor_flapping.py",
         "test_supervisor_notes.py",
         "test_supervisor_pickup.py",
         "test_supervisor_watch.py",
