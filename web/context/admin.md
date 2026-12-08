@@ -235,7 +235,7 @@ step-up (§2.8.4) the hub requires for this call.
 **Source:** the card tsk-w0xt30etrwjq, split from item 67 of the analysis on tsk-qakd8fczebba, and the lead's go on it, 2026-12-08 (a whole landing file without `default_language` may still take the file's first page where the draft has none)
 **Revisit when:** the editor's import takes over the whole site's check, or the landing setting's default language can be empty in the draft
 **See:** admin.md#the-landing-page-is-imported-and-exported-as-json-in-its-editor-an-import-is-checked-by-the-preview-call-and-saved-only-by-save — c174a492-2691-4887-9507-e1ba2e805a1f — as of 2026-12-08
-**See:** admin.md#the-landing-editor-s-import-refuses-an-enabled-that-is-not-true-or-false-before-it-asks-or-calls — eb8d82ac-b83d-4708-b1e5-f3578469803e — as of 2026-12-08
+**See:** admin.md#the-landing-editors-import-refuses-an-enabled-that-is-not-true-or-false-before-it-asks-or-calls — eb8d82ac-b83d-4708-b1e5-f3578469803e — as of 2026-12-08
 
 A whole landing body that leaves out `default_language` keeps the
 default language the editor has; where the draft has none either, the
