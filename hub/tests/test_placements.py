@@ -1313,6 +1313,64 @@ def test_a_report_of_activity_only_writes_no_event(setup: Setup) -> None:
     assert len(events_of(setup, "placement_reported")) == 2  # a change of `run` is one
 
 
+def test_a_state_entered_again_with_activity_is_a_report_of_its_own(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    report(setup, body, 1, run="open", last_activity_at="2026-10-22T13:00:00Z")
+    entered = report(
+        setup,
+        body,
+        2,
+        run="open",
+        since="2999-01-01T00:00:00Z",
+        last_activity_at="2999-01-01T00:00:00Z",
+    )
+    assert entered.status_code == 200, entered.text
+    assert entered.json()["reported"]["since"] > "2026-10-22T13:00:00Z"  # the new entry, clamped
+    assert len(events_of(setup, "placement_reported")) == 2
+
+
+def test_a_repeated_failed_report_with_activity_takes_the_normal_path(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    failed = {"state": "failed", "reason": "crash_loop"}
+    report(setup, body, 1, **failed, last_activity_at="2026-10-22T13:00:00Z")
+    again = report(setup, body, 2, **failed, last_activity_at="2026-10-22T13:05:00Z")
+    assert again.status_code == 200, again.text
+    assert len(events_of(setup, "placement_reported")) == 2  # only `running` is activity only
+
+
+@pytest.mark.parametrize(
+    ("body", "fields"),
+    [
+        ({"last_activity_at": 42}, {"last_activity_at": "datetime_type"}),
+        ({"run": None}, {"run": "literal_error"}),
+        ({"nudge": None}, {"nudge": "model_type"}),
+        ({"nudge": {"id": "n" * 65, "outcome": "woken"}}, {"nudge.id": "string_too_long"}),
+    ],
+)
+def test_health_fields_take_only_their_wire_forms(
+    setup: Setup, body: dict[str, Any], fields: dict[str, str]
+) -> None:
+    response = report(setup, placed(setup, mode="supervised"), 1, **body)
+    assert (response.status_code, response.json()["error"]["details"]["fields"]) == (400, fields)
+
+
+def test_last_activity_at_takes_an_explicit_null(setup: Setup) -> None:
+    # PR 2544's runner sends it on `starting` and for an interactive placement.
+    body = placed(setup)
+    taken = report(setup, body, 1, state="starting", last_activity_at=None)
+    assert taken.status_code == 200, taken.text
+    assert "last_activity_at" not in taken.json()["reported"]
+
+
+def test_an_older_generations_run_is_taken_after_a_change_to_interactive(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    changed = setup.owner.patch(
+        f"/projects/maintainer/maity/placements/{body['id']}", {"mode": "interactive"}
+    )
+    assert changed.status_code == 200, changed.text
+    assert report(setup, body, 1, run="open").status_code == 200  # about generation 1
+
+
 def test_placements_carry_health_with_the_default_settings(setup: Setup) -> None:
     body = placed(setup)
     settings = {"hang_after_minutes": 30, "reply_within_minutes": 10, "tool_call_max_minutes": 120}

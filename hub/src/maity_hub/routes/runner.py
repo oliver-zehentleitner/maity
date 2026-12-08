@@ -17,7 +17,15 @@ from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, Field, StringConstraints, model_validator
+from pydantic import (
+    AwareDatetime,
+    Field,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 from sqlalchemy import Connection, insert, select, update
 from starlette.concurrency import run_in_threadpool
 
@@ -532,6 +540,24 @@ class Status(Strict):
     last_activity_at: AwareDatetime | None = None
     run: Literal["open", "waiting"] | None = None
     nudge: NudgeOutcome | None = None
+
+    @field_validator("last_activity_at", mode="before")
+    @classmethod
+    def _timestamp_text(cls, value: Any) -> Any:
+        """An RFC 3339 string or `null` (§1, §15.7), never a number pydantic would read."""
+        if value is not None and not isinstance(value, str):
+            raise PydanticCustomError("datetime_type", "a timestamp is an RFC 3339 string")
+        return value
+
+    @field_validator("run", "nudge", mode="before")
+    @classmethod
+    def _value_or_absent(cls, value: Any, info: ValidationInfo) -> Any:
+        """`run` and `nudge` are one of their values or absent, never `null` (§15.7); the
+        refusal is the one a field without `null` gets."""
+        if value is None:
+            kind = "literal_error" if info.field_name == "run" else "model_type"
+            raise PydanticCustomError(kind, "absent or one of its values, not null")
+        return value
 
 
 def _check_codes(body: Status) -> None:

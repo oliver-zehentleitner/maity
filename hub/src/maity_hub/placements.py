@@ -1735,7 +1735,7 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         fields["run"] = body["run"]
     # A `nudge` outcome names the placement's current nudge or is ignored (§15.7); the hub
     # has issued no nudge yet, so every one is ignored.
-    activity_only = current and _activity_only(placement, fields, body.get("session_hint"))
+    activity_only = current and _activity_only(placement, fields, body)
     if activity_only:
         # The state was not entered again: keep its `since`, which the clamp would move.
         fields["since"] = placement.reported["since"]
@@ -1788,13 +1788,20 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
 _NOT_COMPARED = ("last_activity_at", "since", "reported_at")
 
 
-def _activity_only(placement: Any, fields: dict[str, Any], session_hint: Any) -> bool:
-    """Whether a current report changes nothing but `last_activity_at` (§15.14): `since`
-    and `reported_at` are the report's own times, not a change of what it reports."""
+def _activity_only(placement: Any, fields: dict[str, Any], body: dict[str, Any]) -> bool:
+    """Whether a current `running` report changes nothing but `last_activity_at` (§15.14).
+    Only `running`: any other state repeated goes the whole way, outage and close included.
+    `since` counts as unchanged when the runner's own value is not after the stored one, as
+    when it sends the same value and only the hub's clamp would move it; a later one is the
+    state entered again. `reported_at` is the hub's own time."""
     stored = placement.reported
-    if stored is None or session_hint != placement.session_hint:
+    if stored is None or fields["state"] != "running":
+        return False
+    if body.get("session_hint") != placement.session_hint:
         return False
     if fields.get("last_activity_at") == stored.get("last_activity_at"):
+        return False
+    if body["since"] > _parsed(stored["since"]):
         return False
     keys = (set(fields) | set(stored)) - set(_NOT_COMPARED)
     return all(fields.get(k) == stored.get(k) for k in keys)
