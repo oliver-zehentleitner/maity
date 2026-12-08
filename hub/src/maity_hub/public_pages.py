@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import threading
 import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
@@ -734,27 +733,23 @@ def _unrendered(conn: Connection, kind: Kind) -> list[str]:
     return [target_id for target_id in kind.targets(conn) if target_id not in stored]
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Renders every page again every `public_pages_interval_hours`: the safety net under
     `on_change`, the way new entries and counts arrive under `interval` (§16.9)."""
 
+    claim_name, thread_name, logger = "public-pages", "maity-public-pages", log
+    failed = "rendering the public pages again failed"
+    pass_stop = True
+
     def __init__(self, engine: Engine, hub: Settings, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.hub = hub
         self.interval = hub.public_pages_interval_hours * 3600.0 if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         if not self.hub.public_pages:
             return
-        self._thread = threading.Thread(target=self._run, name="maity-public-pages", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
+        super().start()
 
     def _prepare(self) -> list[Kind]:
         kinds = [kind for kind in KINDS.values() if kind.prepare is not None]
@@ -784,13 +779,8 @@ class Worker:
                         refresh(conn, self.hub, kind.name, target_id)
         except Exception:
             log.exception("preparing the public pages failed")
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(
-                    self.engine, "public-pages", self.interval, self._stop
-                ) as held:
-                    if held is not None:
-                        self._prepare()
-                        render_all(self.engine, self.hub, held)
-            except Exception:
-                log.exception("rendering the public pages again failed")
+        super()._run()
+
+    def step(self, held: worker_runs.Claim) -> None:
+        self._prepare()
+        render_all(self.engine, self.hub, held)

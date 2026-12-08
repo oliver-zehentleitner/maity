@@ -13,13 +13,12 @@ transferred twice. The routes are in `routes/takeovers.py`; the card routes call
 from __future__ import annotations
 
 import logging
-import threading
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, Engine, insert, select, update
 
-from maity_hub import availability, clock, instances, maintenance, proposals, worker_runs
+from maity_hub import availability, clock, instances, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -910,31 +909,16 @@ def sweep(engine: Engine) -> None:
 INTERVAL = 30.0
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Settles takeovers whose window ended, in the background, one thread per process."""
 
+    claim_name, thread_name, logger = "takeovers", "maity-takeovers", log
+    failed = "the takeover sweep failed"
+    skip_in_window = True
+
     def __init__(self, engine: Engine, interval: float = INTERVAL) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-takeovers", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # nobody can answer during a window; it decides after (§16.12)
-                with worker_runs.claim(self.engine, "takeovers", self.interval) as held:
-                    if held is not None:
-                        sweep(self.engine)
-            except Exception:
-                log.exception("the takeover sweep failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        sweep(self.engine)

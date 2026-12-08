@@ -26,7 +26,6 @@ hour withdraws those still open.
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -622,40 +621,32 @@ def next_hour(now: datetime) -> datetime:
     return now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs `run` on the hour (UTC), looking at the clock once a minute (§5.3)."""
 
+    claim_name, thread_name, logger = "not-listening-digest", "maity-not-listening-digest", log
+    failed = "the not-listening digest failed"
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = CHECK_EVERY if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
         self._due = next_hour(clock.now())
 
-    def start(self) -> None:
-        self._thread = threading.Thread(
-            target=self._run, name="maity-not-listening-digest", daemon=True
-        )
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            now = clock.now()
-            if now < self._due:
-                continue
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # the hour's digest comes after the window (§16.12)
-                self._due = next_hour(now)
-                with worker_runs.claim(
-                    self.engine, "not-listening-digest", ONE_PASS_PER_HOUR, self._stop
-                ) as held:
-                    if held is not None:
-                        run(self.engine, now, held)
-            except Exception:
-                log.exception("the not-listening digest failed")
+    def tick(self) -> bool:
+        # Its own tick: the hour is checked before the window, moves on only after it, and the
+        # claim is for half an hour, not for the minute it looks at the clock.
+        now = clock.now()
+        if now < self._due:
+            return True
+        try:
+            if maintenance.running_now(self.engine):
+                return False  # the hour's digest comes after the window (§16.12)
+            self._due = next_hour(now)
+            with worker_runs.claim(
+                self.engine, self.claim_name, ONE_PASS_PER_HOUR, self._stop
+            ) as held:
+                if held is not None:
+                    run(self.engine, now, held)
+        except Exception:
+            log.exception(self.failed)
+        return True

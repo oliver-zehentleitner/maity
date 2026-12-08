@@ -22,7 +22,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import threading
 from datetime import timedelta
 
 from sqlalchemy import Connection, Engine, delete, insert, select, update
@@ -147,31 +146,16 @@ def forget_old(conn: Connection) -> None:
     conn.execute(delete(t.known_source).where(t.known_source.c.last_at < clock.now() - KEPT_FOR))
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs `forget_old` every hour, so the 30 days hold on a hub where nobody signs in."""
 
+    claim_name, thread_name, logger = "known_sources", "maity-known-sources", log
+    failed = "the known-source sweep failed"
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-known-sources", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(self.engine, "known_sources", self.interval) as held:
-                    if held is None:
-                        continue
-                    with self.engine.begin() as conn:
-                        forget_old(conn)
-            except Exception:
-                log.exception("the known-source sweep failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        with self.engine.begin() as conn:
+            forget_old(conn)
