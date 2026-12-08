@@ -501,10 +501,11 @@ class Record:
     activity_read_at: float | None = None
     reports_health: bool = False
     # The loop's count of its breaks between runs last read, and the `run` that follows a
-    # `waiting` held until a report of it is settled (`_activity`): a break between two reads
-    # still reaches the hub, which opens a new run on the next `open`.
+    # `waiting` held until a report of it is settled (`_activity`), with its own time: a break
+    # between two reads still reaches the hub, which opens a new run on the next `open`.
     waits: int = 0
     run_next: str | None = None
+    run_next_at: float | None = None
 
     # The start could not remove the activity file an earlier run left: nothing of it is
     # taken for this run (`_activity`).
@@ -512,7 +513,8 @@ class Record:
 
     def forget_activity(self) -> None:
         """No run read yet: a new start (its loop counts afresh), or a new generation."""
-        self.run = self.activity_at = self.activity_read_at = self.run_next = None
+        self.run = self.activity_at = self.activity_read_at = None
+        self.run_next = self.run_next_at = None
         self.waits = 0
 
     def waiting_taken(self) -> bool:
@@ -552,7 +554,7 @@ class Record:
         self.state, self.reason = state_, reason
         self.detail = fields.pop("detail", None)
         if state_ != "running":  # no run is open (§15.7); the next start's loop says so again
-            self.run = self.run_next = None
+            self.run = self.run_next = self.run_next_at = None
         if state_ not in ("exited", "failed", "stopped", "rate_limited"):
             self.exit_code = None
         for name, value in fields.items():
@@ -2226,12 +2228,13 @@ class Supervisor:
 
         A `waiting`, read or inferred, stays the record's `run` until a report of it is
         settled (`Record.waiting_taken`): the hub opens a new run only on an `open` after it
-        (§15.7). What the loop
-        says meanwhile waits in `run_next` and follows. `waits` counts the loop's breaks
-        between runs, so one that fell between two reads is still seen and goes the same way.
-        Nothing is taken while the file left from an earlier run could not be removed."""
-        if rec.run_next is not None and rec.waiting_taken():
-            rec.run, rec.run_next = rec.run_next, None  # the run that followed goes next
+        (§15.7). What the loop says meanwhile waits in `run_next`, with its own time in
+        `run_next_at`, and follows with that time. `waits` counts the loop's breaks between
+        runs, so one that fell between two reads is still seen and goes the same way. Nothing
+        is taken while the file left from an earlier run could not be removed."""
+        if rec.run_next is not None and rec.waiting_taken():  # the run that followed goes next
+            rec.run, rec.activity_at = rec.run_next, rec.run_next_at
+            rec.run_next = rec.run_next_at = None
         if (
             not rec.reports_health or rec.activity_stale
             or now - (rec.activity_read_at or 0.0) < ACTIVITY_READ
@@ -2244,9 +2247,10 @@ class Supervisor:
         run, at, waits = read
         broke, rec.waits = waits > rec.waits, waits
         if rec.run == "waiting" and not rec.waiting_taken():  # the newest run follows it
-            rec.run_next = run if run != "waiting" else None
+            rec.run_next, rec.run_next_at = (run, at) if run != "waiting" else (None, None)
         elif broke and run == "open" and rec.run == "open":
-            rec.run, rec.run_next, rec.activity_at = "waiting", "open", at
+            rec.run, rec.activity_at = "waiting", at
+            rec.run_next, rec.run_next_at = "open", at
         elif run != rec.run:
             rec.run, rec.activity_at = run, at
         elif at is not None and (rec.activity_at is None or at - rec.activity_at >= ACTIVITY_EVERY):

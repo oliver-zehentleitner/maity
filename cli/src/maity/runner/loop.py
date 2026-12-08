@@ -65,9 +65,7 @@ EXIT_TURN = 26
 ACTIVITY_EVERY = 10.0  # output alone rewrites the activity file at most this often
 POLL = 1.0  # how often a running turn is checked against its bound
 CHUNK = 65536  # the most of the harness's output passed on to the pane at once
-PANE_HELD = 262144  # output held for a pane that takes none now; past it, output is dropped
 PUMP_POLL = 0.2  # how often a pump waiting for output checks whether its turn has ended
-JOIN = 1.0  # how long the end of a turn waits for the last output before the pump stops
 # Whether the pump can wait on its pipe with a timeout (`select` takes pipes on POSIX only).
 WAITS_ON_PIPES = sys.platform != "win32"
 
@@ -269,97 +267,42 @@ def _seq(out: str) -> int | None:
     return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
 
 
-def _pane() -> int | None:
-    """The loop's stdout (the tmux pane) opened anew for writing without ever blocking: its
-    terminal by name, or the same pipe through /proc. It is an open file of its own, so the
-    loop's own lines to stdout still block as before. None where it cannot be opened so: the
-    run's output is then not shown, and still noted as activity."""
-    try:
-        fd = sys.stdout.fileno()
-        path = os.ttyname(fd) if os.isatty(fd) else f"/proc/self/fd/{fd}"
-        flags = os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
-        return os.open(path, flags)  # O_APPEND: a file in its place is added to, not written over
-    except (AttributeError, OSError, ValueError):
-        return None
-
-
 def _pump(stream: Any, activity: Activity, stop: threading.Event) -> None:
     """The harness's output, stdout and stderr together, passed on to the pane as each chunk
     comes (a line not yet ended included), each chunk noted as activity. Its content is never
-    read. It never blocks: it waits only in `select`, at most PUMP_POLL, and writes to the
-    pane without blocking (`_pane`). What the pane does not take at once is held, at most
-    PANE_HELD bytes, and the rest dropped. Ends at the end of the output once what is held
-    went out, or as soon as `stop` is set: the turn is over, and nothing held, and nothing a
-    leftover of the turn writes later, reaches the pane or the activity."""
-    if not WAITS_ON_PIPES:
-        _pump_plain(stream, activity, stop)
-        return
-    fd, pane = stream.fileno(), _pane()
-    held, reading = bytearray(), True
-
-    def forward() -> None:
-        nonlocal pane
-        if pane is None or not held:
-            return
-        try:
-            del held[: os.write(pane, held)]
-        except BlockingIOError:  # the pane takes nothing now: held, up to PANE_HELD
-            pass
-        except OSError:  # the pane is gone: the run is still read
-            os.close(pane)
-            pane = None
-            held.clear()
-
-    try:
-        while not stop.is_set() and (reading or (held and pane is not None)):
-            try:
-                ready, writable, _ = select.select(
-                    [fd] if reading else [], [pane] if held and pane is not None else [], [],
-                    PUMP_POLL,
-                )  # fmt: skip
-            except (OSError, ValueError):  # closed under it: the turn is over
-                return
-            if stop.is_set():
-                return
-            if writable:
-                forward()
-            if not ready:
-                continue
-            try:
-                chunk = os.read(fd, CHUNK)
-            except OSError:
-                return
-            if not chunk:
-                reading = False
-                continue
-            activity.seen()
-            if pane is not None:
-                held += chunk[: max(0, PANE_HELD - len(held))]
-                forward()
-    finally:
-        if pane is not None:
-            os.close(pane)
-
-
-def _pump_plain(stream: Any, activity: Activity, stop: threading.Event) -> None:
-    """`_pump` where `select` takes no pipes (Windows): blocking reads and writes, and a
-    pump blocked in either ends only when its pipe or the pane does."""
+    read. It writes to the loop's own stdout as the harness did before, blocking and in
+    order, so nothing is lost or reordered and the loop's own lines follow it: a pane that
+    takes nothing holds the pump, and the turn with it (`_watched`), as it held the harness.
+    Ends at the end of the output, or once `stop` is set (the turn's harness has exited, or
+    its turn was ended) and nothing more is ready to read: what is in the pipe then is
+    passed on first, and what a leftover of the turn writes after that reaches nothing.
+    Where `select` takes no pipes (Windows), only at the end of the output."""
     fd = stream.fileno()
     pane = getattr(sys.stdout, "buffer", None)
-    while not stop.is_set():
+    while True:
+        if WAITS_ON_PIPES:
+            ended = stop.is_set()  # read before the wait: a stop during it gets one more look
+            try:
+                ready, _, _ = select.select([fd], [], [], 0 if ended else PUMP_POLL)
+            except (OSError, ValueError):  # closed under it: the turn is over
+                return
+            if not ready:
+                if ended:
+                    return
+                continue
         try:
             chunk = os.read(fd, CHUNK)
         except OSError:
             return
-        if not chunk or stop.is_set():
+        if not chunk:
             return
+        activity.seen()
         if pane is not None:
             try:
                 pane.write(chunk)
                 pane.flush()
             except (OSError, ValueError):  # the pane is gone: the run is still read
                 pass
-        activity.seen()
 
 
 def _run(argv: list[str], env: dict[str, str], *, activity: Activity | None = None) -> int:
@@ -373,14 +316,18 @@ def _run(argv: list[str], env: dict[str, str], *, activity: Activity | None = No
     return _watched(proc, activity, None)
 
 
-def _watched(proc: subprocess.Popen[bytes], activity: Activity, timeout: float | None) -> int:
+def _watched(
+    proc: subprocess.Popen[bytes], activity: Activity, timeout: float | None,
+    end: Callable[[], None] | None = None,
+) -> int:  # fmt: skip
     """Wait for the turn while `_pump` reads its output: its exit code, EXIT_TURN past
-    `timeout`. Never ends the process. Once the harness has exited, the pump gets JOIN for
-    the last output; then it is stopped, and on POSIX joined and its pipe closed before this
-    returns. It never blocks (`_pump`), so the join ends within PUMP_POLL, and no thread of
-    the turn writes to the pane or notes activity after it. Where `select` takes no pipes
-    (Windows), a pump blocked in a read or a write ends only when its pipe or the pane does,
-    and passes nothing on after it."""
+    `timeout`. Never ends the process itself; `end`, when given, is called once the harness
+    has exited or the turn ran past `timeout` (`_run_reaped` ends the turn's group there).
+    Then the pump is stopped and, on POSIX, joined with no timeout: this returns only once
+    every byte in the pipe has been passed on and the pump has ended, so nothing of the turn
+    runs after it. A pane that takes nothing holds this until it takes the output again, as
+    it held the harness before the output went through the loop. Where `select` takes no
+    pipes (Windows), the pump ends only at the end of its pipe and is not joined."""
     assert proc.stdout is not None  # noqa: S101 - started with a pipe
     stop = threading.Event()
     reader = threading.Thread(target=_pump, args=(proc.stdout, activity, stop),
@@ -390,19 +337,21 @@ def _watched(proc: subprocess.Popen[bytes], activity: Activity, timeout: float |
     try:
         while True:
             try:
-                code = proc.wait(timeout=POLL)
-                reader.join(timeout=JOIN)  # the last output, unless a leftover holds the pipe
-                return code
+                return proc.wait(timeout=POLL)
             except subprocess.TimeoutExpired:
                 pass
             if timeout is not None and time.monotonic() - started >= timeout:
                 return EXIT_TURN
     finally:
-        stop.set()
-        if WAITS_ON_PIPES:
-            reader.join()  # within PUMP_POLL: the pump never blocks
-        if not reader.is_alive():
-            proc.stdout.close()
+        try:
+            if end is not None:
+                end()
+        finally:
+            stop.set()
+            if WAITS_ON_PIPES:
+                reader.join()  # every byte ready passed on; a paused pane holds it, as before
+            if not reader.is_alive():
+                proc.stdout.close()
 
 
 def _run_reaped(
@@ -428,10 +377,18 @@ def _run_reaped(
     proc = subprocess.Popen(  # noqa: S603
         argv, env={**os.environ, **env}, start_new_session=True, stdout=out, stderr=err
     )
-    bounded = False
+    bounded, reaped = False, False
+
+    def end() -> None:
+        nonlocal reaped
+        reaped = True
+        _reap(proc.pid)  # pid == the new group's id (start_new_session)
+
     try:
         if activity is not None:
-            code = _watched(proc, activity, timeout)
+            # The group is ended before the pump is joined: nothing of it then writes on, and
+            # a harness past its bound cannot hold the join.
+            code = _watched(proc, activity, timeout, end)
             bounded = code == EXIT_TURN and proc.poll() is None
         else:
             code = proc.wait(timeout=timeout)
@@ -439,7 +396,8 @@ def _run_reaped(
         bounded = True  # the harness ran past the bound: end and reap it below
         code = EXIT_TURN
     finally:
-        _reap(proc.pid)  # pid == the new group's id (start_new_session)
+        if not reaped:
+            end()
     if bounded:  # the harness was in the reaped group; collect it so it leaves no zombie
         try:
             proc.wait(timeout=REAP_GRACE + 1.0)

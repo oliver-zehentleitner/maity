@@ -31,37 +31,31 @@ class Pane:
 
     def __init__(self, paused: bool = False) -> None:
         self.read_end, self.write_end = os.pipe()
-        self.buffer = os.fdopen(self.write_end, "wb", buffering=0, closefd=False)
+        self.buffer = os.fdopen(self.write_end, "wb", closefd=False)  # buffered, as stdout's
         self.got: list[tuple[float, bytes]] = []
-        self.reader = None if paused else threading.Thread(target=self._drain, daemon=True)
-        if self.reader is not None:
-            self.reader.start()
+        self.reader: threading.Thread | None = None
+        if not paused:
+            self.resume()
+
+    def resume(self) -> None:
+        """Someone reads the pane (again)."""
+        self.reader = threading.Thread(target=self._drain, daemon=True)
+        self.reader.start()
 
     def fileno(self) -> int:
         return self.write_end
 
     def write(self, text: str) -> int:
-        return self.buffer.write(text.encode())
+        written = self.buffer.write(text.encode())
+        self.buffer.flush()
+        return written
 
     def flush(self) -> None:
-        pass
+        self.buffer.flush()
 
     def _drain(self) -> None:
         while chunk := os.read(self.read_end, 65536):
             self.got.append((time.monotonic(), chunk))
-
-    def take(self) -> bytes:
-        """What is in the pipe now, without waiting (a paused pane)."""
-        os.set_blocking(self.read_end, False)
-        out = b""
-        while True:
-            try:
-                chunk = os.read(self.read_end, 65536)
-            except BlockingIOError:
-                return out
-            if not chunk:
-                return out
-            out += chunk
 
     def text(self) -> bytes:
         time.sleep(0.2)  # the drain thread catches up
@@ -137,29 +131,79 @@ def test_no_pump_of_a_turn_outlasts_it(
     assert pane.text() == b"early\n" and act.last == last
 
 
-def test_a_paused_pane_neither_holds_the_turn_nor_outlasts_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+SEQ = b"".join(b"%d\n" % i for i in range(1, 200001))  # `seq 1 200000`: 1.3 MB, in order
+
+
+def _pumps() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name.startswith("maity-pump") and t.is_alive()]
+
+
+@pytest.mark.parametrize("reaped", [False, True])
+def test_a_paused_pane_holds_the_turn_and_then_gets_every_byte_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reaped: bool
 ) -> None:
-    """Nobody reads the pane: a write to it would block. The turn still ends when its harness
-    exits, what does not fit is dropped (a bounded amount is held), and once the turn is over
-    no thread writes to the pane or records activity."""
+    """Nobody reads the pane: a write to it blocks. The turn does not return while it is
+    paused, as when the harness wrote to the pane itself. Once it is read again, every byte
+    arrives in order, the turn returns, and no thread of it is left."""
     pane = Pane(paused=True)
     monkeypatch.setattr(sys, "stdout", pane)
     act = loop.Activity(str(tmp_path / "activity.json"))
-    script = "head -c 1048576 /dev/zero; echo"
-    before = {t.ident for t in threading.enumerate()}
+    argv = ["seq", "1", "200000"]
+    result: list[int] = []
+
+    def run() -> int:
+        if reaped:
+            return loop._run_reaped(argv, {}, activity=act)
+        return loop._run(argv, {}, activity=act)
+
+    worker = threading.Thread(target=lambda: result.append(run()), daemon=True)
     try:
-        assert _in_thread(lambda: loop._run(["sh", "-c", script], {}, activity=act), 15) == 0
-        left = [t for t in threading.enumerate() if t.ident not in before and t.is_alive()]
-        assert not [t for t in left if t.name.startswith("maity-pump")]
-        last = act.last
-        shown = pane.take()
-        assert 0 < len(shown) < 1048577  # what fit; the rest was dropped, not waited for
-        time.sleep(1.0)
-        assert pane.take() == b"" and act.last == last  # nothing after the turn
+        worker.start()
+        worker.join(2.0)
+        assert worker.is_alive() and not result  # held by the paused pane
+        pane.resume()
+        worker.join(15)
+        assert result == [0]
+        assert not _pumps()
+        assert pane.text() == SEQ
     finally:
         monkeypatch.undo()
         pane.close()
+
+
+@pytest.mark.parametrize("kind", ["file", "pipe"])
+def test_redirected_stdout_without_procfs_gets_every_byte_and_the_loops_lines_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The loop's stdout is a regular file or a pipe, and there is no /proc: the harness's
+    output still goes there whole and in order, and the loop's own next line follows it
+    rather than writing over it."""
+    real_open = os.open
+
+    def no_proc(path: Any, *args: Any, **kwargs: Any) -> int:
+        if str(path).startswith("/proc"):
+            raise FileNotFoundError(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", no_proc)
+    act = loop.Activity(str(tmp_path / "activity.json"))
+    file = tmp_path / "pane.txt"
+    out: Any = open(file, "w", encoding="utf-8") if kind == "file" else Pane()  # noqa: SIM115
+    monkeypatch.setattr(sys, "stdout", out)
+    try:
+        code = _in_thread(lambda: loop._run(["seq", "1", "200000"], {}, activity=act), 15)
+        print("maity loop: next", flush=True)
+    finally:
+        monkeypatch.undo()
+        if kind == "file":
+            out.close()
+    want = SEQ + b"maity loop: next\n"
+    try:
+        assert code == 0
+        assert (file.read_bytes() if kind == "file" else out.text()) == want
+    finally:
+        if kind == "pipe":
+            out.close()
 
 
 def test_an_ordinary_exit_27_is_run_again_as_any_exit(tmp_path: Path) -> None:
@@ -332,6 +376,30 @@ def test_a_waiting_report_that_failed_still_goes_before_the_next_open(
     sup.tick()
     runs = [b["run"] for b in _of(reports, PID) if "run" in b]
     assert runs == ["open", "waiting", "open"]
+
+
+def test_the_open_queued_behind_a_failed_waiting_report_keeps_its_own_time(
+    world: Any,  # noqa: F811 - test_supervisor's fixture
+) -> None:
+    """The `open` read while a `waiting` is held goes to the hub with the time the loop gave
+    it, not the waiting's."""
+    sup, _, reports, clock, _ = world
+    _running(sup, clock, placement(health=HEALTH))
+    _activity(sup, PID, _file("open", clock.now))
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()
+    waited = clock.now
+    _activity(sup, PID, _file("waiting", waited, 1))
+    reports.fail = [hub.HubError("down", status=None)]
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()  # `waiting` read, its report not taken
+    opened = clock.now
+    _activity(sup, PID, _file("open", opened, 1))
+    clock.now += supervisor.ACTIVITY_READ
+    sup.tick()
+    sup.tick()
+    sent = [(b["run"], b["last_activity_at"]) for b in _of(reports, PID) if "run" in b]
+    assert sent[-2:] == [("waiting", supervisor.stamp(waited)), ("open", supervisor.stamp(opened))]
 
 
 @pytest.mark.parametrize("bad", ["NaN", "-Infinity", "-1e20", "1e400", '"soon"', "true"])
