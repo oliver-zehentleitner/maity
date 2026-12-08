@@ -4582,6 +4582,10 @@ window.Maity = window.Maity || {};
         // A proposal is created in its agent's owner's name and proposed by the agent (:521-522).
         created_by: right ? caller.id : room.member.owner_id, proposed_by: right ? null : caller.id,
         foreign: false, created_at: at, updated_by: caller.id, updated_at: at, reported: null,
+        // pl.health: no check-in and no flapping yet, the contract's default settings (§15.14).
+        health: { state: "ok", asked_at: null, reply_by: null, flapping: false, flapping_since: null,
+                  settings: { hang_after_minutes: 30, reply_within_minutes: 10, tool_call_max_minutes: 120 } },
+        nudge: null,
       };
       made.logs_hint = "maity-runner logs " + made.id;
       if (proposed) {

@@ -329,6 +329,31 @@ def fresh_session(placement: Any) -> bool:
     return bool(placement.fresh_session_generation == placement.generation)
 
 
+# The settings that apply to a placement (§15.14), in minutes. The owner's `agent_health` and a
+# profile's `health` are not built yet, so the contract's defaults always apply.
+HEALTH_DEFAULTS = {
+    "hang_after_minutes": 30,
+    "reply_within_minutes": 10,
+    "tool_call_max_minutes": 120,
+}
+
+
+def health(*, runner: bool) -> dict[str, Any]:
+    """`health` on a placement (§15.5, §15.14). The hub asks no check-in and counts no
+    flapping yet, so it is always `ok` and not flapping; the runner reads only `flapping`
+    and `settings` (§15.8)."""
+    if runner:
+        return {"flapping": False, "settings": dict(HEALTH_DEFAULTS)}
+    return {
+        "state": "ok",
+        "asked_at": None,
+        "reply_by": None,
+        "flapping": False,
+        "flapping_since": None,
+        "settings": dict(HEALTH_DEFAULTS),
+    }
+
+
 def view(
     conn: Connection, placement: Any, *, viewer_id: str, briefing: bool, logs: bool = False
 ) -> dict[str, Any]:
@@ -381,6 +406,8 @@ def view(
         "updated_by": placement.updated_by,
         "updated_at": ts(placement.updated_at),
         "reported": shown_report(placement.reported, logs=logs),
+        "health": health(runner=False),
+        "nudge": None,  # no nudge route yet (§15.14)
     }
     if placement.membership_id is None and briefing:
         found["briefing"] = (placement.new_profile or {}).get("briefing")
@@ -436,11 +463,16 @@ def held(placement: Any) -> bool:
     return stopped_or_closed(placement) and placement.workspace_state in HELD
 
 
+# The runner's own `since` in a stored report (`report`): the hub's, never served.
+SINCE_REPORTED = "since_reported"
+
+
 def shown_report(report: dict[str, Any] | None, *, logs: bool) -> dict[str, Any] | None:
     """`reported` as a reader sees it; without `logs` a finding comes without its `log`."""
     if report is None:
         return None
-    shown = {k: v for k, v in report.items() if k not in ("seq", "session_hint")}
+    hidden = ("seq", "session_hint", SINCE_REPORTED)
+    shown = {k: v for k, v in report.items() if k not in hidden}
     if not logs and shown.get("finding") is not None:
         shown["finding"] = without_log(shown["finding"])
     return shown
@@ -643,6 +675,9 @@ def for_runner(
         "workspace_epoch": placement.workspace_epoch,
         # What the hub knows of the agent behind it, for the runner's watch (§15.8, §15.14).
         "session": sessions[placement.id],
+        # Its presence tells the runner the hub takes `run` and `last_activity_at` (§15.14).
+        "health": health(runner=True),
+        "nudge": None,
         "seq": placement.reported_seq,
     }
     if stopped_or_closed(placement):
@@ -1687,6 +1722,9 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         "crash_window_seconds": body.get("crash_window_seconds"),
         "deadline_at": _stamp(body.get("deadline_at")),
         "since": clock.rfc3339(clamp_since(body["since"], placement.reported, now)),
+        # The runner's own `since`, unclamped: kept only to tell a state entered again from the
+        # same one reported again (`_activity_only`), never served (`shown_report`).
+        SINCE_REPORTED: clock.rfc3339(body["since"]),
         "target": body["target"],
         # What the runner found (§15.7), stored as sent; `null` when the report has none.
         "finding": stored_finding(body.get("finding"), now),
@@ -1696,11 +1734,28 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         fields["sessions"] = body["sessions"]
     if body.get("quota") is not None:
         fields["quota"] = runner_quota(placement.runner_id, body["quota"])
+    if body.get("last_activity_at") is not None:
+        # Clamped like `since` (§15.7).
+        clamped = clamp_since(body["last_activity_at"], placement.reported, now)
+        fields["last_activity_at"] = clock.rfc3339(clamped)
+    if body.get("run") is not None:
+        # Stored as reported; the hub opens no run yet (`open_run` comes with §15.15).
+        fields["run"] = body["run"]
+    # A `nudge` outcome names the placement's current nudge or is ignored (§15.7); the hub
+    # has issued no nudge yet, so every one is ignored.
+    activity_only = current and _activity_only(placement, fields, body)
+    if activity_only:
+        # The state was not entered again: keep its `since`, which the clamp would move.
+        fields["since"] = placement.reported["since"]
     values: dict[str, Any] = {"reported_seq": body["seq"]}
     if current:
         values["reported"] = fields
         values["session_hint"] = body.get("session_hint")
     conn.execute(update(t.placement).where(t.placement.c.id == placement.id).values(**values))
+    if activity_only:
+        # It moves `reported` and writes no event, so a busy agent does not fill the
+        # history (§15.14, "Activity"); nothing else changed to act on.
+        return row(conn, placement.id)
     events.emit(
         conn,
         placement.project_id,
@@ -1736,6 +1791,29 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
     if current and after.closing is not None and terminal(fields):
         return close_now(conn, after, after.closing, actor, None)
     return after
+
+
+_NOT_COMPARED = ("last_activity_at", "since", SINCE_REPORTED, "reported_at")
+
+
+def _activity_only(placement: Any, fields: dict[str, Any], body: dict[str, Any]) -> bool:
+    """Whether a current `running` report changes nothing but `last_activity_at` (§15.14).
+    Only `running`: any other state repeated goes the whole way, outage and close included.
+    `since` is compared as the runner sent it, never as the hub clamped it, in either
+    direction: the same value is no new entry, another one is the state entered again. A
+    report stored before the runner's own value was kept compares with its `since`.
+    `reported_at` is the hub's own time."""
+    stored = placement.reported
+    if stored is None or fields["state"] != "running":
+        return False
+    if body.get("session_hint") != placement.session_hint:
+        return False
+    if fields.get("last_activity_at") == stored.get("last_activity_at"):
+        return False
+    if fields[SINCE_REPORTED] != stored.get(SINCE_REPORTED, stored["since"]):
+        return False
+    keys = (set(fields) | set(stored)) - set(_NOT_COMPARED)
+    return all(fields.get(k) == stored.get(k) for k in keys)
 
 
 # --- outages (§15.7) -------------------------------------------------------------------------

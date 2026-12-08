@@ -17,7 +17,15 @@ from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, Field, StringConstraints, model_validator
+from pydantic import (
+    AwareDatetime,
+    Field,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 from sqlalchemy import Connection, insert, select, update
 from starlette.concurrency import run_in_threadpool
 
@@ -49,6 +57,7 @@ from maity_hub.ids import new_id
 from maity_hub.models import Effort, Strict
 from maity_hub.routes.events import FALLBACK_SECONDS, answer, parse_after, parse_limit
 from maity_hub.routes.joins import admission_holds, join_link, outside_origin
+from maity_hub.routes.limit import RFC3339
 from maity_hub.runners import (
     event_project_ids,
     listening_key,
@@ -499,6 +508,13 @@ class Quota(Strict):
         return self
 
 
+class NudgeOutcome(Strict):
+    """What came of the placement's latest nudge (§15.7, §15.14)."""
+
+    id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[\x21-\x7e]+$")]
+    outcome: Literal["woken", "resumed", "left_running"]
+
+
 class Status(Strict):
     seq: int = Field(ge=1, le=2**31 - 1)
     observed_generation: int = Field(ge=0, le=2**31 - 1)
@@ -521,6 +537,31 @@ class Status(Strict):
     # What the runner's watch found (§15.7), checked by `pl.check_finding` so that a refusal
     # names the contract's codes; a runner from before it sends none.
     finding: Any = None
+    # Placement health (§15.7, §15.14); a runner from before it sends none of them.
+    last_activity_at: AwareDatetime | None = None
+    run: Literal["open", "waiting"] | None = None
+    nudge: NudgeOutcome | None = None
+
+    @field_validator("last_activity_at", mode="before")
+    @classmethod
+    def _timestamp_text(cls, value: Any) -> Any:
+        """An RFC 3339 string or `null` (§1, §15.7): its text is checked before pydantic reads
+        it, which would take a number or a numeric string ("42") as seconds since 1970."""
+        if value is not None and not isinstance(value, str):
+            raise PydanticCustomError("datetime_type", "a timestamp is an RFC 3339 string")
+        if value is not None and not RFC3339.fullmatch(value):
+            raise PydanticCustomError("format", "a timestamp is RFC 3339 with an offset")
+        return value
+
+    @field_validator("run", "nudge", mode="before")
+    @classmethod
+    def _value_or_absent(cls, value: Any, info: ValidationInfo) -> Any:
+        """`run` and `nudge` are one of their values or absent, never `null` (§15.7); the
+        refusal is the one a field without `null` gets."""
+        if value is None:
+            kind = "literal_error" if info.field_name == "run" else "model_type"
+            raise PydanticCustomError(kind, "absent or one of its values, not null")
+        return value
 
 
 def _check_codes(body: Status) -> None:
@@ -535,6 +576,8 @@ def _check_codes(body: Status) -> None:
         errors["reason"] = "not_with_state"
     if body.quota is not None and body.reason != "capacity":
         errors["quota"] = "only_with_capacity"
+    if body.run is not None and body.state != "running":
+        errors["run"] = "only_with_running"  # a report not `running` carries no run (§15.7)
     if body.reason == "join_failed" and body.detail is not None:
         # Any hub error code (§15.7), also one that names a detail of another reason.
         if not pl.JOIN_DETAIL_CODE.fullmatch(body.detail):
@@ -620,6 +663,13 @@ def report_status(
         placement = _own_placement(conn, runner_id, placement_id)
         events.lock_project(conn, placement.project_id)
         placement = pl.row(conn, placement.id)  # as it is under the lock
+        if (
+            body.run is not None
+            and placement.mode != "supervised"
+            and body.observed_generation == placement.generation
+        ):
+            # Supervised only (§15.7); a report of an older generation may predate a mode change.
+            raise invalid({"run": "only_supervised"})
         try:
             after = pl.report(conn, placement, body.model_dump(), caller.runner_actor())
         except pl.Refusal as refusal:
