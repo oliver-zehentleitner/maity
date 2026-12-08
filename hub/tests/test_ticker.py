@@ -466,7 +466,15 @@ def test_a_since_outside_the_years_1_to_9999_in_utc_is_out_of_range(
 
 
 @pytest.mark.parametrize(
-    "since", ["0001-01-01Z", "0001-01-01%2B02:00", "9999-12-31Z", "9999-12-31-02:00", "2026-10-22Z"]
+    "since",
+    [
+        "0001-01-01Z",
+        "0001-01-01%2B02:00",
+        "9999-12-31Z",
+        "9999-12-31-02:00",
+        "2026-10-22Z",
+        "2026-10-22%2B02:00",
+    ],
 )
 def test_a_since_without_a_time_is_invalid_never_a_500(owner: flow.Human, since: str) -> None:
     """A date with an offset-like suffix parses as a naive date-time (the sign is read as the
@@ -476,6 +484,14 @@ def test_a_since_without_a_time_is_invalid_never_a_500(owner: flow.Human, since:
         400,
         {"since": "invalid"},
     )
+
+
+@pytest.mark.parametrize("since", ["2026-10-22T10:00Z", "2026-10-22T12:00%2B02:00"])
+def test_a_since_without_seconds_is_still_taken(owner: flow.Human, since: str) -> None:
+    """The ticker reads `since` with `fromisoformat`, not the full RFC 3339 pattern: a time
+    without seconds and with an offset is taken, as before (§17.9)."""
+    taken = owner.get(f"/projects/maintainer/maity/ticker?since={since}")
+    assert taken.status_code == 200, taken.text
 
 
 # --- §17.2, §17.3, §17.5 the hub's decisions ---------------------------------------------

@@ -31225,8 +31225,10 @@ first, as on the events endpoint (§8.3), without `wait`. Filters: `type`
 included, and `contract` as in §17.8; any other value is `invalid`), `area` (items whose `paths` or
 `areas` fall under it), `for` = `me` (items whose `reasons` hold an entry
 for the caller, muted ones included, §17.8) or `all` (default), `since`
-(RFC 3339 with an offset; without one `invalid`, outside the years 0001
-to 9999 once in UTC `out_of_range`, §1.1). Paging as for every
+(a date and time with an offset, seconds optional: `2026-10-22T10:00Z`
+is taken; without an offset, a date alone included (`2026-10-22Z`,
+`2026-10-22+02:00`), `invalid`; outside the years 0001 to 9999 once in
+UTC `out_of_range`, §1.1). Paging as for every
 listing (§1.4): `limit` default 50, maximum 200, `next_cursor` `null` on
 the last page, a cursor valid for one filter set. Each item:
 

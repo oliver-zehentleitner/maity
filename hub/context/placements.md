@@ -1226,13 +1226,13 @@ want. A jump counts at most six rows, all a flag needs.
 - Keeping the rows at a clearing: the flag would come back with the
   next start (above).
 
-## A runner's typed timestamps are RFC 3339 text and a time in the years 1 to 9999 once in UTC, checked by one shared type
+## A runner's typed timestamps are RFC 3339 text and a time in the years 1 to 9999 once in UTC, checked by one shared type; the other time inputs share its range check after their own zone check
 
 **Id:** 6875bfbc-e3af-4882-8a99-97ba69753d37
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-abr1bpa64717 (the follow-up of the review of PR #2549, which had added the text check to `Status` after PR #2548); the plan and the lead's rulings on it, seq 297009; card tsk-jcm3p17vza9v (the follow-ups: `closed_after`, an absence's `until`, the ticker's `since`) and the lead's ruling on its plan, seq 297396; `models.Timestamp`, `models.InRange`, `models.in_utc`; docs/api.md §1.1, §1.3, §6.1, §6.4, §6.11, §15.7, §15.8, §15.16, §17.9
+**Source:** card tsk-abr1bpa64717 (the follow-up of the review of PR #2549, which had added the text check to `Status` after PR #2548); the plan and the lead's rulings on it, seq 297009; card tsk-jcm3p17vza9v (the follow-ups: `closed_after`, an absence's `until`, the ticker's `since`) and the lead's ruling on its plan, seq 297396, and its review (a date-only ticker `since`), seq 297476 and 297544; `models.Timestamp`, `models.InRange`, `models.in_utc`; docs/api.md §1.1, §1.3, §6.1, §6.4, §6.11, §15.7, §15.8, §15.16, §17.9
 **Revisit when:** a runner's capability timestamps are served in UTC rather than as sent, or the hub stores a time outside the database's documented range (MariaDB `DATETIME` from year 1000) and an engine refuses it
 
 Nine timestamps a runner sends are a `models.Timestamp`: `Status`
@@ -1254,9 +1254,14 @@ absence's `until` and the ticker's `since`, each refused `out_of_range`
 under its own key (`until`, `closed_after`, `absence`, `since`) and after
 its existing checks, whose codes stay: `needs_a_zone` for a
 `closed_after` without an offset, `too_far` for an absence more than 90
-days ahead (the year 9999 end included), `invalid` for any other bad
-`since`. An absence `until` without an offset is refused `needs_a_zone`
-too; before, comparing it with the hub's clock raised `TypeError`. The
+days ahead (the year 9999 end included), `invalid` ("since needs an
+offset") for a `since` without a zone. The ticker's `since` is read with
+`fromisoformat`, not the full RFC 3339 pattern, so a time without seconds
+(`2026-10-22T10:00Z`) is still taken; a date with an offset-like suffix
+(`2026-10-22Z`, `2026-10-22+02:00`) reads as a time without a zone and is
+refused `invalid` before `in_utc`, which takes aware times only. An
+absence `until` without an offset is refused `needs_a_zone` too; before,
+comparing it with the hub's clock raised `TypeError`. The
 maintenance window's `from` and `until` take the range check only
 (`InRange`). The value is
 kept as sent: `Status` and the workspace report store it in UTC as
@@ -1272,9 +1277,11 @@ raises `OverflowError` where the hub first converts it: in
 workspace date and a maintenance window, in `parse_until` for a limit,
 in the SQL bind for `closed_after`, in `clock.rfc3339` for an absence
 (its low end only: the high end is `too_far` first). That was a 500,
-which tells the runner nothing. The ticker's `since` was never a 500
-(it is only compared in Python), and it takes the check so that every
-time input refuses the same values the same way. The check calls the same
+which tells the caller nothing. A full timestamp out of range as the
+ticker's `since` was taken (it is only compared in Python, which does
+not overflow); it takes the check so that every time input refuses the
+same values the same way. A date-only `since` was read without a zone,
+and comparing it with an item's time raised `TypeError`, a 500. The check calls the same
 `astimezone` that failed, so the bound is exact. One type keeps the rule
 in one place for every model that takes a time. Every runner sender, on
 main and in the released 0.1.0 and 0.1.1, formats through
@@ -1299,3 +1306,11 @@ as `500`, which the year-500 test found.
 - Mapping a calendar error to `format` as well: a second parse in the
   shared type, and a change of the reason #2549 already served; the
   contract names the parser's reason instead (§1.1).
+- Checking the ticker's `since` with the shared `RFC3339` full match: it
+  requires seconds, so a `since` such as `2026-10-22T10:00Z`, taken
+  before, would become `invalid`; a zone check after the parse closes the
+  date-only path with no change of what is taken.
+- Making `in_utc` take a naive time too (refusing it as `out_of_range`,
+  or catching `ValueError`): a time without a zone is a different fault
+  with its own reason at each input, so every caller checks the zone
+  first and `in_utc` says it takes aware times only.
