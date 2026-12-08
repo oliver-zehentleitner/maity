@@ -13,3 +13,9 @@
   on `host`.
 - cli: `maity report` lowercases the host of a scp-form remote it names (`C:/…` on a
   non-Windows host reads as host `c`, as git reads it).
+- cli: the runner's repository entries refuse more malformed forms that were taken before: a
+  local path or other value with `://` later in it (it is no URL unless it starts with a
+  scheme), a `.git` that is a path segment of its own (`github.com/o/n/.git`) or follows the
+  owner-wide `*` (`github.com/o/*.git`), a relative local path `./o/n` or `../o/n`, and a host
+  with an empty label or a label that starts or ends with `-` or `.`. A URL's host is read as
+  `urllib.parse.urlsplit` reads it, so nothing after a `?`, `#` or backslash becomes the host.

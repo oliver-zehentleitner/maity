@@ -53,6 +53,27 @@ TABLE: list[tuple[str, str | None, str | None]] = [
     # a drive path is a local path on Windows; elsewhere git reads `C:` as a host, as here
     ("C:\\Users\\a\\b.git", None if NT else "c/\\Users\\a\\b", None if NT else "c"),
     ("C:/Users/a/b.git", None if NT else "c/Users/a/b", None if NT else "c"),
+    # the authority of a URL ends at `?`, `#` or a backslash, as for `urllib.parse.urlsplit`
+    # and git: no host comes from after one of them
+    ("https://evil.com?@github.com/o/n", "evil.com/?@github.com/o/n", "evil.com"),
+    ("https://evil.com#@github.com/o/n", "evil.com/#@github.com/o/n", "evil.com"),
+    ("https://evil.com\\@github.com/o/n", "evil.com/\\@github.com/o/n", "evil.com"),
+    # only a scheme at the start makes a URL; a `://` in a local path or an scp path does not
+    ("/srv/git/x://github.com/o/n", None, None),
+    ("://github.com/o/n", None, None),
+    ("git@evil.com:foo://github.com/o/n", "evil.com/foo://github.com/o/n", "evil.com"),
+    ("ext::foo://github.com/o/n", "ext/:foo://github.com/o/n", "ext"),
+    # a `.git` that is a segment of its own stays, rather than being cleaned into `o/n`
+    ("github.com/o/n/.git", "github.com/o/n/.git", None),
+    ("https://github.com/o/n/.git", "github.com/o/n/.git", "github.com"),
+    ("github.com/o/n//.git", "github.com/o/n//.git", None),
+    # a port with an embedded newline is no port
+    ("https://github.com:22\n/o/n", None, None),
+    ("git@github.com:22\n/o/n", None, None),
+    ("github.com:22\n/o/n", None, None),
+    # a relative local path names no host
+    ("./o/n", None, None),
+    ("../o/n", None, None),
 ]
 
 
@@ -88,6 +109,12 @@ ENTRIES: list[tuple[str, str | None]] = [
     ("/srv/git/n", "no host"),
     ("github.com:0/o/n", "no host"),
     ("github.com/o/*", "no wildcard here"),
+    ("/srv/git/x://github.com/o/n", "no host"),
+    ("github.com/o/n/.git", "found 3 path segment(s)"),
+    ("./o/n", "no host"),
+    ("../o/n", "no host"),
+    (".github.com/o/n", "is not a host name"),
+    ("a..b/o/n", "is not a host name"),
 ]
 
 
@@ -99,6 +126,8 @@ def test_an_entry_is_refused_with_what_is_wrong(entry: str, refused: str | None)
 
 def test_the_owner_wide_wildcard_only_for_the_whole_name() -> None:
     assert repourl.problem("github.com/o/*", wildcard=True) is None
+    # `*.git` is no name `*`: the `.git` of a segment that is only `*.git` is not dropped.
+    assert "only for the whole name" in (repourl.problem("github.com/o/*.git", wildcard=True) or "")
     assert repourl.problem("git@github.com:o/*", wildcard=True) is None
     assert "only for the whole name" in (repourl.problem("github.com/o/n*", wildcard=True) or "")
     assert "letters, digits" in (repourl.problem("github.com/*/*", wildcard=True) or "")

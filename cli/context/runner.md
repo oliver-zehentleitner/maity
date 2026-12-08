@@ -66,6 +66,28 @@ host lowercased (ASCII letters only); owner and name keep their case.
   each of letters, digits, `.`, `_` and `-`, at most 255, never `.` or
   `..`, not ending in `.git` or `.atom`. A malformed entry is refused with
   what is wrong with it (`maity.repourl.problem`).
+- A URL form is one that starts with an RFC 3986 scheme and `://`, and it
+  is read by `urllib.parse.urlsplit`, as `remote_host` and `repository_key`
+  read it before this module. Its authority ends at `/`, `?` or `#`, and at
+  a backslash too, so no host comes from after one of them
+  (`https://evil.com?@github.com/o/n` is host `evil.com`). A `://` later in
+  the value (a local path `/srv/git/x://github.com/o/n`, an scp path, git's
+  `ext::` helper) does not start a URL. A query or fragment stays in the
+  path. A URL with tab, CR or LF names no host, because urlsplit would
+  delete them.
+- The scp and bare forms are read around urlsplit by this module's own
+  rules. A port there is 1 to 5 ASCII digits and nothing else, so a port
+  with an embedded newline is no port and no repository. The patterns are
+  anchored with `\A` and `\Z`, since `$` also matches before a trailing
+  newline.
+- One trailing `.git` is dropped only from the end of a last segment that
+  is longer than `.git` and is not `*.git`: `o/n/.git` and `o/*.git` stay
+  as they are and are refused: the hub too refuses a segment that is empty
+  once `.git` is dropped, and the owner-wide `*` is written without `.git`.
+- `.` and `..` are no host, so a relative local path `./o/n` or `../o/n`
+  names no host. A config entry's host is labels of letters and digits
+  with hyphens only inside, so an empty label or a label that starts or
+  ends with `-` is refused too.
 
 **Reason:** the dashboard writes `github.com/owner/name` while the hub
 stores URLs like `https://GitHub.com/owner/name.git`. Normalising only one
@@ -92,6 +114,15 @@ port is the stricter of the two rules.
   would count as one repository for the runner's allowlist.
 - Widening `repository_url_ok` to clone the scp form or nested paths: the
   clone gate is a security boundary, not part of this normalisation.
+- A hand-rolled reading of the URL form (the first version of
+  `maity.repourl`, review 294813): it took everything before any `://` as
+  the scheme and split the authority only at `/`, so
+  `https://evil.com?@github.com/o/n` and a local path with `://` in it gave
+  host `github.com`. urlsplit already knows where an authority ends; only
+  the backslash has to be added as an end.
+- Dropping a query or fragment from a URL, as `repository_key` did before:
+  the path would be cleaned into `owner/name`, and a malformed remote
+  would compare equal to the project's repository.
 
 ## `pair` reads only `[hub]` of an existing file and refuses before sending
 
