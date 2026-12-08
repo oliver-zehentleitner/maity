@@ -1206,6 +1206,13 @@ change of the spec by a human, or by an agent with trust `admin` or
 then the first row of a new window (G1). A human's `go` on an agent's
 proposed change clears it as the human's own change.
 
+While flagged, any other agent's restart or change of the spec, proposed
+or direct, gets `placement_flapping`; a `PATCH` of `workspace_retention`
+or `desired` alone does not, as §15.6 lists them apart from the spec (G4,
+§15.14 now says so). The owner's "keeps restarting" request is withdrawn
+on a clearing, a stop and a close, as an outage's is; a stop keeps the
+flag (G5).
+
 **Reason:** without the reset, the runner's next start after a person
 cleared the flag would find six rows and set it again at once, so the
 clearing would not hold. A table keeps the reasons of the counted

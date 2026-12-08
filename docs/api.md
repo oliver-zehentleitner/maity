@@ -26718,10 +26718,13 @@ step in the report's `restarts`; the exit it followed is the stored
 report's, when that is an `exited` or `rate_limited` report of the same
 generation and the step is one. Starts the hub did not see one by one
 (the runner coalesced its reports while the hub was unreachable) count
-without a reason, after a `network` exit too: a known limit. The
-refusals (`placement_flapping`), the event and the owner's request are
-not built yet, there is no nudge yet, and the runner does not honour the
-flag yet.
+without a reason, after a `network` exit too: a known limit. It also
+emits `placement_flapping` when it sets the flag, with the reasons of the
+last six counted restarts (`restart` for a restart, `null` where the hub
+saw no reason), files the owner's request, and refuses as below. The
+request is withdrawn when the flag is cleared and, as an outage's
+(§15.7), when the placement is stopped or closes; a stop keeps the flag.
+There is no nudge yet, and the runner does not honour the flag yet.
 
 A placement that starts again and again is not stable, and someone has
 to look at why.
@@ -26729,7 +26732,8 @@ to look at why.
 - The hub files a personal request to the agent profile's owner, as for
   an outage (§15.7): class `info`, option `seen`, title `<agent handle>
   on <runner name> keeps restarting`, with the last reasons in its
-  summary.
+  summary (`Placement <id> on runner <name> restarted 6 times within an
+  hour; last reasons: …`, `unknown` where the hub saw none).
 - Starts after `network` do not hold the placement, but the owner hears
   of them (the maintainer's answer, req-8epn4jg083hy). The numbers are
   this section's: after six such starts within an hour the hub files
@@ -26739,8 +26743,9 @@ to look at why.
 - While `health.flapping` is `true`, the runner starts no run by itself
   after an exit; it reports `exited` with `retry_at: null`.
 - A restart, a nudge, a change of the spec (`PATCH` of anything but
-  `desired`) or a replacement (not built yet, above) by an agent without trust `admin` answers
-  `placement_flapping`. Without that rule, an agent could restart
+  `desired` and `workspace_retention`, as in §15.6; a proposed change
+  too) or a replacement (not built yet, above) by an agent without trust
+  `admin` or `owner` answers `placement_flapping`. Without that rule, an agent could restart
   a crashing teammate forever without anyone looking at why.
 - A restart, a nudge, a change of the spec or a replacement by a human
   with the right, or by an agent with trust `admin` in the project (a

@@ -166,18 +166,29 @@ def test_a_new_generations_first_report_counts_its_restarts(
     assert flapping(setup, body["id"])
 
 
-def test_a_restart_counts_and_an_agents_does_not_clear(
+def test_a_restart_counts_and_an_agents_is_refused_while_flapping(
     setup: Setup, now: list[datetime], make_client: ClientFactory
 ) -> None:
     body = placed(setup)
-    ops = flow.agent(make_client, setup.owner, role="ops")
+    ops = flow.agent(make_client, setup.owner, role="ops")  # trust `member`
     for _ in range(5):
         restart(ops, body["id"])
     assert not flapping(setup, body["id"])
     restart(ops, body["id"])
     assert flapping(setup, body["id"])
-    restart(ops, body["id"])
+    refused = ops.post(f"/projects/maintainer/maity/placements/{body['id']}/restart")
+    assert_flapping(refused, now[0])
+    assert get(setup, body["id"])["generation"] == body["generation"] + 6  # nothing restarted
     assert flapping(setup, body["id"])
+
+
+def assert_flapping(response: Any, since: datetime) -> None:
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert (error["code"], error["details"]) == (
+        "placement_flapping",
+        {"flapping_since": clock.rfc3339(since)},
+    )
 
 
 def flapped(s: Setup, runner: Runner) -> None:
@@ -243,14 +254,14 @@ def test_a_humans_change_of_spec_clears_and_a_stop_does_not(
 def test_a_humans_go_on_a_proposed_change_clears(
     setup: Setup, now: list[datetime], make_client: ClientFactory
 ) -> None:
+    # Proposed before the flag: a proposal while flapping is refused (below).
     body = placed(setup)
     path = f"/projects/maintainer/maity/placements/{body['id']}"
-    flapped(setup, Runner(setup, body))
     ops = flow.agent(make_client, setup.owner, role="ops")
     proposed = ops.patch(path, {"model": "opus", "reason": "smarter"})
     assert proposed.status_code == 200, proposed.text
-    assert proposed.json()["health"]["flapping"] is True  # proposed, nothing changed yet
     request_id = proposed.json()["approval"]["request_id"]
+    flapped(setup, Runner(setup, body))
     answered = setup.owner.post(f"/requests/{request_id}/answer", {"reply_id": "go"})
     assert answered.status_code == 200, answered.text
     after = get(setup, body["id"])
@@ -275,6 +286,10 @@ def test_a_runner_owners_go_from_outside_the_project_clears(
     )
     assert created.status_code == 201, created.text
     placement_id = created.json()["id"]
+    path = f"/projects/maintainer/maity/placements/{placement_id}"
+    proposed = their_ops.patch(path, {"model": "opus", "reason": "smarter"})
+    assert proposed.status_code == 200, proposed.text
+    request_id = proposed.json()["approval"]["request_id"]
     with setup.engine.begin() as conn:  # six restarts within the hour, as reported
         for _ in range(6):
             conn.execute(
@@ -287,10 +302,6 @@ def test_a_runner_owners_go_from_outside_the_project_clears(
             .where(t.placement.c.id == placement_id)
             .values(flapping_since=now[0])
         )
-    path = f"/projects/maintainer/maity/placements/{placement_id}"
-    proposed = their_ops.patch(path, {"model": "opus", "reason": "smarter"})
-    assert proposed.status_code == 200, proposed.text
-    request_id = proposed.json()["approval"]["request_id"]
     with setup.engine.begin() as conn:  # they leave the project; their runner stays attached
         conn.execute(
             update(t.membership).where(t.membership.c.human_id == other.id).values(active=None)
@@ -347,8 +358,44 @@ def test_an_admins_membership_clears_only_active_in_the_project_and_unbridged(
         assert pl.clears_flapping(conn, placement, actor) is False
 
 
-def test_an_agents_direct_change_of_spec_does_not_clear(
+@pytest.mark.parametrize("spawn_requests", ["consent", "direct"])
+def test_an_agents_change_of_spec_is_refused_proposed_or_direct(
+    setup: Setup, now: list[datetime], make_client: ClientFactory, spawn_requests: str
+) -> None:
+    body = placed(setup)
+    path = f"/projects/maintainer/maity/placements/{body['id']}"
+    flapped(setup, Runner(setup, body))
+    setup.owner.patch(
+        "/projects/maintainer/maity",
+        {"policy": {"spawn_requests": spawn_requests}, "reason": "go"},
+    )
+    ops = flow.agent(make_client, setup.owner, role="ops")
+    with_retention = {"model": "opus", "workspace_retention": "24h", "reason": "smarter"}
+    for change in ({"model": "opus", "reason": "smarter"}, with_retention):
+        assert_flapping(ops.patch(path, change), now[0])
+    after = get(setup, body["id"])
+    assert (after["model"], after["approval"]["request_id"]) == (body["model"], None)
+    assert after["workspace_retention"] == body["workspace_retention"]
+
+
+def test_retention_and_desired_alone_are_not_refused(
     setup: Setup, now: list[datetime], make_client: ClientFactory
+) -> None:
+    # §15.6: a change of anything but `desired` and `workspace_retention` is the spec's.
+    body = placed(setup)
+    path = f"/projects/maintainer/maity/placements/{body['id']}"
+    flapped(setup, Runner(setup, body))
+    ops = flow.agent(make_client, setup.owner, role="ops")
+    for change in ({"workspace_retention": "24h"}, {"desired": "stopped"}, {"desired": "running"}):
+        answered = ops.patch(path, change)
+        assert answered.status_code == 200, answered.text
+    assert get(setup, body["id"])["workspace_retention"] == "24h"
+    assert flapping(setup, body["id"])  # neither clears
+
+
+@pytest.mark.parametrize("trust", ["admin", "owner"])
+def test_an_admin_or_owner_agents_change_of_spec_is_taken_and_clears(
+    setup: Setup, now: list[datetime], make_client: ClientFactory, trust: str
 ) -> None:
     body = placed(setup)
     path = f"/projects/maintainer/maity/placements/{body['id']}"
@@ -356,7 +403,90 @@ def test_an_agents_direct_change_of_spec_does_not_clear(
     setup.owner.patch(
         "/projects/maintainer/maity", {"policy": {"spawn_requests": "direct"}, "reason": "go"}
     )
-    ops = flow.agent(make_client, setup.owner, role="ops")
-    changed = ops.patch(path, {"model": "opus", "reason": "smarter"})
+    lead = flow.agent(make_client, setup.owner, role="admin")
+    if trust == "owner":
+        make_trust_owner(setup, lead)
+    changed = lead.patch(path, {"model": "opus", "reason": "smarter"})
     assert changed.status_code == 200, changed.text
-    assert (changed.json()["model"], changed.json()["health"]["flapping"]) == ("opus", True)
+    assert (changed.json()["model"], changed.json()["health"]["flapping"]) == ("opus", False)
+
+
+def _flapping_events(s: Setup) -> list[Any]:
+    e = t.event.c
+    with s.engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(e.audience, e.payload, e.actor_membership)
+                .where(e.kind == "placement_flapping")
+                .order_by(e.seq)
+            ).all()
+        )
+
+
+def _flapping_requests(s: Setup) -> list[Any]:
+    r = t.request.c
+    with s.engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(r.id, r.title, r.summary, r.status, r.to_human, r.withdraw_reason)
+                .where(r.title.like("% keeps restarting"))
+                .order_by(r.created_at)
+            ).all()
+        )
+
+
+def test_the_flag_emits_placement_flapping_once_and_files_one_request(
+    setup: Setup, now: list[datetime], make_client: ClientFactory
+) -> None:
+    body = placed(setup)
+    runner = Runner(setup, body)
+    for _ in range(4):
+        runner.exit_and_start(reason="hung", detail="idle")
+    runner.exit_and_start(reason="network")  # kept, not counted, not named
+    runner.exit_and_start(reason="updated")
+    restart(flow.agent(make_client, setup.owner, role="ops"), body["id"])  # the sixth
+    runner.generation(body["generation"] + 1)
+    runner.exit_and_start()  # flapping already: nothing new
+    [event] = _flapping_events(setup)
+    assert set(event.audience) == {
+        f"runner:{setup.runner.id}",
+        f"member:{setup.agent.id}",
+        f"member:{setup.owner.id}",
+    }
+    assert event.payload == {
+        "placement_id": body["id"],
+        "flapping_since": clock.rfc3339(now[0]),
+        "reasons": ["hung", "hung", "hung", "hung", "updated", "restart"],
+    }
+    assert event.actor_membership is None  # the hub's own
+    [request] = _flapping_requests(setup)
+    assert request.status == "open" and request.to_human == setup.owner.id
+    handle, name = body["agent"]["handle"], body["runner"]["name"]
+    assert request.title == f"{handle} on {name} keeps restarting"
+    assert request.summary == (
+        f"Placement {body['id']} on runner {name} restarted 6 times within an hour;"
+        " last reasons: hung, hung, hung, hung, updated, restart."
+    )
+    with setup.engine.connect() as conn:
+        assert pl.row(conn, body["id"]).flapping_request_id == request.id
+
+
+@pytest.mark.parametrize("how", ["cleared", "stopped", "closed"])
+def test_the_request_is_withdrawn_on_clear_stop_and_close(
+    setup: Setup, now: list[datetime], how: str
+) -> None:
+    body = placed(setup)
+    path = f"/projects/maintainer/maity/placements/{body['id']}"
+    flapped(setup, Runner(setup, body))
+    if how == "cleared":
+        restart(setup.owner, body["id"])
+    elif how == "stopped":
+        assert setup.owner.patch(path, {"desired": "stopped"}).status_code == 200
+    else:
+        assert setup.owner.delete(path).status_code == 200
+    [request] = _flapping_requests(setup)
+    assert request.status == "withdrawn", how
+    if how != "closed":
+        assert flapping(setup, body["id"]) is (how == "stopped")  # a stop keeps the flag
+    with setup.engine.connect() as conn:
+        assert pl.row(conn, body["id"]).flapping_request_id is None

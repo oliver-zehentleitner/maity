@@ -1038,6 +1038,8 @@ def patch_placement(
             placement = pl.set_retention(conn, placement, body.workspace_retention, actor, by)
             return _outcome(mine, 200, placement, _view(conn, mine, placement))
         _transition(placement)
+        if spec_change and mine.kind != "human":  # proposed or direct; never `desired` alone
+            pl.refuse_flapping(conn, placement, actor)
         request_open = pl.open_request_id(conn, placement.id) is not None
         if by_runner_owner and not right:
             placement = _owner_stops(conn, placement, actor, by)
@@ -1155,6 +1157,8 @@ def restart_placement(
         _transition(placement)
         _check_rejoin(conn, placement, runner, owner, asked=rejoin)
         actor = _actor(caller, mine)
+        if mine.kind != "human":
+            pl.refuse_flapping(conn, placement, actor)
         if pl.open_request_id(conn, placement.id) is not None:
             if not right:
                 raise _pending(conn, placement)
