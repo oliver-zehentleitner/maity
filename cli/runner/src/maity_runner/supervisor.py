@@ -222,6 +222,9 @@ NUDGE_LINE = (
 # The runner's watch (§15.14): how long work below the harness counts as work while the hub
 # says the session is not listening, until the hub carries `health.settings`.
 TOOL_CALL_MAX_MINUTES = 120
+# A supervised run's activity file is read at most once per ACTIVITY_READ; `last_activity_at`
+# alone moves a report at most once per ACTIVITY_EVERY (§15.14: at most once a minute).
+ACTIVITY_READ, ACTIVITY_EVERY = 30.0, 60.0
 # How far past a trigger's moment a placements read must have started to count as fresh: the
 # hub's `server_time` has whole seconds, so the clock offset may move by up to one second
 # between the read and the check (Gemini A2049).
@@ -456,6 +459,12 @@ class Record:
     finding_n: int = 0
     reports_finding: bool = False
     finding_refused: int = 0  # the finding_n the hub refused once: a second refusal drops it
+    # A supervised run's activity (§15.14), read from the loop's file, and whether the hub
+    # takes it: one whose placements carry `health` takes `run` and `last_activity_at`.
+    run: str | None = None
+    activity_at: float | None = None
+    activity_read_at: float | None = None
+    reports_health: bool = False
 
     def calm(self) -> None:
         """Forget the idle check: a new start, or an agent that is listening again."""
@@ -467,13 +476,27 @@ class Record:
         # report of `running` carries it; a key of its own would send `starting` twice.
         # A finding moves it too, only once there is one: a record from before keeps its key.
         key = [self.state, self.reason, self.detail, self.generation, self.restarts]
-        return [*key, self.finding_n] if self.finding_n else key
+        key = [*key, self.finding_n] if self.finding_n else key
+        # The activity last, as one item, so a change of it alone is told apart (`quiet`).
+        return [*key, ["health", self.run, self.activity_at]] if self.reports_health else key
+
+    def quiet(self) -> bool:
+        """Whether the next report differs from the last one taken in its activity alone, which
+        writes no line of the runner's log."""
+
+        def bare(key: list[Any] | None) -> list[Any] | None:
+            tail = key[-1] if key else None
+            return key[:-1] if isinstance(tail, list) and tail[:1] == ["health"] else key
+
+        return self.acked is not None and bare(self.key()) == bare(self.acked)
 
     def enter(self, now: float, state_: str, reason: str | None = None, **fields: Any) -> None:
         if (state_, reason) != (self.state, self.reason):
             self.since = now
         self.state, self.reason = state_, reason
         self.detail = fields.pop("detail", None)
+        if state_ != "running":  # no run is open (§15.7); the next start's loop says so again
+            self.run = None
         if state_ not in ("exited", "failed", "stopped", "rate_limited"):
             self.exit_code = None
         for name, value in fields.items():
@@ -1721,9 +1744,11 @@ class Supervisor:
         rec.target = target.name
         rec.reports_sessions = "fresh_session" in p
         rec.reports_finding = watch.takes_finding(p)
+        rec.reports_health = "health" in p
         if rec.generation != generation:
             rec.generation, rec.restarts, rec.crashes, rec.retry_at = generation, 0, [], None
             rec.hung_exits, rec.resume, rec.sessions = [], False, 0
+            rec.run = rec.activity_at = None
             rec.state = rec.reason = rec.detail = None
             rec.waiting = None
             rec.exit_code = None
@@ -1785,6 +1810,8 @@ class Supervisor:
                     rec.calm()  # paused or dormant: the own check neither nudges nor ends it
                 elif not self._prompt_shown(p, mine, backend):  # no line into a prompt
                     self._idle(p, rec, mine, backend, now)
+            if rec.state == "running" and p.get("mode") != "interactive":
+                self._activity(pid, rec, target, now)
             return 0
         if mine is not None and mine.dead:
             # Dead before the watch's TERM: it ended on its own, and goes where it would have
@@ -1861,6 +1888,12 @@ class Supervisor:
         )
         if code == loop.EXIT_REVOKED:
             rec.enter(now, "failed", "agent_credential_revoked", exit_code=code, retry_at=None)
+            return
+        if code == loop.EXIT_TOOL:  # the loop ended a run whose tool call stayed open (§15.14)
+            if pid is not None:
+                self.note(pid, "a tool call stayed open past tool_call_max_minutes: "
+                               "the run was ended, resuming")  # fmt: skip
+            self._hung_exit(rec, now, code, detail="tool")
             return
         if code == loop.EXIT_HOT_LOOP:
             rec.limits_unknown = 0
@@ -2061,23 +2094,24 @@ class Supervisor:
             self.pause(TYPED_PAUSE)
         return None
 
-    def _hung_exit(self, rec: Record, now: float, code: int | None) -> None:
-        """The end of a session the idle check ended: `exited`, `hung`, `idle` (§15.7),
-        restarted after the first backoff step and resumed. These ends are counted on their
-        own and in a row: a hung session never ends quickly, so no `crash_window` would hold
-        `crash_cap` of them (one takes 40 minutes by default). `crash_cap` idle ends with no
-        `maity wait` seen in between hold the placement as `failed`, `hung`, `idle`; a wait
-        seen below the harness starts the row over."""
+    def _hung_exit(self, rec: Record, now: float, code: int | None, detail: str = "idle") -> None:
+        """The end of a session the idle check ended (`idle`), or of a supervised run whose
+        tool call stayed open past its bound (`tool`): `exited`, `hung` (§15.7), restarted
+        after the first backoff step and resumed. These ends are counted on their own and in a
+        row: a hung session never ends quickly, so no `crash_window` would hold `crash_cap` of
+        them (one takes 40 minutes by default). `crash_cap` of them with no `maity wait` seen
+        in between (for a supervised run: no run that ended on its own, `_activity`) hold the
+        placement as `failed`, `hung`; a wait seen starts the row over."""
         policy = self.cfg.limits.restart
         rec.hung_exits = [*rec.hung_exits, now]
         rec.hung_at = None
         rec.calm()
         rec.resume = True
         if len(rec.hung_exits) >= policy.crash_cap:
-            rec.enter(now, "failed", "hung", detail="idle", exit_code=code, retry_at=None)
-            self.log(f"{rec.target or 'local'}: held after {len(rec.hung_exits)} idle ends")
+            rec.enter(now, "failed", "hung", detail=detail, exit_code=code, retry_at=None)
+            self.log(f"{rec.target or 'local'}: held after {len(rec.hung_exits)} {detail} ends")
         else:
-            rec.enter(now, "exited", "hung", detail="idle", exit_code=code,
+            rec.enter(now, "exited", "hung", detail=detail, exit_code=code,
                       retry_at=now + restart.delay(policy, 0, self.rand))  # fmt: skip
 
     def _limit_exit(self, rec: Record, code: int | None, now: float, target: Target | None) -> None:
@@ -2119,10 +2153,41 @@ class Supervisor:
             path.unlink(missing_ok=True)
 
     def _limit_exit_code(self, pid: str, target: Target) -> int | None:
-        """The harness's exit code from the loop's `limit.json`. The file is on the agents'
-        side, which may have written or replaced it: a regular file only, never followed
-        through a link, at most limitread.LIMIT_BYTES, and nothing but a plain exit code taken."""
-        path, as_user = self._limit_file(pid, target), target.as_user
+        """The harness's exit code from the loop's `limit.json`, nothing but a plain exit code
+        taken."""
+        data = self._agent_json(self._limit_file(pid, target), target)
+        code = data.get("exit_code") if isinstance(data, dict) else None
+        valid = isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255
+        return code if valid else None
+
+    def _activity(self, pid: str, rec: Record, target: Target, now: float) -> None:
+        """A supervised run's activity from the loop's file (loop.Activity, §15.14), read at
+        most once per ACTIVITY_READ, for a hub whose placements carry `health`: `run` as it
+        is, `last_activity_at` moved on at most once per ACTIVITY_EVERY unless `run` changed.
+        A run that ended on its own starts the row of `hung` ends over."""
+        if not rec.reports_health or now - (rec.activity_read_at or 0.0) < ACTIVITY_READ:
+            return
+        rec.activity_read_at = now
+        assert target.agent_files is not None  # noqa: S101 - connected before a launch
+        data = self._agent_json(target.agent_files / "agents" / pid / adapters.ACTIVITY_FILE,
+                                target)  # fmt: skip
+        if not isinstance(data, dict) or data.get("run") not in ("open", "waiting"):
+            return
+        at = data.get("last_activity_at")
+        good = isinstance(at, (int, float)) and not isinstance(at, bool)
+        at = min(float(at), now) if good else None
+        if data["run"] != rec.run:
+            if data["run"] == "waiting":
+                rec.hung_exits = []
+            rec.run, rec.activity_at = data["run"], at
+        elif at is not None and (rec.activity_at is None or at - rec.activity_at >= ACTIVITY_EVERY):
+            rec.activity_at = at
+
+    def _agent_json(self, path: Path, target: Target) -> Any:
+        """A small JSON file the loop wrote on the agents' side, which may have written or
+        replaced it: a regular file only, never followed through a link, at most
+        limitread.LIMIT_BYTES; None for anything else."""
+        as_user = target.as_user
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         under = str(target.agent_files)  # the agents' directory: read from it down
         try:
@@ -2135,12 +2200,9 @@ class Supervisor:
                 raw = done.stdout if done.returncode == 0 else ""
             else:
                 raw = limitread.read(str(path), under=under) or ""
-            data = json.loads(raw)
-        except Exception:  # noqa: BLE001 - whatever the agents' side left there, no exit code
+            return json.loads(raw)
+        except Exception:  # noqa: BLE001 - whatever the agents' side left there: nothing
             return None
-        code = data.get("exit_code") if isinstance(data, dict) else None
-        valid = isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255
-        return code if valid else None
 
     # --- starting --------------------------------------------------------------------------
 
@@ -3504,6 +3566,11 @@ class Supervisor:
             "session_hint": rec.session_hint if rec.state in ("starting", "running") else None,
             # What the watch found (§15.7), once, and only to a hub that takes it.
             **({"finding": rec.finding} if rec.reports_finding and rec.finding else {}),
+            # A supervised run's activity (§15.14), only to a hub whose placements carry
+            # `health`: an older one refuses a report with a field it does not know.
+            **({"last_activity_at": stamp(rec.activity_at)} if rec.reports_health else {}),
+            **({"run": rec.run} if rec.reports_health and rec.run and rec.state == "running"
+               else {}),  # fmt: skip
         }
 
     def _report(self, desired: list[dict[str, Any]]) -> None:
@@ -3530,7 +3597,8 @@ class Supervisor:
                     # (Codex A1940): a body that replaces this one before then carries it on.
                     if "finding" in body:
                         rec.pending["finding_n"] = rec.finding_n
-                    self.note(p["id"], _state_text(rec))  # the line `changed` writes
+                    if not rec.quiet():
+                        self.note(p["id"], _state_text(rec))  # the line `changed` writes
                 if rec.pending is not None:
                     outgoing.append((p["id"], rec, rec.pending))
         if not outgoing or self.client is None:

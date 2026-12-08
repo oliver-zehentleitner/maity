@@ -20,12 +20,14 @@ within `crash_window`, with the runner's backoff between runs.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import random
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -57,6 +59,89 @@ EXIT_FOLDER = {"workspace_not_bare": 24, "workspace_in_repository": 25}
 # runs it again nor counts it: a turn that long is past `quick_exit`, so a counted retry would
 # reset the crash count and never reach the cap. The loop waits for the next event instead.
 EXIT_TURN = 26
+# One tool call stayed open past `tool_call_max_minutes` and the loop ended the run (§15.14):
+# the runner reports `exited`, `hung`, `tool` and starts the loop again, resuming the session.
+EXIT_TOOL = 27
+TOOL_CALL_MAX = 120 * 60.0  # the contract's default when the spec names none
+ACTIVITY_EVERY = 10.0  # an output line alone rewrites the activity file at most this often
+POLL = 1.0  # how often a running turn is checked against its bounds
+
+
+def _at(event: dict[str, Any], path: str) -> Any:
+    """`a.b` in a JSON object, None where it is missing."""
+    value: Any = event
+    for key in path.split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+@dataclass
+class Activity:
+    """What the loop tells the runner about its runs (§15.14), in the spec's `activity` file:
+    `run` (`open` while a run is, `waiting` while the loop waits for an event), the time of the
+    latest output line, and since when a tool call is open. A tool call is recognised only by
+    the spec's `tools` table, `{"open": [rule], "close": [rule]}`, each rule a set of dotted
+    keys a JSON output line must hold with those values; the adapter fills it only from a
+    verified run of that harness (§15.7, "Recognition"), so an empty table never opens one."""
+
+    path: str | None = None
+    tools: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    tool_max: float = TOOL_CALL_MAX
+    now: Callable[[], float] = time.time
+    run: str = "open"
+    last: float | None = None
+    tool_since: float | None = None
+    open_tools: int = 0
+    written: float = 0.0
+
+    @classmethod
+    def of(cls, spec: dict[str, Any]) -> Activity:
+        tools = spec.get("tools") if isinstance(spec.get("tools"), dict) else {}
+        bound = spec.get("tool_max")
+        good = isinstance(bound, (int, float)) and not isinstance(bound, bool) and bound > 0
+        return cls(spec.get("activity") or None, tools, float(bound) if good else TOOL_CALL_MAX)
+
+    def write(self, force: bool = False) -> None:
+        now = self.now()
+        if self.path is None or (not force and now - self.written < ACTIVITY_EVERY):
+            return
+        self.written = now
+        data = {"run": self.run, "last_activity_at": self.last, "tool_since": self.tool_since}
+        try:
+            with open(f"{self.path}.new", "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            os.replace(f"{self.path}.new", self.path)
+        except OSError:  # the runner then reads the last one, or none
+            pass
+
+    def state(self, run: str) -> None:
+        self.run, self.last, self.open_tools, self.tool_since = run, self.now(), 0, None
+        self.write(force=True)
+
+    def line(self, text: str) -> None:
+        self.last, force = self.now(), False
+        try:
+            event = json.loads(text)
+        except ValueError:
+            event = None
+        if isinstance(event, dict):
+
+            def hit(kind: str) -> bool:
+                return any(isinstance(rule, dict) and rule
+                           and all(_at(event, k) == v for k, v in rule.items())
+                           for rule in self.tools.get(kind) or [])  # fmt: skip
+
+            if hit("open"):
+                self.open_tools += 1
+                self.tool_since, force = self.tool_since or self.last, True
+            elif hit("close") and self.open_tools:
+                self.open_tools -= 1
+                if not self.open_tools:
+                    self.tool_since, force = None, True
+        self.write(force)
+
+    def overdue(self) -> bool:
+        return self.tool_since is not None and self.now() - self.tool_since >= self.tool_max
 
 
 def check_folder(folder: str) -> None:
@@ -78,6 +163,7 @@ class Loop:
     clean: bool = False  # a run of this loop ended cleanly: a later limit is not "in a row"
     log: Callable[[str], None] = lambda line: print(f"maity loop: {line}", flush=True)
     check: Callable[[str], None] = check_folder
+    activity: Activity = field(default_factory=Activity)
 
     def policy(self) -> restart.Restart:
         return restart.Restart(**self.spec["restart"])
@@ -135,7 +221,11 @@ class Loop:
             if refused is not None:
                 return refused
             started = self.now()
+            self.activity.state("open")
             code = self.run(argv, self.spec.get("env") or {})
+            if code == EXIT_TOOL:  # the runner reports it `hung`, `tool` and resumes (§15.14)
+                self.log("a tool call stayed open past its bound; the run was ended")
+                return code
             if code == 0:
                 self.clean = True
                 return None
@@ -154,12 +244,14 @@ class Loop:
             argv = self.spec["again"]
 
     def main(self) -> int:
-        stop = self.turn(self.spec["first"])
+        # After a `hung` end the runner starts the loop resuming the session (§15.14).
+        stop = self.turn(self.spec["again" if self.spec.get("resume") else "first"])
         if stop is not None:
             return stop
         handed: int | None = None  # the seq of the event the last run was started for
         failures = 0
         while True:
+            self.activity.state("waiting")
             code, out, err = self.wait()
             if code == 3:
                 continue
@@ -195,11 +287,58 @@ def _seq(out: str) -> int | None:
     return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
 
 
-def _run(argv: list[str], env: dict[str, str]) -> int:
-    return subprocess.run(argv, env={**os.environ, **env}, check=False).returncode  # noqa: S603
+def _pump(stream: Any, activity: Activity) -> None:
+    """The harness's output, stdout and stderr together, passed on to the pane line by line
+    as it came, each line noted as activity."""
+    for raw in iter(stream.readline, b""):
+        sys.stdout.buffer.write(raw)
+        sys.stdout.flush()
+        activity.line(raw.decode("utf-8", errors="replace"))
 
 
-def _run_reaped(argv: list[str], env: dict[str, str], *, timeout: float = TURN_TIMEOUT) -> int:
+def _run(argv: list[str], env: dict[str, str], *, activity: Activity | None = None) -> int:
+    """One turn in the loop's own process group. With `activity`, its output is read
+    (`_pump`) and a tool call open past its bound ends the turn: TERM, KILL after
+    REAP_GRACE, EXIT_TOOL."""
+    if activity is None:
+        return subprocess.run(argv, env={**os.environ, **env}, check=False).returncode  # noqa: S603
+    proc = subprocess.Popen(  # noqa: S603
+        argv, env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+    code = _watched(proc, activity, None)
+    if code == EXIT_TOOL:
+        proc.terminate()
+        try:
+            proc.wait(timeout=REAP_GRACE)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    return code
+
+
+def _watched(proc: subprocess.Popen[bytes], activity: Activity, timeout: float | None) -> int:
+    """Wait for the turn while `_pump` reads its output: its exit code, EXIT_TOOL when a tool
+    call stayed open past its bound, EXIT_TURN past `timeout`. Never ends the process."""
+    reader = threading.Thread(target=_pump, args=(proc.stdout, activity), daemon=True)
+    reader.start()
+    started = time.monotonic()
+    while True:
+        try:
+            code = proc.wait(timeout=POLL)
+            reader.join(timeout=1.0)  # the last lines, unless a leftover holds the pipe open
+            return code
+        except subprocess.TimeoutExpired:
+            pass
+        if activity.overdue():
+            return EXIT_TOOL
+        if timeout is not None and time.monotonic() - started >= timeout:
+            return EXIT_TURN
+
+
+def _run_reaped(
+    argv: list[str], env: dict[str, str], *, timeout: float = TURN_TIMEOUT,
+    activity: Activity | None = None,
+) -> int:  # fmt: skip
     """Run one turn in a process group of its own and end that group when the turn ends, so no
     background process the turn started (a stray `maity wait`, say) outlives it (§6.2), and so a
     harness that never terminates is still bounded.
@@ -214,10 +353,17 @@ def _run_reaped(argv: list[str], env: dict[str, str], *, timeout: float = TURN_T
     never name another session's or placement's processes (the hard safety requirement in
     cli/context/runner.md). The loop itself runs in the tmux pane's own, separate group and is
     never touched."""
-    proc = subprocess.Popen(argv, env={**os.environ, **env}, start_new_session=True)  # noqa: S603
+    piped = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT} if activity else {}
+    proc = subprocess.Popen(
+        argv, env={**os.environ, **env}, start_new_session=True, **piped
+    )  # noqa: S603
     bounded = False
     try:
-        code = proc.wait(timeout=timeout)
+        if activity is not None:
+            code = _watched(proc, activity, timeout)
+            bounded = code in (EXIT_TURN, EXIT_TOOL) and proc.poll() is None
+        else:
+            code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         bounded = True  # the harness ran past the bound: end and reap it below
         code = EXIT_TURN
@@ -316,14 +462,18 @@ def main(args: Sequence[str] | None = None) -> int:
     # to end each turn's own process group instead and bound the turn (adapters._supervised,
     # reap). A spec may lower the turn's bound with `turn_timeout`; without one the default
     # TURN_TIMEOUT applies, so the plain `_run_reaped` is used.
+    # With an `activity` file in the spec, the turn's output is read for it (Activity).
+    activity = Activity.of(spec)
+    watched = {"activity": activity} if activity.path else {}
     run: Callable[[list[str], dict[str, str]], int]
     if not spec.get("reap_process_group"):
-        run = _run
+        run = functools.partial(_run, **watched)
     elif bound := spec.get("turn_timeout"):
-        run = lambda argv, env: _run_reaped(argv, env, timeout=float(bound))  # noqa: E731
+        run = functools.partial(_run_reaped, timeout=float(bound), **watched)
     else:
-        run = _run_reaped
-    return Loop(spec, run, lambda: _wait(clone if isinstance(clone, str) else None)).main()
+        run = functools.partial(_run_reaped, **watched)
+    waits = lambda: _wait(clone if isinstance(clone, str) else None)  # noqa: E731
+    return Loop(spec, run, waits, activity=activity).main()
 
 
 if __name__ == "__main__":
