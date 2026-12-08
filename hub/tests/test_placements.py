@@ -1423,6 +1423,8 @@ def test_health_fields_take_only_their_wire_forms(
         ("42", "format"),
         ("2026-10-22", "format"),
         (True, "datetime_type"),
+        # RFC 3339 text, a day the calendar does not have: the parser's reason (§1.1).
+        ("2026-02-31T13:00:00Z", "datetime_from_date_parsing"),
         # In range as written, outside it once in UTC: never a 500 (§1.1).
         ("0001-01-01T00:00:00+02:00", "out_of_range"),
         ("0001-01-01T01:59:59.999999+02:00", "out_of_range"),

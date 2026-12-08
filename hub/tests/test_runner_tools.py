@@ -118,6 +118,8 @@ def test_a_tools_report_outside_the_closed_lists_is_invalid(
         ("42", "format"),
         ("2026-11-12", "format"),
         ("2026-11-12T06:00:00", "format"),
+        # RFC 3339 text, a day the calendar does not have: the parser's reason (§1.1).
+        ("2026-02-31T06:00:00Z", "datetime_from_date_parsing"),
         ("0001-01-01T00:00:00+02:00", "out_of_range"),
         ("9999-12-31T23:59:59-02:00", "out_of_range"),
     ],
@@ -142,11 +144,14 @@ def test_a_tools_times_keep_null_and_omission_and_are_stored_as_sent(
     client = make_client()
     hello(client, runner)
     omitted = {k: v for k, v in tool().items() if k not in ("checked_at", "updated_at")}
-    for reported in (omitted, tool(checked_at=None, updated_at=None), tool()):
+    offset = tool(checked_at="2026-12-08T10:00:00+02:00")
+    for reported in (omitted, tool(checked_at=None, updated_at=None), offset):
         answer = advertise(client, runner, with_tools(reported))
         assert answer.status_code == 200, answer.text
-    # Stored as the runner sent it, not normalised (§15.16).
-    assert owner.get(f"/runners/{runner.id}").json()["capabilities"]["tools"] == [tool()]
+    # Stored and served as the runner sent it, its offset included, not normalised (§15.16).
+    shown = owner.get(f"/runners/{runner.id}").json()["capabilities"]["tools"]
+    assert shown == [offset]
+    assert shown[0]["checked_at"] == "2026-12-08T10:00:00+02:00"
 
 
 def test_update_now_is_the_owners_for_a_tool_the_runner_updates(

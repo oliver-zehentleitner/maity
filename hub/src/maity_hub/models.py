@@ -62,8 +62,9 @@ InRange = Annotated[AwareDatetime, AfterValidator(_in_range)]
 """An aware time that converts to UTC: `out_of_range` otherwise. Its text is not checked."""
 
 Timestamp = Annotated[AwareDatetime, BeforeValidator(_rfc3339_text), AfterValidator(_in_range)]
-"""A timestamp a client sends (§1.1): RFC 3339 text with an offset (`datetime_type` for
-anything but a string, `format` for other text), and a time in the years 1 to 9999 once in UTC
+"""A runner's timestamp (§1.1): RFC 3339 text with an offset (`datetime_type` for anything but
+a string, `format` for text that is not RFC 3339; a date the calendar does not have keeps
+pydantic's reason, `datetime_from_date_parsing`), and a time in the years 1 to 9999 once in UTC
 (`out_of_range`). `Timestamp | None` takes `null`; the value itself is kept as sent."""
 
 Effort = Annotated[str, StringConstraints(pattern=r"^[a-z]{1,16}$")]

@@ -627,6 +627,7 @@ def test_hello_refuses_what_it_cannot_show_or_trust(
         ("42", "format"),
         ("2026-10-22", "format"),
         ("2026-10-22T13:00:00", "format"),
+        ("2026-02-31T13:00:00Z", "datetime_from_date_parsing"),
         ("0001-01-01T00:00:00+02:00", "out_of_range"),
         ("9999-12-31T23:59:59-02:00", "out_of_range"),
     ],
@@ -652,6 +653,10 @@ def test_a_targets_unreachable_since_keeps_null_omission_and_the_value_sent(
         plain,
         {**plain, "unreachable_since": None},
         {**plain, "reachable": False, "unreachable_since": "2026-10-22T13:00:00Z"},
+        {**plain, "reachable": False, "unreachable_since": "2026-12-08T10:00:00+02:00"},
     ):
         response = hello(make_client(), runner, capabilities={**CAPABILITIES, "targets": [target]})
         assert response.status_code == 200, response.text
+    # Stored and served as the runner sent it, its offset included, not normalised (§15.3).
+    (shown,) = owner.get(f"/runners/{runner.id}").json()["capabilities"]["targets"]
+    assert shown["unreachable_since"] == "2026-12-08T10:00:00+02:00"

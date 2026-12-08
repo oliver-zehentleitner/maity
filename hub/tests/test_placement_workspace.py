@@ -219,6 +219,7 @@ def test_what_a_workspace_report_needs(
         (42, "datetime_type"),
         ("42", "format"),
         ("2026-10-22", "format"),
+        ("2026-02-31T00:00:00Z", "datetime_from_date_parsing"),
         # In range as written, outside it once in UTC (§1.1).
         ("0001-01-01T00:00:00+02:00", "out_of_range"),
         ("9999-12-31T23:59:59-02:00", "out_of_range"),
