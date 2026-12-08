@@ -2,10 +2,13 @@
 
 - web: the fixture hub reads a list's `limit` and `cursor` as the hub's route does: a FastAPI list
   answers a bad limit with pydantic's reason (`int_parsing`, `greater_than_equal`, `less_than_equal`),
-  every bad argument at once, at its own default and maximum (memory, notifications, preference
-  versions, chat-access history, users, overview, claim requests, conversation lists and tasks); the
-  events, the ticker and the project messages answer their own `out_of_range` and `not_a_seq`; a
-  cursor the list did not give out is `cursor: invalid`, and the users are paged after the last handle.
+  together with the route's other query constraints in one answer, at its own default and maximum
+  (memory, notifications, preference versions, chat-access history, users, overview, claim requests,
+  conversation lists and tasks); the events, the ticker and the project messages answer their own
+  `out_of_range` and `not_a_seq`, before the project is looked up. A malformed offset cursor is
+  `cursor: invalid`, a well-formed numeric one is taken as given; the users are paged after the last
+  handle, and `disabled=true` lists none before the cursor is read. A limit of the fixture: a seq past
+  the browser's safe integer range is checked against the hub's maximum, but used as a rounded number.
 - web: the fixture hub's group, direct and cross-project chat messages share the hub's page: their
   arguments are checked before the chat is looked up, `after` with `before` is `before: with_after`,
   a page read back has cursor 0, an empty page read forward the start it read from and no `earlier`,

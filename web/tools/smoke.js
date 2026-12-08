@@ -7755,7 +7755,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       [P + "/conversations/cnv-0007/messages?after=1&before=9", { before: "with_after" }],
       [P + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }],
       ["/me/cross-chats/xch-0001/messages?limit=x", { limit: "int_parsing" }],
-      ["/me/cross-chats/xch-nope/messages?after=1&before=9", { before: "with_after" }]];
+      ["/me/cross-chats/xch-nope/messages?after=1&before=9", { before: "with_after" }],
+      // Round 1: a route's query constraints in one answer; disabled=false still reads the empty cursor;
+      // the ticker's since only after type, for, limit and after; an empty chat-access cursor.
+      ["/admin/users?limit=0&cursor=" + "x".repeat(65), { limit: "greater_than_equal", cursor: "string_too_long" }],
+      ["/admin/users?disabled=false&cursor=", { cursor: "invalid" }],
+      ["/me/notifications?limit=51&cursor=" + "x".repeat(513), { limit: "less_than_equal", cursor: "string_too_long" }],
+      [P + "/ticker?since=bad&type=nope&limit=x", { type: "invalid", limit: "out_of_range" }], [P + "/ticker?since=2026-01-01", { since: "invalid" }],
+      ["/me/chat-access/history?cursor=", { cursor: "invalid" }]];
     const pgWrong = [];
     for (const [p, fields] of pgBad) {
       const got = await pgSay(p);
@@ -7767,6 +7774,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const memTwo = await A.get(P + "/memory?limit=1&cursor=" + memOne.next_cursor);
     const usOne = await A.get("/admin/users?limit=1");
     const usTwo = await A.get("/admin/users?limit=1&cursor=" + encodeURIComponent(usOne.next_cursor));
+    // disabled=true is the hub's empty page before the cursor is read (admin.py:40-41).
+    const usOff = await A.get("/admin/users?disabled=true&cursor=");
+    expect(JSON.stringify(usOff) === JSON.stringify({ items: [], next_cursor: null }), "fixture hub paging: the users with disabled=true are an empty page, an empty cursor not read " + JSON.stringify(usOff));
     expect(memOne.items.length === 1 && memOne.next_cursor === "1" && memTwo.items.length === 1 && memTwo.items[0].id !== memOne.items[0].id
       && usOne.next_cursor === usOne.items[0].handle && usTwo.items.length === 1 && usTwo.items[0].handle > usOne.next_cursor,
     "fixture hub paging: memory and the users read their next page by the cursor the list gave " + JSON.stringify([memOne.next_cursor, usOne.next_cursor]));
