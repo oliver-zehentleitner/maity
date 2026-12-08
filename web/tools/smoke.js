@@ -7829,6 +7829,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       'invalid:{"store":"literal_error","deleted":"bool_parsing"}', 'invalid:{"wait":"not_a_number"}', 'invalid:{"observed":"bool_parsing","limit":"less_than_equal"}',
       'invalid:{"sort":"unknown"}', "ok"]),
     "fixture hub: a known project's lists refuse their declared query together, each field with pydantic's reason " + JSON.stringify(knSay));
+    // Round 2: closed_after is a whole datetime, its date in the calendar and its time on the clock, still one
+    // answer with every bad field; a leap day stands.
+    const dtSay = [await pgSay(P + "/tasks?closed_after=2026-02-31T00:00:00Z"), await pgSay(P + "/tasks?closed_after=2026-01-01T25:61:00Z&order=nope"),
+      await pgSay(P + "/tasks?status=done&closed_after=2028-02-29T23:59:59Z")];
+    expect(JSON.stringify(dtSay) === JSON.stringify(['invalid:{"closed_after":"datetime_from_date_parsing"}',
+      'invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error"}', "ok"]),
+    "fixture hub: an impossible date or clock in closed_after is refused, beside a bad order in one answer " + JSON.stringify(dtSay));
+    // observed is the bool the hub types: TRUE and yes are true, in the page and in its cursor's scope.
+    const obPage = async (v) => { const r = await A.get(P + "/conversations?limit=1&observed=" + v); return r.items.map((c) => c.id).join(",") + "|" + r.next_cursor; };
+    const obSay = [await obPage("true"), await obPage("TRUE"), await obPage("yes")];
+    expect(obSay[0] === obSay[1] && obSay[0] === obSay[2] && !obSay[0].endsWith("|null"),
+      "fixture hub: observed=TRUE and observed=yes read as true, the page and its cursor as for true " + JSON.stringify(obSay));
     // A page and the next by its cursor: memory by an offset the list gave out, the users by the last handle (admin.py:44-47).
     const memOne = await A.get(P + "/memory?limit=1");
     const memTwo = await A.get(P + "/memory?limit=1&cursor=" + memOne.next_cursor);
@@ -21742,6 +21754,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("memory-deleted").checked = true; byId("memory-deleted").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
     expect(mmText().includes("because: out of date") && !mmText().includes("The probe needs"), "memory: its row says who and why, the text is gone");
     byId("memory-deleted").checked = false; byId("memory-deleted").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    // deleted is the bool the hub types (memory.py:243): yes and TRUE list the deleted entry as true does, no as false.
+    const mmIds = async (v) => (await mmGet("/projects/maintainer/maity/memory?deleted=" + v)).items.map((e) => e.id).join(",");
+    const mmBool = [await mmIds("yes"), await mmIds("TRUE"), await mmIds("true"), await mmIds("no"), await mmIds("false")];
+    expect(mmBool[0] === mmBool[2] && mmBool[1] === mmBool[2] && mmBool[3] === mmBool[4] && mmBool[2] !== mmBool[4] && mmBool[2].includes("mem-1"),
+      "memory: deleted=yes and deleted=TRUE read as true, deleted=no as false " + JSON.stringify(mmBool));
     // A failed read after a change leaves no old entries under the new filter (c47w on #1026).
     win.Maity.api.get = (p, o) => (/\/memory\?/.test(p) ? Promise.reject(new win.Maity.api.ApiError("nope", 500, p, "x", {})) : mmGet(p, o));
     byId("memory-store").value = "community"; byId("memory-store").dispatch("change"); for (let k = 0; k < 4; k++) await tick();

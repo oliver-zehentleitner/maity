@@ -2325,7 +2325,7 @@ window.Maity = window.Maity || {};
   }
   // The cursor carries the band (§1.4). Its scope names this order
   // (`bands=pinned-top`), so a cursor from the earlier order is refused.
-  const bandScope = (query, across) => "bands=" + BAND_ORDER + "&observed=" + (query.get("observed") === "true" ? "true" : "false") + (across ? "&me=true" : "");
+  const bandScope = (query, across) => "bands=" + BAND_ORDER + "&observed=" + (laxTrue(query.get("observed")) ? "true" : "false") + (across ? "&me=true" : "");
   const cursorText = (activity, position, scope) => btoa(JSON.stringify([activity, position, scope])).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   function cursorParts(text, scope, path) {
     let parsed = null;
@@ -2368,10 +2368,20 @@ window.Maity = window.Maity || {};
   }
   // A route's declared query in its order, every bad one in one 400 with pydantic's type (errors.py:364-371):
   // { int: [default, ge, le] } as readInts, a list of words a Literal (literal_error), "bool" pydantic's lax
-  // words (bool_parsing), "datetime" the fixture's canonical form, a date with an optional time and zone
-  // (else datetime_from_date_parsing), { min, max } a text's length in code points (string_too_short/long).
+  // words (bool_parsing; the value is the bool it names), "datetime" the fixture's canonical form, a date
+  // with an optional time and zone, each part in its calendar's and clock's range (else
+  // datetime_from_date_parsing, as pydantic's lax path answers once the date fallback fails too),
+  // { min, max } a text's length in code points (string_too_short/long).
   const PYDANTIC_BOOL = ["0", "off", "f", "false", "n", "no", "1", "on", "t", "true", "y", "yes"];
-  const QUERY_DATETIME = /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$/;
+  const laxTrue = (raw) => ["1", "on", "t", "true", "y", "yes"].includes(String(raw).toLowerCase());
+  const QUERY_DATETIME = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[Zz]|[+-](\d{2}):?(\d{2}))?)?$/;
+  function queryDatetime(raw) {
+    const d = QUERY_DATETIME.exec(raw);
+    if (!d) return false;
+    const [y, mo, day, h, mi, s, oh, om] = d.slice(1).map((x) => Number(x || 0));
+    const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return mo >= 1 && mo <= 12 && day >= 1 && day <= days[mo - 1] && h <= 23 && mi <= 59 && s <= 59 && oh <= 23 && om <= 59;
+  }
   function queryArgs(query, path, spec) {
     const fields = {};
     const out = {};
@@ -2382,9 +2392,10 @@ window.Maity = window.Maity || {};
       const n = [...raw].length;
       const bad = Array.isArray(rule) ? !rule.includes(raw) && "literal_error"
         : rule === "bool" ? !PYDANTIC_BOOL.includes(raw.toLowerCase()) && "bool_parsing"
-          : rule === "datetime" ? (!QUERY_DATETIME.test(raw) || Number.isNaN(Date.parse(raw.slice(0, 10)))) && "datetime_from_date_parsing"
+          : rule === "datetime" ? !queryDatetime(raw) && "datetime_from_date_parsing"
             : n < rule.min ? "string_too_short" : n > rule.max && "string_too_long";
       if (bad) fields[name] = bad;
+      else if (rule === "bool") out[name] = laxTrue(raw);
     });
     refuseFields(fields, path);
     return out;
@@ -2499,7 +2510,7 @@ window.Maity = window.Maity || {};
       };
     });
     const groups = Object.values(groupChats(m[1])).map((g) => groupItem(m[1], g, path)).filter(Boolean)
-      .filter((g) => g.access === "participant" || query.get("observed") === "true")
+      .filter((g) => g.access === "participant" || laxTrue(query.get("observed")))
       .map((g) => {
         const c = groupChats(m[1])[g.id];
         const win = windowOf(c, me().member.id);
@@ -3374,7 +3385,7 @@ window.Maity = window.Maity || {};
     ["GET", /^\/projects\/([^/]+)\/memory$/, (m, body, path, query) => {
       // memory.py:239-244: store, role, q, deleted and limit (50, 1 to 200), then the membership; a cursor
       // the list gave out.
-      const { limit } = queryArgs(query, path, { store: ["team", "role", "community"], role: { min: 0, max: 24 },
+      const { limit, deleted } = queryArgs(query, path, { store: ["team", "role", "community"], role: { min: 0, max: 24 },
         q: { min: 1, max: 200 }, deleted: "bool", limit: { int: [50, 1, 200] } });
       unresolvedGone(m[1], path);
       const start = offsetCursor(query, path);
@@ -3383,7 +3394,7 @@ window.Maity = window.Maity || {};
         && (!query.get("member_id") || e.member_id === query.get("member_id"))
         && (!query.get("role") || e.role === query.get("role"))
         && (!q || (e.text || "").toLowerCase().includes(q) || e.tags.includes(q))
-        && (query.get("deleted") === "true" || !e.deleted)).slice().reverse();
+        && (deleted || !e.deleted)).slice().reverse();
       return { items: items.slice(start, start + limit), next_cursor: start + limit < items.length ? String(start + limit) : null };
     }],
     ["POST", /^\/projects\/([^/]+)\/memory$/, (m, body, path) => {
