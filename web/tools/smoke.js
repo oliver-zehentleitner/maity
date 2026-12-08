@@ -8138,14 +8138,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "ok|pending|removed|withdrawn", "ok|pending|withdrawn|withdrawn", "runner_revoked|pending|active|open"]),
         "fixture hub scopes: a proposal's consent settles the placement on go, no and withdrawal, a deletion and the owner's stop withdraw it, a go on a revoked runner leaves both open " + JSON.stringify(outcomes));
       // On an existing placement: an agent without agents:propose sees only its own, in the list too (_visible on
-      // every row, :366); a proposer restarting a proposal still open is approval_pending (plc-0004, req-0012),
-      // after the rejoin check (:1153-1158).
+      // every row, :366); a proposer restarting a proposal still open is approval_pending, after the rejoin
+      // check (:1153-1158). The proposal is one of the block's own on scope-box, its consent request open:
+      // the seeded plc-0004's req-0012 is answered by the inbox cases at the start, and home-laptop is gone.
       await probe("stopping another's placement", "coderAgent", () => A.patch(P + "/placements/plc-0002", { desired: "stopped" }), "not_found");
       const listed = (who) => as(who, () => A.get(P + "/placements").then((x) => { throw { code: x.items.some((p) => p.id === "plc-0002") ? "listed" : "unlisted" }; }));
       const listedTo = [await listed("coderAgent"), await listed("opsAgent")].join("|");
       expect(listedTo === "unlisted|listed", "fixture hub scopes: another's placement is listed to a proposer, not to an agent without agents:propose " + listedTo);
-      await probe("restarting a placement whose proposal is open", "opsAgent", () => A.post(P + "/placements/plc-0004/restart", {}), "approval_pending");
-      await probe("restarting a placement whose proposal is open with a rejoin and no revocation", "opsAgent", () => A.post(P + "/placements/plc-0004/restart", { rejoin: true }), "invalid");
+      placementsFx.items.length = placedWas;
+      const pendingPl = await as("opsAgent", () => propose()().then((x) => { throw { code: x.id }; }));
+      await probe("restarting a placement whose proposal is open", "opsAgent", () => A.post(P + "/placements/" + pendingPl + "/restart", {}), "approval_pending");
+      await probe("restarting a placement whose proposal is open with a rejoin and no revocation", "opsAgent", () => A.post(P + "/placements/" + pendingPl + "/restart", { rejoin: true }), "invalid");
+      placementsFx.items.length = placedWas;
       // A start needs an open project, then a live runner (_require_open, _require_live, :1077-1078, :1159-1160),
       // checked before anything is written.
       const plc1 = placementsFx.items.find((x) => x.id === "plc-0001");
