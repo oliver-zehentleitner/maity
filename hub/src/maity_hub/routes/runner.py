@@ -18,7 +18,6 @@ from typing import Annotated, Any, Literal, get_args
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import (
-    AwareDatetime,
     Field,
     StringConstraints,
     ValidationInfo,
@@ -54,10 +53,9 @@ from maity_hub.db import retrying
 from maity_hub.deps import RunnerCaller, engine_of, settings_of, wait_of
 from maity_hub.errors import ApiError, hub_revoked_reason, invalid, not_found
 from maity_hub.ids import new_id
-from maity_hub.models import Effort, Strict
+from maity_hub.models import Effort, Strict, Timestamp
 from maity_hub.routes.events import FALLBACK_SECONDS, answer, parse_after, parse_limit
 from maity_hub.routes.joins import admission_holds, join_link, outside_origin
-from maity_hub.routes.limit import RFC3339
 from maity_hub.runners import (
     event_project_ids,
     listening_key,
@@ -104,7 +102,8 @@ class Target(Strict):
     max_agents: int = Field(ge=0, le=10_000)
     running: int = Field(ge=0, le=10_000)
     reachable: bool
-    unreachable_since: AwareDatetime | None = None
+    # Stored and served as the runner sent it, as every capability is (§15.3).
+    unreachable_since: Timestamp | None = None
     isolation: Isolation
 
 
@@ -163,8 +162,8 @@ class Tool(Strict):
     latest: Text | None = None
     state: ToolState
     reason: ToolReason | None = None
-    checked_at: AwareDatetime | None = None
-    updated_at: AwareDatetime | None = None
+    checked_at: Timestamp | None = None
+    updated_at: Timestamp | None = None
     sessions_on_older: int = Field(ge=0, le=10_000)
     # The request's `requested_at` exactly as the runner read it: a string, never parsed,
     # so no clock of the runner's is compared with the hub's.
@@ -525,12 +524,13 @@ class Status(Strict):
     restarts: int = Field(ge=0, le=2**31 - 1)
     # Fresh sessions of the generation (§15.7); a runner from before it sends none.
     sessions: int | None = Field(default=None, ge=0, le=2**31 - 1)
-    retry_at: AwareDatetime | None = None
+    retry_at: Timestamp | None = None
     crash_count: int | None = Field(default=None, ge=0, le=2**31 - 1)
     crash_window_seconds: int | None = Field(default=None, ge=0, le=2**31 - 1)
-    deadline_at: AwareDatetime | None = None
+    deadline_at: Timestamp | None = None
     target: Name
-    since: AwareDatetime
+    # Required: `null` is `datetime_type`, as for a field without `null`.
+    since: Timestamp
     session_hint: Text | None = None
     # With `capacity` only; a runner from before it sends none (§15.7).
     quota: Quota | None = None
@@ -538,21 +538,9 @@ class Status(Strict):
     # names the contract's codes; a runner from before it sends none.
     finding: Any = None
     # Placement health (§15.7, §15.14); a runner from before it sends none of them.
-    last_activity_at: AwareDatetime | None = None
+    last_activity_at: Timestamp | None = None
     run: Literal["open", "waiting"] | None = None
     nudge: NudgeOutcome | None = None
-
-    @field_validator("since", "retry_at", "deadline_at", "last_activity_at", mode="before")
-    @classmethod
-    def _timestamp_text(cls, value: Any) -> Any:
-        """An RFC 3339 string (§1, §15.7): its text is checked before pydantic reads it, which
-        would take a number or a numeric string ("42") as seconds since 1970. `null` is left to
-        the field's own type: valid where it is optional, refused for `since`."""
-        if value is not None and not isinstance(value, str):
-            raise PydanticCustomError("datetime_type", "a timestamp is an RFC 3339 string")
-        if value is not None and not RFC3339.fullmatch(value):
-            raise PydanticCustomError("format", "a timestamp is RFC 3339 with an offset")
-        return value
 
     @field_validator("run", "nudge", mode="before")
     @classmethod
@@ -685,8 +673,8 @@ class WorkspaceReport(Strict):
     reason: str | None = None
     unsaved: int | None = Field(default=None, ge=0, le=2**31 - 1)
     size_bytes: int | None = Field(default=None, ge=0, le=2**63 - 1)
-    removes_at: AwareDatetime | None = None
-    remove_requested_at: AwareDatetime | None = None
+    removes_at: Timestamp | None = None
+    remove_requested_at: Timestamp | None = None
 
 
 def _check_workspace(body: WorkspaceReport) -> None:

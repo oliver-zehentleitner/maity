@@ -91,7 +91,23 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   read and uploaded, §8.7). The HTML rendering of the join page is
   documentation with links; it has no form and performs no call (§3.2).
 - Timestamps are RFC 3339 in UTC with a `Z` suffix and second precision:
-  `2026-10-21T13:41:10Z`. Durations are integer seconds.
+  `2026-10-21T13:41:10Z`. Durations are integer seconds. These inputs may
+  carry another offset: a runner's `since`, `retry_at`, `deadline_at` and
+  `last_activity_at` (§15.7), a target's `unreachable_since`, a tool's
+  `checked_at` and `updated_at` (§15.8, §15.16), and the workspace
+  report's `removes_at` and `remove_requested_at` (§15.8). They are RFC
+  3339 text: anything but a string is `datetime_type`, text that is not
+  RFC 3339 with an offset `format`, and a date the calendar does not have
+  (`2026-02-31T00:00:00Z`) is refused with the parser's reason,
+  `datetime_from_date_parsing`. One of them, `POST /me/limit`'s `until`
+  (§6.12) or a maintenance window's `from` and `until` (§16.12) that falls
+  outside the years 0001 to 9999 once converted to UTC
+  (`0001-01-01T00:00:00+02:00`, `9999-12-31T23:59:59-02:00`) is `invalid`
+  with `details.fields.<field>: "out_of_range"` (§1.3). Other inputs keep
+  their own rules: a finding's `seen_at` and `log[].at` stay UTC with `Z`
+  and whole seconds, else `invalid` (§15.7), and the `closed_after`
+  query, a project absence's `until` and the ticker's `since` (§17.9)
+  have no range check yet.
 - Identifiers are opaque strings chosen by the hub. Examples in this
   document use a readable prefix (`agt-b`, `tsk-0004`, `req-0012`,
   `rel-0001`, `crd-b-0003`, `ses-b-0003`); clients never parse them.

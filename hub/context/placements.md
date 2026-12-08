@@ -1225,3 +1225,64 @@ want. A jump counts at most six rows, all a flag needs.
   hub for a while would never flag.
 - Keeping the rows at a clearing: the flag would come back with the
   next start (above).
+
+## A runner's typed timestamps are RFC 3339 text and a time in the years 1 to 9999 once in UTC, checked by one shared type
+
+**Id:** 6875bfbc-e3af-4882-8a99-97ba69753d37
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-abr1bpa64717 (the follow-up of the review of PR #2549, which had added the text check to `Status` after PR #2548); the plan and the lead's rulings on it, seq 297009; `models.Timestamp`, `models.InRange`, `models.in_utc`; docs/api.md §1.1, §1.3, §15.7, §15.8, §15.16
+**Revisit when:** a runner's capability timestamps are served in UTC rather than as sent, the hub stores a time outside the database's documented range (MariaDB `DATETIME` from year 1000) and an engine refuses it, or `closed_after`, an absence's `until` and the ticker's `since` get the same range check (a follow-up)
+
+Nine timestamps a runner sends are a `models.Timestamp`: `Status`
+(`since`, `retry_at`, `deadline_at`, `last_activity_at`), a target's
+`unreachable_since`, a tool's `checked_at` and `updated_at`, and the
+workspace report's `removes_at` and `remove_requested_at`. Its text is
+checked before pydantic reads it: anything but a string is
+`datetime_type`, text that is not RFC 3339 with an offset is `format`.
+A date the calendar does not have (`2026-02-31`) passes that lexical
+check and keeps pydantic's reason, `datetime_from_date_parsing`. After
+the read, a time that does not convert to UTC is `out_of_range`. The rule
+covers these nine typed inputs only: a finding's times (`finding.seen_at`,
+its `log[].at`) keep their own check, UTC with `Z` and whole seconds
+(`placements._timestamp`), and stay `invalid` there.
+`null` and omission stay as each field had them. `POST /me/limit` checks
+its `until` with the same helper (`in_utc`), and the maintenance window's
+`from` and `until` take the range check only (`InRange`). The value is
+kept as sent: `Status` and the workspace report store it in UTC as
+before, a target's and a tool's are stored and served as the runner sent
+them.
+
+**Reason:** pydantic reads a number or a numeric string such as `"42"`
+as seconds since 1970, and the hub then stored 1970-01-01T00:00:42Z. A
+time such as `0001-01-01T00:00:00+02:00` or `9999-12-31T23:59:59-02:00`
+is in range as written, passes the pattern and `AwareDatetime`, and
+raises `OverflowError` where the hub first converts it: in
+`clock.rfc3339` for a status report, in the database column for a
+workspace date and a maintenance window, in `parse_until` for a limit.
+That was a 500, which tells the runner nothing. The check calls the same
+`astimezone` that failed, so the bound is exact. One type keeps the rule
+in one place for every model that takes a time. Every runner sender, on
+main and in the released 0.1.0 and 0.1.1, formats through
+`maity.stamp.stamp` (`YYYY-MM-DDTHH:MM:SSZ`) or sends `null`, so none is
+refused. Taking the years 1 to 999 meant serving them: `clock.rfc3339`
+formats with `isoformat`, since glibc's `strftime("%Y")` writes year 500
+as `500`, which the year-500 test found.
+
+**Rejected alternatives:**
+- Catching `OverflowError` in `clock.rfc3339`: too late, and the
+  database column's conversion fails apart from it.
+- A narrower range, from year 1000, to fit MariaDB's documented
+  `DATETIME`: the lead kept the years 1 to 9999. A test stores a
+  workspace date in year 500 and reads it back on every engine; MariaDB
+  runs it on main after the merge (hub-mariadb tests only commits of
+  main), and if it fails there, workspace dates get a bound at year 1000
+  with `out_of_range` as an immediate follow-up.
+- The text check on the maintenance window too: it would change what an
+  admin route took before (a number), which the card did not ask.
+- Normalising a target's and a tool's times to UTC: a change of the
+  served shape; every sender already sends `Z`.
+- Mapping a calendar error to `format` as well: a second parse in the
+  shared type, and a change of the reason #2549 already served; the
+  contract names the parser's reason instead (§1.1).

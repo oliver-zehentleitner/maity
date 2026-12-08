@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import re
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -16,16 +15,11 @@ from maity_hub import tables as t
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import invalid
-from maity_hub.models import Strict
+from maity_hub.models import OUT_OF_RANGE, RFC3339, Strict, in_utc
 from maity_hub.routes.me import human_body
 from maity_hub.routes.members import members_outcome
 
 router = APIRouter()
-
-# RFC 3339 with its offset: a time without one is never read as some local time.
-RFC3339 = re.compile(
-    r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([Zz]|[+-]\d{2}:\d{2})", re.ASCII
-)
 
 
 class LimitIn(Strict):
@@ -38,14 +32,17 @@ class LimitIn(Strict):
 
 
 def parse_until(text: str) -> datetime:
-    """`until` as an aware UTC moment, `invalid` with `format`, `past` or `too_far`."""
+    """`until` as an aware UTC moment, `invalid` with `format`, `out_of_range` (outside the
+    years 1 to 9999 once in UTC, `models.in_utc`), `past` or `too_far`."""
     if not RFC3339.fullmatch(text):
         raise invalid({"until": "format"}, "until must be RFC 3339 with an offset")
     try:
-        moment = datetime.fromisoformat(text.upper().replace("Z", "+00:00"))
+        written = datetime.fromisoformat(text.upper().replace("Z", "+00:00"))
     except ValueError:
         raise invalid({"until": "format"}, "until must be RFC 3339 with an offset") from None
-    moment = moment.astimezone(UTC)
+    moment = in_utc(written)
+    if moment is None:
+        raise invalid({"until": "out_of_range"}, OUT_OF_RANGE)
     now = clock.now()
     if moment <= now:
         raise invalid({"until": "past"})
