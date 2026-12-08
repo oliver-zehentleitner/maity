@@ -268,6 +268,11 @@ window.Maity = window.Maity || {};
   // then 404 where they first read the project. Every other route answers 404 here, as before.
   const UNRESOLVED = "\u0000unresolved";
   const ARGUED = /^\/projects\/[^/]+\/(memory|overview|tasks|claim-requests|events|ticker|messages|conversations\/[^/]+\/messages)$/;
+  // A list that reads no project file of its own (memory, a group chat's messages): 404 for UNRESOLVED
+  // only, so a known project's fixture without project.json (guestlab's read-along) answers as before.
+  function unresolvedGone(slug, path) {
+    if (slug === UNRESOLVED) fail(404, "not_found", "Not found", path);
+  }
   function namespaced(path, fullPath, method) {
     const m = /^\/projects\/([^/]+)(?:\/([^/]+))?(\/.*)?$/.exec(path);
     if (!m) return path;
@@ -3342,7 +3347,7 @@ window.Maity = window.Maity || {};
     ["GET", /^\/projects\/([^/]+)\/memory$/, (m, body, path, query) => {
       // memory.py:244-245: limit 50, 1 to 200, then the membership; a cursor the list gave out.
       const limit = pageLimit(query, path);
-      project(m[1], path);
+      unresolvedGone(m[1], path);
       const start = offsetCursor(query, path);
       const q = (query.get("q") || "").toLowerCase();
       const items = mockMemory.filter((e) => (!query.get("store") || e.store === query.get("store"))
@@ -7445,7 +7450,7 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/projects\/([^/]+)\/conversations\/(cnv-[^/]+)\/messages$/, (m, body, path, query) => {
       const args = messageArgs(query, path); // conversations.py:941-946
-      project(m[1], path);
+      unresolvedGone(m[1], path);
       const c = groupChat(m[1], m[2], path);
       const item = groupItem(m[1], c, path);
       if (!item) fail(404, "not_found", "Not found", path);
