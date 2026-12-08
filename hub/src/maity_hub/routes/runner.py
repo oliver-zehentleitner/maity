@@ -542,11 +542,12 @@ class Status(Strict):
     run: Literal["open", "waiting"] | None = None
     nudge: NudgeOutcome | None = None
 
-    @field_validator("last_activity_at", mode="before")
+    @field_validator("since", "retry_at", "deadline_at", "last_activity_at", mode="before")
     @classmethod
     def _timestamp_text(cls, value: Any) -> Any:
-        """An RFC 3339 string or `null` (§1, §15.7): its text is checked before pydantic reads
-        it, which would take a number or a numeric string ("42") as seconds since 1970."""
+        """An RFC 3339 string (§1, §15.7): its text is checked before pydantic reads it, which
+        would take a number or a numeric string ("42") as seconds since 1970. `null` is left to
+        the field's own type: valid where it is optional, refused for `since`."""
         if value is not None and not isinstance(value, str):
             raise PydanticCustomError("datetime_type", "a timestamp is an RFC 3339 string")
         if value is not None and not RFC3339.fullmatch(value):
