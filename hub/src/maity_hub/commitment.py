@@ -8,13 +8,12 @@ The clock starts with its first resume while the policy is `required` and fixes
 from __future__ import annotations
 
 import logging
-import threading
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, Engine, select, update
 
-from maity_hub import clock, instances, maintenance, namespace, policy, worker_runs
+from maity_hub import clock, instances, namespace, policy, worker_runs
 from maity_hub import tables as t
 from maity_hub.events import emit, lock_project, transaction
 from maity_hub.plain_text import plain_line
@@ -274,31 +273,16 @@ def sweep(engine: Engine) -> None:
             reconcile(conn, lock_project(conn, project_id))
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs `sweep` in the background (§6.23: the hub's periodic worker, once a minute)."""
 
+    claim_name, thread_name, logger = "commitment", "maity-commitment", log
+    failed = "the commitment sweep failed"
+    skip_in_window = True
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval  # read now: tests set it
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-commitment", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # nobody can answer during a window; it decides after (§16.12)
-                with worker_runs.claim(self.engine, "commitment", self.interval) as held:
-                    if held is not None:
-                        sweep(self.engine)
-            except Exception:
-                log.exception("the commitment sweep failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        sweep(self.engine)

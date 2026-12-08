@@ -22,7 +22,6 @@ other: no runner reports its stop.
 from __future__ import annotations
 
 import logging
-import threading
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -34,7 +33,6 @@ from maity_hub import (
     events,
     instances,
     listening,
-    maintenance,
     runner_revoke,
     worker_runs,
 )
@@ -337,59 +335,44 @@ def sweep(engine: Engine) -> None:
             log.exception("the not-listening check of %s failed", session_id)
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs `sweep` every minute (§5.3), then the lease expiry's `claim_expired` (§6.5) and
     the group chats' unread nudge (§9.2)."""
 
+    claim_name, thread_name, logger = "not-listening", "maity-not-listening", log
+    failed = "the not-listening sweep failed"
+    skip_in_window = True
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-not-listening", daemon=True)
-        self._thread.start()
+    def step(self, held: worker_runs.Claim) -> None:
+        from maity_hub import chat_gate, chat_unread, holder_stalled
 
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
+        # Each step its own try: a failure in one does not skip the others.
+        try:
+            sweep(self.engine)
+        except Exception:
+            log.exception("the not-listening sweep failed")
 
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # nobody can answer during a window; it decides after (§16.12)
-                with worker_runs.claim(self.engine, "not-listening", self.interval) as held:
-                    if held is not None:
-                        from maity_hub import chat_gate, chat_unread, holder_stalled
+        try:
+            holder_stalled.expire(self.engine)  # `claim_expired` (§6.5)
+        except Exception:
+            log.exception("the lease expiry failed")
+        try:
+            # An outsider's waiting claim requests: the hub's declines and
+            # the lapse (§6.5).
+            from maity_hub import claim_requests
 
-                        # Each step its own try: a failure in one does not skip the others.
-                        try:
-                            sweep(self.engine)
-                        except Exception:
-                            log.exception("the not-listening sweep failed")
-
-                        try:
-                            holder_stalled.expire(self.engine)  # `claim_expired` (§6.5)
-                        except Exception:
-                            log.exception("the lease expiry failed")
-                        try:
-                            # An outsider's waiting claim requests: the hub's declines and
-                            # the lapse (§6.5).
-                            from maity_hub import claim_requests
-
-                            claim_requests.sweep(self.engine)
-                        except Exception:
-                            log.exception("the claim request pass failed")
-                        try:
-                            chat_unread.sweep(self.engine)  # the unread nudge (§9.2)
-                        except Exception:
-                            log.exception("the unread nudge's sweep failed")
-                        try:
-                            chat_gate.sweep(self.engine)  # an allow entry's `until` (§9.6)
-                        except Exception:
-                            log.exception("the chat access sweep failed")
-            except Exception:
-                log.exception("the not-listening sweep failed")
+            claim_requests.sweep(self.engine)
+        except Exception:
+            log.exception("the claim request pass failed")
+        try:
+            chat_unread.sweep(self.engine)  # the unread nudge (§9.2)
+        except Exception:
+            log.exception("the unread nudge's sweep failed")
+        try:
+            chat_gate.sweep(self.engine)  # an allow entry's `until` (§9.6)
+        except Exception:
+            log.exception("the chat access sweep failed")

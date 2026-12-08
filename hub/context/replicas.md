@@ -564,6 +564,49 @@ within the interval the probe's first sweep is refused like any other. The diges
 `latest()` was already in place when this was built (`reconcile` takes it); only the presence
 insert changed.
 
+## One SweepWorker for the claimed background loops; each module keeps its step and two flags
+
+**Id:** 74de280c-1bca-49d1-9727-69d1bfa0432c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the clean-up card tsk-dzpzpn5xrm5j (from the audit tsk-hgnbapyw7hnh), item 1; the seventeen copied `Worker` loops on `main` at `faf9dbf1`
+**See:** replicas.md#each-workers-pass-is-claimed-once-per-interval-in-a-shared-row-whichever-pod-is-first — 24489a9c-6035-41d0-9236-9eb0e04fc902 — as of 2026-12-08
+**Revisit when:** a worker needs a loop shape the base cannot express with `every`, `tick` or `step`, or every sweep is decided to wait out a maintenance window (or to get the stop event)
+
+Seventeen modules had the same thread loop around `worker_runs.claim`: thread name, `Event`,
+`join`, `while not stop.wait(interval)`, the claim, `log.exception`. They now subclass
+`worker_runs.SweepWorker` and keep only their claim name, thread name, failure line, logger and
+`step`. Two choices that had drifted between the copies are class flags, set per worker to what
+its copy did, not unified: `skip_in_window` (nine wait out a maintenance window) and `pass_stop`
+(seven hand the stop event to the claim, so a long pass can stop and renew its lease). The join
+timeout stays per worker (25 s mail, 10 s notification mail, 5 s the rest). A test table in
+`test_worker_runs.py` pins every worker's names, flags and logger.
+
+Workers whose loop does more than one claimed pass override a hook instead of the loop: the
+attachments sweep reads its module constant at every tick (`every`); the public pages and the
+public snapshot start no thread without public pages (`start`), and the public pages prepare once
+before the loop (`_run`); the jour fixe runs the redactions after the pass and the mail outbox
+the hourly prune (`tick`, after `super().tick()`; the jour fixe skips its redactions when a window
+skipped the pass, as its `continue` did); the digest keeps its own `tick`, since its hour check
+comes before the window check and its claim is for half an hour, not its tick. `probe.Worker` stays
+as it is: a job queue plus named passes, not one claimed step.
+
+**Reason:** the copies had already drifted on the two flags without a recorded reason; one loop
+makes each choice a visible line per worker and a later change (every sweep with the stop event,
+or every sweep waiting out a window) one edit. Keeping each worker's flags as they were keeps the
+change behaviour-neutral, so the decision on unifying them stays separate.
+
+**Rejected alternatives:**
+- **A function `SweepWorker(engine, name, interval, step, *, thread_name, skip_in_window,
+  pass_stop)` that each module builds:** the card's first sketch; it would change every
+  module's `Worker` from a class to a factory, and app.py, the tests that build `Worker(...)`
+  with their own arguments and the hooks above (prepare, prune, redactions) fit a subclass better.
+- **Unify the flags now (every sweep waits out a window and gets the stop event):** a behaviour
+  change per worker that the card asks to decide per worker; left to a card of its own.
+- **Move probe onto it too:** its loop is a job queue with several named passes and `stopping`
+  rather than one step per tick; forcing it in would need more hooks than it saves.
+
 ## The forge budget is shared; forge caches stay per pod
 
 **Id:** 83da2bfa-ee4b-4f35-bfe7-d12d7780f575

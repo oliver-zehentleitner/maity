@@ -8,7 +8,6 @@ import hashlib
 import logging
 import math
 import re
-import threading
 import time
 import unicodedata
 from collections.abc import Sequence
@@ -566,36 +565,26 @@ def sweep(
     return done
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs the sweep in the background, one thread per process, when a store is set."""
 
+    claim_name, thread_name, logger = "attachments", "maity-attachments", log
+    failed = "the attachment sweep failed"
+    pass_stop = True
+
     def __init__(self, engine: Engine, store: attachment_store.BlobStore) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.store = store
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-attachments", daemon=True)
-        self._thread.start()
+    def every(self) -> float:
+        return SWEEP_EVERY  # read at every tick, as before: tests set it on a running worker
 
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(SWEEP_EVERY):
-            try:
-                with worker_runs.claim(self.engine, "attachments", SWEEP_EVERY, self._stop) as held:
-                    if held is not None:
-                        done = sweep(self.engine, self.store, held)
-                        # One line per pass, also when nothing went: the proof the sweep runs.
-                        log.info(
-                            "the attachment sweep removed %d expired, %d tombstoned, %d orphans",
-                            done["expired"],
-                            done["tombstoned"],
-                            done["orphans"],
-                        )
-            except Exception:
-                log.exception("the attachment sweep failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        done = sweep(self.engine, self.store, held)
+        # One line per pass, also when nothing went: the proof the sweep runs.
+        log.info(
+            "the attachment sweep removed %d expired, %d tombstoned, %d orphans",
+            done["expired"],
+            done["tombstoned"],
+            done["orphans"],
+        )

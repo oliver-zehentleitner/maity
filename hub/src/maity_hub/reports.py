@@ -11,7 +11,6 @@ open, at most 90 days, and is emptied 90 days after the report closed.
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
@@ -806,31 +805,16 @@ def _withdraw_requests(conn: Connection, report_ids: list[str], reason: str) -> 
         withdraw_report_request(conn, report_id, reason)
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs `expire` in the background, so retention holds whether anyone looks or not."""
 
+    claim_name, thread_name, logger = "reports", "maity-reports", log
+    failed = "the abuse report retention sweep failed"
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-reports", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(self.engine, "reports", self.interval) as held:
-                    if held is None:
-                        continue
-                    with self.engine.begin() as conn:
-                        expire(conn)
-            except Exception:
-                log.exception("the abuse report retention sweep failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        with self.engine.begin() as conn:
+            expire(conn)

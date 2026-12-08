@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -649,8 +648,13 @@ def _password_mail(
     )
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Builds notification mail in the background, once a minute."""
+
+    claim_name, thread_name, logger = "notification-mail", "maity-notify-mail", log
+    failed = "notification mail: a pass failed"
+    pass_stop = True
+    join_timeout = 10.0
 
     def __init__(
         self,
@@ -660,27 +664,9 @@ class Worker:
         public_url: str,
         interval: float = INTERVAL,
     ) -> None:
-        self.engine, self.env, self.secret_key = engine, env, secret_key
+        super().__init__(engine)
+        self.env, self.secret_key = env, secret_key
         self.public_url, self.interval = public_url, interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-notify-mail", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=10)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(
-                    self.engine, "notification-mail", self.interval, self._stop
-                ) as held:
-                    if held is not None:
-                        run(self.engine, self.env, self.secret_key, self.public_url, held)
-            except Exception:
-                log.exception("notification mail: a pass failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        run(self.engine, self.env, self.secret_key, self.public_url, held)

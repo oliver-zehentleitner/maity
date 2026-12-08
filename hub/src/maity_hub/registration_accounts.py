@@ -13,7 +13,6 @@ the hourly cap).
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -29,7 +28,6 @@ from maity_hub import (
     handle_register,
     handles,
     invitations,
-    maintenance,
     paths,
     public_pages,
     registration,
@@ -499,38 +497,22 @@ def expire(conn: Connection, hub: Any) -> int:
 INTERVAL = 3600.0  # seconds between expiry sweeps
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs `expire` in the background: an undecided account goes after 30 days whether
     or not an instance admin looks (§2.7.5). The same pass deletes the blocks that have run
     out (`forget_expired_blocks`, §16.4)."""
 
+    claim_name, thread_name, logger = "registrations", "maity-registrations", log
+    failed = "the registration expiry sweep failed"
+    skip_in_window = True
+
     def __init__(self, engine: Engine, hub: Any, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.hub = hub
         self.interval = INTERVAL if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-registrations", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # nobody can answer during a window; it decides after (§16.12)
-                with worker_runs.claim(self.engine, "registrations", self.interval) as held:
-                    if held is None:
-                        continue
-                    with self.engine.begin() as conn:
-                        expire(conn, self.hub)
-                        forget_expired_blocks(conn)
-                        campaigns.purge(conn)  # the origins after 30 days, the sums after 400
-            except Exception:
-                log.exception("the registration expiry sweep failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        with self.engine.begin() as conn:
+            expire(conn, self.hub)
+            forget_expired_blocks(conn)
+            campaigns.purge(conn)  # the origins after 30 days, the sums after 400

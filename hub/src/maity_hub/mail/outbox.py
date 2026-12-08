@@ -15,7 +15,6 @@ is not sent: its items go back to the mailer, which builds a new mail (`notifica
 from __future__ import annotations
 
 import logging
-import threading
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -563,9 +562,14 @@ def forget_old(conn: Connection) -> None:
     )
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Sends the outbox in the background, one mail at a time, and once an hour deletes what
     the account records and the mail's bookkeeping no longer keep (`retention`)."""
+
+    claim_name, thread_name, logger = "mail", "maity-mail", log
+    failed = "mail: a pass over the outbox failed"  # one bad pass must not stop the sender
+    pass_stop = True
+    join_timeout = 25.0
 
     def __init__(
         self,
@@ -575,34 +579,26 @@ class Worker:
         interval: float = INTERVAL,
         prune_every: float = retention.EVERY,
     ) -> None:
-        self.engine, self.env, self.secret_key, self.interval = engine, env, secret_key, interval
+        super().__init__(engine)
+        self.env, self.secret_key, self.interval = env, secret_key, interval
         self.prune_every = prune_every
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-mail", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=25)
+        self._prune_at = 0.0
 
     def _run(self) -> None:
-        prune_at = time.monotonic() + self.prune_every
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(self.engine, "mail", self.interval, self._stop) as held:
-                    if held is not None:
-                        send_due(self.engine, self.env, self.secret_key, held)
-                        with self.engine.begin() as conn:
-                            forget_old(conn)
-            except Exception:  # one bad pass must not stop the sender
-                log.exception("mail: a pass over the outbox failed")
-            if time.monotonic() >= prune_at:
-                prune_at = time.monotonic() + self.prune_every
-                self._prune()
+        self._prune_at = time.monotonic() + self.prune_every
+        super()._run()
+
+    def step(self, held: worker_runs.Claim) -> None:
+        send_due(self.engine, self.env, self.secret_key, held)
+        with self.engine.begin() as conn:
+            forget_old(conn)
+
+    def tick(self) -> bool:
+        super().tick()
+        if time.monotonic() >= self._prune_at:
+            self._prune_at = time.monotonic() + self.prune_every
+            self._prune()
+        return True
 
     def _prune(self) -> None:
         """One sweep of `retention`, by one pod per hour (`worker_runs`)."""
