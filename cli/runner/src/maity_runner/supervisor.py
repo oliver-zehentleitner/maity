@@ -510,6 +510,10 @@ class Record:
     # The start could not remove the activity file an earlier run left: nothing of it is
     # taken for this run (`_activity`).
     activity_stale: bool = False
+    # The exit a `pending` waits after, [state, reason, detail, exit_code] as `pending`
+    # overwrote them: a start from it is one after an exit, held while flapping (`_hold`).
+    # None for a first start, a start after a stop or a new generation.
+    exit_before: list[Any] | None = None
 
     def forget_activity(self) -> None:
         """No run read yet: a new start (its loop counts afresh), or a new generation."""
@@ -535,6 +539,9 @@ class Record:
         # A finding moves it too, only once there is one: a record from before keeps its key.
         key = [self.state, self.reason, self.detail, self.generation, self.restarts]
         key = [*key, self.finding_n] if self.finding_n else key
+        # A held exit (a flapping placement, `_hold`) is reported again, now with `retry_at:
+        # null`, though its state, reason and detail are those of the backoff before it.
+        key = [*key, "held"] if self.state == "exited" and self.retry_at is None else key
         # The activity last, as one item, so a change of it alone is told apart (`quiet`).
         return [*key, ["health", self.run, self.activity_at]] if self.reports_health else key
 
@@ -1739,6 +1746,9 @@ class Supervisor:
         total = sum(alive.values())
         started = self._step(p, target, mine, blocking, now, total, alive[where])
         alive[where] += started
+        rec = self.records.get(p["id"])
+        if not started and rec is not None:
+            self._hold(p, rec, now)  # an exit `_step` entered: held in the report of this tick
 
     def _choose(
         self,
@@ -1815,9 +1825,11 @@ class Supervisor:
             rec.watch_restarts, rec.watch_end, rec.watch_verdict = [], None, None
             rec.watch_looked_at = rec.watch_episode = rec.watch_acted_at = None
             rec.watch_seen, rec.finding = None, None
+            rec.exit_before = None
 
         if p.get("desired") == "stopped":
             rec.watch_verdict = rec.watch_end = None  # a stop wins over a reaction to come
+            rec.exit_before = None  # a start after the stop is a person's act, not an exit's
             if mine is not None and not mine.dead:
                 self._stop(rec, mine, p, now, backend)
             else:
@@ -1847,7 +1859,7 @@ class Supervisor:
                 # Its start is unknown (no quick exit, no never_joined); the watch counts the
                 # not_listening grace from now, the adoption.
                 rec.enter(now, "running", "adopted", started_at=None, watch_since=now,
-                          watch_joined=False, watch_acted_at=None)  # fmt: skip
+                          watch_joined=False, watch_acted_at=None, exit_before=None)  # fmt: skip
                 # An end decided before the runner's restart and not yet sent its TERM is
                 # dropped, with no finding: the adopted session is watched afresh. One whose
                 # TERM went out keeps its kill.
@@ -1888,17 +1900,52 @@ class Supervisor:
             # entered now (auth, held or a restart), never a start in its place (Gemini A1941).
             # A restart end of an agent paused meanwhile goes on below, as any gone session.
             return 0
+        if self._hold(p, rec, now):
+            return 0
         if rec.state == "failed" or (rec.retry_at is not None and now < rec.retry_at):
             return 0
         if self.cfg.limits.require_local_approval and pid not in approved(self.cfg.state_dir):
+            Supervisor._wait_after_exit(rec)
             rec.enter(now, "pending", "awaiting_operator")  # §7.1: `maity runner approve`
             return 0
         # A restart at retry_at takes the slot it kept: it never waits for capacity (§15.7).
         own = rec.state == "rate_limited"
         if alive - own >= self.cfg.limits.max_agents or alive_here - own >= target.max_agents:
+            Supervisor._wait_after_exit(rec)
             rec.enter(now, "pending", "capacity")
             return 0
         return self._launch(p, rec, now, target)
+
+    @staticmethod
+    def _wait_after_exit(rec: Record) -> None:
+        """A `pending` entered from an exit keeps the exit (`exit_before`): its start is one
+        after an exit, which a flag arriving during the wait holds (`_hold`)."""
+        if rec.state in ("exited", "rate_limited"):
+            rec.exit_before = [rec.state, rec.reason, rec.detail, rec.exit_code]
+
+    def _hold(self, p: dict[str, Any], rec: Record, now: float) -> bool:
+        """While the hub's `health.flapping` is `true`, no start after an exit (§15.14,
+        "Flapping"): an exit with a restart to come, a crash's backoff, a provider limit's,
+        the own check's or the watch's, becomes `exited` with its reason and `retry_at: null`,
+        said once. A limit's `reset_unknown` goes with `rate_limited`. So does a wait for
+        capacity or approval after such an exit, with the exit's reason, detail and code, never
+        `capacity`; a first start's wait starts once. Whether it holds: the flag cleared on the
+        same generation starts it at once, a new generation as any."""
+        health = p.get("health")
+        flapping = isinstance(health, dict) and health.get("flapping") is True
+        waited = rec.state == "pending" and rec.exit_before is not None
+        if not flapping or not (waited or rec.state in ("exited", "rate_limited")):
+            return False
+        if waited or rec.state == "rate_limited" or rec.retry_at is not None:
+            exit_: list[Any] = [rec.state, rec.reason, rec.detail, rec.exit_code]
+            if waited and rec.exit_before is not None:
+                exit_ = rec.exit_before
+            state_, reason, detail, code = exit_
+            rec.enter(now, "exited", reason, detail=detail if state_ == "exited" else None,
+                      exit_code=code, retry_at=None, exit_before=None)  # fmt: skip
+            self.note(p["id"], "held: the placement keeps restarting (flapping); "
+                      "a person or a lead starts it again")  # fmt: skip
+        return True
 
     def _stop(
         self, rec: Record, session: Session, p: dict[str, Any], now: float, backend: Tmux
@@ -2486,7 +2533,7 @@ class Supervisor:
         rec.watch_looked_at, rec.watch_verdict, rec.watch_seen = None, None, None  # a new run
         rec.watch_end = None
         rec.enter(now, "starting", retry_at=None, started_at=now, watch_since=now,
-                  watch_joined=False, watch_acted_at=None)  # fmt: skip
+                  watch_joined=False, watch_acted_at=None, exit_before=None)  # fmt: skip
         rec.sandbox = view.sandbox
         if retrying:
             rec.restarts += 1

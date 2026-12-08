@@ -26460,11 +26460,13 @@ cause.
   `never_joined`; its own check and the restart policy act as before,
   and a refused pickup is reported with its finding as above.
 - **Flapping.** Not part of the watch (below, "Flapping": the hub
-  counts it, the runner does not honour it yet). The watch
+  counts it, the runner holds on it). The watch
   needs nothing of it and keeps to its rule: a watch restart is a
   start after an exit that is not `network`, so it counts as one,
   and while `health.flapping` is `true` the runner
-  starts nothing by itself, a watch restart included.
+  starts nothing by itself, a watch restart included. The watch and
+  the runner's own check still end a session as above; only the start
+  after that end is held.
 - **The grace becomes the owner's.** The watch's four settings are the
   runner's for now (`[limits.watch]`, docs/runners.md). Once the hub carries
   `health` on the placement (§15.8), the runner takes
@@ -26754,8 +26756,27 @@ the placement is stopped or closes; a stop keeps the flag. A request
 already `seen` stays answered. The earlier refusals of §15.6 come first:
 `forbidden` (for a change, proposals `off` too), `runner_owner_only`,
 `invalid_transition` and, while a consent request is open,
-`approval_pending`. There is no nudge yet, and the runner does not
-honour the flag yet.
+`approval_pending`. There is no nudge yet.
+
+What the runner builds of it (tsk-z23zf1bb41qy, maity-runner after
+0.1.1; every released runner up to 0.1.1 ignores the flag and restarts
+as before): while the placement it reads has `health.flapping: true`,
+an exit it would start again after a backoff (a crash's, a provider
+limit's, the end by its own check or by the watch, a failed start) is
+reported `exited` with that exit's `reason` and `detail` and `retry_at:
+null`, a provider limit as `exited`, `reason: quota`, without `detail`;
+a backoff still pending when the flag arrives is cancelled the same
+way, and so is a wait for a free slot (`pending`, `capacity`) or for
+approval that followed such an exit: it is reported `exited` with the
+exit's own `reason`, `detail` and `exit_code`, never `capacity`. It
+writes one line of its log per hold. A running agent is left
+running; its next exit is held. A first start (waiting for a slot or
+not), a start after a stop
+(`desired: running` again is a person's act, not an exit) and a new
+generation start as ever, and the supervised loop's runs within one
+session are no starts and go on. A hold survives the runner's restart.
+When the flag clears on the same generation, the held placement starts
+at the runner's next pass.
 
 A placement that starts again and again is not stable, and someone has
 to look at why.
