@@ -261,14 +261,22 @@ window.Maity = window.Maity || {};
     "requests", "roles", "rules", "runners", "settings", "swarm", "takeovers", "tasks", "team", "ticker", "transfer", "why"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
   // one-segment path (/projects/maity/tasks) is refused as the hub refuses
-  // it (410), never routed to another project.
-  function namespaced(path, fullPath) {
+  // it (410), never routed to another project. An unknown project (or one the caller cannot see)
+  // goes on under UNRESOLVED, a slug no fixture holds, to the lists of ARGUED alone: they read their
+  // query first and answer its 400 as the hub's query constraints and parsers do before the
+  // membership read (access.py `gate`: a stranger to a private or unknown project is not gated),
+  // then 404 where they first read the project. Every other route answers 404 here, as before.
+  const UNRESOLVED = "\u0000unresolved";
+  const ARGUED = /^\/projects\/[^/]+\/(memory|overview|tasks|claim-requests|events|ticker|messages|conversations\/[^/]+\/messages)$/;
+  function namespaced(path, fullPath, method) {
     const m = /^\/projects\/([^/]+)(?:\/([^/]+))?(\/.*)?$/.exec(path);
     if (!m) return path;
     const first = decodeURIComponent(m[1]);
     const slug = m[2] ? slugOfFull(first + "/" + decodeURIComponent(m[2])) : null;
     if (slug) return "/projects/" + slug + (m[3] || "");
     if (!m[2] || fixtureSlugs().includes(first)) fail(410, "project_path_outdated", "this address of a project is no longer served", fullPath);
+    const unresolved = "/projects/" + UNRESOLVED + (m[3] || "");
+    if (method === "GET" && ARGUED.test(unresolved)) return unresolved;
     return fail(404, "not_found", "Not found", fullPath);
   }
 
@@ -3332,8 +3340,9 @@ window.Maity = window.Maity || {};
     }],
     // §19.2: an entry belongs to its store; a deleted one keeps its row without the text.
     ["GET", /^\/projects\/([^/]+)\/memory$/, (m, body, path, query) => {
-      // memory.py:244-245: limit 50, 1 to 200; a cursor the list gave out.
+      // memory.py:244-245: limit 50, 1 to 200, then the membership; a cursor the list gave out.
       const limit = pageLimit(query, path);
+      project(m[1], path);
       const start = offsetCursor(query, path);
       const q = (query.get("q") || "").toLowerCase();
       const items = mockMemory.filter((e) => (!query.get("store") || e.store === query.get("store"))
@@ -6001,11 +6010,13 @@ window.Maity = window.Maity || {};
         reports };
     }],
     ["GET", /^\/projects\/([^/]+)\/tasks$/, (m, body, path, query) => {
+      // tasks.py:797-798: q and limit are the route's query constraints, read before the membership.
+      const q = query.get("q");
+      if (q !== null && (!q || [...q].length > 200)) fail(400, "invalid", "search must be 1–200 characters", path);
+      const limit = pageLimit(query, path);
       const keep = statusFilter(query, "all");
       let items = file(m[1], "tasks.json", path).items.filter(keep);
-      const q = query.get("q");
       if (q !== null) {
-        if (!q || [...q].length > 200) fail(400, "invalid", "search must be 1–200 characters", path);
         const norm = (value) => String(value || "").normalize("NFKC").toLowerCase();
         const needle = norm(q);
         items = items.map((card) => {
@@ -6025,7 +6036,6 @@ window.Maity = window.Maity || {};
         const at = (c) => [["done", "cancelled"].indexOf(c.status), c.closed_at ? 0 : 1, c.closed_at || "", c.id];
         const before = (x, y) => x[0] - y[0] || x[1] - y[1] || (x[2] > y[2] ? -1 : x[2] < y[2] ? 1 : 0) || (x[3] < y[3] ? -1 : x[3] > y[3] ? 1 : 0);
         const sorted = items.slice().sort((a, b) => before(at(a), at(b)));
-        const limit = pageLimit(query, path);
         const given = query.get("cursor");
         let after = null;
         if (given !== null) {
@@ -6385,6 +6395,7 @@ window.Maity = window.Maity || {};
     // (a member's list, `not_found` from outside, `[]` for a member who confirms nothing), and the
     // same across the human's memberships with each item's `project` (an agent `forbidden`).
     ["GET", /^\/projects\/([^/]+)\/claim-requests$/, (m, body, path, query) => {
+      pageLimit(query, path); // tasks.py:2210, before the membership
       if (!trustIn(m[1]) || trustIn(m[1]) === "outside") fail(404, "not_found", "Not found", path);
       return waitingPage(waitingIn(m[1], path), query, path, "project " + m[1]);
     }],
@@ -7434,6 +7445,7 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/projects\/([^/]+)\/conversations\/(cnv-[^/]+)\/messages$/, (m, body, path, query) => {
       const args = messageArgs(query, path); // conversations.py:941-946
+      project(m[1], path);
       const c = groupChat(m[1], m[2], path);
       const item = groupItem(m[1], c, path);
       if (!item) fail(404, "not_found", "Not found", path);
@@ -7624,13 +7636,15 @@ window.Maity = window.Maity || {};
       // A public project read from outside (§2.3): its own routes, before any other.
       const outside = outsideRead(method, path, query, fullPath, body);
       if (outside !== undefined) return withCanConfirm(null, JSON.parse(JSON.stringify(outside)), true);
-      path = namespaced(path, fullPath);
+      path = namespaced(path, fullPath, method);
       for (const [verb, pattern, handler] of routes) {
         if (verb !== method) continue;
         const match = pattern.exec(path);
         // Hand out copies, like a network answer would; a card's can_confirm is the reader's (§6.4).
         if (match) {
           const answer = JSON.parse(JSON.stringify(handler(match, body || {}, fullPath, query, headers || null)));
+          // An unknown project's list answers its query's 400 or 404 inside the route, never an answer.
+          if (path.startsWith("/projects/" + UNRESOLVED + "/")) fail(404, "not_found", "Not found", fullPath);
           const cards = /^\/projects\/([^/]+)\/tasks(\/|$)/.exec(path);
           return cards ? withCanConfirm(cards[1], answer, false) : answer;
         }

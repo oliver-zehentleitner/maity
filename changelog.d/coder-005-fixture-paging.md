@@ -6,9 +6,7 @@
   (memory, notifications, preference versions, chat-access history, users, overview, claim requests,
   conversation lists and tasks); the events, the ticker and the project messages answer their own
   `out_of_range` and `not_a_seq`, and on a known project the ticker refuses type, for, limit and
-  after together, then since, then the cursor, before the membership. A limit of the fixture: an
-  unknown project answers 404 before any query validation on every project route, while the hub
-  validates the query first (ticker.py:281, access.py:844). A malformed offset cursor is
+  after together, then since, then the cursor, before the membership. A malformed offset cursor is
   `cursor: invalid`, a well-formed numeric one is taken as given; the users are paged after the last
   handle, and `disabled=true` lists none before the cursor is read. A limit of the fixture: a seq past
   the browser's safe integer range is checked against the hub's maximum, but used as a rounded number.

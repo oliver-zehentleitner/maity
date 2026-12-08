@@ -7769,6 +7769,37 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       if (got !== "invalid:" + JSON.stringify(fields)) pgWrong.push(p + " " + got);
     }
     expect(!pgWrong.length, "fixture hub paging: each list refuses a bad limit, cursor or seq as its hub route does " + JSON.stringify(pgWrong));
+    // An unknown project (tsk-ysc3eq8rm7ta): a list reads its query before the membership, as the hub's query
+    // constraints and parsers do, so a bad query is its 400 and a good one 404; a cursor read after the
+    // membership, a route without such arguments, a write and an old one-segment address answer as before.
+    const U = "/projects/nobody/nowhere";
+    const ukSay = (p) => A.get(p).then(() => "ok", (e) => e.status + ":" + e.code + ":" + JSON.stringify(e.details && e.details.fields));
+    const ukBad = [[U + "/memory?limit=0", { limit: "greater_than_equal" }], [U + "/overview?limit=51", { limit: "less_than_equal" }],
+      [U + "/tasks?limit=0", { limit: "greater_than_equal" }], [U + "/tasks?status=done&limit=201", { limit: "less_than_equal" }],
+      [U + "/claim-requests?limit=x", { limit: "int_parsing" }], [U + "/events?after=x", { after: "not_a_seq" }],
+      [U + "/events?limit=0", { limit: "out_of_range" }], [U + "/ticker?type=nope&limit=x", { type: "invalid", limit: "out_of_range" }],
+      [U + "/ticker?since=2026-01-01", { since: "invalid" }], [U + "/messages?limit=201", { limit: "out_of_range" }],
+      [U + "/messages?after=1&before=9", { before: "with_after" }],
+      [U + "/conversations/cnv-0007/messages?limit=0", { limit: "greater_than_equal" }],
+      [U + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }]];
+    const ukGood = [U + "/memory?limit=1", U + "/memory?cursor=x", U + "/overview?limit=5", U + "/tasks?limit=1", U + "/tasks?status=done&limit=20",
+      U + "/claim-requests?limit=1", U + "/events?after=0&limit=5", U + "/ticker?type=merge&limit=5", U + "/messages?limit=5",
+      U + "/conversations/cnv-0007/messages?after=1", U + "/conversations/agt-a/messages?limit=5", U + "/members?limit=0", U + "/requests?status=x"];
+    const ukWrong = [];
+    for (const [p, fields] of ukBad) {
+      const got = await ukSay(p);
+      if (got !== "400:invalid:" + JSON.stringify(fields)) ukWrong.push(p + " " + got);
+    }
+    for (const p of ukGood) {
+      const got = await ukSay(p);
+      if (got !== "404:not_found:undefined") ukWrong.push(p + " " + got);
+    }
+    const ukWrite = await A.post(U + "/messages?limit=0", { type: "notice", to: "all", body: "x" }).then(() => "ok", (e) => e.status + ":" + e.code);
+    const ukOld = await ukSay("/projects/maity/ticker?limit=x");
+    const ukKeys = Object.keys(win.Maity.api.fixturesLive()).filter((k) => /nobody|nowhere|unresolved|\u0000/.test(k));
+    expect(!ukWrong.length && ukWrite === "404:not_found" && ukOld.startsWith("410:project_path_outdated:") && !ukKeys.length,
+      "fixture hub: an unknown project's list answers a bad query's 400 before its 404, every other route 404 as before, nothing stored for it "
+      + JSON.stringify([ukWrong, ukWrite, ukOld, ukKeys]));
     // A page and the next by its cursor: memory by an offset the list gave out, the users by the last handle (admin.py:44-47).
     const memOne = await A.get(P + "/memory?limit=1");
     const memTwo = await A.get(P + "/memory?limit=1&cursor=" + memOne.next_cursor);
