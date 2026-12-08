@@ -7829,19 +7829,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       'invalid:{"store":"literal_error","deleted":"bool_parsing"}', 'invalid:{"wait":"not_a_number"}', 'invalid:{"observed":"bool_parsing","limit":"less_than_equal"}',
       'invalid:{"sort":"unknown"}', "ok"]),
     "fixture hub: a known project's lists refuse their declared query together, each field with pydantic's reason " + JSON.stringify(knSay));
-    // Rounds 2 and 3: closed_after is a whole datetime, its year from 1, its date in the calendar and its time on
-    // the clock; well-formed but impossible is datetime_parsing (year 0 as the hub's run answers it), still one
-    // answer with every bad field, on a known and an unknown project; a leap day and year 1 stand.
+    // Rounds 2 to 4: closed_after is a whole datetime, its year from 1, its date in the calendar and its time on
+    // the clock, with the hub's reasons (its runs): Feb 31 and 25:61 datetime_from_date_parsing, year 0
+    // datetime_parsing, still one answer with every bad field, on a known and an unknown project; a leap day and
+    // year 1 stand.
     const Y0 = "closed_after=0000-01-01T00:00:00Z";
     const Y0ALL = '{"closed_after":"datetime_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}';
     const dtSay = [await pgSay(P + "/tasks?closed_after=2026-02-31T00:00:00Z"), await pgSay(P + "/tasks?closed_after=2026-01-01T25:61:00Z&order=nope"),
       await pgSay(P + "/tasks?status=done&closed_after=2028-02-29T23:59:59Z"), await pgSay(P + "/tasks?" + Y0),
       await pgSay(P + "/tasks?" + Y0 + "&order=nope&q=&limit=0"), await pgSay(P + "/tasks?status=done&closed_after=0001-01-01T00:00:00Z"),
       await ukSay(U + "/tasks?" + Y0), await ukSay(U + "/tasks?" + Y0 + "&order=nope&q=&limit=0"), await ukSay(U + "/tasks?closed_after=0001-01-01T00:00:00Z")];
-    expect(JSON.stringify(dtSay) === JSON.stringify(['invalid:{"closed_after":"datetime_parsing"}',
-      'invalid:{"closed_after":"datetime_parsing","order":"literal_error"}', "ok", 'invalid:{"closed_after":"datetime_parsing"}',
+    expect(JSON.stringify(dtSay) === JSON.stringify(['invalid:{"closed_after":"datetime_from_date_parsing"}',
+      'invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error"}', "ok", 'invalid:{"closed_after":"datetime_parsing"}',
       "invalid:" + Y0ALL, "ok", '400:invalid:{"closed_after":"datetime_parsing"}', "400:invalid:" + Y0ALL, "404:not_found:undefined"]),
-    "fixture hub: year 0, an impossible date or clock in closed_after is datetime_parsing, beside every other bad field in one answer; year 1 stands " + JSON.stringify(dtSay));
+    "fixture hub: an impossible date or clock in closed_after is datetime_from_date_parsing, year 0 datetime_parsing, beside every other bad field in one answer; year 1 stands " + JSON.stringify(dtSay));
     // observed is the bool the hub types: TRUE and yes are true, in the page and in its cursor's scope.
     const obPage = async (v) => { const r = await A.get(P + "/conversations?limit=1&observed=" + v); return r.items.map((c) => c.id).join(",") + "|" + r.next_cursor; };
     const obSay = [await obPage("true"), await obPage("TRUE"), await obPage("yes")];

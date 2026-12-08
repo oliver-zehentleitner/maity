@@ -11,12 +11,12 @@
   `limit` (an outsider's list too), memory's `store`, `role`, `q`, `deleted` and `limit`, the
   conversations' `observed` and `limit` (then `renew`), the requests' `limit` (then `sort`), and the
   events' `wait` before `after` and `limit`. `closed_after` is a whole datetime: its year from 1,
-  its date in the calendar, its time on the clock and its zone's offset in range; a well-formed but
-  impossible one is `datetime_parsing`, a value that is not datetime-shaped
-  `datetime_from_date_parsing`. `observed` and `deleted` filter on the bool they name (`TRUE`,
-  `yes`, `on` and `1` are true, as pydantic reads them). A limit of the fixture: it accepts only the
-  canonical form `YYYY-MM-DD[THH:MM[:SS[.fff]]][Z|±HH:MM]`, pydantic accepts more spellings; year 0
-  as `datetime_parsing` is confirmed on the hub, the reasons for the other impossible values are
-  inferred. Not
+  its date in the calendar, its time on the clock and its zone's offset in range; year 0 is
+  `datetime_parsing`, any other impossible or malformed value `datetime_from_date_parsing`.
+  `observed` and `deleted` filter on the bool they name (`TRUE`, `yes`, `on` and `1` are true, as
+  pydantic reads them). A limit of the fixture: it accepts only the canonical form
+  `YYYY-MM-DD[THH:MM[:SS[.fff]]][Z|±HH:MM]`, pydantic accepts more spellings. Confirmed on the hub:
+  year 0 (`datetime_parsing`), Feb 31, 25:61 and a malformed value (`datetime_from_date_parsing`);
+  other impossible values follow these by inference. Not
   covered yet: the swarm's days and the attachments list still answer 404 for an unknown project
   before their query is read.

@@ -2374,15 +2374,15 @@ window.Maity = window.Maity || {};
   const PYDANTIC_BOOL = ["0", "off", "f", "false", "n", "no", "1", "on", "t", "true", "y", "yes"];
   const laxTrue = (raw) => ["1", "on", "t", "true", "y", "yes"].includes(String(raw).toLowerCase());
   const QUERY_DATETIME = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[Zz]|[+-](\d{2}):?(\d{2}))?)?$/;
-  // The reason a closed_after is refused, or null: not of the canonical shape datetime_from_date_parsing,
-  // of that shape but impossible (year 0, the hub's run; Feb 31, 25:61, inferred) datetime_parsing.
+  // The reason a closed_after is refused, or null, as the hub's runs answer (lotse seq 295239): a malformed
+  // or impossible one (Feb 31, 25:61) datetime_from_date_parsing, year 0 of that shape datetime_parsing.
   function queryDatetime(raw) {
     const d = QUERY_DATETIME.exec(raw);
     if (!d) return "datetime_from_date_parsing";
     const [y, mo, day, h, mi, s, oh, om] = d.slice(1).map((x) => Number(x || 0));
     const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    const possible = y >= 1 && mo >= 1 && mo <= 12 && day >= 1 && day <= days[mo - 1] && h <= 23 && mi <= 59 && s <= 59 && oh <= 23 && om <= 59;
-    return possible ? null : "datetime_parsing";
+    const possible = mo >= 1 && mo <= 12 && day >= 1 && day <= days[mo - 1] && h <= 23 && mi <= 59 && s <= 59 && oh <= 23 && om <= 59;
+    return !possible ? "datetime_from_date_parsing" : y === 0 ? "datetime_parsing" : null;
   }
   function queryArgs(query, path, spec) {
     const fields = {};
