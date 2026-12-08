@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
-from sqlalchemy import Connection, and_, func, insert, not_, or_, select, update
+from sqlalchemy import Connection, and_, delete, func, insert, not_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from maity_hub import allowed_projects, availability, avatars, clock, events, mentions, namespace
@@ -338,18 +338,19 @@ HEALTH_DEFAULTS = {
 }
 
 
-def health(*, runner: bool) -> dict[str, Any]:
-    """`health` on a placement (§15.5, §15.14). The hub asks no check-in and counts no
-    flapping yet, so it is always `ok` and not flapping; the runner reads only `flapping`
-    and `settings` (§15.8)."""
+def health(placement: Any, *, runner: bool) -> dict[str, Any]:
+    """`health` on a placement (§15.5, §15.14). The hub asks no check-in yet, so `state` is
+    always `ok`; `flapping` is the placement's own (`restarted`). The runner reads only
+    `flapping` and `settings` (§15.8)."""
+    flapping = placement.flapping_since is not None
     if runner:
-        return {"flapping": False, "settings": dict(HEALTH_DEFAULTS)}
+        return {"flapping": flapping, "settings": dict(HEALTH_DEFAULTS)}
     return {
         "state": "ok",
         "asked_at": None,
         "reply_by": None,
-        "flapping": False,
-        "flapping_since": None,
+        "flapping": flapping,
+        "flapping_since": ts(placement.flapping_since),
         "settings": dict(HEALTH_DEFAULTS),
     }
 
@@ -406,7 +407,7 @@ def view(
         "updated_by": placement.updated_by,
         "updated_at": ts(placement.updated_at),
         "reported": shown_report(placement.reported, logs=logs),
-        "health": health(runner=False),
+        "health": health(placement, runner=False),
         "nudge": None,  # no nudge route yet (§15.14)
     }
     if placement.membership_id is None and briefing:
@@ -676,7 +677,7 @@ def for_runner(
         # What the hub knows of the agent behind it, for the runner's watch (§15.8, §15.14).
         "session": sessions[placement.id],
         # Its presence tells the runner the hub takes `run` and `last_activity_at` (§15.14).
-        "health": health(runner=True),
+        "health": health(placement, runner=True),
         "nudge": None,
         "seq": placement.reported_seq,
     }
@@ -1125,8 +1126,12 @@ def change_spec(
     by: str | None,
     reason: str | None = None,
 ) -> Any:
-    """Apply a change of the spec: a new generation, so a running agent restarts on it."""
+    """Apply a change of the spec: a new generation, so a running agent restarts on it. One
+    by a human or an agent with trust `admin` or `owner` clears flapping (§15.14)."""
     changed = _write(conn, placement.id, by, generation=placement.generation + 1, **change)
+    if placement.flapping_since is not None and clears_flapping(conn, actor):
+        _clear_flapping(conn, placement.id)
+        changed = row(conn, placement.id)
     announce(conn, placement.id, "placement_updated", actor, reason)
     return changed
 
@@ -1166,6 +1171,11 @@ def restart(
         **fresh,
         **OUTCOME_CLEARED,
     )
+    # It counts toward flapping (§15.14); one that clears it is the first of a new window.
+    if placement.flapping_since is not None and clears_flapping(conn, actor):
+        _clear_flapping(conn, placement.id)
+    restarted(conn, placement.id, "restart", [None])
+    changed = row(conn, placement.id)
     announce(conn, placement.id, "placement_updated", actor)
     if placement.desired != "running":
         availability.recompute_runner_limit(conn, placement.membership_id, actor)  # §6.12
@@ -1781,6 +1791,8 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         actor=actor,
         subject=("placement", placement.id),
     )
+    if current and restarted(conn, placement.id, "runner", runner_starts(placement, fields)):
+        announce(conn, placement.id, "placement_updated", actor)  # the runner reads the flag
     if current:
         # A rate limit is the agent's limit (§6.12, §15.7); the next other report ends it.
         availability.runner_reported(conn, placement, body["state"], body.get("retry_at"), actor)
@@ -1891,6 +1903,99 @@ def end_outage(conn: Connection, placement: Any, reason: str) -> None:
         update(t.placement)
         .where(t.placement.c.id == placement.id)
         .values(outage_since=None, outage_request_id=None)
+    )
+
+
+# --- flapping (§15.14) -----------------------------------------------------------------------
+
+FLAPPING_RESTARTS = 6  # restarts of one placement within FLAPPING_WINDOW set the flag
+FLAPPING_WINDOW = timedelta(hours=1)
+# The states a start after an exit follows: the runner raises `restarts` only from these.
+EXIT_STATES = ("exited", "rate_limited")
+NOT_COUNTED = "network"  # an outage of the provider says nothing about the agent
+
+
+def runner_starts(placement: Any, fields: dict[str, Any]) -> list[str | None]:
+    """The starts after an exit a current report makes known, each with the reason of the
+    exit it followed: the step in `restarts` over the stored report of the same generation
+    (from 0 in a new one). Only a single step after a stored exit has a known reason; the
+    starts of reports the runner coalesced count without one, at most FLAPPING_RESTARTS of
+    them, which is all a flag needs."""
+    stored = placement.reported
+    same = stored is not None and stored.get("observed_generation") == fields["observed_generation"]
+    steps = fields["restarts"] - (stored["restarts"] if same else 0)
+    if steps <= 0:
+        return []
+    if steps == 1 and same and stored["state"] in EXIT_STATES:
+        return [stored.get("reason")]
+    return [None] * min(steps, FLAPPING_RESTARTS)
+
+
+def restarted(conn: Connection, placement_id: str, source: str, reasons: list[str | None]) -> bool:
+    """Record restarts of the placement and set `flapping_since` once FLAPPING_RESTARTS of
+    them counted within FLAPPING_WINDOW. Rows older than the window go. True when this set
+    the flag, so the caller tells the runner."""
+    if not reasons:
+        return False
+    now = clock.now()
+    r = t.placement_restart.c
+    conn.execute(
+        delete(t.placement_restart).where(
+            r.placement_id == placement_id, r.at <= now - FLAPPING_WINDOW
+        )
+    )
+    conn.execute(
+        insert(t.placement_restart),
+        [
+            {"placement_id": placement_id, "at": now, "source": source, "reason": why}
+            for why in reasons
+        ],
+    )
+    counted = conn.execute(
+        select(func.count())
+        .select_from(t.placement_restart)
+        .where(
+            r.placement_id == placement_id,
+            or_(r.reason.is_(None), r.reason != NOT_COUNTED),
+        )
+    ).scalar_one()
+    if counted < FLAPPING_RESTARTS:
+        return False
+    return bool(
+        conn.execute(
+            update(t.placement)
+            .where(t.placement.c.id == placement_id, t.placement.c.flapping_since.is_(None))
+            .values(flapping_since=now)
+        ).rowcount
+    )
+
+
+def clears_flapping(conn: Connection, actor: Actor | None) -> bool:
+    """Whether the action clears flapping (§15.14): a human's, or an agent's with trust
+    `admin` or `owner` in the project. Any other agent's does not."""
+    if actor is None:
+        return False
+    if actor.human_id is not None:
+        return True  # a human who is no member of the project
+    if actor.membership_id is None:
+        return False
+    member = conn.execute(
+        select(t.membership.c.human_id, t.membership.c.trust).where(
+            t.membership.c.id == actor.membership_id
+        )
+    ).first()
+    return member is not None and (
+        member.human_id is not None or member.trust in ("owner", "admin")
+    )
+
+
+def _clear_flapping(conn: Connection, placement_id: str) -> None:
+    """The flag goes, and with it every restart recorded: the next window starts afresh."""
+    conn.execute(
+        update(t.placement).where(t.placement.c.id == placement_id).values(flapping_since=None)
+    )
+    conn.execute(
+        delete(t.placement_restart).where(t.placement_restart.c.placement_id == placement_id)
     )
 
 

@@ -1180,3 +1180,48 @@ and reaches nothing.
 - "`set_aside` follows the same owner rule as revoke" (the first text):
   undefined, since the report comes with a runner credential, not a
   member's; replaced by the rule above (A2497).
+
+## Flapping counts restarts in a table of its own, and a clearing starts a new window
+
+**Id:** c3f1a7d2-6b84-4e19-9a5c-2d7f80b4e631
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy (placement health, part 1b); the plan's gaps G1 to G3 and the lead's ruling on them, seq 296585; the maintainer's answer req-8epn4jg083hy (only starts after `network` are exempt); docs/api.md §15.7, §15.14 ("Flapping")
+**Revisit when:** the runner reports which exit a start followed, or a nudge (`resumed`) or a replacement starts counting
+
+Six restarts of a placement within an hour set `flapping_since`. Each
+restart that may count is a row of `placement_restart` (`source`
+`runner`, `restart`, later `nudge`; `reason` the exit a start followed).
+Rows older than the hour go when the next one is written. The hub learns
+of a runner's start from the step in a current report's `restarts` over
+the stored report of the same generation, from 0 in a new one. Only a
+single step after a stored `exited` or `rate_limited` report knows its
+exit's reason. A start after `network` is kept and not counted. Starts
+after a provider limit (`rate_limited`) and after `updated` count: only
+`network` is exempt, by the maintainer's answer req-8epn4jg083hy, and the
+lead held to it (G2). A restart (§15.6) is a row too. A restart or a
+change of the spec by a human, or by an agent with trust `admin` or
+`owner`, clears the flag and drops every row. The clearing restart is
+then the first row of a new window (G1). A human's `go` on an agent's
+proposed change clears it as the human's own change.
+
+**Reason:** without the reset, the runner's next start after a person
+cleared the flag would find six rows and set it again at once, so the
+clearing would not hold. A table keeps the reasons of the counted
+restarts for the owner's request to come (`placement_flapping` and its
+summary), and lets the hour slide without a sweep.
+
+**Known limit (G3):** reports the runner coalesced while the hub was
+unreachable show a jump in `restarts` and none of the exits between. Those
+starts count without a reason, after a `network` exit too. Telling them
+apart would need a report field, a contract change the lead did not
+want. A jump counts at most six rows, all a flag needs.
+
+**Rejected alternatives:**
+- A JSON list of times on the placement row: no reasons to query, and
+  a column rewritten at every start.
+- Counting only starts whose exit the hub saw: a runner that lost the
+  hub for a while would never flag.
+- Keeping the rows at a clearing: the flag would come back with the
+  next start (above).
