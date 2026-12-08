@@ -291,6 +291,28 @@ def test_a_humans_reason_shows_only_where_they_choose(
     assert owner.get("/me").json()["member"]["limit"] is None
 
 
+@pytest.mark.parametrize(
+    ("until", "why"),
+    [
+        # In range as written, before the year 1 once in UTC (§1.1, §6.1): never a 500.
+        ("0001-01-01T00:00:00+02:00", "out_of_range"),
+        # After the year 9999 once in UTC: more than 90 days ahead first, as before.
+        ("9999-12-31T23:59:59-02:00", "too_far"),
+        # No offset: never read as some local time.
+        ("2026-12-20T00:00:00", "needs_a_zone"),
+    ],
+)
+def test_an_absence_until_needs_a_zone_and_the_years_1_to_9999(
+    owner: flow.Human, now: list[datetime], until: str, why: str
+) -> None:
+    refused = owner.patch("/projects/maintainer/maity", {"absence": {"until": until, "scope": "x"}})
+    assert (refused.status_code, refused.json()["error"]["details"]["fields"]) == (
+        400,
+        {"absence": why},
+    )
+    assert owner.get("/projects/maintainer/maity").json()["absence"] is None
+
+
 def test_the_owners_absence_makes_the_owner_limited_and_ends_within_90_days(
     owner: flow.Human, make_client: ClientFactory, now: list[datetime]
 ) -> None:

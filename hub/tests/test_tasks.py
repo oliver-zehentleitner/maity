@@ -275,6 +275,26 @@ def test_the_board_filters_orders_and_pages(owner: flow.Human) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "closed_after", ["0001-01-01T00:00:00%2B02:00", "9999-12-31T23:59:59-02:00"]
+)
+def test_a_closed_after_outside_the_years_1_to_9999_in_utc_is_out_of_range(
+    owner: flow.Human, closed_after: str
+) -> None:
+    """In range as written, outside it once in UTC (§1.1, §6.4): never a 500; no zone stays
+    `needs_a_zone`."""
+    for status in ("all", "done,cancelled"):
+        refused = owner.get(
+            f"/projects/maintainer/maity/tasks?status={status}&closed_after={closed_after}"
+        )
+        assert (refused.status_code, refused.json()["error"]["details"]["fields"]) == (
+            400,
+            {"closed_after": "out_of_range"},
+        )
+    plain = owner.get("/projects/maintainer/maity/tasks?closed_after=2026-01-01T00:00:00")
+    assert plain.json()["error"]["details"]["fields"] == {"closed_after": "needs_a_zone"}
+
+
 def _closed_cards(owner: flow.Human, migrated: Engine, n: int) -> list[str]:
     """n cards closed: every third cancelled, the rest done, with `closed_at` values that
     repeat (two cards per instant) and one done card without any. Set in the database: the

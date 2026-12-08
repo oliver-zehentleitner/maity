@@ -1232,8 +1232,8 @@ want. A jump counts at most six rows, all a flag needs.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-abr1bpa64717 (the follow-up of the review of PR #2549, which had added the text check to `Status` after PR #2548); the plan and the lead's rulings on it, seq 297009; `models.Timestamp`, `models.InRange`, `models.in_utc`; docs/api.md §1.1, §1.3, §15.7, §15.8, §15.16
-**Revisit when:** a runner's capability timestamps are served in UTC rather than as sent, the hub stores a time outside the database's documented range (MariaDB `DATETIME` from year 1000) and an engine refuses it, or `closed_after`, an absence's `until` and the ticker's `since` get the same range check (a follow-up)
+**Source:** card tsk-abr1bpa64717 (the follow-up of the review of PR #2549, which had added the text check to `Status` after PR #2548); the plan and the lead's rulings on it, seq 297009; card tsk-jcm3p17vza9v (the follow-ups: `closed_after`, an absence's `until`, the ticker's `since`) and the lead's ruling on its plan, seq 297396; `models.Timestamp`, `models.InRange`, `models.in_utc`; docs/api.md §1.1, §1.3, §6.1, §6.4, §6.11, §15.7, §15.8, §15.16, §17.9
+**Revisit when:** a runner's capability timestamps are served in UTC rather than as sent, or the hub stores a time outside the database's documented range (MariaDB `DATETIME` from year 1000) and an engine refuses it
 
 Nine timestamps a runner sends are a `models.Timestamp`: `Status`
 (`since`, `retry_at`, `deadline_at`, `last_activity_at`), a target's
@@ -1241,15 +1241,24 @@ Nine timestamps a runner sends are a `models.Timestamp`: `Status`
 workspace report's `removes_at` and `remove_requested_at`. Its text is
 checked before pydantic reads it: anything but a string is
 `datetime_type`, text that is not RFC 3339 with an offset is `format`.
-A date the calendar does not have (`2026-02-31`) passes that lexical
+A date the calendar does not have (`2026-02-31T00:00:00Z`) passes that lexical
 check and keeps pydantic's reason, `datetime_from_date_parsing`. After
 the read, a time that does not convert to UTC is `out_of_range`. The rule
 covers these nine typed inputs only: a finding's times (`finding.seen_at`,
 its `log[].at`) keep their own check, UTC with `Z` and whole seconds
 (`placements._timestamp`), and stay `invalid` there.
-`null` and omission stay as each field had them. `POST /me/limit` checks
-its `until` with the same helper (`in_utc`), and the maintenance window's
-`from` and `until` take the range check only (`InRange`). The value is
+`null` and omission stay as each field had them. The same helper
+(`in_utc`) checks the range of `POST /me/limit`'s `until`, the
+`closed_after` query of the task list and the overview, a project
+absence's `until` and the ticker's `since`, each refused `out_of_range`
+under its own key (`until`, `closed_after`, `absence`, `since`) and after
+its existing checks, whose codes stay: `needs_a_zone` for a
+`closed_after` without an offset, `too_far` for an absence more than 90
+days ahead (the year 9999 end included), `invalid` for any other bad
+`since`. An absence `until` without an offset is refused `needs_a_zone`
+too; before, comparing it with the hub's clock raised `TypeError`. The
+maintenance window's `from` and `until` take the range check only
+(`InRange`). The value is
 kept as sent: `Status` and the workspace report store it in UTC as
 before, a target's and a tool's are stored and served as the runner sent
 them.
@@ -1260,8 +1269,12 @@ time such as `0001-01-01T00:00:00+02:00` or `9999-12-31T23:59:59-02:00`
 is in range as written, passes the pattern and `AwareDatetime`, and
 raises `OverflowError` where the hub first converts it: in
 `clock.rfc3339` for a status report, in the database column for a
-workspace date and a maintenance window, in `parse_until` for a limit.
-That was a 500, which tells the runner nothing. The check calls the same
+workspace date and a maintenance window, in `parse_until` for a limit,
+in the SQL bind for `closed_after`, in `clock.rfc3339` for an absence
+(its low end only: the high end is `too_far` first). That was a 500,
+which tells the runner nothing. The ticker's `since` was never a 500
+(it is only compared in Python), and it takes the check so that every
+time input refuses the same values the same way. The check calls the same
 `astimezone` that failed, so the bound is exact. One type keeps the rule
 in one place for every model that takes a time. Every runner sender, on
 main and in the released 0.1.0 and 0.1.1, formats through

@@ -451,6 +451,20 @@ def test_the_listing_query_is_checked(owner: flow.Human, query: str) -> None:
     assert owner.get(f"/projects/maintainer/maity/ticker{query}").status_code == 400
 
 
+@pytest.mark.parametrize("since", ["0001-01-01T00:00:00%2B02:00", "9999-12-31T23:59:59-02:00"])
+def test_a_since_outside_the_years_1_to_9999_in_utc_is_out_of_range(
+    owner: flow.Human, since: str
+) -> None:
+    """In range as written, outside it once in UTC (§1.1, §17.9); no offset stays `invalid`."""
+    refused = owner.get(f"/projects/maintainer/maity/ticker?since={since}")
+    assert (refused.status_code, refused.json()["error"]["details"]["fields"]) == (
+        400,
+        {"since": "out_of_range"},
+    )
+    plain = owner.get("/projects/maintainer/maity/ticker?since=2026-10-22T10:00:00")
+    assert plain.json()["error"]["details"]["fields"] == {"since": "invalid"}
+
+
 # --- §17.2, §17.3, §17.5 the hub's decisions ---------------------------------------------
 
 

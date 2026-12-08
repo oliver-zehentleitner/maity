@@ -17,7 +17,7 @@ from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, invalid, rate_limited
-from maity_hub.models import Strict
+from maity_hub.models import OUT_OF_RANGE, Strict, in_utc
 from maity_hub.namespace import ProjectRoute
 from maity_hub.ratelimit import Limiter
 from maity_hub.views import event_views
@@ -227,9 +227,13 @@ def _since(raw: str | None) -> datetime | None:
     if not re.search(r"(Z|[+-]\d{2}:\d{2})$", raw):
         raise invalid({"since": "invalid"}, "since needs an offset")
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        since = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         raise invalid({"since": "invalid"}) from None
+    # Only compared in Python, which takes it, but refused as every other time input is (§1.1).
+    if in_utc(since) is None:
+        raise invalid({"since": "out_of_range"}, OUT_OF_RANGE)
+    return since
 
 
 def _cursor(seq: int, filters: str, ascending: bool) -> str:
