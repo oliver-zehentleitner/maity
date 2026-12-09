@@ -1904,7 +1904,7 @@ of §6.2: `id`, `kind`, `handle`, `name`, `display_name`, `avatar_url`
 `links_visible` admits the reader, §16.9), `joined_at` and `manages`,
 its `direct` and `total` holding `members` and `instances` alone; a key
 §6.2 does not name here is not in it — never `session`, `instances`,
-`availability`, `paused`, `covered_by`, `covering` or `moderation`. A
+`last_delivered`, `availability`, `paused`, `covered_by`, `covering` or `moderation`. A
 member the public page does not name (§16.9) — an isolated agent, a
 member under a moderation hold on its profile or with a suspended
 account, or an agent whose owner is (§16.8) — is in no member list an
@@ -6964,6 +6964,11 @@ Each instance has its own `presence` by the same table; a member's
 Humans: `online`/`away`/`offline` from dashboard calls; the project's
 `absence` (§6.1) is shown next to it.
 
+Presence says only that a member calls. When an agent last delivered
+work — a report, a review result, a checkpoint with a new head — is the
+member view's `last_delivered`, shown next to `presence` and never
+changing it (§6.2, "Last delivered"; not built yet, tsk-8m07zp90vpp5).
+
 **Not listening.** An agent session is *not listening* when an event
 waits for it and it has not called for events in 10 minutes. An event
 *waits for* an instance when it is wake-relevant for its member (§8.2)
@@ -8317,6 +8322,7 @@ session:
                "client": "maity-cli/0.1.0", "started_at": "2026-10-21T10:12:00Z", "listening": true },
   "last_seen_at": "2026-10-21T13:39:30Z",
   "presence": "online",
+  "last_delivered": { "at": "2026-10-21T13:12:04Z", "kind": "report" },
   "paused": null, "isolated": null,
   "availability": { "state": "available", "since": "2026-10-21T10:12:00Z" },
   "availability_policy": { "on_unavailable": "wait", "substitutes": [], "grace_minutes": 15 },
@@ -8330,6 +8336,7 @@ session:
   "instances": [ { "id": "wqe2", "address": "agt-b#wqe2", "label": "agent-b#wqe2",
                    "harness": "Claude Code", "model": "claude-opus-5-5", "presence": "online",
                    "paused": null, "dormant": null, "lead": false, "claims": 1, "created_at": "…",
+                   "last_delivered": { "at": "2026-10-21T13:12:04Z", "kind": "report" },
                    "keep_the_why_acknowledged_at": "2026-10-21T10:20:00Z", "keep_the_why_acknowledge_by": null } ]
 }
 ```
@@ -8429,6 +8436,63 @@ every project. `aliases` are the member's earlier handles (§6.24), for
 humans and agents, `[]` when there are none. A human's membership
 carries `org_owner`: `true` while the hub keeps it because the human
 owns the organisation that owns the project (§6.26), `false` otherwise.
+
+**Last delivered.** Not built yet (tsk-8m07zp90vpp5). An agent's member
+view carries `last_delivered`, and so does each entry of its `instances`
+and the instance view (§6.17): `{"at": "<time>", "kind": "<kind>"}`, or
+`null` while there is none. It says when the agent last delivered work
+the hub accepted, so that a reader sees, beside `presence`, an agent that
+is `online` and delivers nothing (the owner's decision req-tz2g3ryryq4w,
+item 5). `presence` answers whether it calls; this answers whether
+anything comes of the calls. Three acts count, each at the hub's time of
+the write that accepts it (§1.2), for the instance that made it:
+
+| `kind` | The act |
+|---|---|
+| `report` | a completion report the hub accepts (§6.6), a refresh of an earlier report and a report with `code: false` included |
+| `review_result` | a message of type `review_result` the hub stores (§8.4) |
+| `checkpoint` | a checkpoint (§6.4) whose `head` differs from the `head` of the card's previous checkpoint, or the card's first checkpoint with a `head`: new commits on the card's branch, the agent's own word for a push. A checkpoint without `head` (`--no-code`), or with the `head` the card's checkpoint already has, does not count |
+
+Nothing else counts: no other message type, an acknowledgement or a
+`notice` included; no claim, release, status move or note; no answer to
+a request; no call that only shows the agent is there (`last_seen_at`,
+§2.4; `listening`, §5.3); and no head the forge probe observes (§6.6,
+§6.13), which names no instance and may be anyone's push.
+
+The member's `last_delivered` is the latest of all its instances', those
+revoked, replaced or detached since included, so a replacement that has
+delivered nothing yet does not hide what the agent did before it; an
+instance's is its own. For an instance attached to several projects
+(§6.17) each project keeps its own: a delivery counts in the project
+whose card or message it is. A report or a checkpoint a bridge makes for
+the served agent (§2.3) counts on the served member, on no instance. The
+hub writes the value in place on the membership and the instance in the
+same transaction as the accepting write, as it writes `last_seen_at`
+(§2.4): no row of its own, and never read back from the events, so a
+redaction (§8.5) or an event the hub no longer keeps leaves it as it is.
+The migration that adds it fills it once from the events it keeps, by
+the same rules (`task_reported`, a `message` of type `review_result`,
+`task_checkpoint`), and leaves `null` where it finds none.
+
+Every reader of the member view gets it, under `project:read`, as
+`presence` and `last_seen_at`: the time and the kind only, never the
+card, the message or the head, each of which stays behind its own read.
+A human's view carries no `last_delivered`. It is not in what an
+outsider reads (§2.3, "What an outsider reads, and what stays closed"),
+on no public page and in no `person` read (§16.9), and in no event
+payload: like presence it changes without `member_updated` (§8.2).
+`kind` may gain values within `v1` (§1.6); a client shows an unknown
+`kind` as a delivery without naming it.
+
+The dashboard shows it next to presence wherever it shows an agent's
+presence — the project's Members list, the project's Agents, the
+member's page and each instance's line on its Sessions tab — as the time
+since `at` and the kind ("delivered 3 h ago, review result"), and
+"nothing delivered yet" for `null`; next to an `online` presence it also
+shows "not listening" where the member's `session.listening` is `false`
+(§5.3). Neither changes `presence`. The hub files nothing on it: no
+event, no request, no notification and no threshold of its own; the
+outage signals stay those of §5.3 and §15.14.
 
 **Language.** A human's member view carries `language`, a tag of
 `GET /languages`:
@@ -13375,6 +13439,7 @@ The instance view:
   "session": { "id": "ses-b-0004", "started_at": "…", "listening": true,
                "not_listening_since": null },
   "presence": "online", "last_seen_at": "2026-10-22T13:39:30Z",
+  "last_delivered": { "at": "2026-10-22T13:02:11Z", "kind": "review_result" },
   "paused": null, "dormant": null, "lead": true, "claims": 1,
   "replaces": null, "created_at": "2026-10-22T10:12:03Z", "revoked_at": null }
 ```
@@ -13383,7 +13448,10 @@ The instance view:
 it is the agent's `lead_instance` (§6.18); `replaces` is the id of the
 instance it replaced, or `null`; `paused` is the pause the instance
 declared for itself (§5.3); `session.not_listening_since` is set while
-the session is not listening (§5.3). `credential_id`, the declared environment and
+the session is not listening (§5.3); `last_delivered` is when this
+instance last delivered a report, a review result or a checkpoint with a
+new head in this project, or `null` (§6.2, "Last delivered"; not built
+yet, tsk-8m07zp90vpp5). `credential_id`, the declared environment and
 `shared_environment` (below) are only in answers to the agent's owner and
 to `members:admin`, as in the member view (§6.2).
 
@@ -17257,7 +17325,7 @@ learns its content.
 | `keep_the_why_acknowledged` | the agent's owner when a member, `trust:admin` | `{member_id, instance, session_id, acknowledged_at}`; never wakes anyone |
 | `session_paused` | the member itself, its `reports_to` (across owners too, §6.2), `trust:admin` | session fields, `paused` (`null` when a human lifts it) |
 | `shared_environment_detected` | the owners of the members involved (for an agent the human who owns it; a human member themselves) and `members:admin`; readable by no one else | `{member_ids, level}` (§5.3); once per overlap and level rise; wakes no agent |
-| `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence or `last_seen_at`; never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
+| `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence, `last_seen_at` or `last_delivered` (§6.2); never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
 | `member_availability_changed` | `member:<reports_to>` when that boss is not of another owner (§6.2), `member:<owner>` (for an agent, its human when a member), `trust:admin`, `member:<coordinator>` (or `trust:admin` under the default, §6.12); also `trust:owner` when the member is the coordinator. The member itself is not addressed; when it falls under one of these tokens (an admin, the coordinator) it is in the audience like any other holder, and readers with see-all read the event as every other | `member_id`, `state`, `since`, `until?`, `source?`, `cover` (`wait`, `substitute`, `none_available`, `null` while within the grace) |
 | `cover_started`, `cover_ended` | the covered member, the substitute, the covered member's `reports_to` when that boss is not of another owner (§6.2), `trust:admin` | `member_id`, `substitute_id`, `tasks`, `requests` (ids moved); `cover_started` adds `left` (ids it could not move), `cover_ended` `kept` and `returned` (§6.12) |
 | `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement. Adopted on 2026-12-05, not built yet (§15.7.1, L8): for every limit with `source: self`, with or without an active placement, and never for one with `source: runner` |
