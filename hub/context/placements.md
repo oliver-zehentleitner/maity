@@ -1186,9 +1186,9 @@ and reaches nothing.
 **Id:** c3f1a7d2-6b84-4e19-9a5c-2d7f80b4e631
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
+**Evidence:** unknown
 **Source:** card tsk-z23zf1bb41qy (placement health, part 1b); the plan's gaps G1 to G7 and the lead's ruling on them, seq 296585 (G1 to G3 for the count, G4 to G7 for the refusals, the request and the clearing); the maintainer's answer req-8epn4jg083hy (only starts after `network` are exempt); the hub's part in PR 2550 (A1: record, count, flag, clearing) and PR 2552 (A2: refusals, event, request), with the PR body of PR 2552; the two reviews of PR 2552's first head (seq 297016, 297345) and the lead's fix order (seq 297347); `placements._flagged`, `withdraw_flapping_request`, `refuse_flapping`, `clears_flapping`, `routes/placements.py` (`patch_placement`, `restart_placement`); docs/api.md §15.6, §15.7, §15.14 ("Flapping")
-**Revisit when:** the runner reports which exit a start followed, or a nudge (`resumed`) or a replacement starts counting; the "keeps losing its provider" request is built; the outage request is filed for a profile before its first membership too, so the two requests no longer differ there
+**Revisit when:** the runner reports which exit a start followed, or a nudge (`resumed`) or a replacement starts counting; the "keeps losing its provider" request (deferred to a later PR) is built; the outage request starts to be filed for a profile before its first membership too (today `outage_reported` opens an outage only for a placement with a membership), so the two requests would no longer differ there
 
 Six restarts of a placement within an hour set `flapping_since`. Each
 restart that may count is a row of `placement_restart` (`source`
@@ -1251,6 +1251,14 @@ membership already has an owner the placement names, so skipping it on
 the missing membership left that owner unasked. Why trust `owner` is
 counted with `admin` (G6) is not recorded beyond the ruling's "yes".
 
+**Evidence by part:** the entry is graded `unknown` for that one part,
+the reason for G6. Everything else in it (the count, the window and
+its clearing, G1 to G5 and G7, the refusals and their order, the event,
+the request and its filing and withdrawal rules, the known limit) is
+confirmed by the ruling, the maintainer's answer and the reviews named
+in Source. G6 itself, trust `owner` counted as `admin`, is confirmed
+as a decision; only its reason is unknown.
+
 **Known limit (G3):** reports the runner coalesced while the hub was
 unreachable show a jump in `restarts` and none of the exits between. Those
 starts count without a reason, after a `network` exit too. Telling them
@@ -1300,14 +1308,18 @@ runner sent, in UTC and unclamped, as `since_reported`, beside the
 `reported_at`, hub time]. `since_reported` is never served: not in the
 placement view, the status answer or the `placement_reported` payload.
 A report is activity only (it moves `reported` and `seq` and writes no
-event, §15.14) when it is a current `running` report,
-equal to the stored one apart from `last_activity_at` and `reported_at`,
-with the same `session_hint` and the same `since_reported`, raw against
-raw; a stored report from before the field compares with its `since`.
-Such a report keeps the stored `since`, since the clamp would otherwise
-move it forward every minute. Another `since` is the state entered
-again: stored, with its event. A repeated report of any other state
-takes the whole path, outage and close included.
+event, §15.14) when it is a current `running` report whose
+`last_activity_at` differs from the stored one, equal to the stored one
+apart from `last_activity_at` and `reported_at`, with the same
+`session_hint` and the same `since_reported`, raw against raw; a stored
+report from before the field compares with its `since`. Such a report
+keeps the stored `since`, since the clamp would otherwise move it
+forward every minute. A report that repeats the stored
+`last_activity_at` is not activity only: it takes the whole path and
+writes its `placement_reported` event, even when nothing else changed.
+Another `since` is the state entered again: stored, with its event. A
+repeated report of any other state takes the whole path, outage and
+close included.
 
 **`run` is stored, no run is opened.** The hub stores the reported `run`
 in `reported` as sent, refuses it with a `state` other than `running`
