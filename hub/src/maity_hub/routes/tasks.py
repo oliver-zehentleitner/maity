@@ -56,7 +56,7 @@ from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_foun
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
-from maity_hub.models import Strict, Written, markdown, title
+from maity_hub.models import OUT_OF_RANGE, Strict, Written, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES, REASON_STATES, keep_the_why_effective
 from maity_hub.routes.members import AREA
@@ -847,6 +847,8 @@ def list_tasks(
         if closed_after is not None:
             if closed_after.tzinfo is None:
                 raise invalid({"closed_after": "needs_a_zone"})
+            if in_utc(closed_after) is None:  # the column's bind would overflow (§1.1)
+                raise invalid({"closed_after": "out_of_range"}, OUT_OF_RANGE)
             query = query.where(
                 or_(t.card.c.closed_at.is_(None), t.card.c.closed_at > closed_after)
             )

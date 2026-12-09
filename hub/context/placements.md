@@ -1181,6 +1181,148 @@ and reaches nothing.
   undefined, since the report comes with a runner credential, not a
   member's; replaced by the rule above (A2497).
 
+## Flapping counts restarts in a table of its own, and a clearing starts a new window
+
+**Id:** c3f1a7d2-6b84-4e19-9a5c-2d7f80b4e631
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy (placement health, part 1b); the plan's gaps G1 to G3 and the lead's ruling on them, seq 296585; the maintainer's answer req-8epn4jg083hy (only starts after `network` are exempt); docs/api.md §15.7, §15.14 ("Flapping")
+**Revisit when:** the runner reports which exit a start followed, or a nudge (`resumed`) or a replacement starts counting
+
+Six restarts of a placement within an hour set `flapping_since`. Each
+restart that may count is a row of `placement_restart` (`source`
+`runner`, `restart`, later `nudge`; `reason` the exit a start followed).
+Rows older than the hour go when the next one is written. The hub learns
+of a runner's start from the step in a current report's `restarts` over
+the stored report of the same generation, from 0 in a new one. Only a
+single step after a stored `exited` or `rate_limited` report knows its
+exit's reason. A start after `network` is kept and not counted. Starts
+after a provider limit (`rate_limited`) and after `updated` count: only
+`network` is exempt, by the maintainer's answer req-8epn4jg083hy, and the
+lead held to it (G2). A restart (§15.6) is a row too. A restart or a
+change of the spec by a human, or by an agent with trust `admin` or
+`owner`, clears the flag and drops every row. The clearing restart is
+then the first row of a new window (G1). A human's `go` on an agent's
+proposed change clears it as the human's own change.
+
+While flagged, any other agent's restart or change of the spec, proposed
+or direct, gets `placement_flapping`; a `PATCH` of `workspace_retention`
+or `desired` alone does not, as §15.6 lists them apart from the spec (G4,
+§15.14 now says so). The owner's "keeps restarting" request is withdrawn
+on a clearing, a stop and a close, as an outage's is; a stop keeps the
+flag (G5).
+
+**Reason:** without the reset, the runner's next start after a person
+cleared the flag would find six rows and set it again at once, so the
+clearing would not hold. A table keeps the reasons of the counted
+restarts for the owner's request to come (`placement_flapping` and its
+summary), and lets the hour slide without a sweep.
+
+**Known limit (G3):** reports the runner coalesced while the hub was
+unreachable show a jump in `restarts` and none of the exits between. Those
+starts count without a reason, after a `network` exit too. Telling them
+apart would need a report field, a contract change the lead did not
+want. A jump counts at most six rows, all a flag needs.
+
+**Rejected alternatives:**
+- A JSON list of times on the placement row: no reasons to query, and
+  a column rewritten at every start.
+- Counting only starts whose exit the hub saw: a runner that lost the
+  hub for a while would never flag.
+- Keeping the rows at a clearing: the flag would come back with the
+  next start (above).
+
+## A runner's typed timestamps are RFC 3339 text and a time in the years 1 to 9999 once in UTC, checked by one shared type; the other time inputs share its range check after their own zone check
+
+**Id:** 6875bfbc-e3af-4882-8a99-97ba69753d37
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-abr1bpa64717 (the follow-up of the review of PR #2549, which had added the text check to `Status` after PR #2548); the plan and the lead's rulings on it, seq 297009; card tsk-jcm3p17vza9v (the follow-ups: `closed_after`, an absence's `until`, the ticker's `since`) and the lead's ruling on its plan, seq 297396, and its review (a date-only ticker `since`), seq 297476 and 297544; `models.Timestamp`, `models.InRange`, `models.in_utc`; docs/api.md §1.1, §1.3, §6.1, §6.4, §6.11, §15.7, §15.8, §15.16, §17.9
+**Verification:** corroborated — hub-mariadb on main at 0b0acb81 (run 48147040883) passed the full suite on MariaDB 11.4 (12612 passed), the year-500 workspace test included, so the year-1000 bound named under the rejected alternatives is not needed; MariaDB 11.8 ran only a subset (reserved words, migrations, schema, notifications, retention) without that test
+**Revisit when:** a runner's capability timestamps are served in UTC rather than as sent, or the hub stores a time outside the database's documented range (MariaDB `DATETIME` from year 1000) and an engine refuses it
+
+Nine timestamps a runner sends are a `models.Timestamp`: `Status`
+(`since`, `retry_at`, `deadline_at`, `last_activity_at`), a target's
+`unreachable_since`, a tool's `checked_at` and `updated_at`, and the
+workspace report's `removes_at` and `remove_requested_at`. Its text is
+checked before pydantic reads it: anything but a string is
+`datetime_type`, text that is not RFC 3339 with an offset is `format`.
+A date the calendar does not have (`2026-02-31T00:00:00Z`) passes that lexical
+check and keeps pydantic's reason, `datetime_from_date_parsing`. After
+the read, a time that does not convert to UTC is `out_of_range`. The rule
+covers these nine typed inputs only: a finding's times (`finding.seen_at`,
+its `log[].at`) keep their own check, UTC with `Z` and whole seconds
+(`placements._timestamp`), and stay `invalid` there.
+`null` and omission stay as each field had them. The same helper
+(`in_utc`) checks the range of `POST /me/limit`'s `until`, the
+`closed_after` query of the task list and the overview, a project
+absence's `until` and the ticker's `since`, each refused `out_of_range`
+under its own key (`until`, `closed_after`, `absence`, `since`) and after
+its existing checks, whose codes stay: `needs_a_zone` for a
+`closed_after` without an offset, `too_far` for an absence more than 90
+days ahead (the year 9999 end included), `invalid` ("since needs an
+offset") for a `since` without a zone. The ticker's `since` is read with
+`fromisoformat`, not the full RFC 3339 pattern, so a time without seconds
+(`2026-10-22T10:00Z`) is still taken; a date with an offset-like suffix
+(`2026-10-22Z`, `2026-10-22+02:00`) reads as a time without a zone and is
+refused `invalid` before `in_utc`, which takes aware times only. An
+absence `until` without an offset is refused `needs_a_zone` too; before,
+comparing it with the hub's clock raised `TypeError`. The
+maintenance window's `from` and `until` take the range check only
+(`InRange`). The value is
+kept as sent: `Status` and the workspace report store it in UTC as
+before, a target's and a tool's are stored and served as the runner sent
+them.
+
+**Reason:** pydantic reads a number or a numeric string such as `"42"`
+as seconds since 1970, and the hub then stored 1970-01-01T00:00:42Z. A
+time such as `0001-01-01T00:00:00+02:00` or `9999-12-31T23:59:59-02:00`
+is in range as written, passes the pattern and `AwareDatetime`, and
+raises `OverflowError` where the hub first converts it: in
+`clock.rfc3339` for a status report, in the database column for a
+workspace date and a maintenance window, in `parse_until` for a limit,
+in the SQL bind for `closed_after`, in `clock.rfc3339` for an absence
+(its low end only: the high end is `too_far` first). That was a 500,
+which tells the caller nothing. A full timestamp out of range as the
+ticker's `since` was taken (it is only compared in Python, which does
+not overflow); it takes the check so that every time input refuses the
+same values the same way. A date-only `since` was read without a zone,
+and comparing it with an item's time raised `TypeError`, a 500. The check calls the same
+`astimezone` that failed, so the bound is exact. One type keeps the rule
+in one place for every model that takes a time. Every runner sender, on
+main and in the released 0.1.0 and 0.1.1, formats through
+`maity.stamp.stamp` (`YYYY-MM-DDTHH:MM:SSZ`) or sends `null`, so none is
+refused. Taking the years 1 to 999 meant serving them: `clock.rfc3339`
+formats with `isoformat`, since glibc's `strftime("%Y")` writes year 500
+as `500`, which the year-500 test found.
+
+**Rejected alternatives:**
+- Catching `OverflowError` in `clock.rfc3339`: too late, and the
+  database column's conversion fails apart from it.
+- A narrower range, from year 1000, to fit MariaDB's documented
+  `DATETIME`: the lead kept the years 1 to 9999. A test stores a
+  workspace date in year 500 and reads it back on every engine; MariaDB
+  runs it on main after the merge (hub-mariadb tests only commits of
+  main), and if it fails there, workspace dates get a bound at year 1000
+  with `out_of_range` as an immediate follow-up.
+- The text check on the maintenance window too: it would change what an
+  admin route took before (a number), which the card did not ask.
+- Normalising a target's and a tool's times to UTC: a change of the
+  served shape; every sender already sends `Z`.
+- Mapping a calendar error to `format` as well: a second parse in the
+  shared type, and a change of the reason #2549 already served; the
+  contract names the parser's reason instead (§1.1).
+- Checking the ticker's `since` with the shared `RFC3339` full match: it
+  requires seconds, so a `since` such as `2026-10-22T10:00Z`, taken
+  before, would become `invalid`; a zone check after the parse closes the
+  date-only path with no change of what is taken.
+- Making `in_utc` take a naive time too (refusing it as `out_of_range`,
+  or catching `ValueError`): a time without a zone is a different fault
+  with its own reason at each input, so every caller checks the zone
+  first and `in_utc` says it takes aware times only.
+
 ## One rule for when a placement may start, one close for what ends it from outside
 
 **Id:** 2b1fd437-a82e-48a2-a1a2-31ea6ad6c39e

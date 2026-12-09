@@ -1037,6 +1037,8 @@ def patch_placement(
                     raise _pending(conn, placement)
                 if project.spawn_requests == "off":
                     raise forbidden(message="this project takes no placement proposals")
+                if mine.kind != "human":  # proposed or direct, after the refusals above
+                    pl.refuse_flapping(conn, placement, actor)
                 if not body.reason:
                     raise invalid({"reason": "required"}, "a proposal says why")
                 _check_spec(runner, new_spec, project.repository_url)
@@ -1134,6 +1136,8 @@ def restart_placement(
             if not right:
                 raise _pending(conn, placement)
             placement = _settle_by_right(conn, placement, actor, mine.principal_id, approve=True)
+        if mine.kind != "human":  # after `approval_pending`; an agent never settles above
+            pl.refuse_flapping(conn, placement, actor)
         pl.require_open(project)
         pl.require_live(conn, runner.id)
         placement = pl.restart(

@@ -3547,8 +3547,10 @@ def answer_personal(
             not_listening_digest.record_seen(conn, row, caller.human_id)
         actor = caller.actor(member.id) if member is not None else None
         outcome = "go" if body.reply_id == "go" else "no"
-        # A placement's consent (§15.6): `go` approves, any other answer refuses.
-        placements.settle(conn, row, outcome, actor, caller.human_id)
+        # A placement's consent (§15.6): `go` approves, any other answer refuses. The runner's
+        # owner answers it member or not, and acts as the human who is none (§8.1), so the
+        # go of a proposed change of spec clears flapping as their restart does (§15.14).
+        placements.settle(conn, row, outcome, actor or caller.nonmember_actor(), caller.human_id)
         proposals.settle(
             conn,
             _row(conn, row.id),
@@ -3658,7 +3660,7 @@ SEEN = [{"id": "seen", "label": "Seen", "detail": None}]
 def file_hub_notice(
     conn: Connection,
     project_id: str,
-    member_id: int,
+    member_id: int | None,
     agent_id: str,
     title_text: str,
     summary: str | None,
@@ -3670,7 +3672,8 @@ def file_hub_notice(
 ) -> str:
     """A notice the hub files to the owner of agent profile `agent_id` on the agent's
     behalf (`filed_by: hub`, §7): class `info`, one option `seen`, `asked_by` the agent's
-    member with no instance. Its events reach the owner only, and only when a member. The
+    member with no instance, null for a profile that is no member yet (a placement's
+    admitted profile, §15.14). Its events reach the owner only, and only when a member. The
     notice of an outsider's claim request carries the card and `claim_notice` (§6.5); the
     notice of a soul change its texts as a `proposal` of its own kind (§19.1).
     `consent`: a `consent` request instead, answered `go` or `no`, whose `proposal` its

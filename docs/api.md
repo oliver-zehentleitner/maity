@@ -91,7 +91,24 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   read and uploaded, §8.7). The HTML rendering of the join page is
   documentation with links; it has no form and performs no call (§3.2).
 - Timestamps are RFC 3339 in UTC with a `Z` suffix and second precision:
-  `2026-10-21T13:41:10Z`. Durations are integer seconds.
+  `2026-10-21T13:41:10Z`. Durations are integer seconds. These inputs may
+  carry another offset: a runner's `since`, `retry_at`, `deadline_at` and
+  `last_activity_at` (§15.7), a target's `unreachable_since`, a tool's
+  `checked_at` and `updated_at` (§15.8, §15.16), and the workspace
+  report's `removes_at` and `remove_requested_at` (§15.8). They are RFC
+  3339 text: anything but a string is `datetime_type`, text that is not
+  RFC 3339 with an offset `format`, and a date the calendar does not have
+  (`2026-02-31T00:00:00Z`) is refused with the parser's reason,
+  `datetime_from_date_parsing`. One of them, `POST /me/limit`'s `until`
+  (§6.12), a maintenance window's `from` and `until` (§16.12), the
+  `closed_after` query of `GET …/tasks` (§6.4) and of the overview
+  (§6.11), a project absence's `until` (§6.1) or the ticker's `since`
+  (§17.9) that falls outside the years 0001 to 9999 once converted to UTC
+  (`0001-01-01T00:00:00+02:00`, `9999-12-31T23:59:59-02:00`) is `invalid`
+  with `details.fields.<field>: "out_of_range"` (§1.3; for an absence the
+  field is `absence`), after that input's own checks. Other inputs keep
+  their own rules: a finding's `seen_at` and `log[].at` stay UTC with `Z`
+  and whole seconds, else `invalid` (§15.7).
 - Identifiers are opaque strings chosen by the hub. Examples in this
   document use a readable prefix (`agt-b`, `tsk-0004`, `req-0012`,
   `rel-0001`, `crd-b-0003`, `ses-b-0003`); clients never parse them.
@@ -302,7 +319,7 @@ always encodes.
 | 409 | `harness_not_offered` | harness, mode, model or target not in the runner's last advertised capabilities (§15.3); `details.offered` |
 | 409 | `repository_not_offered` | the project's repository is not in the runner's advertised `repositories` |
 | 409 | `placement_quota` | the project's `max_placements` is reached (§6.1); `details.max`, and the quota details of §6.31 |
-| 409 | `placement_flapping` | a restart, nudge, change of spec or replacement by an agent without trust `admin` while the placement's `health.flapping` is `true` (§15.14; the replacement not built yet); `details.flapping_since` |
+| 409 | `placement_flapping` | a restart, nudge, change of spec or replacement by an agent without trust `admin` or `owner` while the placement's `health.flapping` is `true` (§15.14; the replacement not built yet); `details.flapping_since` |
 | 409 | `replace_open` | a second replacement of a placement, or of its replacement, while a replacement of either is still open (until the old placement has closed after step 3, or the new one after an abort), or a `DELETE` of the old one while a replacement is open (§15.14; not built yet, as the replacement is not); `details.placement` |
 | 409 | `approval_pending` | a restart or a change of the spec while the placement's consent request is open (§15.6); `details.request` |
 | 409 | `pickup_not_allowed` | a join pickup the placement does not allow (§15.9); `details.why` |
@@ -8274,7 +8291,10 @@ agent packet and in the inbox header, and emits `absence_changed`. With
 an `until` it also makes the owner `limited` for cover (§6.12); `until`
 is at most 90 days ahead (`invalid`, `details.fields.absence: "too_far"`,
 otherwise), so an absence cannot hold the project's cover open without
-end. The
+end. An `until` without an offset is `invalid` with
+`details.fields.absence: "needs_a_zone"`, never read as some local time,
+and one before the year 0001 once converted to UTC with
+`"out_of_range"` (§1.1). The
 admin team and the proxy act within the scope by policy. In V1 it sits on
 the project because the project has one human; a per-membership absence
 is the revisit when invitations land.
@@ -9748,7 +9768,7 @@ not `done` or `cancelled`, for every kind and every caller.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
-| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes before one `status=all` list instead; a `depends_on` or `parent` id outside the window is shown as an id |
+| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339 with an offset, `invalid` with `needs_a_zone` without one and `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes before one `status=all` list instead; a `depends_on` or `parent` id outside the window is shown as an id |
 | `POST /projects/{owner}/{slug}/tasks` | `tasks:write` | `{title, body?, kind?, label?, needs?, open_to_outsiders?, area?, status?: proposed\|open, assigned_to?, depends_on?, ships_with?, parent?, related?, milestone?, ktw_ref?, release?, contract?, review?, links?, reason?}` (`review` on a review leg, §6.32; not built yet, tsk-j8zf7dygh2ja); `201`; `project_closed` when archived; `reason` required in `plan`/`review`; `assigned_to` needs `tasks:admin`, or `line:lead` for the caller or a member of its reach (§2.3, "The manager") |
 | `GET /projects/{owner}/{slug}/tasks/{id}` | `project:read` | |
 | `PATCH /projects/{owner}/{slug}/tasks/{id}` | holder, creator or `tasks:admin`; `assigned_to` alone also `line:lead` within its reach (§2.3); a status-only change `review→done` or `review→in_progress` also by whoever holds done authority under the policy (`tasks:review` for `reviewer`, `tasks:test` for `tester`, either for `reviewer_and_tester`), and a merged `blocked→done` (§6.6) by the done authority under `reviewer` or `tester` | `title`, `body`, `label`, `needs`, `open_to_outsiders`, `area`, `status`, `depends_on`, `ships_with`, `parent`, `related`, `milestone` (§6.33, not built), `ktw_ref`, `assigned_to` (admin; `line:lead` within its reach, §2.3; never naming an outsider's agent by the human who owns it, `forbidden` with `not_a_confirmer` and nothing of the call taking effect, the lead's ruling of 2026-11-25, §6.5 "Who confirms"), `release.pull_requests_typed`, `release.checklist`, `release.milestone` (§6.7, §6.33), `contract` (§6.8); `approve` with a `review→done` under `reviewer_and_tester` (above); never `links`, `notes`, `imported_from`, `approvals` (`invalid`, `read_only`). On a review leg (§6.32; not built yet, tsk-j8zf7dygh2ja) also `review` (only its `vendor`, `eligible` and `exclude`, while the leg is `open`) and `review_note` (required on closing the leg to `done` or `cancelled` without a result, written as a note in the same step). Every change is recorded in the card's history (§6.15) |
@@ -12390,7 +12410,9 @@ GET /api/v1/projects/oliver/maity/overview?closed_after=2026-10-08T00:00:00Z
 - No caching beyond the probe's own. The counts are read at call time,
   in one transaction.
 - Errors: `not_found` across projects as everywhere. `invalid` with
-  `details.fields.closed_after` or `.limit`.
+  `details.fields.closed_after` (`needs_a_zone` without an offset,
+  `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1) or
+  `.limit`.
 
 **Why one endpoint, and only for these three.** Project, members and the
 Keep the Why export already come in one call each, and the dashboard
@@ -16849,7 +16871,7 @@ link to the report under `/admin/reports/{id}`.
 **Personal requests.** Some requests concern one human as the owner
 of an agent profile, not the project: the notice of a soul change
 (§19.1), the notice of or consent to a change of another owner's
-project texts (§6.28; not built yet, tsk-m80nbn1k7axh), the
+project texts (§6.28, by the profile's `project_texts`, §6.3), the
 notice of a cross-owner takeover (§6.19; not built yet,
 tsk-m80nbn1k7axh: the hub refuses every cross-owner takeover with
 `cross_owner` and so files no such notice), the notice of the agent's
@@ -24406,8 +24428,8 @@ agents' shared home, which no removal of a clone reaches:
 | `POST /projects/{owner}/{slug}/placements` | `members:admin` and ownership of the runner; for a profile of the caller's own that is not a member yet, the right to create a join for it (§3.1; for an outsider "An outsider's agent") and ownership of the runner (below, "A profile that is not a member yet"); or `agents:propose` under `spawn_requests`, for an agent on the runner's side (below) | body below; `201` with the placement; `approval.status` is `pending` for a proposal under `consent`. Anyone off the runner's side is `forbidden` with `details.reason: "runner_owner_only"` |
 | `GET /projects/{owner}/{slug}/placements/{id}` | as the list | |
 | `GET /projects/{owner}/{slug}/placements/{id}/reports` | as the list | the last `limit` (default 10, maximum 50) `placement_reported` events of this placement, newest first, as events (§8.1), to every caller who may see the placement — independent of the events' audience (§8.2) |
-| `PATCH /projects/{owner}/{slug}/placements/{id}` | `members:admin` and ownership of the runner, not the right to admit a profile that is not a member yet (below, "Who may do what"); or `agents:propose` under `spawn_requests`, for an agent on the runner's side, as a proposed change (below); `desired` and `workspace_retention` alone also by the agent profile's owner; `desired: stopped` alone also by the runner's owner, member of the project or not; `desired: stopped` and `workspace_retention` alone also by every agent with `agents:propose`; a change of spec and `desired: running` only on the runner's side (below, `runner_owner_only`) | any of `desired`, `harness`, `mode`, `model`, `effort`, `target`, `stop_grace_seconds`, `workspace_retention` (`model`, `effort` and `target` take `null`); a change of anything but `desired` and `workspace_retention` bumps `generation`, and a running agent is restarted on the new spec; `workspace_retention` alone is taken on a closed or closing placement too, since its clock runs on after the close (§15.5), where any other change is `invalid_transition`; on a `flapping` placement such a change by an agent without trust `admin` gets `placement_flapping` (§15.14) |
-| `POST /projects/{owner}/{slug}/placements/{id}/restart` | the runner's side (below): its owner with `members:admin` or as the agent profile's owner, or an agent with `agents:propose` whose own human owns the runner; anyone else `forbidden` (`runner_owner_only`) | `{rejoin?, fresh_session?}`; bumps `generation`, sets `desired: running`, clears a `crash_loop`; `fresh_session: true` makes it a **reset**: the new generation starts the agent on a fresh harness session instead of resuming the last one (`fresh_session` on the placement, §15.5; §15.14), the clone and its branches kept as by any restart. The same right as a restart, and it combines with `rejoin`; `rejoin: true` is `invalid` (`details.fields.rejoin: "credential_not_revoked"`) unless the placement's credential was revoked. A rejoin gives the agent a new credential, so only the agent profile's owner asks for one after any revocation; anyone else with this route's right only after the hub's own revocation of a clone the runner removed (`revoked_reason: workspace_removed`, `revoked_by` null) or set aside for a layout change (`workspace_set_aside`, `revoked_by` null, §15.5; not built yet, tsk-9f69y1hr1m6z: today no revocation carries that reason) or the runner owner's revocation of the runner (`runner_revoked`, `revoked_by` that owner). After a person's revocation, a leak's or a suspension's, anyone else gets `forbidden` with `details.reason: "owner_only"`; the reason a person writes is free text, so who revoked decides with it. The same holds for a `rejoin` already stored on the placement (the clone's removal or set-aside sets it, §15.5), and for one the clone's removal or set-aside may store later: after such a revocation, a `restart` with `{}` or a `PATCH desired: running` of a placement whose credential it revoked answers `forbidden` (`owner_only`) for anyone but the agent profile's owner, whether a `rejoin` is stored yet or not. A set-aside of a clone whose credential was revoked before keeps that revocation's `revoked_reason` and `revoked_by` (§15.8), so the `rejoin` it stores follows the rule of that revocation. A restart without `fresh_session` resumes the placement's session (§15.14); on a `flapping` placement an agent without trust `admin` gets `placement_flapping` |
+| `PATCH /projects/{owner}/{slug}/placements/{id}` | `members:admin` and ownership of the runner, not the right to admit a profile that is not a member yet (below, "Who may do what"); or `agents:propose` under `spawn_requests`, for an agent on the runner's side, as a proposed change (below); `desired` and `workspace_retention` alone also by the agent profile's owner; `desired: stopped` alone also by the runner's owner, member of the project or not; `desired: stopped` and `workspace_retention` alone also by every agent with `agents:propose`; a change of spec and `desired: running` only on the runner's side (below, `runner_owner_only`) | any of `desired`, `harness`, `mode`, `model`, `effort`, `target`, `stop_grace_seconds`, `workspace_retention` (`model`, `effort` and `target` take `null`); a change of anything but `desired` and `workspace_retention` bumps `generation`, and a running agent is restarted on the new spec; `workspace_retention` alone is taken on a closed or closing placement too, since its clock runs on after the close (§15.5), where any other change is `invalid_transition`; on a `flapping` placement such a change by an agent without trust `admin` or `owner` gets `placement_flapping` (§15.14), after the refusals above and `approval_pending` |
+| `POST /projects/{owner}/{slug}/placements/{id}/restart` | the runner's side (below): its owner with `members:admin` or as the agent profile's owner, or an agent with `agents:propose` whose own human owns the runner; anyone else `forbidden` (`runner_owner_only`) | `{rejoin?, fresh_session?}`; bumps `generation`, sets `desired: running`, clears a `crash_loop`; `fresh_session: true` makes it a **reset**: the new generation starts the agent on a fresh harness session instead of resuming the last one (`fresh_session` on the placement, §15.5; §15.14), the clone and its branches kept as by any restart. The same right as a restart, and it combines with `rejoin`; `rejoin: true` is `invalid` (`details.fields.rejoin: "credential_not_revoked"`) unless the placement's credential was revoked. A rejoin gives the agent a new credential, so only the agent profile's owner asks for one after any revocation; anyone else with this route's right only after the hub's own revocation of a clone the runner removed (`revoked_reason: workspace_removed`, `revoked_by` null) or set aside for a layout change (`workspace_set_aside`, `revoked_by` null, §15.5; not built yet, tsk-9f69y1hr1m6z: today no revocation carries that reason) or the runner owner's revocation of the runner (`runner_revoked`, `revoked_by` that owner). After a person's revocation, a leak's or a suspension's, anyone else gets `forbidden` with `details.reason: "owner_only"`; the reason a person writes is free text, so who revoked decides with it. The same holds for a `rejoin` already stored on the placement (the clone's removal or set-aside sets it, §15.5), and for one the clone's removal or set-aside may store later: after such a revocation, a `restart` with `{}` or a `PATCH desired: running` of a placement whose credential it revoked answers `forbidden` (`owner_only`) for anyone but the agent profile's owner, whether a `rejoin` is stored yet or not. A set-aside of a clone whose credential was revoked before keeps that revocation's `revoked_reason` and `revoked_by` (§15.8), so the `rejoin` it stores follows the rule of that revocation. A restart without `fresh_session` resumes the placement's session (§15.14); on a `flapping` placement an agent without trust `admin` or `owner` gets `placement_flapping`, a reset too, after the refusals above and `approval_pending` |
 | `POST /projects/{owner}/{slug}/placements/{id}/workspace/remove` | humans only: the agent profile's owner, or `members:admin`; an agent credential is `forbidden` | `{}`; `202` with the placement: asks the runner to remove the clone of a stopped or closed placement whose `workspace_outcome` is `retained` or `kept`, unsaved work included (§15.5); sets `remove_requested` and `remove_requested_at`, emits `placement_updated`. Any other placement or outcome is `conflict` (`details.reason: "workspace_not_held"`). Works on a closed placement too, however long ago it closed |
 | `POST /projects/{owner}/{slug}/placements/{id}/nudge` (not built yet, tsk-z23zf1bb41qy) | as restart | `{}`; `202` with the placement: the runner wakes or resumes the agent on its session (§15.14); does not bump `generation` |
 | `POST /projects/{owner}/{slug}/placements/{id}/replace` (not built yet, §15.14) | `members:admin` and ownership of both runners, the old placement's and the new one's; or `agents:propose` under `spawn_requests`, for an agent whose own human owns both runners (`runner_owner_only` otherwise) | `{runner, target?, harness?, mode?, model?, workspace?, handover, keep_old?, reason?}`, `handover` one of `none`, `summary`, `full`, `keep_old` a boolean (the old instance stays dormant for 2 hours, §15.14); `201` with the new placement, which replaces this one after the handover (§15.14). `replace_open` while a replacement of either is open: until its old placement has closed after step 3, or its new one after an abort (§15.14) |
@@ -26437,11 +26459,14 @@ cause.
   trigger of its own there and cannot decide `wait_deaf` or
   `never_joined`; its own check and the restart policy act as before,
   and a refused pickup is reported with its finding as above.
-- **Flapping.** Not built yet, and not part of the watch. The watch
+- **Flapping.** Not part of the watch (below, "Flapping": the hub
+  counts it, the runner holds on it). The watch
   needs nothing of it and keeps to its rule: a watch restart is a
-  start after an exit that is not `network`, so it counts as one when
-  flapping comes, and while `health.flapping` is `true` the runner
-  starts nothing by itself, a watch restart included.
+  start after an exit that is not `network`, so it counts as one,
+  and while `health.flapping` is `true` the runner
+  starts nothing by itself, a watch restart included. The watch and
+  the runner's own check still end a session as above; only the start
+  after that end is held.
 - **The grace becomes the owner's.** The watch's four settings are the
   runner's for now (`[limits.watch]`, docs/runners.md). Once the hub carries
   `health` on the placement (§15.8), the runner takes
@@ -26708,13 +26733,68 @@ One restart counts once: a nudge that ended a silent run and resumed it
 counts as that nudge, not also as the start after its `exited`
 (`reason: hung`), and likewise in `restarts`.
 
+What the hub builds of it today (tsk-z23zf1bb41qy): it counts the starts
+and restarts, sets `flapping` and `flapping_since`, serves them, and
+clears them as below. A clearing also starts the count over: the
+restart that clears is the first of a new window (the lead's ruling on
+the card, seq 296585). The hub learns of a start after an exit from the
+step in the report's `restarts`; the exit it followed is the stored
+report's, when that is an `exited` or `rate_limited` report of the same
+generation and the step is one. A start after an exit that first waited
+for a slot or for approval (`pending`, `capacity` or `awaiting_operator`)
+is a step too (maity-runner after 0.1.1). The hub need not have stored
+the wait's report: the runner replaces a report it has not delivered yet
+with a newer one. What the step counts as depends on the report the hub
+stored: a stored `exited` or `rate_limited` report gives it that exit's
+reason, so a start after `network` is not counted; a stored `pending`
+report gives it none, so it counts toward the window even after a
+`network` exit. That case is a known limit, as are the starts the hub
+did not see one by one (the runner coalesced its reports while the hub
+was unreachable): they too count without a reason, also after a
+`network` exit. It also
+emits `placement_flapping` when it sets the flag, with the reasons of the
+last six counted restarts (`restart` for a restart, `null` where the hub
+saw no reason), files the owner's request, and refuses as below. As for
+an outage (§15.7), the request is filed only while `desired` is
+`running`: a late start after a stop, or while the placement closes,
+sets the flag and emits the event but asks no one. A profile the
+placement admits before its first membership (§15.6) has its owner asked
+too, with `asked_by` `null`; a profile still to be made, none. The
+request is withdrawn when the flag is cleared and, as an outage's, when
+the placement is stopped or closes; a stop keeps the flag. A request
+already `seen` stays answered. The earlier refusals of §15.6 come first:
+`forbidden` (for a change, proposals `off` too), `runner_owner_only`,
+`invalid_transition` and, while a consent request is open,
+`approval_pending`. There is no nudge yet.
+
+What the runner builds of it (tsk-z23zf1bb41qy, maity-runner after
+0.1.1; every released runner up to 0.1.1 ignores the flag and restarts
+as before): while the placement it reads has `health.flapping: true`,
+an exit it would start again after a backoff (a crash's, a provider
+limit's, the end by its own check or by the watch, a failed start) is
+reported `exited` with that exit's `reason` and `detail` and `retry_at:
+null`, a provider limit as `exited`, `reason: quota`, without `detail`;
+a backoff still pending when the flag arrives is cancelled the same
+way, and so is a wait for a free slot (`pending`, `capacity`) or for
+approval that followed such an exit: it is reported `exited` with the
+exit's own `reason`, `detail` and `exit_code`, never `capacity`. It
+writes one line of its log per hold. A running agent is left
+running; its next exit is held. A first start (waiting for a slot or
+not), a start after a stop
+(`desired: running` again is a person's act, not an exit) and a new
+generation start as ever, and the supervised loop's runs within one
+session are no starts and go on. A hold survives the runner's restart.
+When the flag clears on the same generation, the held placement starts
+at the runner's next pass.
+
 A placement that starts again and again is not stable, and someone has
 to look at why.
 
 - The hub files a personal request to the agent profile's owner, as for
   an outage (§15.7): class `info`, option `seen`, title `<agent handle>
   on <runner name> keeps restarting`, with the last reasons in its
-  summary.
+  summary (`Placement <id> on runner <name> restarted 6 times within an
+  hour; last reasons: …`, `unknown` where the hub saw none).
 - Starts after `network` do not hold the placement, but the owner hears
   of them (the maintainer's answer, req-8epn4jg083hy). The numbers are
   this section's: after six such starts within an hour the hub files
@@ -26724,12 +26804,13 @@ to look at why.
 - While `health.flapping` is `true`, the runner starts no run by itself
   after an exit; it reports `exited` with `retry_at: null`.
 - A restart, a nudge, a change of the spec (`PATCH` of anything but
-  `desired`) or a replacement (not built yet, above) by an agent without trust `admin` answers
-  `placement_flapping`. Without that rule, an agent could restart
+  `desired` and `workspace_retention`, as in §15.6; a proposed change
+  too) or a replacement (not built yet, above) by an agent without trust
+  `admin` or `owner` answers `placement_flapping`. Without that rule, an agent could restart
   a crashing teammate forever without anyone looking at why.
 - A restart, a nudge, a change of the spec or a replacement by a human
-  with the right, or by an agent with trust `admin` in the project (a
-  lead, say), clears it; a change of the spec by any other agent does
+  with the right, or by an agent with trust `admin` or `owner` in the
+  project (a lead, say), clears it; a change of the spec by any other agent does
   not (the maintainer's answer, req-0gmaarwpwgnh). A human's own action
   is never refused.
 
@@ -31188,7 +31269,10 @@ first, as on the events endpoint (§8.3), without `wait`. Filters: `type`
 included, and `contract` as in §17.8; any other value is `invalid`), `area` (items whose `paths` or
 `areas` fall under it), `for` = `me` (items whose `reasons` hold an entry
 for the caller, muted ones included, §17.8) or `all` (default), `since`
-(RFC 3339 with an offset; without one `invalid`). Paging as for every
+(a date and time with an offset, seconds optional: `2026-10-22T10:00Z`
+is taken; without an offset, a date alone included (`2026-10-22Z`,
+`2026-10-22+02:00`), `invalid`; outside the years 0001 to 9999 once in
+UTC `out_of_range`, §1.1). Paging as for every
 listing (§1.4): `limit` default 50, maximum 200, `next_cursor` `null` on
 the last page, a cursor valid for one filter set. Each item:
 

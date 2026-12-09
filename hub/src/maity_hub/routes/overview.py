@@ -18,6 +18,7 @@ from maity_hub.access import Membership, membership
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import invalid
+from maity_hub.models import OUT_OF_RANGE, in_utc
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.requests import listed_to_all, relayed
 
@@ -202,6 +203,8 @@ def overview(
         # After the membership: a stranger learns nothing, not even about its query (§1.3).
         if closed_after is not None and closed_after.tzinfo is None:
             raise invalid({"closed_after": "needs_a_zone"})
+        if closed_after is not None and in_utc(closed_after) is None:  # §1.1, never a 500
+            raise invalid({"closed_after": "out_of_range"}, OUT_OF_RANGE)
         return JSONResponse(
             {
                 "server_time": clock.rfc3339(clock.now()),

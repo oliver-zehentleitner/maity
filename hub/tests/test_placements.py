@@ -151,6 +151,8 @@ def test_a_placement_has_the_contract_shape(setup: Setup) -> None:
         "updated_by",
         "updated_at",
         "reported",
+        "health",  # the check-in state and the settings that apply (§15.14)
+        "nudge",  # the latest nudge, null before the first (§15.14)
         "session_hint",
         "logs_hint",
     }
@@ -205,6 +207,8 @@ def test_the_runner_reads_the_placement_with_its_repository(setup: Setup) -> Non
             "paused": False,
             "dormant": False,
         },
+        "health": {"flapping": False, "settings": dict(pl.HEALTH_DEFAULTS)},  # §15.14
+        "nudge": None,
         "seq": 0,
     }
     packet = hello(setup.client, setup.runner).json()
@@ -1352,6 +1356,301 @@ def test_a_report_carries_the_fresh_sessions_of_its_generation(setup: Setup) -> 
     assert get(setup, body["id"])["reported"]["sessions"] == 1
     negative = report(setup, body, 3, sessions=-1)
     assert negative.status_code == 400, negative.text
+
+
+# --- placement health (§15.7, §15.14) ---------------------------------------------------------
+
+
+def test_a_report_stores_run_and_last_activity_at(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    older = report(setup, body, 1)  # a runner from before them sends neither
+    assert older.status_code == 200, older.text
+    assert {"run", "last_activity_at"}.isdisjoint(get(setup, body["id"])["reported"])
+    taken = report(setup, body, 2, run="open", last_activity_at="2999-01-01T00:00:00Z")
+    assert taken.status_code == 200, taken.text
+    reported = get(setup, body["id"])["reported"]
+    assert reported["run"] == "open"
+    assert reported["last_activity_at"] < "2999"  # clamped like `since`
+    assert "open_run" not in taken.json()  # the hub opens no run yet (§15.15)
+    early = report(setup, body, 3, run="waiting", last_activity_at="2000-01-01T00:00:00Z")
+    assert early.status_code == 200, early.text
+    stored = get(setup, body["id"])["reported"]
+    assert stored["last_activity_at"] == reported["reported_at"]  # not before the last report
+
+
+@pytest.mark.parametrize(
+    ("mode", "body", "fields"),
+    [
+        ("supervised", {"state": "exited", "run": "open"}, {"run": "only_with_running"}),
+        ("interactive", {"run": "open"}, {"run": "only_supervised"}),
+    ],
+)
+def test_run_goes_with_a_running_supervised_placement(
+    setup: Setup, mode: str, body: dict[str, Any], fields: dict[str, str]
+) -> None:
+    response = report(setup, placed(setup, mode=mode), 1, **body)
+    assert (response.status_code, response.json()["error"]["details"]["fields"]) == (400, fields)
+
+
+def test_a_nudge_outcome_is_checked_and_ignored_without_a_nudge(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    wrong = report(setup, body, 1, nudge={"id": "ndg-1", "outcome": "made_up"})
+    assert wrong.status_code == 400, wrong.text
+    taken = report(setup, body, 1, nudge={"id": "ndg-1", "outcome": "woken"})
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["nudge"] is None and "nudge" not in taken.json()["reported"]
+
+
+def test_a_report_of_activity_only_writes_no_event(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    report(setup, body, 1, run="open", last_activity_at="2026-10-22T13:00:00Z")
+    since = get(setup, body["id"])["reported"]["since"]
+    busy = report(setup, body, 2, run="open", last_activity_at="2026-10-22T13:05:00Z")
+    assert busy.status_code == 200, busy.text
+    assert len(events_of(setup, "placement_reported")) == 1
+    stored = get(setup, body["id"])["reported"]
+    assert stored["since"] == since  # the state was not entered again
+    assert stored["last_activity_at"] > "2026-10-22T13:00:00Z"
+    assert busy.json()["seq"] == 2
+    report(setup, body, 3, run="waiting", last_activity_at="2026-10-22T13:06:00Z")
+    assert len(events_of(setup, "placement_reported")) == 2  # a change of `run` is one
+
+
+def test_a_state_entered_again_with_activity_is_a_report_of_its_own(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    report(setup, body, 1, run="open", last_activity_at="2026-10-22T13:00:00Z")
+    entered = report(
+        setup,
+        body,
+        2,
+        run="open",
+        since="2999-01-01T00:00:00Z",
+        last_activity_at="2999-01-01T00:00:00Z",
+    )
+    assert entered.status_code == 200, entered.text
+    assert entered.json()["reported"]["since"] > "2026-10-22T13:00:00Z"  # the new entry, clamped
+    assert len(events_of(setup, "placement_reported")) == 2
+
+
+def test_a_state_entered_after_a_since_clamped_up_writes_its_event(setup: Setup) -> None:
+    # The runner's own `since` is compared, not the one the hub clamped up to the last report.
+    body = placed(setup, mode="supervised")
+    report(setup, body, 1, state="starting", since="2026-10-22T12:59:00Z")
+    report(setup, body, 2, run="open", since="2026-10-22T13:00:00Z", last_activity_at=None)
+    entered = report(
+        setup,
+        body,
+        3,
+        run="open",
+        since="2026-10-22T13:01:00Z",
+        last_activity_at="2999-01-01T00:00:00Z",
+    )
+    assert entered.status_code == 200, entered.text
+    assert len(events_of(setup, "placement_reported")) == 3
+
+
+def test_the_same_future_since_with_new_activity_is_activity_only(setup: Setup) -> None:
+    # A `since` ahead of hub time is clamped down; sent again unchanged, it is no new entry.
+    body = placed(setup, mode="supervised")
+    future = "2999-01-01T00:00:00Z"
+    report(setup, body, 1, run="open", since=future, last_activity_at="2026-10-22T13:00:00Z")
+    busy = report(setup, body, 2, run="open", since=future, last_activity_at="2999-01-01T00:00:00Z")
+    assert busy.status_code == 200, busy.text
+    assert len(events_of(setup, "placement_reported")) == 1
+
+
+def test_the_runners_own_since_is_never_served(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    answer = report(setup, body, 1, run="open", since="2999-01-01T00:00:00Z").json()
+    assert "since_reported" not in answer["reported"]
+    assert "since_reported" not in get(setup, body["id"])["reported"]
+    [event] = events_of(setup, "placement_reported")
+    assert "since_reported" not in event["payload"]
+    with setup.engine.begin() as conn:
+        stored = conn.execute(
+            select(t.placement.c.reported).where(t.placement.c.id == body["id"])
+        ).scalar_one()
+    assert stored["since_reported"] == "2999-01-01T00:00:00Z"  # kept for the comparison only
+
+
+def test_a_report_stored_before_the_runners_own_since_compares_with_since(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    report(setup, body, 1, run="open", last_activity_at="2026-10-22T13:00:00Z")
+    with setup.engine.begin() as conn:
+        stored = conn.execute(
+            select(t.placement.c.reported).where(t.placement.c.id == body["id"])
+        ).scalar_one()
+        older = {k: v for k, v in stored.items() if k != "since_reported"}
+        conn.execute(
+            update(t.placement).where(t.placement.c.id == body["id"]).values(reported=older)
+        )
+    busy = report(
+        setup, body, 2, run="open", since=older["since"], last_activity_at="2999-01-01T00:00:00Z"
+    )
+    assert busy.status_code == 200, busy.text
+    assert len(events_of(setup, "placement_reported")) == 1
+
+
+def test_a_repeated_failed_report_with_activity_takes_the_normal_path(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    failed = {"state": "failed", "reason": "crash_loop"}
+    report(setup, body, 1, **failed, last_activity_at="2026-10-22T13:00:00Z")
+    again = report(setup, body, 2, **failed, last_activity_at="2026-10-22T13:05:00Z")
+    assert again.status_code == 200, again.text
+    assert len(events_of(setup, "placement_reported")) == 2  # only `running` is activity only
+
+
+@pytest.mark.parametrize(
+    ("body", "fields"),
+    [
+        ({"last_activity_at": 42}, {"last_activity_at": "datetime_type"}),
+        ({"last_activity_at": "42"}, {"last_activity_at": "format"}),
+        ({"last_activity_at": "2026-10-22"}, {"last_activity_at": "format"}),
+        ({"run": None}, {"run": "literal_error"}),
+        ({"nudge": None}, {"nudge": "model_type"}),
+        ({"nudge": {"id": "n" * 65, "outcome": "woken"}}, {"nudge.id": "string_too_long"}),
+    ],
+)
+def test_health_fields_take_only_their_wire_forms(
+    setup: Setup, body: dict[str, Any], fields: dict[str, str]
+) -> None:
+    response = report(setup, placed(setup, mode="supervised"), 1, **body)
+    assert (response.status_code, response.json()["error"]["details"]["fields"]) == (400, fields)
+
+
+@pytest.mark.parametrize("field", ["since", "retry_at", "deadline_at", "last_activity_at"])
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        (42, "datetime_type"),
+        ("42", "format"),
+        ("2026-10-22", "format"),
+        (True, "datetime_type"),
+        # RFC 3339 text, a day the calendar does not have: the parser's reason (§1.1).
+        ("2026-02-31T13:00:00Z", "datetime_from_date_parsing"),
+        # In range as written, outside it once in UTC: never a 500 (§1.1).
+        ("0001-01-01T00:00:00+02:00", "out_of_range"),
+        ("0001-01-01T01:59:59.999999+02:00", "out_of_range"),
+        ("9999-12-31T23:59:59-02:00", "out_of_range"),
+        ("9999-12-31T22:00:00-02:00", "out_of_range"),
+    ],
+)
+def test_status_timestamps_take_only_rfc_3339_text(
+    setup: Setup, field: str, value: Any, code: str
+) -> None:
+    response = report(setup, placed(setup), 1, **{field: value})
+    assert (response.status_code, response.json()["error"]["details"]["fields"]) == (
+        400,
+        {field: code},
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"since": "2026-10-22T15:00:00+02:00"}, "since"),
+        ({"state": "exited", "retry_at": "2026-10-22T15:00:00+02:00"}, "retry_at"),
+        ({"state": "stopping", "deadline_at": "2026-10-22T15:00:00+02:00"}, "deadline_at"),
+    ],
+)
+def test_status_timestamps_take_an_offset_and_store_utc(
+    setup: Setup, body: dict[str, Any], field: str
+) -> None:
+    taken = report(setup, placed(setup), 1, **body)
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["reported"][field] == "2026-10-22T13:00:00Z"
+
+
+@pytest.mark.parametrize("field", ["retry_at", "deadline_at"])
+def test_optional_status_timestamps_take_null_and_omission(setup: Setup, field: str) -> None:
+    body = placed(setup)
+    assert report(setup, body, 1, **{field: None}).status_code == 200
+    taken = report(setup, body, 2, state="exited")
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["reported"][field] is None
+
+
+def test_since_stays_required_and_not_null(setup: Setup) -> None:
+    body = placed(setup)
+    payload = {"seq": 1, "observed_generation": body["generation"], "state": "running"}
+    payload |= {"restarts": 0, "target": "local"}
+    path = f"/api/v1/runner/placements/{body['id']}/status"
+    missing = send(setup.client, setup.runner, "POST", path, payload)
+    assert (missing.status_code, missing.json()["error"]["details"]["fields"]) == (
+        400,
+        {"since": "missing"},
+    )
+    null = report(setup, body, 1, since=None)
+    assert (null.status_code, null.json()["error"]["details"]["fields"]) == (
+        400,
+        {"since": "datetime_type"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "field", "stored"),
+    [
+        # The edges of the range, once in UTC, are taken.
+        ({"since": "0001-01-01T02:00:00+02:00"}, "since", None),
+        ({"state": "stopping", "deadline_at": "9999-12-31T21:59:59-02:00"}, "deadline_at",
+         "9999-12-31T23:59:59Z"),
+        ({"state": "exited", "retry_at": "9999-12-31T23:59:59Z"}, "retry_at",
+         "9999-12-31T23:59:59Z"),
+    ],
+)  # fmt: skip
+def test_status_timestamps_at_the_edges_of_the_range_are_taken(
+    setup: Setup, body: dict[str, Any], field: str, stored: str | None
+) -> None:
+    taken = report(setup, placed(setup), 1, **body)
+    assert taken.status_code == 200, taken.text
+    if stored is not None:
+        assert taken.json()["reported"][field] == stored
+
+
+def test_last_activity_at_takes_an_explicit_null(setup: Setup) -> None:
+    # PR 2544's runner sends it on `starting` and for an interactive placement.
+    body = placed(setup)
+    taken = report(setup, body, 1, state="starting", last_activity_at=None)
+    assert taken.status_code == 200, taken.text
+    assert "last_activity_at" not in taken.json()["reported"]
+
+
+def test_last_activity_at_takes_a_timestamp_with_an_offset(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    taken = report(setup, body, 1, run="open", last_activity_at="2026-10-22T15:00:00+02:00")
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["reported"]["last_activity_at"] == "2026-10-22T13:00:00Z"
+
+
+def test_an_older_generations_run_is_taken_after_a_change_to_interactive(setup: Setup) -> None:
+    body = placed(setup, mode="supervised")
+    changed = setup.owner.patch(
+        f"/projects/maintainer/maity/placements/{body['id']}", {"mode": "interactive"}
+    )
+    assert changed.status_code == 200, changed.text
+    assert report(setup, body, 1, run="open").status_code == 200  # about generation 1
+
+
+def test_placements_carry_health_with_the_default_settings(setup: Setup) -> None:
+    body = placed(setup)
+    settings = {"hang_after_minutes": 30, "reply_within_minutes": 10, "tool_call_max_minutes": 120}
+    view = get(setup, body["id"])
+    assert view["health"] == {
+        "state": "ok",
+        "asked_at": None,
+        "reply_by": None,
+        "flapping": False,
+        "flapping_since": None,
+        "settings": settings,
+    }
+    assert view["nudge"] is None
+    runner = {"flapping": False, "settings": settings}
+    items = call(setup.client, setup.runner, "GET", "/api/v1/runner/placements").json()["items"]
+    assert [(p["health"], p["nudge"]) for p in items] == [(runner, None)]
+    answer = report(setup, body, 1).json()
+    assert (answer["health"], answer["nudge"]) == (runner, None)
+    packet = hello(setup.client, setup.runner).json()
+    assert [p["health"] for p in packet["placements"]] == [runner]
 
 
 # Who revoked and why, as `auth.revocation.revoke` stores it; "runner_owner" and "owner" name a
