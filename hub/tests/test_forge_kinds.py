@@ -5,6 +5,7 @@ here makes the hub request a host other than GitHub's (tsk-sqpcbndm0tvd)."""
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -58,6 +59,12 @@ def test_a_page_under_a_project_is_refused_with_the_project_hint() -> None:
         "https://gitlab.com/group/proj/-/merge_requests/3",
         "https://gitlab.corp.example/group/proj/-",
         "https://git.corp.example/group/-/proj",
+        # github.com and bitbucket.org: a repository is always `owner/name`, so a longer path
+        # is a page under it.
+        "https://bitbucket.org/ws/repo/src/main",
+        "https://bitbucket.org/ws/repo/pull-requests/3",
+        "https://github.com/o/r/tree/main",
+        "https://github.com/o/r/c",
     ):
         assert _refusal(url).hint == "page_address", url
 
@@ -71,10 +78,40 @@ def test_a_page_under_a_project_is_refused_with_the_project_hint() -> None:
         "ssh://git@gitlab.com/group/proj.git",
         "SSH://git@gitlab.corp.example:2222/group/proj.git",
         "git+ssh://git@gitea.com/owner/repo.git",
+        "Ssh+Git://git@gitea.com/owner/repo.git",
+        "a@b:",
+        "a@b://c",
     ],
 )
 def test_an_ssh_address_is_refused_with_the_https_hint(url: str) -> None:
     assert _refusal(url).hint == "ssh_address"
+
+
+LONG_RUNS = ["!" * 50_000, "a" + "!" * 50_000 + "@", "a@" + "!" * 50_000, "ssh://" + "!" * 50_000]
+
+
+@pytest.mark.parametrize("url", LONG_RUNS, ids=["bangs", "user-bangs-at", "at-bangs", "ssh-bangs"])
+def test_a_long_value_is_refused_at_once(url: str) -> None:
+    started = time.perf_counter()
+    assert _refusal(url).hint is None
+    assert time.perf_counter() - started < 0.5
+
+
+def test_a_long_value_is_refused_at_once_through_the_api(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    owner = flow.human(make_client, migrated)
+    for url in LONG_RUNS[:2]:
+        started = time.perf_counter()
+        response = owner.post(
+            "/projects",
+            {"slug": "lab", "name": "Lab", "repository": {"url": url}, "public_page": "off"},
+        )
+        assert time.perf_counter() - started < 0.5, url[:8]
+        assert response.status_code == 400
+        assert response.json()["error"]["details"] == {
+            "fields": {"repository.url": "not_a_repository_url"}
+        }
 
 
 @pytest.mark.parametrize(
@@ -83,9 +120,19 @@ def test_an_ssh_address_is_refused_with_the_https_hint(url: str) -> None:
         "http://gitlab.com/group/proj",
         "https://gitlab.com:443/group/proj",
         "https://gitea.com:3000/owner/repo",
-        "https://bitbucket.org/workspace/repo/src/main",
         "https://bitbucket.org/workspace",
+        "https://github.com/owner",
         "git://gitlab.com/group/proj.git",
+        # Not the SSH form: an empty or spaced user or host, no `:` after the host, a newline.
+        "@gitlab.com:group/proj",
+        "git@:group/proj",
+        "git@gitlab.com",
+        "git@gitlab.com/group:proj",
+        "g it@gitlab.com:group/proj",
+        "git@git lab.com:group/proj",
+        "git@gitlab.com:group/proj\n",
+        "ssh://git@gitlab.com/group/proj\n",
+        "https://git@gitlab.com:group/proj",
     ],
 )
 def test_a_plain_refusal_has_no_hint(url: str) -> None:
@@ -99,6 +146,8 @@ def test_the_api_names_the_hint_beside_the_field(
     for url, hint in (
         ("git@gitlab.com:group/proj.git", "ssh_address"),
         ("https://gitlab.com/group/proj/-/tree/main", "page_address"),
+        ("https://bitbucket.org/ws/repo/src/main", "page_address"),
+        ("https://github.com/o/r/tree/main", "page_address"),
     ):
         response = owner.post(
             "/projects",
@@ -110,14 +159,17 @@ def test_the_api_names_the_hint_beside_the_field(
             "fields": {"repository.url": "not_a_repository_url"},
             "hint": hint,
         }
-        assert ("https" if hint == "ssh_address" else "project") in error["message"]
-    plain = owner.post(
-        "/projects",
-        {"slug": "lab", "name": "Lab", "repository": {"url": "http://gitlab.com/a/b"}},
-    )
-    assert plain.json()["error"]["details"] == {
-        "fields": {"repository.url": "not_a_repository_url"}
-    }
+        assert error["message"] == forge.HINTS[hint]
+    assert "repository's own address" in forge.HINTS["page_address"]
+    for url in ("http://gitlab.com/a/b", "https://bitbucket.org/ws"):
+        plain = owner.post(
+            "/projects",
+            {"slug": "lab", "name": "Lab", "repository": {"url": url}},
+        )
+        assert plain.status_code == 400, url
+        assert plain.json()["error"]["details"] == {
+            "fields": {"repository.url": "not_a_repository_url"}
+        }, url
 
 
 # --- the project setting -----------------------------------------------------------------

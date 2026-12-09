@@ -16,4 +16,7 @@
   `details.hint` (`ssh_address`, `page_address`) and a message that says what to send instead.
   A `-` segment was accepted before.
 - hub: a `bitbucket.org` address takes exactly two segments, `{workspace}/{repo}`, as
-  `github.com` does; a longer one, a page, was accepted before.
+  `github.com` does; a longer one, a page, was accepted before. A longer path on either host
+  is now refused with `details.hint: page_address` (on `github.com` it was a plain refusal);
+  a stored one is not rewritten. A repository URL longer than 2053 characters is refused
+  before any other check.

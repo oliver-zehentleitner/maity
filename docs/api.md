@@ -7659,7 +7659,9 @@ at any step is `not_a_repository_url`.
    `github.com` and `bitbucket.org` take exactly two segments. Any other
    host takes from two to twenty-two, so a GitLab path of twenty-one
    group segments plus the project fits. The value step 5 stores is at
-   most 2048 characters.
+   most 2048 characters; a value sent longer than 2053 (2048 plus the
+   `.git/` steps 2 and 3 drop) is refused before any other check, with
+   no `details.hint`.
 5. **What is stored**, and it does not keep the suffix. `https://` plus
    the lower-case host plus the path left after the slash and the clone
    suffix were removed. `https://GitLab.com/group/proj`,
@@ -7695,12 +7697,15 @@ and one trailing slash (steps 2 and 3), and stored without both:
 | Sent | `details.hint` | `message` |
 |---|---|---|
 | an SSH address: `git@host:path` (any user before `@`), `ssh://…`, `git+ssh://…`, `ssh+git://…`, the scheme in any case | `ssh_address` | this is an SSH address; send the repository's https address |
-| a path with a segment exactly `-` (a GitLab page) | `page_address` | this is a page under a project (a /-/ segment); send the project's address |
+| a path with a segment exactly `-` (a GitLab page), or a path longer than `owner/name` on `github.com` or `bitbucket.org` (`…/tree/main`, `…/src/main`, `…/pull-requests/3`) | `page_address` | this is a page under a repository; send the repository's own address |
 
-The SSH address is not rewritten into an https one: its host and port
-often differ from the web host's (`altssh.bitbucket.org:443`), so a
-rewrite would guess. Any other refusal — `http://`, a port, too many
-segments — has no `details.hint`. A client that does not know the key
+The SSH address is not rewritten into an https one, and a page address
+is not cut back to its first two segments: an SSH host and port often
+differ from the web host's (`altssh.bitbucket.org:443`), and either
+rewrite would guess. A longer path on `github.com` gets the hint as
+on `bitbucket.org`; it was a plain refusal before. Any other refusal —
+`http://`, a port, a single segment, more than twenty-two segments on
+another host — has no `details.hint`. A client that does not know the key
 still reads `not_a_repository_url`.
 
 **`forge`**, from the stored host and the project's
