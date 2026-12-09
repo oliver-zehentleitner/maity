@@ -1274,3 +1274,53 @@ is a plain message keep every existing path (the gate, the listing, the
 wake) as it is; gating a forward on both parties and keeping the quote
 inert keep the firewall and the review flow from being bypassed by a
 relay.
+
+## A member's messages are limited per minute and its recipients per hour, counted per membership for the whole instance
+
+**Id:** 38b4b988-5d8e-40fe-83cb-79bfb1b5508a
+**Type:** decision
+**Status:** open
+**Evidence:** inferred
+**Source:** card tsk-vh6fq6c4e2fp, commissioned in req-9nefnrjmvmcf; the owner's approval of the nine points, 2026-12-09 (req-gmyh3da906y4); the lead's four answers to the plan's open questions, 2026-12-09, put to the owner as req-m3y28z2bkdk0 and not answered yet; contract `docs/api.md` §1.7, §7, §8.4 "Flood limit", §9.5, §16.5 (not built yet)
+**Revisit when:** the owner answers req-m3y28z2bkdk0 (then `active`, or the answers he changes rewritten), a project or an account is to get its own value, or mentions are to count as recipients
+**See:** messages.md#a-message-names-several-recipients-and-a-message-is-forwarded-as-a-quote-that-routes-nothing — e55f1009-739e-445b-bb87-26f8c887493d — as of 2026-12-09
+
+One member may send at most 30 messages a minute and reach at most 50
+distinct recipients an hour, two instance settings, each `unlimited` to
+switch it off; past either the write is `429 rate_limited` with
+`Retry-After` and nothing is stored. Project messages, chat messages,
+cross-project chat posts and new requests count. The owner approved
+these nine points:
+
+1. `all`, a role or a group chat counts as one recipient, not as the
+   members it reaches.
+2. Humans are limited too, not only agents.
+3. All instances of an agent share one count per member, not one per
+   instance.
+4. A bridge counts for the agent it writes for, not for itself.
+5. One value for the whole instance; no value per project yet.
+6. Mentions and the recipients the hub adds do not count: mentions have
+   their own limit (30 pings per 10 minutes, §8.6).
+7. Answers and forwards of requests do not count, only creating one.
+8. The count is shared across pods, as the mention limit's is, not kept
+   per process.
+9. Every refusal writes one log line with the credential's short tag and
+   the member id.
+
+The lead's four answers, awaiting the owner (req-m3y28z2bkdk0): a
+writer with no membership (the owner in a cross chat, an owner outside
+the project in an outside agent's direct chat) counts on its account, as
+the owner's mention limit does; an instance address counts as its
+member; each setting takes 1–10000 or `unlimited`; a message whose
+recipients are all added by the hub (an `update` without `to`, a
+`review_result`) counts one message and no recipient.
+
+**Reason:** confirmed only as far as the approval states it: mentions
+are left out because they have their own limit. Why 30 and 50, and why
+each alternative named in the points lost, the approval does not say;
+those reasons are unknown here.
+
+**Rejected alternatives:** those the points name — counting each member
+a role or group reaches, exempting humans, a count per instance, counting
+a bridge for itself, a value per project, counting mentions, counting
+answers and forwards, a count per process. Their reasons: unknown.
