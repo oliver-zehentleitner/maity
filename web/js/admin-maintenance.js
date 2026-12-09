@@ -22,10 +22,8 @@ window.Maity = window.Maity || {};
   };
   const FIELDS = { from: () => M.t("admin.maintenance.from"), until: () => M.t("admin.maintenance.until"), text: () => M.t("admin.maintenance.text") };
   function fieldError(err) {
-    const errors = err.details && err.details.fields;
-    if (!errors) return err;
-    return { message: Object.entries(errors).map(([field, reason]) => (Object.hasOwn(FIELDS, field) ? FIELDS[field]() : field) + ": "
-      + (Object.hasOwn(REASONS, reason) ? REASONS[reason]() : reason)).join("; ") };
+    const said = M.fieldRefusal(err, { reasons: REASONS, labels: FIELDS, anyCode: true });
+    return said ? { message: said.message } : err;
   }
   // A datetime-local field holds the time in the account's zone, the one the times are shown in
   // (docs/api.md §5.1); the hub keeps UTC.
@@ -108,9 +106,8 @@ window.Maity = window.Maity || {};
         status.busy(M.t("admin.maintenance.saving"));
         try {
           const answer = await M.api.put(PATH, body);
-          status.done();
           took(answer.window);
-          append(status.el, h("span", { class: "ok" }, M.t("admin.maintenance.saved")));
+          status.ok(M.t("admin.maintenance.saved"));
         } catch (err) {
           status.fail(M.t("admin.maintenance.not_saved"), fieldError(err));
         } finally {

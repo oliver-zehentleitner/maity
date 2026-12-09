@@ -18,7 +18,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from maity import repourl
 from maity.hub import HubError, hub_base
+
+# A project as the hub names it (§6.25): the namespace owner's handle and the slug.
+from maity.names import FULL_NAME as FULL_NAME
+from maity.names import SLUG as SLUG
 from maity.runner.restart import Restart as Restart
 
 DEFAULT_PATH = Path("~/.config/maity-runner/runner.toml")
@@ -73,11 +78,6 @@ EFFORT_HARNESSES = ("codex", "antigravity")
 # before a trailing newline the hub refuses (A1994).
 EFFORT_PATTERN = re.compile(r"\A[a-z]{1,16}\Z")
 EFFORTS_MAX = 16  # the hub's bound on a harness's advertised efforts (HarnessOffer.efforts)
-SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
-# A project as the hub names it (§6.25): the namespace owner's handle and the slug.
-FULL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}/[a-z0-9][a-z0-9-]{1,62}$")
-# host/owner/name after normalise_repository(), or host/owner/* for a whole owner; no other glob
-REPOSITORY = re.compile(r"^[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._-]+/([A-Za-z0-9._-]+|\*)$")
 
 
 class ConfigError(Exception):
@@ -585,8 +585,9 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
     if repos_in is not None:
         for name in list(repos_in.data):
             table = repos_in.table(name)
-            if not REPOSITORY.fullmatch(normalise_repository(name)) or name.endswith("*"):
-                problems.append(f"repositories.{name}: expected host/owner/name")
+            wrong = repourl.problem(name)
+            if wrong:
+                problems.append(f"repositories.{name}: expected host/owner/name: {wrong}")
                 continue
             if table is None:
                 continue
@@ -649,20 +650,13 @@ _LIMITS = Limits(projects=(), repositories=())
 
 
 def normalise_repository(value: str) -> str:
-    """`host/owner/name` for a repository URL or config entry: scheme and user dropped,
-    trailing `/` and `.git` stripped, host lowercased. Both the runner's `repositories` and the
-    project's `repository.url` go through this, so `https://GitHub.com/o/n.git` and
-    `github.com/o/n` are the same repository."""
-    rest = value.strip()
-    scheme = rest.find("://")
-    if scheme != -1:
-        rest = rest[scheme + 3 :]
-    rest = rest.rstrip("/")
-    if rest.endswith(".git"):
-        rest = rest[: -len(".git")].rstrip("/")
-    host, _, path = rest.partition("/")
-    host = host.rpartition("@")[2].lower()
-    return f"{host}/{path}" if path else host
+    """`host[:port]/owner/name` for a repository URL or config entry, as `maity.repourl` reads
+    it: https, ssh, the scp form `git@host:owner/name` or a bare `host/owner/name`; scheme and
+    user dropped, the port kept, trailing `/` and `.git` stripped, host lowercased. Both the
+    runner's `repositories` and the project's `repository.url` go through this, so
+    `https://GitHub.com/o/n.git`, `git@github.com:o/n` and `github.com/o/n` are the same
+    repository. A value naming no host comes back stripped, for the caller's check to refuse."""
+    return repourl.normalise(value) or value.strip()
 
 
 _URL_NOISE = re.compile(r"[\s#?\\%]")
@@ -700,11 +694,10 @@ def repository_allowed(url: str, allowed: tuple[str, ...]) -> bool:
 def _repositories(values: Any) -> str | None:
     if not all(isinstance(v, str) and v for v in values):
         return "expected a list of non-empty strings"
-    bad = [v for v in values if not REPOSITORY.fullmatch(normalise_repository(v))]
-    if bad:
-        return "expected host/owner/name or host/owner/* (no other wildcard): " + ", ".join(
-            repr(v) for v in bad
-        )
+    bad = [(v, repourl.problem(v, wildcard=True)) for v in values]
+    wrong = [f"{v!r} ({why})" for v, why in bad if why]
+    if wrong:
+        return "expected host/owner/name or host/owner/* (no other wildcard): " + ", ".join(wrong)
     return None
 
 

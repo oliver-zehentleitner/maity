@@ -28,22 +28,23 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, update
+from starlette.requests import Request
 
-from maity_hub import availability, clock, ids, read_limits, timing
+from maity_hub import availability, clock, ids, read_limits, request_stats, timing
 from maity_hub import tables as t
 from maity_hub.admin import instance_admin_id_query
 from maity_hub.auth import credentials, nonces, verifiers
 from maity_hub.auth.permitted import Calls
 from maity_hub.cards import open_claims
-from maity_hub.config import DEFAULT_CLI_INSTALL
-from maity_hub.errors import ApiError, unauthenticated
+from maity_hub.config import DEFAULT_CLI_INSTALL, Settings
+from maity_hub.errors import ApiError, hub_revoked_reason, unauthenticated
 from maity_hub.events import Actor
 from maity_hub.net import Origin
 from maity_hub.seen import SEEN_EVERY, latest_call
@@ -54,11 +55,24 @@ CSRF_HEADER = "x-csrf-token"
 SESSION_IDLE = timedelta(days=14)
 SESSION_ABSOLUTE = timedelta(days=30)
 UNSAFE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
+NO_RAW_PATH = "the server passed no raw request path"
+
+
+def raw_path_of(scope: Mapping[str, Any]) -> bytes:
+    """The request path as sent (the ASGI `raw_path`): what a signature covers (§2.2), the
+    isolation gate compares and the shell splits. A server that passes none, or an empty one,
+    is refused with a `500` naming the cause, never served from the decoded path, where
+    `%2F` is a slash and `/api/v1/m%65` is `/me` (fails closed)."""
+    raw = scope.get("raw_path")
+    if not isinstance(raw, bytes) or not raw:
+        raise ApiError(500, "internal", NO_RAW_PATH)
+    return raw
 
 
 @dataclass(frozen=True)
 class RequestFacts:
-    """What authentication needs from a request, independent of the framework."""
+    """What authentication needs from a request; the checks read only these fields, and
+    `from_scope` is the one place they are taken from the ASGI scope."""
 
     method: str
     raw_path: bytes  # as sent: what a signature covers and the isolation gate compares
@@ -83,6 +97,34 @@ class RequestFacts:
     # and the route's pattern for the read limit's log line (§1.7 "Reads per credential").
     max_reads_env: int | str | None = None
     route: str = "-"
+
+    @classmethod
+    def from_scope(
+        cls, scope: MutableMapping[str, Any], settings: Settings, *, body: bytes = b""
+    ) -> RequestFacts:
+        """The facts of the request `scope` describes, built the same way wherever they are
+        needed: the middleware's pre-check before the body is read (`body` empty there) and
+        every route's authentication after it. `raw_path` as sent (`raw_path_of`, refused when
+        missing); `raw_query` the query as sent, the bytes the middleware keeps in
+        `state["raw_query"]` before it encodes a `+` in `query_string` for the parser, or
+        `query_string` itself before that, so both read the same bytes (§2.2). `route` is the
+        matched route's pattern, `-` before the router has run."""
+        request = Request(scope)
+        state = scope.get("state", {})
+        return cls(
+            method=scope.get("method", ""),
+            raw_path=raw_path_of(scope),
+            path=scope.get("path", ""),
+            raw_query=state.get("raw_query", scope.get("query_string", b"")),
+            headers={k.lower(): v for k, v in request.headers.items()},
+            cookies=dict(request.cookies),
+            body=body,
+            origin=state["origin"],
+            allow_plain_http=settings.allow_plain_http,
+            cli_install=settings.cli_install,
+            max_reads_env=settings.max_reads_per_minute,
+            route=request_stats.route_of(scope),
+        )
 
 
 @dataclass(frozen=True)
@@ -230,6 +272,19 @@ class Caller:
         )
 
 
+def account_status_of(conn: Connection, caller: Caller) -> str:
+    """The calling human's `account_status`, which a session's good standing depends on
+    (§2.7.5, `sessions.good_standing`): as authentication read it with the session on this
+    call, else the account's row now. Never stored with a session, so an approval holds from
+    the account's next call on."""
+    if caller.account_status is not None:
+        return caller.account_status
+    status: str = conn.execute(
+        select(t.human.c.account_status).where(t.human.c.id == caller.principal_id)
+    ).scalar_one()
+    return status
+
+
 def _count_read(conn: Connection, facts: RequestFacts, key: str) -> None:
     """The read limit per credential (§1.7 "Reads per credential"): a `GET` or `HEAD` of the
     API counts against `key`, the credential's id or the session's hash; past the limit it is
@@ -249,6 +304,32 @@ def _count_read(conn: Connection, facts: RequestFacts, key: str) -> None:
 
 def session_id_hash(session_id: str) -> str:
     return hashlib.sha256(session_id.encode("ascii")).hexdigest()
+
+
+def presented_hash(value: str | None) -> str | None:
+    """The `id_hash` a presented session cookie value names, or None when it names no
+    session: absent, empty, or not ASCII (`session_id_hash` encodes ASCII only). Every read
+    of a value a browser presented takes its hash here, not from `session_id_hash`, so the
+    guard is written once."""
+    if not value or not value.isascii():
+        return None
+    return session_id_hash(value)
+
+
+def live_session_row(conn: Connection, value: str | None) -> Any:
+    """The `human_session` row a presented cookie value names while it is not ended and
+    `session_alive` now, or None. It reads only the session: whether its human's account is
+    deleted is for the caller to ask (`has_live_session` does). `email_sign_in._anonymous`
+    does not use it: it asks the same of the row, but only after it gave the connection back,
+    as it did before the helper, and it returns before any connection when the value names no
+    session (`presented_hash`)."""
+    id_hash = presented_hash(value)
+    if id_hash is None:
+        return None
+    row = conn.execute(select(t.human_session).where(t.human_session.c.id_hash == id_hash)).first()
+    if row is None or row.ended_at is not None or not session_alive(row, clock.now()):
+        return None
+    return row
 
 
 def authenticate(
@@ -337,10 +418,9 @@ def _cookie(
 ) -> Caller:
     _cookie_headers(facts)
     now = clock.now()
-    presented = facts.cookies[SESSION_COOKIE]
-    if not presented.isascii():  # names no session; `session_id_hash` encodes ASCII only
+    id_hash = presented_hash(facts.cookies[SESSION_COOKIE])
+    if id_hash is None:  # names no session
         raise unauthenticated("the session has ended or expired")
-    id_hash = session_id_hash(presented)
     # The session is checked before anything is written (§2.4): an ended or expired session,
     # or one of a deleted account, sends no presence write at all, and neither does a read
     # past the limit per credential (§1.7), counted once the session is known to be live.
@@ -444,13 +524,8 @@ def _live_session(conn: Connection, id_hash: str, now: datetime) -> Any:
 def has_live_session(conn: Connection, cookies: Mapping[str, str]) -> bool:
     """Whether a `maity_session` cookie names a session that is alive: the test of §16.7 for
     "a visitor without a session". It reads, it renews nothing, and it never raises."""
-    value = cookies.get(SESSION_COOKIE)
-    if not value or not value.isascii():
-        return False
-    row = conn.execute(
-        select(t.human_session).where(t.human_session.c.id_hash == session_id_hash(value))
-    ).first()
-    if row is None or row.ended_at is not None or not session_alive(row, clock.now()):
+    row = live_session_row(conn, cookies.get(SESSION_COOKIE))
+    if row is None:
         return False
     deleted = conn.execute(select(t.human.c.deleted_at).where(t.human.c.id == row.human_id))
     return deleted.scalar() is None
@@ -701,6 +776,7 @@ def _credential(conn: Connection, credential_id: str, epoch: bool = False) -> An
             t.credential.c.id,
             t.credential.c.verifier,
             t.credential.c.revoked_at,
+            t.credential.c.revoked_by,
             t.credential.c.revoked_reason,
             t.credential.c.revoke_due_at,
             t.credential.c.revoke_due_by,
@@ -740,6 +816,8 @@ def _refuse_revoked(row: Any) -> None:
             "credential_revoked",
             "this credential was revoked",
             {"reason": row.revoked_reason, **told},
+            # Logged only where the hub revoked, never a person's text (`hub_revoked_reason`).
+            log_reason=hub_revoked_reason(row.revoked_by, row.revoked_reason),
         )
     if getattr(row, "runner_removed_at", None) is not None:
         # Removing a runner revokes its credential in the same transaction; this holds
@@ -749,6 +827,7 @@ def _refuse_revoked(row: Any) -> None:
             "credential_revoked",
             "this runner was removed",
             {"reason": "runner_removed", **told},
+            log_reason="runner_removed",  # the hub's own word, not a stored one
         )
     if runner_revoke.due(row):  # its grace after a runner's stop has passed (§15.3)
         raise runner_revoke.RevocationDue(row.id, row.revoke_due_by)
@@ -1111,6 +1190,7 @@ def _runner_credential(conn: Connection, credential_id: str) -> Any:
             t.runner_credential.c.id,
             t.runner_credential.c.verifier,
             t.runner_credential.c.revoked_at,
+            t.runner_credential.c.revoked_by,
             t.runner_credential.c.revoked_reason,
             t.runner_credential.c.runner_id,
             t.runner_credential.c.stopped,

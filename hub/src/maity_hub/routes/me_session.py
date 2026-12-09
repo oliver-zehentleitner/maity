@@ -20,6 +20,7 @@ from maity_hub import (
     availability,
     avatars,
     bridges,
+    briefing_layers,
     chat_rules,
     clock,
     commitment,
@@ -27,7 +28,6 @@ from maity_hub import (
     environment,
     events,
     group_chats,
-    guide,
     handles,
     handover,
     idempotency,
@@ -72,7 +72,6 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.policy import of as policy_of
 from maity_hub.policy import shown as policy_shown
-from maity_hub.routes import briefing_view
 from maity_hub.routes.conversations import conversation_packet
 from maity_hub.routes.me import human_body
 from maity_hub.routes.members import (
@@ -696,6 +695,14 @@ def _packet(
     scopes = listed_scopes(mine.trust, mine.role_base, "agent")
     # Below the rules, never a permission (§19.4); the owner's text once, here or there.
     preferences_block, owner_preferences = preferences.packet(conn, mine, cursor)
+    built = briefing_layers.assemble(
+        conn,
+        project,
+        mine.row,
+        bridging=bool(bridging_for),
+        restricted=mine.id in restricted.resolve(conn, project),
+    )
+    told = briefing_layers.legacy(conn, built, outside=outside)
     packet: dict[str, Any] = {
         "server_time": clock.rfc3339(clock.now()),
         "api_version": API_VERSION,
@@ -756,19 +763,11 @@ def _packet(
             # Its own pause, the team's or this instance's, so the agent knows to rest.
             "paused": paused(mine.row) or instances.paused_view(_credential(conn, caller)),
             "isolated": isolated(mine.row),  # why every other call is refused (§6.2)
-            "guide": guide.of(
-                project,
-                mine.trust,
-                mine.role,
-                base=mine.role_base,
-                bridging=bool(bridging_for),
-                restricted=mine.id in restricted.resolve(conn, project),
-            ),
-            **(
-                briefing_view.briefing_block(conn, project, mine.row)
-                if not outside or mine.row.briefing is not None
-                else {"briefing": None, "briefing_source": None}
-            ),
+            # The layers of §6.28, in the packet's shape of before them until the transition
+            # is decided (req-yg92aqzf1knw): the guide and the one-text briefing.
+            "guide": told["guide"],
+            **told["briefing"],  # an agent from outside: its own text only (§2.3)
+            "discuss_first": built.discuss_first,  # the owner's switch as it applies (§19.4)
             # The owner's instruction to work in subagents, beside the briefing (§5.2).
             "subagents": subagents.block(conn, mine.row),
             # The dashboard address of its direct conversation with its owner, on the public

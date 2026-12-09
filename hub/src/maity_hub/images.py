@@ -14,7 +14,6 @@ what is older than `FRESH` in the background.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import threading
 import time
@@ -27,13 +26,12 @@ from typing import Any
 
 from sqlalchemy import Connection, Engine, delete, insert, select, update
 
-from maity_hub import bounded, clock, events, forge, outbound, worker_runs
+from maity_hub import bounded, clock, events, forge, image_tools, outbound, worker_runs
 from maity_hub import tables as t
 
 log = logging.getLogger(__name__)
 
 KINDS = ("logo", "banner")
-CAP = 1024 * 1024
 FRESH = timedelta(hours=6)
 INTERVAL = 600.0  # seconds between the worker's sweeps
 # The forge's image hosts (§11.2): an image URL on any other host is no image.
@@ -41,27 +39,6 @@ IMAGE_HOSTS = {
     "logo": "avatars.githubusercontent.com",
     "banner": "repository-images.githubusercontent.com",
 }
-HEADERS = {
-    "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'; sandbox",
-    "Cross-Origin-Resource-Policy": "same-origin",
-    "Cache-Control": "private, max-age=21600",
-}
-
-
-def sniff(data: bytes) -> str | None:
-    """The image type by its magic bytes; None for anything but PNG, JPEG and WebP."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    return None
-
-
-def etag(data: bytes) -> str:
-    return '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
 
 
 @dataclass(frozen=True)
@@ -101,6 +78,11 @@ def _state(row: Any | None) -> dict[str, Any]:
     return {"available": True, "source": row.source, "etag": row.etag}
 
 
+def _shown_state(conn: Connection, project_id: str, kind: str) -> dict[str, Any]:
+    """What the project shows for `kind` now, as the project view carries it."""
+    return _state(_shown(_rows(conn, [project_id]), kind))
+
+
 def views(conn: Connection, project_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
     """`{project_id: {"logo": …, "banner": …}}` for the project view (§6.1), in one query."""
     wanted = list(project_ids)
@@ -129,13 +111,12 @@ def forge_row(conn: Connection, project_id: str, kind: str) -> Any | None:
 
 def _announce(conn: Connection, project_id: str, kind: str, actor: events.Actor | None) -> None:
     """`project_updated` with what the project now shows for `kind`, never the bytes."""
-    shown = _shown(_rows(conn, [project_id]), kind)
     events.emit(
         conn,
         project_id,
         "project_updated",
         ["all"],
-        {"fields": {kind: _state(shown)}},
+        {"fields": {kind: _shown_state(conn, project_id, kind)}},
         actor=actor,
         subject=("project", project_id),
     )
@@ -175,7 +156,7 @@ def upload(
     changes. Returns the kind's state. Under the project lock: two first uploads at once
     would both find no row and both insert."""
     events.lock_project(conn, project_id)
-    before = _state(_shown(_rows(conn, [project_id]), kind))
+    before = _shown_state(conn, project_id, kind)
     _write(
         conn,
         project_id,
@@ -184,12 +165,12 @@ def upload(
         {
             "data": data,
             "content_type": content_type,
-            "etag": etag(data),
+            "etag": image_tools.etag(data),
             "checked_at": clock.now(),
             "uploaded_by": membership_id,
         },
     )
-    after = _state(_shown(_rows(conn, [project_id]), kind))
+    after = _shown_state(conn, project_id, kind)
     if after != before:
         _announce(conn, project_id, kind, actor)
     return after
@@ -199,7 +180,7 @@ def remove_upload(
     conn: Connection, project_id: str, kind: str, actor: events.Actor
 ) -> dict[str, Any]:
     events.lock_project(conn, project_id)
-    before = _state(_shown(_rows(conn, [project_id]), kind))
+    before = _shown_state(conn, project_id, kind)
     conn.execute(
         delete(t.project_image).where(
             t.project_image.c.project_id == project_id,
@@ -207,7 +188,7 @@ def remove_upload(
             t.project_image.c.source == "uploaded",
         )
     )
-    after = _state(_shown(_rows(conn, [project_id]), kind))
+    after = _shown_state(conn, project_id, kind)
     if after != before:
         _announce(conn, project_id, kind, actor)
     return after
@@ -215,14 +196,14 @@ def remove_upload(
 
 def forget_forge(conn: Connection, project_id: str) -> None:
     """The repository changed: the forge images were of the old one."""
-    shown_before = {k: _state(_shown(_rows(conn, [project_id]), k)) for k in KINDS}
+    shown_before = {k: _shown_state(conn, project_id, k) for k in KINDS}
     conn.execute(
         delete(t.project_image).where(
             t.project_image.c.project_id == project_id, t.project_image.c.source == "forge"
         )
     )
     for kind in KINDS:
-        if _state(_shown(_rows(conn, [project_id]), kind)) != shown_before[kind]:
+        if _shown_state(conn, project_id, kind) != shown_before[kind]:
             _announce(conn, project_id, kind, None)
 
 
@@ -246,7 +227,7 @@ def _download(url: str, kind: str) -> tuple[bytes, str] | None:
     """The image at `url` if it is on the kind's image host and is an image the hub
     accepts; None for anything else (another host, a 404, SVG, too large)."""
     try:
-        answer = outbound.read(url, cap=CAP, host=IMAGE_HOSTS[kind])
+        answer = outbound.read(url, cap=image_tools.CAP, host=IMAGE_HOSTS[kind])
     except outbound.Refused as refused:
         if refused.reason == "too_large" or refused.reason == "url_invalid":
             return None
@@ -255,7 +236,7 @@ def _download(url: str, kind: str) -> tuple[bytes, str] | None:
         return None
     if answer.status != 200:
         raise Unavailable
-    content_type = sniff(answer.body)
+    content_type = image_tools.sniff(answer.body)
     return None if content_type is None else (answer.body, content_type)
 
 
@@ -367,15 +348,15 @@ def refresh(engine: Engine, reader: forge.Forge, project_id: str, kind: str) -> 
         ).scalar()
         if still != repository_url:
             return True  # the repository changed while the read ran; its answer is stale
-        before = _state(_shown(_rows(conn, [project_id]), kind))
+        before = _shown_state(conn, project_id, kind)
         values: dict[str, Any] = {"checked_at": clock.now(), "uploaded_by": None}
         if found is None:
             values.update(data=None, content_type=None, etag=None)
         else:
             data, content_type = found
-            values.update(data=data, content_type=content_type, etag=etag(data))
+            values.update(data=data, content_type=content_type, etag=image_tools.etag(data))
         _write(conn, project_id, kind, "forge", values)
-        if _state(_shown(_rows(conn, [project_id]), kind)) != before:
+        if _shown_state(conn, project_id, kind) != before:
             _announce(conn, project_id, kind, None)
     return True
 
@@ -410,24 +391,17 @@ def stale(conn: Connection) -> list[tuple[str, str]]:
     return found
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Refreshes stale forge images in the background, one at a time."""
 
+    claim_name, thread_name, logger = "images", "maity-images", log
+    failed = "the image sweep failed"
+    pass_stop = True
+
     def __init__(self, engine: Engine, reader: forge.Forge, interval: float = INTERVAL) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.reader = reader
         self.interval = interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-images", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
 
     def sweep(self, stop: worker_runs.Stopping | None = None) -> None:
         with self.engine.begin() as conn:
@@ -440,11 +414,5 @@ class Worker:
             except Exception:  # one project's failure must not stop the others
                 log.exception("refreshing the %s of %s failed", kind, project_id)
 
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(self.engine, "images", self.interval, self._stop) as held:
-                    if held is not None:
-                        self.sweep(held)
-            except Exception:
-                log.exception("the image sweep failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        self.sweep(held)

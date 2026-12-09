@@ -567,6 +567,20 @@ looks; it does not cut a retry short, so a look that starts before the
 deadline still ends with its verdict, as a slow look always did. The
 job's `timeout-minutes` leaves 10 minutes above the wait for that.
 
+(2026-12-07: the three gate jobs are one. `release-gate.yml` (`on:
+workflow_call`) holds the job; `check` in release-hub.yml and
+release-cli.yml and `gate` in publish-image.yml call it with `uses:`,
+`hub: true` for the hub's package and image (`--mariadb
+--upgrade-page`, the full history) and a `timeout-minutes` from which
+the gate's wait is the 10 minutes less, so the arguments that had to
+agree in three files live in one. Each caller still grants only
+`actions: read` and `contents: read`, and the job that publishes still
+`needs` it. Card tsk-0rt8f9ez1k7n, finding A15-5. A v* tag still runs
+the gate twice, once for the package and once for the image: one
+workflow for both was not taken, since the image's signature names
+publish-image.yml, which the documented check
+(deploy/helm/maity-hub/README.md) requires.)
+
 **Reason:** the tagged commit has already passed ci, PostgreSQL
 included; running the suite again on it only costs the release an hour
 and tests nothing new. What the rerun did guard was a tag on a commit
@@ -1694,6 +1708,25 @@ keeps 90: its 15 green jobs in the same window (finished by 18:19 UTC) took 44 m
 and now runs in three shards like `hub-postgresql`, each shard with the 90 on its own; see the note of the same day on
 f150febd-ce19-4493-9a97-cfc3bc1c01fe.)
 
+(2026-12-07: the rule now reaches every job of every workflow, not only those `ci-ok` waits for and the MariaDB suites.
+The clean-up audit (card tsk-0rt8f9ez1k7n, finding A15-1) counted 13 jobs that still ran to GitHub's six hours: `ci-ok` and
+`mariadb` in ci.yml, `decide` and `report` in hub-mariadb.yml, `pip-audit`, `ktw-lint`, the two jobs of pages.yml,
+`image` and `sign` of publish-image.yml, and `build`, `publish` and `publish-runner` of release-cli.yml. They now carry 5
+(`ci-ok`, `mariadb`: one step each), 10 (`decide`, `report`: a full-history checkout and a few gh calls), 60 (`image`:
+two builds without a cache, where ci's `hub-image` makes one in its 30) and 30 for the rest, as release-hub.yml's jobs
+already had. No run history was read for them; the limits are set well above what each job does. The card's other
+option, narrowing this entry's title to the jobs `ci-ok` waits for, was not taken. `tools/test_workflows.py` holds every
+job to a `timeout-minutes`, except one that calls a reusable workflow, whose own job carries it.)
+
+(2026-12-09: `hub-mariadb` (`hub-mariadb.yml`) now carries 150, not 90; the title's "90 minutes for the database jobs"
+holds for `hub-sqlite` only. The revisit condition fired: the one unsharded 11.4 job on main took about 86 minutes at
+5271becb and was cancelled at 90 at 94 % at 184eafa7 (run 48241223819, job 148115104858), so a whole run there is about
+96 minutes (an estimate from the percentage, not a measured run). 150 is about 1.5 times that. The runner of those two
+runs was not read. `hub-mariadb-pr.yml`'s four 11.4 shards carry 150 as well, because `tools/test_mariadb_pr_workflow.py`
+holds their timeout equal to main's job (273d7464); they needed no more: on pull requests 2550, 2552 and 2557 the legs
+took 24 to 50 minutes (from each check's startedAt and completedAt). The 11.8 subset keeps 30 on both: 4 to 6 minutes on
+the same pull requests. Card tsk-32ev68tjy07h.)
+
 ## The team lead or ops may cancel a hanging CI run after a fixed limit; the limit is open
 
 **Id:** 6fd85f09-8fe4-4941-98d2-fecafb969da4
@@ -1756,7 +1789,7 @@ in the run.
 - On the `make test` line (`PYTEST_ARGS`): repeats the Makefile's `-n auto`, and a later change to that line drops the
   limit unnoticed.
 
-`hub-mariadb` (`hub-mariadb.yml`) also runs `make test` under 90 minutes, and the cleanup's lock timeout is PostgreSQL
+`hub-mariadb` (`hub-mariadb.yml`) also runs `make test` under 90 minutes (150 since 2026-12-09), and the cleanup's lock timeout is PostgreSQL
 only, so a leaked lock there is not bounded by the suite. It stays out here: the card and the jour fixe named
 `hub-postgresql`, the job where the hangs were seen; MariaDB runs on main outside `ci-ok`, and a timed-out run already
 counts as red and opens a ci-red issue (the entries on the timeouts and on MariaDB). No hang on MariaDB has been
@@ -1950,7 +1983,7 @@ the top-level defaults and env) but for the runner, main's `decide` condition an
 names as the only intended differences, and one named exception: the 11.4 suite runs here in four shards side by side,
 as `hub-postgresql` does (a matrix `shard: [1, 2, 3, 4]` with `fail-fast: false`, `MAITY_TEST_SHARD: ${{ matrix.shard }}/4`,
 `hub/tests/conftest.py` keeping a shard's test files by `hub/tests/shard.py`), each leg with its own MariaDB and main's
-90 minutes on its own. Only that test selection (the job's `strategy` and its shard variable) may differ from main's
+90 minutes (150 since 2026-12-09, 97f338fd) on its own. Only that test selection (the job's `strategy` and its shard variable) may differ from main's
 job; its steps, its other variables, its services and its timeout stay main's. The test runs `shard.py`'s function, the
 one conftest selects by, over the tree: every test file the full suite collects is in exactly one leg and no leg is
 empty, so the legs together run what main's one job runs. It is not in `ci.yml` and not in `ci-ok`: advisory, read before
@@ -2467,7 +2500,7 @@ every line that was missed.
 **Type:** decision
 **Status:** needs-review
 **Evidence:** inferred
-**Source:** card tsk-3t1tvkd5ktxs (plan approved by the team lead, the reasons below are the author's); `.github/workflows/ci.yml` (`web-e2e`, `join-smoke`), `web/requirements/e2e.in`, `web/Makefile`
+**Source:** card tsk-3t1tvkd5ktxs (plan approved by the team lead, the reasons below are the author's); `.github/workflows/ci.yml` (`web-e2e`, `join-smoke`; since tsk-0rt8f9ez1k7n item 4 their install steps are `.github/actions/install-hub-locked` and `install-cli-isolated`), `web/requirements/e2e.in`, `web/Makefile`
 **Revisit when:** the CLI gets a hashed dev lock of its own (then that environment can serve), the hub's runtime lock stops constraining Playwright's dependencies (the e2e lock would then need its own environment), or pip installs from a standard lock (`pylock.toml`) without uv
 **See:** https://github.com/oliver-zehentleitner/maity — afbc9bc4-712e-4d6e-bf22-1a97ddb98c97 — as of 2026-11-30
 
@@ -3628,3 +3661,97 @@ fix depends on.
   aim (see Revisit when), not a replacement for a cross-host record today.
 - CI per OS and harness: it needs signed-in harnesses and real hosts that
   CI does not have yet.
+
+## CI fails on invisible Unicode in the files a pull request changes, with a check of our own
+
+**Id:** 0f98f55a-7122-4348-a607-137fac80878f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-12-05 (req-me2yfy2v2x5m), written into card tsk-cjzsbyb57vsf; `tools/invisible_unicode.py`, `tools/test_invisible_unicode.py`, ci.yml's `invisible-unicode` job
+**Revisit when:** GitHub or the agents' harnesses show or strip these characters themselves, or a character class is found that hides text and the check does not name
+
+ci.yml has a job of its own, `invisible-unicode`, in ci-ok and on every pull
+request whatever it touches: `tools/invisible_unicode.py` reads every file the
+pull request changes (from its merge commit against the base) and its name, and
+fails with file, line, column and code point on tag characters U+E0000–U+E007F,
+bidi controls, zero-width characters and variation selectors. A byte order mark
+at the start of a file passes, and so do an emoji flag tag sequence (U+1F3F4, tag
+characters, U+E007F) and U+200D and U+FE0F inside an emoji sequence, by the rule
+`hub/src/maity_hub/plain_text.py` applies to names (`hub/context/plain-text.md`). Files that hold such
+characters on purpose (tests of the hub's and the CLI's escaping, the contract's
+example of the forge import's U+200B) are listed in the tool. A push to main runs
+it over every tracked file. Python standard library only; `CONTRIBUTING.md` says
+what it checks.
+
+**Reason:** many agents read pull request diffs and repository files directly
+through git and GitHub. An invisible character there can carry text a human
+reviewer does not see but a model reads: tag characters ("ASCII smuggling"),
+bidi controls (Trojan Source), zero-width characters, variation selectors used
+to hide bytes. The hub already refuses such characters in names and short texts
+(docs/api.md §1.7.1) and the CLI shows them escaped in messages; files and diffs
+were the gap.
+
+**Rejected alternatives:**
+- A third-party GitHub Action for the scan: the decision names a check of our own
+  on the standard library instead. Why, beyond that, is not written on the card;
+  inferred: no outside code in a job that reads every pull request, and nothing to
+  pin or update.
+
+## What the invisible-Unicode check counts as invisible beyond the decision's examples, and how it bounds the flag exception
+
+**Id:** 82ddaa4d-974d-4a6e-8bf1-1bcea27542cf
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the implementer's choices on card tsk-cjzsbyb57vsf, 2026-12-05, where the card names examples and no full list; `tools/invisible_unicode.py`; a `--all` run with an empty allowlist over the files tracked at c66ab3d5 (75 findings in 24 files, no tag character among them); reviews A3273 (seq 282819) and seq 284636 of #2426 for the rules on link targets, bytes that are not UTF-8, file names, escaped paths and the count
+**Revisit when:** the review or the lead rules on any of the points below, or the allowlist grows past about 30 files
+**See:** process.md#ci-fails-on-invisible-unicode-in-the-files-a-pull-request-changes-with-a-check-of-our-own — 0f98f55a-7122-4348-a607-137fac80878f — as of 2026-12-05
+
+The card lists examples. Where it is silent the check flags rather than passes:
+U+200E, U+200F and U+061C with the bidi controls; every variation selector
+(U+FE00–U+FE0F, U+E0100–U+E01EF, the Mongolian ones), U+FE0E included; control
+characters but tab, line feed and carriage return; U+2028 and U+2029; the
+characters that draw nothing but are letters or marks (the Hangul fillers,
+U+2800, U+034F, U+17B4, U+17B5); and every other format character (Cf, such as
+the soft hyphen). A flag tag sequence passes only when its tags spell a
+subdivision id (two tag letters or three tag digits, then one to four tag
+letters or digits): at most seven hidden lower-case characters, drawn as a flag.
+The allowlist names, per file, exactly the characters that file holds, and a
+test fails when an entry names a character its file no longer holds. A file with
+a NUL byte in its first 8 KiB is skipped as binary and named, as git itself calls
+it binary there; any other file is read, bytes that are not UTF-8 read as U+FFFD,
+which shows. A symbolic link is never followed, but its target, which git stores
+and a diff shows as text, is checked like a file name: file names and link targets
+get no byte-order-mark, tab or line-end exemption and no allowlist. The emoji rule
+is loaded from the hub's `plain_text.py` by its path, so the two never differ, and
+a test holds the tool's joiner and selector verdicts to `plain_name`'s. A path is
+printed with each flagged or unprintable character escaped, so a name with a line
+end cannot split or forge a finding line, and only files actually read count as
+checked.
+These three rules came from the reviews of #2426, which showed each one as a way
+past the first version: a link target with tag characters, one stray 0xFF byte that
+made a whole text file skipped, and a leading U+FEFF or a tab in a file name.
+
+**Reason:** a class left out is one an attacker uses next; the hub's own rule
+refuses every Cf, Zl and Zp in a name for the same reason. A tag run of any length
+after U+1F3F4 would pass smuggled text as a "flag"; the subdivision grammar is the
+shape Unicode gives a flag's tags. A per-file class list would let a planted
+character of the same class through an allowlisted file; a per-character list
+does not.
+
+**Rejected alternatives:**
+- Only the code points the card names: U+200E/U+200F, U+FE01–U+FE0E and
+  U+E0100–U+E01EF hide text the same way.
+- Any tag run between U+1F3F4 and U+E007F: unbounded smuggling dressed as a flag.
+- Only the three flags Unicode recommends (England, Scotland, Wales): stricter, and
+  open for the review; the card says "valid emoji tag sequences".
+- A copy of plain_text.py's emoji rule in the tool: two copies drift.
+- On main, only the files of the push: an existing file would surface only when a
+  later, unrelated pull request edits it; the whole tree on main keeps the
+  allowlist complete now.
+
+**Known gap:** a UTF-16 file (NUL bytes) is skipped as binary, not read; a file in
+another 8-bit encoding is read as UTF-8, so an invisible character written in that
+encoding's own bytes is not seen; an allowlisted file may hold more of its listed
+characters.

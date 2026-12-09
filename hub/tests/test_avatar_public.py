@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import Engine, select, update
 
-from maity_hub import avatar_generated, avatars, clock, images, motifs, public_pages
+from maity_hub import avatar_generated, avatars, clock, image_tools, motifs, public_pages
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
@@ -78,7 +78,7 @@ def test_an_agent_has_its_generated_picture_from_the_start(world: World, migrate
     me = world.bot.get("/me").json()["member"]
     png = avatar_generated.draw(me["id"])
     assert (me["avatar_source"], me["avatar_motif"]) == ("generated", None)
-    assert me["avatar_url"] == avatars.url_of(me["id"], images.etag(png))
+    assert me["avatar_url"] == avatars.url_of(me["id"], image_tools.etag(png))
     served = world.owner.client.get(me["avatar_url"])
     assert served.status_code == 200 and served.content == png
     created = world.owner.post("/agents", {"handle": "fresh", "display_name": "Fresh"})

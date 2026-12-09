@@ -11,7 +11,7 @@ from fastapi import Depends, Request
 from sqlalchemy import Connection, Engine, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from maity_hub import access, events, namespace, request_stats, runner_revoke, write_guard
+from maity_hub import access, events, namespace, runner_revoke, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import second_factor, sessions
 from maity_hub.auth.caller import (
@@ -61,19 +61,9 @@ def origin_of(request: Request) -> Origin:
 
 
 def facts_of(request: Request) -> RequestFacts:
-    return RequestFacts(
-        method=request.method,
-        raw_path=request.scope.get("raw_path") or request.url.path.encode(),
-        path=request.scope.get("path", ""),
-        raw_query=request.scope["state"].get("raw_query", b""),
-        headers={k.lower(): v for k, v in request.headers.items()},
-        cookies=dict(request.cookies),
-        body=request.scope["state"].get("body", b""),
-        origin=origin_of(request),
-        allow_plain_http=settings_of(request).allow_plain_http,
-        cli_install=settings_of(request).cli_install,
-        max_reads_env=settings_of(request).max_reads_per_minute,
-        route=request_stats.route_of(request.scope),
+    """The request's facts (`RequestFacts.from_scope`) with the body the middleware read."""
+    return RequestFacts.from_scope(
+        request.scope, settings_of(request), body=request.scope["state"].get("body", b"")
     )
 
 
@@ -178,6 +168,7 @@ async def authenticated(
                 "credential_revoked",
                 "this credential was revoked",
                 {"reason": runner_revoke.REASON},
+                log_reason=runner_revoke.REASON,  # the hub's own word
             ) from None
 
     try:
@@ -253,6 +244,11 @@ PENDING_MAY = Calls(
     ("GET", "/auth/sessions"),
     ("POST", "/auth/sessions/end-others"),
     ("POST", "/auth/password"),
+    # Finishing its second factor (§2.8.2): where the mail is the second factor every
+    # sign-in owes that step, a pending account's too, and so does its password change
+    # (§2.8.4). The verify makes the restricted session, nothing more.
+    ("POST", "/auth/second-factor/verify"),
+    ("POST", "/auth/second-factor/email"),
     # Its own session by id; `:path` keeps the check it has always been, anything below
     # `/auth/sessions/` (no other DELETE route is there).
     ("DELETE", "/auth/sessions/{public_id:path}"),

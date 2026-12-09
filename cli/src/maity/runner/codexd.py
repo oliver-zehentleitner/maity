@@ -91,13 +91,14 @@ def _record(raw: bytes) -> tuple[int, str, int] | None:
     return pid, boot, ticks
 
 
-def _read_record(root: Path, home: Path) -> tuple[int, str, int] | str:
+def _read_record(root: Path | str, home: Path | str) -> tuple[int, str, int] | str:
     """Codex's record of the loop in `home`, reached from `root` one directory at a time with
     no link followed at any step (the root itself included), as `(pid, boot id, start ticks)`,
     or the token for why there is none. A home not plainly below `root` is `unreadable`."""
-    parts = below(root, home)
+    parts = below(_as_given(root), _as_given(home))
     if parts is None:
         return "unreadable"
+    root, home = Path(root), Path(home)
     flags = os.O_RDONLY | os.O_NOFOLLOW
     opened: list[int] = []
     try:
@@ -159,7 +160,7 @@ def _exited(pidfd: int, wait: float) -> bool:
 
 
 def end_updater(
-    root: Path, home: Path, wait: float = UPDATER_WAIT, proc: Path = Path("/proc")
+    root: Path | str, home: Path | str, wait: float = UPDATER_WAIT, proc: Path = Path("/proc")
 ) -> str:
     """End the updater loop Codex recorded in `home` (below `root`), run as the loop's own
     user, and say how it went (UPDATER_TOKENS). The pid is opened as a pidfd first, then
@@ -172,6 +173,7 @@ def end_updater(
     record = _read_record(root, home)
     if isinstance(record, str):
         return record
+    home = Path(home)
     pid, boot, ticks = record
     try:
         pidfd = os.pidfd_open(pid)
@@ -204,25 +206,44 @@ def main(args: Sequence[str] | None = None) -> int:
     if len(words) not in (3, 4) or words[0] != "end-updater":
         print(usage, file=sys.stderr)
         return 2
-    root, home = Path(words[1]), Path(words[2])
+    root, home = words[1], words[2]
     try:
         wait = float(words[3]) if len(words) == 4 else UPDATER_WAIT
     except ValueError:
         wait = -1.0
-    if not root.is_absolute() or not home.is_absolute() or not 0 <= wait <= DEADLINE:
+    if not os.path.isabs(root) or not os.path.isabs(home) or not 0 <= wait <= DEADLINE:
         print(usage, file=sys.stderr)
         return 2
     print(end_updater(root, home, wait))
     return 0
 
 
-def below(root: Path, home: Path) -> tuple[str, ...] | None:
+def _as_given(path: Path | str) -> str:
+    """The spelling to hand to `below`: a string as given. A Path is used only when a
+    caller has no string left (`stop_codex_daemon` and `end_updater` from the supervisor);
+    `_raw_path` is preferred, else `os.fspath`, which has already dropped a `.` before
+    3.13. The agents' side command never takes this path: it keeps the two argument
+    strings from `main` down to `below`."""
+    if isinstance(path, str):
+        return path
+    raw = getattr(path, "_raw_path", None)
+    return raw if isinstance(raw, str) and raw else os.fspath(path)
+
+
+def below(root: str, home: str) -> tuple[str, ...] | None:
     """The components of `home` below `root`, or None when `home` is not plainly below it
-    (a relative root, elsewhere, `root` itself, or a `.` or `..` on the way)."""
-    if not root.is_absolute():
+    (a relative root, a `.` or `..` in the root's given spelling, elsewhere, `root`
+    itself, or a `.` or `..` on the way). `root` and `home` are the spellings as given,
+    split on `/` before any normalisation: a root `/a/../b` is refused, not taken as
+    `/b`. Only strings: constructing `Path` first drops a `.` on Python 3.11 and 3.12."""
+    if not os.path.isabs(root):
+        return None
+    if any(part in (".", "..") for part in root.split("/")) or any(
+        part in (".", "..") for part in home.split("/")
+    ):
         return None
     try:
-        parts = home.relative_to(root).parts
+        parts = Path(home).relative_to(Path(root)).parts
     except ValueError:
         return None
     if not parts or any(part in (".", "..") for part in parts):

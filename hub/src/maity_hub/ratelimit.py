@@ -13,6 +13,8 @@ import math
 import threading
 import time
 from collections import OrderedDict, deque
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import TracebackType
 
@@ -45,6 +47,16 @@ def estimate_wait(
         return max(1, math.ceil(remaining))
     fits_at = max(0.0, 1 - (limit - count) / before)  # the fraction of the next window
     return max(1, math.ceil(remaining + fits_at * seconds))
+
+
+def refuse_if_full(times: Sequence[datetime], limit: int, window: timedelta, now: datetime) -> None:
+    """A limit counted from the database's own rows, so a restart forgets nothing:
+    `rate_limited` when `times`, the moments inside `window`, oldest first, hold `limit` or
+    more. `Retry-After` is when the `limit`-th newest of them leaves the window, in whole
+    seconds past it, at least 1. Each caller reads its own rows."""
+    if len(times) >= limit:
+        wait = times[-limit] + window - now
+        raise rate_limited(max(1, int(wait.total_seconds()) + 1))
 
 
 class Limiter:
@@ -107,7 +119,7 @@ class Limiter:
             log, at = shared_counts.log_take(self.name, key, self.window, count, self.limit, at=at)
             return (0, at) if at is not None else (self._log_wait(log, count), log.now)
         window = shared_counts.add(self.name, key, self.window, count)
-        if window.estimate() <= self.limit:
+        if shared_counts.fits(window, self.limit):
             return 0, window.start
         shared_counts.subtract(self.name, key, window.start, count)  # none is recorded
         return self._wait(window, count), window.start
@@ -199,10 +211,8 @@ class Limiter:
             return 0 if log.total + 1 <= self.limit else self._log_wait(log, 1)
         if self._shared():
             window = shared_counts.read(self.name, key, self.window)
-            one_more = shared_counts.Window(  # as if one more attempt were taken now
-                window.current + 1, window.previous, window.elapsed, window.start
-            )
-            if one_more.estimate() <= self.limit:  # what `hit` would let through
+            one_more = replace(window, current=window.current + 1)  # as if one more were taken
+            if shared_counts.fits(one_more, self.limit):  # what `hit` would let through
                 return 0
             return self._wait(one_more, 1)
         now = time.monotonic()

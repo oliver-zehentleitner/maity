@@ -14,9 +14,8 @@ from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import Connection, func, insert, select, update
-from sqlalchemy.exc import IntegrityError
 
-from maity_hub import clock, jcs, site_values
+from maity_hub import clock, db, jcs, site_values
 from maity_hub import tables as t
 from maity_hub.errors import invalid, rate_limited
 from maity_hub.landing import CONTROL, LANGUAGES, Problems, markdown_problem
@@ -118,17 +117,11 @@ def check(body: object) -> Change:
 def lock(conn: Connection) -> None:
     """The setting's row for this transaction, made first when it is not there yet: two edits
     at once run one after the other, and the version a change gets is read after the lock."""
-    try:
-        with conn.begin_nested():
-            conn.execute(
-                insert(t.instance_legal).values(
-                    id=ROW, default_language="en", updated_at=clock.now(), updated_by=None
-                )
-            )
-    except IntegrityError:
-        pass  # it exists; lock it below
-    conn.execute(
-        select(t.instance_legal.c.id).where(t.instance_legal.c.id == ROW).with_for_update()
+    db.ensure_row(
+        conn,
+        t.instance_legal,
+        {"id": ROW},
+        {"default_language": "en", "updated_at": clock.now(), "updated_by": None},
     )
 
 

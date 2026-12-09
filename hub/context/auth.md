@@ -574,6 +574,65 @@ claiming it before the transaction would mean verifying the signature in a trans
 own first. A committed claim would also make a deadlock's retry find its own nonce spent on
 PostgreSQL, which needs the request identity 05c462cb gives only the process's window.
 
+**Updated 2026-12-07 (tsk-epffstkdjc91, the lead's go):** the canonical string's reliance on the
+server now includes the raw path itself: a server that passes no ASGI `raw_path`, or an empty one,
+has every request that passes the query's credential check refused with `500 internal` naming the
+cause (`caller.raw_path_of`, checked in the middleware right after that check and before the
+decoded path is read, and again in `RequestFacts.from_scope`), never served from the decoded path, where
+`%2F` would be a slash and `/api/v1/m%65` would be `/me` for the signature and the isolation gate.
+uvicorn always passes it, so nothing changed there; the two decoded fallbacks of the pre-check and
+`deps.facts_of` are gone with the one builder. A request without a raw path gets no
+`Maity-Web-Version` (docs/api.md §1.1), whichever answer it gets, the query check's `400` or that
+`500`: with no path as sent there is none to tell it by, and the decoded path is not read for it.
+With a raw path, the query's refusal chooses the header on it, decoded as uvicorn decodes `path`
+(`middleware._header_path`), for that header only.
+
+
+## "End my other sessions" reads its candidates once, holds their rows, and ends them by their public id
+
+**Id:** 78dddeda-1d28-4349-b73a-333c5a29ab89
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-3bbsg1esb6nv and the review of its pull request, 2026-12-06; `docs/api.md` §2.6.5, §2.8.2, §2.8.5
+**Revisit when:** something other than `sessions.complete_sign_in` rewrites a session's `id_hash`, completion takes a lock of the human's, or a second step's own life becomes part of `live_session_clause`
+
+`POST /auth/sessions/end-others` (`end_other_sessions` in `routes/auth.py`) ends the caller's other
+sessions, the ones that still owe the second factor or the enrolment included: they are in no session
+list, and whoever holds one holds a first factor of the account. It reads the others in one statement,
+finished or not, live by `live_session_clause`, with a row lock (`FOR UPDATE`, ordered by `public_id`),
+decides `sessions.refusal` on the held rows, and ends them by `public_id`.
+
+**Reason:** a second step that completes (`sessions.complete_sign_in`) gives the session a new
+`id_hash`, the table's key, and holds nothing but its own row's lock while it does. Two reads under
+READ COMMITTED (the session list, then the unfinished sign-ins) leave a session that completes between
+them in neither, and an end by the hash that was read matches nothing once the hash has changed, so an
+eligible session stayed live. The row lock is the one thing this call and a completion share: a
+completion that committed first is ended as the session it became, a later one waits and finds the
+session ended. `public_id` never changes. Only live rows are read, so a sign-in that already expired
+keeps `expired` as its end.
+
+The other completion, a parked enrolment that completes in place once the policy no longer asks
+(`sessions.complete_in_place`, run by the gate on the row authentication read), is conditional on
+`ended_at IS NULL` as `complete_sign_in` is: without it a session ended in between became a recorded
+sign-in and its call was served. A call that finds its session ended there is refused
+`unauthenticated`, as authentication refuses an ended session.
+
+The lock itself is shown only by a two-writer test that runs on PostgreSQL and MariaDB (SQLite ignores
+`FOR UPDATE`); the end by `public_id` and the expired rows are tested on every database. Chosen while
+building, not confirmed by a maintainer.
+
+**Rejected alternatives:**
+- One `UPDATE` that restates who may end which session in SQL: a second copy of `sessions.refusal`,
+  and the end's other effects (waits, device codes, records) need the rows anyway.
+- The human's row or the account lock as the serialiser: a completion takes neither before it writes
+  its session, so it would have to change, and it would add an order of human before session.
+- Ending by the hash under the row lock: right on a server database, but it keeps the stale-key
+  pattern and cannot be shown on SQLite.
+
+**Known and left:** a session that signs in after the read is no candidate and stays; a second-step
+session past its step life (5 or 15 minutes) but inside its session life is still live by the shared
+condition and is ended as `end_others`.
 
 ## A sign-in's confirmation is stored on its session, carried over from the read marks once
 
@@ -1545,3 +1604,137 @@ the caller against the stored resource's own project (`may_see`).
   setting described above. Found by the review of #2409.
 - Reading the row by its id alone, without the name: the same one statement, but a name that
   no longer means that project would still act on it.
+
+## A pending account's session is never in good standing: the code follows the contract, and every reader is handed the account's status
+
+**Id:** 895b4357-e9aa-4451-b7b5-fddd607afce8
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`; the owner's decision on a request of card tsk-darqt21f0fpc (finding 3), 2026-12-07, for the update at the end
+**See:** auth.md#a-pending-account-is-confined-in-one-place-and-registration-waits-for-the-operators-account — 3018018e-1537-40d7-afef-661e68fdad90 — as of 2026-12-06
+**Revisit when:** a way of signing in other than the password comes to work for a pending account (the sign-in link by mail §2.7.5 names is refused for one today), a call that needs good standing is added to `deps.PENDING_MAY`, or an account can go from `active` back to `pending`
+
+The contract said from the start that a session of an account that waits for approval is
+never in good standing, however it was made (§2.7.5, an exception to §2.6.5's password
+rule). The code did not: `sessions.good_standing` looked at the session alone, so the
+password of the registration put a pending account's sessions in good standing. Since
+2026-12-06 `good_standing` takes the account's status as a required keyword argument
+(`account_status`) and answers false for `pending`; `sessions.view`, `sessions.refusal`,
+`routes.auth.confirm`, `routes.auth.end_other_sessions`, `listing.mark` and
+`listing.refusal` pass it on. A route takes the
+status from `caller.account_status_of`: what authentication read with the session on this
+call, else the account's row. Nothing is stored with a session, so an approval holds from
+the account's next call on. The check itself is "not `active`" rather than "is `pending`":
+the two statuses are all there are today, and a status added later then fails closed, with
+no good standing until the rule names it (a reviewer's observation on the pull request,
+decided by the project's lead on 2026-12-07).
+
+**Confirmed (the maintainer's decision, 2026-12-06):** the code follows the contract, §2.7.5
+stays as it is, and the change only narrows.
+
+**Inferred (this implementation's reasons, nobody asked for them):**
+
+- *A required keyword rather than a second function or a column on the row.* A caller that
+  forgets the status is a type error (`mypy` found the four test files that called the old
+  signature), where a default or an attribute read from whatever row was passed would have
+  answered as before, silently, for the forgotten reader.
+- *Every reader narrowed, not only the ones a pending session reaches.* The confinement
+  (`deps._confine_pending`, the entry cited above) already refuses a pending account every
+  call that needs good standing except ending a session, with `account_pending`. The checks
+  behind it (confirming a sign-in, a held address change, a mail path, an address-change
+  alert, restricted text, an invitation, the second factor's proof without a password)
+  answer `not_in_good_standing` for a pending account as well, so a call added to
+  `PENDING_MAY` later does not bring good standing with it.
+- *What "only narrows" rests on.* The target of an end is not in good standing either
+  while the account waits, so by §2.6.5 a pending session that is an hour old ends any
+  other. That is wider than before only for a pending session not made by password ending
+  one that was, and no such session exists: the sign-in link is refused for an account that
+  is not `active` (`email_sign_in._eligible`), a device code by the confinement, and no
+  account goes back to `pending`. What a pending account loses is ending an older session
+  from one younger than an hour (`session_too_new`; `end-others` leaves them). Signing out,
+  ending a newer session and the password change, which ends every other session without
+  asking for good standing, are as they were.
+
+**Rejected alternative:** changing §2.7.5 to say what the code did (a pending account's
+password session is in good standing). Rejected by the maintainer's decision above; the
+reason given was that the contract stays and the code implements it.
+
+**Updated 2026-12-07 (tsk-darqt21f0fpc, finding 3; the owner's decision on a request of that
+card, 2026-12-07):** `deps.PENDING_MAY` gained `POST /auth/second-factor/verify` and `POST
+/auth/second-factor/email`, and §2.7.5 names them under "What it may do", so this entry's
+"Revisit when" was read again. Why: where the mail is the second factor (§2.8.8) every new
+session of every human owes that step, a pending account's too, and the confinement refused
+both calls. A pending person who signed in again could then not finish and was locked out
+until the approval, and the password change §2.7.5 allows asked for a step-up that could not
+be given. What was decided above holds unchanged. Neither call needs good standing, and
+neither gives any: the verify makes the restricted session the first factor would have made
+(§2.8.2), the mail factor gives no good standing to any account, and `good_standing` still
+answers false for every session of an account that is not `active`. The session keeps the
+first factor's method, so "no such session exists" above still holds.
+`hub/tests/test_pending_good_standing.py` ("the mailed code", "the mailed link", "the mail
+sent again", "the step-up by mail") and the two entries in `hub/tests/test_permitted_calls.py`
+pin it. Alternatives named in the finding and not chosen: letting a session through the
+pending confinement only while it owes its second step (the password change's step-up would
+have stayed refused), and asking no second factor of a pending account (it would take a case
+out of §2.8.8's rule for every human). Why the owner chose this one over them beyond that:
+unknown.
+
+## A presented session cookie is read in one place: `presented_hash` names the session, `live_session_row` finds a live one
+
+**Id:** 34ffba50-4c65-415e-88b2-c5d696c75a0f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-ftmhm1b15nek (finding of audit round 4, tsk-hgnbapyw7hnh, kind duplication) and the lead's order of 2026-12-07 (no change of any answer); code reading at e0f769a9; `hub/tests/test_presented_session.py`
+**See:** auth.md#a-calls-side-effects-commit-before-the-endpoint-runs-in-their-own-transaction — d9800cc1-6d12-481a-a039-f389d758b11b — as of 2026-12-07
+**Revisit when:** a place needs the live row of a session together with its human in one statement (`_cookie` and `access._session_human` join today), a cookie value gets another shape than an ASCII id, or a place that reads a presented value must tell "empty" from "absent"
+
+A non-ASCII `maity_session` value names no session (#2040: `session_id_hash` encodes ASCII only
+and would raise, a 500 for a value any browser can send). That guard was written at every
+reader of a presented value, and the lookup of the live row twice. `auth.caller.presented_hash`
+is now the one reader: it answers the hash, or `None` for an absent, empty or non-ASCII value,
+and `_cookie`, `has_live_session`, `routes.auth.end_presented`, `email_sign_in._anonymous` and
+`access._session_human` all take it. A new reader of a presented value takes its hash there,
+not from `session_id_hash`.
+
+`auth.caller.live_session_row(conn, value)` is the live-row lookup `has_live_session` takes:
+the `human_session` row of a value that is not ended and `session_alive`, else `None`. The
+places answer differently and kept their answers; the helper is cut so that none of them
+changes:
+
+- It does not look at the account. `has_live_session` asks whether the human is deleted after
+  it. `email_sign_in._anonymous` does not ask that and holds a call with a session of a deleted
+  account to its CSRF token, as before.
+- `email_sign_in._anonymous` does not use it (review of #2530, Codex 293506 and Google 293520;
+  the lead's order 293521). It runs before the IP limit of three public sign-in calls
+  (`POST /auth/email-code`, `POST /auth/password-reset/check` and `/complete`). Handing it the
+  helper meant connecting first and asking the helper after, so every cookieless, empty or
+  non-ASCII request took a pool connection (with `pool_pre_ping`) before that limit, and the
+  expiry was judged while the connection was held. It now takes `presented_hash` and returns
+  before any connection when that is `None`; for a value that names a session it reads the row,
+  gives the connection back and then judges `ended_at` and `session_alive`, the order it had
+  before this change. Two tests pin it: the connections `_anonymous` takes, and the order of
+  the connection's return and the clock read.
+- `end_presented` does not use it. A login ends the session its browser presents even when it
+  has expired but was never ended (the record says it ended by `logout`); a live-row lookup
+  there would leave that row open. It takes only the hash.
+- `_cookie` and `access._session_human` take only the hash: each joins the session with its
+  human in one statement for its own reason (`_live_session`, tsk-6srccd2r1h62; the gate's
+  single read).
+
+**Reason:** a fifth reader that forgot the guard would raise on a non-ASCII value, in code that
+decides who a caller is; one function is where that is read and tested once.
+
+**Rejected alternative:** one `live_session_row` for all five places with a flag for the
+account check: the flag would have moved the deleted-account question into a shared function
+whose whole point is that its answer does not depend on the caller. Not chosen for
+`end_presented` for the reason above.
+
+An empty cookie in `_cookie` and `access._session_human` is an intended improvement, not a
+restored read (the lead's ruling, 293521): `presented_hash` is `None` for it, so both refuse
+before their joined query, one statement fewer with the same refusal.
+`hub/tests/test_presented_session.py` pins that statement count.
+
+`hub/tests/test_presented_session.py` pins each place's answer for a live, ended, expired and
+deleted-account session and for an unknown, non-ASCII, empty and absent value.

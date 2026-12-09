@@ -238,6 +238,77 @@ new section type. Drawing inside try/catch and restoring the draft
 afterwards: it would hide real drawing bugs and leave a half-built
 editor behind.
 
+## The landing editor's import keeps the editor's default language where the file has none, and refuses one that is not a non-empty text
+
+**Id:** bb7bf812-de69-4643-9bb7-453e047e3206
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the card tsk-w0xt30etrwjq, split from item 67 of the analysis on tsk-qakd8fczebba, and the lead's go on it, 2026-12-08 (a whole landing file without `default_language` may still take the file's first page where the draft has none)
+**Revisit when:** the editor's import takes over the whole site's check, or the landing setting's default language can be empty in the draft
+**See:** admin.md#the-landing-page-is-imported-and-exported-as-json-in-its-editor-an-import-is-checked-by-the-preview-call-and-saved-only-by-save — c174a492-2691-4887-9507-e1ba2e805a1f — as of 2026-12-08
+**See:** admin.md#the-landing-editors-import-refuses-an-enabled-that-is-not-true-or-false-before-it-asks-or-calls — eb8d82ac-b83d-4708-b1e5-f3578469803e — as of 2026-12-08
+
+A whole landing body that leaves out `default_language` keeps the
+default language the editor has; where the draft has none either, the
+file's first page is taken, or `en` where the file has no pages. A
+`default_language` that is there and is not a non-empty text (`""`, a
+number, `null`, a list, an object) refuses the import with the words
+for a footer, variants or campaigns of the wrong kind, after the
+question and the preview call, as those do; the draft stays as it was.
+A non-empty text is taken from the file as before, and one language's
+page is unchanged.
+
+**Reason:** before, the editor took the first page in the file, or
+`en`, whenever the field was missing or empty, so a file without the
+field could switch the draft's default language without a word, against
+the rule above that a field left out keeps what the editor has. A wrong
+kind that is falsy, such as `null`, fell back the same way to the first
+page or `en`; one that is truthy went to the preview call as it was,
+was refused by the hub, and still replaced the draft ("Loaded into the
+editor, but the hub refuses parts of it"). The whole site's import
+already keeps the saved value where the field is missing and refuses an
+empty one.
+
+**Rejected alternative:** always keeping the draft's value where the
+field is missing, with no fallback to the first page: a fresh import of
+a full landing into an editor without a default language would then have
+none. Its own sentence for this field, as `enabled` got: the card asks
+for the words the editor already uses for a wrong kind.
+
+## The landing editor's import refuses an enabled that is not true or false, before it asks or calls
+
+**Id:** eb8d82ac-b83d-4708-b1e5-f3578469803e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on the card tsk-6yr82sew83fg, 2026-12-07 (refuse with a clear message, the file stays unloaded; the reason below is the one given with it), from item 67 of the analysis on tsk-qakd8fczebba; the coordinator's word on the same card, 2026-12-07, for the place in the flow and the sentence
+**Revisit when:** the landing setting gets another field that is true or false, or the editor's import takes over the whole site's check
+**See:** admin.md#the-landing-page-is-imported-and-exported-as-json-in-its-editor-an-import-is-checked-by-the-preview-call-and-saved-only-by-save — c174a492-2691-4887-9507-e1ba2e805a1f — as of 2026-12-07
+**See:** admin.md#the-whole-site-is-one-json-maity-site1-checked-part-by-part-and-saved-in-turn-by-the-dashboard — 3b7c4d67-90b2-497a-9dd7-1f7a7ddfb7bd — as of 2026-12-07
+
+A whole landing body whose `enabled` is there and is neither `true` nor
+`false` is not loaded into the editor: "Not loaded: enabled must be true
+or false", said in the import's own line, before the question that
+replaces the draft and before the preview call. The draft, the language
+and the page shown stay as they were. `true` and `false` load as before,
+a body without the key keeps the editor's value, and one language's page
+has no such key. The refusal for a footer, variants or campaigns of the
+wrong kind stays where it was, after the question and the check.
+
+**Reason:** a file that means off could go live through a careless Save:
+the editor read the value as on or off, so `"false"` or `"no"` became on.
+The editor turned the value into true or false before a save, so the
+hub's own refusal of a wrong kind never applied, and the preview call
+ignores `enabled` (§16.7). The whole site's import already refuses the
+same value for the same field. The kind of a value is known from the
+file alone, so nothing has to be asked or sent first.
+
+**Rejected alternative:** reading it by truthiness, as before: the one
+field that decides whether visitors see the page would take its value
+from a slip in the file. The words of the other wrong-kind refusal,
+which name the footer, variants and campaigns: untrue for this field.
+
 ## Landing variants are edited one at a time in the landing editor; campaigns sit beside the privacy hint, their counts in Statistics
 
 **Id:** 43d9837f-64fd-44d8-9527-1e590092ad38
@@ -441,7 +512,10 @@ name keeps what the form shows, typed and not saved included, since the
 load starts from the form; an empty limit is left out of the export, so
 an export always loads again. A legal page's load from a file of several
 pages takes only its own and names the others. The hub checks the values
-when the admin saves. Both editors share one part (`js/json-io.js`). In
+when the admin saves. Both editors share one part (`js/json-io.js`), and
+so do the sign-in and sign-up pages, the whole site's import and, since
+tsk-tpm9f3ct6nnz, the landing editor, which had a copy of its own until
+then and keeps its own words for Export through the part's options. In
 every editor, the landing page's included, a preview while the JSON
 field holds text that was neither loaded nor exported says so and opens
 no tab.
@@ -456,7 +530,8 @@ looked like a broken preview: the tab opened and closed at once.
 would need three saves the admin does not see. Checking registration by
 the real PATCH, which saves on success. Moving the landing editor onto
 the shared part in the same change: its import also takes one page of
-several and redraws the section list, so it keeps its own for now.
+several and redraws the section list, so it kept its own until
+tsk-tpm9f3ct6nnz moved it onto the part (above).
 
 ## The landing editor keeps its own copy of the hub's list of agents, and smoke compares the two
 

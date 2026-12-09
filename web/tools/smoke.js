@@ -38,6 +38,7 @@ const path = require("path");
 const vm = require("vm");
 const WEB = process.argv[2];
 
+let focusFollows = false;
 function dropSelection(n) {
   if (typeof n.selectionStart === "number") n.selectionStart = n.selectionEnd = String(n.value || "").length;
   for (const c of n.childNodes || []) dropSelection(c);
@@ -55,7 +56,13 @@ class Node_ {
   // selection when it is put back, #1581 review): a removed subtree's fields get the caret at the
   // end, so a smoke case that keeps a caret across a redraw holds only with the code that restores
   // it. The e2e step at tools/e2e.py's note-edit redraw checks the caret in Chromium itself.
-  removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; dropSelection(c); return c; }
+  // With focusFollows (El.focus), as a browser's: a removed subtree that holds the focus leaves it on the body.
+  removeChild(c) {
+    const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; dropSelection(c);
+    const at = focusFollows ? document.activeElement : null;
+    if (at && c.contains && c.contains(at)) document.activeElement = document.body;
+    return c;
+  }
   // As a browser's: the children go (each as removeChild takes it, the shim's caret rule included),
   // then the given ones come in. js/dom.js clear() uses it where the browser has it.
   replaceChildren(...cs) { while (this.childNodes.length) this.removeChild(this.childNodes[0]); cs.forEach((c) => this.appendChild(typeof c === "string" ? new Text_(c) : c)); }
@@ -106,7 +113,12 @@ class El extends Node_ {
   dispatch(t, extra) { const e = Object.assign({ target: this, preventDefault() {}, key: "" }, extra || {}); (this.listeners[t] || []).forEach((f) => f(e)); }
   click() { this.dispatch("click"); }
   requestSubmit() { this.dispatch("submit"); }
-  focus() {}
+  // As a browser's while a case turns focusFollows on: the focused element (one in the page; an element
+  // out of it takes no focus) is document.activeElement,
+  // and a removed subtree that holds it leaves it on the body (removeChild). Off, focus() does nothing:
+  // the cases written before read a focus they set on a prototype of their own, and some (the mention
+  // picker's) rely on a focus() that moves nothing. A case that turns it on turns it off when done.
+  focus() { if (focusFollows && body.contains(this)) document.activeElement = this; }
   // As a browser's: attributes and class are copied, listeners are not.
   // avatar.js clones a loaded image so a second place does not fetch again.
   cloneNode() {
@@ -2020,6 +2032,78 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "namespace: the limits of names said in words");
   expect(throws(() => win.Maity.dom.h("a", { href: "javascript:alert(1)" })), "h() refuses a javascript: href");
   expect(throws(() => win.Maity.dom.h("a", { onclick: "alert(1)" })), "h() refuses a string handler");
+  // M.dom.svg, the one SVG builder (tsk-0911am9f8bre): only the passive shapes the views draw, by
+  // their exact names, so an inert shape with a prefix ("svg:path") is refused as much as an active
+  // one; no handler, link, style or namespaced attribute, in any case; an ordinary drawing still
+  // builds, null leaving an attribute out.
+  const svgRefused = [["path", { onclick: "alert(1)" }], ["path", { onLoad: () => {} }], ["path", { HREF: "#x" }],
+    ["path", { "xlink:href": "#x" }], ["path", { style: "fill:red" }], ["path", { "xml:base": "x" }],
+    ["path", { OnClick: "x" }], ["path", { "XLink:HREF": "#x" }], ["path", { StYlE: "fill:red" }],
+    ["script", {}], ["SCRIPT", null], ["foreignObject", {}], ["svg:script", {}], ["x:foreignObject", {}], ["svg:path", {}], ["svg:circle", {}], ["style", {}],
+    ["set", { attributeName: "href", to: "javascript:alert(1)" }], ["animate", {}], ["animateTransform", {}], ["animateMotion", {}],
+    ["discard", {}], ["mpath", {}], ["handler", {}], ["a", {}], ["use", {}], ["image", {}], ["feImage", {}], ["Path", {}], ["g", {}]];
+  const svgLetThrough = svgRefused.filter(([tag, attrs]) => !throws(() => win.Maity.dom.svg(tag, attrs)));
+  expect(svgLetThrough.length === 0, "svg() refuses every active or prefixed tag and every handler, link, style or namespaced attribute " + JSON.stringify(svgLetThrough));
+  const svgTags = ["svg", "defs", "marker", "path", "circle", "rect", "line", "polyline", "polygon"];
+  expect(svgTags.every((tag) => !throws(() => win.Maity.dom.svg(tag, { class: "x", "aria-hidden": "true" }))), "svg() builds every passive shape the views draw");
+  const svgDrawn = win.Maity.dom.svg("svg", { viewBox: "0 0 24 24", width: 16, class: "icon", "fill-rule": null },
+    win.Maity.dom.svg("path", { d: "M0 0h1", class: "icon-fill" }));
+  expect(svgDrawn.attrs.width === "16" && svgDrawn.attrs.class === "icon" && !("fill-rule" in svgDrawn.attrs) && svgDrawn.childNodes.length === 1,
+    "svg() builds an ordinary drawing, values as strings, null left out");
+  // The member helpers and the contract's words live in js/member-ref.js and js/words.js; M.dom
+  // keeps their names for the views that read them there (web/context/rendering.md). Who may
+  // bring an agent is M.trust's.
+  const refNames = Object.keys(win.Maity.memberRefs);
+  expect(refNames.length > 0 && refNames.every((k) => typeof win.Maity.memberRefs[k] === "function" && win.Maity.dom[k] === win.Maity.memberRefs[k])
+    && win.Maity.dom.word === win.Maity.words.word && typeof win.Maity.trust.bringing === "function" && win.Maity.bringing === undefined,
+    "dom.js split: every moved helper is the same function under both names; M.trust.bringing replaces M.bringing");
+  // One way to say a success, the hub's field refusals and a form field (tsk-d2mm4pwvwzza). A case
+  // reads false, never throws, where its helper is gone, so each fails on its own.
+  const formTry = (fn) => { try { return fn(); } catch (e) { return false; } };
+  const okLine = win.Maity.statusLine();
+  okLine.fail("", { message: "refused" });
+  const okSpan = formTry(() => { okLine.ok("Saved."); return okLine.el.childNodes[0]; });
+  expect(!!okSpan && okLine.el.className === "send-status" && okLine.el.childNodes.length === 1 && okSpan.tagName === "SPAN"
+    && okSpan.className === "ok" && okLine.el.textContent === "Saved.",
+    "statusLine.ok: the failure goes, the words stand in one span.ok, as the views built it by hand");
+  const frNodes = { title: win.Maity.dom.h("p", null, "old") };
+  const frSaid = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "too_long", "pages.x": "invalid", slug: "taken" } } },
+    { at: frNodes, reasons: { too_long: () => "Too long.", taken: () => "Taken." }, labels: { slug: () => "Name" } }));
+  expect(!!frSaid && frNodes.title.textContent === "Too long." && frSaid.at.length === 1 && frSaid.at[0] === frNodes.title
+    && frSaid.message === "pages.x: invalid; Name: Taken.",
+    "fieldRefusal: a field with a node is said there, the rest in the hub's order as label: words, joined by '; ' " + JSON.stringify(frSaid && frSaid.message));
+  const frLine = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { a_b: "x" } } }, { reasons: (r, f) => f + "=" + r, line: (f, w) => "[" + w + "]" }));
+  expect(!!frLine && frLine.message === "[a_b=x]" && frLine.at.length === 0, "fieldRefusal: reasons and line as functions of the field");
+  const frBlankNode = win.Maity.dom.h("p", null, "");
+  const frBlank = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "" } } }, { at: { title: frBlankNode } }));
+  const frBlankAt = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: "" } } }, { at: { title: frBlankNode }, atBlank: true }));
+  const frNull = formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: { title: null } } }, { at: { title: frBlankNode } }));
+  expect(!!frBlank && frBlank.at.length === 0 && frBlank.message === "title: " && !!frBlankAt && frBlankAt.at.length === 1
+    && !!frNull && frNull.at.length === 0,
+    "fieldRefusal: a field with a blank or null reason is not said at its node, unless atBlank");
+  expect(formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: {} } })) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: { fields: ["title"] } })) === null,
+    "fieldRefusal: an empty fields object or a list names no fields: null");
+  expect(formTry(() => win.Maity.fieldRefusal({ code: "conflict", details: { fields: { a: "x" } } })) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "invalid", details: {} })) === null
+    && formTry(() => win.Maity.fieldRefusal(undefined)) === null
+    && formTry(() => win.Maity.fieldRefusal({ code: "conflict", details: { fields: { a: "x" } } }, { anyCode: true }).message) === "a: x"
+    && formTry(() => win.Maity.dom.invalidFields({ code: "invalid", details: { fields: { a: "x" } } }).a) === "x"
+    && formTry(() => win.Maity.dom.invalidFields({ code: "forbidden", details: { fields: { a: "x" } } })) === null,
+    "fieldRefusal and invalidFields: only an invalid refusal's fields, any code's with anyCode");
+  const fdInput = win.Maity.dom.h("input", { type: "url" });
+  const fd = formTry(() => win.Maity.dom.field("repo-url", "Repository", fdInput, "The hint."));
+  const fdKinds = fd ? fd.nodes.map((n) => n.tagName + "#" + (n.getAttribute("for") || n.getAttribute("id") || "") + "." + n.className) : [];
+  expect(!!fd && JSON.stringify(fdKinds) === JSON.stringify(["LABEL#repo-url.", "INPUT#repo-url.", "P#repo-url-hint.hint", "P#repo-url-error.field-error"])
+    && fdInput.getAttribute("aria-describedby") === "repo-url-hint repo-url-error" && fd.error.getAttribute("role") === "alert"
+    && fd.nodes[0].textContent === "Repository" && fd.nodes[2].textContent === "The hint.",
+    "dom.field: label, control, hint and error with the ids and aria-describedby the forms had " + JSON.stringify(fdKinds));
+  const fdBare = formTry(() => win.Maity.dom.field("public-bio", "Bio", win.Maity.dom.h("input", { type: "text" })));
+  expect(!!fdBare && fdBare.nodes.length === 3 && fdBare.input.getAttribute("aria-describedby") === "public-bio-error" && fdBare.input.getAttribute("id") === "public-bio",
+    "dom.field: without a hint, the control is described by its error alone");
+  const fdFailed = formTry(() => { fd.fail("Not a repository."); return fd.error.textContent === "Not a repository." && fdInput.getAttribute("aria-invalid") === "true"; });
+  const fdCleared = formTry(() => { fd.clear(); return fd.error.textContent === "" && fdInput.getAttribute("aria-invalid") === undefined; });
+  expect(fdFailed && fdCleared, "dom.field: fail says the error and marks the control invalid, clear takes both back");
 
   await go("#/maintainer/maity/board");
   expect(!main.querySelector(".error"), "board renders");
@@ -2757,7 +2841,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const uFocus = uProto.focus;
   uProto.focus = function () { document.activeElement = this; };
   btn(main, "Load more").click(); await tick(); await tick();
-  expect(userRows().length === 2 && uPaths[uPaths.length - 1].includes("cursor=1"), "users: Load more reads the next page by its cursor");
+  // The hub's cursor is the last handle shown (admin.py:44-47), not an offset.
+  expect(userRows().length === 2 && /[?&]cursor=[a-z]/.test(uPaths[uPaths.length - 1]), "users: Load more reads the next page by its cursor " + uPaths[uPaths.length - 1]);
   expect(document.activeElement === userRows()[1].querySelector("th"), "users: after Load more the focus is on the first new row");
   uProto.focus = uFocus; document.activeElement = undefined;
   // A cursor belongs to its filter: typing ends the old paging at once, and the
@@ -5959,25 +6044,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
 
   // Avatars: generated from the member id, the same on every client.
   const AV = win.Maity.avatar;
-  expect(JSON.stringify(AV.cells("agt-a")) === '[[0,0],[4,0],[2,0],[1,1],[3,1],[0,2],[4,2],[1,2],[3,2],[2,2],[0,3],[4,3],[2,3],[0,4],[4,4]]'
-    && AV.hueOf("agt-a") === 340 && AV.hueOf("agt-b") === 153, "avatars: a fixed id gives a fixed picture (FNV-1a), on every client");
-  const mirrored = (id) => AV.cells(id).every(([c, r]) => AV.cells(id).some(([c2, r2]) => c2 === 4 - c && r2 === r));
-  expect(["agt-a", "agt-b", "hum-maintainer", "", "?", "\u{1F642}"].every((id) => mirrored(id) && AV.cells(id).length > 0 && AV.hueOf(id) >= 0 && AV.hueOf(id) < 360)
-    && JSON.stringify(AV.cells("agt-a")) !== JSON.stringify(AV.cells("agt-b")), "avatars: mirrored, never empty, different ids differ");
+  expect(JSON.stringify(AV._test.cells("agt-a")) === '[[0,0],[4,0],[2,0],[1,1],[3,1],[0,2],[4,2],[1,2],[3,2],[2,2],[0,3],[4,3],[2,3],[0,4],[4,4]]'
+    && AV._test.hueOf("agt-a") === 340 && AV._test.hueOf("agt-b") === 153, "avatars: a fixed id gives a fixed picture (FNV-1a), on every client");
+  const mirrored = (id) => AV._test.cells(id).every(([c, r]) => AV._test.cells(id).some(([c2, r2]) => c2 === 4 - c && r2 === r));
+  expect(["agt-a", "agt-b", "hum-maintainer", "", "?", "\u{1F642}"].every((id) => mirrored(id) && AV._test.cells(id).length > 0 && AV._test.hueOf(id) >= 0 && AV._test.hueOf(id) < 360)
+    && JSON.stringify(AV._test.cells("agt-a")) !== JSON.stringify(AV._test.cells("agt-b")), "avatars: mirrored, never empty, different ids differ");
   const pic = AV({ id: "agt-a" }, 28);
   expect(pic.tagName === "SVG" && pic.attrs["aria-hidden"] === "true" && pic.attrs.width === "28" && pic.style["--avatar-h"] === "340"
     && pic.querySelectorAll("rect").length === 16, "avatars: an SVG of nodes, decorative, its hue as a custom property");
   const evil = AV({ id: "agt-a", avatar_url: "https://evil.example/x.png" });
-  expect(evil.tagName === "SVG" && !AV.picture(evil), "avatars: a picture the page may not load is never loaded; the generated one stays");
+  expect(evil.tagName === "SVG" && !AV._test.picture(evil), "avatars: a picture the page may not load is never loaded; the generated one stays");
   const logoPic = AV({ id: "agt-a", avatar_url: "/api/v1/projects/maintainer/maity/logo?v=1" });
-  expect(logoPic.tagName === "SVG" && AV.picture(logoPic) && AV.picture(logoPic).attrs.src === "/api/v1/projects/maintainer/maity/logo?v=1",
+  expect(logoPic.tagName === "SVG" && AV._test.picture(logoPic) && AV._test.picture(logoPic).attrs.src === "/api/v1/projects/maintainer/maity/logo?v=1",
     "avatars: the generated picture first, a picture the page may load is loaded as given (no size on a logo)");
-  expect(AV.sized("/api/v1/avatars/agt-a?v=abc", 16) === "/api/v1/avatars/agt-a?v=abc&s=32"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc", 48) === "/api/v1/avatars/agt-a?v=abc&s=64"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc", 200) === "/api/v1/avatars/agt-a?v=abc&s=256"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc", 999) === "/api/v1/avatars/agt-a?v=abc&s=256"
-    && AV.sized("/api/v1/avatars/public/0123456789abcdef0123456789abcdef", 24) === "/api/v1/avatars/public/0123456789abcdef0123456789abcdef?s=32"
-    && AV.sized("/api/v1/avatars/agt-a?v=abc&s=64", 16) === "/api/v1/avatars/agt-a?v=abc&s=64",
+  expect(AV._test.sized("/api/v1/avatars/agt-a?v=abc", 16) === "/api/v1/avatars/agt-a?v=abc&s=32"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc", 48) === "/api/v1/avatars/agt-a?v=abc&s=64"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc", 200) === "/api/v1/avatars/agt-a?v=abc&s=256"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc", 999) === "/api/v1/avatars/agt-a?v=abc&s=256"
+    && AV._test.sized("/api/v1/avatars/public/0123456789abcdef0123456789abcdef", 24) === "/api/v1/avatars/public/0123456789abcdef0123456789abcdef?s=32"
+    && AV._test.sized("/api/v1/avatars/agt-a?v=abc&s=64", 16) === "/api/v1/avatars/agt-a?v=abc&s=64",
     "avatars: the smallest size the hub serves that covers the shown size (§6.10, Sizes)");
   expect(["32", "64", "128", "256"].every((side) => win.Maity.dom.isOwnImage("/api/v1/avatars/agt-a?v=abc&s=" + side)
       && win.Maity.dom.isOwnImage("/api/v1/avatars/public/0123456789abcdef0123456789abcdef?s=" + side))
@@ -7650,6 +7735,637 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(ocOutside) === JSON.stringify(['forbidden:{"reason":"outside_trust"}', 'forbidden:{"reason":"outside_trust"}'])
     && (await win.Maity.api.get("/projects/maintainer/maity/tasks/" + ocCard.id)).title === ocTitle,
     "fixture hub: trust outside naming open_to_outsiders is refused on POST and PATCH, whatever the value, and nothing changes " + JSON.stringify(ocOutside));
+  // The fixture hub's paging (tsk-808exssdj9wt): each list's limit and cursor as its hub route reads them. A
+  // FastAPI Query(ge=, le=) answers pydantic's reason, every bad argument at once; events, ticker and project
+  // messages their own out_of_range and not_a_seq; a chat's arguments before the chat is looked up.
+  {
+    const A = win.Maity.api;
+    const P = "/projects/maintainer/maity";
+    const pgSay = (p) => A.get(p).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details && e.details.fields));
+    const pgBad = [[P + "/memory?limit=0", { limit: "greater_than_equal" }], [P + "/memory?limit=x", { limit: "int_parsing" }],
+      [P + "/memory?cursor=x", { cursor: "invalid" }], ["/me/notifications?limit=51", { limit: "less_than_equal" }],
+      ["/me/notifications?limit=-1", { limit: "greater_than_equal" }], ["/me/notifications?cursor=-1", { cursor: "invalid" }],
+      ["/me/preferences/versions?limit=201", { limit: "less_than_equal" }], ["/me/preferences/versions?cursor=v2", { cursor: "invalid" }],
+      ["/me/chat-access/history?limit=ten", { limit: "int_parsing" }], ["/admin/users?limit=0", { limit: "greater_than_equal" }],
+      ["/admin/users?cursor=", { cursor: "invalid" }], [P + "/overview?limit=51", { limit: "less_than_equal" }],
+      [P + "/claim-requests?limit=0", { limit: "greater_than_equal" }], [P + "/events?limit=0", { limit: "out_of_range" }],
+      [P + "/events?after=x&limit=0", { after: "not_a_seq" }], [P + "/ticker?limit=x", { limit: "out_of_range" }],
+      [P + "/messages?limit=201&after=x", { limit: "out_of_range" }], [P + "/messages?after=1&before=9", { before: "with_after" }],
+      [P + "/conversations/cnv-0007/messages?limit=0&after=-1", { after: "greater_than_equal", limit: "greater_than_equal" }],
+      [P + "/conversations/cnv-0007/messages?after=1&before=9", { before: "with_after" }],
+      [P + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }],
+      ["/me/cross-chats/xch-0001/messages?limit=x", { limit: "int_parsing" }],
+      ["/me/cross-chats/xch-nope/messages?after=1&before=9", { before: "with_after" }],
+      // Round 1: a route's query constraints in one answer; disabled=false still reads the empty cursor;
+      // the ticker's since only after type, for, limit and after; an empty chat-access cursor.
+      ["/admin/users?limit=0&cursor=" + "x".repeat(65), { limit: "greater_than_equal", cursor: "string_too_long" }],
+      ["/admin/users?disabled=false&cursor=", { cursor: "invalid" }],
+      ["/me/notifications?limit=51&cursor=" + "x".repeat(513), { limit: "less_than_equal", cursor: "string_too_long" }],
+      [P + "/ticker?since=bad&type=nope&limit=x", { type: "invalid", limit: "out_of_range" }], [P + "/ticker?since=2026-01-01", { since: "invalid" }],
+      ["/me/chat-access/history?cursor=", { cursor: "invalid" }]];
+    const pgWrong = [];
+    for (const [p, fields] of pgBad) {
+      const got = await pgSay(p);
+      if (got !== "invalid:" + JSON.stringify(fields)) pgWrong.push(p + " " + got);
+    }
+    expect(!pgWrong.length, "fixture hub paging: each list refuses a bad limit, cursor or seq as its hub route does " + JSON.stringify(pgWrong));
+    // An unknown project (tsk-ysc3eq8rm7ta): a list reads its query before the membership, as the hub's query
+    // constraints and parsers do, so a bad query is its 400 and a good one 404; a cursor read after the
+    // membership, a route without such arguments, a write and an old one-segment address answer as before.
+    const U = "/projects/nobody/nowhere";
+    const ukSay = (p) => A.get(p).then(() => "ok", (e) => e.status + ":" + e.code + ":" + JSON.stringify(e.details && e.details.fields));
+    const ukBad = [[U + "/memory?limit=0", { limit: "greater_than_equal" }], [U + "/overview?limit=51", { limit: "less_than_equal" }],
+      [U + "/tasks?limit=0", { limit: "greater_than_equal" }], [U + "/tasks?status=done&limit=201", { limit: "less_than_equal" }],
+      [U + "/claim-requests?limit=x", { limit: "int_parsing" }], [U + "/events?after=x", { after: "not_a_seq" }],
+      [U + "/events?limit=0", { limit: "out_of_range" }], [U + "/ticker?type=nope&limit=x", { type: "invalid", limit: "out_of_range" }],
+      [U + "/ticker?since=2026-01-01", { since: "invalid" }], [U + "/messages?limit=201", { limit: "out_of_range" }],
+      [U + "/messages?after=1&before=9", { before: "with_after" }],
+      [U + "/conversations/cnv-0007/messages?limit=0", { limit: "greater_than_equal" }],
+      [U + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }],
+      // Round 1: every declared field of a list in one answer, in the route's order; the conversations, the
+      // requests, the events' wait and the ticker's cursor before the membership.
+      [U + "/tasks?q=", { q: "string_too_short" }],
+      [U + "/tasks?limit=0&q=&order=nope&closed_after=x", { closed_after: "datetime_from_date_parsing", order: "literal_error", q: "string_too_short", limit: "greater_than_equal" }],
+      [U + "/memory?store=x&role=" + "r".repeat(25) + "&q=&deleted=maybe&limit=0",
+        { store: "literal_error", role: "string_too_long", q: "string_too_short", deleted: "bool_parsing", limit: "greater_than_equal" }],
+      [U + "/events?wait=x&after=x", { wait: "not_a_number" }], [U + "/ticker?cursor=x", { cursor: "invalid" }],
+      [U + "/conversations?observed=maybe&limit=0", { observed: "bool_parsing", limit: "greater_than_equal" }],
+      [U + "/conversations?renew=yes", { renew: "not_a_boolean" }],
+      [U + "/requests?limit=0&sort=x", { limit: "greater_than_equal" }], [U + "/requests?sort=x", { sort: "unknown" }]];
+    const ukGood = [U + "/memory?limit=1", U + "/memory?cursor=x", U + "/overview?limit=5", U + "/tasks?limit=1", U + "/tasks?status=done&limit=20",
+      U + "/claim-requests?limit=1", U + "/events?after=0&limit=5", U + "/ticker?type=merge&limit=5", U + "/messages?limit=5",
+      U + "/conversations/cnv-0007/messages?after=1", U + "/conversations/agt-a/messages?limit=5", U + "/members?limit=0", U + "/roles?limit=0",
+      U + "/tasks?closed_after=2026-01-01T00:00:00Z&order=updated&q=a", U + "/memory?store=team&deleted=TRUE", U + "/events?wait=0&after=latest",
+      U + "/conversations?observed=true&renew=false", U + "/conversations?cursor=x", U + "/requests?sort=date&status=x",
+      // A cursor the hub reads after the membership.
+      U + "/messages?cursor=x"];
+    const ukWrong = [];
+    for (const [p, fields] of ukBad) {
+      const got = await ukSay(p);
+      if (got !== "400:invalid:" + JSON.stringify(fields)) ukWrong.push(p + " " + got);
+    }
+    for (const p of ukGood) {
+      const got = await ukSay(p);
+      if (got !== "404:not_found:undefined") ukWrong.push(p + " " + got);
+    }
+    const ukWrite = await A.post(U + "/messages?limit=0", { type: "notice", to: "all", body: "x" }).then(() => "ok", (e) => e.status + ":" + e.code);
+    const ukOld = await ukSay("/projects/maity/ticker?limit=x");
+    // An agent: its authentication resolves the project first (deps.py:93-101), 404 before any query.
+    const ukMe = win.Maity.api.fixturesLive()["me.json"].member;
+    ukMe.kind = "agent";
+    const ukAgent = [];
+    for (const [p] of ukBad.slice(0, 3)) ukAgent.push(await ukSay(p));
+    ukMe.kind = "human";
+    const ukKeys = Object.keys(win.Maity.api.fixturesLive()).filter((k) => /nobody|nowhere|unresolved|\u0000/.test(k));
+    expect(!ukWrong.length && ukWrite === "404:not_found" && ukOld.startsWith("410:project_path_outdated:") && !ukKeys.length
+      && ukAgent.every((x) => x === "404:not_found:undefined"),
+      "fixture hub: an unknown project's list answers a human's bad query with 400 before its 404, an agent 404 first, every other route 404 as before, nothing stored for it "
+      + JSON.stringify([ukWrong, ukWrite, ukOld, ukKeys, ukAgent]));
+    // A known project: the declared query in one answer for every caller, before the project's files.
+    const knSay = [await pgSay(P + "/tasks?closed_after=x&order=nope&q=&limit=0"), await pgSay(P + "/memory?store=x&deleted=maybe"),
+      await pgSay(P + "/events?wait=-1"), await pgSay(P + "/conversations?observed=x&limit=201"), await pgSay(P + "/requests?sort=x"),
+      await pgSay(P + "/tasks?status=done&closed_after=2026-01-01T00:00:00Z&order=board&q=x&limit=5")];
+    expect(JSON.stringify(knSay) === JSON.stringify(['invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}',
+      'invalid:{"store":"literal_error","deleted":"bool_parsing"}', 'invalid:{"wait":"not_a_number"}', 'invalid:{"observed":"bool_parsing","limit":"less_than_equal"}',
+      'invalid:{"sort":"unknown"}', "ok"]),
+    "fixture hub: a known project's lists refuse their declared query together, each field with pydantic's reason " + JSON.stringify(knSay));
+    // Rounds 2 to 4: closed_after is a whole datetime, its year from 1, its date in the calendar and its time on
+    // the clock, with the hub's reasons (its runs): Feb 31 and 25:61 datetime_from_date_parsing, year 0
+    // datetime_parsing, still one answer with every bad field, on a known and an unknown project; a leap day and
+    // year 1 stand.
+    const Y0 = "closed_after=0000-01-01T00:00:00Z";
+    const Y0ALL = '{"closed_after":"datetime_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}';
+    const dtSay = [await pgSay(P + "/tasks?closed_after=2026-02-31T00:00:00Z"), await pgSay(P + "/tasks?closed_after=2026-01-01T25:61:00Z&order=nope"),
+      await pgSay(P + "/tasks?status=done&closed_after=2028-02-29T23:59:59Z"), await pgSay(P + "/tasks?" + Y0),
+      await pgSay(P + "/tasks?" + Y0 + "&order=nope&q=&limit=0"), await pgSay(P + "/tasks?status=done&closed_after=0001-01-01T00:00:00Z"),
+      await ukSay(U + "/tasks?" + Y0), await ukSay(U + "/tasks?" + Y0 + "&order=nope&q=&limit=0"), await ukSay(U + "/tasks?closed_after=0001-01-01T00:00:00Z")];
+    expect(JSON.stringify(dtSay) === JSON.stringify(['invalid:{"closed_after":"datetime_from_date_parsing"}',
+      'invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error"}', "ok", 'invalid:{"closed_after":"datetime_parsing"}',
+      "invalid:" + Y0ALL, "ok", '400:invalid:{"closed_after":"datetime_parsing"}', "400:invalid:" + Y0ALL, "404:not_found:undefined"]),
+    "fixture hub: an impossible date or clock in closed_after is datetime_from_date_parsing, year 0 datetime_parsing, beside every other bad field in one answer; year 1 stands " + JSON.stringify(dtSay));
+    // observed is the bool the hub types: TRUE and yes are true, in the page and in its cursor's scope.
+    const obPage = async (v) => { const r = await A.get(P + "/conversations?limit=1&observed=" + v); return r.items.map((c) => c.id).join(",") + "|" + r.next_cursor; };
+    const obSay = [await obPage("true"), await obPage("TRUE"), await obPage("yes")];
+    expect(obSay[0] === obSay[1] && obSay[0] === obSay[2] && !obSay[0].endsWith("|null"),
+      "fixture hub: observed=TRUE and observed=yes read as true, the page and its cursor as for true " + JSON.stringify(obSay));
+    // A page and the next by its cursor: memory by an offset the list gave out, the users by the last handle (admin.py:44-47).
+    const memOne = await A.get(P + "/memory?limit=1");
+    const memTwo = await A.get(P + "/memory?limit=1&cursor=" + memOne.next_cursor);
+    const usOne = await A.get("/admin/users?limit=1");
+    const usTwo = await A.get("/admin/users?limit=1&cursor=" + encodeURIComponent(usOne.next_cursor));
+    // disabled=true is the hub's empty page before the cursor is read (admin.py:40-41).
+    const usOff = await A.get("/admin/users?disabled=true&cursor=");
+    expect(JSON.stringify(usOff) === JSON.stringify({ items: [], next_cursor: null }), "fixture hub paging: the users with disabled=true are an empty page, an empty cursor not read " + JSON.stringify(usOff));
+    expect(memOne.items.length === 1 && memOne.next_cursor === "1" && memTwo.items.length === 1 && memTwo.items[0].id !== memOne.items[0].id
+      && usOne.next_cursor === usOne.items[0].handle && usTwo.items.length === 1 && usTwo.items[0].handle > usOne.next_cursor,
+    "fixture hub paging: memory and the users read their next page by the cursor the list gave " + JSON.stringify([memOne.next_cursor, usOne.next_cursor]));
+    // A chat's cursor (conversations.py:960-1000, cross_chats.py:758-788): 0 after a before page; an empty after
+    // page the start it read from; earlier null on an empty page; a direct chat's page 50 without a limit.
+    const far = 9000000;
+    const pgChats = [P + "/conversations/cnv-0007/messages", P + "/conversations/agt-a/messages", "/me/cross-chats/xch-0001/messages"];
+    const pgCursors = [];
+    for (const c of pgChats) {
+      const back = await A.get(c + "?before=" + far + "&limit=2");
+      const ahead = await A.get(c + "?after=" + far);
+      pgCursors.push([back.cursor, back.items.length, ahead.cursor, ahead.earlier].join("|"));
+    }
+    const direct = win.Maity.api.fixturesLive()["maity/conversations.json"]["agt-a"].items;
+    const directWas = direct.length;
+    const directTop = direct[directWas - 1];
+    let directPage = null;
+    try {
+      for (let k = 1; k <= 51; k++) direct.push(Object.assign({}, directTop, { id: "evt-pg" + k, seq: far + k }));
+      directPage = await A.get(P + "/conversations/agt-a/messages?after=" + far);
+    } finally { direct.length = directWas; }
+    expect(JSON.stringify(pgCursors) === JSON.stringify(pgChats.map(() => "0|2|" + far + "|"))
+      && directPage.items.length === 50 && directPage.cursor === far + 50 && directPage.earlier === far + 1,
+    "fixture hub paging: a chat's cursor is 0 after a before page and the start after an empty after page, a direct page 50 by default "
+      + JSON.stringify([pgCursors, directPage && [directPage.items.length, directPage.cursor]]));
+  }
+  // The fixture hub's scopes as the hub's scopes._granted gives them (scopeIn, tsk-808exssdj9wt): a proxy
+  // holds its role's scopes and requests:answer, never a governance scope, whatever its trust; members:admin,
+  // project:admin and events:admin stay a human's (HUMAN_ONLY); the ops role posts to the ticker at any trust
+  // but guest. Each probe is refused before anything is written, or allowed and then refused at a field, so the
+  // fixture is left as it was; the caller's trust, role and kind are set in me.json and put back.
+  {
+    const sf = win.Maity.api.fixturesLive();
+    const A = win.Maity.api;
+    const P = "/projects/maintainer/maity";
+    const sMe = sf["me.json"].projects.find((x) => x.slug === "maity");
+    const sWas = { trust: sMe.trust, role: sMe.role, kind: sf["me.json"].member.kind };
+    const meId = sf["me.json"].member.id;
+    const prj = sf["maity/project.json"];
+    const members = sf["maity/members.json"].items;
+    const said = (call) => Promise.resolve().then(call).then(() => "ok",
+      (e) => e.code + (e.details && (e.details.scope || e.details.reason) ? ":" + (e.details.scope || e.details.reason) : ""));
+    const WHO = { owner: ["owner", "coder", "human"], proxy: ["admin", "proxy", "human"], adminAgent: ["admin", "coder", "agent"],
+      opsAgent: ["member", "ops", "agent"], opsOutside: ["outside", "ops", "agent"], guestOps: ["guest", "ops", "agent"], guest: ["guest", "coder", "human"], auditor: ["member", "auditor", "human"] };
+    const as = async (who, call) => {
+      [sMe.trust, sMe.role, sf["me.json"].member.kind] = WHO[who];
+      try { return await said(call); } finally { sMe.trust = sWas.trust; sMe.role = sWas.role; sf["me.json"].member.kind = sWas.kind; }
+    };
+    const probe = async (what, who, call, want) => {
+      const got = await as(who, call);
+      expect(got === want, "fixture hub scopes: " + what + " as " + who + " answers " + want + " " + got);
+    };
+    // ticker:post (routes/ticker.post_item): never a proxy; the ops role at any trust but guest.
+    const merge = () => A.post(P + "/ticker", { type: "merge", text: "x" });
+    await probe("a ticker post", "proxy", merge, "forbidden:ticker:post");
+    await probe("a ticker post (refused at its type, past the scope)", "opsAgent", merge, "invalid");
+    await probe("a ticker post (refused at its type, past the scope)", "opsOutside", merge, "invalid");
+    await probe("a ticker post (refused at its type, past the scope)", "owner", merge, "invalid");
+    await probe("a ticker post (a guest reads only, scopes._granted)", "guestOps", merge, "forbidden:ticker:post");
+    // The forge webhook (routes/forge_webhook.py): HumanCaller, then project:admin.
+    const hook = () => A.get(P + "/forge/webhook");
+    await probe("the forge webhook", "proxy", hook, "forbidden:project:admin");
+    await probe("the forge webhook", "adminAgent", hook, "forbidden");
+    await probe("the forge webhook", "owner", hook, "ok");
+    await probe("removing the forge webhook secret", "proxy", () => A.del(P + "/forge/webhook/secret"), "forbidden:project:admin");
+    // project:admin on the project's PATCH (projects._authorise_patch), a human's.
+    await probe("PATCH links", "proxy", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
+    await probe("PATCH links", "adminAgent", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
+    await probe("PATCH links (refused at the field)", "owner", () => A.patch(P, { links: 5 }), "invalid");
+    await probe("PATCH repository", "proxy", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
+    await probe("PATCH repository", "adminAgent", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
+    // Schema-valid values (SettingsIn: ticker an object, language a known one, projects.py:404-409); an unknown
+    // language is invalid before any authorisation.
+    await probe("PATCH settings.ticker", "proxy", () => A.patch(P, { settings: { ticker: { enabled: false } } }), "forbidden:project:admin");
+    await probe("PATCH settings.language", "proxy", () => A.patch(P, { settings: { language: "de" } }), "forbidden:project:admin");
+    await probe("PATCH settings.language unknown", "proxy", () => A.patch(P, { settings: { language: "xx" } }), "invalid");
+    await probe("PATCH settings.restricted_access", "proxy", () => A.patch(P, { settings: { restricted_access: { mode: "bad" } } }), "forbidden:project:admin");
+    const longBriefing = { settings: { onboarding: { briefing: "x".repeat(200000) } } };
+    await probe("PATCH settings.onboarding", "proxy", () => A.patch(P, longBriefing), "forbidden:project:admin");
+    await probe("PATCH settings.onboarding (refused at the briefing)", "owner", () => A.patch(P, longBriefing), "invalid");
+    await probe("PATCH settings.onboarding beside another field", "adminAgent",
+      () => A.patch(P, { settings: { onboarding: { check_in_with: "coordinator" } }, links: 5 }), "forbidden:project:admin");
+    // The whole body is authorised before anything is written (projects._authorise_patch): a state and an
+    // absence the fixture writes before the onboarding stay as they were. The absence, the human owner's,
+    // is refused first, with no scope named (:1906-1907).
+    const prjWas = JSON.stringify(prj);
+    await probe("PATCH settings.onboarding beside a state and an absence", "adminAgent", () => A.patch(P, { state: prj.state === "review" ? "build" : "review",
+      reason: "scope probe", absence: { until: "2027-01-04T00:00:00Z", scope: "all" }, settings: { onboarding: { check_in_with: "coordinator" } } }), "forbidden");
+    expect(JSON.stringify(prj) === prjWas, "fixture hub scopes: a refused mixed PATCH leaves the project as it was");
+    // The restricted-access set as served (restricted.reads_members): its members to a human with project:admin.
+    const raHad = prj.settings && "restricted_access" in prj.settings;
+    const raWas = raHad ? prj.settings.restricted_access : undefined;
+    prj.settings = Object.assign({}, prj.settings, { restricted_access: { mode: "nobody_except", members: [] } });
+    try {
+      const seesSet = async (who) => as(who, () => A.get(P).then((x) => { if (!("members" in x.settings.restricted_access)) throw { code: "no_members" }; }));
+      expect(await seesSet("owner") === "ok" && await seesSet("proxy") === "no_members",
+        "fixture hub scopes: the restricted-access set's members go to an owner, not to a proxy with trust admin");
+    } finally {
+      if (raHad) prj.settings.restricted_access = raWas; else delete prj.settings.restricted_access;
+    }
+    // members:admin (invitations, placements, runners, joins, attachments, briefings, bridges), a human's. The
+    // invitations, a runner enrollment and a join line take HumanCaller: an agent gets deps.human_caller's
+    // generic refusal, no scope, before any scope is checked.
+    await probe("the invitations", "proxy", () => A.get(P + "/invitations"), "forbidden:members:admin");
+    await probe("the invitations", "adminAgent", () => A.get(P + "/invitations"), "forbidden");
+    await probe("revoking an invitation", "adminAgent", () => A.del(P + "/invitations/inv-scope-none"), "forbidden");
+    await probe("the invitations", "owner", () => A.get(P + "/invitations"), "ok");
+    await probe("an invitation", "proxy", () => A.post(P + "/invitations", { trust: "bogus" }), "forbidden:members:admin");
+    await probe("an invitation (refused at its trust)", "owner", () => A.post(P + "/invitations", { trust: "bogus" }), "invalid");
+    await probe("revoking an invitation", "proxy", () => A.del(P + "/invitations/inv-scope-none"), "forbidden:members:admin");
+    await probe("revoking an invitation", "owner", () => A.del(P + "/invitations/inv-scope-none"), "not_found");
+    // A schema-valid body reaches the route (PlacementCreate, placements.py:82-106); a malformed one is invalid for anyone.
+    const placeNone = () => A.post(P + "/placements", { agent: { id: "agt-c" }, runner: "rnr-scope-none", harness: "claude-code" });
+    await probe("a placement", "proxy", placeNone, "forbidden:members:admin");
+    await probe("a placement (refused at the runner)", "owner", placeNone, "runner_not_attached");
+    await probe("a placement without agent and harness", "proxy", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "invalid");
+    const enroll = () => A.post("/runners/enrollments", { name: "scope-probe", attach: ["maintainer/maity"] });
+    await probe("a runner enrollment attached here", "proxy", enroll, "forbidden:members:admin");
+    await probe("a runner enrollment attached here", "adminAgent", enroll, "forbidden");
+    await probe("a join line", "proxy", () => A.post(P + "/joins", {}), "forbidden:members:admin");
+    await probe("a join line", "adminAgent", () => A.post(P + "/joins", {}), "forbidden");
+    const policyWas = prj.policy.member_agents;
+    prj.policy.member_agents = "on";
+    try {
+      await probe("a join line under member_agents on (joins.may_bring: trust member)", "guest", () => A.post(P + "/joins", {}), "forbidden:members:admin");
+    } finally {
+      prj.policy.member_agents = policyWas;
+    }
+    // Another member's pending upload: listed and deleted by a human with members:admin only (attachments._admin_human).
+    const atts = sf["maity/attachments.json"].items;
+    atts.push({ id: "att-scope", name: "scope.log", size: 1, type: "text/plain", kind: "file", sha256: "fixture", width: null, height: null,
+      uploaded_by: "agt-b", uploaded_at: "2026-10-22T10:30:00Z", expires_at: null, message_seq: null, deleted_at: null, deleted_by: null, deleted_reason: null });
+    try {
+      const pending = async (who) => as(who, () => A.get(P + "/attachments").then((x) => { throw { code: String(x.items.length) }; }));
+      const byOwner = Number(await pending("owner"));
+      const byProxy = Number(await pending("proxy"));
+      expect(byOwner === byProxy + 1, "fixture hub scopes: another member's pending upload is listed to an owner, not to a proxy " + byOwner + " " + byProxy);
+      // Narrowed to that uploader (list_pending): refused, an admin agent humans_only, not an empty page.
+      const narrowed = () => A.get(P + "/attachments?status=pending&uploaded_by=agt-b");
+      await probe("pending uploads narrowed to another uploader", "proxy", narrowed, "forbidden:members:admin");
+      await probe("pending uploads narrowed to another uploader", "adminAgent", narrowed, "forbidden:humans_only");
+      const byOwnerNarrowed = await as("owner", () => narrowed().then((x) => { throw { code: x.items.map((a) => a.id).join(",") }; }));
+      expect(byOwnerNarrowed.split(",").includes("att-scope"), "fixture hub scopes: an owner lists another uploader's pending uploads narrowed to them " + byOwnerNarrowed);
+      // An empty uploaded_by is a filter too, no uploader's id (list_pending, attachments.py:389, :400): refused
+      // without the right, an empty page to an owner, not the unfiltered listing.
+      const emptyBy = () => A.get(P + "/attachments?status=pending&uploaded_by=");
+      await probe("pending uploads narrowed to an empty uploader", "proxy", emptyBy, "forbidden:members:admin");
+      await probe("pending uploads narrowed to an empty uploader (an empty page)", "owner", () => emptyBy().then((x) => { throw { code: "items:" + x.items.length }; }), "items:0");
+      // Deleting it (delete_attachment): not_found to a member without the right, humans_only to an admin agent.
+      await probe("deleting another member's pending upload", "proxy", () => A.del(P + "/attachments/att-scope"), "not_found");
+      await probe("deleting another member's pending upload", "adminAgent", () => A.del(P + "/attachments/att-scope"), "forbidden:humans_only");
+    } finally {
+      sf["maity/attachments.json"].items = atts.filter((x) => x.id !== "att-scope");
+    }
+    // An agent of another owner: its briefings and its bridges (members:admin, a human's).
+    const agtB = members.find((x) => x.id === "agt-b");
+    const agtC = members.find((x) => x.id === "agt-c");
+    const owners = [agtB.owner_id, agtC.owner_id];
+    const bridgesWas = [agtB.bridges, agtC.bridging_for];
+    agtB.owner_id = "hum-scope"; agtC.owner_id = "hum-scope";
+    agtB.bridges = (agtB.bridges || []).concat([{ id: "brg-scope", member_id: "agt-c", handle: agtC.handle, purpose: "scope", cross_owner: false }]);
+    try {
+      // members.list_briefings: another owner's agent is forbidden members:admin; a member who is no agent not_found.
+      await probe("another owner's agent's briefings", "proxy", () => A.get(P + "/members/agt-b/briefings"), "forbidden:members:admin");
+      await probe("the briefings of a member who is no agent", "proxy", () => A.get(P + "/members/" + meId + "/briefings"), "not_found");
+      await probe("another owner's agent's briefings", "owner", () => A.get(P + "/members/agt-b/briefings"), "ok");
+      await probe("ending another owner's bridge", "proxy", () => A.del(P + "/members/agt-b/bridges/brg-scope"), "forbidden:members:admin");
+      // A placement of that agent on the caller's own runner (plc-0001 on rnr-0002): members:admin and the
+      // runner (placements._has_right), no longer the agent's owner.
+      // A start is the right's (PlacementPatch validates desired first, :94: an unknown one is invalid for anyone).
+      const steer = () => A.patch(P + "/placements/plc-0001", { desired: "bogus" });
+      await probe("starting a placement on one's own runner", "proxy", () => A.patch(P + "/placements/plc-0001", { desired: "running" }), "forbidden:members:admin");
+      await probe("steering a placement to an unknown desired", "proxy", steer, "invalid");
+      await probe("steering a placement on one's own runner (refused at desired)", "owner", steer, "invalid");
+    } finally {
+      [agtB.owner_id, agtC.owner_id] = owners;
+      agtB.bridges = bridgesWas[0]; agtC.bridging_for = bridgesWas[1];
+      if (agtB.bridges === undefined) delete agtB.bridges;
+      if (agtC.bridging_for === undefined) delete agtC.bridging_for;
+    }
+    // A group chat the caller is in but did not create (cnv-0007, its creator set to agt-a for the probe):
+    // managed by a human participant with members:admin (conversations._manager).
+    const chat = sf["maity/group-chats.json"]["cnv-0007"];
+    const creatorWas = chat.view.created_by;
+    const closedWas = chat.view.closed_at;
+    chat.view.created_by = "agt-a";
+    try {
+      const addNobody = () => A.post(P + "/conversations/cnv-0007/participants", { member_id: "hum-scope-none" });
+      await probe("managing a group chat one did not create", "proxy", addNobody, "forbidden");
+      await probe("managing a group chat one did not create (refused at the member)", "owner", addNobody, "invalid");
+      // A closed chat: the authority first (_manager), then refuse_closed (group_chats.py:578).
+      chat.view.closed_at = "2026-10-22T13:00:00Z";
+      await probe("managing a closed group chat one did not create", "proxy", addNobody, "forbidden");
+      await probe("managing a closed group chat", "owner", addNobody, "conversation_closed");
+      chat.view.closed_at = closedWas;
+      // An agent manages no group chat, one it created included (conversations._manager: mine.kind != "human").
+      chat.view.created_by = meId;
+      await probe("renaming a group chat one created, as an agent", "adminAgent", () => A.patch(P + "/conversations/cnv-0007", { title: "x" }), "forbidden");
+    } finally {
+      chat.view.created_by = creatorWas;
+      chat.view.closed_at = closedWas;
+    }
+    // events:admin, a human's: a history entry, a note and a project message.
+    const history = sf["maity/task-history.json"] || {};
+    const hCard = Object.keys(history).find((k) => (history[k] || []).some((x) => !x.redacted));
+    const hEntry = hCard && history[hCard].find((x) => !x.redacted);
+    expect(!!hEntry, "fixture hub scopes: the fixture has a history entry to try");
+    if (hEntry) {
+      const redactH = () => A.post(P + "/tasks/" + hCard + "/history/" + hEntry.id + "/redact", {});
+      await probe("redacting a history entry", "proxy", redactH, "forbidden:events:admin");
+      await probe("redacting a history entry (refused at the reason)", "owner", redactH, "invalid");
+    }
+    const notes = sf["maity/task-notes.json"] || {};
+    const nCard = Object.keys(notes).find((k) => (notes[k] || []).some((n) => typeof n.body === "string" && !(n.author && n.author.member_id === meId)));
+    const nNote = nCard && notes[nCard].find((n) => typeof n.body === "string" && !(n.author && n.author.member_id === meId));
+    expect(!!nNote, "fixture hub scopes: the fixture has another member's note to try");
+    if (nNote) {
+      const noteAt = P + "/tasks/" + nCard + "/notes/" + nNote.id;
+      // board.edit_note: an agent not_your_note; a human without events:admin the scope.
+      // With a body (NoteEditIn, board.py:73, validates it first: without one invalid for anyone).
+      const editNote = () => A.patch(noteAt, { body: "a scope probe" });
+      await probe("editing another member's note", "proxy", editNote, "forbidden:events:admin");
+      await probe("editing another member's note", "adminAgent", editNote, "forbidden:not_your_note");
+      await probe("editing another member's note (refused at the reason, board.py:659-660)", "owner", editNote, "invalid");
+      await probe("editing another member's note without a body", "proxy", () => A.patch(noteAt, {}), "invalid");
+      await probe("removing a note", "proxy", () => A.post(noteAt + "/redact", {}), "forbidden:events:admin");
+      await probe("removing a note (refused at the reason)", "owner", () => A.post(noteAt + "/redact", {}), "invalid");
+      // An archived project is looked at after the right, the version and the body (board.py:650-666):
+      // the same refusals as above first, then project_closed, and the note stays as it was.
+      const nWas = [prj.state, nNote.body, nNote.version];
+      const edit = (base) => () => A.patch(noteAt, { body: "an archived probe", reason: "probe", base_version: base });
+      prj.state = "archived";
+      try {
+        await probe("editing another member's note in an archived project", "adminAgent", editNote, "forbidden:not_your_note");
+        await probe("editing another member's note in an archived project", "proxy", editNote, "forbidden:events:admin");
+        await probe("editing another member's note on an old version in an archived project", "owner", edit(nWas[2] - 1), "conflict");
+        await probe("editing another member's note in an archived project", "owner", edit(nWas[2]), "project_closed");
+      } finally { prj.state = nWas[0]; }
+      expect(nNote.body === nWas[1] && nNote.version === nWas[2], "fixture hub scopes: a note edit refused in an archived project changes nothing");
+    }
+    const chatSeqs = new Set();
+    [sf["maity/group-chats.json"], sf["maity/conversations.json"]].forEach((f) => Object.values(f || {}).forEach((c) => ((c && c.items) || []).forEach((x) => chatSeqs.add(x.seq))));
+    const logged = (sf["maity/events.json"] || { items: [] }).items.find((e) => !e.redacted && !chatSeqs.has(e.seq));
+    expect(!!logged, "fixture hub scopes: the fixture has a project event to try");
+    if (logged) {
+      const redactE = () => A.post(P + "/events/" + logged.seq + "/redact", {});
+      await probe("redacting a project message", "proxy", redactE, "forbidden:events:admin");
+      await probe("redacting a project message", "adminAgent", redactE, "forbidden:events:admin");
+      await probe("redacting a project message (refused at the reason)", "owner", redactE, "invalid");
+    }
+    // The jour fixe: the answers to the admin team's humans, never a proxy (answers.answer_reader); deciding to the
+    // admin team, agent or human, never a proxy (triage.may_decide); a humans_only proposal by nobody (submit_report,
+    // before the decider); in an owner's series an agent of that owner only. Rounds of no series and of one owner's
+    // series (hum-scope, the caller its moderator), taken out again. The caller's profile names hum-scope as its
+    // owner for the agent's basis (hub/tests/test_jour_fixe_triage.py decided()).
+    const jfx = sf["maity/jour-fixe.json"];
+    const rounds = jfx.rounds;
+    const seriesWas = jfx.series;
+    jfx.series = seriesWas.concat([{ id: "jfs-scope", circle: "owner", circle_owner: "hum-scope", moderators: [{ member_id: meId }], pending_moderators: [] }]);
+    rounds.push({ id: "jfr-scope-read", series_id: null, status: "done", moderator: { member_id: "hum-scope" }, answers: [] },
+      { id: "jfr-scope-decide", series_id: null, status: "reporting", moderator: { member_id: meId }, answers: [], steps: [] },
+      { id: "jfr-scope-circle", series_id: "jfs-scope", status: "reporting", moderator: { member_id: meId }, answers: [], steps: [],
+        config: { circle: "owner", circle_owner: "hum-scope" } });
+    const meProfile = members.find((x) => x.id === meId);
+    const profileOwner = meProfile.owner_id;
+    meProfile.owner_id = "hum-scope";
+    // Reset between probes: an allowed report moves the round to reported.
+    const reporting = () => rounds.filter((r) => /^jfr-scope-(decide|circle|circle-mine)$/.test(r.id)).forEach((r) => { r.status = "reporting"; delete r.report; });
+    try {
+      const read = () => A.get(P + "/jour-fixe/rounds/jfr-scope-read/answers");
+      await probe("a round's answers", "proxy", read, "not_found");
+      await probe("a round's answers", "owner", read, "ok");
+      const proposal = (more) => Object.assign({ title: "x", triage: "decided",
+        decision: { outcome: "reject", reason: "The rules let the admin agent decide this.", basis: { rules_version: 1, human_id: "hum-scope", preferences_version: 0 } } }, more);
+      const report = (round, more) => () => { reporting(); return A.post(P + "/jour-fixe/rounds/" + round + "/report", { summary: "x", findings: [], proposals: [proposal(more)] }); };
+      const decide = report("jfr-scope-decide");
+      await probe("deciding in the report", "proxy", decide, "forbidden:may_not_decide");
+      await probe("deciding in the report", "adminAgent", decide, "ok");
+      await probe("deciding in the report without the decision's reason and basis", "adminAgent",
+        report("jfr-scope-decide", { decision: { outcome: "reject" } }), "invalid");
+      await probe("deciding a humans_only proposal", "adminAgent", report("jfr-scope-decide", { humans_only: true }), "forbidden:humans_only");
+      await probe("deciding a humans_only proposal (before the decider)", "proxy", report("jfr-scope-decide", { humans_only: true }), "forbidden:humans_only");
+      await probe("deciding in an owner's series as an agent of that owner", "adminAgent", report("jfr-scope-circle"), "ok");
+      meProfile.owner_id = "hum-scope-other";
+      await probe("deciding in an owner's series as another owner's agent", "adminAgent", report("jfr-scope-circle"), "forbidden:may_not_decide");
+      // The human side of an owner's series: its circle owner alone reads the answers (answers.answer_reader,
+      // answers.py:128-130) and decides (triage.may_decide, triage.py:74-75), whatever their trust; an owner
+      // of the project who is not the circle owner does neither.
+      // Each round reads its circle from its own config (circle.owner_of), not from the series as it is now.
+      const ownerCfg = (owner) => ({ circle: "owner", circle_owner: owner });
+      rounds.push({ id: "jfr-scope-circle-read", series_id: "jfs-scope", status: "done", moderator: { member_id: "hum-scope" }, answers: [], config: ownerCfg("hum-scope") },
+        { id: "jfr-scope-circle-read-mine", series_id: "jfs-scope", status: "done", moderator: { member_id: "hum-scope" }, answers: [], config: ownerCfg(meId) },
+        { id: "jfr-scope-circle-mine", series_id: "jfs-scope", status: "reporting", moderator: { member_id: meId }, answers: [], steps: [], config: ownerCfg(meId) },
+        { id: "jfr-scope-circle-gone", series_id: "jfs-scope-gone", status: "done", moderator: { member_id: "hum-scope" }, answers: [], config: ownerCfg("hum-scope") });
+      const circleRead = (id) => () => A.get(P + "/jour-fixe/rounds/" + id + "/answers");
+      await probe("an owner's series round's answers, not its circle owner", "owner", circleRead("jfr-scope-circle-read"), "not_found");
+      await probe("an owner's series round's answers after its series is gone, not its circle owner", "owner", circleRead("jfr-scope-circle-gone"), "not_found");
+      await probe("deciding in an owner's series as a human who is not its circle owner", "owner", report("jfr-scope-circle"), "forbidden:may_not_decide");
+      await probe("an owner's series round's answers, as its circle owner with trust member", "auditor", circleRead("jfr-scope-circle-read-mine"), "ok");
+      // A human decides on their own preferences (triage._basis_errors, :86-87): basis.human_id is the decider.
+      const ownBasis = { decision: { outcome: "reject", reason: "My own preferences decide this.", basis: { rules_version: 1, human_id: meId, preferences_version: 0 } } };
+      await probe("deciding in an owner's series as its circle owner with trust member", "auditor", report("jfr-scope-circle-mine", ownBasis), "ok");
+      await probe("deciding in an owner's series as its circle owner on another human's preferences", "auditor", report("jfr-scope-circle-mine"), "invalid");
+    } finally {
+      jfx.rounds = rounds.filter((r) => !String(r.id).startsWith("jfr-scope-"));
+      jfx.series = seriesWas;
+      if (profileOwner === undefined) delete meProfile.owner_id; else meProfile.owner_id = profileOwner;
+    }
+    // tasks:review by a project role on the base reviewer (role_base): the signature it may not give is refused for
+    // its scope, past the editor rule that refuses a member with no done authority.
+    const card = sf["maity/tasks.json"].items.find((t) => t.status === "review" && !t.parent && t.created_by !== meId
+      && !(t.claim && t.claim.holder === meId));
+    expect(!!card, "fixture hub scopes: the fixture has another member's card in review to try");
+    if (card) {
+      const rolesWas = prj.roles;
+      const authorityWas = prj.policy.done_authority;
+      prj.roles = (prj.roles || []).concat([{ name: "auditor", base: "reviewer", description: "x" }]);
+      prj.policy.done_authority = "reviewer_and_tester";
+      try {
+        await probe("the test signature on a card in review", "auditor",
+          () => A.patch(P + "/tasks/" + card.id, { status: "done", approve: "test" }), "forbidden:tasks:test");
+      } finally {
+        if (rolesWas === undefined) delete prj.roles; else prj.roles = rolesWas;
+        prj.policy.done_authority = authorityWas;
+      }
+    }
+    // Project PATCH (projects._refuse_for_agents, _authorise_patch): every field but absence and reason needs
+    // project:admin, a human's; the absence is the human owner's; what no agent changes is humans_only first.
+    await probe("PATCH policy", "auditor", () => A.patch(P, { policy: { badge: "off" }, reason: "x" }), "forbidden:project:admin");
+    await probe("PATCH memory", "auditor", () => A.patch(P, { memory: { provider: "bogus" } }), "forbidden:project:admin");
+    await probe("PATCH public_page", "auditor", () => A.patch(P, { public_page: "on" }), "forbidden:project:admin");
+    // ProjectPatch refuses an unknown public_page and any setup (projects.py:467, :1279) before authorisation.
+    await probe("PATCH public_page (refused at the value)", "auditor", () => A.patch(P, { public_page: "bogus" }), "invalid");
+    await probe("PATCH setup (read only)", "auditor", () => A.patch(P, { setup: { maity_badge: true } }), "invalid");
+    await probe("PATCH absence", "proxy", () => A.patch(P, { absence: { until: "2027-01-04T00:00:00Z", scope: "all" } }), "forbidden");
+    await probe("PATCH policy.spawn_requests", "adminAgent", () => A.patch(P, { policy: { spawn_requests: "off" }, reason: "x" }), "forbidden:humans_only");
+    await probe("PATCH settings.language", "adminAgent", () => A.patch(P, { settings: { language: "de" } }), "forbidden:humans_only");
+    // A runner enrollment attached here (runners._attach_right): without members:admin, a human with trust
+    // member under policy.member_agents on (joins.require_member_rule), else forbidden members:admin.
+    const enrollsWas = sf["runner-enrollments.json"].items.length;
+    const agentsWas = prj.policy.member_agents;
+    try {
+      prj.policy.member_agents = "on";
+      await probe("a runner enrollment attached here under member_agents on", "auditor", enroll, "ok");
+      prj.policy.member_agents = "off";
+      await probe("a runner enrollment attached here under member_agents off", "auditor", enroll, "forbidden:members:admin");
+    } finally {
+      prj.policy.member_agents = agentsWas;
+      sf["runner-enrollments.json"].items.length = enrollsWas;
+    }
+    // Placements an agent with agents:propose proposes (placements.create_placement, :452-530): on a runner of
+    // its own human (the caller's profile names its owner for the probe), with a reason, under spawn_requests;
+    // under consent it waits on a personal request to the runner's owner. Then the owner's
+    // max_instances_per_human (:502-507), and the proposer on an existing placement (_visible, restart).
+    WHO.coderAgent = ["member", "coder", "agent"];
+    const placementsFx = sf["maity/placements.json"];
+    const placedWas = placementsFx.items.length;
+    const personalHad = "personal-requests.json" in sf;
+    const personalWas = personalHad ? sf["personal-requests.json"].items.length : 0;
+    const spawnHad = "spawn_requests" in prj.policy;
+    const spawnWas = prj.policy.spawn_requests;
+    const plProfile = members.find((x) => x.id === meId);
+    const plOwnerWas = plProfile.owner_id;
+    const limitsAdminWas = sf["me.json"].member.instance_admin;
+    // home-laptop (rnr-0002) is removed by the runners cases above, so the probes place on a runner of the
+    // caller's own that the block attaches here for them and takes away again: the hub checks the
+    // attachment (runner_not_attached, :453-455) before the right, spawn_requests and the reason.
+    const rnFx = sf["runners.json"];
+    const repoWas = prj.repository;
+    if (!prj.repository) prj.repository = { url: "https://github.com/oliver-zehentleitner/maity", default_branch: "main" };
+    rnFx.items.push({ id: "rnr-scope", name: "scope-box", owner_id: meId, credential_state: "active", removed_at: null,
+      capabilities: { harnesses: [{ id: "claude-code", available: true, modes: ["interactive"], default_mode: "interactive", models: [], targets: [] }],
+        targets: [], repositories: ["*"] } });
+    rnFx.attachments.push({ id: "ratt-scope", runner_id: "rnr-scope", project: "maintainer/maity", attached_by: meId, attached_at: "2026-10-22T13:31:05Z", detached_at: null });
+    const propose = (more) => () => A.post(P + "/placements", Object.assign({ agent: { id: "agt-c" }, runner: "rnr-scope", harness: "claude-code", reason: "a proposal probe" }, more));
+    try {
+      await probe("a placement proposal", "coderAgent", propose(), "forbidden:agents:propose");
+      plProfile.owner_id = "hum-scope-other";
+      await probe("a placement proposal on another human's runner", "opsAgent", propose(), "forbidden:runner_owner_only");
+      plProfile.owner_id = meId;
+      prj.policy.spawn_requests = "off";
+      await probe("a placement proposal under spawn_requests off", "opsAgent", propose(), "forbidden");
+      prj.policy.spawn_requests = "consent";
+      await probe("a placement proposal without a reason", "opsAgent", propose({ reason: null }), "invalid");
+      const fieldOf = (call) => () => call().catch((e) => { throw { code: e.code + ":" + Object.values((e.details || {}).fields || {}).join() }; });
+      await probe("a placement proposal of a new profile", "opsAgent", fieldOf(propose({ agent: { handle: "scope-new", display_name: "Scope" } })), "invalid:id_required");
+      const proposal = await as("opsAgent", () => propose()().then((x) => {
+        const req = (sf["personal-requests.json"] || { items: [] }).items.find((r) => r.id === x.approval.request_id);
+        throw { code: [x.approval.status, req ? req.to + " " + req.class : "no request", x.proposed_by === meId, x.created_by === meId].join("|") };
+      }));
+      expect(proposal === "pending|human:" + meId + " consent|true|true",
+        "fixture hub scopes: an agent's proposal under consent waits on a consent request to the runner's owner, proposed by the agent in its owner's name " + proposal);
+      placementsFx.items.length = placedWas;
+      prj.policy.spawn_requests = "direct";
+      const direct = await as("opsAgent", () => propose()().then((x) => { throw { code: x.approval.status + "|" + x.approval.request_id }; }));
+      expect(direct === "approved|null", "fixture hub scopes: an agent's proposal under spawn_requests direct is placed without a request " + direct);
+      placementsFx.items.length = placedWas;
+      prj.policy.spawn_requests = "consent";
+      // _agent (:785-803): an id beside a handle, join fields beside an id, a member who is no agent.
+      await probe("a placement proposal naming an id and a handle", "opsAgent", fieldOf(propose({ agent: { id: "agt-c", handle: "scope-x" } })), "invalid:id_or_handle");
+      await probe("a placement proposal with join fields beside an id", "opsAgent", fieldOf(propose({ role: "coder" })), "invalid:not_with_agent_id");
+      const humanMember = members.find((x) => x.kind === "human" && !x.removed_at);
+      if (humanMember) await probe("a placement proposal naming a human member", "opsAgent", fieldOf(propose({ agent: { id: humanMember.id } })), "invalid:not_an_agent");
+      // The proposer and the profile's owner told apart: created in the owner's name, proposed by the agent,
+      // the consent asked of the runner's owner (:521-522), with the hub's summary lines (pl.consent_summary).
+      const rnScope = rnFx.items.find((x) => x.id === "rnr-scope");
+      const agtCp = members.find((x) => x.id === "agt-c");
+      const agtCOwnerWas = agtCp.owner_id;
+      rnScope.owner_id = agtCp.owner_id = plProfile.owner_id = "hum-scope-plowner";
+      const twoPeople = await as("opsAgent", () => propose()().then((x) => {
+        const req = (sf["personal-requests.json"] || { items: [] }).items.find((r) => r.id === x.approval.request_id) || { summary: "" };
+        throw { code: [x.created_by, x.proposed_by, req.to, req.summary.split("\n").join(";")].join("|") };
+      }));
+      rnScope.owner_id = plProfile.owner_id = meId;
+      agtCp.owner_id = agtCOwnerWas;
+      placementsFx.items.length = placedWas;
+      expect(twoPeople === ["hum-scope-plowner", meId, "human:hum-scope-plowner", "agent: " + agtCp.handle + ";runner: scope-box;target: -;tool: claude-code;model: -;effort: -;mode: interactive;isolation: -;reason: a proposal probe"].join("|"),
+        "fixture hub scopes: a proposal is created in its owner's name, proposed by the agent, asked of the runner's owner with the consent summary " + twoPeople);
+      // The consent settles with its request (placements.settle via requests.py:3551, :3623), and a deletion or
+      // the runner owner's stop withdraws the request (:1240, :924-935): both objects end in their final state.
+      const settled = async (act) => {
+        placementsFx.items.length = placedWas;
+        const made = await as("opsAgent", () => propose()().then((x) => { throw { code: x.id }; }));
+        const pl = placementsFx.items.find((x) => x.id === made);
+        if (!pl) return "no proposal: " + made;
+        const reqId = pl.approval.request_id;
+        const got = await as("owner", () => act(made, reqId));
+        const req = (sf["personal-requests.json"] || { items: [] }).items.find((r) => r.id === reqId) || {};
+        return [got, pl.approval.status, pl.active ? "active" : pl.closed_reason, req.status].join("|");
+      };
+      const answer = (reply) => (id, req) => A.post("/requests/" + req + "/answer", { reply_id: reply });
+      const outcomes = [await settled(answer("go")), await settled(answer("no")),
+        await settled((id, req) => A.post("/requests/" + req + "/withdraw", {})),
+        await settled((id) => A.del(P + "/placements/" + id)),
+        await settled((id) => A.patch(P + "/placements/" + id, { desired: "stopped" }))];
+      outcomes.push(await settled((id, req) => { rnScope.credential_state = "revoked"; return answer("go")(id, req); }));
+      rnScope.credential_state = "active";
+      placementsFx.items.length = placedWas;
+      expect(JSON.stringify(outcomes) === JSON.stringify(["ok|approved|active|answered", "ok|refused|refused|answered", "ok|pending|withdrawn|withdrawn",
+        "ok|pending|removed|withdrawn", "ok|pending|withdrawn|withdrawn", "runner_revoked|pending|active|open"]),
+        "fixture hub scopes: a proposal's consent settles the placement on go, no and withdrawal, a deletion and the owner's stop withdraw it, a go on a revoked runner leaves both open " + JSON.stringify(outcomes));
+      // On an existing placement: an agent without agents:propose sees only its own, in the list too (_visible on
+      // every row, :366); a proposer restarting a proposal still open is approval_pending, after the rejoin
+      // check (:1153-1158). The proposal is one of the block's own on scope-box, its consent request open:
+      // the seeded plc-0004's req-0012 is answered by the inbox cases at the start, and home-laptop is gone.
+      await probe("stopping another's placement", "coderAgent", () => A.patch(P + "/placements/plc-0002", { desired: "stopped" }), "not_found");
+      const listed = (who) => as(who, () => A.get(P + "/placements").then((x) => { throw { code: x.items.some((p) => p.id === "plc-0002") ? "listed" : "unlisted" }; }));
+      const listedTo = [await listed("coderAgent"), await listed("opsAgent")].join("|");
+      expect(listedTo === "unlisted|listed", "fixture hub scopes: another's placement is listed to a proposer, not to an agent without agents:propose " + listedTo);
+      placementsFx.items.length = placedWas;
+      const pendingPl = await as("opsAgent", () => propose()().then((x) => { throw { code: x.id }; }));
+      await probe("restarting a placement whose proposal is open", "opsAgent", () => A.post(P + "/placements/" + pendingPl + "/restart", {}), "approval_pending");
+      await probe("restarting a placement whose proposal is open with a rejoin and no revocation", "opsAgent", () => A.post(P + "/placements/" + pendingPl + "/restart", { rejoin: true }), "invalid");
+      placementsFx.items.length = placedWas;
+      // A start needs an open project, then a live runner (_require_open, _require_live, :1077-1078, :1159-1160),
+      // checked before anything is written.
+      const plc1 = placementsFx.items.find((x) => x.id === "plc-0001");
+      const box2 = rnFx.items.find((x) => x.id === "rnr-0002");
+      const plc1Was = [plc1.generation, plc1.desired];
+      const box2Was = [box2.credential_state, box2.removed_at];
+      const stateWas = prj.state;
+      prj.state = "archived";
+      await probe("restarting a placement in an archived project", "owner", () => A.post(P + "/placements/plc-0001/restart", {}), "project_closed");
+      prj.state = stateWas;
+      box2.credential_state = "revoked";
+      await probe("restarting a placement on a revoked runner", "owner", () => A.post(P + "/placements/plc-0001/restart", {}), "runner_revoked");
+      await probe("starting a placement on a revoked runner", "owner", () => A.patch(P + "/placements/plc-0001", { desired: "running" }), "runner_revoked");
+      [box2.credential_state, box2.removed_at] = box2Was;
+      expect(plc1.generation === plc1Was[0] && plc1.desired === plc1Was[1], "fixture hub scopes: a refused start or restart leaves the placement as it was " + plc1.generation + " " + plc1.desired);
+      // A closed placement (_placement finds it): a repeated removal or stop answers it as it is, a restart is
+      // invalid_transition (_remove :1240, :1031-1033, _transition :299-306).
+      placementsFx.items.length = placedWas;
+      const gone = await as("opsAgent", () => propose()().then((x) => { throw { code: x.id }; }));
+      await as("owner", () => A.del(P + "/placements/" + gone));
+      const goneFx = placementsFx.items.find((x) => x.id === gone);
+      const goneAt = goneFx && goneFx.closed_at;
+      await probe("removing a closed placement again", "owner", () => A.del(P + "/placements/" + gone), "ok");
+      await probe("stopping a closed placement", "owner", () => A.patch(P + "/placements/" + gone, { desired: "stopped" }), "ok");
+      await probe("restarting a closed placement", "owner", () => A.post(P + "/placements/" + gone + "/restart", {}), "invalid_transition");
+      expect(!!goneFx && !goneFx.active && goneFx.closed_at === goneAt && goneFx.closed_reason === "removed",
+        "fixture hub scopes: a closed placement stays as it closed through a repeated removal and stop " + JSON.stringify(goneFx && [goneFx.active, goneFx.closed_reason]));
+      placementsFx.items.length = placedWas;
+      // max_instances_per_human at 1: the owner's count holds plc-0004, which waits for its first pickup.
+      sf["me.json"].member.instance_admin = true;
+      await A.patch("/admin/settings/limits", { max_instances_per_human: 1 });
+      await probe("a placement over the owner's max_instances_per_human", "owner", propose(), "instance_quota:human");
+      await probe("a placement proposal over the owner's max_instances_per_human", "opsAgent", propose(), "instance_quota:human");
+      // A placement whose credential is no live one still waits (owner_instances._waiting, :57-72): the count holds it.
+      const countOf = () => as("owner", () => propose()().catch((e) => { throw { code: "count:" + (e.details || {}).count }; }));
+      const plc4 = placementsFx.items.find((x) => x.id === "plc-0004");
+      const credWas = plc4.credential_id;
+      const counted = [await countOf()];
+      plc4.credential_id = "crd-scope-unknown";
+      counted.push(await countOf());
+      plc4.credential_id = credWas;
+      expect(counted[0] === counted[1] && /^count:\d+$/.test(counted[0]),
+        "fixture hub scopes: a placement whose credential is no live one counts toward max_instances_per_human " + counted.join(" "));
+    } finally {
+      sf["me.json"].member.instance_admin = true;
+      await A.patch("/admin/settings/limits", { max_instances_per_human: null });
+      if (limitsAdminWas === undefined) delete sf["me.json"].member.instance_admin; else sf["me.json"].member.instance_admin = limitsAdminWas;
+      placementsFx.items.length = placedWas;
+      rnFx.items = rnFx.items.filter((x) => x.id !== "rnr-scope");
+      rnFx.attachments = rnFx.attachments.filter((x) => x.id !== "ratt-scope");
+      prj.repository = repoWas;
+      if (personalHad) sf["personal-requests.json"].items.length = personalWas; else delete sf["personal-requests.json"];
+      if (spawnHad) prj.policy.spawn_requests = spawnWas; else delete prj.policy.spawn_requests;
+      if (plOwnerWas === undefined) delete plProfile.owner_id; else plProfile.owner_id = plOwnerWas;
+    }
+  }
   win.Maity.onWrite("/projects/maintainer/maity");
   await projectSettings();
   const ownersGet = win.Maity.api.get;
@@ -7755,6 +8471,195 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && a.querySelector("svg") && a.querySelector("svg").getAttribute("aria-hidden") === "true"
       && a.querySelector("svg path").getAttribute("fill-rule") === "evenodd"),
     "chat list: New group chat and Message the project are icon links named by their text, with it as the tooltip");
+  // A read that only fills one control says its failure under that control, with Try again, and an
+  // empty answer says nothing (tsk-ampersnvpg34, js/app.js readNote): the cards a message may be
+  // about, and the project's roles a card may need (the new card form and the opened card).
+  {
+    const frAll = win.Maity.api.getAll, frGet = win.Maity.api.get, frPost = win.Maity.api.post, frPatch = win.Maity.api.patch;
+    const frFocused = document.activeElement;
+    const frCardsPath = "/projects/maintainer/maity/tasks?status=proposed,open,in_progress,blocked,review";
+    const frRolesPath = "/projects/maintainer/maity/roles";
+    const frDown = (what, p) => Promise.reject(new win.Maity.api.ApiError(what + " down", 503, p, "unavailable"));
+    // Each looks its element up and answers without it too, so a case whose line or button is
+    // missing fails with what it found instead of throwing.
+    const frValues = (id) => { const select = byId(id); return select ? select.querySelectorAll("option").map((o) => o.attrs.value) : []; };
+    const frSays = (id) => { const note = byId(id); return note ? text(note) : "no note"; };
+    const frEmpty = (id) => { const note = byId(id); return !!note && note.childNodes.length === 0; };
+    const frRetry = (root) => (root && btn(root, "Try again")) || null;
+    const frSet = (id, value) => { const field = byId(id); if (field) field.value = value; };
+    const frSubmit = (form) => { if (form) form.dispatch("submit"); };
+    const frPanelForm = () => { const panel = main.querySelector("aside.card-panel"); return (panel && panel.querySelector("form.card-family-form")) || null; };
+    const frPosts = [];
+    win.Maity.api.post = (p, b) => { frPosts.push([p, b]); return Promise.resolve({ payload: {} }); };
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frDown("cards", p) : frAll(p, ...rest));
+    await go("#/maintainer/maity/message"); for (let k = 0; k < 2; k++) await tick();
+    const frMessageForm = () => main.querySelector("form.message-form");
+    const frCardNote = () => byId("message-card-read") || null;
+    frSet("message-body", "Without a card.");
+    frSubmit(frMessageForm()); for (let k = 0; k < 4; k++) await tick();
+    const frCardSelect = byId("message-card") || null, frBody = byId("message-body") || null;
+    expect(!!frCardNote() && !!frCardSelect && frCardNote().getAttribute("role") === "status" && frCardSelect.nextSibling === frCardNote()
+      && frCardSelect.getAttribute("aria-describedby") === "message-card-read"
+      && frSays("message-card-read").includes("The cards could not be read: cards down") && !!frRetry(frCardNote())
+      && JSON.stringify(frValues("message-card")) === JSON.stringify([""])
+      && JSON.stringify(frPosts) === JSON.stringify([["/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "Without a card." }]]),
+      "message: a failed read of the cards is said under the picker, the form still sends without a card (" + frSays("message-card-read") + ") " + JSON.stringify(frPosts));
+    // A second failure: the same line with the new reason, the same button usable again, the focus back on it.
+    const frAgain = frRetry(frCardNote());
+    const frAsked = [];
+    let frRefocused = false;
+    win.Maity.api.getAll = (p, ...rest) => { frAsked.push(p); return p === frCardsPath ? frDown("cards still", p) : frAll(p, ...rest); };
+    if (frAgain) { frAgain.focus = function () { frRefocused = true; document.activeElement = this; }; document.activeElement = frAgain; frAgain.click(); }
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && frAsked.filter((p) => p === frCardsPath).length === 1 && frSays("message-card-read").includes("The cards could not be read: cards still down")
+      && !frSays("message-card-read").includes("cards down") && frRetry(frCardNote()) === frAgain && frAgain.disabled === false && frRefocused
+      && JSON.stringify(frValues("message-card")) === JSON.stringify([""]),
+      "message: a second failed read keeps the line with the new reason and Try again usable (" + frSays("message-card-read") + ") "
+        + (frAgain ? "disabled " + frAgain.disabled + ", focus back " + frRefocused : "no button") + " " + JSON.stringify(frAsked));
+    // The focus moves at settlement only for a reader who stayed (tsk-ampersnvpg34, review of PR
+    // #2437): a read this test answers when it wants, the reader moving into the message meanwhile.
+    // Its rejection is always handled here too: where nothing reads it (the code before this
+    // change has no Try again), it is no unhandled rejection that ends the run, and the case
+    // fails by its expect like the others; whoever does read it still gets the rejection.
+    const frHeld = () => {
+      const d = {};
+      d.promise = new Promise((resolve, reject) => { d.resolve = resolve; d.reject = reject; });
+      d.promise.catch(() => {});
+      return d;
+    };
+    const frLate = (what) => new win.Maity.api.ApiError(what + " down", 503, frCardsPath, "unavailable");
+    let frPending = frHeld();
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frPending.promise : frAll(p, ...rest));
+    frRefocused = false;
+    if (frAgain) { document.activeElement = frAgain; frAgain.click(); }
+    await tick();
+    document.activeElement = frBody;
+    frPending.reject(frLate("cards late"));
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && !!frBody && document.activeElement === frBody && !frRefocused && frAgain.disabled === false
+      && frSays("message-card-read").includes("The cards could not be read: cards late down") && frRetry(frCardNote()) === frAgain,
+      "message: a failed Try again leaves the focus in the message the reader moved to, the button usable again ("
+        + frSays("message-card-read") + ") focus back " + frRefocused + ", on the body " + (document.activeElement === frBody));
+    document.activeElement = frFocused;
+    // The control: who stayed gets the button back, also where the browser dropped the focus
+    // from the disabled button onto the page.
+    frPending = frHeld();
+    frRefocused = false;
+    if (frAgain) { document.activeElement = frAgain; frAgain.click(); }
+    await tick();
+    document.activeElement = document.body;
+    frPending.reject(frLate("cards later"));
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && frRefocused && document.activeElement === frAgain && frAgain.disabled === false
+      && frSays("message-card-read").includes("The cards could not be read: cards later down"),
+      "message: a failed Try again gives the focus back to the button to a reader who stayed (" + frSays("message-card-read") + ") focus back " + frRefocused);
+    document.activeElement = frFocused;
+    // Try again: that read alone, into the form as it stands, the focus to the picker since the button goes.
+    const frOpen = (await frAll(frCardsPath)).items.map((t) => t.id);
+    if (frBody) frBody.value = "Typed before the retry.";
+    frSet("message-to", "role:reviewer");
+    frAsked.length = 0;
+    win.Maity.api.getAll = (p, ...rest) => { frAsked.push(p); return frAll(p, ...rest); };
+    if (frCardSelect) frCardSelect.focus = function () { document.activeElement = this; };
+    if (frAgain) { document.activeElement = frAgain; frAgain.click(); }
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frAgain && !!frCardSelect && !!frBody && frAsked.filter((p) => p === frCardsPath).length === 1
+      && frOpen.length > 0 && JSON.stringify(frValues("message-card")) === JSON.stringify([""].concat(frOpen))
+      && frEmpty("message-card-read") && !frRetry(frMessageForm()) && document.activeElement === frCardSelect
+      && byId("message-card") === frCardSelect && byId("message-body") === frBody && frBody.value === "Typed before the retry." && byId("message-to").value === "role:reviewer",
+      "message: Try again reads the cards alone and offers them, the typed text kept (" + frSays("message-card-read") + ") "
+        + (frAgain ? "" : "no button ") + JSON.stringify(frAsked) + " " + JSON.stringify(frValues("message-card")));
+    if (frBody) frBody.value = "";
+    document.activeElement = frFocused;
+    // A Try again that succeeds after the reader moved into the message: the picker is filled,
+    // the focus stays in the message.
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frDown("cards", p) : frAll(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/message"); for (let k = 0; k < 2; k++) await tick();
+    const frMovedAgain = frRetry(frCardNote()), frMovedSelect = byId("message-card") || null, frMovedBody = byId("message-body") || null;
+    let frMovedPicked = false;
+    if (frMovedSelect) frMovedSelect.focus = function () { frMovedPicked = true; document.activeElement = this; };
+    frPending = frHeld();
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? frPending.promise : frAll(p, ...rest));
+    if (frMovedAgain) { document.activeElement = frMovedAgain; frMovedAgain.click(); }
+    await tick();
+    document.activeElement = frMovedBody;
+    frPending.resolve(await frAll(frCardsPath));
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!frMovedAgain && !!frMovedBody && document.activeElement === frMovedBody && !frMovedPicked
+      && JSON.stringify(frValues("message-card")) === JSON.stringify([""].concat(frOpen)) && frEmpty("message-card-read"),
+      "message: a Try again that succeeds leaves the focus in the message the reader moved to, the cards offered ("
+        + frSays("message-card-read") + ") picker focused " + frMovedPicked + " " + JSON.stringify(frValues("message-card")));
+    document.activeElement = frFocused;
+    // A guard, true before this change too: an empty answer is no failure, so nothing says one.
+    win.Maity.api.getAll = (p, ...rest) => (p === frCardsPath ? Promise.resolve({ items: [], next_cursor: null }) : frAll(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/message"); for (let k = 0; k < 2; k++) await tick();
+    expect(!!frMessageForm() && !!byId("message-card") && JSON.stringify(frValues("message-card")) === JSON.stringify([""])
+      && !frRetry(frMessageForm()) && !/could not be read/i.test(text(main)),
+      "message: a project with no open cards says nothing under the picker " + JSON.stringify(frValues("message-card")));
+    win.Maity.api.getAll = frAll; win.Maity.api.post = frPost;
+
+    // The roles a card may need: the new card form.
+    const frRoles = { builtin: [], custom: [{ name: "auditor", base: "reviewer", description: "" }], version: 1 };
+    const frRoleNote = (id) => {
+      const select = byId(id), note = byId(id + "-read");
+      return !!(select && note && select.nextSibling === note && note.getAttribute("role") === "status" && select.getAttribute("aria-describedby") === id + "-read"
+        && text(note).includes("Could not read the roles: roles down") && btn(note, "Try again")
+        && frValues(id).includes("tester") && !frValues(id).includes("auditor"));
+    };
+    const frClickRetry = (id) => { const again = frRetry(byId(id + "-read") || null); if (again) again.click(); };
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? frDown("roles", p) : frGet(p, ...rest));
+    await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+    const frNewOpen = btn(main, "New card");
+    if (!main.querySelector("form.new-card") && frNewOpen) { frNewOpen.click(); for (let k = 0; k < 3; k++) await tick(); }
+    const frNewForm = () => main.querySelector("form.new-card");
+    const frNewSaid = frRoleNote("new-card-needs"), frNewLine = frSays("new-card-needs-read");
+    frSet("new-card-needs", "tester");
+    // Answered when the test wants, the reader moved into the card's text meanwhile: the
+    // roles arrive, the focus stays in the text (tsk-ampersnvpg34, review of PR #2437).
+    const frRolesHeld = frHeld();
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? frRolesHeld.promise : frGet(p, ...rest));
+    const frNewSelect = byId("new-card-needs") || null, frNewBody = byId("new-card-body") || null;
+    const frNewAgain = frRetry(byId("new-card-needs-read") || null);
+    let frNewPicked = false;
+    if (frNewSelect) frNewSelect.focus = function () { frNewPicked = true; document.activeElement = this; };
+    if (frNewAgain) { document.activeElement = frNewAgain; frNewAgain.click(); }
+    await tick();
+    document.activeElement = frNewBody;
+    frRolesHeld.resolve(frRoles);
+    for (let k = 0; k < 3; k++) await tick();
+    expect(frNewSaid && !!byId("new-card-needs") && frValues("new-card-needs").includes("auditor") && byId("new-card-needs").value === "tester"
+      && frEmpty("new-card-needs-read") && !frRetry(frNewForm()) && !!frNewBody && document.activeElement === frNewBody && !frNewPicked,
+      "new card: a failed read of the roles is said under Needs, Try again adds the project's roles, the choice kept, the focus left in the text the reader moved to ("
+        + frNewLine + ") after: (" + frSays("new-card-needs-read") + ") " + JSON.stringify(frValues("new-card-needs")) + " Needs focused " + frNewPicked);
+    document.activeElement = frFocused;
+    const frCancel = frNewForm() ? btn(frNewForm(), "Cancel") : null;
+    if (frCancel) { frCancel.click(); await tick(); }
+
+    // The opened card: the same, and its form saves the role that arrived.
+    const frPatches = [];
+    win.Maity.api.patch = (p, b) => { frPatches.push([p, b]); return Promise.resolve({}); };
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? frDown("roles", p) : frGet(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/tasks/tsk-0006"); for (let k = 0; k < 6; k++) await tick();
+    const frPanelSaid = frRoleNote("card-needs-tsk-0006"), frPanelLine = frSays("card-needs-tsk-0006-read");
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? Promise.resolve(frRoles) : frGet(p, ...rest));
+    frClickRetry("card-needs-tsk-0006");
+    for (let k = 0; k < 3; k++) await tick();
+    const frPanelAdded = frValues("card-needs-tsk-0006").includes("auditor") && frEmpty("card-needs-tsk-0006-read") && !frRetry(frPanelForm());
+    frSet("card-needs-tsk-0006", "auditor");
+    frSubmit(frPanelForm()); for (let k = 0; k < 6; k++) await tick();
+    expect(frPanelSaid && frPanelAdded && JSON.stringify(frPatches) === JSON.stringify([["/projects/maintainer/maity/tasks/tsk-0006", { needs: "auditor" }]]),
+      "card panel: a failed read of the roles is said under Needs, Try again adds the project's roles, and Save still sends (" + frPanelLine + ") added "
+        + frPanelAdded + " " + JSON.stringify(frPatches));
+    win.Maity.api.patch = frPatch;
+    // A guard, true before this change too: a project without roles of its own is no failure, so nothing says one.
+    win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? Promise.resolve({ builtin: [], custom: [], version: 0 }) : frGet(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/tasks/tsk-0006"); for (let k = 0; k < 6; k++) await tick();
+    expect(!!frPanelForm() && frValues("card-needs-tsk-0006").includes("tester") && !frValues("card-needs-tsk-0006").includes("auditor")
+      && !frRetry(frPanelForm()) && !/Could not read the roles/.test(text(main)),
+      "needs: no project roles says nothing " + JSON.stringify(frValues("card-needs-tsk-0006")));
+    win.Maity.api.get = frGet;
+    await go("#/maintainer/maity/inbox");
+  }
   const msgPosts = [];
   const mPost0 = win.Maity.api.post;
   win.Maity.api.post = (p, b) => { msgPosts.push([p, b]); return mPost0(p, b); };
@@ -8250,7 +9155,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const reads = new Set((await plGet("/me")).projects.map((x) => x.full_name));
     const where = new Set((await plGetAll("/agents")).items.filter((a) => a.owner_id === me && !a.deleted_at)
       .flatMap((a) => (a.memberships || []).map((m) => m.project)).filter((full) => reads.has(full)));
+    // GET /runners is read once for every section of the tab (tsk-2f0xe9mgft0c), not once per project.
+    const rnGetAll = win.Maity.api.getAll;
+    let rnReads = 0;
+    win.Maity.api.getAll = (p) => { if (p === "/runners") rnReads += 1; return rnGetAll(p); };
     await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+    const rnFirst = rnReads;
     const boxes = main.querySelectorAll("section.placements");
     const here = boxes.find((b) => text(b.childNodes[0]).includes("maintainer/maity"));
     const ids = boxes.map((b) => b.getAttribute("aria-labelledby"));
@@ -8261,6 +9171,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && new Set(ids).size === ids.length && ids.every((id) => byId(id) && byId(id).tagName === "H3"),
       "placements: /agents/placements has a section per project with an agent of one's own, only their rows, no start form, unique headings "
         + JSON.stringify({ sections: boxes.length, projects: [...where], own: ownRows, ids }));
+    expect(boxes.length >= 2 && rnFirst === 1, "placements: /agents/placements reads GET /runners once for its " + boxes.length + " sections (" + rnFirst + " reads)");
+    // A Stop there: the section reads its placements again and shows the new state; the runners
+    // read for the tab stay (no write here changes them), and the tab drawn again reads them anew.
+    // Answered without touching the fixtures: the placement reads as stopped after the PATCH.
+    const rnPatch = win.Maity.api.patch;
+    let rnStopped = null;
+    win.Maity.api.patch = (p, b) => { if (p.includes("/placements/")) { rnStopped = p.split("/").pop(); return Promise.resolve({}); } return rnPatch(p, b); };
+    win.Maity.api.getAll = (p) => {
+      if (p === "/runners") rnReads += 1;
+      return rnGetAll(p).then((r) => (rnStopped && /\/placements$/.test(p)
+        ? Object.assign({}, r, { items: r.items.map((x) => (x.id === rnStopped ? Object.assign({}, x, { desired: "stopped" }) : x)) }) : r));
+    };
+    const rnStop = here && here.querySelectorAll("li.placement").map((li) => [li, btn(li, "Stop")]).find(([, b]) => b);
+    if (rnStop) { rnStop[1].click(); for (let k = 0; k < 8; k++) await tick(); }
+    const rnId = rnStop && rnStop[0].attrs["data-placement"];
+    const rnRow = rnId && main.querySelectorAll("li.placement").find((li) => li.attrs["data-placement"] === rnId);
+    const rnAfterStop = rnReads;
+    win.Maity.api.patch = rnPatch;
+    rnStopped = null;
+    await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+    win.Maity.api.getAll = rnGetAll;
+    expect(rnRow && text(rnRow.querySelector("dl.facts")).includes("Wantedstopped") && rnAfterStop === 1 && rnReads === 2,
+      "placements: a Stop on /agents/placements draws the stopped row without reading the runners again; the tab drawn again reads them "
+        + JSON.stringify({ id: rnId, afterStop: rnAfterStop, reads: rnReads }));
   }
   // Only the projects where an agent of one's own is a member get a section (spq4's gap at #1667): with the
   // profiles' memberships of maintainer/sample taken away, one section; with none left, one sentence.
@@ -8298,6 +9232,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(plRow("plc-0001")).includes("Session: tmux -S /var/lib/maity-runner/tmux.sock attach") && text(plRow("plc-0001")).includes("Logs: maity-runner logs plc-0001")
     && plRow("plc-0001").querySelectorAll(".placement-command").length === 2 && plRow("plc-0001").querySelectorAll(".placement-command button").every((b) => b.textContent === "Copy")
     && !text(plRow("plc-0002")).includes("Session:"), "placements: the runner's owner sees how to look at it, each command in its box with Copy");
+  // A command's Copy through the one helper (tsk-tpm9f3ct6nnz, #43: M.dom.copyButton, each place its own words and
+  // ways): Copied, or its own words when the browser refuses the clipboard, and Copy again after two seconds either
+  // way. The case waits out the two seconds once, on the real clock: no timer of the page is touched.
+  {
+    const cpNav = ctx.navigator;
+    const cpButton = plRow("plc-0001").querySelector(".placement-command button");
+    const cpCommand = cpButton.parentNode.querySelector("code").textContent;
+    ctx.copied = null;
+    cpButton.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpDone = [ctx.copied === cpCommand, cpButton.textContent];
+    ctx.navigator = { clipboard: { writeText: () => Promise.reject(new Error("denied")) } };
+    cpButton.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpFailed = cpButton.textContent;
+    ctx.navigator = cpNav;
+    await new Promise((r) => setTimeout(r, 2100));
+    expect(JSON.stringify(cpDone) === JSON.stringify([true, "Copied"]) && cpFailed === "Copy failed: select the text" && cpButton.textContent === "Copy",
+      "placements: a command's Copy says Copied, or its own words when the copy is refused, and reads Copy again after two seconds " + JSON.stringify([cpDone, cpFailed, cpButton.textContent]));
+  }
   expect(plRow("plc-0003").querySelector(".placement-state").classList.contains("pill-bad") && plRow("plc-0004").querySelector(".placement-consent").classList.contains("pill-warn"),
     "placements: the state is a pill, a failure red, a consent waiting amber");
   // Why the runner acted (§15.7 `reported.finding`, tsk-q96rs34sf581): the cause in words, when it was
@@ -8370,6 +9322,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(plPatches.length === 1 && plPatches[0][0] === "/projects/maintainer/maity/placements/plc-0001" && JSON.stringify(plPatches[0][1]) === JSON.stringify({ desired: "stopped" })
     && plFacts("plc-0001").includes("Wantedstopped") && btn(plRow("plc-0001"), "Start"),
     "placements: Stop is one PATCH of desired, unconfirmed; the row reads again");
+  // home-laptop was removed by the runners cases above; a restart needs a live runner (_require_live), so it
+  // is live again for the restarts here and removed again after them.
+  const plBoxFx = win.Maity.api.fixturesLive()["runners.json"].items.find((x) => x.id === "rnr-0002");
+  const plBoxWas = [plBoxFx.credential_state, plBoxFx.removed_at];
+  plBoxFx.credential_state = "active"; plBoxFx.removed_at = null;
   btn(plRow("plc-0001"), "Restart").click(); await tick();
   expect(!plPosts.length && text(plRow("plc-0001")).includes("Restart Agent B? Its session ends and starts again.") && btn(plRow("plc-0001"), "Yes, restart"),
     "placements: Restart asks once more first");
@@ -8395,6 +9352,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(plPosts.length === 3 && plPosts[2][0] === "/projects/maintainer/maity/placements/plc-0001/restart" && JSON.stringify(plPosts[2][1]) === JSON.stringify({ fresh_session: true })
     && plFacts("plc-0001").includes("Waiting for the runner to act on generation 6") && plFacts("plc-0001").includes("generation 6 · a fresh session"),
     "placements: a confirmed reset is one restart with fresh_session; the row says its generation starts fresh");
+  [plBoxFx.credential_state, plBoxFx.removed_at] = plBoxWas;
   win.Maity.api.patch = (p, b) => (p.includes("/placements/") ? Promise.reject(new win.Maity.api.ApiError("the project is closed", 409, p, "project_closed")) : plPatch(p, b));
   btn(plRow("plc-0001"), "Stop").click(); for (let k = 0; k < 4; k++) await tick();
   expect(text(plBox().querySelector(".send-status")) === "Not stopped: the project is closed (project_closed)", "placements: a refusal is the hub's message and code");
@@ -8802,6 +9760,135 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "board: an open group failing before its first page fails the view before any draw " + JSON.stringify(fpError && text(fpError)));
 
     win.MAITY_FIXTURE_HOLD = null; win.MAITY_FIXTURE_TASK_PAGE = null; win.Maity.api.getAll = fpAll;
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+  }
+
+  // The board's cards are the groups' answers merged by id, the first one kept, in the groups' order
+  // (tsk-hvxezr925rq5): the open groups as the board names them, then done, then cancelled, each group's
+  // cards as it answered them. A column orders its own cards (byOrder), so the merged order shows where
+  // the board lists its cards unsorted: the opened card's Related picker. Each group answers cards of its
+  // own here (tsk-mo…), and some ids are answered twice with another title and status, so the one kept is
+  // told by its title in the picker and by the column it stands in. Pinned for the first draw (each open
+  // group's first page), the whole read, the open groups' cards a failed closed read hands over, and a
+  // read whose open group failed after its first page; the failures' words with them.
+  {
+    const moAll = win.Maity.api.getAll, moGet = win.Maity.api.get;
+    const moT6 = await moGet("/projects/maintainer/maity/tasks/tsk-0006");
+    const moDone = (await moGet("/projects/maintainer/maity/tasks?status=done")).items[0];
+    const moAt = new Date(Date.now() - 3600000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    // A card named by who answered it: an open one from tsk-0006, a closed one from a done card.
+    const moCard = (id, from, status) => (status === "done" || status === "cancelled"
+      ? Object.assign({}, moDone, { id: "tsk-mo" + id, title: id + " from " + from, status, closed_at: moAt,
+        parent: null, depends_on: [], ships_with: [], related: [], children: null })
+      : Object.assign({}, moT6, { id: "tsk-mo" + id, title: id + " from " + from, status, kind: "task", closed_at: null,
+        parent: null, depends_on: [], ships_with: [], related: [], children: null }));
+    // Each open group's first page, and the cards of its later pages; x1 to x5 are answered twice.
+    const moFirst = {
+      proposed: [moT6, moCard("p1", "proposed", "proposed"), moCard("x1", "proposed", "proposed")],
+      open: [moCard("x1", "open", "open"), moCard("o1", "open", "open")],
+      in_progress: [moCard("n1", "in_progress", "open")],
+      "blocked,review": [moCard("r1", "blocked,review", "proposed")],
+    };
+    const moLater = {
+      proposed: [moCard("x2", "proposed", "proposed")],
+      open: [moCard("x2", "open", "open"), moCard("x3", "open", "open")],
+      in_progress: [moCard("x3", "in_progress", "proposed")],
+      "blocked,review": [moCard("x4", "blocked,review", "proposed")],
+    };
+    const moClosed = {
+      done: [moCard("x4", "done", "done"), moCard("d1", "done", "done"), moCard("x5", "done", "done")],
+      cancelled: [moCard("x5", "cancelled", "cancelled"), moCard("c1", "cancelled", "cancelled")],
+    };
+    // An open group hands over its first page, with more to follow, and is held until released; then
+    // it answers every page, or (moFailGroup) fails. The closed columns answer at once, or (moClosedFails)
+    // fail at once. No card changed while read.
+    let moWait = [], moFailGroup = null, moClosedFails = false;
+    win.Maity.api.getAll = (p, first) => {
+      const m = /^\/projects\/maintainer\/maity\/tasks\?status=([a-z_,]+)$/.exec(p);
+      const g = m && moFirst[m[1]] ? m[1] : null;
+      if (!g) return moAll(p, first);
+      if (first) Promise.resolve().then(() => first(moFirst[g].slice(), true));
+      return new Promise((res, rej) => {
+        moWait.push(() => (g === moFailGroup ? rej(new win.Maity.api.ApiError("hub unreachable", 0, p))
+          : res({ items: moFirst[g].concat(moLater[g]), next_cursor: null })));
+      });
+    };
+    win.Maity.api.get = (p, ...rest) => {
+      if (/[?&]order=updated/.test(p)) return Promise.resolve({ items: [], next_cursor: null });
+      const m = /^\/projects\/maintainer\/maity\/tasks\?status=(done|cancelled)&closed_after=/.exec(p);
+      if (!m) return moGet(p, ...rest);
+      return moClosedFails ? Promise.reject(new Error("hub unreachable")) : Promise.resolve({ items: moClosed[m[1]].slice(), next_cursor: null });
+    };
+    const moBoard = async () => {
+      moWait = [];
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/tasks/tsk-0006"); for (let k = 0; k < 8; k++) await tick();
+    };
+    const moRelease = async () => { moWait.splice(0).forEach((f) => f()); for (let k = 0; k < 8; k++) await tick(); };
+    const moColumn = (st) => main.querySelectorAll("section.column").find((col) => col.getAttribute("data-status") === st);
+    const moLine = (st) => { const l = moColumn(st) && moColumn(st).querySelector(".open-read"); return l ? text(l) : null; };
+    const moCount = (st) => !!moColumn(st) && !!moColumn(st).querySelector(".column-head .count");
+    const moRegion = () => { const l = main.querySelector(".open-read-status"); return l && !l.hidden ? text(l) : null; };
+    // The Related picker of the opened card: the board's other cards as it holds them, in its order,
+    // each by its title (the picker says "<id> · <title>").
+    const moListed = () => {
+      const sel = byId("card-related-tsk-0006");
+      return sel ? sel.querySelectorAll("option").filter((o) => (o.getAttribute("value") || "").startsWith("tsk-mo")).map((o) => text(o).split(" · ")[1]) : null;
+    };
+    // The column each card answered twice stands in.
+    const moStands = () => ["x1", "x2", "x3", "x4", "x5"].map((id) => {
+      const col = main.querySelectorAll("section.column").find((c) => c.querySelectorAll("article.card").some((a) => a.attrs["data-card"] === "tsk-mo" + id));
+      return id + ":" + (col ? col.getAttribute("data-status") : "-");
+    }).join(" ");
+    const moSaid = "More cards of the open columns could not be read: hub unreachable";
+    const moClosedSaid = "The closed cards could not be read: hub unreachable";
+
+    // The first draw: the open groups' first pages in the groups' order; x1 is the proposed group's.
+    await moBoard();
+    const moEarly = { held: moWait.length, listed: moListed(), stands: moStands() };
+    expect(moEarly.held === 4
+      && JSON.stringify(moEarly.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "o1 from open", "n1 from in_progress", "r1 from blocked,review"])
+      && moEarly.stands === "x1:proposed x2:- x3:- x4:- x5:-",
+      "board: the first draw merges the open groups' first pages in the groups' order, a card answered twice kept as the first group has it " + JSON.stringify(moEarly));
+    // The whole read: every open group's pages, then done, then cancelled; each card answered twice
+    // is the earlier group's (x4 an open group's, not Done's; x5 Done's, not Cancelled's).
+    await moRelease();
+    const moWhole = { listed: moListed(), stands: moStands(), region: moRegion(), done: moCount("done") };
+    expect(JSON.stringify(moWhole.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "x2 from proposed", "o1 from open", "x3 from open",
+      "n1 from in_progress", "r1 from blocked,review", "x4 from blocked,review", "d1 from done", "x5 from done", "c1 from cancelled"])
+      && moWhole.stands === "x1:proposed x2:proposed x3:open x4:proposed x5:done" && moWhole.region === null && moWhole.done,
+      "board: the whole read merges the open groups, then done, then cancelled, a card answered twice kept as the first group has it " + JSON.stringify(moWhole));
+
+    // A closed read failing after the first draw: the open groups' cards it hands over are merged the
+    // same way, and the closed columns say the failure in the same words.
+    moClosedFails = true;
+    await moBoard();
+    await moRelease();
+    const moHanded = { listed: moListed(), stands: moStands(), done: text(moColumn("done")), cancelled: text(moColumn("cancelled")),
+      open: moCount("open"), line: moLine("open"), region: moRegion() };
+    expect(JSON.stringify(moHanded.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "x2 from proposed", "o1 from open", "x3 from open",
+      "n1 from in_progress", "r1 from blocked,review", "x4 from blocked,review"])
+      && moHanded.stands === "x1:proposed x2:proposed x3:open x4:proposed x5:-"
+      && moHanded.done.includes(moClosedSaid) && moHanded.cancelled.includes(moClosedSaid) && moHanded.open && moHanded.line === null && moHanded.region === null,
+      "board: the open groups' cards a failed closed read hands over are merged in the groups' order, the first kept; the closed columns say the failure " + JSON.stringify(moHanded));
+    moClosedFails = false;
+
+    // An open group failing after its first page: its first page stands in its place among the groups
+    // (x3 is then the in_progress group's, x1 still the proposed group's), and its column says so.
+    moFailGroup = "open";
+    await moBoard();
+    await moRelease();
+    const moFailed = { listed: moListed(), stands: moStands(), line: moLine("open"), proposed: moLine("proposed"), region: moRegion(),
+      open: moCount("open"), done: moCount("done") };
+    expect(JSON.stringify(moFailed.listed) === JSON.stringify(["p1 from proposed", "x1 from proposed", "x2 from proposed", "o1 from open",
+      "n1 from in_progress", "x3 from in_progress", "r1 from blocked,review", "x4 from blocked,review", "d1 from done", "x5 from done", "c1 from cancelled"])
+      && moFailed.stands === "x1:proposed x2:proposed x3:proposed x4:proposed x5:done"
+      && moFailed.line === moSaid && moFailed.proposed === null && moFailed.region === moSaid && !moFailed.open && moFailed.done,
+      "board: an open group failed after its first page is merged by that page, in its place among the groups; its column and the line above say the failure " + JSON.stringify(moFailed));
+    moFailGroup = null;
+
+    win.Maity.api.getAll = moAll; win.Maity.api.get = moGet;
+    // One plain visit forgets the card that was opened, so the next case's board marks none.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
   }
 
@@ -10762,6 +11849,68 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(cpButtons(cpClosed, "nte-a")) === JSON.stringify(["Remove"]) && JSON.stringify(cpButtons(cpClosed, "nte-b")) === JSON.stringify(["Remove"]),
     "note edit: a closed project takes no edit, a removal still");
   win.Maity.api.getAll = cpOthersAll;
+  // A history entry removed (§6.15, §8.5; tsk-jcbgpje9fzc5): Remove under every entry not removed yet,
+  // for a human with events:admin alone; a reason asked for (again when empty), the tombstone in place
+  // and focused, no button under it; a failure said, the entry left as it was.
+  const hrPath = "/projects/maintainer/maity/tasks/tsk-0001/history/";
+  const hrRows = () => cpPanel().querySelectorAll(".card-history-list li");
+  const hrRow = (id) => hrRows().find((li) => li.getAttribute("data-history") === id);
+  const hrPosts = [], hrPostWas = win.Maity.api.post;
+  win.Maity.api.post = (p, b) => { if (p.includes("/history/")) hrPosts.push([p, b]); return hrPostWas(p, b); };
+  expect(hrRows().length === 3 && hrRows().every((li) => li.querySelectorAll("button.history-remove").length === 1 && text(li.querySelector("button.history-remove")) === "Remove")
+    && /^Remove the change of the label by @maintainer from .+ for everyone$/.test(hrRow("hst-0212").querySelector("button").getAttribute("aria-label"))
+    && /^Remove the entry of the card's creation by @agent-a from .+ for everyone$/.test(hrRows()[2].querySelector("button").getAttribute("aria-label")),
+    "history remove: an admin sees Remove under every entry, each named by who and when " + JSON.stringify(hrRows().map((li) => text(li))));
+  const hrPrompt = win.prompt, hrAsks = [];
+  win.prompt = () => null;
+  hrRow("hst-0212").querySelector("button.history-remove").click(); for (let k = 0; k < 4; k++) await tick();
+  expect(!hrPosts.length && !hrRow("hst-0212").querySelector(".history-removed"), "history remove: cancelled, nothing sent");
+  win.prompt = (q) => { hrAsks.push(q); return hrAsks.length === 1 ? "  " : "pasted a token"; };
+  hrRow("hst-0212").querySelector("button.history-remove").focus(); hrRow("hst-0212").querySelector("button.history-remove").click(); for (let k = 0; k < 8; k++) await tick();
+  expect(hrAsks.length === 2 && hrAsks[1].startsWith("A reason is needed to remove an entry")
+    && JSON.stringify(hrPosts) === JSON.stringify([[hrPath + "hst-0212/redact", { reason: "pasted a token" }]])
+    && text(hrRow("hst-0212")).includes("changed the label (removed)") && text(hrRow("hst-0212")).includes("Removed by Maintainer: pasted a token")
+    && !text(hrRow("hst-0212")).includes("fix") && !hrRow("hst-0212").querySelector("button, details, pre")
+    && document.activeElement === hrRow("hst-0212").querySelector(".history-removed")
+    && hrRows().filter((li) => li.querySelector("button.history-remove")).length === 2 && !text(hrRow("hst-0212")).includes("[object"),
+    "history remove: asked for a reason, the tombstone in place with who and why, no button under it, the focus on it " + text(hrRow("hst-0212")));
+  // The creation entry too (its fields are the values the event carries).
+  const hrCreated = hrRows().find((li) => text(li).includes("created the card")).getAttribute("data-history");
+  win.prompt = () => "customer data";
+  hrRow(hrCreated).querySelector("button.history-remove").click(); for (let k = 0; k < 8; k++) await tick();
+  expect(text(hrRow(hrCreated)).includes("created the card") && text(hrRow(hrCreated)).includes("Removed by Maintainer: customer data") && !hrRow(hrCreated).querySelector("button"),
+    "history remove: the creation entry is removed the same way " + text(hrRow(hrCreated)));
+  // A refusal says why and leaves the entry with its button.
+  const hrLeft = hrRows().find((li) => li.querySelector("button.history-remove"));
+  win.Maity.api.post = (p, b) => (p.includes("/history/") ? Promise.reject(Object.assign(new Error("events:admin needed"), { code: "forbidden" })) : hrPostWas(p, b));
+  win.prompt = () => "no right";
+  hrLeft.querySelector("button.history-remove").click(); for (let k = 0; k < 6; k++) await tick();
+  expect(text(cpPanel().querySelector(".card-history")).includes("Not removed: events:admin needed") && hrRows().find((li) => li.querySelector("button.history-remove"))
+    && !hrRows().find((li) => text(li).includes("no right")), "history remove: a refusal is said with its reason, the entry stays");
+  win.Maity.api.post = hrPostWas; win.prompt = hrPrompt;
+  // Who sees Remove: a member without events:admin, an agent (the hub answers humans_only) and an
+  // outsider see none; a closed project's admin still does (a removal is never refused for it). The
+  // tombstone reads without a reason for a reader the hub gives none.
+  const hrMark = { redacted: true, reason: null, by: "hum-maintainer", at: "2026-10-21T12:00:00Z" };
+  const hrList = [
+    { id: "hst-1", at: "2026-10-21T13:00:00Z", actor: { member_id: "hum-x", handle: "x", kind: "human" }, field: "title", before: "a", after: "b", diff: null },
+    { id: "hst-2", at: "2026-10-21T12:00:00Z", actor: { member_id: "hum-x", handle: "x", kind: "human" }, field: "body", before: hrMark, after: hrMark, diff: hrMark, redacted: true }];
+  const hrGetWas = win.Maity.api.get;
+  win.Maity.api.get = (p, ...r) => (p.endsWith("/history") ? Promise.resolve({ items: hrList, next_cursor: null }) : hrGetWas(p, ...r));
+  const hrReader = async (state, canAdmin, kind, outsider) => {
+    const panel = win.Maity.cardPanel.render({ base: "/projects/maintainer/maity", slug: "maity", project: { state }, link: () => "#", canAdmin, outsider,
+      me: { id: "hum-x", kind }, members: [], memberById: {} }, { id: "tsk-0001", title: "Notes", links: [] }, win.Maity.dom.h("article"), () => {});
+    for (let k = 0; k < 4; k++) await tick();
+    return panel.el.querySelectorAll(".card-history-list li");
+  };
+  const hrMember = await hrReader("build", false, "human"), hrAgent = await hrReader("build", true, "agent"), hrClosed = await hrReader("archived", true, "human"), hrOutside = await hrReader("build", true, "human", true);
+  expect(hrMember.length === 2 && !hrMember[0].querySelector("button") && !hrMember[1].querySelector("button")
+    && text(hrMember[1]).includes("changed the description (removed)") && text(hrMember[1]).includes("Removed by hum-maintainer. · ") && !text(hrMember[1]).includes("null"),
+    "history remove: a member without events:admin sees no button, the tombstone without a reason " + text(hrMember[1]));
+  expect(!hrAgent[0].querySelector("button") && !hrAgent[1].querySelector("button"), "history remove: an agent is not offered Remove");
+  expect(!hrOutside[0].querySelector("button") && !hrOutside[1].querySelector("button"), "history remove: an outsider is not offered Remove");
+  expect(hrClosed[0].querySelectorAll("button.history-remove").length === 1 && !hrClosed[1].querySelector("button"), "history remove: a closed project's admin still removes, a tombstone has no button");
+  win.Maity.api.get = hrGetWas;
   // Escape closes, as Close does: the board again, the card marked, its title focused.
   cpPanel().dispatch("keydown", { key: "Escape" }); for (let k = 0; k < 4; k++) await tick(); await new Promise((r) => setTimeout(r, 5));
   expect(win.location.hash === "#/maintainer/maity/board" && !cpPanel() && cpCard().classList.contains("wanted") && document.activeElement === cpCard().querySelector("a.card-open"),
@@ -13334,6 +14483,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(raForm() && byId("jfa-limits").hidden && text(main).includes("What went well?"), "jour fixe answer: the three questions, the limits of anonymity not shown yet");
     raForm().dispatch("submit"); await tick();
     expect(!raPosts.length && text(raForm()).includes("write at least one of the three"), "jour fixe answer: an empty answer is said before anything is sent");
+    // A lone surrogate in an answer, which a paste can leave (tsk-tpm9f3ct6nnz, #44): the bytes are counted, never
+    // thrown on. The count threw URIError inside the submit handler: nothing was sent and nothing was said.
+    {
+      const raThrown = [];
+      const raOnThrown = (err) => { raThrown.push(String((err && err.message) || err)); };
+      process.on("unhandledRejection", raOnThrown);
+      const raPostLone = win.Maity.api.post;
+      let raLoneSent = null;
+      win.Maity.api.post = (p, b) => { raLoneSent = b; return Promise.reject(new win.Maity.api.ApiError("went_well holds a lone surrogate", 400, p, "invalid")); };
+      byId("jfa-went_well").value = "a\ud800b";
+      raForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+      win.Maity.api.post = raPostLone;
+      const raLoneShort = !!raLoneSent && raLoneSent.went_well === "a\ud800b" && !!raForm();
+      // 3 bytes for the lone surrogate and 1366 three-byte characters: 4101 bytes, over the 4 KiB of one text.
+      byId("jfa-went_well").value = "\ud800" + "€".repeat(1366);
+      raForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+      process.removeListener("unhandledRejection", raOnThrown);
+      expect(!raThrown.length && raLoneShort && !raPosts.length && text(raForm()).includes("at most 4 KiB each, 12 KiB together"),
+        "jour fixe answer: a lone surrogate is counted as 3 bytes, a short answer sent and one over 4 KiB said, nothing thrown " + JSON.stringify(raThrown));
+      byId("jfa-went_well").value = "";
+    }
     byId("jfa-anonymous").checked = true; byId("jfa-anonymous").dispatch("change");
     expect(!byId("jfa-limits").hidden && text(byId("jfa-limits")).includes("Small rounds"), "jour fixe answer: answering anonymously shows what anonymity does not cover, first");
     byId("jfa-went_well").value = "The board is clear.";
@@ -13507,6 +14677,256 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(rfTeams) === JSON.stringify([true, true, false, false, false]),
       "jour fixe: the admin team is a human owner or admin, never a proxy, never an agent " + JSON.stringify(rfTeams));
     win.Maity.api.get = rfGet; win.Maity.api.post = rfPost;
+  }
+  // The report's send while its preferences read is pending (tsk-v19hvsnd9xx5): the draft as it was at the click,
+  // one send at a time, nothing sent once the round is left, no read for a decision without its reason; and in an
+  // owner's series its circle owner reads the answers instead of the admin team (§20.3).
+  {
+    const psGet = win.Maity.api.get, psPost = win.Maity.api.post;
+    const psPosts = [];
+    let psReads = 0, psHold = null, psDefer = false, psPostHold = null, psReported = false, psHoldAnswers = false, psAnswersHold = null, psHoldRound = false, psRoundHold = null, psRoundReads = 0;
+    const psRound = (x) => (x.id !== "jfx-s1" ? x : psReported
+      ? Object.assign({}, x, { status: "reported", report: { by: "hum-maintainer", source: "moderator", summary: "Sent once.", findings: [], proposals: [] } })
+      : Object.assign({}, x, { status: "reporting", report: null }));
+    win.Maity.api.get = (p) => {
+      if (p === "/me/preferences") { psReads += 1; return new Promise((res, rej) => { psHold = { res, rej }; }); }
+      if (psHoldAnswers && p.endsWith("/jfx-s1/answers")) return new Promise((res) => { psAnswersHold = res; });
+      // The round's read held after the hub served it: what it says is read now (reporting), handed over later.
+      if (psHoldRound && /\/jour-fixe\/rounds\/jfx-s1$/.test(p)) {
+        const served = psGet(p).then(psRound);
+        return new Promise((res) => { psRoundHold = () => served.then(res); });
+      }
+      if (/\/jour-fixe\/rounds\/jfx-s1$/.test(p)) psRoundReads += 1;
+      return /\/jour-fixe\/rounds\/[^/?]+$/.test(p) ? psGet(p).then(psRound) : psGet(p);
+    };
+    win.Maity.api.post = (p, b) => {
+      if (!p.includes("/jour-fixe/rounds/")) return psPost(p, b);
+      psPosts.push([p.replace(/^.*\/rounds\//, ""), JSON.parse(JSON.stringify(b))]);
+      return psDefer ? new Promise((res, rej) => { psPostHold = { res, rej }; }) : Promise.resolve({});
+    };
+    const psOpen = async () => {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); for (let k = 0; k < 10; k++) await tick();
+      psPosts.length = 0; psReads = 0; psHold = null;
+      byId("jfa-report-summary").value = "At the click."; byId("jfa-report-findings").value = "One.";
+      byId("jfa-triage-t1-s1").value = "adopt"; byId("jfa-triage-t1-s1-reason").value = "Within the rules."; byId("jfa-triage-t1-s2").value = "to_owner";
+    };
+    const psForm = () => main.querySelector("section.jfa-report-form form");
+    const psSend = () => main.querySelector('section.jfa-report-form button[type="submit"]');
+    const psWait = async (n) => { for (let k = 0; k < n; k++) await tick(); };
+    // What is sent is the draft at the click: changes while the read waits do not reach it.
+    await psOpen();
+    psForm().dispatch("submit"); await psWait(6);
+    byId("jfa-report-summary").value = "Changed meanwhile."; byId("jfa-triage-t1-s1").value = "drop"; byId("jfa-triage-t1-s1-reason").value = "Other.";
+    psHold.res({ version: 7 }); await psWait(12);
+    const psBody = psPosts.length ? psPosts[0][1] : {};
+    expect(psPosts.length === 1 && psBody.summary === "At the click." && (psBody.proposals || []).length === 2
+      && psBody.proposals[0].decision && psBody.proposals[0].decision.outcome === "adopt" && psBody.proposals[0].decision.reason === "Within the rules."
+      && psBody.proposals[0].decision.basis.preferences_version === 7,
+      "jour fixe report: the draft as it was at the click is sent, not what changed while the preferences were read " + JSON.stringify(psPosts));
+    // A second submit while the first waits does nothing; a failed read frees the button, and the retry sends once.
+    await psOpen();
+    psForm().dispatch("submit"); await psWait(6);
+    const psHeld = psSend().disabled === true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psReadsTwice = psReads;
+    psHold.rej(new win.Maity.api.ApiError("down", 503, "/me/preferences", "unavailable", {})); await psWait(8);
+    const psFreed = !psSend().disabled && text(main.querySelector("section.jfa-report-form")).includes("Not sent");
+    psForm().dispatch("submit"); await psWait(6);
+    if (psHold) psHold.res({ version: 7 }); await psWait(12);
+    expect(psHeld && psReadsTwice === 1 && psFreed && psReads === 2 && psPosts.length === 1,
+      "jour fixe report: one send at a time, Send disabled while it waits and freed by a failed read " + JSON.stringify([psHeld, psReadsTwice, psFreed, psReads, psPosts.length]));
+    // The round left while the read waits: nothing is sent, nothing of it drawn.
+    await psOpen();
+    psForm().dispatch("submit"); await psWait(6);
+    await go("#/maintainer/maity/inbox"); await psWait(6);
+    psHold.res({ version: 7 }); await psWait(12);
+    expect(psReads === 1 && psPosts.length === 0 && !main.querySelector("section.jfa-report-form"),
+      "jour fixe report: left while the preferences are read, nothing is sent " + JSON.stringify([psReads, psPosts]));
+    // Two forms of one round (review of #2435): the round left and opened again while its report POST is out.
+    // The new form waits for it, Send disabled, sends no second report, and draws the round again once it went through.
+    await psOpen();
+    byId("jfa-triage-t1-s1").value = "to_owner";
+    psDefer = true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psOut = psPosts.length;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+    const psSecondHeld = !!psSend() && psSend().disabled === true;
+    byId("jfa-report-summary").value = "Again."; byId("jfa-triage-t1-s1").value = "to_owner"; byId("jfa-triage-t1-s2").value = "to_owner";
+    psForm().dispatch("submit"); await psWait(6);
+    const psAfterSecond = psPosts.length;
+    psReported = true;
+    if (psPostHold) psPostHold.res({}); await psWait(12);
+    expect(psOut === 1 && psSecondHeld && psAfterSecond === 1 && psPosts.length === 1 && !main.querySelector("section.jfa-report-form") && text(main).includes("Sent once."),
+      "jour fixe report: a form drawn again while the report is out sends no second one, and shows the round reported once it went through "
+      + JSON.stringify([psOut, psSecondHeld, psAfterSecond, psPosts.length]));
+    psDefer = false; psReported = false; psPostHold = null;
+    // The same, interleaved the other way (review of #2435): the round opened again is read as reporting, and its drawing
+    // still waits on the answers when the first POST goes through. The form then drawn from that stale read offers no Send,
+    // a submit on it sends nothing, and the round is read again, now reported.
+    await psOpen();
+    byId("jfa-triage-t1-s1").value = "to_owner";
+    psDefer = true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psOut2 = psPosts.length;
+    psHoldAnswers = true;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+    const psWaiting = !!psAnswersHold && !main.querySelector("section.jfa-report-form");
+    psReported = true;
+    psPostHold.res({}); await psWait(4);
+    psHoldAnswers = false;
+    psAnswersHold({ items: [] }); await psWait(1);
+    const psStale = main.querySelector("section.jfa-report-form");
+    const psStaleHeld = !psStale || psSend().disabled === true;
+    if (psStale) {
+      byId("jfa-report-summary").value = "Stale."; byId("jfa-triage-t1-s1").value = "to_owner"; byId("jfa-triage-t1-s2").value = "to_owner";
+      psForm().dispatch("submit");
+    }
+    await psWait(12);
+    expect(psOut2 === 1 && psWaiting && psStaleHeld && psPosts.length === 1 && !main.querySelector("section.jfa-report-form") && text(main).includes("Sent once."),
+      "jour fixe report: a form drawn from a read made before the report went through sends nothing and the round is read again "
+      + JSON.stringify([psOut2, psWaiting, psStaleHeld, psPosts.length]));
+    psDefer = false; psReported = false; psPostHold = null; psAnswersHold = null;
+    // 3B: the first POST goes through while the round's own read is on its way, the hub having served it as reporting.
+    // The form drawn from that read offers no Send either, and the round is read again, now reported.
+    await psOpen();
+    byId("jfa-triage-t1-s1").value = "to_owner";
+    psDefer = true;
+    psForm().dispatch("submit"); await psWait(6);
+    const psOut3 = psPosts.length;
+    psHoldRound = true;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+    const psRoundWaits = !!psRoundHold && !main.querySelector("section.jfa-report-form");
+    psReported = true;
+    psPostHold.res({}); await psWait(4);
+    psHoldRound = false;
+    psRoundHold(); await psWait(1);
+    const psStale3 = main.querySelector("section.jfa-report-form");
+    const psStale3Held = !psStale3 || psSend().disabled === true;
+    if (psStale3) {
+      byId("jfa-report-summary").value = "Stale."; byId("jfa-triage-t1-s1").value = "to_owner"; byId("jfa-triage-t1-s2").value = "to_owner";
+      psForm().dispatch("submit");
+    }
+    await psWait(12);
+    expect(psOut3 === 1 && psRoundWaits && psStale3Held && psPosts.length === 1 && !main.querySelector("section.jfa-report-form") && text(main).includes("Sent once."),
+      "jour fixe report: a form drawn from a round read served before the report went through sends nothing and the round is read again "
+      + JSON.stringify([psOut3, psRoundWaits, psStale3Held, psPosts.length]));
+    psDefer = false; psReported = false; psPostHold = null; psRoundHold = null;
+    // 3C: the earlier POST is answered before the waiting form is in the page, as the app attaches a view's root only
+    // after the view drew it. With the fake DOM's isConnected on, the form not yet attached is not gone: on success it
+    // draws the round again, on failure it is freed with its draft once attached.
+    Object.defineProperty(Node_.prototype, "isConnected", { configurable: true,
+      get() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; } });
+    const psWrapped = win.Maity.api.get;
+    win.Maity.api.get = (p) => (p.endsWith("/jfx-c1/answers") ? Promise.resolve({ items: [] }) : psWrapped(p));
+    const pcCtx = { me: { id: "hum-pc", kind: "human" }, trust: "owner", role: "member", canAdmin: true, base: "/projects/maintainer/sample",
+      project: { rules_version: 1 }, members: [] };
+    const pcRound = { id: "jfx-c1", status: "reporting", moderator: { member_id: "hum-pc" }, participants: [], invited: [], report: null,
+      statement: { topics: [{ id: "t1", title: "T", proposals: [{ id: "t1.s1", title: "P", redaction: null }], redaction: null }] } };
+    const pcSection = (out) => out.find((n) => (n.getAttribute("class") || "").split(" ").includes("jfa-report-form"));
+    const pcBox = document.createElement("div");
+    body.appendChild(pcBox);
+    const pcPair = async () => {
+      const reloads = { first: 0, second: 0 };
+      const first = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { reloads.first += 1; }));
+      pcBox.appendChild(first);
+      first.querySelector("select").value = "to_owner";
+      psDefer = true; psPostHold = null;
+      first.querySelector("form").dispatch("submit"); await psWait(4);
+      // The second drawing, built while the POST is out and not attached yet.
+      const second = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { reloads.second += 1; }));
+      return { first, second, reloads };
+    };
+    psPosts.length = 0;
+    const pcOk = await pcPair();
+    pcOk.first.parentNode.removeChild(pcOk.first);
+    // Answered while the second is not attached; attached on the microtask turns after, as the app does, before any timer.
+    psPostHold.res({}); for (let k = 0; k < 6; k++) await Promise.resolve();
+    pcBox.appendChild(pcOk.second); await psWait(4);
+    const pcOkSaid = [psPosts.length, pcOk.reloads.second];
+    pcBox.removeChild(pcOk.second);
+    psPosts.length = 0;
+    const pcNo = await pcPair();
+    pcNo.first.parentNode.removeChild(pcNo.first);
+    pcNo.second.querySelector("textarea").value = "Kept while waiting.";
+    psPostHold.rej(new win.Maity.api.ApiError("down", 503, "/x", "unavailable", {})); for (let k = 0; k < 6; k++) await Promise.resolve();
+    pcBox.appendChild(pcNo.second); await psWait(4);
+    const pcNoSaid = [psPosts.length, pcNo.reloads.second, pcNo.second.querySelector('button[type="submit"]').disabled === true,
+      pcNo.second.querySelector("textarea").value, text(pcNo.second).includes("Filing")];
+    pcBox.removeChild(pcNo.second);
+    // A waiting form drawn over in the same view (review of #2435, round 3): a redaction's reload replaces it without a
+    // dispose. When the POST goes through, only the form that stands draws the round again, so the round is drawn once.
+    psPosts.length = 0;
+    const pdReloads = { first: 0, second: 0, third: 0 };
+    const pdFirst = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { pdReloads.first += 1; }));
+    pcBox.appendChild(pdFirst);
+    pdFirst.querySelector("select").value = "to_owner";
+    psDefer = true; psPostHold = null;
+    pdFirst.querySelector("form").dispatch("submit"); await psWait(4);
+    pcBox.removeChild(pdFirst);
+    const pdSecond = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { pdReloads.second += 1; }));
+    pcBox.appendChild(pdSecond); await psWait(2);
+    const pdThird = pcSection(await win.Maity.jourFixeAct.parts(pcCtx, pcRound, () => { pdReloads.third += 1; }));
+    pcBox.removeChild(pdSecond); pcBox.appendChild(pdThird); await psWait(2);
+    psPostHold.res({}); await psWait(6);
+    const pdSaid = [psPosts.length, pdReloads.first, pdReloads.second, pdReloads.third];
+    pcBox.removeChild(pdThird);
+    delete Node_.prototype.isConnected;
+    body.removeChild(pcBox);
+    psDefer = false; psPostHold = null;
+    expect(JSON.stringify(pcOkSaid) === JSON.stringify([1, 1]) && JSON.stringify(pcNoSaid) === JSON.stringify([1, 0, false, "Kept while waiting.", false]),
+      "jour fixe report: a waiting form answered before it is attached draws the round again on success, is freed with its draft on failure "
+      + JSON.stringify([pcOkSaid, pcNoSaid]));
+    expect(JSON.stringify(pdSaid) === JSON.stringify([1, 0, 0, 1]),
+      "jour fixe report: a waiting form drawn over in the same view does not draw the round again; the one that stands does, once " + JSON.stringify(pdSaid));
+    win.Maity.api.get = psWrapped;
+    // The same through the round view itself (review of #2435, round 3): the round opened again while POST #1 is out, then
+    // drawn again in place as a redaction does (its reload, no dispose). On success the round is read once more and drawn
+    // once; on failure it is not read again, and the form that stands is freed with its draft.
+    const prParts = win.Maity.jourFixeAct.parts;
+    let prReload = null;
+    win.Maity.jourFixeAct.parts = (c, r, reload, seen, current) => { prReload = reload; return prParts(c, r, reload, seen, current); };
+    const prRun = async (ok) => {
+      await psOpen();
+      byId("jfa-triage-t1-s1").value = "to_owner";
+      psDefer = true; psPostHold = null;
+      psForm().dispatch("submit"); await psWait(6);
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/sample/jour-fixe/jfx-s1"); await psWait(10);
+      prReload(); await psWait(10);
+      byId("jfa-report-summary").value = "Kept in place.";
+      const reads = psRoundReads;
+      psReported = ok;
+      if (ok) psPostHold.res({}); else psPostHold.rej(new win.Maity.api.ApiError("down", 503, "/x", "unavailable", {}));
+      await psWait(12);
+      const said = [psPosts.length, psRoundReads - reads, main.querySelectorAll("p.jf-phase").length, main.querySelectorAll("section.jfa-report-form").length];
+      if (!ok) said.push(psSend().disabled === true, byId("jfa-report-summary").value);
+      psDefer = false; psReported = false; psPostHold = null;
+      return said;
+    };
+    const prOk = await prRun(true);
+    const prNo = await prRun(false);
+    win.Maity.jourFixeAct.parts = prParts;
+    expect(JSON.stringify(prOk) === JSON.stringify([1, 1, 1, 0]) && JSON.stringify(prNo) === JSON.stringify([1, 0, 1, 1, false, "Kept in place."]),
+      "jour fixe report: drawn again in place while POST #1 is out, the round is read and drawn once on success, not at all on failure "
+      + JSON.stringify([prOk, prNo]));
+    // A decision without its reason stops before the preferences are read.
+    await psOpen();
+    byId("jfa-triage-t1-s1-reason").value = "";
+    psForm().dispatch("submit"); await psWait(6);
+    expect(psReads === 0 && psPosts.length === 0, "jour fixe report: a decision without its reason reads no preferences " + JSON.stringify([psReads, psPosts]));
+    // The answer readers of an owner's series: its circle owner, not the admin team; another circle keeps the admin team.
+    win.Maity.api.get = (p) => (p.endsWith("/answers") ? Promise.resolve({ items: [] }) : psGet(p));
+    const psReader = async (id, trust, circle) => {
+      const ctx = { me: { id, kind: "human" }, trust, role: "member", canAdmin: win.Maity.trust.governs({ trust, role: "member" }), base: "/projects/maintainer/sample", project: {}, members: [] };
+      const r = { id: "jfx-o1", status: "reported", circle, config: circle === "owner" ? { circle, circle_owner: "hum-anna" } : { circle, circle_owner: null },
+        moderator: { member_id: "mem-other" }, participants: [], invited: [], report: null };
+      const out = await win.Maity.jourFixeAct.parts(ctx, r, () => {});
+      return out.some((n) => (n.getAttribute("class") || "").split(" ").includes("jfa-answers"));
+    };
+    const psReaders = [await psReader("hum-anna", "member", "owner"), await psReader("hum-maintainer", "owner", "owner"),
+      await psReader("hum-anna", "member", "all"), await psReader("hum-maintainer", "owner", "all")];
+    expect(JSON.stringify(psReaders) === JSON.stringify([true, false, false, true]),
+      "jour fixe answers: in an owner's series its circle owner reads them, not the admin team " + JSON.stringify(psReaders));
+    win.Maity.api.get = psGet; win.Maity.api.post = psPost;
   }
   // Organisations (docs/api.md §6.26) under the account: the list and a new one, then one organisation's
   // members, invitations, settings and deletion, each refusal of the hub in words.
@@ -13716,7 +15136,132 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const rcBtn = rcRevoke();
     if (rcBtn) { rcBtn.click(); await rcSettle(); }
     expect(rcBtn && rcGets.includes(RCM) && !rcFailed(), "agents page: a revocation in an open row reads the members again for the instance count");
+    // Opening a row takes the members the list was drawn from (M.membersOnce, tsk-2f0xe9mgft0c):
+    // no member list is read again for its instances.
+    const rcLists = () => rcGets.filter((p) => /\/members$/.test(p));
+    await go("#/agents"); await rcSettle();
+    rcGets.length = 0;
+    for (let guard = 0; guard < 10; guard++) {
+      const closed = main.querySelectorAll("button.agent-manage").find((b) => b.getAttribute("aria-expanded") === "false");
+      if (!closed) break;
+      closed.click(); await rcSettle();
+    }
+    const rcOpenedReads = rcLists();
+    // (The revocation above went to the fixtures: agt-b's credential is revoked, so no Revoke is left.)
+    const rcParts = main.querySelectorAll(".agent-instances").filter((d) => d.querySelector(".member-credentials"));
+    expect(main.querySelectorAll("tr.agent-manage").length >= 2 && rcParts.length >= 2 && !rcOpenedReads.length,
+      "agents page: opening the rows reads no member list again, each row's instances drawn " + JSON.stringify([rcOpenedReads, rcParts.length]));
+    // A save draws the list again from members read after it: the row's count and the card's line
+    // show what the hub says now, not what the list was first drawn from.
+    let rcN = null;
+    win.Maity.api.getAll = (p) => {
+      rcGets.push(p);
+      if (p !== RCM || rcN === null) return rcAll(p);
+      return rcAll(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-b"
+        ? Object.assign({}, x, { instances: Array.from({ length: rcN }, (_, i) => ({ instance: "i" + i, revoked_at: null })) }) : x)) }));
+    };
+    const rcSave = async (name) => {
+      win.Maity.api.patch = (p, b) => Promise.resolve(Object.assign({ id: "agt-b" }, b));
+      const field = byId("agent-name-agt-b");
+      const form = field && main.querySelectorAll("form.agent-edit").find((f) => f.querySelectorAll("input").includes(field));
+      if (form) { field.value = name; form.dispatch("submit"); }
+      await rcSettle();
+      win.Maity.api.patch = rcPatch;
+      return !!form;
+    };
+    const rcLine = () => {
+      const card = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === "agt-b");
+      const line = card && card.querySelectorAll("li.agent-membership").find((li) => text(li).startsWith("maintainer/maity"));
+      return line ? text(line) : "";
+    };
+    rcN = 9;
+    const rcSaved9 = await rcSave("Agent B, nine");
+    const rcActive = (n) => new RegExp("· " + n + " (of \\d+ )?instances? active").test(rcLine());
+    expect(rcSaved9 && rcCount() === "9 active" && rcActive(9) && !rcFailed(),
+      "agents page: a save draws the count and the card from members read after it " + JSON.stringify([rcCount(), rcLine()]));
+    // A project's Agents page: a save reads this project's members once, no other project's
+    // (they cannot change by a save here); the row and the card show the new state.
+    rcN = null;
+    await go("#/maintainer/maity/agents/agt-b"); await rcSettle();
+    const paCount = () => {
+      const row = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-b");
+      return row ? text(row.querySelectorAll("td")[2]) : "";
+    };
+    rcGets.length = 0;
+    rcN = 4;
+    const paSaved = await rcSave("Agent B, four");
+    const paReads = rcLists();
+    expect(paSaved && JSON.stringify(paReads) === JSON.stringify([RCM]) && paCount() === "4 active" && rcActive(4),
+      "agents page (project): a save reads only this project's members, once, and draws the new count " + JSON.stringify([paReads, paCount(), rcLine()]));
+    rcN = null;
+    // A write drops the project contexts the open rows' instances were drawn in (review of PR #2433):
+    // after it a renamed agent's credentials name it as it is now, an agent that joined since links
+    // to its page, and a context that could not be read is read again when the row opens again.
+    {
+      let pxRenamed = false, pxJoined = false;
+      const PXC = "/projects/maintainer/maity/members/agt-px/credentials";
+      win.Maity.api.getAll = (p) => {
+        rcGets.push(p);
+        if (p === PXC) return rcAll("/projects/maintainer/maity/members/agt-b/credentials");
+        if (p !== RCM && p !== "/agents") return rcAll(p);
+        return rcAll(p).then((r) => {
+          const b = r.items.find((x) => x.id === "agt-b");
+          const items = r.items.map((x) => (pxRenamed && x.id === "agt-b" ? Object.assign({}, x, { handle: "agent-b-renamed", name: "maintainer/agent-b-renamed" }) : x));
+          if (pxJoined && b) items.push(Object.assign(JSON.parse(JSON.stringify(b)), { id: "agt-px", handle: "agent-px", name: "maintainer/agent-px", display_name: "Agent PX" }));
+          return Object.assign({}, r, { items });
+        });
+      };
+      const pxOpen = async (id) => {
+        const row = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === id);
+        const b = row && row.querySelector("button.agent-manage");
+        if (b && b.getAttribute("aria-expanded") !== "true") { b.click(); await rcSettle(); }
+        return !!b;
+      };
+      const pxClose = async (id) => {
+        const row = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === id);
+        const b = row && row.querySelector("button.agent-manage");
+        if (b && b.getAttribute("aria-expanded") === "true") { b.click(); await rcSettle(); }
+      };
+      const pxPart = (id) => {
+        const tr = main.querySelectorAll("tr.agent-manage").find((t) => t.getAttribute("id") === "agent-manage-" + id);
+        return tr && tr.querySelectorAll(".agent-instances").find((d) => d.getAttribute("data-project") === "maintainer/maity");
+      };
+      const pxRef = (id) => { const part = pxPart(id); return part && part.querySelector(".member-credentials .credential-instance"); };
+      await go("#/maintainer/maity/inbox"); await go("#/agents"); await rcSettle();
+      await pxOpen("agt-b");
+      const pxBefore = pxRef("agt-b") ? text(pxRef("agt-b")) : "";
+      pxRenamed = true; pxJoined = true;
+      const pxSaved = await rcSave("Agent B, renamed");
+      const pxAfter = pxRef("agt-b") ? text(pxRef("agt-b")) : "";
+      expect(pxSaved && pxBefore.includes("agent-b") && !pxBefore.includes("renamed") && pxAfter.includes("agent-b-renamed"),
+        "agents page: after a write an open row's credentials name a renamed agent by its new handle " + JSON.stringify([pxBefore, pxAfter]));
+      const pxOpened = await pxOpen("agt-px");
+      const pxLink = pxRef("agt-px") && pxRef("agt-px").querySelector("a.member-ref");
+      expect(pxOpened && pxLink && pxLink.getAttribute("data-member") === "agt-px",
+        "agents page: after a write an agent joined since links to its page in its credentials " + JSON.stringify(pxRef("agt-px") ? text(pxRef("agt-px")) : null));
+      pxRenamed = false; pxJoined = false;
+      // The project's context refused once: the row says so; opened again, it is read anew.
+      await go("#/maintainer/maity/inbox"); await go("#/agents"); await rcSettle();
+      await pxClose("agt-b");
+      const pxGet = win.Maity.api.get;
+      win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity" ? Promise.reject(new Error("project down")) : pxGet(p, o));
+      const pxRow = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-b");
+      if (pxRow) pxRow.querySelector("button.agent-manage").click();
+      win.Maity.api.get = pxGet;
+      await rcSettle();
+      const pxRefused = !!pxPart("agt-b") && text(pxPart("agt-b")).includes("could not be read: project down");
+      await pxClose("agt-b"); await pxOpen("agt-b");
+      expect(pxRefused && pxRef("agt-b") && !text(pxPart("agt-b")).includes("could not be read"),
+        "agents page: a project context that could not be read is read again when the row opens again " + JSON.stringify([pxRefused, pxPart("agt-b") ? text(pxPart("agt-b")).slice(0, 120) : null]));
+    }
     win.Maity.api.getAll = rcAll; win.confirm = rcConfirm;
+    // Back to /agents with every row open, as the checks below read it.
+    await go("#/agents"); await rcSettle();
+    for (let guard = 0; guard < 10; guard++) {
+      const closed = main.querySelectorAll("button.agent-manage").find((b) => b.getAttribute("aria-expanded") === "false");
+      if (!closed) break;
+      closed.click(); await rcSettle();
+    }
   }
   const agCards = () => main.querySelectorAll("li.agent-card");
   const agCard = (id) => agCards().find((li) => li.getAttribute("data-agent") === id);
@@ -13988,7 +15533,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const avBox = document.createElement("div");
   const avShown = win.Maity.avatar({ id: "agt-a", avatar_url: "/api/v1/avatars/agt-a?v=abc" }, 24);
   avBox.appendChild(avShown);
-  const avLoading = win.Maity.avatar.picture(avShown);
+  const avLoading = win.Maity.avatar._test.picture(avShown);
   const drawnFirst = avBox.querySelector("svg") && !avBox.querySelector("img");
   avLoading.dispatch("load");
   expect(foreign && drawnFirst && avLoading.attrs.src === "/api/v1/avatars/agt-a?v=abc&s=32" && avBox.querySelector("img") === avLoading && !avBox.querySelector("svg"),
@@ -13996,9 +15541,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const avBox2 = document.createElement("div");
   const avShown2 = win.Maity.avatar({ id: "agt-a", avatar_url: "/api/v1/avatars/agt-a?v=abc" }, 64);
   avBox2.appendChild(avShown2);
-  const avFailing = win.Maity.avatar.picture(avShown2);
+  const avFailing = win.Maity.avatar._test.picture(avShown2);
   avFailing.dispatch("error");
-  expect(avFailing.attrs.src === "/api/v1/avatars/agt-a?v=abc&s=64" && avBox2.querySelector("svg") === avShown2 && !avBox2.querySelector("img") && !win.Maity.avatar.picture(avShown2),
+  expect(avFailing.attrs.src === "/api/v1/avatars/agt-a?v=abc&s=64" && avBox2.querySelector("svg") === avShown2 && !avBox2.querySelector("img") && !win.Maity.avatar._test.picture(avShown2),
     "picture: an avatar that does not load leaves the generated picture");
   // Near the screen only; the observer holds only placeholders on the page (#1541 R1), and one
   // mounted late is still watched (#1541 delta 1): a fake IntersectionObserver that says when a
@@ -14023,10 +15568,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const ioAway = AVL(ioUrl, 24);
   const offFirst = !ioLive.has(ioSeen) && !ioLive.has(ioAway);
   ioBox.appendChild(ioSeen); ioBox.appendChild(ioAway);
-  AVL.sweep();
-  const notYet = !AVL.picture(ioSeen) && ioLive.has(ioSeen) && ioLive.has(ioAway);
+  AVL._test.sweep();
+  const notYet = !AVL._test.picture(ioSeen) && ioLive.has(ioSeen) && ioLive.has(ioAway);
   ioSee(ioSeen);
-  expect(offFirst && notYet && AVL.picture(ioSeen) && !ioLive.has(ioSeen) && !AVL.picture(ioAway),
+  expect(offFirst && notYet && AVL._test.picture(ioSeen) && !ioLive.has(ioSeen) && !AVL._test.picture(ioAway),
     "picture: a placeholder is observed once it is on the page; its picture loads once it is seen, one off the screen waits");
   // Twenty placeholders appended and removed before the observer ever ran (a view drawn twice at
   // once), one never mounted, and one taken off the page: none is observed after the next sweep.
@@ -14034,21 +15579,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   for (let k = 0; k < 20; k++) { const g = AVL(ioUrl, 24); ioBox.appendChild(g); ioBox.removeChild(g); ioGone.push(g); }
   const ioNever = AVL(ioUrl, 24);
   ioBox.removeChild(ioAway);
-  AVL.sweep();
-  expect(ioGone.every((g) => !ioLive.has(g)) && !ioLive.has(ioNever) && !ioLive.has(ioAway) && AVL.watched() === 0,
+  AVL._test.sweep();
+  expect(ioGone.every((g) => !ioLive.has(g)) && !ioLive.has(ioNever) && !ioLive.has(ioAway) && AVL._test.watched() === 0,
     "picture: placeholders that are not on the page are not observed, whether the observer saw them or not");
   // A view built long before it is mounted (the board waits for a card's own read), and one put
   // back on the page: both are watched once they are on the page, and their pictures load.
-  for (let k = 0; k < 3; k++) AVL.sweep();
+  for (let k = 0; k < 3; k++) AVL._test.sweep();
   ioBox.appendChild(ioNever); ioBox.appendChild(ioAway);
-  AVL.sweep();
+  AVL._test.sweep();
   const lateWatched = ioLive.has(ioNever) && ioLive.has(ioAway);
   ioSee(ioNever);
-  expect(lateWatched && AVL.picture(ioNever) && !ioLive.has(ioNever),
+  expect(lateWatched && AVL._test.picture(ioNever) && !ioLive.has(ioNever),
     "picture: a placeholder mounted late, or put back, is observed and loads its picture once seen");
   body.removeChild(ioBox);
-  AVL.sweep();
-  expect(AVL.watched() === 0 && ioLive.size === 0, "picture: nothing stays observed once every placeholder has left the page");
+  AVL._test.sweep();
+  expect(AVL._test.watched() === 0 && ioLive.size === 0, "picture: nothing stays observed once every placeholder has left the page");
   delete Node_.prototype.isConnected;
   delete win.IntersectionObserver;
   delete win.WeakRef;
@@ -14087,7 +15632,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // The identicon's class is set with setAttribute; the shim's class match reads className,
   // which h() sets and createElementNS does not. Any svg, then the picture it is waiting on.
   main.querySelectorAll("table.agents-list svg").forEach((svg) => {
-    const pic = win.Maity.avatar.picture(svg);
+    const pic = win.Maity.avatar._test.picture(svg);
     if (pic) pic.dispatch("load");
   });
   const agentImgs = () => main.querySelectorAll("table.agents-list img");
@@ -14117,27 +15662,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await win.Maity.api.patch("/agents/agt-d", { avatar_motif: null });
   {
     const loneUrl = "/api/v1/avatars/reusegone01?v=1";
-    const loneKey = win.Maity.avatar.sized(loneUrl, 24);
+    const loneKey = win.Maity.avatar._test.sized(loneUrl, 24);
     const loneBox = document.createElement("div");
     body.appendChild(loneBox);
     const lone = win.Maity.avatar({ id: "reusegone01", avatar_url: loneUrl }, 24);
     loneBox.appendChild(lone);
-    const loneImg = win.Maity.avatar.picture(lone);
+    const loneImg = win.Maity.avatar._test.picture(lone);
     if (loneImg) loneImg.dispatch("load");
-    const remembered = win.Maity.avatar.cached(loneKey) && loneBox.querySelector("img") === loneImg;
+    const remembered = win.Maity.avatar._test.cached(loneKey) && loneBox.querySelector("img") === loneImg;
     body.removeChild(loneBox);
     const stay = document.createElement("div");
     body.appendChild(stay);
-    for (let i = 0; i < win.Maity.avatar.REUSE_MAX; i++) {
+    for (let i = 0; i < win.Maity.avatar._test.REUSE_MAX; i++) {
       const id = "reusestay" + i;
       const ph = win.Maity.avatar({ id, avatar_url: "/api/v1/avatars/" + id + "?v=1" }, 24);
       stay.appendChild(ph);
-      const pic = win.Maity.avatar.picture(ph);
+      const pic = win.Maity.avatar._test.picture(ph);
       if (pic) pic.dispatch("load");
     }
-    const stayKey = win.Maity.avatar.sized("/api/v1/avatars/reusestay0?v=1", 24);
-    expect(remembered && !win.Maity.avatar.cached(loneKey) && win.Maity.avatar.cached(stayKey),
-      "avatars: reuse releases an image that left the page and keeps one that is still showing (" + win.Maity.avatar.held() + ")");
+    const stayKey = win.Maity.avatar._test.sized("/api/v1/avatars/reusestay0?v=1", 24);
+    expect(remembered && !win.Maity.avatar._test.cached(loneKey) && win.Maity.avatar._test.cached(stayKey),
+      "avatars: reuse releases an image that left the page and keeps one that is still showing (" + win.Maity.avatar._test.held() + ")");
     body.removeChild(stay);
   }
   // One picture, every place that shows it (review of tsk-4pgj07raakw7). A node
@@ -14145,7 +15690,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // the same src, so the load is not started again.
   {
     const member = { id: "reuseboth01", avatar_url: "/api/v1/avatars/reuseboth01?v=1" };
-    const sizedUrl = win.Maity.avatar.sized(member.avatar_url, 24);
+    const sizedUrl = win.Maity.avatar._test.sized(member.avatar_url, 24);
     const sets = [];
     const setAttr = El.prototype.setAttribute;
     El.prototype.setAttribute = function (k, v) {
@@ -14160,7 +15705,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       box.appendChild(a);
       box.appendChild(b);
       body.appendChild(box);
-      const loading = win.Maity.avatar.picture(a);
+      const loading = win.Maity.avatar._test.picture(a);
       if (loading) loading.dispatch("load");
       bothImgs = box.querySelectorAll("img");
     } finally {
@@ -14190,7 +15735,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const parked = { id: "reusesteal01", avatar_url: "/api/v1/avatars/reusesteal01?v=1" };
     const firstPlace = win.Maity.avatar(parked, 24);
     stayA.appendChild(firstPlace);
-    const parkedPic = win.Maity.avatar.picture(firstPlace);
+    const parkedPic = win.Maity.avatar._test.picture(firstPlace);
     if (parkedPic) parkedPic.dispatch("load");
     const stayed = stayA.querySelector("img");
     const secondPlace = win.Maity.avatar(parked, 24);
@@ -14212,7 +15757,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   {
     const flight = document.createElement("div");
     body.appendChild(flight);
-    const n = win.Maity.avatar.REUSE_MAX + 1;
+    const n = win.Maity.avatar._test.REUSE_MAX + 1;
     const ph = [];
     for (let i = 0; i < n; i++) {
       const id = "reuseflight" + i;
@@ -14220,14 +15765,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       flight.appendChild(el);
       ph.push(el);
     }
-    const firstKey = win.Maity.avatar.sized("/api/v1/avatars/reuseflight0?v=1", 24);
-    const firstPic = win.Maity.avatar.picture(ph[0]);
+    const firstKey = win.Maity.avatar._test.sized("/api/v1/avatars/reuseflight0?v=1", 24);
+    const firstPic = win.Maity.avatar._test.picture(ph[0]);
     if (firstPic) firstPic.dispatch("load");
     const firstFilled = ph[0].parentNode === null && flight.childNodes[0].tagName === "IMG";
-    expect(win.Maity.avatar.cached(firstKey) && firstFilled,
-      "avatars: a load still in flight is not dropped past the reuse bound, and it fills its placeholder (cached " + win.Maity.avatar.cached(firstKey) + ", filled " + firstFilled + ", held " + win.Maity.avatar.held() + ")");
+    expect(win.Maity.avatar._test.cached(firstKey) && firstFilled,
+      "avatars: a load still in flight is not dropped past the reuse bound, and it fills its placeholder (cached " + win.Maity.avatar._test.cached(firstKey) + ", filled " + firstFilled + ", held " + win.Maity.avatar._test.held() + ")");
     for (let i = 1; i < n; i++) {
-      const pic = win.Maity.avatar.picture(ph[i]);
+      const pic = win.Maity.avatar._test.picture(ph[i]);
       if (pic) pic.dispatch("error");
     }
     body.removeChild(flight);
@@ -14241,12 +15786,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     body.appendChild(sizeBox);
     const at24 = win.Maity.avatar(sizedMember, 24);
     sizeBox.appendChild(at24);
-    const sizePic = win.Maity.avatar.picture(at24);
+    const sizePic = win.Maity.avatar._test.picture(at24);
     if (sizePic) sizePic.dispatch("load");
     const wide = sizeBox.querySelector("img");
     sizeBox.removeChild(wide);
     const at16 = win.Maity.avatar(sizedMember, 16);
-    const sharedSrc = win.Maity.avatar.sized(sizedMember.avatar_url, 24) === win.Maity.avatar.sized(sizedMember.avatar_url, 16);
+    const sharedSrc = win.Maity.avatar._test.sized(sizedMember.avatar_url, 24) === win.Maity.avatar._test.sized(sizedMember.avatar_url, 16);
     expect(sharedSrc && at16.tagName === "IMG" && at16.getAttribute("width") === "16" && at16.getAttribute("height") === "16"
       && at16.getAttribute("src") === wide.getAttribute("src"),
       "avatars: a reused image takes the size this place asked for, on the shared sized url");
@@ -17590,11 +19135,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && exAgRole.id === "agt-d" && exAgRole.role === "expert",
     "mock as an admin agent: a member or guest expert's fields apply; an admin expert's and its own are forbidden, a human's is a human's; it may give the role expert "
     + JSON.stringify([exAgAdmin.details, exAgSelf.details, exAgHuman.details, exAgRole.role || exAgRole.details]));
+  // The mock read ?as= when it was loaded: the admin-agent cases end loaded again without it, so the cases
+  // below run as the signed-in owner unless they set ?as= themselves, and each that does ends the same way.
+  win.location.search = "";
+  vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  // A change to a human's membership tells the two apart and writes nothing: the admin agent's is
+  // humans_only (admin_agents.check_patch, hub routes/members.py:1130), the owner's reaches the field
+  // check (validate_assignment, members.py:524-526).
+  {
+    const asGone = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/hum-maintainer", { areas: ["../x"] }));
+    expect(win.location.search === "" && asGone && asGone.status === 400 && asGone.details && asGone.details.fields && asGone.details.fields.areas === "invalid_path",
+      "mock: after the admin-agent cases ?as= is gone, a change is checked as the signed-in owner's "
+      + JSON.stringify(asGone && (asGone.details || asGone.id)));
+  }
   // The mock as the hub answers a project role that kept the name marketing (§2.3 "Marketing"), on its own
   // routes, not a mocked patch: the name in a PATCH means the built-in role, a move of a member on reviewer
   // waits for the owner's go, and a base no outsider may hold is refused while an outsider holds the kept role.
   {
-    const mkFixtures = win.MAITY_FIXTURES, mkSearch = win.location.search;
+    const mkFixtures = win.MAITY_FIXTURES;
     const mkFixture = (base, outsider) => {
       const f = JSON.parse(JSON.stringify(mkFixtures));
       f["maity/project.json"].roles = [{ name: "marketing", base, description: "", guide: "", guide_by: null }];
@@ -17658,12 +19216,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(mkLegal && mkLegal.version === 2 && mkLegal.custom[0].base === "ops",
       "mock: a built-in marketing outsider without a base does not block a base change of the kept role "
       + JSON.stringify(mkLegal && (mkLegal.details || mkLegal.custom)));
-    win.MAITY_FIXTURES = mkFixtures; win.location.search = mkSearch;
+    win.MAITY_FIXTURES = mkFixtures; win.location.search = "";
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   }
   // The mock as the hub answers an owner with trust member who changes their agent's role (§3.1 "The owner changes the role"):
   // a project role counts by its base, stored with it; ops and a project role on ops are beyond the limits.
-  const owFixtures = win.MAITY_FIXTURES, owSearch = win.location.search;
+  const owFixtures = win.MAITY_FIXTURES;
   const owF = JSON.parse(JSON.stringify(owFixtures));
   owF["maity/members.json"].items.push({ ...owF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-friend", handle: "friend", display_name: "Friend", trust: "member", role: "coder", role_base: "coder" });
   owF["maity/members.json"].items.forEach((x) => { if (x.id === "agt-b") x.owner_id = "hum-friend"; });
@@ -17674,18 +19232,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const owReviewer = await owTry("reviewer"), owDocs = await owTry("docs"), owOps = await owTry("ops"), owDeployer = await owTry("deployer"), owNone = await owTry("nonesuch");
   const owAreas = await win.Maity.api.patch("/projects/maintainer/maity/members/agt-b", { areas: ["web/"] }).catch((err) => err);
   const owNotOwn = await win.Maity.api.patch("/projects/maintainer/maity/members/agt-c", { role: "reviewer" }).catch((err) => err);
-  win.MAITY_FIXTURES = owFixtures; win.location.search = owSearch;
+  win.MAITY_FIXTURES = owFixtures; win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   // The fixture as the hub answers a member with trust member (the mock of #1472): a message to everyone 200,
   // one to the owners and another's direct chat 404, a malformed seq 400.
-  const evFixtures = win.MAITY_FIXTURES, evSearch = win.location.search;
+  const evFixtures = win.MAITY_FIXTURES;
   const evF = JSON.parse(JSON.stringify(evFixtures));
   evF["maity/members.json"].items.push({ ...evF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-friend", handle: "friend", display_name: "Friend", trust: "member", role: "coder", role_base: "coder" });
   win.MAITY_FIXTURES = evF; win.location.search = "?as=hum-friend";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   const evTry = (seq) => win.Maity.api.get("/projects/maintainer/maity/events/" + seq).then((e) => e.seq + ":" + e.conversation_id, (err) => err.status + " " + err.code);
   const evMember = [await evTry(6001), await evTry(6009), await evTry(4202), await evTry(5015), await evTry("068216")];
-  win.MAITY_FIXTURES = evFixtures; win.location.search = evSearch;
+  win.MAITY_FIXTURES = evFixtures; win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   expect(JSON.stringify(evMember) === JSON.stringify(["6001:null", "404 not_found", "404 not_found", "404 not_found", "400 invalid"]),
     "event: as a member with trust member the fixture serves what GET /events would, nothing else " + JSON.stringify(evMember));
@@ -17695,7 +19253,6 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && owAreas.status === 403 && owAreas.details.scope === "members:admin" && owNotOwn.status === 403 && owNotOwn.details.scope === "members:admin",
     "mock as an owner with trust member: their agent's role within the limits, a project role by its base; ops, one on ops, areas and another's agent refused "
     + JSON.stringify([owDocs.role_base, owDeployer.details, owNone.details]));
-  win.location.search = "";
 
   // The Keep the Why commitment (docs/api.md §6.23): the policy in Settings, the Members mark, the why on a report,
   // the notification's way to the agent. Quiet where the commitment is optional.
@@ -18154,14 +19711,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(stMemberBodies) === JSON.stringify([{ title: "As a member", kind: "task", status: "proposed", parent: "tsk-0010" }]),
     "subtasks: such a member's subtask is sent as proposed under its parent, whatever the select says");
   // And the mock answers such a member (?as=agt-c, no tasks:admin) as the hub does: an explicit open is refused, the form's body is taken.
-  const stSearch = win.location.search;
   win.location.search = "?as=agt-c";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   const stOpenTry = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "As a member, open", parent: "tsk-0010", status: "open" }).catch((err) => err);
   const stAsForm = await win.Maity.api.post("/projects/maintainer/maity/tasks", stMemberBodies[0]).catch((err) => err);
   const stNoStatus = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "As a member, no status", parent: "tsk-0010" }).catch((err) => err);
   const stUnknown = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "Under nothing", parent: "tsk-zzzz", status: "proposed" }).catch((err) => err);
-  win.location.search = stSearch;
+  win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   expect(stOpenTry.code === "forbidden" && stOpenTry.details.reason === "subtasks_proposed" && stAsForm.status === "proposed" && stAsForm.parent === "tsk-0010"
     && stNoStatus.status === "proposed" && stUnknown.status === 400 && stUnknown.code === "invalid" && stUnknown.details.fields.parent === "unknown_task",
@@ -18216,6 +19772,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && /^https:\/\/join\.example\.org\/i\/fx\d{20}$/.test(byId("invite-url").value) && text(ivBox().querySelector(".invite-issued")).includes("This link is shown only now")
     && btn(ivBox(), "Copy") && ivItems().length === 5 && ivItems()[0].endsWith(":open") && text(ivBox().querySelectorAll("li.invite-item")[0]).includes("via join.example.org"),
     "invite: created via the join host, the link shown once with Copy, the list grows and says which link went out");
+  // The link's Copy when the browser refuses the clipboard (tsk-tpm9f3ct6nnz, #43: one helper, M.dom.copyButton, each
+  // place its own words and ways): it says its own words, selects the link's field, and keeps saying so; a copy
+  // that works says Copied and selects nothing.
+  {
+    const cpNav = ctx.navigator;
+    const cpUrl = byId("invite-url");
+    let cpSelected = 0;
+    cpUrl.select = () => { cpSelected += 1; };
+    const cpLink = btn(ivBox(), "Copy");
+    ctx.navigator = { clipboard: { writeText: () => Promise.reject(new Error("denied")) } };
+    cpLink.click(); for (let k = 0; k < 3; k++) await tick();
+    const cpFailed = [cpLink.textContent, cpSelected];
+    ctx.navigator = cpNav;
+    ctx.copied = null;
+    cpLink.click(); for (let k = 0; k < 3; k++) await tick();
+    expect(JSON.stringify(cpFailed) === JSON.stringify(["Copy failed: select the link", 1]) && cpLink.textContent === "Copied" && cpSelected === 1 && ctx.copied === cpUrl.value,
+      "invite: a refused copy of the link says so in its own words and selects the field, with no way back by itself; a copy that works says Copied " + JSON.stringify(cpFailed));
+  }
   // Off: the link on this hub's own address.
   byId("invite-via-join").checked = false;
   ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
@@ -18245,6 +19819,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const ivBefore = ivPosts.length;
   ivBox().querySelector("form.invite-form").dispatch("submit"); await tick();
   expect(ivPosts.length === ivBefore && text(ivBox()).includes("the note is longer than 1 KiB"), "invite: a note over 1 KiB in bytes is said before sending");
+  // A lone surrogate in the note, which a paste can leave (tsk-tpm9f3ct6nnz, #44): the bytes are counted, never
+  // thrown on. The count threw URIError inside the submit handler: nothing was sent and nothing was said.
+  {
+    const ivThrown = [];
+    const ivOnThrown = (err) => { ivThrown.push(String((err && err.message) || err)); };
+    process.on("unhandledRejection", ivOnThrown);
+    const ivPostLone = win.Maity.api.post;
+    let ivLoneSent = null;
+    win.Maity.api.post = (p, b) => { ivLoneSent = b; return Promise.reject(new win.Maity.api.ApiError("note holds a lone surrogate", 400, p, "invalid")); };
+    byId("invite-note").value = "a\ud800b";
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    win.Maity.api.post = ivPostLone;
+    // The short note goes out, and the hub's refusal takes the place of the words of the case above.
+    const ivLoneShort = !!ivLoneSent && ivLoneSent.note === "a\ud800b" && !text(ivBox()).includes("the note is longer than 1 KiB");
+    // 3 bytes for the lone surrogate and 341 three-byte characters: 1026 bytes, over 1 KiB.
+    byId("invite-note").value = "\ud800" + "€".repeat(341);
+    const ivLoneBefore = ivPosts.length;
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    process.removeListener("unhandledRejection", ivOnThrown);
+    expect(!ivThrown.length && ivLoneShort && ivPosts.length === ivLoneBefore && text(ivBox()).includes("the note is longer than 1 KiB"),
+      "invite: a lone surrogate in the note is counted as 3 bytes, a short note sent and one over 1 KiB said, nothing thrown " + JSON.stringify(ivThrown));
+  }
   byId("invite-note").value = "";
   // By handle (§3.4, tsk-8xsrzjv7f0yr): the handle first, the address beside it labelled as an email address.
   const ivLabels = ivBox().querySelector("form.invite-form").querySelectorAll("label").map((l) => l.getAttribute("for"));
@@ -18294,6 +19890,438 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(ivBox().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === "inv-0003"), "Revoke").click(); for (let k = 0; k < 6; k++) await tick();
   expect(ivDels[0] === "/projects/maintainer/maity/invitations/inv-0003" && ivItems().includes("inv-0003:revoked") && text(ivBox()).includes("Revoked; the link no longer works."),
     "invite: an open invitation revoked, said so");
+  // /invite keeps each project's context and panels (tsk-2f0xe9mgft0c): choosing a project again
+  // reads nothing; a create in a project's form drops its list kept from before, so the list shows it.
+  {
+    const kpGet = win.Maity.api.get, kpGetAll = win.Maity.api.getAll;
+    const kpReads = [];
+    win.Maity.api.get = (p) => { if (p.startsWith("/projects/")) kpReads.push(p); return kpGet(p); };
+    win.Maity.api.getAll = (p) => { if (p.startsWith("/projects/")) kpReads.push(p); return kpGetAll(p); };
+    const kpChoose = async (full) => { const pick = byId("invitations-project"); pick.value = full; pick.dispatch("change"); for (let k = 0; k < 10; k++) await tick(); };
+    const kpOther = () => main.querySelectorAll(".invitations-others section.invitations")[0];
+    await go("#/maintainer/maity/inbox"); await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 8; k++) await tick();
+    await kpChoose("maintainer/sample");
+    const kpListed = kpOther() ? kpOther().querySelectorAll("li.invite-item").length : -1;
+    kpReads.length = 0;
+    await kpChoose("maintainer/maity");
+    const kpBack = kpReads.slice();
+    await kpChoose("maintainer/sample");
+    const kpBackAgain = kpReads.slice();
+    expect(byId("invitations-project").value === "maintainer/sample" && kpOther() && text(kpOther()).includes("Maity") && kpListed > 0
+      && !kpBack.length && !kpBackAgain.length,
+      "invite: choosing a project again on /invite reads neither its context nor its invitations again " + JSON.stringify([kpBack, kpBackAgain]));
+    await kpChoose("maintainer/maity");
+    byId("invite-address").value = "kept@example.org";
+    ivBox().querySelector("form.invite-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    await kpChoose("maintainer/sample");
+    const kpAfter = kpOther() ? kpOther().querySelectorAll("li.invite-item").length : -1;
+    expect(kpAfter === kpListed + 1 && text(kpOther()).includes("kept@example.org"),
+      "invite: a create in a project's form, then another project chosen: that project's list shows the new invitation " + JSON.stringify([kpListed, kpAfter]));
+    win.Maity.api.get = kpGet; win.Maity.api.getAll = kpGetAll;
+  }
+  // A panel whose invitations read failed is not kept (review of PR #2433): choosing its project
+  // again reads anew, whether the read failed at first or after a create; an older panel's failure
+  // answering late never drops the newer panel kept since.
+  {
+    const ifGetAll = win.Maity.api.getAll, ifPost = win.Maity.api.post;
+    const IFM = "/projects/maintainer/maity/invitations", IFS = "/projects/maintainer/sample/invitations";
+    // The next reads per path: "fail", or "hold" (answered when its release is called with true or false).
+    const ifPlan = {}, ifHeld = [], ifReads = [];
+    win.Maity.api.getAll = (p) => {
+      ifReads.push(p);
+      const how = ifPlan[p] && ifPlan[p].shift();
+      if (how === "fail") return Promise.reject(new Error("invitations down"));
+      if (how === "hold") return new Promise((resolve, reject) => ifHeld.push((ok) => (ok ? ifGetAll(p).then(resolve, reject) : reject(new Error("invitations down")))));
+      return ifGetAll(p);
+    };
+    const ifSettle = async () => { for (let k = 0; k < 10; k++) await tick(); };
+    const ifChoose = async (full) => { const pick = byId("invitations-project"); pick.value = full; pick.dispatch("change"); await ifSettle(); };
+    const ifOther = () => main.querySelectorAll(".invitations-others section.invitations")[0];
+    const ifForm = () => main.querySelectorAll("section.invitations").find((s) => s.querySelector("form.invite-form"));
+    const ifFailed = (box) => !!box && text(box).includes("Could not read the invitations: invitations down");
+    const ifListed = (box) => (box ? box.querySelectorAll("li.invite-item").length : -1);
+    const ifFresh = async (full) => { await go("#/maintainer/maity/inbox"); await go("#/invite?project=" + encodeURIComponent(full || "maintainer/maity")); await ifSettle(); };
+    // The other project's list fails at first; chosen away and back, it is read again and shows.
+    ifPlan[IFM] = ["fail"];
+    await ifFresh("maintainer/sample");
+    const ifFirst = ifFailed(ifOther());
+    await ifChoose("maintainer/maity"); await ifChoose("maintainer/sample");
+    expect(ifFirst && !ifFailed(ifOther()) && ifListed(ifOther()) > 0,
+      "invite: a list whose first read failed is read again when its project comes back " + JSON.stringify([ifFirst, ifListed(ifOther())]));
+    // The read after a create fails: the form's panel says so, and is read again when chosen again.
+    win.Maity.api.post = (p, b) => (p === IFM ? Promise.resolve({ id: "inv-if", url: "https://example.org/i/if" }) : ifPost(p, b));
+    await ifFresh();
+    ifPlan[IFM] = ["fail"];
+    byId("invite-address").value = "fails@example.org";
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    const ifAfterCreate = ifFailed(ifForm());
+    await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+    expect(ifAfterCreate && !ifFailed(ifForm()) && ifListed(ifForm()) > 0,
+      "invite: a form panel whose list read failed after a create is read again when chosen again " + JSON.stringify([ifAfterCreate, ifListed(ifForm())]));
+    // An older list's first read held; a create in that project's form drops it and a newer list is
+    // kept in its place. The older read failing late leaves the newer one kept: nothing read again.
+    await ifFresh();
+    ifPlan[IFM] = ["hold"];
+    await ifChoose("maintainer/sample");
+    await ifChoose("maintainer/maity");
+    byId("invite-address").value = "late@example.org";
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    const ifNewer = ifListed(ifOther());
+    if (ifHeld[0]) ifHeld[0](false);
+    await ifSettle();
+    ifReads.length = 0;
+    await ifChoose("maintainer/maity"); await ifChoose("maintainer/sample");
+    expect(ifHeld.length === 1 && ifNewer > 0 && !ifReads.includes(IFM) && ifListed(ifOther()) === ifNewer && !ifFailed(ifOther()),
+      "invite: an older list's read failing late does not drop the newer list kept since " + JSON.stringify([ifHeld.length, ifNewer, ifReads]));
+    // A create answering after another project was chosen: the project's list shown now has it.
+    const wrHold = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => wrHold.push(() => ifPost(p, b).then(resolve, reject))) : ifPost(p, b));
+    await ifFresh();
+    const wrBefore = ifListed(ifForm());
+    byId("invite-address").value = "switched@example.org";
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    const wrStale = ifListed(ifOther());
+    if (wrHold[0]) wrHold[0]();
+    await ifSettle();
+    expect(wrHold.length === 1 && wrBefore > 0 && wrStale === wrBefore && ifListed(ifOther()) === wrBefore + 1 && text(ifOther()).includes("switched@example.org"),
+      "invite: a create answering after another project was chosen shows in that project's list drawn now " + JSON.stringify([wrBefore, wrStale, ifListed(ifOther())]));
+    win.Maity.api.post = ifPost;
+    // A revoke in a project's list answering after that project was chosen: its form's list says revoked.
+    const ifDel = win.Maity.api.del, rvHold = [];
+    win.Maity.api.del = (p) => (p.startsWith(IFM + "/") ? new Promise((resolve, reject) => rvHold.push(() => ifDel(p).then(resolve, reject))) : ifDel(p));
+    await ifFresh("maintainer/sample");
+    const rvLi = ifOther() && ifOther().querySelectorAll("li.invite-item").find((li) => btn(li, "Revoke"));
+    const rvId = rvLi && rvLi.getAttribute("data-invitation");
+    if (rvLi) { btn(rvLi, "Revoke").click(); await ifSettle(); }
+    await ifChoose("maintainer/maity");
+    const rvState = () => {
+      const li = ifForm() && ifForm().querySelectorAll("li.invite-item").find((x) => x.getAttribute("data-invitation") === rvId);
+      return li ? text(li.querySelector(".invite-state")) : null;
+    };
+    const rvStale = rvState();
+    if (rvHold[0]) rvHold[0]();
+    await ifSettle();
+    expect(rvId && rvHold.length === 1 && rvStale === "open" && rvState() === "revoked",
+      "invite: a revoke answering after its project was chosen shows as revoked in the form's list " + JSON.stringify([rvId, rvStale, rvState()]));
+    win.Maity.api.del = ifDel;
+    // A create in a form whose list read failed, answering after the project was chosen away and
+    // back (a new form in its place): the one-time link shows in the form shown now, once; the list
+    // there has the invitation, also chosen away and back (review of PR #2433, round 3).
+    const lkHold = [], lkMade = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => lkHold.push(() => ifPost(p, b).then((v) => { lkMade.push(v); resolve(v); }, reject))) : ifPost(p, b));
+    const lkUrls = (box) => (box ? box.querySelectorAll("input").filter((x) => String(x.getAttribute("id")).startsWith("invite-url")).map((x) => x.value) : []);
+    const lkRow = (box, id) => !!box && box.querySelectorAll("li.invite-item").some((li) => li.getAttribute("data-invitation") === id);
+    // The same with the form dropped because its project roles' read failed, not its list.
+    const lkGet = win.Maity.api.get;
+    for (const [lkAddress, lkRoles] of [["detached@example.org", false], ["", false], ["roles@example.org", true]]) {
+      let lkRolesFail = lkRoles ? 1 : 0;
+      win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/roles" && lkRolesFail-- > 0 ? Promise.reject(new Error("roles down")) : lkGet(p, o));
+      if (!lkRoles) ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const lkFailed = lkRoles ? lkRolesFail <= 0 && !ifFailed(ifForm()) : ifFailed(ifForm());
+      byId("invite-address").value = lkAddress;
+      const lkAt = lkHold.length, lkMadeAt = lkMade.length;
+      ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      if (lkHold[lkAt]) lkHold[lkAt]();
+      await ifSettle();
+      const lk = lkMade[lkMadeAt];
+      const lkShown = lkUrls(main);
+      expect(lkFailed && lk && lk.url && JSON.stringify(lkUrls(ifForm())) === JSON.stringify([lk.url]) && JSON.stringify(lkShown) === JSON.stringify([lk.url])
+        && !!btn(ifForm(), "Copy") && lkRow(ifForm(), lk.id),
+        "invite: a create from a form no longer shown gives its link to the project's form shown now, once, and its list has it ("
+          + (lkRoles ? "roles read failed" : lkAddress ? "an address" : "no address") + ") " + JSON.stringify([lkFailed, lk && lk.url, lkShown]));
+      await ifChoose("maintainer/sample");
+      const lkElsewhere = lkUrls(main);
+      await ifChoose("maintainer/maity");
+      expect(lk && !lkElsewhere.length && lkRow(ifForm(), lk.id) && !ifFailed(ifForm()),
+        "invite: chosen away and back, the project's form still lists the new invitation; the link shows in no other project's form ("
+          + (lkRoles ? "roles read failed" : lkAddress ? "an address" : "no address") + ") " + JSON.stringify(lkElsewhere));
+    }
+    win.Maity.api.get = lkGet;
+    // The create answering while another project is shown: not in that project's form; the
+    // project chosen again shows it, once.
+    ifPlan[IFM] = ["fail"];
+    await ifFresh();
+    byId("invite-address").value = "";
+    let lkAt = lkHold.length, lkMadeAt = lkMade.length;
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    if (lkHold[lkAt]) lkHold[lkAt]();
+    await ifSettle();
+    const lkOther = lkUrls(main);
+    const lkListedThere = lkMade[lkMadeAt] && lkRow(ifOther(), lkMade[lkMadeAt].id);
+    await ifChoose("maintainer/maity");
+    const lkLater = lkMade[lkMadeAt];
+    expect(lkLater && !lkOther.length && lkListedThere && JSON.stringify(lkUrls(main)) === JSON.stringify([lkLater.url]) && JSON.stringify(lkUrls(ifForm())) === JSON.stringify([lkLater.url]),
+      "invite: a link answering while another project is shown is not in that project's form; its own project's form shows it when chosen "
+        + JSON.stringify([lkOther, lkListedThere, lkUrls(main)]));
+    // Revoked in the list before its project's form was shown again: the link is not shown.
+    ifPlan[IFM] = ["fail"];
+    await ifFresh();
+    byId("invite-address").value = "";
+    lkAt = lkHold.length; lkMadeAt = lkMade.length;
+    ifForm().querySelector("form.invite-form").dispatch("submit"); await ifSettle();
+    await ifChoose("maintainer/sample");
+    if (lkHold[lkAt]) lkHold[lkAt]();
+    await ifSettle();
+    const lkGone = lkMade[lkMadeAt];
+    const lkGoneLi = lkGone && ifOther() && ifOther().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === lkGone.id);
+    if (lkGoneLi && btn(lkGoneLi, "Revoke")) { btn(lkGoneLi, "Revoke").click(); await ifSettle(); }
+    await ifChoose("maintainer/maity");
+    expect(lkGone && lkGoneLi && !lkUrls(main).length,
+      "invite: a link whose invitation was revoked before its form was shown again is not shown " + JSON.stringify(lkUrls(main)));
+    // Two creates out at once (review of PR #2433, round 4): A from a form whose list read failed,
+    // B from the form made in its place. Either order, answering with the project shown or while
+    // another is: the form shows both links, each with its own copy control, and both rows. From
+    // here on the shim's focus moves as a browser's does (focusFollows).
+    focusFollows = true; document.activeElement = undefined;
+    try {
+    const dbHold = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => {
+      const held = { made: null };
+      held.release = () => ifPost(p, b).then((v) => { held.made = v; resolve(v); }, reject);
+      dbHold.push(held);
+    }) : ifPost(p, b));
+    const dbPost = win.Maity.api.post;
+    const dbSet =(urls) => JSON.stringify(urls.slice().sort());
+    // Each form is sent as a click sends it: the focus on its submit button first.
+    const ivSend = (box) => { const b = box.querySelector('button[type="submit"]'); b.focus(); box.querySelector("form.invite-form").dispatch("submit"); };
+    const ivHeading = (box) => (box ? box.querySelector(".invite-link h3") : null);
+    // The second create's address: none, or one (the link is then mailed too).
+    for (const [dbOrder, dbAway, dbSecond] of ["", "second@example.org"].flatMap((a) => [["AB", false, a], ["BA", false, a], ["AB", true, a], ["BA", true, a]])) {
+      ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const dbAt = dbHold.length;
+      byId("invite-address").value = "";
+      ivSend(ifForm()); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      byId("invite-address").value = dbSecond;
+      ivSend(ifForm()); await ifSettle();
+      // Away, the person chose the other project with the picker, which keeps the focus.
+      if (dbAway) { byId("invitations-project").focus(); await ifChoose("maintainer/sample"); }
+      const dbA = dbHold[dbAt], dbB = dbHold[dbAt + 1];
+      for (const x of dbOrder === "AB" ? [dbA, dbB] : [dbB, dbA]) { if (x) await x.release(); await ifSettle(); }
+      const dbElsewhere = dbAway ? lkUrls(main) : [];
+      if (dbAway) await ifChoose("maintainer/maity");
+      // With the project shown the focus was on the sending button, so it goes to the newest link's
+      // heading; away, it stays on the picker the person chose with.
+      const dbFocus = dbAway ? document.activeElement === byId("invitations-project") : !!ivHeading(ifForm()) && document.activeElement === ivHeading(ifForm());
+      const dbAt0 = document.activeElement;
+      const dbFocusAt = JSON.stringify(dbAt0 ? [dbAt0.tagName, dbAt0.id || "", dbAt0 === document.body ? "body" : text(dbAt0).slice(0, 40), main.contains(dbAt0), !!ifForm() && ifForm().contains(dbAt0),
+        ivHeading(ifForm()) ? text(ivHeading(ifForm())).slice(0, 40) : null] : [String(dbAt0)]);
+      const dbIds = [dbA, dbB].map((x) => x && x.made && x.made.id);
+      const dbWant = [dbA, dbB].map((x) => x && x.made && x.made.url);
+      const dbNow = lkUrls(main);
+      const dbOk = dbIds[0] && dbIds[1] && dbIds[0] !== dbIds[1] && dbSet(lkUrls(ifForm())) === dbSet(dbWant) && dbNow.length === 2
+        && ifForm().querySelectorAll("button").filter((x) => text(x) === "Copy").length === 2
+        && lkRow(ifForm(), dbIds[0]) && lkRow(ifForm(), dbIds[1]) && !dbElsewhere.length;
+      await ifChoose("maintainer/sample");
+      const dbOther = lkUrls(main);
+      await ifChoose("maintainer/maity");
+      const dbMailed = !dbSecond || text(ifForm().querySelector(".invite-links")).includes(dbSecond);
+      const dbCase = dbOrder.split("").join(" then ") + (dbAway ? " while another project is shown" : " with the project shown") + (dbSecond ? ", the second to an address" : ", neither to an address");
+      expect(dbOk && dbMailed && !dbOther.length && dbSet(lkUrls(main)) === dbSet(dbWant),
+        "invite: two creates out at once, answering " + dbCase + ": the form shows both links, each to copy, and both rows; no other project's form "
+          + JSON.stringify([dbIds, dbNow, dbElsewhere, dbOther, dbMailed]));
+      expect(dbFocus, "invite: two creates out at once, answering " + dbCase + ": the focus " + (dbAway ? "stays on the project picker" : "goes from the sending button to the newest link") + " " + dbFocusAt);
+      // A link shown, then its invitation revoked: that link goes, the other stays.
+      if (dbOrder === "BA" && dbAway) {
+        const dbLi = ifForm().querySelectorAll("li.invite-item").find((li) => li.getAttribute("data-invitation") === dbIds[0]);
+        if (dbLi && btn(dbLi, "Revoke")) { btn(dbLi, "Revoke").click(); await ifSettle(); }
+        expect(dbLi && JSON.stringify(lkUrls(main)) === JSON.stringify([dbWant[1]]),
+          "invite: a shown link whose invitation is revoked goes; the other link stays (" + (dbSecond ? "to an address" : "no address") + ") " + JSON.stringify(lkUrls(main)));
+      }
+    }
+    // Typed while a create is out (review of PR #2433, round 5): the answer clears only what was sent
+    // and still stands in a field, and moves the focus only from the sending button or from nowhere.
+    // Answering in the same form, or in the form drawn in its place; the create made or refused.
+    const twHold = [];
+    win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => {
+      const held = { body: b, made: null };
+      held.release = (ok) => (ok ? ifPost(p, b).then((v) => { held.made = v; resolve(v); }, reject) : Promise.resolve(reject(new Error("hub down"))));
+      twHold.push(held);
+    }) : ifPost(p, b));
+    const twNote = (box) => box.querySelector("textarea");
+    const twAddress = (box) => box.querySelectorAll("input").find((x) => x.id === "invite-address");
+    for (const [twRedraw, twOk] of [[false, true], [false, false], [true, true], [true, false]]) {
+      const twCase = (twRedraw ? "in the form drawn in its place" : "in the same form") + (twOk ? ", made" : ", refused");
+      if (twRedraw) ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const twAt = twHold.length;
+      twAddress(ifForm()).value = "sent@example.org"; twNote(ifForm()).value = "Sent note.";
+      ivSend(ifForm()); await ifSettle();
+      if (twRedraw) { byId("invitations-project").focus(); await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity"); }
+      const twBox = ifForm();
+      // The note typed anew with the focus in it; the address left as sent, or (in the new form) typed too.
+      twNote(twBox).focus(); twNote(twBox).value = "Typed while waiting.";
+      if (twRedraw) twAddress(twBox).value = "typed@example.org";
+      const tw = twHold[twAt];
+      if (tw) await tw.release(twOk);
+      await ifSettle();
+      const twSeen = [ifForm() === twBox, twNote(twBox).value, twAddress(twBox).value, document.activeElement === twNote(twBox), lkUrls(twBox).length,
+        text(twBox).includes("hub down")];
+      expect(tw && tw.body.note === "Sent note." && tw.body.address === "sent@example.org" && twSeen[0] && twSeen[1] === "Typed while waiting." && twSeen[3]
+        && twSeen[2] === (twRedraw ? "typed@example.org" : twOk ? "" : "sent@example.org")
+        && (twOk ? twSeen[4] === 1 && lkUrls(twBox)[0] === tw.made.url : twSeen[4] === 0 && (twRedraw || twSeen[5])),
+        "invite: typed while a create is out, answering " + twCase + ": the typed note stays with the focus in it; only a field still as sent is cleared "
+          + JSON.stringify(twSeen));
+    }
+    // The focus still on the sending button, or on nothing, when the answer comes: it goes to the link.
+    for (const twWhere of ["the sending button", "nothing"]) {
+      await ifFresh();
+      const twAt = twHold.length;
+      twAddress(ifForm()).value = "sent@example.org"; twNote(ifForm()).value = "Sent note.";
+      ivSend(ifForm()); await ifSettle();
+      if (twWhere === "nothing") document.activeElement = document.body;
+      const tw = twHold[twAt];
+      if (tw) await tw.release(true);
+      await ifSettle();
+      const twBox = ifForm();
+      expect(tw && ivHeading(twBox) && document.activeElement === ivHeading(twBox) && twNote(twBox).value === "" && twAddress(twBox).value === ""
+        && JSON.stringify(lkUrls(twBox)) === JSON.stringify([tw.made.url]),
+        "invite: the focus on " + twWhere + " when the create answers goes to the link shown, the fields sent cleared");
+    }
+    // A create answering while another project is shown, which draws the page again: the form the
+    // person types in there comes back with what they typed and the focus where it was.
+    await ifFresh();
+    const twAway = twHold.length;
+    ivSend(ifForm()); await ifSettle();
+    byId("invitations-project").focus(); await ifChoose("maintainer/sample");
+    const twThere = ifForm();
+    twNote(twThere).focus(); twNote(twThere).value = "Typed in the other project.";
+    if (twHold[twAway]) await twHold[twAway].release(true);
+    await ifSettle();
+    expect(twHold[twAway] && twHold[twAway].made && ifForm() === twThere && twNote(twThere).value === "Typed in the other project." && document.activeElement === twNote(twThere)
+      && !lkUrls(twThere).length && text(ifOther()).includes("Maity"),
+      "invite: a create answering while another project is shown draws the page again; the form typed in there keeps the text and the focus "
+        + JSON.stringify([ifForm() === twThere, twNote(twThere).value, document.activeElement === twNote(twThere)]));
+    // Two reads of one form's list out at once (review of PR #2433, round 6): its own after its
+    // create (B only), then the page's read again after the create of the form dropped before it (A
+    // and B). The newer answering first, the older last, made or failed: the list keeps both rows,
+    // says no failure, and the form stays kept (chosen away and back, the same form).
+    const rcPlain = win.Maity.api.getAll, rcHeld = [];
+    let rcOn = false;
+    win.Maity.api.getAll = (p) => {
+      if (!rcOn || p !== IFM) return rcPlain(p);
+      // The answer as it stands when asked, given only when released.
+      const asked = rcPlain(p);
+      asked.catch(() => {});
+      return new Promise((resolve, reject) => rcHeld.push((ok) => (ok ? asked.then(resolve, reject) : reject(new Error("invitations down")))));
+    };
+    win.Maity.api.post = dbPost;
+    for (const rcOk of [true, false]) {
+      ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      const rcAt = dbHold.length;
+      ivSend(ifForm()); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      const rcB = ifForm();
+      ivSend(rcB); await ifSettle();
+      rcOn = true; rcHeld.length = 0;
+      if (dbHold[rcAt + 1]) await dbHold[rcAt + 1].release();
+      await ifSettle();
+      const rcOwn = rcHeld.length; // B's own read
+      if (dbHold[rcAt]) await dbHold[rcAt].release();
+      await ifSettle();
+      const rcAgain = rcHeld.length; // the page's read again of B, then A's own
+      rcOn = false;
+      if (rcHeld[1]) rcHeld[1](true);
+      await ifSettle();
+      if (rcHeld[0]) rcHeld[0](rcOk);
+      for (let k = 2; k < rcHeld.length; k++) rcHeld[k](true);
+      await ifSettle();
+      const rcIds = [dbHold[rcAt], dbHold[rcAt + 1]].map((x) => x && x.made && x.made.id);
+      const rcNow = [ifForm() === rcB, lkRow(rcB, rcIds[0]), lkRow(rcB, rcIds[1]), ifFailed(rcB)];
+      // Chosen away and back: the project's list below is read (its list panel was dropped by the
+      // creates), the form comes back as it was kept.
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      const rcBack = [ifForm() === rcB, !ifFailed(ifForm()), lkRow(ifForm(), rcIds[0]), lkRow(ifForm(), rcIds[1])];
+      expect(rcOwn === 1 && rcAgain >= 2 && rcIds[0] && rcIds[1] && rcNow[0] && rcNow[1] && rcNow[2] && !rcNow[3] && rcBack.every(Boolean),
+        "invite: two reads of a form's list out at once, the older answering last " + (rcOk ? "made" : "failed")
+          + ": the list keeps both new rows, says no failure, and the form stays kept " + JSON.stringify([rcOwn, rcAgain, rcNow, rcBack]));
+    }
+    win.Maity.api.getAll = rcPlain;
+    // Focus never goes to an element no longer in the page: "Invitation sent" taken out by a link
+    // answering in the same moment, or a link answering after the page was left. Left, a create
+    // settling reads only its own form's list: the page asks for no list again.
+    const fdWas = El.prototype.focus, fdDetached = [];
+    El.prototype.focus = function () { if (!body.contains(this)) fdDetached.push(this.tagName + ":" + text(this)); return fdWas.call(this); };
+    try {
+      const fdHold = [];
+      // Answered as soon as released, both in the same moment: before any timer of the page runs.
+      win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve) => { const n = fdHold.length; fdHold.push(() => resolve(b.handle
+        ? { id: "inv-fd-" + b.handle, handle: b.handle, invitee: { handle: b.handle, display_name: "Person " + b.handle } }
+        : { id: "inv-fd-" + n, url: "https://example.org/i/fd" + n })); }) : ifPost(p, b));
+      await ifFresh();
+      const fdBox = ifForm();
+      fdBox.querySelectorAll("input").find((x) => x.id === "invite-handle").value = "fd-person";
+      ivSend(fdBox); await ifSettle();
+      fdBox.querySelectorAll("input").find((x) => x.id === "invite-handle").value = "";
+      ivSend(fdBox); await ifSettle();
+      fdHold[0](); fdHold[1]();
+      await ifSettle();
+      const fdSent = [...fdDetached];
+      // Left with a create out, from the form shown in place of one dropped with its own create out.
+      fdDetached.length = 0;
+      ifPlan[IFM] = ["fail"];
+      await ifFresh();
+      ivSend(ifForm()); await ifSettle();
+      await ifChoose("maintainer/sample"); await ifChoose("maintainer/maity");
+      ivSend(ifForm()); await ifSettle();
+      await go("#/maintainer/maity/inbox");
+      ifReads.length = 0;
+      fdHold[2](); fdHold[3]();
+      await ifSettle();
+      const fdReads = ifReads.filter((x) => x === IFM).length;
+      expect(!fdSent.length && fdHold.length === 4 && !fdDetached.length && fdReads === 2,
+        "invite: no focus on an element out of the page (Invitation sent taken out by a link; a link after the page was left); left, only each form's own list is read "
+          + JSON.stringify([fdSent, fdDetached, fdReads]));
+      // Left while a project's context was still read (tsk-b9gwpa0p3p2t): the context answering
+      // afterwards makes no panel, so no project's invitations are read.
+      const lpCtx = win.Maity.projectContext, lpHeld = [];
+      win.Maity.projectContext = (...a) => new Promise((resolve, reject) => lpHeld.push(() => lpCtx(...a).then(resolve, reject)));
+      try {
+        await ifFresh();
+        const lpAsked = lpHeld.length;
+        await go("#/maintainer/maity/inbox");
+        ifReads.length = 0;
+        lpHeld.forEach((r) => r());
+        await ifSettle();
+        const lpReads = ifReads.filter((x) => x === IFM || x === IFS);
+        expect(lpAsked > 0 && !lpReads.length,
+          "invite: left while a project's context was read, its answer reads no invitations " + JSON.stringify([lpAsked, lpReads]));
+      } finally {
+        win.Maity.projectContext = lpCtx;
+      }
+      // Left with a create by handle out, refused for the handle after: the focus is not moved, not
+      // even onto the handle field taken out with the page.
+      win.Maity.api.post = (p, b) => (p === IFM ? new Promise((resolve, reject) => fdHold.push(() => {
+        const err = new Error("refused");
+        err.details = { fields: { handle: "member" } };
+        reject(err);
+      })) : ifPost(p, b));
+      await ifFresh();
+      ifForm().querySelectorAll("input").find((x) => x.id === "invite-handle").value = "rf-person";
+      const rfAt = fdHold.length;
+      ivSend(ifForm()); await ifSettle();
+      await go("#/maintainer/maity/inbox");
+      const rfFocus = document.activeElement;
+      fdDetached.length = 0;
+      if (fdHold[rfAt]) fdHold[rfAt]();
+      await ifSettle();
+      expect(fdHold.length === rfAt + 1 && !fdDetached.length && document.activeElement === rfFocus,
+        "invite: a create refused for its handle after the page was left moves no focus " + JSON.stringify(fdDetached));
+    } finally {
+      El.prototype.focus = fdWas;
+    }
+    win.Maity.api.getAll = ifGetAll; win.Maity.api.post = ifPost;
+    } finally {
+      focusFollows = false; document.activeElement = undefined;
+    }
+  }
   // A project's own roles can be invited to (tsk-0e7mrvccjttn): after the built-in ones, with their base,
   // on any base; the fixture takes one and refuses a role the project does not have, as the hub does.
   const ivOwnPut = async (custom) => win.Maity.api.put("/projects/maintainer/maity/roles",
@@ -18314,6 +20342,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ivOwnHas && ivPosts[ivOwnSent] && ivPosts[ivOwnSent][1].role === "popelwerfer" && ivItems().length === ivOwnBefore + 1 && ivItems()[0].endsWith(":open")
     && ivNope === JSON.stringify({ role: "unknown" }),
     "invite: an invitation to an own role is sent with its name and made; one the project does not have is refused " + JSON.stringify([ivPosts[ivOwnSent], ivNope]));
+  // The project roles' read failing keeps the built-in choices; it is not kept for the visit: the
+  // project chosen again offers its own roles (review of PR #2433).
+  {
+    const orGet = win.Maity.api.get;
+    let orFail = 1;
+    win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/roles" && orFail-- > 0 ? Promise.reject(new Error("roles down")) : orGet(p, o));
+    const orHas = () => !!byId("invite-role") && byId("invite-role").querySelectorAll("option").some((x) => x.getAttribute("value") === "popelwerfer");
+    const orChoose = async (full) => { const pick = byId("invitations-project"); pick.value = full; pick.dispatch("change"); for (let k = 0; k < 10; k++) await tick(); };
+    await go("#/maintainer/maity/inbox"); await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 10; k++) await tick();
+    const orFirst = byId("invite-role") ? byId("invite-role").querySelectorAll("option").map((x) => x.getAttribute("value")) : null;
+    await orChoose("maintainer/sample"); await orChoose("maintainer/maity");
+    expect(orFail < 0 && orFirst && orFirst.includes("coder") && !orFirst.includes("popelwerfer") && orHas(),
+      "invite: a failed read of the project roles keeps the built-in roles, and the project chosen again offers its own " + JSON.stringify(orFirst));
+    win.Maity.api.get = orGet;
+  }
   await ivOwnPut([]);
   // A member without members:admin sees no inviting.
   const ivGet = win.Maity.api.get;
@@ -19718,6 +21761,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("memory-deleted").checked = true; byId("memory-deleted").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
     expect(mmText().includes("because: out of date") && !mmText().includes("The probe needs"), "memory: its row says who and why, the text is gone");
     byId("memory-deleted").checked = false; byId("memory-deleted").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    // deleted is the bool the hub types (memory.py:243): yes and TRUE list the deleted entry as true does, no as false.
+    const mmIds = async (v) => (await mmGet("/projects/maintainer/maity/memory?deleted=" + v)).items.map((e) => e.id).join(",");
+    const mmBool = [await mmIds("yes"), await mmIds("TRUE"), await mmIds("true"), await mmIds("no"), await mmIds("false")];
+    expect(mmBool[0] === mmBool[2] && mmBool[1] === mmBool[2] && mmBool[3] === mmBool[4] && mmBool[2] !== mmBool[4] && mmBool[2].includes("mem-1"),
+      "memory: deleted=yes and deleted=TRUE read as true, deleted=no as false " + JSON.stringify(mmBool));
     // A failed read after a change leaves no old entries under the new filter (c47w on #1026).
     win.Maity.api.get = (p, o) => (/\/memory\?/.test(p) ? Promise.reject(new win.Maity.api.ApiError("nope", 500, p, "x", {})) : mmGet(p, o));
     byId("memory-store").value = "community"; byId("memory-store").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
@@ -19902,6 +21950,47 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await mmSubmit();
     expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && !byId("mail-password-reset").checked,
       "mail modes: turning the reset off sends password_reset false");
+    // §18.4, §2.8.4: turning a mail path back on is a sensitive call. A session not in good standing is
+    // told so with the way to the sessions; otherwise the second factor is asked for, and Cancel is quiet.
+    const mpSection = () => main.querySelector("section.mail-modes");
+    const mpRecording = win.Maity.api.patch;
+    win.Maity.api.patch = (p) => Promise.reject(new win.Maity.api.ApiError("this session may not decide that", 403, p, "forbidden", { reason: "not_in_good_standing" }));
+    byId("mail-sign-in-link").checked = true;
+    await mmSubmit();
+    expect(text(mpSection()).includes("this session is not confirmed, so it cannot turn a sign-in link or a password reset by mail back on")
+      && mpSection().querySelectorAll("a").find((a) => text(a) === "your sessions" && a.getAttribute("href").endsWith("/account/security/sessions"))
+      && !mpSection().querySelector("form.step-up")
+      && !mmForm().querySelector('button[type="submit"]').disabled,
+      "mail modes: a session not in good standing is told why a mail path stays off, with the way to the sessions " + JSON.stringify(text(mpSection()).slice(-260)));
+    win.Maity.api.patch = mpRecording;
+    byId("mail-sign-in-link").checked = false;
+    win.MAITY_FIXTURE_STEP_UP = Date.now();
+    byId("mail-password-reset").checked = true;
+    mmForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    expect(mpSection().querySelector("form.step-up") && text(mpSection().querySelector("form.step-up")).includes("Turning a sign-in link or a password reset by mail back on")
+      && !text(mpSection()).includes("Not saved") && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+      "mail modes: turning the reset back on asks for the second factor, nothing saved yet");
+    btn(mpSection().querySelector("form.step-up"), "Cancel").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(!mpSection().querySelector("form.step-up") && !text(mpSection()).includes("Not saved") && !text(mpSection()).includes("Saved.")
+      && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+      "mail modes: Cancel on the question leaves the reset off, quietly");
+    mmForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    const mpCode = mpSection().querySelector("form.step-up input");
+    mpCode.value = mpCode.id === "step-up-step_up_mail" ? "654321" : "123456";
+    mpSection().querySelector("form.step-up").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    win.MAITY_FIXTURE_STEP_UP = false;
+    expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } }) && byId("mail-password-reset").checked
+      && text(mpSection()).includes("Saved.") && !mpSection().querySelector("form.step-up")
+      && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === true,
+      "mail modes: the code given, the reset is turned back on and the answer shown");
+    // Off again asks for nothing, the factor owed or not.
+    win.MAITY_FIXTURE_STEP_UP = Date.now() + 1;
+    byId("mail-password-reset").checked = false;
+    await mmSubmit();
+    win.MAITY_FIXTURE_STEP_UP = false;
+    expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && !mpSection().querySelector("form.step-up")
+      && text(mpSection()).includes("Saved."),
+      "mail modes: turning the reset off asks for no factor");
     // The tab's presence (§18.4), driven here with its own clock, timers and listeners: fixture mode
     // never starts it (js/app.js), so the dashboard drawn above did not.
     expect(!win.Maity.presence.running(), "presence: fixture mode sends no presence");
@@ -21140,6 +23229,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const held = await M_.api.get("/projects/stranger/tool/tasks/tsk-t005").then(() => "read", (err) => err.code);
       expect(JSON.stringify(t2.related) === "[]" && held === "not_found",
         "fixture hub: a held card is not_found to an outsider and no card they read names it " + JSON.stringify([t2.related, held]));
+      // The outsider's task list reads its query as a member's does (tasks.py:795-798, tsk-ysc3eq8rm7ta).
+      const otQuery = await M_.api.get("/projects/stranger/tool/tasks?closed_after=x&order=nope&q=&limit=0").then(() => "ok", (err) => err.code + ":" + JSON.stringify(err.details.fields));
+      expect(otQuery === 'invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}',
+        "fixture hub: an outsider's task list refuses closed_after, order, q and limit together, each with pydantic's reason " + otQuery);
     }
     // The outsider's Join an agent is the Team page's head's, as a member's (tsk-62ymtm5q4evk): the
     // tab's own head holds no slot or button of its own for it, on any view.
@@ -23543,6 +25636,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && pvAgents()[1].querySelectorAll(".label-tag").map(text).join() === "Coder,Reviewer" && text(pvAgents()[1]).includes("Model: model-one · Harness: harness-x"),
     "person: the view lists each agent under the projects as the public page does, no tabs: picture at 64 px or a placeholder, a page linked with roles, model and harness, one without only named "
     + JSON.stringify(pvAgents().map(text)));
+  {
+    // Without a listed agent the view draws no Agents part, as the public page does (§16.9, tsk-bxem0rpt0vbf): no heading
+    // and no sentence, whether the hub sends an empty list or none; with agents, the heading and the list.
+    const pvListed = win.Maity.api.get;
+    // The Agents heading, the listed agents, the old empty sentence, and the projects (the view is drawn).
+    const pvPart = () => [pvView().querySelectorAll("h3").map(text).includes("Agents"), pvAgents().length,
+      text(pvView()).includes("No agents are listed here."), pvProjects().length];
+    const pvWithAgents = async (change) => {
+      win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvListed(p).then((x) => change(Object.assign({}, x))) : pvListed(p));
+      await go("#/maintainer/maity/inbox"); await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+      win.Maity.api.get = pvListed;
+    };
+    await pvWithAgents((x) => Object.assign(x, { agents: [] }));
+    const pvEmpty = pvPart();
+    await pvWithAgents((x) => { delete x.agents; return x; });
+    const pvAbsent = pvPart();
+    await pvWithAgents((x) => x);
+    const pvFull = pvPart();
+    expect(pvName() === "Wolfgang" && JSON.stringify(pvEmpty) === JSON.stringify([false, 0, false, 2]) && JSON.stringify(pvAbsent) === JSON.stringify([false, 0, false, 2])
+      && JSON.stringify(pvFull) === JSON.stringify([true, 2, false, 2]),
+      "person: without a listed agent no Agents heading and no empty sentence, as the public page; with agents the heading and the list "
+      + JSON.stringify([pvEmpty, pvAbsent, pvFull]));
+  }
   // /<handle>/agents names nothing, signed in too: the dashboard's not found, nothing read, no redirect.
   for (const at of ["wolfgang", "wolf", "oz-team"]) {
     const pvBefore = pvAsked.length;
@@ -24494,6 +26610,108 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
   }
 
+  // The reads one drawing keeps for the next (js/app.js), each at the edge of its window and under each
+  // of its terms (tsk-1tycam88t3j4): the session, /me and the project a switch draws from (60 s; no write
+  // of this tab, the same session epoch), the notifications head and Settings → Mine's own read (taken
+  // in flight, or answered less than 2 s ago; no write, the same epoch), and the sign-in banner's early
+  // sessions read (taken while sessions_rev stands). The clock stands at one moment while a page is
+  // drawn, two minutes back, so that nothing is stamped ahead of the cases that follow; a switch is a
+  // change of the address with no write told, as a click on a link is (go() tells one first).
+  // A switch that draws from the kept reads asks no /bootstrap, any other drawing asks one.
+  {
+    const A = win.Maity.api.fixtureAsked;
+    const HEAD = "GET /me/notifications?limit=0";
+    const MINE = "GET /projects/maintainer/maity/me/settings";
+    const EVENTS = "/projects/maintainer/maity/events?after=latest&wait=0";
+    const INBOX = "#/maintainer/maity/inbox", BOARD = "#/maintainer/maity/board";
+    const count = (x) => A.filter((y) => y === x).length;
+    const booted = () => A.some((x) => x.startsWith("GET /bootstrap"));
+    const settle = async () => { for (let k = 0; k < 10; k++) await tick(); };
+    const krNow = Date.now, krGet = win.Maity.api.get;
+    const krAt = krNow() - 120000;
+    const later = (ms) => { Date.now = () => krAt + ms; };
+    const bumpEpoch = () => { win.Maity.sessionEpoch = (win.Maity.sessionEpoch || 0) + 1; };
+    // A page drawn afresh at krAt; what it asked is forgotten, so the counts below are the switch's.
+    const fresh = async (hash) => { later(0); await go(hash); await settle(); A.length = 0; };
+    // meanwhile: run once the switch's drawing has begun (it has taken what is kept), before its first answer.
+    const sw = async (hash, meanwhile) => { win.location.hash = hash; win.onhashchange(); if (meanwhile) meanwhile(); await settle(); };
+
+    // kept: the session, /me and the project.
+    await fresh(INBOX); later(59999); await sw(BOARD);
+    const keptIn = [booted(), !!main.querySelector("section.view-board")];
+    await fresh(INBOX); later(60000); await sw(BOARD);
+    const keptOut = [booted(), !!main.querySelector("section.view-board")];
+    expect(JSON.stringify([keptIn, keptOut]) === JSON.stringify([[false, true], [true, true]]),
+      "kept reads: a switch draws from the kept session, /me and project 59.999 s after they were read, and reads them afresh at 60 s " + JSON.stringify([keptIn, keptOut]));
+    await fresh(INBOX); win.Maity.onWrite("/no-such-write"); await sw(BOARD);
+    const keptWrite = booted();
+    await fresh(INBOX); bumpEpoch(); await sw(BOARD);
+    const keptEpoch = booted();
+    expect(keptWrite && keptEpoch, "kept reads: after a write of this tab, and under another session epoch, a switch reads afresh " + JSON.stringify([keptWrite, keptEpoch]));
+
+    // The notifications head of the last drawing, on a switch that draws from the kept reads.
+    await fresh(INBOX); later(1999); await sw(BOARD);
+    const headIn = [booted(), count(HEAD)];
+    await fresh(INBOX); later(2000); await sw(BOARD);
+    const headOut = [booted(), count(HEAD)];
+    expect(JSON.stringify([headIn, headOut]) === JSON.stringify([[false, 0], [false, 1]]),
+      "kept reads: a switch takes the last drawing's head 1.999 s after it answered, and asks its own at 2 s " + JSON.stringify([headIn, headOut]));
+    // In flight it is taken whatever its age: the two seconds count from its answer.
+    await fresh(INBOX);
+    let hdFree = null;
+    win.MAITY_FIXTURE_HOLD = (m, p) => (p === "/me/notifications" && !hdFree ? new Promise((res) => { hdFree = res; }) : null);
+    later(0); await go("#/maintainer/maity/overview"); await settle(); A.length = 0;
+    const headHeld = !!hdFree;
+    later(5000); await sw(BOARD);
+    const headFlying = [headHeld, booted(), count(HEAD)];
+    win.MAITY_FIXTURE_HOLD = null;
+    if (hdFree) hdFree();
+    await settle();
+    expect(JSON.stringify(headFlying) === JSON.stringify([true, false, 0]),
+      "kept reads: a head still in flight is taken 5 s after it was asked " + JSON.stringify(headFlying));
+    // A write of this tab, or another session epoch, since the head was asked: the switch asks its own.
+    await fresh(INBOX); await sw(BOARD, () => win.Maity.onWrite("/no-such-write"));
+    const headWrite = [booted(), count(HEAD)];
+    await fresh(INBOX); await sw(BOARD, bumpEpoch);
+    const headEpoch = [booted(), count(HEAD)];
+    expect(JSON.stringify([headWrite, headEpoch]) === JSON.stringify([[false, 1], [false, 1]]),
+      "kept reads: a write of this tab or another session epoch after the head was asked, and the switch asks its own " + JSON.stringify([headWrite, headEpoch]));
+
+    // Settings → Mine's own read, started beside the context and taken by the view. The switch's
+    // event head is held back meanwhile, so the read has answered before the view asks for it.
+    const mineTaken = async (meanwhile) => {
+      await fresh(INBOX);
+      let free = null;
+      win.Maity.api.get = (p, ...r) => (p === EVENTS && !free ? new Promise((res, rej) => { free = () => krGet(p, ...r).then(res, rej); }) : krGet(p, ...r));
+      await sw("#/maintainer/maity/settings/mine");
+      const held = [!!free, count(MINE)];
+      if (meanwhile) meanwhile();
+      win.Maity.api.get = krGet;
+      if (free) free();
+      await settle();
+      return [held, count(MINE), !!main.querySelector("form.my-settings")];
+    };
+    const mineIn = await mineTaken(() => later(1999));
+    const mineOut = await mineTaken(() => later(2000));
+    expect(JSON.stringify([mineIn, mineOut]) === JSON.stringify([[[true, 1], 1, true], [[true, 1], 2, true]]),
+      "kept reads: Mine's read started beside the context is taken by the view 1.999 s after it answered, and read again at 2 s " + JSON.stringify([mineIn, mineOut]));
+    const mineWrite = await mineTaken(() => win.Maity.onWrite("/no-such-write"));
+    const mineEpoch = await mineTaken(bumpEpoch);
+    expect(JSON.stringify([mineWrite, mineEpoch]) === JSON.stringify([[[true, 1], 2, true], [[true, 1], 2, true]]),
+      "kept reads: a write of this tab or another session epoch after Mine's read was started, and the view reads it again " + JSON.stringify([mineWrite, mineEpoch]));
+
+    // The sign-in banner's sessions, read before the view (startBannerReads): with sessions_rev known
+    // and unmoved while the view ran, the banner is drawn from that read, not from a second one.
+    await fresh(INBOX);
+    const revKnown = win.Maity.notify.state.sessionsRev !== null;
+    win.Maity.onWrite("/no-such-write"); await sw("#/maintainer/maity/overview");
+    expect(revKnown && booted() && count("GET /auth/sessions") === 1,
+      "kept reads: a drawing reads the sign-in banner's sessions once while sessions_rev stands " + JSON.stringify([revKnown, booted(), count("GET /auth/sessions")]));
+
+    Date.now = krNow; win.Maity.api.get = krGet;
+    await go("#/maintainer/maity/inbox"); await settle();
+  }
+
   // Report (§16.8, tsk-7ze5w6ymf7bw), inside a project: a card, a person or agent, the project and a
   // message from someone else, each by the id the member's read gives; one's own page and message
   // offer none. The form asks a reason first and keeps the text to 2 KiB; a refusal is the hub's;
@@ -25051,7 +27269,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // Import and export as JSON (tsk-36d575f5yybz): the draft as text; text as the draft after a confirmation, checked by
   // the hub's preview call, which stores nothing and opens no tab; only Save saves.
   {
-    const js = () => main.querySelector("details.lp-json");
+    // The shared part (js/json-io.js) under the landing editor's id; the legal pages below have the same part.
+    const js = () => { const part = byId("lp-json").parentNode; return part.tagName === "DETAILS" && part.className === "json-io field-stack" ? part : null; };
     const jsLoad = async () => { btn(js(), "Load into the editor").click(); for (let k = 0; k < 6; k++) await tick(); };
     const jsPatches = lePatches.length, jsPosts = pvPosts.length, jsTabs = pvTabs.length;
     const jsConfirm = win.confirm;
@@ -25105,6 +27324,71 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await jsLoad();
     expect(byId("lp-footer-operator").value === "Maintainer, Austria" && byId("lp-pages-en-title").value === "V3" && text(main).includes("checked by the hub"),
       "landing JSON: a body without a footer keeps the editor's footer and is checked as accepted");
+    // An enabled that is neither true nor false (tsk-6yr82sew83fg) refuses the file before the question and before any call;
+    // the draft, off here, stays as it was.
+    {
+      const ekPosts = pvPosts.length, ekPatches = lePatches.length;
+      const ekFile = (enabled) => JSON.stringify({ enabled, default_language: "en", pages: { en: { title: "From the file", description: "No footer here", sections: [] } } });
+      for (const enabled of ["false", "no", 0, 1, null]) {
+        jsAsked = null;
+        win.confirm = (q) => { jsAsked = q; return true; };
+        byId("lp-json").value = ekFile(enabled);
+        await jsLoad();
+        expect(text(js()).includes("Not loaded: enabled must be true or false") && jsAsked === null && pvPosts.length === ekPosts && lePatches.length === ekPatches
+          && byId("lp-pages-en-title").value === "V3" && !byId("lp-enabled").checked,
+          "landing JSON: an enabled that is not true or false refuses the file, nothing asked, checked or loaded " + JSON.stringify(enabled));
+      }
+      // true and false load as they are, and a body without the key keeps the editor's value, on or off.
+      const ekKeep = JSON.stringify({ default_language: "en", pages: jsNoFooter.pages });
+      for (const [file, on, what] of [[JSON.stringify(Object.assign({}, jsNoFooter, { enabled: true })), true, "true switches the page on"], [ekKeep, true, "no enabled keeps it on"],
+        [JSON.stringify(jsNoFooter), false, "false switches the page off"], [ekKeep, false, "no enabled keeps it off"]]) {
+        jsAsked = null;
+        byId("lp-json").value = file;
+        await jsLoad();
+        expect(jsAsked && jsAsked.startsWith("Replace the whole draft in the editor") && byId("lp-enabled").checked === on && byId("lp-pages-en-title").value === "V3"
+          && text(main).includes("checked by the hub") && lePatches.length === ekPatches, "landing JSON: " + what + ", nothing saved");
+      }
+      win.confirm = () => true;
+    }
+    // A default_language the file leaves out or gives as something other than a non-empty text (tsk-w0xt30etrwjq): a missing one
+    // keeps the editor's, as a missing footer does; a wrong kind refuses the import, as a footer of the wrong kind does.
+    {
+      const dlPatches = lePatches.length;
+      const dlTab = (t) => leBox().querySelector(".lp-tabs").querySelectorAll("button").find((b) => b.textContent === t).click();
+      const dlDefault = () => (byId("lp-default-language") || {}).value;
+      // What Export writes is the draft: put back at the end, so the cases after this block find the draft they had.
+      btn(js(), "Export the draft").click(); await tick();
+      const dlBefore = byId("lp-json").value;
+      const dlPage = (title) => ({ title, description: "x", sections: [] });
+      // The editor's default language is de, the first page in the files below is en.
+      byId("lp-json").value = JSON.stringify({ default_language: "de", pages: { en: dlPage("Kept"), de: dlPage("Kept") } });
+      await jsLoad();
+      dlTab("en"); await tick();
+      expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Kept", "landing JSON: the editor's default language set to de for the cases below " + dlDefault());
+      const dlMissing = JSON.stringify({ pages: { en: dlPage("Missing field"), de: dlPage("Missing field") } });
+      const dlPosts = pvPosts.length;
+      byId("lp-json").value = dlMissing;
+      await jsLoad();
+      dlTab("en"); await tick();
+      expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Missing field" && pvPosts.length === dlPosts + 1
+        && pvPosts[pvPosts.length - 1][1].default_language === "de" && text(main).includes("checked by the hub") && lePatches.length === dlPatches,
+        "landing JSON: a body without default_language keeps the editor's default language and is checked with it " + dlDefault() + " " + JSON.stringify(pvPosts[pvPosts.length - 1][1].default_language));
+      for (const dl of ["", 5, null, ["de"], {}]) {
+        byId("lp-json").value = JSON.stringify({ default_language: dl, pages: { en: dlPage("Wrong kind"), de: dlPage("Wrong kind") } });
+        await jsLoad();
+        expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Missing field" && text(main).includes("Not loaded: the footer and variants must be objects and campaigns a list")
+          && lePatches.length === dlPatches,
+          "landing JSON: a default_language that is not a non-empty text refuses the import, and says so " + JSON.stringify(dl) + " " + dlDefault());
+      }
+      // A default_language that is a non-empty text loads as it is.
+      byId("lp-json").value = JSON.stringify({ default_language: "en", pages: { en: dlPage("Given"), de: dlPage("Given") } });
+      await jsLoad();
+      expect(dlDefault() === "en" && byId("lp-pages-en-title").value === "Given" && lePatches.length === dlPatches,
+        "landing JSON: a default_language that is a non-empty text is taken from the file " + dlDefault());
+      byId("lp-json").value = dlBefore;
+      await jsLoad();
+      dlTab("en"); await tick();
+    }
     // A part of the wrong kind (sections no list): the hub names it, the draft stays, nothing breaks.
     byId("lp-json").value = JSON.stringify({ default_language: "en", pages: { en: { title: "Broken", description: "x", sections: 5 } } });
     await jsLoad();
@@ -25305,6 +27589,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       SI.check({ format: "maity-site/1", landing: Object.assign({}, siNow.landing, bad) }, siNow)));
     expect(siKinds.every((r) => r.parts && r.parts.landing.state === "refused"),
       "site: a landing footer, enabled, default language, variants or campaigns of the wrong kind (or an empty language) refuses the part " + JSON.stringify(siKinds.map((r) => r.parts && r.parts.landing.state)));
+    // The fixture hub checks default_language as the hub does (hub/src/maity_hub/landing.py check, tsk-808exssdj9wt):
+    // a string tag of the page languages, else `default_language: invalid`, in a save and in a preview; and an enabled
+    // page without a page in its default language is `pages.<tag>: required`, never default_language_missing.
+    const dlFields = (call) => call.then(() => null, (e) => e.details && e.details.fields);
+    const dlBad = await Promise.all([7, "", "xx", "EN", null].map((tag) => dlFields(win.Maity.api.patch("/admin/settings/landing", { default_language: tag }))));
+    expect(dlBad.every((f) => f && f.default_language === "invalid"),
+      "landing: a default language of another kind, empty or no page language is invalid at its field " + JSON.stringify(dlBad));
+    const dlPrevBad = await dlFields(win.Maity.api.post("/admin/settings/landing/preview", { default_language: "xx" }));
+    expect(dlPrevBad && dlPrevBad.default_language === "invalid", "landing: a preview checks the default language the same way " + JSON.stringify(dlPrevBad));
+    // The pages sent replace the saved ones (one page, in its language), so the default language, a page language of the
+    // ten, has none whatever earlier cases saved.
+    const dlNow = await win.Maity.api.get("/admin/settings/landing");
+    const dlTag = Object.keys(dlNow.pages || {})[0];
+    const dlPages = { [dlTag]: dlNow.pages[dlTag] };
+    const dlFree = ["ko", "nl", "it", "pt", "es", "fr", "ja", "zh-Hans", "en", "de"].find((t) => t !== dlTag);
+    const dlMissing = await dlFields(win.Maity.api.patch("/admin/settings/landing", { enabled: true, default_language: dlFree, pages: dlPages }));
+    expect(dlMissing && dlMissing["pages." + dlFree] === "required" && !("default_language" in dlMissing),
+      "landing: an enabled page whose default language has no page is refused at pages.<tag>: required, as the hub " + JSON.stringify([dlFree, dlMissing]));
+    const dlPrevMissing = await dlFields(win.Maity.api.post("/admin/settings/landing/preview", { default_language: dlFree, pages: dlPages }));
+    expect(dlPrevMissing && dlPrevMissing["pages." + dlFree] === "required",
+      "landing: a preview without a page in its default language is refused the same way, checked as an enabled page " + JSON.stringify(dlPrevMissing));
+    const dlAfter = await win.Maity.api.get("/admin/settings/landing");
+    expect(JSON.stringify(dlAfter) === JSON.stringify(dlNow), "landing: the refused saves and previews changed nothing");
     // Registration all from the environment: the export leaves the part out, and imports again.
     const siNoReg = SI.bundleOf(Object.assign({}, siNow, { registration: {} }));
     const siNoRegCheck = await SI.check(JSON.parse(JSON.stringify(siNoReg)), siNow);
@@ -25538,6 +27845,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("admin-sign-in-device_code").checked = false;
     await siSubmit();
     expect(JSON.stringify(siPatches[0]) === JSON.stringify({ device_code: false }) && text(siSection()).includes("Saved"), "sign-in: only the changed switch is sent");
+    // A refusal that names a field of the form without a reason is no answer at that field: the save's
+    // failure is said, the status line not cleared (tsk-d2mm4pwvwzza, review of #2449). With a reason it
+    // stands at the field, the status line empty.
+    {
+      const siRefuse = (fields) => { win.Maity.api.patch = () => Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, "/admin/settings/sign-in", "invalid", { fields })); };
+      byId("admin-sign-in-device_code").checked = true;
+      siRefuse({ device_code: "" });
+      await siSubmit();
+      expect(text(siSection()).includes("Not saved: ") && !text(byId("admin-sign-in-device_code-error")),
+        "sign-in: a field refused without a reason falls back to the save's failure " + text(siSection()).slice(-160));
+      siRefuse({ device_code: null });
+      await siSubmit();
+      expect(text(siSection()).includes("Not saved: ") && !text(byId("admin-sign-in-device_code-error")),
+        "sign-in: a field refused with a null reason falls back to the save's failure " + text(siSection()).slice(-160));
+      siRefuse({ device_code: "invalid" });
+      await siSubmit();
+      expect(!text(siSection()).includes("Not saved: ") && text(byId("admin-sign-in-device_code-error")) === win.Maity.t("admin_sign_in.error.invalid"),
+        "sign-in: a field refused with a reason is said at the field " + text(siSection()).slice(-160));
+      win.Maity.api.patch = (p, b) => { if (p === "/admin/settings/sign-in") siPatches.push(b); return siPatch(p, b); };
+      await redraw();
+    }
     // Without mail ready the choice is not offered, and the section says why.
     const siGet = win.Maity.api.get;
     win.Maity.api.get = async (p, o) => { const v = await siGet(p, o); return p === "/admin/settings/sign-in" ? Object.assign(v, { missing: ["mail"], email_link_available: false }) : v; };
@@ -25623,6 +27951,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(lmPatches.slice(1)) === JSON.stringify([{ max_agents_per_human: "unlimited" }, { max_agents_per_human: null }])
     && byId("limits-max_agents_per_human-mode").value === "default",
     "limits: no limit is sent as unlimited, the default as null " + JSON.stringify(lmPatches));
+  // The live instances of all the agents one person owns (§16.5, tsk-a75h06dtnsfr): a field of its own beside the profiles.
+  expect(byId("limits-max_instances_per_human-mode").value === "default" && byId("limits-max_instances_per_human").hidden
+    && text(lmSection()).includes("Agent instances per person"), "limits: the instances per person, at the default");
+  byId("limits-max_instances_per_human-mode").value = "number"; byId("limits-max_instances_per_human-mode").dispatch("change");
+  byId("limits-max_instances_per_human").value = "300";
+  await lmSubmit();
+  expect(JSON.stringify(lmPatches[lmPatches.length - 1]) === JSON.stringify({ max_instances_per_human: 300 }) && text(lmSection()).includes("Saved."),
+    "limits: the instances per person are sent alone " + JSON.stringify(lmPatches));
+  byId("limits-max_instances_per_human-mode").value = "default"; byId("limits-max_instances_per_human-mode").dispatch("change");
+  await lmSubmit();
+  expect(JSON.stringify(lmPatches[lmPatches.length - 1]) === JSON.stringify({ max_instances_per_human: null }),
+    "limits: the instances per person back to the default as null");
+  lmPatches.splice(lmPatches.length - 2, 2); // the checks below count the patches of the other fields
   // The attachment storage of the whole hub (§16.5, tsk-qa9r26kb2teq): in GiB here, bytes for the hub, what is stored now said.
   expect(byId("limits-max_attachment_storage-mode").value === "default" && text(lmSection()).includes("Stored now: 700 MiB.")
     && text(lmSection()).includes("Attachment storage of the hub"), "limits: the hub's attachment storage, unlimited by default, with what is stored now (below 1 GiB in MiB)");
@@ -25706,6 +28047,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await lmSubmit();
   expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
     "limits: a refusal of a field not shown here is said in the status line");
+  // A field of the form refused without a reason is no answer at that field either: the save's failure
+  // is said (tsk-d2mm4pwvwzza, review of #2449); with a reason it stands at the field, the status line empty.
+  const lmRefuse = (fields) => { win.Maity.api.patch = () => Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, "/admin/settings/limits", "invalid", { fields })); };
+  lmRefuse({ max_agents_per_human: "" });
+  await lmSubmit();
+  expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
+    "limits: a field refused without a reason falls back to the save's failure " + text(lmSection()).slice(-160));
+  lmRefuse({ max_agents_per_human: null });
+  await lmSubmit();
+  expect(text(lmSection()).includes("Not saved: ") && !text(byId("limits-max_agents_per_human-error")),
+    "limits: a field refused with a null reason falls back to the save's failure " + text(lmSection()).slice(-160));
+  lmRefuse({ max_agents_per_human: "out_of_range" });
+  await lmSubmit();
+  expect(!text(lmSection()).includes("Not saved: ") && text(byId("limits-max_agents_per_human-error")) === "A whole number from 1 to 10000.",
+    "limits: a field refused with a reason is said at the field " + text(lmSection()).slice(-160));
   win.Maity.api.patch = lmPatch;
   // The admin cases below count the mail settings' writes only.
   for (let i = adminWrites.length - 1; i >= 0; i--) if (adminWrites[i][0] === "/admin/settings/limits") adminWrites.splice(i, 1);
@@ -25771,7 +28127,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const pfM = win.Maity.preferences;
   expect(JSON.stringify(pfM.diffLines("a\nb\nc", "a\nc\nd").map((d) => d.op + d.text)) === JSON.stringify(["samea", "delb", "samec", "addd"]),
     "preferences: the diff keeps the common lines and marks the removed and the added ones");
-  expect(pfM.utf8Length("aä€😀") === 1 + 2 + 3 + 4, "preferences: the 8 KiB cap counts UTF-8 bytes");
+  // The one byte count of the views (M.fmt.utf8Length, tsk-tpm9f3ct6nnz): a lone surrogate, high or low, counts 3 as
+  // the hub counts it, and nothing throws.
+  const u8 = win.Maity.fmt.utf8Length;
+  expect(u8("aä€😀") === 1 + 2 + 3 + 4, "preferences: the 8 KiB cap counts UTF-8 bytes");
+  expect(u8("") === 0 && u8("plain ASCII") === 11 && u8("€") === 3 && u8("😀") === 4 && u8("\ud800") === 3 && u8("\udc00") === 3 && u8("a\ud800b") === 5
+    && u8("\ud83d") === 3 && u8("\ude00\ud83d") === 6, "byte count: ASCII 1, a euro sign 3, an emoji 4, a lone surrogate 3, in any place");
   // Near the cap a text holds thousands of lines: the diff stays bounded and says so.
   const pfMany = pfM.diffLines("x\n".repeat(4094), "y\n".repeat(4094));
   expect(pfMany.coarse && pfMany.length === 8189 && pfMany.filter((d) => d.op === "del").length === 4094,
@@ -25973,6 +28334,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "profile: a failed read after the deletion shows under its words");
   win.Maity.api.getAll = pdGetAll;
   win.Maity.api.del = pdDel;
+
+  // The fixture hub's reserved words are the hub's (tsk-808exssdj9wt): a handle is never one of paths.py RESERVED_FIRST,
+  // a slug never one of namespace.py ROUTE_WORDS or paths.py PROJECT_VIEWS (namespace.app_words), each refused at its
+  // field as `reserved` (orgs.py, projects.py create_project). The other fields are refused on purpose, so nothing is made.
+  const rwFields = (call) => call.then(() => null, (e) => e.details && e.details.fields);
+  const rwHandles = await Promise.all(["api", "assets", "badge", "explore", "for", "health", "impressum", "imprint", "inbox", "mail", "privacy", "terms"]
+    .map((handle) => rwFields(win.Maity.api.post("/orgs", { handle, display_name: "" }))));
+  expect(rwHandles.every((f) => f && f.handle === "reserved" && f.display_name === "length"),
+    "reserved words: the hub's first segments are reserved organisation handles " + JSON.stringify(rwHandles));
+  const rwShort = await Promise.all(["p", "s"].map((handle) => rwFields(win.Maity.api.post("/orgs", { handle, display_name: "" }))));
+  expect(rwShort.every((f) => f && f.handle === "format"), "reserved words: p and s are no reserved words; one letter is a format refusal " + JSON.stringify(rwShort));
+  const rwSlugs = await Promise.all(["board", "briefings", "chat", "contract", "contribution", "inbox", "limits", "me", "message", "organisation",
+    "outsiders", "overview", "repository", "roles", "settings", "team", "why"].map((slug) => rwFields(win.Maity.api.post("/projects", { slug, name: "" }))));
+  expect(rwSlugs.every((f) => f && f.slug === "reserved" && f.name === "string_too_short"),
+    "reserved words: the hub's route words and project views are reserved slugs " + JSON.stringify(rwSlugs));
+  const rwFree = await Promise.all(["contracts", "group-chats", "releases"].map((slug) => rwFields(win.Maity.api.post("/projects", { slug, name: "" }))));
+  expect(rwFree.every((f) => f && !("slug" in f) && f.name === "string_too_short"),
+    "reserved words: contracts, group-chats and releases are no route words of the hub and free as slugs " + JSON.stringify(rwFree));
 
   // §6.26 at the end of fixture mode (it adds a project): out of an organisation into one's own namespace, at once.
   await win.Maity.api.post("/orgs", { handle: "selfco", display_name: "Self Co" });

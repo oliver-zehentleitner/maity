@@ -11,15 +11,21 @@ The cause of a write is set around it with `caused`; without one it is the owner
 under `/me/chat-access` (`list`). The writes take the entries' snapshots themselves:
 `created` after an insert, `watching` around a write that may change or delete entries, so a
 write gives one item per entry it changed and none where it changed nothing.
+
+Every write of the lists runs within `flushing` (the `flushes` decorator on its entry point):
+an item only notes its owner, and the outermost `flushing` trims each owner it touched once, in
+the write's own transaction before its COMMIT. An item written outside one is refused, so a new
+write path cannot forget the trim (tsk-0erk8std8nsb, hub/context/chat-access.md).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+import functools
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Concatenate
 
 from sqlalchemy import Connection, delete, insert, select
 
@@ -59,6 +65,44 @@ class _Batch:
 _BATCH: ContextVar[_Batch | None] = ContextVar("chat_access_history_batch", default=None)
 
 
+# The owners whose history the write in progress on a connection added to: `conn.info`, like
+# `chat_request.deferred`, so it follows the transaction and not the task (tsk-0erk8std8nsb).
+_PENDING = "chat_access_history.trim"
+
+
+@contextmanager
+def flushing(conn: Connection) -> Iterator[None]:
+    """One write of the lists: the items within note their owners, and the outermost
+    `flushing` trims each of them once when it is done, in the write's transaction before its
+    COMMIT (tsk-0erk8std8nsb). An exception within trims nothing; the write rolls back."""
+    outer = _PENDING not in conn.info
+    if outer:
+        conn.info[_PENDING] = set()
+    try:
+        yield
+    except BaseException:
+        if outer:
+            conn.info.pop(_PENDING, None)
+        raise
+    if outer:
+        owners: set[str] = conn.info.pop(_PENDING)
+        for owner in sorted(owners):
+            _trim(conn, owner)
+
+
+def flushes[**P, R](
+    write: Callable[Concatenate[Connection, P], R],
+) -> Callable[Concatenate[Connection, P], R]:
+    """An entry point of a write of the lists, run within `flushing` on its connection."""
+
+    @functools.wraps(write)
+    def wrapped(conn: Connection, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        with flushing(conn):
+            return write(conn, *args, **kwargs)
+
+    return wrapped
+
+
 @contextmanager
 def caused(cause: Cause) -> Iterator[None]:
     """The cause of every entry write within: a request's answer, an add to a chat, a
@@ -76,12 +120,13 @@ def one_write(conn: Connection, *, leaving: str | None = None) -> Iterator[None]
     narrow or delete gets one item once they are done, against the entry as it was before the
     first of them; none for `leaving`'s own entries. An exception within writes none."""
     batch = _Batch(leaving, {}, {}, {})
-    token = _BATCH.set(batch)
-    try:
-        yield
-    finally:
-        _BATCH.reset(token)
-    _compare(conn, batch.before, batch.deny_ids, batch.causes, skip=leaving)
+    with flushing(conn):
+        token = _BATCH.set(batch)
+        try:
+            yield
+        finally:
+            _BATCH.reset(token)
+        _compare(conn, batch.before, batch.deny_ids, batch.causes, skip=leaving)
 
 
 def _cause() -> Cause:
@@ -244,6 +289,9 @@ def answered(
 
 
 def _write(conn: Connection, owner: str, kind: str, entry_id: str | None, data: Any) -> None:
+    pending: set[str] | None = conn.info.get(_PENDING)
+    if pending is None:
+        raise RuntimeError("a chat-access history item written outside `flushing`")
     conn.execute(
         insert(t.chat_access_history).values(
             id=new_id("chat_access_history"),
@@ -254,11 +302,13 @@ def _write(conn: Connection, owner: str, kind: str, entry_id: str | None, data: 
             at=clock.now(),
         )
     )
-    _trim(conn, owner)
+    pending.add(owner)
 
 
 def _trim(conn: Connection, owner: str) -> None:
-    """At most `KEPT` items per human: the oldest beyond go."""
+    """At most `KEPT` items per human: the oldest beyond go. Once per owner at the end of a
+    write (`flushing`): `n` only grows, so the newest `KEPT` then are the ones a trim after
+    each item would have kept."""
     h = t.chat_access_history.c
     oldest_kept = conn.execute(
         select(h.n).where(h.human_id == owner).order_by(h.n.desc()).offset(KEPT - 1).limit(1)

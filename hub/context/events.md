@@ -895,6 +895,39 @@ it would show an older verdict than the one that stands. Keeping the sentence in
 hiding it only on read: a redaction exists to take the text out, and that would leave it in
 the database.
 
+## A redacted event wakes nobody through its payload; the holder of a forwarded request is woken by its `event_redacted` notice
+
+**Id:** 2bce051c-1553-4f65-b081-8beccce17df2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §7 (a forward to a member wakes it), §8.2 (the `request_forwarded` payload), §8.5 (the tombstone and `event_redacted`), §20.8; card tsk-esbgktb5q6v2 and the lead's go for its case 2, 2026-12-07; the test `hub/tests/test_redacted_forward_wake.py`
+**Revisit when:** a redaction comes to keep the payload fields a wake rule reads, an `event_redacted` comes to wake nobody, or the holder of a request is to be woken from the request row rather than from the event
+
+A redaction replaces an event's whole payload with §8.5's tombstone and leaves its kind,
+audience and subject. A wake rule that reads the payload therefore no longer matches the
+redacted event: the `chat_verdict` branch finds no author, and the `request_forwarded`
+branch finds no holder and no `step.action` of `forwarded`. The redaction announces itself
+with an `event_redacted` to the redacted event's own audience, and that notice is read by
+the generic audience rule, which does not look at the payload.
+
+For a forward of a decision request to a member this was settled by a test, with the
+holder (an admin agent) not having read past the forward, and for both redaction paths: the
+event's own redaction (§8.5) and the redaction of the jour fixe proposal that filed the
+request (§20.8). The holder's wait does not deliver the tombstoned forward, and it
+delivers the forward's `event_redacted` notice, so the holder is woken. Its resume from the
+same place lists the tombstoned forward and the notice, and the request is in the resume's
+`requests.to_answer` and in the inbox (`GET …/requests?to=me`). An unredacted forward to
+the same holder is in its wait as `request_forwarded`. The test
+`hub/tests/test_redacted_forward_wake.py` pins this; the hub is unchanged.
+
+**Reason:** the holder is woken and finds the request where it answers requests, so
+nothing is lost by the tombstone.
+
+**Rejected alternative:** waking the holder from the request row when the forward is
+redacted (case 1 of the card, had the test shown that the holder is not woken at all). Not
+needed: the test shows the holder is woken by the `event_redacted` notice.
+
 ## A long-poll ends with its credential or session: at once in the process that ended it, at the next pass elsewhere, the check inside the look
 
 **Id:** 92ef7fa8-fc4f-4b96-8089-903b6ac959af

@@ -622,7 +622,7 @@ def emit(
         and _shown_member_change(kind, payload)
     ):
         # Under `public_agents: all` an agent's membership in any project lists it on its
-        # owner's agents page (§16.9, "A person's agents"); a public project's change reaches
+        # owner's page (§16.9, "A person's agents"); a public project's change reaches
         # that page above, as a dependent of the project's page.
         from maity_hub import public_people
 
@@ -847,7 +847,9 @@ OUTSIDE_REQUEST = "outside_request:"
 def _outside_requests(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
     """For a reader with trust `outside`, `outside_request:<id>` for each request the batch's
     request events name that it asked of its own owner, decided in one statement on the rows
-    by the shape `inbox.outside_ask` reads; nothing for any other reader."""
+    by `request_sql.outside_ask`, the SQL of `inbox.outside_ask`; nothing for any other reader."""
+    from maity_hub import request_sql  # it reads `inbox`, whose imports read this module
+
     if getattr(membership, "trust", None) != OUTSIDE or membership.agent_id is None:
         return set()
     named = {
@@ -859,21 +861,7 @@ def _outside_requests(conn: Connection, rows: Sequence[Any], membership: Any) ->
         return set()
     r = t.request.c
     found = conn.execute(
-        select(r.id).where(
-            r.id.in_(named),
-            r.personal.is_(True),
-            r.filed_by.is_(None),
-            r.to_kind == "profile_owner",
-            r.to_profile == membership.agent_id,
-            r.asked_by == membership.id,
-            r.on_behalf_of.is_(None),
-            r.proposal.is_(None),
-            r.placement_id.is_(None),
-            r.org_id.is_(None),
-            r.takeover_id.is_(None),
-            r.claim_notice.is_(None),
-            r.claim_request_id.is_(None),
-        )
+        select(r.id).where(r.id.in_(named), request_sql.outside_ask(membership))
     ).scalars()
     return {f"{OUTSIDE_REQUEST}{request_id}" for request_id in found}
 
@@ -996,6 +984,7 @@ def _owners_circles(conn: Connection, rows: Sequence[Any]) -> set[str]:
     """`circle:<seq>` for the jour fixe events of an owner's round or series (§20.7): a round
     is judged by the `config` it opened with, so it stays private after its series goes."""
     refs = {r.seq: _jour_fixe_ref(r) for r in rows if getattr(r, "seq", None) is not None}
+    refs.update(_tombstoned_request_rounds(conn, rows, refs))
     round_ids = {rid for rid, _ in refs.values() if rid}
     series_ids = {sid for rid, sid in refs.values() if sid and not rid}
     owners: set[str] = set()
@@ -1021,6 +1010,36 @@ def _owners_circles(conn: Connection, rows: Sequence[Any]) -> set[str]:
         for seq, (rid, sid) in refs.items()
         if (rid and rid in owners) or (not rid and sid in owners)
     }
+
+
+def _tombstoned_request_rounds(
+    conn: Connection, rows: Sequence[Any], refs: dict[int, tuple[str | None, str | None]]
+) -> dict[int, tuple[str | None, str | None]]:
+    """The round of each redacted event about a request that a round filed (§20.6), read from
+    the request in one statement: the tombstone replaced the payload that named the round
+    (§8.5, §20.8), and it is never read through the see-all of owners and admins (§20.7)."""
+    asked: dict[int, str] = {}
+    for r in rows:
+        seq = getattr(r, "seq", None)
+        if (
+            seq is not None
+            and getattr(r, "redacted", False)
+            and getattr(r, "subject_type", None) == "request"
+            and getattr(r, "subject_id", None)
+            and refs.get(seq) == (None, None)
+        ):
+            asked[seq] = r.subject_id
+    if not asked:
+        return {}
+    rounds = {
+        request_id: (marker or {}).get("round_id")
+        for request_id, marker in conn.execute(
+            select(t.request.c.id, t.request.c.jour_fixe).where(
+                t.request.c.id.in_(set(asked.values())), t.request.c.jour_fixe.isnot(None)
+            )
+        )
+    }
+    return {seq: (rounds[rid], None) for seq, rid in asked.items() if rounds.get(rid)}
 
 
 def _outside_rounds(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
@@ -1099,7 +1118,9 @@ def _names_team(audience: list[str], principal: str) -> bool:
 
 class CarriedRow:
     """A served agent's membership row as its bridge reads it (`Maity-For`, `for`, §2.3):
-    every column as the row has it, and as the reader's hidden windows those of the agent and
+    every column as the row has it but `trust`, which is the agent's without what `owner` and
+    `admin` add, as `access.Membership.trust` reads it, so that no read through a bridge
+    serves the admin team's see-all; and as the reader's hidden windows those of the agent and
     of the bridge's own membership (§6.2), so that a bridge reads nothing of a window it was
     hidden from by reading for an agent. Only `windows_of` reads `reader_windows`; the
     row's own `isolation_windows`, as the member view shows it, stays the agent's."""
@@ -1111,15 +1132,24 @@ class CarriedRow:
         self._row = row
         self.reader_windows = own + [w for w in bridge_windows if w not in own]
 
+    @property
+    def trust(self) -> str:
+        return bridged_trust(self._row.trust)
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._row, name)
 
 
-def carried_row(row: Any, bridge_windows: Sequence[dict[str, int]]) -> Any:
-    """`row` as read through a bridge with these windows of its own; unchanged without any."""
+def bridged_trust(trust: str) -> str:
+    """A trust as a bridge's call for an agent holds it (§2.3): never `owner` or `admin`."""
+    return "member" if trust in SEE_ALL_TRUSTS else trust
+
+
+def carried_row(row: Any, bridge_windows: Sequence[dict[str, int]] = ()) -> Any:
+    """`row` as read through a bridge, with these windows of the bridge's own (`CarriedRow`)."""
     if isinstance(row, CarriedRow):
         row = row._row
-    return CarriedRow(row, bridge_windows) if bridge_windows else row
+    return CarriedRow(row, bridge_windows)
 
 
 def windows_of(membership: Any) -> list[dict[str, int]]:
@@ -1209,18 +1239,21 @@ def readable_by(
 ) -> bool:
     """§8.2: audience `all`, `member:<id>` or an instance of it, `role:<role>`, or one's
     own; owners and admins read every event of the project. `carried` is a bridge's read for
-    the agent (`Maity-For`, §2.3), which reads as the agent but never `CARRIED_EXCLUDED`, and
-    hides the bridge's own windows too (`windows_of`, §6.2)."""
+    the agent (`Maity-For`, §2.3), which reads as the agent without what `owner` and `admin`
+    add (`bridged_trust`) and never `CARRIED_EXCLUDED`, and hides the bridge's own windows too
+    (`windows_of`, §6.2). A `CarriedRow` is such a read whatever `carried` says."""
+    carried = carried or isinstance(membership, CarriedRow)
+    trust = bridged_trust(membership.trust) if carried else membership.trust
     if _isolated(membership):
         return False  # an isolated agent is left out of every audience (§6.2)
     if in_window(row, membership):
         return False  # as if it had never been a member then, whatever its trust (§8.2)
-    if membership.trust == OUTSIDE and not _outside_reads(row, principal, hidden, carried):
+    if trust == OUTSIDE and not _outside_reads(row, principal, hidden, carried):
         # An agent with trust `outside` reads, of what the rules below give it, only the
         # events of a card it reads now and of its own membership (§2.3 "Outside"), its own
         # events included: what it wrote on a card hides with the card.
         return False
-    if membership.trust == OUTSIDE and row.kind == "ticker":
+    if trust == OUTSIDE and row.kind == "ticker":
         # What the project's page shows, as its owner reads it from outside (§17.5, §16.9):
         # a decision on a card with a page of its own too, which names no `all`. An item
         # written while manual posts still held agents stays unread by an agent it held.
@@ -1242,7 +1275,7 @@ def readable_by(
     if row.kind == "ticker_subscription_changed":
         # The member's own business, and the human owners' and admins' (§17.12).
         return (row.payload or {}).get("member_id") == principal or (
-            membership.agent_id is None and membership.trust in SEE_ALL_TRUSTS
+            membership.agent_id is None and trust in SEE_ALL_TRUSTS
         )
     if row.kind in CARRIED_EXCLUDED and carried:
         # The rules an owner sets are for its own agent: a bridge serving it across owners
@@ -1279,13 +1312,13 @@ def readable_by(
                 and membership.trust == "owner"
             )
         )
-    if membership.trust in SEE_ALL_TRUSTS and f"circle:{row.seq}" not in hidden:
+    if trust in SEE_ALL_TRUSTS and f"circle:{row.seq}" not in hidden:
         return True  # an owner's jour fixe reaches only its own audience (§20.7)
     return (
         "all" in audience
         or _names_team(audience, principal)
         or f"watching:{row.seq}" in hidden
-        or bool(tokens_of(membership.trust, membership.role, membership.role_base) & set(audience))
+        or bool(tokens_of(trust, membership.role, membership.role_base) & set(audience))
     )
 
 
@@ -1371,6 +1404,7 @@ NON_WAKING = frozenset(
         "memory_added",
         "memory_deleted",
         "soul_changed",
+        "briefing_changed",  # the next resume carries the new text (§6.28)
         "request_claimed",  # a claim wakes nobody (§7)
         "request_action_used",  # the record of a proxy's call; its owner already said go (§2.3)
         "keep_the_why_acknowledged",  # the owner's and the admins' record only (§6.23)

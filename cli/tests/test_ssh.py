@@ -984,6 +984,22 @@ def test_a_hosts_deny_lists_name_the_hosts_paths(tmp_path: Path, fake_ssh: Path)
     assert "-mindepth 2 -maxdepth 2 -print0" in fake_ssh.read_text()  # listed on the host, over ssh
 
 
+def test_a_hosts_sandbox_context_names_its_workspaces_root_as_given(
+    tmp_path: Path, fake_ssh: Path
+) -> None:
+    """On an ssh host the root a link leads to is the host's to resolve: the deny lists name it as
+    given, as scratch_of does (tsk-ev3tbfynctj9)."""
+    sup, _, _, _, _ = remote_world(tmp_path, fake_ssh)
+    target = sup.targets["build-2"]
+    place = remote_clone(sup.cfg, "build-2", 3)
+    link = tmp_path / "remote" / "ws-link"
+    link.symlink_to(target.workspaces, target_is_directory=True)
+    target.workspaces = link
+    ctx = sup._context(placement(target="build-2"), sup.cfg.harnesses["stub"], place, target)
+    scratch = workspace.scratch_of(link, "maity", "plc-0003", target.host)
+    assert ctx.workspaces == link and scratch == link / ".scratch" / "maity" / "plc-0003"
+
+
 def test_codexs_sandbox_is_tried_on_the_host(tmp_path: Path, fake_ssh: Path) -> None:
     cfg = load(tmp_path)
     codex = tmp_path / "remote" / "bin" / "codex"

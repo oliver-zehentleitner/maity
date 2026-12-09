@@ -167,7 +167,7 @@ stylesheet (`/assets/landing/public-sections.css`, the hub's since tsk-zhyqdtt5v
 - A picture the hub sends as null (the person's own, or an agent's owner while the owner's
   public profile is off) is the first letter, the project page's rule.
 - A network link is built in the SPA by the same rules as the hub's stored page
-  (`public_people.person_links`: github, gitlab, x, mastodon `@user@host`, bluesky, linkedin;
+  (`person_links.address` in `hub/src/maity_hub/person_links.py`: github, gitlab, x, mastodon `@user@host`, bluesky, linkedin;
   discord as text), `rel="me nofollow"`.
 - Signed in, a non-member's view keeps its lists.
 

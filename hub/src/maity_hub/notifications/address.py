@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import Connection, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import admin, catalog, clock
+from maity_hub import admin, catalog, clock, db
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, passwords, sessions
 from maity_hub.auth.single_use import recipient_over
@@ -73,27 +73,26 @@ NO_PENDING_ORIGIN: dict[str, Any] = {
 def row_of(conn: Connection, human_id: str, *, lock: bool = False) -> Any:
     """The human's settings row. A read of a human who never changed anything finds none
     and sees the defaults; the row is made by the first write (`lock=True`)."""
-    query = select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
-    found = conn.execute(query.with_for_update() if lock else query).first()
-    if found is not None:
-        return found
     if not lock:
-        return _NONE
-    try:
-        with conn.begin_nested():
-            conn.execute(
-                insert(t.notification_settings).values(
-                    human_id=human_id,
-                    preferences={},
-                    address_status="none",
-                    epoch=0,
-                    hard_failures=0,
-                    updated_at=clock.now(),
-                )
-            )
-    except IntegrityError:  # a first write of the same human committed between our read and insert
-        pass
-    return conn.execute(query.with_for_update()).one()
+        found = conn.execute(
+            select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
+        ).first()
+        return _NONE if found is None else found
+    # Read and locked first, the insert only when missing: the row almost always exists
+    # (hub/context/notifications.md 7caa2c14).
+    return db.ensure_row(
+        conn,
+        t.notification_settings,
+        {"human_id": human_id},
+        {
+            "preferences": {},
+            "address_status": "none",
+            "epoch": 0,
+            "hard_failures": 0,
+            "updated_at": clock.now(),
+        },
+        read_first=True,
+    )
 
 
 def verified_row(conn: Connection, human_id: str) -> Any:
@@ -169,9 +168,9 @@ def change_address(
                     raise invalid({"current_password": "mismatch"})
         else:
             pending = held(row)
-            standing = sessions.good_standing(session)
+            standing = sessions.good_standing(session, account_status=human.account_status)
             if not standing and pending is not None:
-                raise _session_forbidden("not_in_good_standing")
+                raise session_forbidden("not_in_good_standing")
             if not standing or clock.now() - session.created_at < APPROVER_AGE:
                 change = {
                     "id": f"adc-{secrets.token_hex(6)}",
@@ -456,8 +455,8 @@ def decide_held(
     `step_up` raises when the session owes the second factor (§2.8.4)."""
     row = row_of(conn, human.id, lock=True)
     pending = held(row)
-    if not sessions.good_standing(session):
-        raise _session_forbidden("not_in_good_standing")
+    if not sessions.good_standing(session, account_status=human.account_status):
+        raise session_forbidden("not_in_good_standing")
     if pending is None or pending["id"] != change_id or pending["address"] != address:
         raise ApiError(409, "conflict", "no held change with that id and address")
     if not approve:
@@ -473,7 +472,7 @@ def decide_held(
     if pending["address"] is None and row.address_status == "verified":
         keeps_factor()  # the policy may have come to `email` since it was held (§2.8.8)
     if clock.now() - session.created_at < APPROVER_AGE:
-        raise _session_forbidden("session_too_new")
+        raise session_forbidden("session_too_new")
     apply_address(
         conn, row=row, human_id=human.id, wanted=pending["address"], signing_key=signing_key,
         public_url=public_url, session=session,
@@ -491,7 +490,7 @@ def _keeps_admin_address(conn: Connection, human_id: str) -> None:
         )
 
 
-def _session_forbidden(reason: str) -> ApiError:
+def session_forbidden(reason: str) -> ApiError:
     return ApiError(403, "forbidden", "this session may not decide that", {"reason": reason})
 
 

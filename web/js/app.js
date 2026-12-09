@@ -129,7 +129,7 @@ window.Maity = window.Maity || {};
   const NO_ROUTE_FIRST = ["components", "health", "imprint"];
   // The deepest route, /<owner>/<slug>/team/<id>/sessions/<instance>; below Why there is no bound.
   const DEEPEST = 6;
-  const HANDLE = /^[a-z0-9][a-z0-9-]{1,30}$/; // §6.24
+  const HANDLE = M.dom.NAME_RULES.handle.test; // §6.24, the one pattern of js/dom.js
   function neverAPage(parts) {
     if (!parts.length) return false;
     const first = parts[0];
@@ -239,11 +239,61 @@ window.Maity = window.Maity || {};
       el,
       busy: (text) => { el.textContent = text; el.className = "send-status"; },
       done: () => { el.textContent = ""; el.className = "send-status"; },
+      // A success, "saved" or "nothing changed" alike: the words in a span.ok, the one way every
+      // view says it (tsk-d2mm4pwvwzza).
+      ok: (words) => { el.textContent = ""; el.className = "send-status"; append(el, h("span", { class: "ok" }, words)); },
       // sentence: the catalog's whole sentence with {reason} where its language puts the reason
       // (tsk-0zbms0wwqhmm), or "" for the reason alone. An ambiguous mention is said with the long
       // forms to write (§8.6).
       fail: (sentence, err) => { el.textContent = M.reasonIn(sentence, (M.dom.ambiguousMention(err) || err).message); el.className = "send-status failed"; },
     };
+  }
+
+  // A read that only fills one control of a form (the cards a message may be about, the roles a
+  // card may need): when it fails, the line under that control says so, with Try again, which
+  // makes that read alone again. Any rejection is a failure, a 404 too (context/shell.md); an
+  // answer with nothing in it leaves the line empty, so the two never look alike. The form
+  // around it stays usable throughout.
+  //   control    the control the read fills; the line describes it
+  //   id         the line's id
+  //   sentence   (reason) => the catalog's sentence
+  //   read       makes the read and fills the control; rejects when the read fails
+  // start() makes the first read and never rejects. Focus moves only for whoever pressed Try
+  // again and stayed: to the control once the read is in, since the button is gone then, or
+  // back to the button when it failed again. Who moved on while the read ran (into the
+  // message, say) keeps the focus where they put it: it moves only while it is still on the
+  // button, or on nothing (a browser may drop it from the disabled button), and only into a
+  // control still on the page in the form it was pressed in.
+  function readNote(control, id, sentence, read) {
+    // Neither carries send-status: the form's own status line is the one a query for it finds
+    // (as the board's open-read line, js/board.js), and a refusal of the form is said there.
+    const el = h("p", { class: "read-note", id, role: "status" });
+    const said = h("span", null);
+    const fail = (err) => {
+      said.textContent = sentence((err && err.message) || String(err));
+      again.disabled = false;
+      if (!said.parentNode) append(el, said, " ", again);
+    };
+    const formOf = (n) => { for (let x = n; x; x = x.parentNode) if (x.tagName === "FORM") return x; return null; };
+    const again = h("button", { type: "button", class: "small", onclick: async () => {
+      if (again.disabled) return;
+      const held = document.activeElement === again;
+      const form = formOf(control);
+      // At settlement: the reader stayed (the focus on the button, or on nothing), and `to`
+      // is still on the page, in the form the button was pressed in.
+      const stayed = (to) => {
+        const a = document.activeElement;
+        return held && (a === again || !a || a === document.body)
+          && to.isConnected !== false && document.body.contains(to) && formOf(to) === form;
+      };
+      again.disabled = true;
+      try { await read(); } catch (err) { fail(err); if (stayed(again)) again.focus(); return; }
+      clear(el);
+      if (stayed(control)) control.focus();
+    } }, M.t("read.retry"));
+    const described = control.getAttribute("aria-describedby");
+    control.setAttribute("aria-describedby", described ? described + " " + id : id);
+    return { el, start: () => read().catch(fail) };
   }
 
   // A paged listing the project's feed keeps current, as Messages (§8.8) and the Ticker
@@ -487,14 +537,8 @@ window.Maity = window.Maity || {};
   const ACTIONS_MARK = "M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.442a.25.25 0 0 1 .379-.215Z";
   const actionsUrl = (repo, forge) => forgePage(repo, forge, ACTIONS_PATHS);
   function mark(d) {
-    const svg = document.createElementNS(SVG, "svg");
-    [["viewBox", "0 0 16 16"], ["width", "16"], ["height", "16"], ["aria-hidden", "true"], ["focusable", "false"], ["class", "header-link-mark"]]
-      .forEach(([k, v]) => svg.setAttribute(k, v));
-    const p = document.createElementNS(SVG, "path");
-    p.setAttribute("d", d);
-    p.setAttribute("fill", "currentColor");
-    svg.appendChild(p);
-    return svg;
+    return M.dom.svg("svg", { viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false", class: "header-link-mark" },
+      M.dom.svg("path", { d, fill: "currentColor" }));
   }
   function projectLinks(project) {
     const repo = project.repository && M.dom.safeUrl(project.repository.url);
@@ -738,22 +782,20 @@ window.Maity = window.Maity || {};
   function repositoryForm(ctx) {
     const current = ctx.project.repository && ctx.project.repository.url;
     const status = statusLine();
-    const input = h("input", { id: "repo-url", type: "url", placeholder: "https://github.com/owner/name",
-      autocomplete: "off", spellcheck: "false", "aria-describedby": "repo-url-hint repo-url-error" });
+    const input = h("input", { type: "url", placeholder: "https://github.com/owner/name", autocomplete: "off", spellcheck: "false" });
     input.value = current || "";
-    const error = h("p", { class: "field-error", id: "repo-url-error", role: "alert" });
-    const fail = (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); input.focus(); };
+    const repo = M.dom.field("repo-url", M.t("settings.repo.url"), input, M.t("settings.repo.hint"));
+    const fail = repo.fail;
     return h("form", {
       class: "inline-form repository-form",
       novalidate: true,
       onsubmit: async (e) => {
         e.preventDefault();
-        error.textContent = "";
-        input.removeAttribute("aria-invalid");
+        repo.clear();
         // One trailing slash comes off, as the hub takes it off (§6.1 step 2); a second stays,
         // so the shape check below refuses it, as the hub would for its empty segment.
         const url = input.value.trim().replace(/([^/])\/$/, "$1");
-        if (url === (current || "")) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("settings.repo.unchanged"))); return; }
+        if (url === (current || "")) { status.ok(M.t("settings.repo.unchanged")); return; }
         // The shape alone, a GitLab group path included; the hub checks the rest (§6.1).
         if (url && !/^https:\/\/[^\s/]+(?:\/[^\s/]+){2,22}$/i.test(url)) { fail(forgeRule()); return; }
         if (current && !window.confirm(url
@@ -764,7 +806,7 @@ window.Maity = window.Maity || {};
           await M.api.patch(ctx.base, { repository: url ? { url } : null });
           render();
         } catch (err) {
-          const fields = err.code === "invalid" && err.details && err.details.fields;
+          const fields = M.dom.invalidFields(err);
           const why = fields && (fields["repository.url"] || fields.repository);
           if (why) { status.done(); fail(why === "not_a_repository_url" ? forgeRule() : String(why)); }
           else status.fail(M.t("settings.repo.not_saved"), err);
@@ -772,9 +814,7 @@ window.Maity = window.Maity || {};
       },
     },
     h("h2", { class: "panel-title", id: "repo-heading" }, M.t("settings.repo.title")),
-    h("label", { for: "repo-url" }, M.t("settings.repo.url")), input,
-    h("p", { class: "hint", id: "repo-url-hint" }, M.t("settings.repo.hint")),
-    error,
+    repo.nodes,
     h("button", { type: "submit" }, M.t("settings.repo.save")),
     status.el);
   }
@@ -805,14 +845,14 @@ window.Maity = window.Maity || {};
           const value = f.input.value.trim();
           if (value !== (current[f.key] || "")) links[f.key] = value || null;
         });
-        if (!Object.keys(links).length) { status.done(); append(status.el, h("span", null, M.t("settings.links.unchanged"))); return; }
+        if (!Object.keys(links).length) { status.ok(M.t("settings.links.unchanged")); return; }
         status.busy(M.t("settings.links.saving"));
         try {
           await M.api.patch(ctx.base, { links });
           settingsSaved = M.t("settings.links.saved");
           render();
         } catch (err) {
-          const refused = err.code === "invalid" && err.details && err.details.fields;
+          const refused = M.dom.invalidFields(err);
           const hits = refused ? fields.filter((f) => refused["links." + f.key]) : [];
           if (!hits.length) { status.fail(M.t("settings.links.not_saved"), err); return; }
           status.done();
@@ -855,10 +895,9 @@ window.Maity = window.Maity || {};
           await M.api.post(ctx.base + "/events/" + encodeURIComponent(n) + "/redact", { reason: reason.value.trim(), expect: "closed_chat_message" });
           seq.value = "";
           reason.value = "";
-          status.done();
-          append(status.el, h("span", { class: "ok" }, M.t("settings.remove.done", { n })));
+          status.ok(M.t("settings.remove.done", { n }));
         } catch (err) {
-          const mismatch = err.code === "invalid" && err.details && err.details.fields && err.details.fields.expect === "mismatch";
+          const mismatch = (M.dom.invalidFields(err) || {}).expect === "mismatch";
           status.fail(M.t("settings.remove.not_removed"), mismatch || err.code === "not_found"
             ? { message: M.t("settings.remove.no_message", { n }) } : err);
         }
@@ -924,7 +963,7 @@ window.Maity = window.Maity || {};
         const value = saved.settings && saved.settings.onboarding;
         clear(metadata);
         append(metadata, facts(value));
-        status.done(); append(status.el, h("span", { class: "ok" }, M.t("settings.onboarding.saved")));
+        status.ok(M.t("settings.onboarding.saved"));
       } catch (err) { status.fail(M.t("settings.onboarding.not_saved"), err); }
       finally { button.disabled = false; }
     } },
@@ -1128,7 +1167,7 @@ window.Maity = window.Maity || {};
   function imagesForm(ctx) {
     const status = statusLine();
     if (imagesNote) {
-      append(status.el, h("span", { class: "ok" }, imagesNote));
+      status.ok(imagesNote);
       imagesNote = null;
     }
     const box = h("div", { class: "images" }, h("h2", { class: "panel-title" }, M.t("settings.images.title")));
@@ -1150,7 +1189,7 @@ window.Maity = window.Maity || {};
           imagesNote = words.uploaded();
           render();
         } catch (err) {
-          const why = err.code === "invalid" && err.details && err.details.fields && err.details.fields.body;
+          const why = (M.dom.invalidFields(err) || {}).body;
           status.fail(words.not_uploaded(), why ? { message: Object.hasOwn(IMAGE_REASONS, why) ? IMAGE_REASONS[why]() : why } : err);
           input.value = "";
         }
@@ -1796,17 +1835,8 @@ window.Maity = window.Maity || {};
     const origin = raw && raw !== "null" ? raw : "https://<hub>";
     const url = origin + "/badge/" + M.api.projectPath(ctx.slug) + ".svg";
     const snippet = "[![maity](" + url + ")](" + origin + projectLink(ctx.slug, "overview") + ")";
-    const copy = h("button", {
-      type: "button",
-      onclick: async () => {
-        try {
-          await navigator.clipboard.writeText(snippet);
-          copy.textContent = M.t("settings.badge.copied");
-        } catch (err) {
-          copy.textContent = M.t("settings.badge.copy_failed");
-        }
-      },
-    }, M.t("settings.badge.copy"));
+    const copy = M.dom.copyButton(() => snippet, {
+      label: M.t("settings.badge.copy"), done: () => M.t("settings.badge.copied"), failed: () => M.t("settings.badge.copy_failed") });
     return h("form", {
       class: "inline-form badge-form",
       onsubmit: (e) => {
@@ -2075,7 +2105,7 @@ window.Maity = window.Maity || {};
   }
   // A refused `starred` list (§5.1): its field's reason, and the reason in words.
   function starRefused(err) {
-    const fields = err && err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     const why = fields && fields.starred;
     const hidden = err && err.details && Number(err.details.hidden) > 0 ? Number(err.details.hidden) : 0;
     const reason = why === "too_many" && hidden ? M.t("tabs.star_refused.too_many_hidden", { hidden })
@@ -3039,21 +3069,32 @@ window.Maity = window.Maity || {};
   // every project's members and the inbox (js/inbox.js) those of the projects its requests come
   // from, so a project with requests was read twice before (tsk-f78z1dvbs26a). The next drawing
   // has a ctx of its own and reads afresh.
+  // A read that fails is not kept: the next ask reads again.
   const membersDrawn = new WeakMap();
-  M.membersOnce = (ctx, slug) => {
+  const membersRead = (ctx, slug) => {
     let bySlug = membersDrawn.get(ctx);
     if (!bySlug) { bySlug = new Map(); membersDrawn.set(ctx, bySlug); }
-    if (!bySlug.has(slug)) bySlug.set(slug, M.api.getAll("/projects/" + M.api.projectPath(slug) + "/members"));
-    return bySlug.get(slug);
+    const read = M.api.getAll("/projects/" + M.api.projectPath(slug) + "/members");
+    bySlug.set(slug, read);
+    read.catch(() => { if (bySlug.get(slug) === read) bySlug.delete(slug); });
+    return read;
   };
+  M.membersOnce = (ctx, slug) => {
+    const bySlug = membersDrawn.get(ctx);
+    return bySlug && bySlug.has(slug) ? bySlug.get(slug) : membersRead(ctx, slug);
+  };
+  // Read again after a write that may have changed them (a save on /agents draws again): the next
+  // M.membersOnce of this drawing answers with this read, never the one from before the write.
+  M.membersAgain = membersRead;
   // The chatLink of a project's context that /agents and /invite open (projectContext below): the
   // chat on Chats, /chats/<owner>/<slug>[/<id>].
   M.projectChatLink = (slug, id) => "/chats/" + M.api.projectPath(slug) + (id ? "/" + encodeURIComponent(id) : "");
   // One project's context inside a view that is not the project's (the
   // global chat, js/chats.js): its project, members and role, its own
   // listeners and no events feed of its own. chatLink builds the links of
-  // its chats, so that they stay in that view.
-  M.projectContext = async (ctx, slug, chatLink) => {
+  // its chats, so that they stay in that view. `members`: the member list as
+  // the view read it already (a promise of GET …/members, M.membersOnce), not read again.
+  M.projectContext = async (ctx, slug, chatLink, members) => {
     const mine = ctx.projects.find((p) => p.full_name === slug);
     if (!mine) throw new M.api.ApiError(M.t("error.not_member", { slug }), 404, "/me", "not_found");
     const pctx = Object.assign({}, ctx, {
@@ -3062,9 +3103,9 @@ window.Maity = window.Maity || {};
     });
     pctx.onEvents = (fn) => { pctx.listeners.push(fn); };
     pctx.link = (view, ...rest) => (view === "chat" ? chatLink(slug, rest[0]) : projectLink(slug, view, ...rest));
-    const [project, members] = await Promise.all([M.api.get(pctx.base), M.api.getAll(pctx.base + "/members")]);
+    const [project, list] = await Promise.all([M.api.get(pctx.base), members || M.api.getAll(pctx.base + "/members")]);
     pctx.project = project;
-    return withMembers(pctx, members.items);
+    return withMembers(pctx, list.items);
   };
   // The same for a public project the reader is no member of, where an agent of theirs is (trust
   // `outside`): the outsider's reads of the dashed tab (outsiderContext), for the direct chat with that
@@ -3258,7 +3299,7 @@ window.Maity = window.Maity || {};
   // one, a refresh, a maintenance change, after a sign-in or a session that ended.
   const SWITCH = {};
   const KEPT_MS = 60000;
-  let kept = null; // { epoch, at, session, me, project: { slug, project, members } | null }
+  let kept = null; // keepRead({ session, me, project: { slug, project, members } | null }), below
   // Any write of this tab (a rename, a new project, a trust changed, a request answered) may
   // change them: the next drawing reads afresh.
   // Counted too: a drawing or a read again that began before a write keeps nothing it read.
@@ -3275,13 +3316,26 @@ window.Maity = window.Maity || {};
   // The session and member the drawing that stands drew for (whoOf), set once it read them.
   let drawnFor = null;
   const whoOf = (session) => JSON.stringify([session && session.member ? session.member.id : null, session ? session.session_id || null : null]);
-  function shared(answer) {
-    const read = { answer, writes, epoch: M.sessionEpoch || 0, who: drawnFor, done: null, failed: false, taken: false };
-    answer.then(() => { read.done = Date.now(); }, () => { read.done = Date.now(); read.failed = true; });
+  // One record and one rule for what a drawing keeps for a later one (tsk-1tycam88t3j4): `kept` and
+  // the shared reads were two records with two tests of the same terms. keepRead(what, terms) notes
+  // what a read is kept under as it stands now, this tab's writes and the session's epoch, and with
+  // `who` the session and member the standing drawing drew for; takeable(read) says whether all of
+  // that still stands and the read is younger than its `ttl`. The age counts from the moment it was
+  // kept, or with `answer` (a read still out) from the moment that answers: in flight it has no
+  // age, and one that failed is never taken. Each use keeps its own terms: `kept` 60 s and no `who`
+  // (web/context/refresh.md, f71932e2), the shared reads 2 s from their answer and `who`
+  // (web/context/shell.md, 19a7d2b5). The two banners' reads are not kept this way: the sign-in
+  // banner's stands on sessions_rev alone and is taken failed too, the factor banner's is dropped
+  // by the writes that move it, on the hub's clock, a minute from when it was asked.
+  function keepRead(what, terms) {
+    const read = Object.assign({ writes, epoch: M.sessionEpoch || 0, who: terms.who ? drawnFor : null, bound: !!terms.who,
+      at: terms.answer ? null : Date.now(), ttl: terms.ttl, failed: false }, what);
+    if (terms.answer) terms.answer.then(() => { read.at = Date.now(); }, () => { read.at = Date.now(); read.failed = true; });
     return read;
   }
   const takeable = (read) => !!read && !read.failed && read.writes === writes && read.epoch === (M.sessionEpoch || 0)
-    && read.who === drawnFor && (read.done === null || Date.now() - read.done < SHARED_MS);
+    && (!read.bound || read.who === drawnFor) && (read.at === null || Date.now() - read.at < read.ttl);
+  const shared = (answer) => keepRead({ answer, taken: false }, { ttl: SHARED_MS, who: true, answer });
   // The notifications head (§18.2) the last drawing waited for.
   let lastHead = null;
   // A view's own read started beside the context (aheadRead below), taken once by the view.
@@ -3362,10 +3416,11 @@ window.Maity = window.Maity || {};
     // first would leave the current one nothing to compare, its view uncorrected (review of #1440).
     if (kept !== reused || writes !== wrote || seq !== renderSeq) return;
     const changed = keptKey(session, me) !== keptKey(reused.session, reused.me);
-    kept = { epoch: reused.epoch, at: Date.now(), session, me,
+    // The epoch stays the one the reads behind the switch were kept under, as before.
+    kept = keepRead({ epoch: reused.epoch, session, me,
       // The project only as just read, here or by the drawing: carried on, it would outlive
       // KEPT_MS with every switch.
-      project: project ? { slug, project, members } : fresh || null };
+      project: project ? { slug, project, members } : fresh || null }, { ttl: KEPT_MS });
     if (changed) render();
   }
   // The mail sign-in banner (§2.6.5) at the top of the page: built when the
@@ -3494,8 +3549,7 @@ window.Maity = window.Maity || {};
   async function drawing(how, boot) {
     const seq = ++renderSeq;
     const wrote = writes;
-    const reuse = how === SWITCH && kept && !sessionEnded && kept.epoch === (M.sessionEpoch || 0)
-      && Date.now() - kept.at < KEPT_MS ? kept : null;
+    const reuse = how === SWITCH && !sessionEnded && takeable(kept) ? kept : null;
     if (how !== SWITCH) kept = null;
     enrolling = false;
     stopTimers();
@@ -3750,7 +3804,7 @@ window.Maity = window.Maity || {};
       if (seq !== renderSeq) return;
       // What the next switch may start from: read just now, or kept and read again below; nothing
       // a write of this tab came after.
-      if (writes === wrote && !reuse) kept = { epoch: M.sessionEpoch || 0, at: Date.now(), session, me, project: ctx.keptProject || null };
+      if (writes === wrote && !reuse) kept = keepRead({ session, me, project: ctx.keptProject || null }, { ttl: KEPT_MS });
       // A view outside the project lets the project go: only a switch inside it takes it again.
       else if (writes === wrote && kept === reuse) reuse.project = ctx.keptProject || null;
     } catch (err) {
@@ -3895,26 +3949,11 @@ window.Maity = window.Maity || {};
   }
 
   // The loader as web/index.html has it, for a page that loads again.
-  const SVG = "http://www.w3.org/2000/svg";
   function loading() {
-    const svg = document.createElementNS(SVG, "svg");
-    svg.setAttribute("class", "maity-loader");
-    svg.setAttribute("viewBox", "0 0 64 64");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", M.t("page.loading"));
     const seats = [[32, 10], [51, 21], [51, 43], [32, 54], [13, 43], [13, 21]];
-    seats.forEach(([cx, cy]) => {
-      const c = document.createElementNS(SVG, "circle");
-      c.setAttribute("cx", String(cx)); c.setAttribute("cy", String(cy)); c.setAttribute("r", "6");
-      svg.appendChild(c);
-    });
-    seats.forEach(([cx, cy]) => {
-      const r = document.createElementNS(SVG, "rect");
-      r.setAttribute("class", "maity-loader-t");
-      r.setAttribute("x", String(cx - 6)); r.setAttribute("y", String(cy - 6));
-      r.setAttribute("width", "12"); r.setAttribute("height", "12"); r.setAttribute("rx", "3");
-      svg.appendChild(r);
-    });
+    const svg = M.dom.svg("svg", { class: "maity-loader", viewBox: "0 0 64 64", role: "img", "aria-label": M.t("page.loading") },
+      seats.map(([cx, cy]) => M.dom.svg("circle", { cx, cy, r: "6" })),
+      seats.map(([cx, cy]) => M.dom.svg("rect", { class: "maity-loader-t", x: cx - 6, y: cy - 6, width: "12", height: "12", rx: "3" })));
     return h("p", { class: "page-loading", role: "status" }, svg, " ", M.t("page.loading_maity"));
   }
 
@@ -3955,6 +3994,7 @@ window.Maity = window.Maity || {};
   M.logout = logout;
   M.brandTitle = brandTitle;
   M.statusLine = statusLine;
+  M.readNote = readNote;
   M.pagedFeed = pagedFeed;
 
   // Back, forward, a link of the dashboard, M.route.go: the view follows. Another view starts

@@ -6,8 +6,11 @@ the public routes by rewriting the path, never by a redirect, so the CLI and the
 curl recipe work without following one. A token-shaped path is always the join. An
 invitation's link, `GET /i/{token}`, is a `302` to the public `/invite/{token}` without a
 lookup: the invitation is accepted signed in, and this host has no session. Maity's tab icon
-(`ICON_PATH`), which the join page links, is answered from the package's bytes. Any other
-`GET` is a `302` to the public start page, any other method `not_found`. The
+(`ICON_PATH`), which the join page links, is answered from the package's bytes. A project's
+address, `/<owner>/<slug>…`, is a `302` to the same path on the public host. Any other
+`GET` or `HEAD` is a `302` to the public start page (`HEAD` with no body). A token
+path still answers only `GET` and `POST`, an invitation only `GET`, and any other
+method `not_found`. The
 host carries no session: cookies and an `Authorization` header are dropped before a
 route sees them.
 """
@@ -82,18 +85,22 @@ def route(scope: Scope, settings: Settings) -> Response | None:
         state: dict[str, Any] = scope.setdefault("state", {})
         state["join_host"] = True
         return None
+    if match:
+        return error_response(404, "not_found", "no such resource")
     invited = INVITE_PATH.match(scope.get("path", ""))
     if invited and method == "GET":
         return RedirectResponse(f"{settings.public_url}/invite/{invited.group(1)}", status_code=302)
+    if invited:
+        return error_response(404, "not_found", "no such resource")
     if method in ("GET", "HEAD") and scope.get("path") == ICON_PATH:
         # Read as the public host's route reads it (`landing_files.answer_for`): a `Request` over
         # the scope only parses the query and the headers on access; no body is read.
         icon = landing_files.answer_for(ICON_NAME, Request(scope))
         if icon is not None:
             return icon
-    if method == "GET" and SEO_FILES.fullmatch(scope.get("path", "")):
+    if method in ("GET", "HEAD") and SEO_FILES.fullmatch(scope.get("path", "")):
         return error_response(404, "not_found", "no such resource")  # §16.7
-    if method == "GET":
+    if method in ("GET", "HEAD"):
         # `/<owner>/<slug>…` cannot be a token: it goes on to the same address on the public host.
         parts = scope.get("path", "").strip("/").split("/")
         if (

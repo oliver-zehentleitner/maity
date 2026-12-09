@@ -331,18 +331,15 @@ window.Maity = window.Maity || {};
   function showErrors(errors, err, status, prefix) {
     const before = prefix || M.t("landing.not_saved");
     Object.values(errors).forEach((e) => { e.textContent = ""; });
-    const fields = err && err.code === "invalid" && err.details && err.details.fields;
     // A request over the hub's cap (§16.7: 512 KiB for these two calls) never reaches the checks.
     if (err && err.code === "payload_too_large") { status.fail(before, { message: M.t("landing.too_large_request") }); return; }
-    if (!fields) { status.fail(before, err); return; }
-    const rest = [];
-    let first = null;
-    Object.entries(fields).forEach(([path, reason]) => {
-      const at = errors[path];
-      const words = at && at.limit && reason === "invalid" ? M.t("landing.empty_or_long", { limit: at.limit }) : reasonText(reason);
-      if (at) { at.textContent = words; if (!first) first = at; } else rest.push(path + ": " + words);
-    });
-    status.fail(before, { message: rest.length ? rest.join("; ") : M.t("landing.see_fields") });
+    const said = M.fieldRefusal(err, { at: errors, atBlank: true, reasons: (reason, path) => {
+      const at = Object.hasOwn(errors, path) ? errors[path] : null;
+      return at && at.limit && reason === "invalid" ? M.t("landing.empty_or_long", { limit: at.limit }) : reasonText(reason);
+    } });
+    if (!said) { status.fail(before, err); return; }
+    status.fail(before, { message: said.message || M.t("landing.see_fields") });
+    const first = said.at[0];
     const input = first && first.parentNode && first.parentNode.querySelector ? first.parentNode.querySelector("input, textarea") : null;
     if (input && input.focus) input.focus();
   }
@@ -374,8 +371,7 @@ window.Maity = window.Maity || {};
       // A variant's draft (§16.7.2); without it the main page.
       if (variant) at.searchParams.set("variant", variant);
       if (tab) tab.location.href = at.href; else window.open(at.href, "_blank", "noopener");
-      status.done();
-      append(status.el, h("span", { class: "ok" }, M.t("landing.preview.opened")));
+      status.ok(M.t("landing.preview.opened"));
     } catch (err) {
       if (tab) tab.close();
       showErrors(errors, err, status);
@@ -399,12 +395,15 @@ window.Maity = window.Maity || {};
       return d;
     };
     let draft = editable(saved);
+    // The draft as the hub takes it: the body of a save, and what Export writes.
+    const bodyOf = () => ({ enabled: !!draft.enabled, default_language: draft.default_language, pages: draft.pages, footer: draft.footer,
+      variants: draft.variants, campaigns: draft.campaigns });
     let lang = draft.default_language || Object.keys(draft.pages)[0] || "en";
     // The page being edited: the main page (null) or a variant's slug.
     let which = null;
     const pagesOf = () => (which ? draft.variants[which].pages : draft.pages);
     const prefixOf = () => (which ? "variants." + which + ".pages" : "pages");
-    // What the JSON field holds and was not loaded (jsonPart sets these).
+    // What the JSON field holds and was not loaded (set below, from the shared part).
     let jsonPending = () => false;
     let jsonFocus = () => {};
     // The fields drawn last, by the hub's path: an import's check marks them.
@@ -436,11 +435,7 @@ window.Maity = window.Maity || {};
         lang = tag;
         draw();
       });
-      const tabs = h("div", { class: "lp-tabs", role: "group", "aria-label": M.t("landing.languages") }, langs.map((l) => {
-        const b = h("button", { type: "button", translate: "no", "aria-pressed": String(l === lang) }, l);
-        b.addEventListener("click", () => { lang = l; draw(); });
-        return b;
-      }));
+      const tabs = M.langTabs(M.t("landing.languages"), langs, lang, (l) => { lang = l; draw(); });
       const footer = draft.footer;
       footer.social = footer.social || [];
       const social = h("ol", { class: "lp-items" }, footer.social.map((x, k) => h("li", { class: "lp-item" },
@@ -504,16 +499,14 @@ window.Maity = window.Maity || {};
         onsubmit: async (e) => {
           e.preventDefault();
           status.busy(M.t("landing.saving"));
-          const body = { enabled: !!draft.enabled, default_language: draft.default_language, pages: draft.pages, footer: draft.footer,
-            variants: draft.variants, campaigns: draft.campaigns };
+          const body = bodyOf();
           try {
             // A sensitive call (§2.8.4): the second factor asked for here when the hub wants it.
             saved = await M.stepUp.run(() => M.api.patch(LANDING, body), stepSlot, M.t("landing.save.step_up"));
             draft = editable(saved);
             if (which && !draft.variants[which]) which = null;
             draw();
-            status.done();
-            append(status.el, h("span", { class: "ok" }, M.t("landing.saved")));
+            status.ok(M.t("landing.saved"));
           } catch (err) {
             if (err.code === "cancelled") status.done();
             else showErrors(errors, err, status);
@@ -545,54 +538,39 @@ window.Maity = window.Maity || {};
       append(clear(box), form);
     };
     draw();
-    append(root, jsonPart());
-
     // Import and export as JSON (tsk-36d575f5yybz): the draft as text, or
-    // text as the draft. An import replaces the draft after a confirmation
-    // and is checked by the hub's preview call, which stores nothing; only
-    // Save saves it, as for a draft typed by hand.
-    function jsonPart() {
-      const io = M.statusLine();
-      const area = h("textarea", { id: "lp-json", rows: "10", spellcheck: "false", "aria-describedby": "lp-json-hint" });
-      // The text last exported or loaded: anything else in the field is not in the editor.
-      let settled = "";
-      jsonPending = () => area.value.trim() !== "" && area.value !== settled;
-      jsonFocus = () => { area.parentNode.open = true; area.focus(); };
-      const file = h("input", { type: "file", id: "lp-json-file", accept: ".json,application/json" });
-      file.addEventListener("change", async () => {
-        const chosen = file.files && file.files[0];
-        if (!chosen) return;
-        try { area.value = await chosen.text(); io.done(); } catch (err) { io.fail(M.t("landing.json.file_failed"), err); }
-      });
-      const bodyOf = () => ({ enabled: !!draft.enabled, default_language: draft.default_language, pages: draft.pages, footer: draft.footer,
-        variants: draft.variants, campaigns: draft.campaigns });
-      const exportIt = () => {
-        area.value = settled = JSON.stringify(bodyOf(), null, 2);
-        io.done();
-        append(io.el, h("span", { class: "ok" }, M.t("landing.json.exported")));
-        area.focus();
-      };
-      const copy = async () => {
-        try { await navigator.clipboard.writeText(area.value); io.done(); append(io.el, h("span", { class: "ok" }, M.t("landing.json.copied"))); }
-        catch (err) { io.fail(M.t("landing.json.copy_failed"), err); }
-      };
-      async function importIt() {
-        let data;
-        try { data = JSON.parse(area.value); } catch (err) { io.fail(M.t("landing.json.not_loaded"), { message: M.t("landing.json.not_json", { reason: err.message }) }); area.focus(); return; }
+    // text as the draft, through the part every admin editor shares
+    // (js/json-io.js), with this editor's words for Export. An import
+    // replaces the draft after a confirmation and is checked by the hub's
+    // preview call, which stores nothing; only Save saves it, as for a draft
+    // typed by hand. The check and its outcome are said in the editor's own
+    // status line, as before; the part's line says a text that is no draft.
+    const json = M.jsonIo.part({
+      id: "lp-json",
+      rows: "10",
+      hint: M.t("landing.json.hint"),
+      exportLabel: M.t("landing.json.export"),
+      exported: () => M.t("landing.json.exported"),
+      body: () => bodyOf(),
+      load: async (data, io) => {
         // The body of PATCH …/landing, or one language's page.
         const whole = isObject(data) && isObject(data.pages);
         const one = isObject(data) && !whole && Array.isArray(data.sections);
-        if (!whole && !one) { io.fail(M.t("landing.json.not_loaded"), { message: M.t("landing.json.shape") }); area.focus(); return; }
+        if (!whole && !one) { io.fail(M.t("jsonio.not_loaded"), { message: M.t("landing.json.shape") }); json.focus(); return false; }
+        // An enabled that is neither true nor false refuses the file before anything is asked or sent: read as on or off, it could put a page live that the file meant to keep off.
+        if (whole && "enabled" in data && typeof data.enabled !== "boolean") { io.fail(M.t("jsonio.not_loaded"), { message: M.t("landing.json.enabled_kind") }); json.focus(); return false; }
         const target = lang || "en";
-        if (!window.confirm(whole ? M.t("landing.json.confirm_all") : M.t("landing.json.confirm_page", { lang: target }))) return;
+        if (!window.confirm(whole ? M.t("landing.json.confirm_all") : M.t("landing.json.confirm_page", { lang: target }))) return false;
         const before = { draft, lang };
-        // Footer, variants and campaigns as in the whole site's import: a value of the wrong kind refuses, never the draft's in its place.
-        const wrongKind = whole && (("footer" in data && !isObject(data.footer)) || ("variants" in data && !isObject(data.variants)) || ("campaigns" in data && !Array.isArray(data.campaigns)));
+        // Footer, variants, campaigns and default_language as in the whole site's import: a value of the wrong kind refuses, never the draft's in its place.
+        const wrongKind = whole && (("footer" in data && !isObject(data.footer)) || ("variants" in data && !isObject(data.variants)) || ("campaigns" in data && !Array.isArray(data.campaigns))
+          || ("default_language" in data && (typeof data.default_language !== "string" || !data.default_language)));
         let next;
         if (whole) {
           // A field the body leaves out keeps what the editor has, as a PATCH keeps the stored one (§16.7).
           next = { enabled: "enabled" in data ? !!data.enabled : !!draft.enabled,
-            default_language: data.default_language || Object.keys(data.pages)[0] || "en",
+            // A missing default_language keeps the draft's; only where the draft has none is the file's first page taken, or en.
+            default_language: "default_language" in data ? data.default_language : draft.default_language || Object.keys(data.pages)[0] || "en",
             pages: data.pages, footer: isObject(data.footer) ? data.footer : draft.footer,
             variants: isObject(data.variants) ? data.variants : draft.variants, campaigns: Array.isArray(data.campaigns) ? data.campaigns : draft.campaigns };
         } else {
@@ -605,7 +583,7 @@ window.Maity = window.Maity || {};
         }
         // The hub checks it first: a part of the wrong kind (a list that is no list) is its to
         // name, and the editor is drawn from what it would take.
-        status.busy(M.t("landing.json.checking"));
+        status.busy(M.t("jsonio.checking"));
         let refused = null;
         try {
           await M.api.post(LANDING + "/preview", { default_language: next.default_language, pages: next.pages, footer: next.footer, variants: next.variants, campaigns: next.campaigns });
@@ -617,28 +595,22 @@ window.Maity = window.Maity || {};
           || !(next.campaigns || []).every(isObject)) {
           draft = before.draft;
           lang = before.lang;
-          showErrors({}, wrongKind ? { message: M.t("landing.json.wrong_kind") } : refused || { message: M.t("landing.json.shape") }, status, M.t("landing.json.not_loaded"));
-          return;
+          showErrors({}, wrongKind ? { message: M.t("landing.json.wrong_kind") } : refused || { message: M.t("landing.json.shape") }, status, M.t("jsonio.not_loaded"));
+          return false;
         }
         draft = editable(next);
         if (whole) which = null;
         lang = whole ? next.default_language : target;
-        settled = area.value;
         draw();
-        if (refused) { showErrors(errors, refused, status, M.t("landing.json.refused")); return; }
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("landing.json.loaded")));
-      }
-      return h("details", { class: "lp-json field-stack" }, h("summary", null, M.t("landing.json.title")),
-        h("p", { class: "hint", id: "lp-json-hint" }, M.t("landing.json.hint")),
-        h("label", { for: "lp-json" }, M.t("landing.json.label")), area,
-        h("div", { class: "inline-form" }, h("label", { for: "lp-json-file" }, M.t("landing.json.file")), file),
-        h("div", { class: "actions" },
-          h("button", { type: "button", onclick: importIt }, M.t("landing.json.import")),
-          h("button", { type: "button", onclick: exportIt }, M.t("landing.json.export")),
-          h("button", { type: "button", onclick: copy }, M.t("landing.json.copy"))),
-        io.el);
-    }
+        // Loaded either way: the part takes the field's text as the editor's.
+        if (refused) { showErrors(errors, refused, status, M.t("jsonio.refused")); return true; }
+        status.ok(M.t("jsonio.loaded"));
+        return true;
+      },
+    });
+    jsonPending = json.pending;
+    jsonFocus = json.focus;
+    append(root, json.el);
   }
 
   // ---- the legal pages (§16.7.1) ------------------------------------------
@@ -652,6 +624,15 @@ window.Maity = window.Maity || {};
     privacy: { save: () => M.t("legal.privacy.save"), confirm: () => M.t("legal.privacy.confirm"), down: () => M.t("legal.privacy.down"), saved: () => M.t("legal.privacy.saved") },
     terms: { save: () => M.t("legal.terms.save"), confirm: () => M.t("legal.terms.confirm"), down: () => M.t("legal.terms.down"), saved: () => M.t("legal.terms.saved") },
   };
+
+  // Whether `langs` can be a legal page's languages (§16.7.1), for its own import and the whole
+  // site's (js/site-io.js): one to ten language tags, each with a title and a text, both strings.
+  // What they say is the hub's to check.
+  function legalShapeOk(langs) {
+    const tags = isObject(langs) ? Object.keys(langs) : [];
+    return tags.length > 0 && tags.length <= 10 && tags.every((t) => LANG.test(t) && isObject(langs[t])
+      && typeof langs[t].title === "string" && typeof langs[t].markdown === "string");
+  }
 
   function legalPage(key, label, served, current, defaultLanguage, done) {
     const status = M.statusLine();
@@ -678,11 +659,7 @@ window.Maity = window.Maity || {};
         lang = tag;
         draw();
       });
-      const tabs = h("div", { class: "lp-tabs", role: "group", "aria-label": M.t("legal.languages", { page: label }) }, langs.map((l) => {
-        const b = h("button", { type: "button", translate: "no", "aria-pressed": String(l === lang) }, l);
-        b.addEventListener("click", () => { lang = l; draw(); });
-        return b;
-      }));
+      const tabs = M.langTabs(M.t("legal.languages", { page: label }), langs, lang, (l) => { lang = l; draw(); });
       const save = h("button", { type: "submit", class: "primary" }, LEGAL_WORDS[key].save());
       const unset = current ? h("button", { type: "button", class: "danger" }, M.t("legal.take_down")) : null;
       if (unset) {
@@ -719,12 +696,11 @@ window.Maity = window.Maity || {};
       body: () => draft,
       load: async (data, io) => {
         const langs = isObject(data) && Object.hasOwn(data, key) ? data[key] : data;
-        const tags = isObject(langs) ? Object.keys(langs) : [];
-        if (!tags.length || tags.length > 10 || !tags.every((t) => LANG.test(t) && isObject(langs[t])
-          && typeof langs[t].title === "string" && typeof langs[t].markdown === "string")) {
+        if (!legalShapeOk(langs)) {
           io.fail(M.t("jsonio.not_loaded"), { message: M.t("jsonio.legal.shape") });
           return false;
         }
+        const tags = Object.keys(langs);
         if (!window.confirm(M.t("jsonio.legal.confirm", { page: label }))) return false;
         io.busy(M.t("jsonio.checking"));
         // The hub checks it by its preview call, which stores nothing (§16.7.1).
@@ -736,8 +712,7 @@ window.Maity = window.Maity || {};
         draw();
         io.done();
         if (refused) { showErrors(errors, refused, status, M.t("jsonio.refused")); return true; }
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("jsonio.loaded")));
+        status.ok(M.t("jsonio.loaded"));
         // A file of several pages loads only this one (a PATCH changes one page): the others named.
         const others = PAGES.map(([k]) => k).filter((k) => k !== key && isObject(data) && Object.hasOwn(data, k));
         if (others.length) append(status.el, " ", h("span", { class: "muted" }, M.t("jsonio.legal.others", { pages: M.fmt.list(others) })));
@@ -780,6 +755,8 @@ window.Maity = window.Maity || {};
     return p;
   }
 
-  M.landing = { section, TYPES };
-  M.legal = { section: legalSection, links };
+  // SLUG and CODE are read by js/register.js when it draws, shapeOk by js/site-io.js when it checks a file:
+  // both after every script has loaded.
+  M.landing = { section, SLUG, CODE };
+  M.legal = { section: legalSection, links, shapeOk: legalShapeOk };
 })(window.Maity);

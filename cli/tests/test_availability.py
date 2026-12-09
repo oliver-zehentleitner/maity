@@ -16,6 +16,8 @@ from test_onboarding import packet
 from test_supervisor import placement, recorded, settle, world  # noqa: F401
 
 from maity import cli, onboarding
+from maity import session as session_module
+from maity.commands import limit as limit_module
 from maity.runner import loop
 
 # --- maity limit -------------------------------------------------------------------------------
@@ -35,7 +37,7 @@ from maity.runner import loop
     ],
 )
 def test_until_is_sent_in_utc(value: str, until: str) -> None:
-    assert cli.limit_until(value, now=0) == until
+    assert limit_module.limit_until(value, now=0) == until
 
 
 @pytest.mark.parametrize(
@@ -49,7 +51,7 @@ def test_anything_else_is_refused_before_any_call(
     value: str, joined: Path, fake: fakehub.FakeHub
 ) -> None:
     before = len(fake.seen)
-    assert cli.main(["limit", f"--until={value}"]) == cli.EXIT_USAGE
+    assert cli.main(["limit", f"--until={value}"]) == session_module.EXIT_USAGE
     assert len(fake.seen) == before
 
 
@@ -59,7 +61,7 @@ def test_limit_posts_and_prints_the_stored_until(
     answer = {"availability": {"state": "limited", "until": "2026-10-22T17:00:00Z"}}
     fake.routes[("POST", "/api/v1/me/limit")] = lambda s: (200, answer)
     args = ["limit", "--until", "2026-10-22T19:00:00+02:00", "--reason", "quota"]
-    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(args) == session_module.EXIT_OK
     assert fake.signed()[-1].json() == {"until": "2026-10-22T17:00:00Z", "reason": "quota"}
     assert capsys.readouterr().out.strip() == "limited until 2026-10-22T17:00:00Z"
 

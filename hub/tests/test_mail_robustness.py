@@ -11,11 +11,11 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, invitation_mail, orgs, registration_accounts
+from maity_hub import clock, invitation_mail, registration_accounts
 from maity_hub import instance_settings as store
 from maity_hub import tables as t
 from maity_hub.mail import headers, outbox, smtp
-from maity_hub.plain_text import plain
+from maity_hub.plain_text import display_name_ok, plain
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.smtpfake import FakeSmtp, Script
@@ -331,12 +331,12 @@ def test_human_and_organisation_display_names_refuse_c1_and_unicode_line_breaks(
     migrated: Engine,
 ) -> None:
     for bad in ("\x85", " ", " ", "\x80"):
-        assert not orgs.display_name_ok(f"Team{bad}x")
+        assert not display_name_ok(f"Team{bad}x")
         with migrated.begin() as conn:
             assert registration_accounts.check_names(conn, "free-name", f"Ann{bad}x") == {
                 "display_name": "invalid"
             }
-    assert orgs.display_name_ok("Team 👩 ❤️")
+    assert display_name_ok("Team 👩 ❤️")
 
 
 def test_the_invitation_subject_is_cut_like_every_subject() -> None:

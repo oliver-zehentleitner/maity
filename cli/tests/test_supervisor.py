@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -545,6 +546,24 @@ def test_the_launch_uses_the_binary_and_sandbox_the_gate_decided_on(
     assert (later.binary, later.sandbox) == ("/old/claude", False)
 
 
+def test_the_sandbox_context_names_the_workspaces_root_resolved_as_scratch_of_does(
+    world: Any, tmp_path: Path
+) -> None:
+    """The root the deny lists and rules name is the one scratch_of and locate build from: a
+    local root that is a link is named by the directory it leads to (tsk-ev3tbfynctj9)."""
+    sup, _, _, _, _ = world
+    target = sup.targets["local"]
+    link = tmp_path / "ws-link"
+    link.symlink_to(target.workspaces, target_is_directory=True)
+    target.workspaces = link
+    place = workspace.locate(link, "maity", "agent-3")
+    ctx = sup._context(placement(), sup.cfg.harnesses["stub"], place, target)
+    root = workspace.scratch_holder_of(link, target.host).parent
+    assert root == target.workspaces.resolve() != link
+    assert ctx.workspaces == root and place.path.parent.parent == root
+    assert workspace.scratch_of(link, "maity", "plc-0003").parent.parent.parent == root
+
+
 @pytest.mark.parametrize("extra", ["", "require_sandbox = false\n"])
 def test_a_sandboxed_start_is_refused_while_settings_switch_hooks_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: str
@@ -869,7 +888,7 @@ class Pickups(Reports):
         return super().call(method, path, body=body)
 
 
-PICKUP = {"join_url": "https://hub.example/j/tok", "code": "AAAA-BBBB-CCCC", "pickup": 1}
+PICKUP = {"join_url": "https://hub.example/join/tok", "code": "AAAA-BBBB-CCCC", "pickup": 1}
 NEW = {"id": None, "handle": "agent-3", "member": False, "credential_expected": False}
 
 
@@ -1007,7 +1026,7 @@ def test_serve_logs_each_new_state_of_a_placement_once(
     assert logs.index(warning) < logs.index(failed)
     lines = [line for line in logs if line.startswith("plc-0003: ") and line != warning]
     assert lines == ["plc-0003: starting (generation 1)", failed]
-    assert not any("AAAA-BBBB-CCCC" in line or "/j/tok" in line for line in logs)
+    assert not any("AAAA-BBBB-CCCC" in line or "/join/tok" in line for line in logs)
 
 
 def _not_allowed(why: str) -> hub.HubError:
@@ -1086,7 +1105,7 @@ def test_a_refused_exchange_logs_one_warning_with_its_code(
     sup.update([placement(agent=NEW)])
     settle(sup)
     assert [x for x in logs if "warning:" in x] == [f"plc-0003: warning: {line}"]
-    assert not any("AAAA-BBBB-CCCC" in x or "/j/tok" in x for x in logs)
+    assert not any("AAAA-BBBB-CCCC" in x or "/join/tok" in x for x in logs)
 
 
 def test_a_failed_clone_logs_why_and_reports_only_the_code(
@@ -1265,6 +1284,195 @@ def test_a_stale_worktree_registration_without_its_working_tree_is_cleared_on_st
     assert sup.records["plc-0003"].reason is None
     assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
     assert not admin.exists()
+
+
+def test_a_killed_gits_leftovers_are_removed_on_start_and_logged(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gc killed with the last session left `gc.pid` and an empty `HEAD.lock`: the start
+    removes both before the clone check (which would refuse `HEAD.lock`), logs each with its
+    size and mtime, keeps a lock with content and names it, and the session starts
+    (gitleftovers, tsk-t21af5gdhsnz)."""
+    sup, backend, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    git = place.repo / ".git"
+    (git / "gc.pid").write_text("12 agents03")
+    (git / "HEAD.lock").write_bytes(b"")
+    (git / "index.lock").write_text("busy")  # content: kept (and a plain clone's file anyway)
+    os.utime(git / "gc.pid", (1_700_000_000, 1_700_000_000))
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert sup.records["plc-0003"].reason is None
+    assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
+    assert not (git / "gc.pid").exists() and not (git / "HEAD.lock").exists()
+    assert (git / "index.lock").read_text() == "busy"
+    when = supervisor.stamp(1_700_000_000)
+    assert f"plc-0003: removed .git/gc.pid left by a killed git (size 11, mtime {when})" in logs
+    assert any(
+        line.startswith("plc-0003: removed .git/HEAD.lock left by a killed git (size 0, mtime ")
+        for line in logs
+    )
+    assert "plc-0003: kept .git/index.lock: not_empty (4 bytes)" in logs
+
+
+def test_leftovers_are_not_touched_while_the_placement_has_a_live_session(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live session is adopted, never started: the start task does not run, so nothing in
+    its `.git` is removed while its git may be holding a lock."""
+    sup, backend, reports, _, _ = world
+    place = recorded(sup.cfg)
+    (place.repo / ".git" / "gc.pid").write_text("12 agents03")
+    (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
+    called: list[Any] = []
+    monkeypatch.setattr(AsUser, "git_leftovers", lambda self, under, repo: called.append(repo))
+    backend.live["maity_maity_agent-3"] = tmux.Session(
+        "maity_maity_agent-3", False, None, 99, "plc-0003", 1
+    )
+    sup.update([placement()])
+    sup.tick()
+    assert states(reports) == [("running", "adopted", None)]
+    assert backend.started == [] and called == []
+    assert (place.repo / ".git" / "gc.pid").exists()
+    assert (place.repo / ".git" / "HEAD.lock").exists()
+
+
+def test_a_failed_leftover_clearing_is_logged_and_the_start_goes_on_to_the_check(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ssh host's older `maity` has no `git-leftovers` op: the start logs it and goes on,
+    and the clone check names what is left."""
+    sup, backend, reports, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
+
+    def fails(self: Any, under: Any, repo: Any) -> Any:
+        raise OSError("git leftovers failed: invalid choice")
+
+    monkeypatch.setattr(AsUser, "git_leftovers", fails)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert "plc-0003: git leftovers not cleared: git leftovers failed: invalid choice" in logs
+    assert sup.records["plc-0003"].detail == "not_a_plain_clone"
+    assert not backend.started
+
+
+@pytest.mark.parametrize("given", ["link", "relative"])
+def test_a_workspaces_root_through_a_link_or_relative_still_clears_the_leftovers(
+    world: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, given: str
+) -> None:
+    """A local target's clone path is built from the resolved root (workspace.locate), so the
+    root the cleanup is anchored at is resolved as well: a configured root through a link, or
+    a relative one, still reaches the clone instead of reading it as outside the root."""
+    sup, _, _, _, logs = world
+    assert sup.cfg.local is not None
+    real = sup.cfg.local.workspaces
+    place = new_clone(sup.cfg)
+    (place.repo / ".git" / "gc.pid").write_text("1 host")
+    (place.repo / ".git" / "HEAD.lock").write_bytes(b"")
+    if given == "link":
+        root = tmp_path / "ws-link"
+        root.symlink_to(real, target_is_directory=True)
+    else:
+        monkeypatch.chdir(real.parent)
+        root = Path(real.name)
+    target = SimpleNamespace(as_user=RUNNER, workspaces=root, host="")
+    sup._clear_git_leftovers(placement(agent=NEW), place, "agent-3", target)
+    assert not (place.repo / ".git" / "gc.pid").exists()
+    assert not (place.repo / ".git" / "HEAD.lock").exists()
+    assert not any("skipped" in line for line in logs), logs
+
+
+def test_a_failing_existence_probe_is_logged_and_the_start_goes_on(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The probe for the clone's `.git` runs on the agents' side as well (sudo, ssh): when it
+    raises, the cleanup logs one line and the start goes on to the workspace preparation."""
+    sup, backend, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    real = AsUser.exists
+    failed: list[Path] = []
+
+    def exists(self: Any, path: Path, kind: str = "-e") -> bool:
+        # The cleanup's probe is the first for `.git` as a directory; later steps of the
+        # start ask again and get the real answer.
+        if path == place.repo / ".git" and kind == "-d" and not failed:
+            failed.append(path)
+            raise OSError("probe failed\n\x1b[2Jforged")
+        return real(self, path, kind)
+
+    monkeypatch.setattr(AsUser, "exists", exists)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert "plc-0003: git leftovers not cleared: probe failed\\n\\x1b[2Jforged" in logs
+    assert sup.records["plc-0003"].reason is None
+    assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
+
+
+def test_a_forged_answer_cannot_flood_the_log(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most as many lines as there are allowed names, whatever length the list has."""
+    sup, _, _, _, logs = world
+    place = new_clone(sup.cfg)
+    many = [{"path": ".git/gc.pid", "size": 1, "mtime": 1}] * 100
+    monkeypatch.setattr(
+        AsUser, "git_leftovers", lambda self, under, repo: {"removed": many, "kept": many}
+    )
+    assert sup.cfg.local is not None
+    target = SimpleNamespace(as_user=RUNNER, workspaces=sup.cfg.local.workspaces, host="")
+    sup._clear_git_leftovers(placement(agent=NEW), place, "agent-3", target)
+    assert len([line for line in logs if "removed .git/gc.pid" in line]) == 5
+    assert len([line for line in logs if "kept .git/gc.pid" in line]) == 5
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"removed": [{"path": ".git/gc.pid", "size": 3, "mtime": 300_000_000_000}], "kept": []},
+        {"removed": [{"path": ".git/gc.pid", "size": 3, "mtime": -(10**18)}], "kept": []},
+        {"removed": [{"path": ".git/gc.pid", "size": True, "mtime": True}], "kept": []},
+        {"removed": 7, "kept": "x"},
+        {"removed": [None, 3, "x"], "kept": [[1]]},
+        {"removed": [{"path": ".git/gc.pid\n2026 plc-0004: forged", "size": 1, "mtime": 1}]},
+        {"kept": [{"path": ".git/HEAD.lock", "why": "\x1b[31mred\nforged", "size": "9"}]},
+        {"skipped": "link\nplc-0004: forged"},
+        ["not", "a", "dict"],
+        RuntimeError("boom\nplc-0004: forged \x1b[2J"),
+    ],
+    ids=["mtime-far", "mtime-negative", "bools", "not-lists", "not-dicts", "path-newline",
+         "why-ansi", "skipped-newline", "not-a-dict", "raises"],
+)  # fmt: skip
+def test_an_untrusted_leftovers_answer_never_fails_the_start_or_forges_a_log_line(
+    world: Any, monkeypatch: pytest.MonkeyPatch, answer: Any
+) -> None:
+    """What the agents' side answers (an mtime the agent set, JSON from another user or an ssh
+    host) is checked field by field: the start goes on, and only allowed paths, ints and the
+    fixed codes reach the log; no newline or escape gets through."""
+    sup, backend, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    new_clone(sup.cfg)
+
+    def returns(self: Any, under: Any, repo: Any) -> Any:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(AsUser, "git_leftovers", returns)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert sup.records["plc-0003"].reason is None
+    assert [s[0] for s in backend.started] == ["maity_maity_agent-3"]
+    for line in logs:
+        assert "\n" not in line and "\x1b" not in line, line
+        assert "forged" not in line or "\\n" in line, line  # only ever escaped
+    mine = [line for line in logs if "git" in line and "plc-0003" in line]
+    assert not any("plc-0004: forged" in line and "\\n" not in line for line in mine)
 
 
 def test_a_foreign_workspace_with_a_leftover_is_refused_before_pruning(
@@ -1495,11 +1703,11 @@ def test_run_join_keeps_url_and_code_off_the_command_line(
     monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
     monkeypatch.setenv("MAITY_STATE_DIR", "/elsewhere")
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/j/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, "code_invalid"
     )  # fmt: skip
     assert not any("SECRET-TOKEN" in a or "CODE-1234" in a for a in seen["argv"])
-    assert seen["input"] == "https://h/j/SECRET-TOKEN\nCODE-1234\n"
+    assert seen["input"] == "https://h/join/SECRET-TOKEN\nCODE-1234\n"
     assert seen["env"]["MAITY_STATE_DIR"] == str(place.credential.parent)
     assert re.fullmatch(r"[0-9a-f]{32}", seen["env"]["MAITY_ERROR_LINE"])
     assert "--no-resume" in seen["argv"] and "--join-file" in seen["argv"]
@@ -1515,12 +1723,12 @@ FORGED = "0" * 32  # a nonce that is not the call's own
         ("maity: join: forbidden: no\n  reason: member_join_limit\n"
          "maity-error {n}: forbidden member_join_limit\n", "member_join_limit"),
         ("maity: join: forbidden: refused\nmaity-error {n}: forbidden\n", "forbidden"),
-        ("maity: cannot reach https://h/j/SECRET-TOKEN: timed out\nmaity-error {n}: network\n",
+        ("maity: cannot reach https://h/join/SECRET-TOKEN: timed out\nmaity-error {n}: network\n",
          "network"),
         ("maity: join: odd: x\nmaity-error {n}: -\n", None),
         # Only the last line, only in its exact form, and only with this call's own nonce.
         ("Traceback (most recent call last):\n", None),
-        ("Traceback (most recent call last):\nValueError: cannot reach https://h/j/join: "
+        ("Traceback (most recent call last):\nValueError: cannot reach https://h/join/join: "
          "dummysecret:\n", None),
         ("maity: join: forbidden: refused\n  reason: dummysecret\n", None),
         ("maity-error {n}: instance_quota\nTraceback (most recent call last):\n", None),
@@ -1542,7 +1750,7 @@ def test_run_join_reports_the_hubs_code_from_the_error_line(
 
     monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/j/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, detail
     )  # fmt: skip
 
@@ -1553,9 +1761,8 @@ def test_run_join_against_a_hub(tmp_path: Path, fake: Any) -> None:
     clone = tmp_path / "clone"
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
-    assert supervisor.run_join(place, f"{fake.url}/j/{fakehub.TOKEN}", fakehub.CODE, tmp_path) == (
-        True, None
-    )  # fmt: skip
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
+    assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (True, None)
     assert place.credential.read_text() == fakehub.CREDENTIAL
     assert state.load_state(place.credential.parent)["member_id"] == "agt-b"
     exchange = [s for s in fake.seen if s.method == "POST"][0]
@@ -3366,7 +3573,7 @@ def test_run_join_reads_the_real_clis_error_line(
     clone = tmp_path / "clone"
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (False, detail)
     fake.join_error = None
     assert supervisor.run_join(place, url, "WRONG-CODE-0000", tmp_path) == (False, "code_invalid")
@@ -3383,7 +3590,7 @@ def test_run_join_imports_nothing_from_the_clone(tmp_path: Path, fake: Any) -> N
     place = workspace.Workspace(clone, "maity", "clone")
     runner_dir = tmp_path / "state"
     runner_dir.mkdir()
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
     assert supervisor.run_join(place, url, fakehub.CODE, runner_dir) == (True, None)
     assert not marker.exists()
 
@@ -3603,6 +3810,22 @@ def test_a_configured_old_name_still_matches_through_the_aliases(world: Any) -> 
     sup.update([placement(n=4, project="oz/other", project_aliases=[])])
     settle(sup)
     assert ("failed", "project_refused", None) in states(reports)
+
+
+def test_placements_of_an_owner_with_a_long_handle_stay_in_the_list(world: Any) -> None:
+    """The hub's operator command once made accounts with a handle of up to 63 characters
+    (until hub commit cfeb2b8f), and the hub names their projects, and a project's earlier
+    names, by it: neither loses a placement (review round 1 of tsk-78pg4qz00d6t)."""
+    sup, *_ = world
+    owner = "o" * 40
+    sup.update(
+        [
+            placement(n=3, project=f"{owner}/maity"),
+            placement(n=4, project_aliases=[f"{owner}/maity"]),
+            placement(n=5, project=f"{'o' * 64}/maity"),
+        ]
+    )
+    assert [p["id"] for p in sup.desired] == ["plc-0003", "plc-0004"]
 
 
 @pytest.mark.parametrize(
@@ -4947,7 +5170,7 @@ def test_a_former_scratch_is_measured_and_removed_with_its_placement(world: Any)
     settle(sup)
     rec = sup.records["plc-0003"]
     shutil.rmtree(scratch_of(sup))  # as if the placement still ran from before the holder
-    rec.sized_at = None
+    rec.sized_at = rec.size_tried_at = None
     sup._measure([placement()], 1e9)
     assert rec.scratch_bytes is not None and rec.scratch_bytes >= 2000  # the former one counts
     only_former = rec.scratch_bytes
@@ -4955,7 +5178,7 @@ def test_a_former_scratch_is_measured_and_removed_with_its_placement(world: Any)
     # gc keeps both (A2046).
     scratch_of(sup).mkdir()
     (scratch_of(sup) / "evidence").write_bytes(b"h" * 3000)
-    rec.sized_at = None
+    rec.sized_at = rec.size_tried_at = None
     sup._measure([placement()], 1e9)
     assert rec.scratch_bytes is not None and rec.scratch_bytes >= only_former + 3000
     backend.kill("maity_maity_agent-3")
@@ -5676,19 +5899,291 @@ def test_a_closed_placements_password_file_goes_with_it(world: Any) -> None:
     assert not (holder / "plc-0003").exists() and holder.is_dir()
 
 
-def test_the_clone_and_scratch_sizes_are_measured_for_the_status(world: Any) -> None:
+def test_the_clone_and_scratch_sizes_are_measured_for_the_status(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first measure is read once the start task is done, not after a join with a time limit.
+    The start task writes in the clone while it runs, and `du` over a tree that changes under it
+    can fail; the tick that starts the task also measures, so on a slow runner the first measure
+    could fail, or land while the clone and scratch were still being made, and the record kept
+    no size until `SIZE_EVERY` later (main CI run 45146363157)."""
     sup, _, _, clock, _ = world
     recorded(sup.cfg)
+    real_size = scratch.size
+    first: list[int] = []  # the start tasks still running when the first measure began
+
+    def size_after_the_start(path: Path, as_user: AsUser = RUNNER) -> int | None:
+        if not first:
+            tasks = list(sup.tasks.values())
+            for task in tasks:
+                task.join(60)  # the start task's end is the event; a hung one fails below
+            first.append(sum(task.is_alive() for task in tasks))
+        return real_size(path, as_user)
+
+    monkeypatch.setattr(scratch, "size", size_after_the_start)
     sup.update([placement()])
     settle(sup)
+    assert first == [0]  # the first measure ran, with no start task left
     (scratch_of(sup) / "evidence.txt").write_bytes(b"y" * 3000)
     rec = sup.records["plc-0003"]
-    assert rec.clone_bytes is not None  # the scratch may be made after this first measure
+    assert rec.clone_bytes is not None
     clock.now += supervisor.SIZE_EVERY
     sup.tick()
     assert rec.scratch_bytes is not None and rec.scratch_bytes >= 3000
     saved = json.loads((sup.cfg.state_dir / supervisor.ACTUAL_FILE).read_text())
     assert saved["plc-0003"]["scratch_bytes"] == rec.scratch_bytes
+
+
+def _stub_clone_size(
+    monkeypatch: pytest.MonkeyPatch, answer: Callable[[], int | None]
+) -> list[int]:
+    """`scratch.size` (the clone's `du`) answers `answer()`; each call is one attempt, and the
+    returned list has one entry per call. The scratch is measured for real."""
+    attempts: list[int] = []
+
+    def size_stub(path: Path, as_user: AsUser = RUNNER) -> int | None:
+        attempts.append(1)
+        return answer()
+
+    monkeypatch.setattr(scratch, "size", size_stub)
+    return attempts
+
+
+def _count_clone_size(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """`scratch.size` as it is, counted: one entry per `du` of a clone."""
+    real = scratch.size
+    attempts: list[int] = []
+
+    def counted(path: Path, as_user: AsUser = RUNNER) -> int | None:
+        attempts.append(1)
+        return real(path, as_user)
+
+    monkeypatch.setattr(scratch, "size", counted)
+    return attempts
+
+
+def test_a_failed_size_measure_is_retried_and_then_succeeds(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed measure does not set sized_at. After SIZE_RETRY, not SIZE_EVERY, the
+    next tick measures again and the record (and the status file) gets a size. A tick
+    during the backoff does not retry. Red on 01a71c30, where a failed measure set
+    sized_at and the next attempt waited ten minutes."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    rec.clone_bytes = rec.scratch_bytes = rec.sized_at = rec.size_tried_at = None
+
+    answers: list[int | None] = [None]
+    attempts = _stub_clone_size(monkeypatch, lambda: answers[0])
+
+    started = clock.now
+    sup._measure([placement()], started)
+    assert rec.sized_at is None and rec.clone_bytes is None
+    assert rec.size_tried_at == started and len(attempts) == 1
+
+    # A tick during the backoff does not run du again.
+    clock.now = started + supervisor.TICK
+    sup._measure([placement()], clock.now)
+    assert rec.sized_at is None and rec.clone_bytes is None and len(attempts) == 1
+
+    answers[0] = 4096
+    clock.now = started + supervisor.SIZE_RETRY
+    sup._measure([placement()], clock.now)
+    assert rec.sized_at == clock.now
+    assert rec.clone_bytes == 4096 and rec.scratch_bytes is not None
+    assert rec.size_tried_at == clock.now and len(attempts) == 2
+    assert clock.now - started < supervisor.SIZE_EVERY
+    sup.save()
+    saved = json.loads((sup.cfg.state_dir / supervisor.ACTUAL_FILE).read_text())
+    assert saved["plc-0003"]["clone_bytes"] == 4096
+    assert saved["plc-0003"]["scratch_bytes"] == rec.scratch_bytes
+    assert saved["plc-0003"]["sized_at"] == clock.now
+
+
+def test_a_persistently_failing_size_measure_is_retried_only_on_the_backoff(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If du keeps failing, the supervisor retries after SIZE_RETRY, not on every tick
+    and not only after SIZE_EVERY. Over two minutes (less than SIZE_EVERY, several
+    backoffs) the number of attempts is bounded by the backoff. Red on 01a71c30,
+    where a failed measure set sized_at and was not retried until ten minutes later."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    rec.clone_bytes = rec.scratch_bytes = rec.sized_at = rec.size_tried_at = None
+    attempts = _stub_clone_size(monkeypatch, lambda: None)
+
+    window = 120.0
+    started = clock.now
+    ticks = 0
+    while clock.now <= started + window:
+        sup._measure([placement()], clock.now)
+        clock.now += supervisor.TICK
+        ticks += 1
+    # Attempts at t=0, 30, 60, 90, 120: not once per 5 s tick, and not only once.
+    assert rec.sized_at is None
+    assert len(attempts) == 1 + int(window / supervisor.SIZE_RETRY)
+    assert len(attempts) < ticks
+    assert started + window < started + supervisor.SIZE_EVERY
+
+
+def test_a_slow_failed_size_measure_waits_its_backoff_from_when_it_ended(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `du` that runs into SIZE_TIMEOUT takes a minute, and the tick's `now` is from before
+    it. The retry time is counted from the clock after the measure, so the next ticks do not
+    run `du` again at once; and a success after a slow measure is stamped when it ended, so
+    SIZE_EVERY counts from there. Red on 987c7340, which stamped the tick's own `now` and ran
+    `du` again at t+65 s, t+130 s and on every tick after (review of #2525, b3wm and kqw8)."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    rec.clone_bytes = rec.scratch_bytes = rec.sized_at = rec.size_tried_at = None
+    started: list[float] = []
+    fails = [True]
+
+    def slow_size(path: Path, as_user: AsUser = RUNNER) -> int | None:
+        started.append(clock.now)
+        clock.now += scratch.SIZE_TIMEOUT  # the `du` that was killed at its time limit
+        return None if fails[0] else 4096
+
+    monkeypatch.setattr(scratch, "size", slow_size)
+    first = clock.now
+    sup._measure([placement()], sup.now())  # what a tick passes: the clock at its start
+    assert started == [first] and rec.size_tried_at == first + scratch.SIZE_TIMEOUT
+    assert rec.sized_at is None
+
+    for _ in range(3):  # the next ticks, 5 s apart, all inside the backoff
+        clock.now += supervisor.TICK
+        sup._measure([placement()], sup.now())
+    assert len(started) == 1
+
+    clock.now = rec.size_tried_at + supervisor.SIZE_RETRY
+    fails[0] = False
+    sup._measure([placement()], sup.now())
+    assert len(started) == 2
+    assert rec.clone_bytes == 4096 and rec.sized_at == clock.now  # stamped when it ended
+    assert rec.sized_at is not None and rec.sized_at > started[1]
+
+
+def test_a_good_size_survives_a_later_failed_remeasurement(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later failed remeasure does not clear the last good clone size and does not move
+    sized_at; the scratch, which was measured, is updated. Red on 01a71c30, where `_measure`
+    wrote None over the previous sizes and set sized_at."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    rec.sized_at = rec.size_tried_at = None
+    sup._measure([placement()], clock.now)
+    assert rec.clone_bytes is not None and rec.scratch_bytes is not None
+    assert rec.sized_at is not None
+    good_clone, good_scratch, good_at = rec.clone_bytes, rec.scratch_bytes, rec.sized_at
+
+    (scratch_of(sup) / "more.txt").write_bytes(b"m" * 3000)
+    clock.now = good_at + supervisor.SIZE_EVERY
+    attempts = _stub_clone_size(monkeypatch, lambda: None)
+    sup._measure([placement()], clock.now)
+    assert rec.clone_bytes == good_clone  # the last good one kept
+    assert rec.scratch_bytes is not None and rec.scratch_bytes >= good_scratch + 3000
+    assert rec.sized_at == good_at  # a failure overall: the next try is SIZE_RETRY away
+    assert rec.size_tried_at == clock.now and len(attempts) == 1
+
+
+def test_a_scratch_that_cannot_be_read_keeps_the_last_total_and_is_retried(
+    world: Any,
+) -> None:
+    """The scratch is the current and the former directory while both are there. One that
+    is there and cannot be measured makes the measure a failed one: the last complete total
+    stays and sized_at does not move, and a retry follows after SIZE_RETRY. It is not summed
+    without it (700 B became 400 B and counted as a success for ten minutes). One that is
+    gone is absent and adds nothing. Red on 987c7340, where a failed read was dropped before
+    the sum (review of #2525, b3wm)."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    rec = sup.records["plc-0003"]
+    room, former = scratch_of(sup), former_scratch_of(sup)
+    (room / "a").write_bytes(b"h" * 4000)
+    (former / "tmp").mkdir(parents=True)
+    (former / "b").write_bytes(b"f" * 3000)
+    rec.sized_at = rec.size_tried_at = None
+    sup._measure([placement()], clock.now)
+    assert rec.scratch_bytes is not None and rec.scratch_bytes >= 7000  # both count
+    assert rec.sized_at is not None
+    total, good_at = rec.scratch_bytes, rec.sized_at
+
+    shutil.rmtree(former)
+    former.symlink_to(sup.cfg.local.workspaces)  # there, but never measured through a link
+    clock.now = good_at + supervisor.SIZE_EVERY
+    sup._measure([placement()], clock.now)
+    assert rec.scratch_bytes == total  # not the 4000 B and more of the one that read
+    assert rec.sized_at == good_at and rec.size_tried_at == clock.now
+
+    clock.now += supervisor.TICK  # inside the backoff: no new measure
+    sup._measure([placement()], clock.now)
+    assert rec.size_tried_at == clock.now - supervisor.TICK
+
+    former.unlink()  # gone: absent, not a failure
+    clock.now = rec.size_tried_at + supervisor.SIZE_RETRY
+    sup._measure([placement()], clock.now)
+    assert rec.sized_at == clock.now
+    assert rec.scratch_bytes is not None and 4000 <= rec.scratch_bytes < total
+
+
+def test_a_harness_with_no_scratch_is_sized_every_size_every(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """opencode is given no scratch (workspace.SCRATCH_HARNESSES), and its path has none to
+    measure: that is no failure, so the clone is sized once and again after SIZE_EVERY, not
+    every SIZE_RETRY for ever. Red on 987c7340, where a scratch that was not there counted as
+    a failed measure (5 `du` in 120 s; review of #2525, kqw8)."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    assert "opencode" not in workspace.SCRATCH_HARNESSES
+    sup.records["plc-0003"] = supervisor.Record(state="running", target="local")
+    rec = sup.records["plc-0003"]
+    attempts = _count_clone_size(monkeypatch)
+    started = clock.now
+    while clock.now <= started + 120.0:
+        sup._measure([placement(harness="opencode")], clock.now)
+        clock.now += supervisor.TICK
+    assert len(attempts) == 1
+    assert rec.clone_bytes is not None and rec.scratch_bytes is None
+    assert rec.sized_at == started
+    clock.now = started + supervisor.SIZE_EVERY
+    sup._measure([placement(harness="opencode")], clock.now)
+    assert len(attempts) == 2 and rec.sized_at == clock.now
+
+
+def test_a_scratch_that_is_not_there_is_not_a_failed_measure(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for a harness that has a scratch but has none yet or any more (a start before
+    it is made, a host that could not make it): scratchop answers `missing`, which is a fact,
+    not an error. Red on 987c7340, which read both as None."""
+    sup, _, _, clock, _ = world
+    recorded(sup.cfg)
+    sup.records["plc-0003"] = supervisor.Record(state="running", target="local")
+    rec = sup.records["plc-0003"]
+    assert not scratch_of(sup).exists() and not former_scratch_of(sup).exists()
+    attempts = _count_clone_size(monkeypatch)
+    sup._measure([placement()], clock.now)
+    sup._measure([placement()], clock.now + supervisor.SIZE_RETRY)
+    assert len(attempts) == 1
+    assert rec.clone_bytes is not None and rec.scratch_bytes is None
+    assert rec.sized_at == clock.now
 
 
 def test_the_agy_leaf_name_is_recorded_before_the_leaf_is_made(

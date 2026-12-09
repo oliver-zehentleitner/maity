@@ -26,13 +26,12 @@ hour withdraws those still open.
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, and_, case, func, insert, select, update
+from sqlalchemy import Connection, Engine, and_, insert, select, update
 
 from maity_hub import clock, maintenance, worker_runs, write_guard
 from maity_hub import tables as t
@@ -185,47 +184,28 @@ def _latest_sessions_and_episodes(
     projects of `membership_ids`, by (session id, membership id); one without an open episode
     is absent, as in `instances._live_sessions_and_episodes`.
 
-    The bell reads this live, and the history of ended sessions grows without bound, so the
-    latest start is found once per credential along `ix_agent_session_credential_started`. Two
-    sessions can start at the same moment (a resume ends the old one and starts the new in one
-    tick); then the live one wins, then the later `last_seen_at`, then the id, so the choice
-    never depends on the random ids alone."""
+    The bell reads this live: the latest session is the instance view's
+    (`instances.latest_sessions_select`, its tie-break and its index), with the episodes as an
+    outer join of the same read."""
     if not credential_ids:
         return [], {}
+    # instances imports this module's callers
+    from maity_hub.instances import latest_sessions_select
+
     s = t.agent_session
     p = t.agent_session_project
-    latest = (
-        select(s.c.credential_id, func.max(s.c.started_at).label("started_at"))
-        .where(s.c.credential_id.in_(credential_ids))
-        .group_by(s.c.credential_id)
-        .subquery()
-    )
     rows = conn.execute(
-        select(
-            s,
+        latest_sessions_select(
+            credential_ids,
             p.c.membership_id.label("episode_membership"),
             p.c.not_listening_since.label("episode_since"),
-        )
-        .join(
-            latest,
-            and_(
-                s.c.credential_id == latest.c.credential_id,
-                s.c.started_at == latest.c.started_at,
-            ),
-        )
-        .outerjoin(
+        ).outerjoin(
             p,
             and_(
                 p.c.session_id == s.c.id,
                 p.c.membership_id.in_(membership_ids),
                 p.c.not_listening_since.is_not(None),
             ),
-        )
-        .order_by(
-            s.c.credential_id,
-            case((s.c.live.is_(True), 1), else_=0),
-            s.c.last_seen_at,
-            s.c.id,
         )
     )
     chosen: dict[str, Any] = {}
@@ -641,40 +621,32 @@ def next_hour(now: datetime) -> datetime:
     return now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs `run` on the hour (UTC), looking at the clock once a minute (§5.3)."""
 
+    claim_name, thread_name, logger = "not-listening-digest", "maity-not-listening-digest", log
+    failed = "the not-listening digest failed"
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = CHECK_EVERY if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
         self._due = next_hour(clock.now())
 
-    def start(self) -> None:
-        self._thread = threading.Thread(
-            target=self._run, name="maity-not-listening-digest", daemon=True
-        )
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            now = clock.now()
-            if now < self._due:
-                continue
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # the hour's digest comes after the window (§16.12)
-                self._due = next_hour(now)
-                with worker_runs.claim(
-                    self.engine, "not-listening-digest", ONE_PASS_PER_HOUR, self._stop
-                ) as held:
-                    if held is not None:
-                        run(self.engine, now, held)
-            except Exception:
-                log.exception("the not-listening digest failed")
+    def tick(self) -> bool:
+        # Its own tick: the hour is checked before the window, moves on only after it, and the
+        # claim is for half an hour, not for the minute it looks at the clock.
+        now = clock.now()
+        if now < self._due:
+            return True
+        try:
+            if maintenance.running_now(self.engine):
+                return False  # the hour's digest comes after the window (§16.12)
+            self._due = next_hour(now)
+            with worker_runs.claim(
+                self.engine, self.claim_name, ONE_PASS_PER_HOUR, self._stop
+            ) as held:
+                if held is not None:
+                    run(self.engine, now, held)
+        except Exception:
+            log.exception(self.failed)
+        return True

@@ -579,6 +579,10 @@ main { --main-pad: var(--gap); padding: var(--main-pad); max-width: 1200px; marg
 
 .send-status { min-height: 1.2em; margin: 6px 0 0; color: var(--muted); }
 .send-status.failed { color: var(--bad); }
+/* The line under a control whose own read failed (js/app.js readNote): no room while it says nothing.
+   Coloured as a failed status line, but no .send-status: that is the form's own line. */
+.read-note { margin: 0; color: var(--bad); }
+.read-note:empty { display: none; }
 
 /* ---- inbox ---------------------------------------------------------- */
 
@@ -1943,7 +1947,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .admin-nav button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .admin-section[hidden], .admin-subsection[hidden] { display: none; }
 .admin-pages-file { margin-bottom: 12px; }
-.lp-json > summary, .json-io > summary, .admin-pages-file > summary { min-height: 24px; cursor: pointer; }
+.json-io > summary, .admin-pages-file > summary { min-height: 24px; cursor: pointer; }
 /* At most 16rem, so a long section never pushes the card's action row off
    screen (the designer's pass part 3). A shadow at the bottom says there
    is more, only while there is: a cover scrolling with the content
@@ -2145,6 +2149,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .card-note-form button { justify-self: start; }
 /* A note's Edit and Remove under its text; the edit in place as the post form. */
 .card-note-actions, .card-note-edit-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.history-actions, .history-removed { margin: 4px 0 0; }
 .card-note-edit-form { display: grid; gap: 6px; margin-top: 6px; }
 .card-note-edited { font-size: 0.875em; }
 .card a.card-open { color: inherit; text-decoration: none; }

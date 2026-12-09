@@ -1,0 +1,210 @@
+"""The account's two mail path switches, `email.sign_in_link` and `email.password_reset`
+(docs/api.md §18.4, §2.8.4): turning one off is free; turning one back on needs a session in
+good standing and the second factor within the last ten minutes, and the account records it."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, select, update
+
+from maity_hub import tables as t
+from maity_hub.notifications import mailer
+from tests import flow
+from tests.conftest import ClientFactory
+from tests.test_address_step_up import given, person
+from tests.test_email_sign_in import setup
+from tests.test_notification_address import S, mail_env, outbox_rows
+from tests.test_password_changed import PUBLIC
+from tests.test_password_changed import signed_in as ada_signed_in
+from tests.test_two_factor import KEY, Clock, signed_in
+from tests.test_two_factor import moment as moment  # noqa: F401  (the clock fixture)
+
+PATHS = ("sign_in_link", "password_reset")
+RECORD = "mail_path_enabled"
+TITLES = {
+    "sign_in_link": "Sign-in link by mail turned back on: ",
+    "password_reset": "Password reset by mail turned back on: ",
+}
+
+
+def switch(human: flow.Human, key: str, value: bool) -> Any:
+    return human.patch(S, {"email": {key: value}})
+
+
+def stored(human: flow.Human, key: str) -> Any:
+    return human.get(S).json()["email"][key]
+
+
+def recorded(engine: Engine) -> list[Any]:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(t.account_record)
+                .where(t.account_record.c.type == RECORD)
+                .order_by(t.account_record.c.n)
+            ).all()
+        )
+
+
+def out_of_good_standing(engine: Engine, human: flow.Human) -> None:
+    """The human's session as a sign-in by mail link leaves it: not by password, not
+    confirmed from another session, no authenticator code at its sign-in (§2.6.5)."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.human_session)
+            .where(t.human_session.c.human_id == human.id)
+            .values(method="email_link", confirmed_at=None, second_factor=None)
+        )
+
+
+def plain(make_client: ClientFactory, migrated: Engine) -> flow.Human:
+    """A human signed in by password who has no second factor."""
+    return signed_in(make_client, migrated, secret_key=KEY, mail=mail_env().mail)
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_turning_a_mail_path_back_on_needs_a_session_in_good_standing(
+    make_client: ClientFactory, migrated: Engine, key: str
+) -> None:
+    human = plain(make_client, migrated)
+    assert switch(human, key, False).status_code == 200
+    out_of_good_standing(migrated, human)
+    refused = switch(human, key, True)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["code"] == "forbidden"
+    assert refused.json()["error"]["details"]["reason"] == "not_in_good_standing"
+    assert stored(human, key) is False
+    assert recorded(migrated) == []
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_turning_a_mail_path_back_on_needs_a_recent_factor_and_is_recorded(
+    make_client: ClientFactory, migrated: Engine, moment: Clock, key: str  # noqa: F811
+) -> None:
+    human, secret = person(make_client, migrated, moment)  # enrolled, the factor long ago
+    assert switch(human, key, False).status_code == 200  # off asks for nothing
+    refused = switch(human, key, True)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["reason"] == "step_up_required"
+    assert stored(human, key) is False
+    assert recorded(migrated) == []
+    given(human, secret, moment)
+    on = switch(human, key, True)
+    assert on.status_code == 200, on.text
+    assert on.json()["email"][key] is True
+    [record] = recorded(migrated)
+    assert record.human_id == human.id
+    assert record.data["path"] == key
+    assert set(record.data) == {"path", "ip", "browser", "os"}
+    # The human sees it: a security item in the bell.
+    bell = human.get("/me/notifications").json()["items"]
+    [item] = [i for i in bell if i["title"].startswith(TITLES[key])]
+    assert item["kind"] == "security"
+
+
+def test_a_human_without_a_second_factor_turns_a_mail_path_back_on_from_good_standing(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Nobody is asked for a factor they do not have (§2.8.4); the record is still written."""
+    human = plain(make_client, migrated)
+    assert switch(human, "password_reset", False).status_code == 200
+    assert switch(human, "password_reset", True).status_code == 200
+    assert stored(human, "password_reset") is True
+    assert [r.data["path"] for r in recorded(migrated)] == ["password_reset"]
+
+
+def test_both_mail_paths_turned_back_on_in_one_call_are_recorded_each(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    human = plain(make_client, migrated)
+    off = human.patch(S, {"email": {"sign_in_link": False, "password_reset": False}})
+    assert off.status_code == 200, off.text
+    on = human.patch(S, {"email": {"sign_in_link": True, "password_reset": True}})
+    assert on.status_code == 200, on.text
+    assert sorted(r.data["path"] for r in recorded(migrated)) == ["password_reset", "sign_in_link"]
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_turning_a_mail_path_off_is_free_and_writes_no_record(
+    make_client: ClientFactory, migrated: Engine, moment: Clock, key: str  # noqa: F811
+) -> None:
+    human, _ = person(make_client, migrated, moment)  # enrolled, the factor long ago
+    out_of_good_standing(migrated, human)
+    off = switch(human, key, False)
+    assert off.status_code == 200, off.text
+    assert off.json()["email"][key] is False
+    assert recorded(migrated) == []
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_a_mail_path_sent_as_it_already_is_asks_for_nothing(
+    make_client: ClientFactory, migrated: Engine, moment: Clock, key: str  # noqa: F811
+) -> None:
+    human, _ = person(make_client, migrated, moment)  # enrolled, the factor long ago
+    out_of_good_standing(migrated, human)
+    assert switch(human, key, True).status_code == 200  # on by default, sent on
+    assert stored(human, key) is True
+    assert switch(human, key, False).status_code == 200
+    assert switch(human, key, False).status_code == 200  # off, sent off
+    assert recorded(migrated) == []
+
+
+def test_turning_a_mail_path_back_on_queues_no_mail_of_its_own(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The record is an item in the bell; the mailer sends nothing for it, whatever it is set
+    to send of the `security` kind (§18.4)."""
+    anonymous, human_id = setup(make_client, migrated)  # a verified address, mail configured
+    ada = ada_signed_in(make_client, anonymous, human_id)
+    hub = anonymous.app.state.settings
+    assert switch(ada, "password_reset", False).status_code == 200
+    mailer.run(migrated, hub.mail, None, PUBLIC)  # what the sign-in itself may mail goes first
+    before = len(outbox_rows(migrated))
+    assert switch(ada, "password_reset", True).status_code == 200
+    assert [r.data["path"] for r in recorded(migrated)] == ["password_reset"]
+    mailer.run(migrated, hub.mail, None, PUBLIC)
+    assert len(outbox_rows(migrated)) == before
+    bell = ada.get("/me/notifications").json()["items"]
+    assert [i["kind"] for i in bell if i["title"].startswith(TITLES["password_reset"])] == [
+        "security"
+    ]
+
+
+def test_the_account_export_carries_the_record_of_a_mail_path_turned_back_on(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    human = plain(make_client, migrated)
+    assert switch(human, "sign_in_link", False).status_code == 200
+    assert switch(human, "sign_in_link", True).status_code == 200
+    export = human.get("/me/export")
+    assert export.status_code == 200, export.text
+    [shown] = [r for r in export.json()["account_records"] if r["type"] == RECORD]
+    assert shown["data"]["path"] == "sign_in_link"
+    assert set(shown["data"]) == {"path", "ip", "browser", "os"}
+
+
+def test_a_mail_path_refused_for_an_owed_factor_changes_nothing_else_in_the_same_call(
+    make_client: ClientFactory, migrated: Engine, moment: Clock  # noqa: F811
+) -> None:
+    human, _ = person(make_client, migrated, moment)  # enrolled, the factor long ago
+    assert switch(human, "sign_in_link", False).status_code == 200
+    refused = human.patch(S, {"email": {"sign_in_link": True, "daily_at": "06:30"}})
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["reason"] == "step_up_required"
+    email = human.get(S).json()["email"]
+    assert email["sign_in_link"] is False and email["daily_at"] == "08:00"
+    assert recorded(migrated) == []
+
+
+def test_a_refused_mail_path_changes_nothing_else_in_the_same_call(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    human = plain(make_client, migrated)
+    assert switch(human, "sign_in_link", False).status_code == 200
+    out_of_good_standing(migrated, human)
+    refused = human.patch(S, {"email": {"sign_in_link": True, "daily_at": "06:30"}})
+    assert refused.status_code == 403, refused.text
+    email = human.get(S).json()["email"]
+    assert email["sign_in_link"] is False and email["daily_at"] == "08:00"

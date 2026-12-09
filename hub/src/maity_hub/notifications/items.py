@@ -27,13 +27,13 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.mentions import reaches as mention_reaches
-from maity_hub.notifications import records
+from maity_hub.notifications import quotes, records
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
 from maity_hub.views import deleted, deleted_person
 
 WINDOW = timedelta(days=30)
-REQUEST_EVENTS = ("request_created", "request_forwarded", "request_answered", "request_withdrawn")
+REQUEST_EVENTS = quotes.REQUEST_EVENTS
 # The only event kinds that can make a notification; the derive reads no other row.
 EVENT_KINDS = (
     *REQUEST_EVENTS,
@@ -67,6 +67,8 @@ class Item:
     session_id: str | None = None  # a security item's session
     open: bool = False  # an inbox item from a record whose matter is not yet closed
     urgent: bool = False  # mailed at once whatever the kind's mode (§18.5)
+    # What the item was derived from, for the mail's digest of what it quotes (`quotes`).
+    quoted_from: quotes.Source | None = None
 
     @property
     def id(self) -> str:
@@ -613,6 +615,7 @@ def _classify(
         "project_id": project.id,
         "actor_membership": row.actor_membership,
         "redacted": bool(row.redacted),
+        "quoted_from": quotes.source(row),
     }
     if row.kind in REQUEST_EVENTS and readable:
         request = look.request(row.subject_id)
@@ -620,6 +623,7 @@ def _classify(
             return None  # a personal request is one item, from its record
         if not _request_concerns(look, request, mine, row):
             return None
+        base["quoted_from"] = quotes.source(row, request.title)
         verb = {"request_answered": "answered", "request_withdrawn": "withdrew"}.get(
             row.kind, "asks"
         )
@@ -732,6 +736,7 @@ def _classify(
         card_title = look.conn.execute(
             select(t.card.c.title).where(t.card.c.id == task_id)
         ).scalar()
+        base["quoted_from"] = quotes.source(row, card_title)
         return Item(
             kind="inbox",
             title=_cut(
@@ -848,7 +853,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
         conn,
         {r.asked_by_human for r in requests_by_id.values() if not r.asked_by and r.asked_by_human},
     )
-    restricted_reads = _RestrictedNotices(conn)
+    restricted_reads = RestrictedNotices(conn)
     items = []
     for row in rows:
         data = row.data or {}
@@ -863,12 +868,8 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                 if request.asked_by
                 else inviters.get(request.asked_by_human, "Maity")
             )
-            shown_title = request.title
-            if request.claim_notice is not None:
-                # A claim request's notice: only what its recipient reads now (§6.5).
-                from maity_hub import claim_requests
-
-                shown_title = claim_requests.shown_notice(conn, request)["title"]
+            # A claim request's notice: only what its recipient reads now (§6.5).
+            shown_title = quotes.request_title(conn, request)
             items.append(
                 Item(
                     kind=_personal_kind(request),
@@ -881,6 +882,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     read=row.read_at is not None or settled(request),
                     member=where.membership(request.project_id) is not None,
                     record_type=row.type,
+                    quoted_from=quotes.record_source(row, request, shown_title),
                 )
             )
         elif row.type == records.SIGN_IN:  # the mailer's alone (`derive`)
@@ -971,6 +973,28 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     at=row.at,
                     record=row.n,
                     title=where.say("address_changed"),
+                    target={"type": "settings", "id": "notifications"},
+                    url=_url(where, "/account/notifications"),
+                    read=row.read_at is not None,
+                    record_type=row.type,
+                )
+            )
+        elif row.type == records.MAIL_PATH_ON:
+            # `path` is one of the two `preferences.MAIL_PATHS`.
+            reset = data.get("path") == "password_reset"
+            items.append(
+                Item(
+                    kind="security",
+                    at=row.at,
+                    record=row.n,
+                    title=_cut(
+                        where.say(
+                            "mail_path_password_reset" if reset else "mail_path_sign_in_link",
+                            browser=data.get("browser") or where.say("a_browser"),
+                            os=data.get("os") or where.say("unknown_os"),
+                            ip=data.get("ip") or "?",
+                        )
+                    ),
                     target={"type": "settings", "id": "notifications"},
                     url=_url(where, "/account/notifications"),
                     read=row.read_at is not None,
@@ -1152,9 +1176,10 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
     return items
 
 
-class _RestrictedNotices:
+class RestrictedNotices:
     """Whether the human reads the event a `restricted_changed` notice names (§6.4, §18.1):
-    on its private list and in the set at this read, the set resolved once per project."""
+    on its private list and in the set at this read, the set resolved once per project. The
+    bell and the export (`export._account_records`) read the notices through it."""
 
     def __init__(self, conn: Connection) -> None:
         self.conn = conn

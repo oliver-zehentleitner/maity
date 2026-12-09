@@ -266,7 +266,7 @@ def mail_ready(conn: Connection, hub: Any) -> bool:
     from maity_hub.mail import settings as mail_settings
 
     resolved = mail_settings.resolve(conn, hub.mail, hub.secret_key)
-    return bool(resolved.complete and resolved.enabled)
+    return mail_settings.ready(resolved, signing_key=False)
 
 
 def view(conn: Connection, resolved: Resolved) -> dict[str, Any]:
@@ -375,7 +375,8 @@ class Breaker:
         of every replica count, and a trip shuts all of them (replicas.md 2bd65fec)."""
         if shared_counts.active():
             moment = time.time()
-            if shared_counts.add("registration.breaker", "instance", 60).estimate() > limit:
+            window = shared_counts.add("registration.breaker", "instance", 60)
+            if not shared_counts.fits(window, limit):
                 shared_counts.set_until("registration.breaker.open", "instance", moment + 60)
             shut = shared_counts.until("registration.breaker.open", "instance")
             return int(shut - moment) + 1 if moment < shut else 0

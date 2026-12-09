@@ -56,7 +56,7 @@ from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_foun
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
-from maity_hub.models import Strict, Written, markdown, title
+from maity_hub.models import OUT_OF_RANGE, Strict, Written, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES, REASON_STATES, keep_the_why_effective
 from maity_hub.routes.members import AREA
@@ -847,6 +847,8 @@ def list_tasks(
         if closed_after is not None:
             if closed_after.tzinfo is None:
                 raise invalid({"closed_after": "needs_a_zone"})
+            if in_utc(closed_after) is None:  # the column's bind would overflow (§1.1)
+                raise invalid({"closed_after": "out_of_range"}, OUT_OF_RANGE)
             query = query.where(
                 or_(t.card.c.closed_at.is_(None), t.card.c.closed_at > closed_after)
             )
@@ -1278,10 +1280,10 @@ def create_card(
             conn.execute(select(t.membership).where(t.membership.c.id == assigned)).one(),
         )
     else:
-        # Findings and hand-outs go to the owner of the narrowest area (§6.2), and while
-        # that owner is covered to its substitute (§6.12): the hub's routing, not an
-        # agent's assignment, so the coordinator gate does not apply.
-        assigned = cards.area_owner(conn, mine.project.id, body.area)
+        # Findings and hand-outs go to the owner of the narrowest area when that owner is
+        # an agent (§6.2), and while that owner is covered to its substitute (§6.12): the
+        # hub's routing, not an agent's assignment, so the coordinator gate does not apply.
+        assigned = cards.routed_owner(conn, mine.project.id, body.area)
         # The card does not exist yet. Its status is what `may_take_card` needs; a new
         # card is not under a takeover.
         assigned, routed_cover = cover.routed(

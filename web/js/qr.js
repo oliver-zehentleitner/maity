@@ -267,25 +267,11 @@ window.Maity = window.Maity || {};
   function svg(text, px) {
     const m = matrix(text);
     const n = m.length + 8;
-    const ns = "http://www.w3.org/2000/svg";
-    const el = document.createElementNS(ns, "svg");
-    el.setAttribute("viewBox", "0 0 " + n + " " + n);
-    el.setAttribute("width", String(px));
-    el.setAttribute("height", String(px));
-    el.setAttribute("class", "qr");
-    el.setAttribute("shape-rendering", "crispEdges");
-    const ground = document.createElementNS(ns, "rect");
-    ground.setAttribute("width", String(n));
-    ground.setAttribute("height", String(n));
-    ground.setAttribute("class", "qr-light");
-    el.appendChild(ground);
     let d = "";
     m.forEach((row, y) => row.forEach((dark, x) => { if (dark) d += "M" + (x + 4) + " " + (y + 4) + "h1v1h-1z"; }));
-    const path = document.createElementNS(ns, "path");
-    path.setAttribute("d", d);
-    path.setAttribute("class", "qr-dark");
-    el.appendChild(path);
-    return el;
+    return M.dom.svg("svg", { viewBox: "0 0 " + n + " " + n, width: px, height: px, class: "qr", "shape-rendering": "crispEdges" },
+      M.dom.svg("rect", { width: n, height: n, class: "qr-light" }),
+      M.dom.svg("path", { d, class: "qr-dark" }));
   }
 
   M.qr = { matrix, svg };

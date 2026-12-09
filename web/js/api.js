@@ -83,11 +83,14 @@ window.Maity = window.Maity || {};
     "PATCH /admin/settings/sign-in",
     "PATCH /admin/settings/site-values",
   ];
-  // Where the hub asks only in some cases: a change of restricted_access, of the address, a go
-  // (the hub on a project transfer's go only), never on a reject.
+  // Where the hub asks only in some cases: a change of restricted_access, of the address, a mail
+  // path (sign_in_link, password_reset) that is off turned back on, a go (the hub on a project
+  // transfer's go only), never on a reject.
+  const mailPathOn = (e) => ["sign_in_link", "password_reset"].some((k) => e[k] === true
+    && fixtures()["notifications.json"].settings.email[k] === false);
   const STEP_UP_WHEN = {
     "PATCH /projects/{owner}/{slug}": (b) => !!(b.settings && "restricted_access" in b.settings),
-    "PATCH /me/notification-settings": (b) => !!(b.email && "address" in b.email),
+    "PATCH /me/notification-settings": (b) => !!(b.email && ("address" in b.email || mailPathOn(b.email))),
     "POST /me/notification-settings/email/address-change/reject": () => false,
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer": (b) => b.reply_id === "go",
     "POST /requests/{request_id}/answer": (b) => b.reply_id === "go",
@@ -215,10 +218,12 @@ window.Maity = window.Maity || {};
         expires_at: "2026-11-28T08:00:00Z", source_ip: "192.0.2.10", terms: { version: "2026-10" } },
     ],
   };
-  const registrationMailReady = () => { const m = fixtures()["admin-mail.json"]; return !!(m.complete && m.enabled); };
+  // Whether the instance's mail is set up and on: what registration, sign-in by mail and the
+  // password reset each need (§16.7.3, §2.7).
+  const mailReady = () => { const m = fixtures()["admin-mail.json"]; return !!(m.complete && m.enabled); };
   function registrationView() {
     const v = registration.values;
-    const ready = registrationMailReady();
+    const ready = mailReady();
     const effective = v.mode.value === "closed" || ready ? v.mode.value : "closed";
     const missing = [];
     if (v.mode.value !== "closed" && !ready) missing.push("mail");
@@ -247,20 +252,37 @@ window.Maity = window.Maity || {};
     p.full_name = full;
     (nameChanges[p.id] = nameChanges[p.id] || []).push(Date.now());
   }
-  // The words that follow a project in a route (§6.25): never a slug.
-  const ROUTE_WORDS = ["agents", "attachments", "banner", "claim-requests", "contracts", "conversations", "credentials", "events", "forge", "group-chats",
-    "invitations", "joins", "jour-fixe", "keep-the-why", "logo", "members", "memory", "messages", "placements", "probe", "releases",
-    "requests", "rules", "runners", "swarm", "takeovers", "tasks", "ticker", "transfer"];
+  // The words a slug may not be (§6.25, §16.11): the hub's route words after a project
+  // (hub/src/maity_hub/namespace.py ROUTE_WORDS) and the dashboard's project views (paths.py
+  // PROJECT_VIEWS), as namespace.app_words joins them; tools/check.py holds the two to this list.
+  const ROUTE_WORDS = ["agents", "attachments", "banner", "board", "briefings", "chat", "claim-requests", "contract", "contribution",
+    "conversations", "credentials", "events", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
+    "me", "members", "memory", "message", "messages", "organisation", "outsiders", "overview", "placements", "probe", "repository",
+    "requests", "roles", "rules", "runners", "settings", "swarm", "takeovers", "tasks", "team", "ticker", "transfer", "why"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
   // one-segment path (/projects/maity/tasks) is refused as the hub refuses
-  // it (410), never routed to another project.
-  function namespaced(path, fullPath) {
+  // it (410), never routed to another project. An unknown project (or one the caller cannot see)
+  // goes on under UNRESOLVED, a slug no fixture holds, to the lists of ARGUED alone: they read their
+  // query first and answer its 400 as the hub's query constraints and parsers do before the
+  // membership read (access.py `gate`: a stranger to a private or unknown project is not gated),
+  // then 404 where they first read the project. Every other route answers 404 here, as before, and so
+  // does every route for an agent, whose authentication resolves the project first (deps.py:93-101).
+  const UNRESOLVED = "\u0000unresolved";
+  const ARGUED = /^\/projects\/[^/]+\/(memory|overview|tasks|claim-requests|events|ticker|messages|requests|conversations(?:\/[^/]+\/messages)?)$/;
+  // A list that reads no project file of its own (memory, a group chat's messages): 404 for UNRESOLVED
+  // only, so a known project's fixture without project.json (guestlab's read-along) answers as before.
+  function unresolvedGone(slug, path) {
+    if (slug === UNRESOLVED) fail(404, "not_found", "Not found", path);
+  }
+  function namespaced(path, fullPath, method) {
     const m = /^\/projects\/([^/]+)(?:\/([^/]+))?(\/.*)?$/.exec(path);
     if (!m) return path;
     const first = decodeURIComponent(m[1]);
     const slug = m[2] ? slugOfFull(first + "/" + decodeURIComponent(m[2])) : null;
     if (slug) return "/projects/" + slug + (m[3] || "");
     if (!m[2] || fixtureSlugs().includes(first)) fail(410, "project_path_outdated", "this address of a project is no longer served", fullPath);
+    const unresolved = "/projects/" + UNRESOLVED + (m[3] || "");
+    if (method === "GET" && me().member.kind === "human" && ARGUED.test(unresolved)) return unresolved;
     return fail(404, "not_found", "Not found", fullPath);
   }
 
@@ -271,15 +293,106 @@ window.Maity = window.Maity || {};
     if (!data[slug + "/placements.json"]) data[slug + "/placements.json"] = { items: [], next_cursor: null };
     return data[slug + "/placements.json"].items;
   }
-  function placementFor(slug, id, path) {
-    project(slug, path);
-    const p = placementsOf(slug).find((x) => x.id === id && x.active);
-    if (!p) fail(404, "not_found", "Not found", path);
-    const runner = runnersFile().items.find((r) => r.id === p.runner.id);
-    const admin = me().member.kind === "human" && ["owner", "admin"].includes(trustIn(slug)) && runner && runner.owner_id === me().member.id;
+  // The calling human, or the human who owns the calling agent (placements._callers_human).
+  function callersHuman(slug) {
+    const who = me().member;
+    if (who.kind === "human") return who.id;
+    const profile = (fixtures()[slug + "/members.json"] || { items: [] }).items.find((x) => x.id === who.id);
+    return profile ? profile.owner_id : null;
+  }
+  // Whose agent a placement runs: its member's owner, or for a profile it creates its creator (pl.profile_owner).
+  function placementOwner(slug, p) {
+    if (!p.agent.id) return p.created_by;
     const profile = (fixtures()[slug + "/members.json"] || { items: [] }).items.find((x) => x.id === p.agent.id);
-    if (!admin && !(profile && profile.owner_id === me().member.id)) fail(403, "forbidden", "members:admin and the runner, or the agent's owner", path);
+    return profile ? profile.owner_id : null;
+  }
+  // Who may act on a placement, as patch_placement, restart_placement and delete_placement decide it
+  // (routes/placements.py:1013-1030, :1146-1160, :1216-1229): `verb` "patch" (the fixture changes
+  // `desired` only), "restart" or "delete". An agent sees its own placement only, unless it holds
+  // agents:propose (_visible). A proposal's open request is not settled by the right here.
+  function placementFor(slug, id, path, verb, body) {
+    project(slug, path);
+    const who = me().member;
+    const human = who.kind === "human";
+    const proposer = !human && scopeIn(slug, "agents:propose");  // _proposer
+    // A closed placement is found too (_placement): a repeated stop or removal answers it as it is, a start
+    // or a restart is invalid_transition (_transition, :299-306).
+    const p = placementsOf(slug).find((x) => x.id === id);
+    if (!p || !(human || proposer || p.agent.id === who.id)) fail(404, "not_found", "Not found", path);
+    const runner = runnersFile().items.find((r) => r.id === p.runner.id);
+    const admin = human && scopeIn(slug, "members:admin");
+    const runnerOwner = human && !!runner && runner.owner_id === who.id;  // _runner_owner
+    const right = admin && runnerOwner;  // _has_right
+    const owner = human && placementOwner(slug, p) === who.id;
+    const starts = verb === "restart" || (verb === "patch" && (body || {}).desired === "running");
+    const allowed = right || proposer || owner || (verb === "delete" ? runnerOwner
+      : verb === "patch" ? (runnerOwner && (body || {}).desired === "stopped") || (admin && starts) : admin);
+    if (!allowed) fail(403, "forbidden", "the role lacks the scope", path, { scope: human ? "members:admin" : "agents:propose" });
+    if (starts && !(runner && callersHuman(slug) === runner.owner_id)) {
+      fail(403, "forbidden", "only the runner's owner places agents on it", path, { reason: "runner_owner_only" });
+    }
+    if (starts && !p.active) fail(409, "invalid_transition", "the placement is closed", path, { from: "closed", to: null });
     return p;
+  }
+  // A placement's open consent request (pl.open_request_id), and its withdrawal (pl.withdraw_open_request):
+  // a personal one, or for a seeded placement the project's request it names.
+  function openPlacementRequest(p) {
+    const id = p.approval && p.approval.request_id;
+    const slug = id ? slugOfFull(p.project) : null;
+    const filed = slug ? (fixtures()[slug + "/requests.json"] || { items: [] }).items : [];
+    return id ? personalRequests().concat(filed).find((r) => r.id === id && r.status === "open") || null : null;
+  }
+  function withdrawPlacementRequest(p) {
+    const req = openPlacementRequest(p);
+    if (req) { req.status = "withdrawn"; req.answered_at = nowIso(); req.answer = null; }
+    return !!req;
+  }
+  function closePlacement(p, reason) {
+    p.active = false; p.desired = "stopped"; p.closed_at = nowIso(); p.closed_reason = reason;
+    p.updated_by = me().member.id; p.updated_at = p.closed_at;
+  }
+  // placements.settle (hub placements.py:1417-1462): a placement's consent request answered (go; any other
+  // answer is a no) or withdrawn settles a pending placement; a go first re-checks the runner and the project.
+  function settlePlacement(req, outcome, path) {
+    const slug = req.placement_id && req.project ? slugOfFull(req.project.full_name) : null;
+    const p = slug ? placementsOf(slug).find((x) => x.id === req.placement_id) : null;
+    if (!p || !p.active) return null;
+    if (outcome === "go") {
+      const r = runnersFile().items.find((x) => x.id === p.runner.id);
+      if (!r || r.removed_at || r.credential_state !== "active") fail(409, "runner_revoked", "the runner has no live credential", path);
+      if (project(slug, path).state === "archived") fail(409, "project_closed", "the project is archived", path);
+    }
+    if (!p.approval || p.approval.status !== "pending") return null;
+    return () => {
+      if (outcome === "go") { p.approval.status = "approved"; p.updated_by = me().member.id; p.updated_at = nowIso(); }
+      else if (outcome === "withdrawn") closePlacement(p, "withdrawn");
+      else { p.approval.status = "refused"; closePlacement(p, "refused"); }
+    };
+  }
+  // max_instances_per_human (owner_instances.refuse, owner_instances.py:105-150): the owner's live
+  // instances across the fixture's projects, each once, and their active placements holding no live
+  // credential (_waiting, owner_instances.py:57-72: none yet, or none the fixture's credentials hold
+  // unrevoked), plus the one this step adds. The instance's value only: no account override (§16.5.1).
+  function refuseOwnerInstances(owner, path) {
+    const limit = limitsSetting.max_instances_per_human.value;
+    if (limit === "unlimited") return;
+    const live = new Set();
+    let waiting = 0;
+    fixtureSlugs().forEach((slug) => {
+      const items = (fixtures()[slug + "/members.json"] || { items: [] }).items;
+      items.filter((x) => x.kind === "agent" && x.owner_id === owner && !x.removed_at)
+        .forEach((x) => (x.instances || []).filter((i) => !i.revoked_at).forEach((i) => live.add(x.id + "#" + i.id)));
+      const creds = fixtures()[slug + "/credentials.json"] || {};
+      placementsOf(slug).filter((p) => p.active && placementOwner(slug, p) === owner).forEach((p) => {
+        const c = p.credential_id && ((creds[p.agent.id] || {}).items || []).find((x) => x.id === p.credential_id);
+        if (!p.credential_id || !c || c.revoked_at) waiting += 1;
+      });
+    });
+    const held = live.size + waiting;
+    if (held + 1 > limit) {
+      fail(409, "instance_quota", "the agents' owner runs as many instances as this hub allows one person", path, { name: "max_instances_per_human",
+        limit, count: held, max: limit, scope: "human", source: "instance", raise: { right: "instance:admin", path: "/api/v1/admin/settings/limits", field: "max_instances_per_human" } });
+    }
   }
 
   // The fixture of one project: fixtures/<slug>/<name>.json.
@@ -711,7 +824,8 @@ window.Maity = window.Maity || {};
     // GET …/tasks, the list and the board; GET …/tasks/{id}, …/history and …/notes
     if (rest === "/tasks") {
       // routes/tasks.py `list_tasks` for an outsider: the same filters as a member's, among the
-      // cards they read; a `parent` naming a hidden card lists nothing.
+      // cards they read; a `parent` naming a hidden card lists nothing. The query as a member's first.
+      queryArgs(query, fullPath, TASK_QUERY);
       const keep = statusFilter(query, "all");
       const q = query.get("q");
       const norm = (value) => String(value || "").normalize("NFKC").toLowerCase();
@@ -921,7 +1035,7 @@ window.Maity = window.Maity || {};
     if (!value) return p;
     const who = caller(slug, "").member;
     const included = restrictedSet(slug).has(who.id);
-    const admin = who.kind === "human" && ["owner", "admin"].includes(fixtureAs ? who.trust : trustIn(slug));
+    const admin = scopeIn(slug, "project:admin", fixtureAs ? who : null);  // restricted.reads_members
     const served = admin || included
       ? { mode: value.mode, members: (value.members || []).slice(), included, cards_with_text: restrictedCount(slug) }
       : { mode: value.mode, included };
@@ -994,9 +1108,50 @@ window.Maity = window.Maity || {};
     if (trustIn(slug) === "outside") fail(403, "forbidden", "an outsider sets no card open to outsiders", path, { reason: "outside_trust" });
     if (typeof body.open_to_outsiders !== "boolean") fail(400, "invalid", "invalid fields", path, { fields: { open_to_outsiders: "bool_type" } });
   }
-  // Trust owner or admin, never a proxy (§2.3, hub/scopes.py).
+  // The admin team: trust owner or admin, never a proxy (§2.3, scopes.in_admin_team). What the hub
+  // checks as in_admin_team, an admin agent's ᵃ included; every scope goes through scopeIn.
   const governing = (x) => !!x && ["owner", "admin"].includes(x.trust) && x.role !== "proxy";
-  const tasksAdmin = (slug) => governing(mineIn(slug));
+  // What trust owner and admin add to the role's scopes, and what only a human's membership holds
+  // whatever its trust (hub/src/maity_hub/scopes.py GOVERNANCE, HUMAN_ONLY); tools/check.py holds
+  // both to the hub's.
+  const GOVERNANCE = ["tasks:review", "tasks:test", "releases:write", "agents:propose", "ticker:post", "project:admin",
+    "members:admin", "tasks:admin", "requests:answer", "events:admin", "credentials:admin"];
+  const HUMAN_ONLY = ["project:admin", "members:admin", "events:admin", "credentials:admin"];
+  // The policy fields no agent changes in a project PATCH (routes/projects.py HUMANS_ONLY_POLICY).
+  const PATCH_HUMANS_ONLY_POLICY = ["spawn_consent_by", "signing", "tag_authority", "on_runner_revoke", "spawn_requests", "merged_closes",
+    "max_placements", "member_agents", "member_agents_max", "agent_owners", "outside_roles", "own_approvals", "own_agents",
+    "looking_for_coders", "outside_claims", "outside_claims_max", "outside_claim_requests_open_max", "keep_the_why", "keep_the_why_defaults"];
+  // A trust and a built-in role's scopes, as scopes._granted gives them (§2.3): a trust the hub does
+  // not know, or a role that is no built-in one, gives none; a guest reads; trust outside holds the
+  // role's scopes but line:lead; a proxy its role's and requests:answer, never GOVERNANCE, whatever
+  // its trust (the owner's go that opens one scope for one call, proxy_go, is not played here);
+  // trust owner and admin add GOVERNANCE.
+  function grantedScopes(trust, base) {
+    const role = BUILTIN_ROLES.find((r) => r.name === base);
+    if (!role || !["owner", "admin", "member", "guest", "outside"].includes(trust)) return [];
+    if (trust === "guest") return ["project:read"];
+    if (trust === "outside") return role.scopes.filter((s) => s !== "line:lead");
+    if (base === "proxy") return role.scopes.concat(["requests:answer"]);
+    return ["owner", "admin"].includes(trust) ? role.scopes.concat(GOVERNANCE) : role.scopes.slice();
+  }
+  // Whether a membership holds `scope` in a project, as scopes.scopes_for and Membership.may answer
+  // it: `who` a member (kind, trust, role, role_base), the ?as= caller; the signed-in member by
+  // default. A project role counts by its base (role_base, else the project's roles).
+  function scopeIn(slug, scope, who) {
+    const x = who || Object.assign({ kind: me().member.kind }, mineIn(slug));
+    const own = ((fixtures()[slug + "/project.json"] || {}).roles || []).find((r) => r.name === x.role);
+    const base = x.role_base || (HUB_ROLES.includes(x.role) ? x.role : own ? own.base : null);
+    return grantedScopes(x.trust, base).includes(scope) && (x.kind === "human" || !HUMAN_ONLY.includes(scope));
+  }
+  const tasksAdmin = (slug) => scopeIn(slug, "tasks:admin");
+  // A route that takes HumanCaller (deps.human_caller): any other caller is refused with the generic
+  // reply, no scope and no reason, before the route checks anything.
+  const forHumans = (path) => { if (me().member.kind !== "human") fail(403, "forbidden", "this endpoint is for humans", path); };
+  // The forge webhook routes (routes/forge_webhook.py): HumanCaller, then mine.require("project:admin").
+  const webhookAdmin = (slug, path) => {
+    forHumans(path);
+    if (!scopeIn(slug, "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
+  };
   // §6.5 "Who confirms", as the fixture hub plays it: a human member, not from outside, with
   // tasks:admin or seated as policy.coordinator, and never the human who owns the requesting agent
   // (one the member list does not hold is taken as another owner's). The one check behind
@@ -1059,10 +1214,10 @@ window.Maity = window.Maity || {};
     return answer;
   }
   // tasks:review: a reviewer or the purple team (§2.3), or the governance scopes.
-  const tasksReview = (slug) => tasksAdmin(slug) || (mineIn(slug).trust !== "guest" && ["reviewer", "purple-team"].includes(mineIn(slug).role));
+  const tasksReview = (slug) => scopeIn(slug, "tasks:review");
 
   // tasks:test: a tester or the red team (§2.3), or the governance scopes.
-  const tasksTest = (slug) => tasksAdmin(slug) || (mineIn(slug).trust !== "guest" && ["tester", "red-team"].includes(mineIn(slug).role));
+  const tasksTest = (slug) => scopeIn(slug, "tasks:test");
 
   // A card's PATCH as the hub checks it (hub cards.check_transition).
   // Subtasks and related cards (§6.4), checked on the card as it would be
@@ -1227,7 +1382,9 @@ window.Maity = window.Maity || {};
     return card;
   }
 
-  // members:admin in a project: a human owner or admin there (§2.3).
+  // The admin team in a project (scopes.in_admin_team): members:admin for a human, the limited
+  // members:admin of ᵃ for an agent, which each membership route checks as routes/members.py's
+  // agent_admin does (§2.3); a proxy is neither.
   const membersAdmin = (slug) => {
     const mine = me().projects.find((p) => p.slug === slug);
     return governing(mine);
@@ -1529,6 +1686,18 @@ window.Maity = window.Maity || {};
     landingText(x.label, path + ".label", 40, true, errors);
     if (!landingHref(x.href)) errors[path + ".href"] = "invalid_href";
   }
+  // §16.7: the default language is one of the page languages, a string tag (FRAME_NAMES' keys,
+  // the hub's landing.LANGUAGES; hub/src/maity_hub/landing.py check: `default_language`: invalid).
+  function landingDefaultLanguage(body, errors) {
+    if (!("default_language" in body)) return;
+    const tag = body.default_language;
+    if (typeof tag !== "string" || !Object.hasOwn(FRAME_NAMES, tag)) errors.default_language = "invalid";
+  }
+  // An enabled page needs a page in its default language, refused at that page's path as the
+  // hub refuses it (landing.py check: `pages.<tag>`: required), once nothing else is wrong.
+  function landingDefaultPage(v, errors) {
+    if (!Object.keys(errors).length && v.enabled && !Object.hasOwn(v.pages || {}, v.default_language)) errors["pages." + v.default_language] = "required";
+  }
   // §16.7.3: a text still holding a placeholder, by its path, as the hub refuses it.
   function landingPlaceholders(v, at, errors) {
     if (typeof v === "string") { if (/\{\{\s*[A-Za-z][A-Za-z0-9_-]*\s*\}\}/.test(v) && !errors[at]) errors[at] = "unresolved_placeholder"; return; }
@@ -1673,7 +1842,8 @@ window.Maity = window.Maity || {};
     });
   }
   // §16.7.2: at most 5 variants by slug, each {pages} as the main page's;
-  // at most 200 campaigns {code, label}, codes unique.
+  // at most 200 campaigns {code, label}, codes unique. The slug and code patterns are the hub's
+  // (landing.py VARIANT_SLUG, CAMPAIGN_CODE), written here too: the fixture loads before js/landing.js.
   function landingVariants(vs, errors) {
     if (!vs || typeof vs !== "object" || Array.isArray(vs) || Object.keys(vs).length > 5) { errors.variants = "invalid"; return; }
     const slugs = Object.keys(vs);
@@ -1699,7 +1869,7 @@ window.Maity = window.Maity || {};
   // (circle `owner`) is read by its circle owner, that owner's agents and its moderators; the
   // humans with project:admin see only that it exists (id, circle owner, enabled, schedule).
   const JF_OPEN = ["answering", "statement", "exchange", "reporting"];
-  const jfAdmin = (slug) => me().member.kind === "human" && tasksAdmin(slug);
+  const jfAdmin = (slug) => scopeIn(slug, "project:admin");  // human and project:admin, jourfixe/series.py
   function jfReads(slug, s) {
     if (s.circle !== "owner") return true;
     const who = me().member;
@@ -1708,7 +1878,7 @@ window.Maity = window.Maity || {};
       || (s.moderators || []).concat(s.pending_moderators || []).some((x) => x.member_id === who.id);
   }
   // The circle owner keeps an owner's series; the humans with project:admin keep the others (§20.1).
-  const jfKeeps = (slug, s) => me().member.kind === "human" && (s.circle === "owner" ? me().member.id === s.circle_owner : tasksAdmin(slug));
+  const jfKeeps = (slug, s) => me().member.kind === "human" && (s.circle === "owner" ? me().member.id === s.circle_owner : scopeIn(slug, "project:admin"));
   const jfDeletes = (slug, s) => jfKeeps(slug, s) || (s.circle === "owner" && jfAdmin(slug));
   function jfSeriesView(slug, s) {
     const out = Object.assign({}, s);
@@ -1731,6 +1901,12 @@ window.Maity = window.Maity || {};
     const s = jfSeriesOf(slug, id, path);
     if (!s || !(jfReads(slug, s) || jfAdmin(slug))) fail(404, "not_found", "Not found", path);
     return s;
+  }
+  // The circle owner of a round of an owner's series, from the round's saved config (jourfixe/circle.py:28-34),
+  // so a round keeps it after its series changes or goes; a seeded round without a stored circle reads its series.
+  function jfCircleOwner(slug, r, path) {
+    const c = r.config && "circle" in r.config ? r.config : r.series_id ? jfSeriesOf(slug, r.series_id, path) || {} : {};
+    return c.circle === "owner" ? c.circle_owner || null : null;
   }
   function jfRound(slug, id, path) {
     const r = file(slug, "jour-fixe.json", path).rounds.find((x) => x.id === id);
@@ -1841,8 +2017,6 @@ window.Maity = window.Maity || {};
   const selfRenames = [];
   // The reports filed from this tab (§16.8, POST /reports), newest first, for GET /me/reports.
   const ownReports = [];
-  // A text's length in UTF-8 bytes, as the hub counts a report's text (§16.8: at most 2 KiB).
-  const utf8Length = (s) => { let n = 0; for (const ch of s) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return n; };
   function renameSelf(mm, wanted, path) {
     if (typeof wanted !== "string" || !/^[a-z0-9][a-z0-9-]{1,30}$/.test(wanted)) fail(400, "invalid", "handle", path, { fields: { handle: "format" } });
     if (wanted === mm.handle) return;
@@ -1874,11 +2048,13 @@ window.Maity = window.Maity || {};
   }
   // /agents/{id}/avatar: the profile's owner only; any other is not_found.
   // §6.26 Organisations in fixture mode (fixtures/orgs.json).
-  // The hub's reserved handles: DASHBOARD_WORDS in hub/src/maity_hub/namespace.py
-  // (docs/api.md §6.25 "Dashboard routes and handles", §16.11 with #601);
-  // change this list with it.
-  const ORG_RESERVED = ["account", "admin", "agents", "all", "chats", "components", "invite", "join", "login", "new", "notifications",
-    "observe", "p", "register", "requests", "runners", "s", "settings", "sign-in"];
+  // The hub's reserved first segments, which no handle may take: RESERVED_FIRST in
+  // hub/src/maity_hub/paths.py (docs/api.md §6.25 "Dashboard routes and handles", §16.11);
+  // tools/check.py holds the two equal. The hub also keeps short and product words from a new
+  // claim (paths.kept_from_new_claims), which the fixture does not play.
+  const ORG_RESERVED = ["account", "admin", "agents", "all", "api", "assets", "badge", "chats", "components", "explore", "for", "health",
+    "impressum", "imprint", "inbox", "invite", "join", "login", "mail", "new", "notifications", "observe", "privacy", "register",
+    "requests", "runners", "settings", "sign-in", "terms"];
   let orgInviteSerial = 0;
   const orgsData = () => {
     const all = fixtures();
@@ -1926,6 +2102,9 @@ window.Maity = window.Maity || {};
   // The owners' requests of one transfer into an organisation, by request id (§6.26).
   const transferGroups = {};
   const prefs = () => fixtures()["preferences.json"];
+  // A text's length in UTF-8 bytes, as the hub counts its limits in bytes: the fixture hub's one
+  // copy of M.fmt.utf8Length (js/i18n.js), since this file also runs without the page's other
+  // scripts (tools/fixture_answers.js).
   function utf8Bytes(text) {
     let n = 0;
     for (const ch of text) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
@@ -1986,6 +2165,7 @@ window.Maity = window.Maity || {};
     if (e.actor && e.actor.member_id === meId) return true;
     const named = (e.audience || []).some((t) => t === "all" || t === "member:" + meId || t === "role:" + mine.role || t === "trust:" + mine.trust);
     if (e._conversation) return (e.audience || []).includes("member:" + meId);
+    // By trust, a proxy included, as events.SEE_ALL_TRUSTS reads it: no scope.
     return named || ["owner", "admin"].includes(mine.trust);
   }
   const served = (e) => JSON.parse(JSON.stringify(e, (k, v) => (k.startsWith("_") ? undefined : v)));
@@ -2090,9 +2270,12 @@ window.Maity = window.Maity || {};
     return c;
   }
   const participantOf = (m, at, seq) => ({ member_id: m.id, kind: m.kind, handle: m.handle, owner_id: m.kind === "agent" ? m.owner_id : null, joined_at: at, joined_seq: seq });
-  function windowOf(c, memberId) {
+  function windowAfter(c, memberId) {
     const p = c.view.participants.find((x) => x.member_id === memberId);
-    return c.items.filter((x) => x.seq > (p ? p.joined_seq : 0));
+    return p ? p.joined_seq : 0;
+  }
+  function windowOf(c, memberId) {
+    return c.items.filter((x) => x.seq > windowAfter(c, memberId));
   }
   // §9.3 pins: the caller's own, "<slug>/<id>", at most 20 across projects.
   function pinsOf() {
@@ -2142,7 +2325,7 @@ window.Maity = window.Maity || {};
   }
   // The cursor carries the band (§1.4). Its scope names this order
   // (`bands=pinned-top`), so a cursor from the earlier order is refused.
-  const bandScope = (query, across) => "bands=" + BAND_ORDER + "&observed=" + (query.get("observed") === "true" ? "true" : "false") + (across ? "&me=true" : "");
+  const bandScope = (query, across) => "bands=" + BAND_ORDER + "&observed=" + (laxTrue(query.get("observed")) ? "true" : "false") + (across ? "&me=true" : "");
   const cursorText = (activity, position, scope) => btoa(JSON.stringify([activity, position, scope])).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   function cursorParts(text, scope, path) {
     let parsed = null;
@@ -2156,12 +2339,107 @@ window.Maity = window.Maity || {};
     }
     return { activity: parsed[0], position: parsed[1], band: Number(band) };
   }
-  function pageLimit(query, path) {
-    const raw = query.get("limit");
-    if (raw === null) return 50;
-    const limit = Number(raw);
-    if (!Number.isInteger(limit) || String(limit) !== raw || limit < 1 || limit > 200) fail(400, "invalid", "limit", path, { fields: { limit: "invalid" } });
-    return limit;
+  // A list's integer arguments as FastAPI's `Query(ge=, le=)` reads them before the route runs
+  // (errors.py:364-371): every bad one in one 400, each with pydantic's type of failure. The
+  // fixture's canonical form is ASCII digits with an optional "-"; spec is { name: [default, ge, le] }.
+  const SEQ_MAX = "9223372036854775807";
+  // readInts adds its reasons to `fields`, beside a route's other query constraints, which
+  // refuseFields then answers in one 400.
+  function readInts(query, spec, fields) {
+    const out = {};
+    Object.entries(spec).forEach(([name, [def, low, high]]) => {
+      const raw = query.get(name);
+      if (raw === null) { out[name] = def; return; }
+      if (!/^-?\d+$/.test(raw)) { fields[name] = "int_parsing"; return; }
+      if (BigInt(raw) < BigInt(low)) fields[name] = "greater_than_equal";
+      else if (BigInt(raw) > BigInt(high)) fields[name] = "less_than_equal";
+      else out[name] = Number(raw);
+    });
+    return out;
+  }
+  function refuseFields(fields, path) {
+    if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+  }
+  function queryInts(query, path, spec) {
+    const fields = {};
+    const out = readInts(query, spec, fields);
+    refuseFields(fields, path);
+    return out;
+  }
+  // A route's declared query in its order, every bad one in one 400 with pydantic's type (errors.py:364-371):
+  // { int: [default, ge, le] } as readInts, a list of words a Literal (literal_error), "bool" pydantic's lax
+  // words (bool_parsing; the value is the bool it names), "datetime" the fixture's canonical form, a date
+  // with an optional time and zone, each part in its calendar's and clock's range (queryDatetime),
+  // { min, max } a text's length in code points (string_too_short/long).
+  const PYDANTIC_BOOL = ["0", "off", "f", "false", "n", "no", "1", "on", "t", "true", "y", "yes"];
+  const laxTrue = (raw) => ["1", "on", "t", "true", "y", "yes"].includes(String(raw).toLowerCase());
+  const QUERY_DATETIME = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[Zz]|[+-](\d{2}):?(\d{2}))?)?$/;
+  // The reason a closed_after is refused, or null, as the hub's runs answer (lotse seq 295239): a malformed
+  // or impossible one (Feb 31, 25:61) datetime_from_date_parsing, year 0 of that shape datetime_parsing.
+  function queryDatetime(raw) {
+    const d = QUERY_DATETIME.exec(raw);
+    if (!d) return "datetime_from_date_parsing";
+    const [y, mo, day, h, mi, s, oh, om] = d.slice(1).map((x) => Number(x || 0));
+    const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    const possible = mo >= 1 && mo <= 12 && day >= 1 && day <= days[mo - 1] && h <= 23 && mi <= 59 && s <= 59 && oh <= 23 && om <= 59;
+    return !possible ? "datetime_from_date_parsing" : y === 0 ? "datetime_parsing" : null;
+  }
+  function queryArgs(query, path, spec) {
+    const fields = {};
+    const out = {};
+    Object.entries(spec).forEach(([name, rule]) => {
+      if (rule.int) { Object.assign(out, readInts(query, { [name]: rule.int }, fields)); return; }
+      const raw = query.get(name);
+      if (raw === null) return;
+      const n = [...raw].length;
+      const bad = Array.isArray(rule) ? !rule.includes(raw) && "literal_error"
+        : rule === "bool" ? !PYDANTIC_BOOL.includes(raw.toLowerCase()) && "bool_parsing"
+          : rule === "datetime" ? queryDatetime(raw)
+            : n < rule.min ? "string_too_short" : n > rule.max && "string_too_long";
+      if (bad) fields[name] = bad;
+      else if (rule === "bool") out[name] = laxTrue(raw);
+    });
+    refuseFields(fields, path);
+    return out;
+  }
+  // tasks.py:795-798, the members' list and an outsider's alike.
+  const TASK_QUERY = { closed_after: "datetime", order: ["board", "updated"], q: { min: 1, max: 200 }, limit: { int: [50, 1, 200] } };
+  // `limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX)`, 50 and 200 on most lists.
+  function pageLimit(query, path, def = 50, max = 200, low = 1) {
+    return queryInts(query, path, { limit: [def, low, max] }).limit;
+  }
+  // The lists that read `limit` themselves (events.py:180-184, ticker.py:261-263,
+  // project_messages.py:55-59): ASCII digits, 1 to 200, else null for their `out_of_range`.
+  function digitsLimit(query) {
+    const raw = query.get("limit") === null ? "50" : query.get("limit");
+    return /^\d+$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 200 ? Number(raw) : null;
+  }
+  // A fixture list's offset cursor, checked for its form only: the digits of an offset (no leading
+  // zero), else `cursor: invalid` as the hub refuses a cursor it cannot read (paging.py:62-63). A
+  // well-formed offset is taken as given, whether or not the list gave it out.
+  function offsetCursor(query, path) {
+    const raw = query.get("cursor");
+    if (raw === null) return 0;
+    if (!/^(0|[1-9]\d{0,8})$/.test(raw)) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
+    return Number(raw);
+  }
+  // A chat's page of messages (conversations.py:935-1002, cross_chats.py:744-794), `all` oldest
+  // first and `windowSeq` the seq the reader's window starts after: `before` reads back to the
+  // first message, cursor 0; otherwise after max(after, window), cursor the last seq or that start;
+  // `earlier` is the page's first seq while an older message exists. `messageArgs` runs before
+  // the chat is looked up, as the hub's query and its `before: with_after` do.
+  function messageArgs(query, path) {
+    const args = queryInts(query, path, { after: [null, 0, SEQ_MAX], before: [null, 1, SEQ_MAX], limit: [50, 1, 200] });
+    if (args.after !== null && args.before !== null) fail(400, "invalid", "after or before, not both", path, { fields: { before: "with_after" } });
+    return args;
+  }
+  function messagesPage(all, windowSeq, args) {
+    const back = args.before !== null;
+    const start = back ? null : Math.max(args.after || 0, windowSeq);
+    const rows = back ? all.filter((x) => x.seq < args.before).slice(-args.limit) : all.filter((x) => x.seq > start).slice(0, args.limit);
+    const cursor = back ? 0 : (rows.length ? rows[rows.length - 1].seq : start);
+    const earlier = rows.length && all.some((x) => x.seq < rows[0].seq) ? rows[0].seq : null;
+    return { rows, back, cursor, earlier };
   }
   // One page of an already banded list. `comesAfter` is the hub's cut: later
   // bands, then, in the same band, older activity, then the tie past the cursor.
@@ -2177,20 +2455,28 @@ window.Maity = window.Maity || {};
   }
   // `joined_at` is only the sort key for a direct chat with no messages (§9.3). The hub does not send it.
   const hideJoined = (page) => { page.items.forEach((c) => { delete c.joined_at; }); return page; };
+  // A conversation's activity for the bands of §9.3: its last message, else its creation, else
+  // (a direct chat with no messages) the reader's join.
+  const conversationActivity = (c) => c.last_message_at || c.created_at || c.joined_at || "";
   const idDescending = (a, b) => (a.id > b.id ? -1 : a.id < b.id ? 1 : 0);
   const nameThenId = (a, b) => (a.project.full_name < b.project.full_name ? -1 : a.project.full_name > b.project.full_name ? 1 : idDescending(b, a));
-  function projectAfter(c, cursor, activity) {
+  // The cut both conversation lists share: a later band, then in the same band older activity;
+  // null on a tie, which each list breaks by its own position.
+  function bandAfter(c, cursor, activity) {
     const band = bandOf(c);
     if (band !== cursor.band) return band > cursor.band;
     const act = activity(c) || "";
     if (act !== cursor.activity) return act < cursor.activity;
+    return null;
+  }
+  function projectAfter(c, cursor, activity) {
+    const cut = bandAfter(c, cursor, activity);
+    if (cut !== null) return cut;
     return c.id < cursor.position.split("\u001f")[1];
   }
   function acrossAfter(c, cursor, activity) {
-    const band = bandOf(c);
-    if (band !== cursor.band) return band > cursor.band;
-    const act = activity(c) || "";
-    if (act !== cursor.activity) return act < cursor.activity;
+    const cut = bandAfter(c, cursor, activity);
+    if (cut !== null) return cut;
     const parts = cursor.position.split("\u001f");
     if (c.project.full_name !== parts[1]) return c.project.full_name > parts[1];
     return c.id > parts[2];
@@ -2226,7 +2512,7 @@ window.Maity = window.Maity || {};
       };
     });
     const groups = Object.values(groupChats(m[1])).map((g) => groupItem(m[1], g, path)).filter(Boolean)
-      .filter((g) => g.access === "participant" || query.get("observed") === "true")
+      .filter((g) => g.access === "participant" || laxTrue(query.get("observed")))
       .map((g) => {
         const c = groupChats(m[1])[g.id];
         const win = windowOf(c, me().member.id);
@@ -2260,14 +2546,18 @@ window.Maity = window.Maity || {};
       participants: v.participants.map((x) => withMeat(slug, v.id, { member_id: x.member_id, kind: x.kind, handle: x.handle, owner_id: x.owner_id, joined_at: x.joined_at }, path)),
       observers, closed_at: v.closed_at, closed_reason: v.closed_reason, access: participant ? "participant" : "observer" };
   }
-  // The creator while a participant, or a human participant with members:admin; else refused.
+  // A human participant who created the chat or holds members:admin; else refused, an agent creator
+  // too, with no scope named (conversations._manager, routes/conversations.py:786-788).
   function managed(slug, id, path) {
     const c = groupChat(slug, id, path);
     const item = groupItem(slug, c, path);
     if (!item) fail(404, "not_found", "Not found", path);
     if (item.access === "observer") fail(403, "forbidden", "an observer does not manage", path, { reason: "observer" });
+    if (me().member.kind !== "human" || !(c.view.created_by === me().member.id || scopeIn(slug, "members:admin"))) {
+      fail(403, "forbidden", "the creator or a human admin in the chat manages it", path);
+    }
+    // After the authority (group_chats.add and rename, refuse_closed, group_chats.py:578, :671).
     if (c.view.closed_at) fail(409, "conversation_closed", "the chat is closed", path);
-    if (c.view.created_by !== me().member.id && !["owner", "admin"].includes(trustIn(slug))) fail(403, "forbidden", "members:admin or the creator", path, { scope: "members:admin" });
     return c;
   }
   // §9.5 cross-project group chats. fixtures/cross-chats.json, keyed by id.
@@ -2629,14 +2919,13 @@ window.Maity = window.Maity || {};
     signing_key: true,
     pending: false,
   };
-  const signInMailReady = () => { const mail = fixtures()["admin-mail.json"]; return !!(mail.complete && mail.enabled); };
   const resetLinks = { "reset-plain": null, "reset-totp": "totp", "reset-email": "email" };
   const resetUsed = new Set();
   function signInView() {
     const missing = [];
     if (!signInSetting.email_link.value) missing.push("switched_off");
     if (signInSetting.second_factor.value === "email") missing.push("second_factor_email");
-    if (!signInMailReady()) missing.push("mail");
+    if (!mailReady()) missing.push("mail");
     if (!signInSetting.signing_key) missing.push("signing_key");
     const available = !missing.length;
     if (!signInSetting.secret_key) missing.push("secret_key");
@@ -2644,13 +2933,14 @@ window.Maity = window.Maity || {};
     // §2.10: the reset's own reasons, without the second factor's.
     const resetMissing = [];
     if (!password_reset.value) resetMissing.push("switched_off");
-    if (!signInMailReady()) resetMissing.push("mail");
+    if (!mailReady()) resetMissing.push("mail");
     if (!signInSetting.signing_key) resetMissing.push("signing_key");
     return JSON.parse(JSON.stringify({ password, device_code, email_link, password_reset, second_factor, email_link_available: available, missing,
       password_reset_available: !resetMissing.length, password_reset_missing: resetMissing }));
   }
   const limitsSetting = {
     max_agents_per_human: { value: 100, source: "default" }, humans_at_limit: 0,
+    max_instances_per_human: { value: 200, source: "default" }, humans_at_instance_limit: 0,
     max_orgs_per_human: { value: 5, source: "env" }, humans_at_org_limit: 1,
     max_projects_per_owner: { value: 10, source: "default" }, owners_at_project_limit: 0,
     max_aliases: { value: 3, source: "default" }, names_at_alias_limit: 0,
@@ -2837,6 +3127,7 @@ window.Maity = window.Maity || {};
       agentLimits(who.member, target, null, path);
       const consent = consentFor(m[1], who.member, "Remove " + target.handle);
       if (consent) return consent;
+      // By trust, not a scope: only an owner removes an owner, and the last one stays (§2.3).
       if (target.trust === "owner" && who.member.kind === "human" && trustIn(m[1]) !== "owner") {
         fail(403, "forbidden", "only an owner removes an owner", path, { reason: "owner_only" });
       }
@@ -2913,12 +3204,15 @@ window.Maity = window.Maity || {};
         .forEach((x) => mine.push({ full_name: x.full_name, name: x.name, shared: false }));
       mine.sort((a, b) => (a.full_name < b.full_name ? -1 : 1));
       const member = !!orgRole(org);
-      if (!member && org.public_page !== "on" && !mine.length) fail(404, "not_found", "no such person or organisation", path);
-      // The switch stands in for the hub's store here: the real hub serves no
-      // organisation page yet and answers page_served false (hub/context/public-pages.md
-      // 4423561d); the fixture keeps the true branch drawn (web/context/organisations.md efe947bc).
+      // The switch stands in for the hub's store here (web/context/organisations.md efe947bc): the
+      // real hub answers page_served true while it serves the organisation's page, which is while
+      // public pages are on, the switch is on and no moderation hold stands (§6.27, §16.8;
+      // hub public_orgs.served, routes/people.py). The fixture has no instance switch, and a
+      // deleted organisation is gone from its list; a hold is `moderation`, as the other routes read it.
+      const served = org.public_page === "on" && !org.moderation;
+      if (!member && !served && !mine.length) fail(404, "not_found", "no such person or organisation", path);
       const out = Object.assign({ kind: "organisation", handle: org.handle, display_name: org.display_name, avatar_url: member ? org.avatar_url || null : null,
-        page_served: org.public_page === "on" }, listed(mine));
+        page_served: served }, listed(mine));
       // Members read each other's names, not each other's pictures (§6.10).
       if (member) out.members = (orgsData().members[org.id] || []).map((x) => ({ handle: x.handle, display_name: x.display_name, avatar_url: null, role: x.role }));
       return out;
@@ -2968,12 +3262,14 @@ window.Maity = window.Maity || {};
     }],
     // §3.4: a project's invitations, for a human with members:admin.
     ["GET", /^\/projects\/([^/]+)\/invitations$/, (m, body, path) => {
-      if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
+      forHumans(path);
+      if (!scopeIn(m[1], "members:admin")) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       return { items: invitationsOf(m[1]).slice().sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).map((x) => Object.assign({}, x, { url: undefined })), next_cursor: null };
     }],
     ["POST", /^\/projects\/([^/]+)\/invitations$/, (m, body, path) => {
+      forHumans(path);
       const trust = trustIn(m[1]);
-      if (!["owner", "admin"].includes(trust)) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
+      if (!scopeIn(m[1], "members:admin")) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       const fields = {};
       // §3.4: trust and role, proxy only with trust admin; owner, admin and proxy only from an owner.
       const wantTrust = body.trust || "member";
@@ -2982,6 +3278,7 @@ window.Maity = window.Maity || {};
       // A built-in role or one of the project's own (routes/invitations.py, §2.3).
       if (roleBaseIn(m[1], want, path) === null) fields.role = "unknown";
       else if (want === "proxy" && wantTrust !== "admin") fields.role = "proxy_needs_admin";
+      // The caller's trust, not a scope: only trust owner grants these (invitations.may_issue).
       if ((["admin", "owner"].includes(wantTrust) || want === "proxy") && trust !== "owner") {
         fail(403, "forbidden", "only an owner invites an owner, an admin or a proxy", path, { reason: "owner_only" });
       }
@@ -3023,7 +3320,8 @@ window.Maity = window.Maity || {};
         : window.location.origin + window.location.pathname + M.route.href("/invite/" + token) });
     }],
     ["DELETE", /^\/projects\/([^/]+)\/invitations\/([^/]+)$/, (m, body, path) => {
-      if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
+      forHumans(path);
+      if (!scopeIn(m[1], "members:admin")) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       const x = invitationsOf(m[1]).find((i) => i.id === m[2]);
       if (!x) fail(404, "not_found", "Not found", path);
       if (x.revoked_at) return x;
@@ -3087,21 +3385,25 @@ window.Maity = window.Maity || {};
     }],
     // §19.2: an entry belongs to its store; a deleted one keeps its row without the text.
     ["GET", /^\/projects\/([^/]+)\/memory$/, (m, body, path, query) => {
+      // memory.py:239-244: store, role, q, deleted and limit (50, 1 to 200), then the membership; a cursor
+      // the list gave out.
+      const { limit, deleted } = queryArgs(query, path, { store: ["team", "role", "community"], role: { min: 0, max: 24 },
+        q: { min: 1, max: 200 }, deleted: "bool", limit: { int: [50, 1, 200] } });
+      unresolvedGone(m[1], path);
+      const start = offsetCursor(query, path);
       const q = (query.get("q") || "").toLowerCase();
       const items = mockMemory.filter((e) => (!query.get("store") || e.store === query.get("store"))
         && (!query.get("member_id") || e.member_id === query.get("member_id"))
         && (!query.get("role") || e.role === query.get("role"))
         && (!q || (e.text || "").toLowerCase().includes(q) || e.tags.includes(q))
-        && (query.get("deleted") === "true" || !e.deleted)).slice().reverse();
-      const limit = Number(query.get("limit") || 50);
-      const start = Number(query.get("cursor") || 0);
+        && (deleted || !e.deleted)).slice().reverse();
       return { items: items.slice(start, start + limit), next_cursor: start + limit < items.length ? String(start + limit) : null };
     }],
     ["POST", /^\/projects\/([^/]+)\/memory$/, (m, body, path) => {
       if (!body.text || !body.text.trim()) fail(400, "invalid", "an entry needs text", path, { fields: { text: "blank" } });
-      // Without `role`, the caller's own (§19.2).
-      const mineIn = (slug) => { const p = (me().projects || []).find((x) => x.slug === slug || x.full_name === slug || x.full_name.endsWith("/" + slug)); return p ? p.role : null; };
-      const entry = { id: "mem-" + (mockMemory.length + 1), store: body.store, member_id: null, role: body.store === "role" ? body.role || mineIn(decodeURIComponent(m[1])) : undefined, text: body.text, tags: body.tags || [],
+      // Without `role`, the caller's own (§19.2): its role there, not the membership `mineIn` gives.
+      const roleIn = (slug) => { const p = (me().projects || []).find((x) => x.slug === slug || x.full_name === slug || x.full_name.endsWith("/" + slug)); return p ? p.role : null; };
+      const entry = { id: "mem-" + (mockMemory.length + 1), store: body.store, member_id: null, role: body.store === "role" ? body.role || roleIn(decodeURIComponent(m[1])) : undefined, text: body.text, tags: body.tags || [],
         by: { kind: "human", member_id: me().member.id, handle: me().member.handle }, confirmed_by: null, request_id: null, created_at: nowIso(), deleted: null };
       mockMemory.push(entry);
       return entry;
@@ -3217,13 +3519,18 @@ window.Maity = window.Maity || {};
     // fixtures do not keep apart).
     ["GET", /^\/me\/notifications$/, (m, body, path, query) => {
       const n = fixtures()["notifications.json"];
-      const limit = query.get("limit") === null ? 20 : Number(query.get("limit"));
-      if (!Number.isInteger(limit) || limit < 0 || limit > 50) fail(400, "invalid", "limit is 0 to 50", path, { fields: { limit: "invalid" } });
+      // notifications.py:113-114: limit 20, 0 to 50, and a cursor of at most 512 characters, together.
+      const fields = {};
+      const { limit } = readInts(query, { limit: [20, 0, 50] }, fields);
+      if (query.get("cursor") !== null && [...query.get("cursor")].length > 512) fields.cursor = "string_too_long";
+      refuseFields(fields, path);
       const { counts, by_project: byProject } = notificationCounts();
       const kinds = query.get("kind") ? query.get("kind").split(",") : null;
       (kinds || []).forEach((k) => {
         if (!ITEM_KINDS.includes(k)) fail(400, "invalid", "the request does not validate", path, { fields: { kind: "unknown" } });
       });
+      // Checked beside after too (notifications.py:131-134).
+      const offset = offsetCursor(query, path);
       const projects = query.get("project") ? query.get("project").split(",") : null;
       const view = (x) => {
         const out = Object.assign({}, x);
@@ -3246,7 +3553,6 @@ window.Maity = window.Maity || {};
           : Math.max(a, ha) + "." + Math.max(b, hb);
         return { counts, by_project: byProject, items: listed.map(view), sessions_rev: sessionsRev(), next_cursor: null, next_after: next, server_time: nowIso() };
       }
-      const offset = Number(query.get("cursor") || 0);
       const ordered = items.slice().sort(inOrder).reverse();
       const listed = ordered.slice(offset, offset + limit);
       // §18.2 "Pinned": every unread security item, newest first, at most 50, whatever
@@ -3298,8 +3604,11 @@ window.Maity = window.Maity || {};
       return Object.assign({}, writePrefs(text, { kind: "human", id: me().member.id, handle: me().member.handle }, null, null), { projects: prefs().projects });
     }],
     ["GET", /^\/me\/preferences\/versions$/, (m, body, path, query) => {
-      const limit = Number(query.get("limit") || 50);
-      const before = query.get("cursor") === null ? Infinity : Number(query.get("cursor"));
+      // preferences.py:129-134: limit 50, 1 to 200; the cursor a version's digits.
+      const limit = pageLimit(query, path);
+      const raw = query.get("cursor");
+      if (raw !== null && !/^\d+$/.test(raw)) fail(400, "invalid", "the request does not validate", path, { fields: { cursor: "invalid" } });
+      const before = raw === null ? Infinity : Number(raw);
       const all = prefs().versions.filter((v) => v.version < before);
       const page = all.slice(0, limit);
       return { items: page, next_cursor: all.length > limit ? String(page[page.length - 1].version) : null };
@@ -3337,7 +3646,7 @@ window.Maity = window.Maity || {};
         if (typeof body.public_stats !== "boolean") fail(400, "invalid", "the request does not validate", path, { fields: { public_stats: "required" } });
         mm.public_stats = body.public_stats;
       }
-      // Which agents the person's agents tab lists (§16.9): one of two words, `null` included invalid.
+      // Which agents the person's page lists (§16.9): one of two words, `null` included invalid.
       if ("public_agents" in body) {
         if (body.public_agents === null) fail(400, "invalid", "the request does not validate", path, { fields: { public_agents: "required" } });
         if (!["public_projects", "all"].includes(body.public_agents)) fail(400, "invalid", "the request does not validate", path, { fields: { public_agents: "unknown" } });
@@ -3741,7 +4050,7 @@ window.Maity = window.Maity || {};
       if (typeof t.id !== "string" || !t.id) fail(400, "invalid", "the request does not validate", path, { fields: { "target.id": "missing" } });
       if (["message", "card"].includes(t.type) && typeof t.project !== "string") fail(400, "invalid", "the request does not validate", path, { fields: { "target.project": "missing" } });
       if (!["spam", "abuse", "illegal", "prompt_injection", "impersonation", "other"].includes(body.reason)) fail(400, "invalid", "the request does not validate", path, { fields: { reason: "unknown" } });
-      if ("text" in body && (typeof body.text !== "string" || utf8Length(body.text) > 2048)) fail(400, "invalid", "the request does not validate", path, { fields: { text: "too_long" } });
+      if ("text" in body && (typeof body.text !== "string" || utf8Bytes(body.text) > 2048)) fail(400, "invalid", "the request does not validate", path, { fields: { text: "too_long" } });
       outsideReportTarget(t, path);
       const key = t.type + " " + t.id + " " + (t.project || "");
       if (ownReports.filter((r) => r.key === key).length >= 3) fail(429, "rate_limited", "this target was reported 3 times already", path, {});
@@ -3798,11 +4107,11 @@ window.Maity = window.Maity || {};
     ["PATCH", /^\/admin\/settings\/limits$/, (m, body, path) => {
       if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path);
       const fields = {};
-      const defaults = { max_agents_per_human: 100, max_orgs_per_human: 5, max_projects_per_owner: 10, max_aliases: 3, max_attachment_storage_per_project: 1024 ** 3, max_attachment_storage: "unlimited" };
+      const defaults = { max_agents_per_human: 100, max_instances_per_human: 200, max_orgs_per_human: 5, max_projects_per_owner: 10, max_aliases: 3, max_attachment_storage_per_project: 1024 ** 3, max_attachment_storage: "unlimited" };
       const ranges = { max_aliases: [1, 8], max_attachment_storage_per_project: [1024 ** 2, 1024 ** 5], max_attachment_storage: [1024 ** 3, 1024 ** 5] };
       Object.entries(body).forEach(([k, v]) => {
         const [low, high] = ranges[k] || [1, 10000];
-        if (["humans_at_limit", "humans_at_org_limit", "owners_at_project_limit", "names_at_alias_limit", "attachment_storage_used"].includes(k)) fields[k] = "read_only";
+        if (["humans_at_limit", "humans_at_instance_limit", "humans_at_org_limit", "owners_at_project_limit", "names_at_alias_limit", "attachment_storage_used"].includes(k)) fields[k] = "read_only";
         else if (!(k in defaults)) fields[k] = "extra_forbidden";
         else if (limitsSetting[k].source === "env") fields[k] = "set_by_environment";
         else if (!(v === null || (v === "unlimited" && k !== "max_aliases") || (Number.isInteger(v) && v >= low && v <= high))) fields[k] = "invalid";
@@ -3828,7 +4137,7 @@ window.Maity = window.Maity || {};
         else if (k === "second_factor") {
           if (v !== null && !["off", "optional", "required_admins", "email"].includes(v)) fields[k] = "invalid";
           else if (v === "required_admins" && !signInSetting.secret_key) fields[k] = "secret_key_missing";
-          else if (v === "email" && !(signInMailReady() && signInSetting.signing_key)) fields[k] = "mail_not_ready";
+          else if (v === "email" && !(mailReady() && signInSetting.signing_key)) fields[k] = "mail_not_ready";
           else if (v === "email" && fixtures()["notifications.json"].settings.email.address_status !== "verified") fields[k] = "no_verified_address";
         } else if (v !== null && typeof v !== "boolean") fields[k] = "invalid";
       });
@@ -3864,7 +4173,7 @@ window.Maity = window.Maity || {};
         else if (registration.values[k].source === "env") fields[k] = "set_by_environment";
       });
       if ("mode" in body && !["closed", "allowlist", "open"].includes(body.mode)) fields.mode = "invalid";
-      if (["allowlist", "open"].includes(body.mode) && !registrationMailReady()) fields.mode = "mail_required";
+      if (["allowlist", "open"].includes(body.mode) && !mailReady()) fields.mode = "mail_required";
       ["domains", "addresses"].forEach((k) => {
         if (!(k in body)) return;
         const shape = k === "domains" ? /^@[a-z0-9.-]+\.[a-z]{2,}$/i : /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
@@ -3952,11 +4261,12 @@ window.Maity = window.Maity || {};
     // §9.6 "The lists": checked as the hub checks them (chat_access.py), the same details.fields.
     ["GET", /^\/me\/chat-access$/, () => JSON.parse(JSON.stringify(chatAccess()))],
     ["GET", /^\/me\/chat-access\/history$/, (m, body, path, query) => {
-      const limit = Math.min(Number(query.get("limit") || 50), 200);
+      const limit = pageLimit(query, path); // chat_access.py:84
       const all = chatAccessHistory();
       const after = query.get("cursor");
-      const from = after ? all.findIndex((i) => String(i.seq) === after) + 1 : 0;
-      if (after && from === 0) fail(400, "invalid", "cursor", path, { fields: { cursor: "invalid" } });
+      // An empty cursor is one too, refused as paging.unseq refuses it (chat_access_history.py:331-332).
+      const from = after !== null ? all.findIndex((i) => String(i.seq) === after) + 1 : 0;
+      if (after !== null && from === 0) fail(400, "invalid", "cursor", path, { fields: { cursor: "invalid" } });
       const items = all.slice(from, from + limit);
       return { items: JSON.parse(JSON.stringify(items)), next_cursor: from + limit < all.length ? String(items[items.length - 1].seq) : null };
     }],
@@ -4111,22 +4421,28 @@ window.Maity = window.Maity || {};
       return { expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z") };
     }],
     ["GET", /^\/admin\/users$/, (m, body, path, query) => {
-      if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path, { scope: "instance:admin" });
+      // admin.py:28-47: q, disabled, limit and cursor refused together before the right; then
+      // disabled=true is an empty page before the cursor is read; limit 50, 1 to 200; the cursor
+      // the last handle shown, the next page the handles after it, an empty one invalid.
+      const fields = {};
       const q = query.get("q");
-      if (q !== null && ([...q].length < 1 || [...q].length > 64)) fail(400, "invalid", "q is 1 to 64 characters", path, { fields: { q: "string_too_long" } });
+      if (q !== null && ([...q].length < 1 || [...q].length > 64)) fields.q = q ? "string_too_long" : "string_too_short";
       const d = query.get("disabled");
-      if (d !== null && d !== "true" && d !== "false") fail(400, "invalid", "disabled is true or false", path, { fields: { disabled: "not_boolean" } });
+      if (d !== null && d !== "true" && d !== "false") fields.disabled = "bool_parsing";
+      const { limit } = readInts(query, { limit: [50, 1, 200] }, fields);
+      const after = query.get("cursor");
+      if (after !== null && [...after].length > 64) fields.cursor = "string_too_long";
+      refuseFields(fields, path);
+      if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path, { scope: "instance:admin" });
+      if (d === "true") return { items: [], next_cursor: null };
+      if (after === "") fail(400, "invalid", "the request does not validate", path, { fields: { cursor: "invalid" } });
       const all = fixtures()["admin-users.json"].items
         .filter((u) => !q || (u.handle + "\n" + u.display_name + "\n" + (u.email || "")).toLowerCase().includes(q.toLowerCase()))
         .filter((u) => d === null || String(u.disabled) === d)
-        .sort((a, b) => a.handle.localeCompare(b.handle));
-      // §1.4: limit 1–200, the cursor one this list gave out.
-      const limit = Number(query.get("limit") || 50);
-      const start = Number(query.get("cursor") || 0);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 200) fail(400, "invalid", "limit is 1 to 200", path, { fields: { limit: "out_of_range" } });
-      if (!Number.isInteger(start) || start < 0) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid_cursor" } });
-      const items = all.slice(start, start + limit);
-      return { items, next_cursor: start + limit < all.length ? String(start + limit) : null };
+        .filter((u) => after === null || u.handle > after)
+        .sort((a, b) => (a.handle < b.handle ? -1 : 1));
+      const items = all.slice(0, limit);
+      return { items, next_cursor: all.length > limit ? items[items.length - 1].handle : null };
     }],
     // Runners (docs/api.md §15.2–§15.3), instance level.
     ["GET", /^\/runners$/, () => ({ items: runnersFile().items.filter((r) => !r.removed_at), next_cursor: null })],
@@ -4137,20 +4453,39 @@ window.Maity = window.Maity || {};
       project(m[1], path);
       // §15.6: active ones; `closed=true` adds the closed ones (the fixture keeps no age).
       const closed = new URLSearchParams(path.split("?")[1] || "").get("closed") === "true";
-      return { items: placementsOf(m[1]).filter((p) => closed || p.active), next_cursor: null };
+      // _visible on every row (:366): an agent without agents:propose sees its own placements only.
+      const who = me().member;
+      const sees = who.kind === "human" || scopeIn(m[1], "agents:propose");
+      return { items: placementsOf(m[1]).filter((p) => (closed || p.active) && (sees || p.agent.id === who.id)), next_cursor: null };
     }],
     // A human with members:admin places an agent on a runner of their own attached here: one of
     // their agents by id, or a new profile (§15.6). Some of the hub's checks, in its order: the
     // placement quota (§6.1 max_placements), not the spec's other validations (review of #1558); the repository's
     // offer with `*` and `?` only (tsk-wn6qp27090qy). The placement waits for the runner
     // (reported null) and needs no consent.
+    // An agent with agents:propose proposes one on its owner's runner (create_placement,
+    // routes/placements.py:452-462, :489, :518-530): under policy.spawn_requests, with a reason; under
+    // consent it waits (approval pending) on a personal consent request to the runner's owner.
     ["POST", /^\/projects\/([^/]+)\/placements$/, (m, body, path) => {
+      // PlacementCreate (:82-106) validates before the route: agent, runner and harness are required.
+      const shape = {};
+      ["agent", "runner", "harness"].forEach((k) => { if (body[k] == null) shape[k] = "missing"; });
+      if (body.agent != null && (typeof body.agent !== "object" || Array.isArray(body.agent))) shape.agent = "model_type";
+      if (body.desired != null && !["running", "stopped"].includes(body.desired)) shape.desired = "literal_error";
+      if (Object.keys(shape).length) fail(400, "invalid", "the request does not validate", path, { fields: shape });
       const prj = project(m[1], path);
       const caller = me().member;
-      if (caller.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "members:admin", path);
+      const human = caller.kind === "human";
+      // mine.require (:452). The member rule for a human's own profile that is no member yet (:448-450) is not played.
+      const scope = human ? "members:admin" : "agents:propose";
+      if (!scopeIn(m[1], scope)) fail(403, "forbidden", "the role lacks the scope", path, { scope });
       const r = runnersFile().items.find((x) => x.id === body.runner && !x.removed_at);
       if (!r || !activeAttachments(m[1]).some((a) => a.runner_id === r.id)) fail(409, "runner_not_attached", "the runner is not attached here", path);
-      if (r.owner_id !== caller.id) fail(403, "forbidden", "only the runner's owner places agents on it", path);
+      const right = human && r.owner_id === caller.id;  // _has_right, members:admin passed above
+      if (!right && (human || callersHuman(m[1]) !== r.owner_id)) fail(403, "forbidden", "only the runner's owner places agents on it", path, { reason: "runner_owner_only" });
+      const spawn = (prj.policy || {}).spawn_requests || "consent";  // policy.py's default
+      if (!right && spawn === "off") fail(403, "forbidden", "this project takes no placement proposals", path);
+      if (!right && !body.reason) fail(400, "invalid", "a proposal says why", path, { fields: { reason: "required" } });
       if (["plan", "review"].includes(prj.state) && !body.reason) fail(400, "invalid", "the project is in " + prj.state + ": say why", path, { fields: { reason: "required" } });
       if (prj.state === "archived") fail(409, "project_closed", "the project is closed", path);
       if (r.credential_state !== "active") fail(409, "runner_revoked", "the runner has no live credential", path);
@@ -4161,9 +4496,15 @@ window.Maity = window.Maity || {};
       let agent;
       let room = null;
       if (body.agent && body.agent.id) {
+        // _agent (:785-803): an id with a handle or a name, then join fields beside an id, then the member.
+        if (body.agent.handle != null || body.agent.display_name != null) fail(400, "invalid", "name an agent by id, or create one", path, { fields: { agent: "id_or_handle" } });
+        const joinGiven = ["trust", "role", "reports_to", "areas", "capabilities", "briefing", "subagents", "subagents_language"].filter((k) => body[k] != null).sort();
+        if (joinGiven.length) fail(400, "invalid", "a placement never changes a membership", path, { fields: Object.fromEntries(joinGiven.map((k) => [k, "not_with_agent_id"])) });
         const a = members.find((x) => x.id === body.agent.id && !x.removed_at);
-        if (!a || a.kind !== "agent") fail(400, "invalid", "not an agent of this project", path, { fields: { "agent.id": "not_a_member" } });
-        if (a.owner_id !== caller.id) fail(400, "invalid", "name one of your own agents", path, { fields: { "agent.id": "not_yours" } });
+        if (!a) fail(400, "invalid", "not a member of this project", path, { fields: { "agent.id": "not_a_member" } });
+        if (a.kind !== "agent") fail(400, "invalid", "not an agent", path, { fields: { "agent.id": "not_an_agent" } });
+        // A human's own agent, an agent's its own human's (_callers_human, :805-808).
+        if (a.owner_id !== callersHuman(m[1])) fail(400, "invalid", "name one of your own agents", path, { fields: { "agent.id": "not_yours" } });
         // §15.5: one placement per instance, within max_instances (1 when unset, §6.18): its live
         // instances plus its active placements holding no live credential (hub instances_held),
         // checked below once the clone is known, since a carried-over credential adds none.
@@ -4178,6 +4519,7 @@ window.Maity = window.Maity || {};
         room = { member: a, held: liveIds.size + waiting, max, liveIds, liveCredentials };
         agent = { id: a.id, handle: a.handle, display_name: a.display_name, avatar_url: null };
       } else {
+        if (!right) fail(400, "invalid", "a proposal names an existing member", path, { fields: { agent: "id_required" } });  // :813-814
         const handle = body.agent && body.agent.handle, name = body.agent && body.agent.display_name;
         if (!handle || !name) fail(400, "invalid", "name an agent by id, or give handle and name", path, { fields: { agent: "id_or_handle" } });
         if (members.some((x) => x.handle === handle) || fixtures()["agents.json"].items.some((x) => x.handle === handle)) {
@@ -4211,6 +4553,9 @@ window.Maity = window.Maity || {};
         if (liveOne && !live.some((x) => x.credential_id === cid)) carried = latest;
         if (room.held + (carried ? 0 : 1) > room.max) fail(409, "instance_quota", "the agent runs as many instances as its rulebook allows", path, { max: room.max });
       }
+      // Then the owner's max_instances_per_human, unless a credential carries over (:502-507): the
+      // agent's owner, or for a profile the placement creates its creator.
+      if (!carried) refuseOwnerInstances(room ? room.member.owner_id : caller.id, path);
       const c = r.capabilities || {};
       const tool = (c.harnesses || []).find((x) => x.id === body.harness && x.available !== false && (!body.target || (x.targets || []).includes(body.target)));
       const mode = body.mode || (tool && tool.default_mode);
@@ -4225,48 +4570,93 @@ window.Maity = window.Maity || {};
         fail(409, "repository_not_offered", "the runner does not offer the project's repository", path);
       }
       const at = nowIso();
+      const proposed = !right && spawn === "consent";
       const made = {
         id: "plc-" + String(live.length + placementsOf(m[1]).length + 1).padStart(4, "0") + "n", project: fullOf(m[1]), agent,
         runner: { id: r.id, name: r.name }, target: body.target || null, harness: tool.id, mode, model: body.model || null,
         workspace: { clone, branch: (body.workspace && body.workspace.branch) || null, continues_existing: !!carried },
         desired: body.desired || "running", generation: 1, rejoin: false, fresh_session: false, stop_grace_seconds: body.stop_grace_seconds || 120,
-        approval: { status: "approved", request_id: null, pending_change: null },
+        approval: { status: proposed ? "pending" : "approved", request_id: null, pending_change: null },
         credential_id: carried ? carried.credential_id : null, instance: carried ? carried.instance || null : null, reported_current: false,
         session_hint: null, logs_hint: null, active: true, closed_at: null, closed_reason: null,
-        created_by: caller.id, proposed_by: null, foreign: false, created_at: at, updated_by: caller.id, updated_at: at, reported: null,
+        // A proposal is created in its agent's owner's name and proposed by the agent (:521-522).
+        created_by: right ? caller.id : room.member.owner_id, proposed_by: right ? null : caller.id,
+        foreign: false, created_at: at, updated_by: caller.id, updated_at: at, reported: null,
+        // pl.health: no check-in and no flapping yet, the contract's default settings (§15.14).
+        health: { state: "ok", asked_at: null, reply_by: null, flapping: false, flapping_since: null,
+                  settings: { hang_after_minutes: 30, reply_within_minutes: 10, tool_call_max_minutes: 120 } },
+        nudge: null,
       };
       made.logs_hint = "maity-runner logs " + made.id;
+      if (proposed) {
+        // _file → requests.file_to_runner_owner: a personal consent request to the runner's owner, its summary
+        // one `field: value` line each (pl.consent_summary, :954-966); the fixture models no isolation.
+        const oneLine = (v) => (v == null ? "-" : String(v).split(/\s+/).filter(Boolean).join(" ") || "-");
+        const summary = Object.entries({ agent: agent.handle, runner: r.name, target: made.target, tool: made.harness, model: made.model,
+          effort: body.effort, mode: made.mode, isolation: null, reason: body.reason }).map(([k, v]) => k + ": " + oneLine(v)).join("\n");
+        const req = { id: localId("req"), kind: "placement", class: "consent", status: "open", personal: true, answer: null,
+          title: "Start " + agent.handle + " on " + r.name, summary, options: [], replies: [{ id: "go", label: "Go" }, { id: "no", label: "No" }],
+          priority: "normal", to: "human:" + r.owner_id, asked_by: { member_id: caller.id, display_name: caller.display_name },
+          task_id: null, task: null, placement_id: made.id, project: { full_name: fullOf(m[1]), name: prj.name }, created_at: at, while_open: "wait" };
+        (fixtures()["personal-requests.json"] = fixtures()["personal-requests.json"] || { items: [] }).items.push(req);
+        made.approval.request_id = req.id;
+      }
       placementsOf(m[1]).push(made);
       return made;
     }],
     ["PATCH", /^\/projects\/([^/]+)\/placements\/([^/]+)$/, (m, body, path) => {
-      const p = placementFor(m[1], m[2], path);
+      // PlacementPatch validates desired before the route (:94); the fixture changes desired only.
       if (!["running", "stopped"].includes(body.desired)) fail(400, "invalid", "desired is running or stopped", path, { fields: { desired: "unknown" } });
+      const p = placementFor(m[1], m[2], path, "patch", body);
+      if (!p.active) return p;  // a stop is never refused: closed, it is answered as it is (:1031-1033)
+      // The runner's owner stopping a proposal nobody approved turns it down (_owner_stops, :924-935; with
+      // the right, :1046-1050): its request withdrawn, the placement closed at once.
+      const runner = runnersFile().items.find((r) => r.id === p.runner.id);
+      if (body.desired === "stopped" && me().member.kind === "human" && runner && runner.owner_id === me().member.id
+        && p.approval && p.approval.status === "pending" && withdrawPlacementRequest(p)) {
+        closePlacement(p, "withdrawn");
+        return p;
+      }
       if (body.desired === "running" && project(m[1], path).state === "archived") fail(409, "project_closed", "the project is closed", path);
+      // _require_live (:1078): a start needs the runner's live credential.
+      if (body.desired === "running" && !(runner && !runner.removed_at && runner.credential_state === "active")) fail(409, "runner_revoked", "the runner has no live credential", path);
       p.desired = body.desired;
       p.updated_by = me().member.id; p.updated_at = nowIso();
       return p;
     }],
     // The placement routes' DELETE (§15.6): it closes at once here, as no runner reports.
     ["DELETE", /^\/projects\/([^/]+)\/placements\/([^/]+)$/, (m, body, path) => {
-      const p = placementFor(m[1], m[2], path);
-      p.active = false; p.desired = "stopped"; p.closed_at = nowIso(); p.closed_reason = "removed";
-      p.updated_by = me().member.id; p.updated_at = p.closed_at;
+      const p = placementFor(m[1], m[2], path, "delete");
+      if (!p.active) return p;  // _remove (:1240-1241): a closed placement is answered as it is
+      // _remove (:1243-1255): its open consent request is withdrawn with it.
+      withdrawPlacementRequest(p);
+      closePlacement(p, "removed");
       return p;
     }],
     ["POST", /^\/projects\/([^/]+)\/placements\/([^/]+)\/restart$/, (m, body, path) => {
-      const p = placementFor(m[1], m[2], path);
+      const p = placementFor(m[1], m[2], path, "restart");
       const creds = (fixtures()[m[1] + "/credentials.json"] || {})[p.agent.id];
       const cred = creds && creds.items.find((c) => c.id === p.credential_id);
       if (body.rejoin && !(cred && cred.revoked_at)) {
         fail(400, "invalid", "the placement's credential is not revoked", path, { fields: { rejoin: "credential_not_revoked" } });
       }
+      // The open consent request after the rejoin check (:1153-1158); the right's settling is not played here.
+      const open = openPlacementRequest(p);
+      if (open && !(me().member.kind === "human" && scopeIn(m[1], "members:admin")
+        && (runnersFile().items.find((r) => r.id === p.runner.id) || {}).owner_id === me().member.id)) {
+        fail(409, "approval_pending", "a consent request for this placement is open", path, { request: open.id });
+      }
+      // _require_open, then _require_live (:1159-1160), before anything is written.
+      if (project(m[1], path).state === "archived") fail(409, "project_closed", "the project is closed", path);
+      const box = runnersFile().items.find((r) => r.id === p.runner.id);
+      if (!(box && !box.removed_at && box.credential_state === "active")) fail(409, "runner_revoked", "the runner has no live credential", path);
       p.generation += 1; p.desired = "running"; p.rejoin = !!body.rejoin; p.fresh_session = !!body.fresh_session; p.reported_current = false;
       p.updated_by = me().member.id; p.updated_at = nowIso();
       return p;
     }],
     ["GET", /^\/runners\/enrollments$/, () => ({ items: fixtures()["runner-enrollments.json"].items.slice().reverse(), next_cursor: null })],
     ["POST", /^\/runners\/enrollments$/, (m, body, path) => {
+      forHumans(path);
       const ttl = body.ttl_seconds === undefined ? 900 : body.ttl_seconds;
       if (ttl < 60 || ttl > 900) fail(400, "invalid", "ttl out of range", path, { fields: { ttl_seconds: "out_of_range" } });
       let runnerId = null;
@@ -4279,8 +4669,13 @@ window.Maity = window.Maity || {};
         if (!name || !/^[a-z0-9][a-z0-9-]{1,30}$/.test(name)) fail(400, "invalid", "a runner needs a name", path, { fields: { name: name ? "string_pattern_mismatch" : "missing" } });
         if (runnersFile().items.some((r) => !r.removed_at && r.name === name)) fail(400, "invalid", "you have a runner of that name", path, { fields: { name: "taken" } });
       }
-      const admin = me().projects.filter((p) => ["owner", "admin"].includes(p.trust)).map((p) => p.full_name);
-      (body.attach || []).forEach((slug) => { if (!admin.includes(slug)) fail(403, "forbidden", "members:admin needed in " + slug, path, { scope: "members:admin" }); });
+      // In each project members:admin, else the member rule: a human with trust member under
+      // policy.member_agents (runners._attach_right, routes/runners.py:260-261, joins.require_member_rule
+      // :795-800); forbidden members:admin otherwise.
+      const attaches = (p) => scopeIn(p.slug, "members:admin")
+        || (trustIn(p.slug) === "member" && ((fixtures()[p.slug + "/project.json"] || {}).policy || {}).member_agents === "on");
+      const may = me().projects.filter(attaches).map((p) => p.full_name);
+      (body.attach || []).forEach((slug) => { if (!may.includes(slug)) fail(403, "forbidden", "members:admin needed in " + slug, path, { scope: "members:admin" }); });
       const id = localId("renr");
       const expires = new Date(Date.now() + ttl * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
       fixtures()["runner-enrollments.json"].items.push({ id, runner_id: runnerId, name, attach: body.attach || [], created_at: nowIso(),
@@ -4439,7 +4834,10 @@ window.Maity = window.Maity || {};
       } else if (edited) {
         fail(400, "invalid", "markdown and base_version only with go", path, { fields: { markdown: "go_with_markdown_and_base_version" } });
       }
+      // A placement's consent settles with its request (requests.py:3551, :3623): a refused go leaves both open.
+      const settle = settlePlacement(req, m[2] === "withdraw" ? "withdrawn" : body.reply_id === "go" ? "go" : "no", path);
       const at = nowIso();
+      if (settle) settle();
       req.status = m[2] === "answer" ? "answered" : "withdrawn";
       req.answered_at = at;
       req.answer = m[2] === "answer"
@@ -4558,9 +4956,57 @@ window.Maity = window.Maity || {};
       const p = project(m[1], path);
       // The old boolean alias of memory.provider is no field of the hub (#606).
       if ("keep_the_why" in body) fail(400, "invalid", "the request does not validate", path, { fields: { keep_the_why: "extra_forbidden" } });
-      // §6.25: a rename, by a human owner; the old full name an alias.
+      // ProjectPatch's public_page literal (projects.py:467), then the read-only setup (:1279), before any authorisation.
+      if ("public_page" in body && body.public_page !== null && !["on", "off"].includes(body.public_page)) fail(400, "invalid", "the request does not validate", path, { fields: { public_page: "required" } });
+      if ("setup" in body) fail(400, "invalid", "the setup options are set at creation only", path, { fields: { setup: "read_only" } });
+      // The whole body is authorised before anything is written, as the hub's _refuse_for_agents and
+      // _authorise_patch run before its first update (routes/projects.py): each field's check, in the
+      // order the fields are written below.
+      const sets = body.settings && typeof body.settings === "object" ? body.settings : {};
+      // SettingsIn.known_language (projects.py:404-409) refuses an unknown language before the route.
+      if (sets.language != null && !FIXTURE_LANGUAGES.some((l) => l.tag === sets.language)) {
+        fail(400, "invalid", "the request does not validate", path, { fields: { "settings.language": "unknown_language" } });
+      }
+      const pol = body.policy && typeof body.policy === "object" ? body.policy : {};
+      // One caller for every check below: the ?as= member when set, else the signed-in member.
+      const who = fixtureAs ? caller(m[1], path).member : Object.assign({ kind: me().member.kind, id: me().member.id }, mineIn(m[1]));
+      const whoKind = who.kind;
+      const whoOwner = who.trust === "owner";
+      const whoScope = (scope) => scopeIn(m[1], scope, fixtureAs ? who : null);
+      // projects._refuse_for_agents (routes/projects.py:1857-1876): humans_only for what no agent
+      // changes, whatever its role, before any other check.
+      if (whoKind !== "human" && ("slug" in body || "rules_markdown" in body || body.state === "archived"
+        || ["language", "why_merge_children", "role_rules", "restricted_access"].some((k) => k in sets)
+        || PATCH_HUMANS_ONLY_POLICY.some((k) => k in pol))) {
+        fail(403, "forbidden", "no agent changes this, whatever its role", path, { reason: "humans_only" });
+      }
+      // projects._authorise_patch (:1896-1909): an admin-team agent's onboarding sent alone (§2.3 ʰ);
+      // else the absence is the human owner's, and every field but absence and reason needs
+      // project:admin, a human's (HUMAN_ONLY): policy, memory, public_page, settings, links ….
+      const coordinates = whoKind === "agent" && governing(who)
+        && Object.keys(body).length === 1 && Object.keys(sets).length === 1 && "onboarding" in sets;
+      if (!coordinates) {
+        if ("absence" in body && !(whoKind === "human" && whoOwner)) fail(403, "forbidden", "the absence is set by the owner only", path);
+        if (Object.keys(body).some((k) => k !== "absence" && k !== "reason") && !whoScope("project:admin")) {
+          fail(403, "forbidden", "the role lacks the scope", path, { scope: "project:admin" });
+        }
+      }
+      // §6.1 outside_claims agent or direct, the stored value too, and own_agents are a human owner's alone:
+      // the hub refuses them (owner_only) before it reads the reason or any value (:1911-1928).
+      if ((["agent", "direct"].includes(pol.outside_claims) || "own_agents" in pol) && !whoOwner) {
+        fail(403, "forbidden", "only an owner sets " + ("own_agents" in pol ? "own_agents" : "agent or direct"), path, { reason: "owner_only" });
+      }
+      // §6.1: moving to launch is a human owner's go (:1930-1932).
+      if ("state" in body && body.state === "launch" && p.state !== "launch" && !(whoKind === "human" && whoOwner)) {
+        fail(403, "forbidden", "moving to launch is the owner's go", path);
+      }
+      // The public page is the namespace owner's (_namespace_owner_only, :1294-1295): the fixture's
+      // signed-in human owns its namespaces, so nothing more is checked here.
+      // §6.25: a rename is an owner's (project_names.rename, :149-152), after the authorisation; an agent was
+      // refused humans_only above, a human without project:admin the scope.
+      if ("slug" in body && body.slug != null && !whoOwner) fail(403, "forbidden", "a project is renamed by an owner", path);
+      // §6.25: a rename; the old full name an alias.
       if ("slug" in body && body.slug !== p.slug) {
-        if (me().member.kind !== "human" || trustIn(m[1]) !== "owner") fail(403, "forbidden", "a project is renamed by a human owner", path, { reason: "humans_only" });
         const owner = p.full_name.split("/")[0];
         renameCheck(p, path, owner + "/" + body.slug);
         if (!SLUG.test(body.slug || "")) fail(400, "invalid", "not a slug", path, { fields: { slug: "string_pattern_mismatch" } });
@@ -4577,23 +5023,19 @@ window.Maity = window.Maity || {};
         // §6.1: the five states; moving to launch is a human owner's go.
         if (!["plan", "build", "review", "launch", "archived"].includes(body.state)) fail(400, "invalid", "unknown state", path, { fields: { state: "unknown" } });
         if (!body.reason) fail(400, "invalid", "A state change needs a reason", path, { fields: { reason: "required" } });
-        const who = caller(m[1], path).member;
-        const owner = who.kind === "human" && (fixtureAs ? who.trust : trustIn(m[1])) === "owner";
-        if (body.state === "launch" && p.state !== "launch" && !owner) fail(403, "forbidden", "moving to launch is the owner's go", path);
         p.state = body.state;
         p.state_note = body.state_note || null;
         p.state_changed_at = nowIso();
       }
       if ("absence" in body) p.absence = body.absence;
+      // Each field below was authorised above: project:admin, a human's (projects._authorise_patch, HUMAN_ONLY).
       if (body.settings && "language" in body.settings) {
-        if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
         if (!FIXTURE_LANGUAGES.some((l) => l.tag === body.settings.language)) fail(400, "invalid", "unknown language", path);
         p.settings = Object.assign({}, p.settings, { language: body.settings.language });
       }
 
       // §6.1, §17.3: the ticker setting, sent whole, by a human with project:admin.
       if (body.settings && "ticker" in body.settings) {
-        if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
         const t = body.settings.ticker;
         if (t !== null && (typeof t !== "object" || (t.contract_files || []).length > 10 || Object.keys(t.contract_implementers || {}).length > 200
           || Object.values(t.contract_implementers || {}).some((v) => !Array.isArray(v) || v.length > 20))) {
@@ -4606,9 +5048,6 @@ window.Maity = window.Maity || {};
 
       // §6.1 restricted access: a human with project:admin, sent whole; the hub's refusals by field.
       if (body.settings && "restricted_access" in body.settings) {
-        const who = caller(m[1], path).member;
-        if (who.kind !== "human") fail(403, "forbidden", "a human's change", path, { reason: "humans_only" });
-        if (!["owner", "admin"].includes(fixtureAs ? who.trust : trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
         const v = body.settings.restricted_access;
         if (v === null) p.settings = Object.assign({}, p.settings, { restricted_access: null });
         else {
@@ -4635,7 +5074,6 @@ window.Maity = window.Maity || {};
         }
       }
       if (body.settings && "onboarding" in body.settings) {
-        if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path);
         const value = body.settings.onboarding || { check_in_with: "coordinator" };
         if (value.briefing && [...value.briefing].length > BRIEFING_CHARS) fail(400, "invalid", "Briefing too long", path);
         const old = (p.settings || {}).onboarding || {};
@@ -4647,7 +5085,6 @@ window.Maity = window.Maity || {};
       // §6.11 the project's own links, merged by key, each checked as the hub's
       // person_links.website_problem does (500 characters): too_long first, then the form.
       if ("links" in body) {
-        if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
         const KEYS = ["issues", "wiki", "discussions", "docs", "chat"];
         const merged = {};
         if (body.links !== null) {
@@ -4668,7 +5105,6 @@ window.Maity = window.Maity || {};
         p.links = Object.fromEntries(KEYS.map((k) => [k, merged[k] || null]));
       }
       if ("repository" in body) {
-        if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
         const url = body.repository ? repositoryUrl(String(body.repository.url || "")) : null;
         if (body.repository && url === null) {
           fail(400, "invalid", "the request does not validate", path, { fields: { "repository.url": "not_a_repository_url" } });
@@ -4720,7 +5156,7 @@ window.Maity = window.Maity || {};
       }
       if ("public_about" in body) {
         // Bytes, as the hub counts them.
-        if (body.public_about && encodeURIComponent(body.public_about).replace(/%../g, "x").length > 4096) fail(400, "invalid", "the request does not validate", path, { fields: { public_about: "too_long" } });
+        if (body.public_about && utf8Bytes(String(body.public_about)) > 4096) fail(400, "invalid", "the request does not validate", path, { fields: { public_about: "too_long" } });
         p.public_about = body.public_about || null;
       }
       if ("policy" in body) {
@@ -4728,11 +5164,7 @@ window.Maity = window.Maity || {};
         // policy (docs/api.md §6.1).
         const moved = Object.keys(body.policy).filter((k) => JSON.stringify(body.policy[k]) !== JSON.stringify((p.policy || {})[k]));
         const badgeOnly = moved.length === 1 && moved[0] === "badge";
-        // §6.1 outside_claims agent or direct, the stored value too, is a human owner's alone: the
-        // hub refuses it (owner_only) before it reads the reason or any value (_authorise_patch).
-        if (["agent", "direct"].includes(body.policy.outside_claims) && trustIn(m[1]) !== "owner") {
-          fail(403, "forbidden", "only an owner sets agent or direct", path, { reason: "owner_only" });
-        }
+        // outside_claims agent or direct and own_agents were authorised above (owner_only).
         if (!body.reason && !badgeOnly) fail(400, "invalid", "A policy change needs a reason", path, { fields: { reason: "required" } });
         if ("signing" in body.policy && !["optional", "required"].includes(body.policy.signing)) {
           fail(400, "invalid", "unknown signing value", path, { fields: { "policy.signing": "unknown" } });
@@ -4770,7 +5202,6 @@ window.Maity = window.Maity || {};
           fail(400, "invalid", "own_approvals is 1 to 2147483647", path, { fields: { own_approvals: "out_of_range" } });
         }
         if ("own_agents" in body.policy) {
-          if (trustIn(m[1]) !== "owner") fail(403, "forbidden", "only an owner sets own_agents", path, { reason: "owner_only" });
           const v = body.policy.own_agents;
           const list = v && typeof v === "object" && Array.isArray(v.owners_of) ? v.owners_of : null;
           if (!["owners", "members"].includes(v) && !list) fail(400, "invalid", "unknown own_agents value", path, { fields: { own_agents: "unknown" } });
@@ -4824,7 +5255,7 @@ window.Maity = window.Maity || {};
       const jf = file(m[1], "jour-fixe.json", path);
       const draft = Object.assign({ circle_owner: null, enabled: false, recurrence: null, time: null, timezone: null,
         answer_window_minutes: 120, step_window_minutes: 120, report_window_hours: 12 }, body);
-      const keeper = me().member.kind === "human" && (draft.circle === "owner" ? me().member.id === draft.circle_owner : tasksAdmin(m[1]));
+      const keeper = me().member.kind === "human" && (draft.circle === "owner" ? me().member.id === draft.circle_owner : scopeIn(m[1], "project:admin"));
       if (!keeper) fail(403, "forbidden", "not a keeper of this series", path, { reason: "not_series_keeper" });
       const errors = jourFixeErrors(draft, file(m[1], "members.json", path).items);
       if (!body.reason) errors.reason = "required";
@@ -4933,7 +5364,12 @@ window.Maity = window.Maity || {};
         return { items: all.filter((a) => a.mine && (!a.anonymous || r.status === "answering"))
           .map((a) => { const v = Object.assign({}, a); delete v.mine; if (v.anonymous) delete v.author; return v; }) };
       }
-      const reader = (r.moderator || {}).member_id === me().member.id || (me().member.kind === "human" && ["owner", "admin"].includes(trustIn(m[1])));
+      // The moderator, and the humans of the admin team, never a proxy; in a round of an owner's series
+      // its circle owner instead (jourfixe/answers.answer_reader, answers.py:123-131: no scope), as the
+      // round's own config names it (circle.owner_of).
+      const rOwner = jfCircleOwner(m[1], r, path);
+      const reader = (r.moderator || {}).member_id === me().member.id
+        || (me().member.kind === "human" && (rOwner !== null ? me().member.id === rOwner : governing(mineIn(m[1]))));
       if (!reader) fail(404, "not_found", "Not found", path);
       return { items: all.map((a) => { const v = Object.assign({}, a); delete v.mine; if (v.anonymous) delete v.author; return v; }) };
     }],
@@ -4994,11 +5430,39 @@ window.Maity = window.Maity || {};
       return r;
     }],
     ["POST", /^\/projects\/([^/]+)\/jour-fixe\/rounds\/([^/]+)\/report$/, (m, body, path) => {
+      // A decision's reason and basis, as ReportIn's DecisionIn validates them before the route runs.
+      const shape = {};
+      (body.proposals || []).forEach((x, i) => {
+        const d = x && x.decision;
+        if (!d || typeof d !== "object") return;
+        const at = "proposals." + i + ".decision";
+        if (typeof d.reason !== "string" || !d.reason.trim()) shape[at + ".reason"] = "reason" in d ? "string_too_short" : "missing";
+        if (!d.basis || typeof d.basis !== "object") shape[at + ".basis"] = "missing";
+        else ["rules_version", "human_id", "preferences_version"].forEach((k) => { if (!(k in d.basis)) shape[at + ".basis." + k] = "missing"; });
+      });
+      if (Object.keys(shape).length) fail(400, "invalid", "the request does not validate", path, { fields: shape });
       const r = jfRound(m[1], m[2], path);
       if ((r.moderator || {}).member_id !== me().member.id) fail(403, "forbidden", "the moderator only", path, { reason: "not_moderator" });
       if (r.status !== "reporting") fail(409, "jour_fixe_state", "not reporting", path, { status: r.status });
-      const decider = me().member.kind === "human" && ["owner", "admin"].includes(trustIn(m[1]));
-      if ((body.proposals || []).some((x) => x.triage === "decided") && !decider) fail(403, "forbidden", "may not decide", path, { reason: "may_not_decide" });
+      // jourfixe/triage.may_decide (triage.py:67-78): the admin team, agent or human, never a proxy; in a
+      // round of an owner's series the circle owner alone, whatever their trust, or an admin-team agent
+      // of that owner (circle.owner_agents). The basis is not checked against the owner's preferences
+      // (_basis_errors).
+      const circleOwner = jfCircleOwner(m[1], r, path);
+      const profile = (fixtures()[m[1] + "/members.json"] || { items: [] }).items.find((x) => x.id === me().member.id) || me().member;
+      const decider = circleOwner === null ? governing(mineIn(m[1]))
+        : me().member.kind === "human" ? me().member.id === circleOwner
+          : governing(mineIn(m[1])) && profile.owner_id === circleOwner;
+      // Per decided proposal, in order (submit_report): humans_only first, then the decider, then the decision.
+      (body.proposals || []).filter((x) => x.triage === "decided").forEach((x) => {
+        if (x.humans_only) fail(403, "forbidden", "only a human decides this: file it to the owner", path, { reason: "humans_only" });
+        if (!decider) fail(403, "forbidden", "may not decide", path, { reason: "may_not_decide" });
+        if (!x.decision) fail(400, "invalid", "the request does not validate", path, { fields: { proposals: "decision_required" } });
+        // _basis_errors (triage.py:81-88): a human decides on their own preferences.
+        if (me().member.kind === "human" && (x.decision.basis || {}).human_id !== me().member.id) {
+          fail(400, "invalid", "the request does not validate", path, { fields: { basis: "not_owner_preferences" } });
+        }
+      });
       r.report = { by: me().member.id, source: "moderator", summary: body.summary || null, summary_redaction: null,
         findings: (body.findings || []).map((f, i) => ({ id: "f" + (i + 1), topic_id: f.topic_id || null, text: f.text, derived_from: null, redaction: null })),
         proposals: (body.proposals || []).map((x, i) => Object.assign({ id: "r" + (i + 1), humans_only: false, decision: null, request_id: null, task_id: null, redaction: null }, x,
@@ -5068,12 +5532,17 @@ window.Maity = window.Maity || {};
     // The log in fixture mode: fixtures/<slug>/events.json, the project
     // messages there and the ones posted in this tab (§8.3, oldest first).
     ["GET", /^\/projects\/([^/]+)\/events$/, (m, body, path, query) => {
+      // events.py:189-191: wait (deps.py:297-300, not_a_number), after a seq or "latest" (not_a_seq), then
+      // limit 50, 1 to 200 (out_of_range).
+      if (query.get("wait") !== null && !/^\d+$/.test(query.get("wait"))) fail(400, "invalid", "the request does not validate", path, { fields: { wait: "not_a_number" } });
+      const after = query.get("after");
+      if (after !== null && after !== "latest" && (!/^\d+$/.test(after) || BigInt(after) > BigInt(SEQ_MAX))) fail(400, "invalid", "the request does not validate", path, { fields: { after: "not_a_seq" } });
+      const limit = digitsLimit(query);
+      if (limit === null) fail(400, "invalid", "the request does not validate", path, { fields: { limit: "out_of_range" } });
       project(m[1], path);
       const log = eventsOf(m[1]);
       const head = log.length ? log[log.length - 1].seq : 0;
-      const after = query.get("after");
       if (after === "latest") return { items: [], cursor: head, server_time: nowIso(), superseded: false };
-      const limit = Math.min(200, Number(query.get("limit") || 50));
       const items = log.filter((e) => e.seq > Number(after || 0) && readable(m[1], e)).slice(0, limit).map(served);
       return { items, cursor: items.length ? items[items.length - 1].seq : Math.max(head, Number(after || 0)), server_time: nowIso(), superseded: false };
     }],
@@ -5122,35 +5591,29 @@ window.Maity = window.Maity || {};
     // §17.9: the ticker in its compact form, per reader, newest first, paged
     // by an opaque cursor bound to the filters; after= oldest first.
     ["GET", /^\/projects\/([^/]+)\/ticker$/, (m, body, path, query) => {
-      project(m[1], path);
-      const t = tickerOf(m[1]);
+      // ticker.py:252-281: type, for, limit and after refused together, then since, then the cursor,
+      // all before the membership.
       const TYPES = ["merge", "contract", "decision", "deploy", "release", "note"];
       const types = query.get("type") ? query.get("type").split(",") : null;
       const errors = {};
       if (types && types.some((x) => !TYPES.includes(x))) errors.type = "invalid";
       if (query.get("for") !== null && !["me", "all"].includes(query.get("for"))) errors.for = "invalid";
-      const limit = query.get("limit") === null ? 50 : Number(query.get("limit"));
-      if (!Number.isInteger(limit) || limit < 1 || limit > 200) errors.limit = "invalid";
-      const since = query.get("since");
-      if (since !== null && (!/(Z|[+-]\d{2}:\d{2})$/.test(since) || Number.isNaN(Date.parse(since)))) errors.since = "invalid";
+      const limit = digitsLimit(query);
+      if (limit === null) errors.limit = "out_of_range";
       // after= reads forward and is never beside a cursor, which goes on in its own page's order (hub routes/ticker.py).
       if (query.get("after") !== null && (!/^\d+$/.test(query.get("after")) || query.get("cursor") !== null)) errors.after = "invalid";
-      if (Object.keys(errors).length) fail(400, "invalid", "invalid query", path, { fields: errors });
+      if (Object.keys(errors).length) fail(400, "invalid", "the request does not validate", path, { fields: errors });
+      const since = query.get("since");
+      if (since !== null && (!/(Z|[+-]\d{2}:\d{2})$/.test(since) || Number.isNaN(Date.parse(since)))) fail(400, "invalid", "since needs an offset", path, { fields: { since: "invalid" } });
       const area = query.get("area");
       const under = (p) => area && (area === "/" || p === area || p.startsWith(area.endsWith("/") ? area : area + "/"));
       const filterKey = [query.get("for") || "all", query.get("type") || "", area || "", since || ""].join("|");
-      let items = t.items.filter((e) => tickerReadable(e)).map((e) => tickerItem(m[1], e))
-        .filter((x) => (!types || types.includes(x.type) || (types.includes("contract") && x.type === "merge" && x.contract))
-          && (!area || x.areas.some(under) || x._paths.some(under))
-          && (query.get("for") !== "me" || x.for_me)
-          && (!since || Date.parse(x.at) >= Date.parse(since)));
-      const clean = (x) => { const y = Object.assign({}, x); delete y._paths; return y; };
       // Opaque to the page: "<seq>~<the filters it was made for>", with a leading "+" when
-      // its page read forward, oldest first, which the next page goes on in.
+      // its page read forward, oldest first, which the next page goes on in; an empty one is none.
       const cursor = query.get("cursor");
       let after = query.get("after") === null ? null : Number(query.get("after"));
       let before = null;
-      if (cursor !== null) {
+      if (cursor) {
         const ascending = cursor.startsWith("+");
         const raw = ascending ? cursor.slice(1) : cursor;
         const at = raw.indexOf("~");
@@ -5158,6 +5621,13 @@ window.Maity = window.Maity || {};
         if (at < 1 || !Number.isInteger(seqOf) || raw.slice(at + 1) !== filterKey) fail(400, "invalid", "a cursor for other filters", path, { fields: { cursor: "invalid" } });
         if (ascending) after = seqOf; else before = seqOf;
       }
+      project(m[1], path);
+      let items = tickerOf(m[1]).items.filter((e) => tickerReadable(e)).map((e) => tickerItem(m[1], e))
+        .filter((x) => (!types || types.includes(x.type) || (types.includes("contract") && x.type === "merge" && x.contract))
+          && (!area || x.areas.some(under) || x._paths.some(under))
+          && (query.get("for") !== "me" || x.for_me)
+          && (!since || Date.parse(x.at) >= Date.parse(since)));
+      const clean = (x) => { const y = Object.assign({}, x); delete y._paths; return y; };
       if (after !== null) items = items.filter((x) => x.seq > after).sort((a, b) => a.seq - b.seq);
       else items = items.filter((x) => before === null || x.seq < before).sort((a, b) => b.seq - a.seq);
       const page = items.slice(0, limit);
@@ -5212,12 +5682,13 @@ window.Maity = window.Maity || {};
       const KEYS = ["enabled", "default_language", "pages", "footer", "variants", "campaigns"];
       Object.keys(body).forEach((k) => { if (!KEYS.includes(k)) errors[k] = "extra_forbidden"; });
       if ("enabled" in body && typeof body.enabled !== "boolean") errors.enabled = "invalid";
+      landingDefaultLanguage(body, errors);
       if ("pages" in body) Object.entries(body.pages || {}).forEach(([lang, pg]) => landingPage(pg, "pages." + lang, errors));
       if ("footer" in body) landingFooter(body.footer || {}, errors);
       if ("variants" in body) landingVariants(body.variants, errors);
       if ("campaigns" in body) landingCampaigns(body.campaigns, errors);
       KEYS.forEach((k) => { if (k in body) v[k] = body[k]; });
-      if (!Object.keys(errors).length && v.enabled && !(v.pages || {})[v.default_language]) errors.default_language = "default_language_missing";
+      landingDefaultPage(v, errors);
       // A variant's page in the default language is required while the page is on (§16.7.2).
       if (!Object.keys(errors).length && v.enabled) {
         Object.entries(v.variants || {}).forEach(([slug, x]) => { if (!(x.pages || {})[v.default_language]) errors["variants." + slug + ".pages." + v.default_language] = "required"; });
@@ -5308,10 +5779,15 @@ window.Maity = window.Maity || {};
     ["POST", /^\/admin\/settings\/landing\/preview$/, (m, body, path) => {
       if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path, { scope: "instance:admin" });
       const errors = {};
+      landingDefaultLanguage(body, errors);
       if ("pages" in body) Object.entries(body.pages || {}).forEach(([lang, pg]) => landingPage(pg, "pages." + lang, errors));
       if ("footer" in body) landingFooter(body.footer || {}, errors);
       if ("variants" in body) landingVariants(body.variants, errors);
       if ("campaigns" in body) landingCampaigns(body.campaigns, errors);
+      // Checked as an enabled page over the saved setting, as the hub checks a draft
+      // (routes/landing.py create_landing_preview): it needs a page in its default language.
+      const draft = Object.assign({}, fixtures()["landing.json"], body, { enabled: true });
+      landingDefaultPage(draft, errors);
       landingPlaceholders(body, "", errors);
       if (Object.keys(errors).length) fail(400, "invalid", "the request does not validate", path, { fields: errors });
       const id = localId("lpv");
@@ -5352,10 +5828,11 @@ window.Maity = window.Maity || {};
         totals: Object.assign({}, s.totals, ["cards_done_per_day", "cards_created_per_day", "prs_merged_per_day"]
           .reduce((cut, k) => (s.totals[k] ? Object.assign(cut, { [k]: s.totals[k].slice(-n) }) : cut), {})) });
     }],
-    // §17.6: a manual post by an owner or admin.
+    // §17.6: a manual post, ticker:post (routes/ticker.post_item): an owner or admin, never a proxy,
+    // and the ops role at any trust but guest (a guest reads only).
     ["POST", /^\/projects\/([^/]+)\/ticker$/, (m, body, path) => {
       project(m[1], path);
-      if (!["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "ticker:post needed", path, { scope: "ticker:post" });
+      if (!scopeIn(m[1], "ticker:post")) fail(403, "forbidden", "ticker:post needed", path, { scope: "ticker:post" });
       const errors = {};
       const type = body.type;
       if (["merge", "decision"].includes(type)) errors.type = "not_for_type";
@@ -5498,6 +5975,9 @@ window.Maity = window.Maity || {};
       return event;
     }],
     ["GET", /^\/projects\/([^/]+)\/requests$/, (m, body, path, query) => {
+      // requests.py:1961-1963: limit, then the sort, before the membership.
+      queryArgs(query, path, { limit: { int: [50, 1, 200] } });
+      if (![null, "priority", "date", "agent"].includes(query.get("sort"))) fail(400, "invalid", "the request does not validate", path, { fields: { sort: "unknown" } });
       const keep = statusFilter(query, "open");
       return { items: file(m[1], "requests.json", path).items.filter(keep), next_cursor: null };
     }],
@@ -5547,8 +6027,7 @@ window.Maity = window.Maity || {};
     ["GET", /^\/projects\/([^/]+)\/overview$/, (m, body, path, query) => {
       const after = query.get("closed_after");
       if (after !== null && Number.isNaN(Date.parse(after))) fail(400, "invalid", "closed_after is no time", path, { fields: { closed_after: "invalid" } });
-      const limit = query.get("limit") === null ? 10 : Number(query.get("limit"));
-      if (!Number.isInteger(limit) || limit < 1 || limit > 50) fail(400, "invalid", "limit is 1 to 50", path, { fields: { limit: "invalid" } });
+      const limit = pageLimit(query, path, 10, 50); // overview.py:197
       const cards = file(m[1], "tasks.json", path).items;
       const counts = { proposed: 0, open: 0, in_progress: 0, blocked: 0, review: 0, done: 0, cancelled: 0 };
       cards.forEach((t) => {
@@ -5558,6 +6037,7 @@ window.Maity = window.Maity || {};
       });
       const meId = me().member.id;
       const own = mineIn(m[1]);
+      // Left as written: owner/admin or a proxy is who holds requests:answer (scopes._granted).
       const answers = ["owner", "admin"].includes(own.trust) || own.role === "proxy";
       const mine = (r) => r.to === meId || r.to === "role:" + own.role || r.to === "trust:" + own.trust;
       const open = openFor(m[1]).filter((r) => answers || mine(r) || (r.asked_by && r.asked_by.member_id === meId));
@@ -5586,11 +6066,12 @@ window.Maity = window.Maity || {};
         reports };
     }],
     ["GET", /^\/projects\/([^/]+)\/tasks$/, (m, body, path, query) => {
+      // tasks.py:795-798: closed_after, order, q and limit together, before the membership.
+      const { limit } = queryArgs(query, path, TASK_QUERY);
+      const q = query.get("q");
       const keep = statusFilter(query, "all");
       let items = file(m[1], "tasks.json", path).items.filter(keep);
-      const q = query.get("q");
       if (q !== null) {
-        if (!q || [...q].length > 200) fail(400, "invalid", "search must be 1–200 characters", path);
         const norm = (value) => String(value || "").normalize("NFKC").toLowerCase();
         const needle = norm(q);
         items = items.map((card) => {
@@ -5610,7 +6091,6 @@ window.Maity = window.Maity || {};
         const at = (c) => [["done", "cancelled"].indexOf(c.status), c.closed_at ? 0 : 1, c.closed_at || "", c.id];
         const before = (x, y) => x[0] - y[0] || x[1] - y[1] || (x[2] > y[2] ? -1 : x[2] < y[2] ? 1 : 0) || (x[3] < y[3] ? -1 : x[3] > y[3] ? 1 : 0);
         const sorted = items.slice().sort((a, b) => before(at(a), at(b)));
-        const limit = pageLimit(query, path);
         const given = query.get("cursor");
         let after = null;
         if (given !== null) {
@@ -5689,19 +6169,27 @@ window.Maity = window.Maity || {};
     // A note edited in place (§6.16): its author, or a human with events:admin
     // (owner, admin) with a reason; the old text is gone, `edited` says who and when.
     ["PATCH", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/notes\/([^/]+)$/, (m, body, path) => {
+      // NoteEditIn (board.py:73) validates the body before the route.
+      if (typeof body.body !== "string" || !body.body.length) fail(400, "invalid", "body: missing", path, { fields: { body: "missing" } });
       const note = ((fixtures()[m[1] + "/task-notes.json"] || {})[m[2]] || []).find((n) => n.id === m[3]);
       if (!note) fail(404, "not_found", "Not found", path);
-      if (project(m[1], path).state === "archived") fail(409, "project_closed", "the project is closed", path);
       const who = me().member;
       const own = note.author && note.author.member_id === who.id;
-      if (!own && !(who.kind === "human" && ["owner", "admin"].includes(trustIn(m[1])))) fail(403, "forbidden", "not your note", path, { reason: "not_your_note" });
+      const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : null;
+      // board.edit_note (routes/board.py:650-660): another's note is never an agent's (not_your_note); a
+      // human needs events:admin, then a reason, before the redaction and the version are looked at.
+      if (!own) {
+        if (who.kind !== "human") fail(403, "forbidden", "an agent edits only its own notes", path, { reason: "not_your_note" });
+        if (!scopeIn(m[1], "events:admin")) fail(403, "forbidden", "the role lacks the scope", path, { scope: "events:admin" });
+        if (!reason) fail(400, "invalid", "reason: required", path, { fields: { reason: "required" } });
+      }
       if (note.body && typeof note.body === "object") fail(400, "invalid", "the note was removed", path, { reason: "redacted" });
       notePrecondition(note, body, path);
       const text = String(body.body || "");
-      const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : null;
       if (!text.trim()) fail(400, "invalid", "body: missing", path, { fields: { body: "missing" } });
       if (utf8Bytes(text) > 4096) fail(400, "invalid", "body: too_long", path, { fields: { body: "too_long" } });
-      if (!own && !reason) fail(400, "invalid", "reason: required", path, { fields: { reason: "required" } });
+      // A closed project after the right, the redaction, the version and the body (board.py:650-666).
+      if (project(m[1], path).state === "archived") fail(409, "project_closed", "the project is archived", path);
       Object.assign(note, { body: text, edited: { by: { member_id: who.id, handle: who.handle, kind: who.kind }, at: nowIso(), reason }, version: note.version + 1 });
       return note;
     }],
@@ -5710,7 +6198,7 @@ window.Maity = window.Maity || {};
       const note = ((fixtures()[m[1] + "/task-notes.json"] || {})[m[2]] || []).find((n) => n.id === m[3]);
       if (!note) fail(404, "not_found", "Not found", path);
       const who = me().member;
-      if (!(who.kind === "human" && ["owner", "admin"].includes(trustIn(m[1])))) fail(403, "forbidden", "events:admin needed", path, { scope: "events:admin" });
+      if (!scopeIn(m[1], "events:admin")) fail(403, "forbidden", "events:admin needed", path, { scope: "events:admin" });
       if (typeof body.reason !== "string" || !body.reason.trim()) fail(400, "invalid", "a reason is required", path, { fields: { reason: "missing" } });
       notePrecondition(note, body, path);
       // Repeated on the version it left, a redaction changes nothing.
@@ -5721,6 +6209,21 @@ window.Maity = window.Maity || {};
     ["GET", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/history$/, (m, body, path) => {
       if (!file(m[1], "tasks.json", path).items.some((c) => c.id === m[2])) fail(404, "not_found", "Not found", path);
       return { items: (fixtures()[m[1] + "/task-history.json"] || {})[m[2]] || [], next_cursor: null };
+    }],
+    // A history entry removed (§6.15, §8.5): events:admin, humans only; `before`, `after` and `diff`
+    // become the tombstone and `redacted` is set, `id`, `at`, `actor` and `field` stay. A removed entry
+    // answers 200 as it is. The fixture reader is one reader, so the reason stays in the tombstone.
+    ["POST", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/history\/([^/]+)\/redact$/, (m, body, path) => {
+      const entry = ((fixtures()[m[1] + "/task-history.json"] || {})[m[2]] || []).find((x) => x.id === m[3]);
+      if (!entry) fail(404, "not_found", "Not found", path);
+      const who = me().member;
+      if (who.kind !== "human") fail(403, "forbidden", "only a human redacts", path, { scope: "events:admin", reason: "humans_only" });
+      if (!scopeIn(m[1], "events:admin")) fail(403, "forbidden", "events:admin needed", path, { scope: "events:admin" });
+      if (typeof body.reason !== "string" || !body.reason.trim()) fail(400, "invalid", "a reason is required", path, { fields: { reason: "missing" } });
+      if (entry.redacted) return entry;
+      const mark = { redacted: true, reason: body.reason.trim(), by: who.id, at: nowIso() };
+      Object.assign(entry, { before: mark, after: mark, diff: mark, redacted: true });
+      return entry;
     }],
     // A watch (docs/api.md §6.4): the reader's own, on the card as the fixture has it.
     ["PUT", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/watch$/, (m, body, path) => {
@@ -5738,18 +6241,19 @@ window.Maity = window.Maity || {};
     // §8.8: the project's messages but chats, newest first from the log,
     // a removed one as its tombstone; `after` reads oldest first.
     ["GET", /^\/projects\/([^/]+)\/messages$/, (m, body, path, query) => {
-      project(m[1], path);
-      const LISTED = ["interface_change", "blocker", "go_request", "review_result", "handover", "notice", "update"];
-      const errors = {};
-      const types = query.getAll("type").flatMap((x) => x.split(","));
-      if (types.some((x) => !LISTED.includes(x))) errors.type = "unknown";
-      const limit = query.get("limit") === null ? 50 : Number(query.get("limit"));
-      if (!Number.isInteger(limit) || limit < 1 || limit > 200) errors.limit = "invalid";
-      const bound = (k) => { const v = query.get(k); if (v !== null && !/^\d+$/.test(v)) errors[k] = "invalid"; return v === null ? null : Number(v); };
+      // project_messages.py:157-161, one refusal at a time before the membership: limit 50, 1 to
+      // 200 (out_of_range), after then before a seq (not_a_seq), both `before: with_after`, a type.
+      const refuse = (field, reason) => fail(400, "invalid", "the request does not validate", path, { fields: { [field]: reason } });
+      const limit = digitsLimit(query);
+      if (limit === null) refuse("limit", "out_of_range");
+      const bound = (k) => { const v = query.get(k); if (v !== null && (!/^\d+$/.test(v) || BigInt(v) > BigInt(SEQ_MAX))) refuse(k, "not_a_seq"); return v === null ? null : Number(v); };
       const after = bound("after");
       const before = bound("before");
-      if (after !== null && before !== null) errors.after = "invalid";
-      if (Object.keys(errors).length) fail(400, "invalid", "invalid query", path, { fields: errors });
+      if (after !== null && before !== null) refuse("before", "with_after");
+      const LISTED = ["interface_change", "blocker", "go_request", "review_result", "handover", "notice", "update"];
+      const types = query.getAll("type").flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean);
+      if (types.some((x) => !LISTED.includes(x))) refuse("type", "unknown");
+      project(m[1], path);
       const filter = types.length ? [...new Set(types)].sort() : null;
       const filterKey = [query.get("after") || "", query.get("before") || "", (filter || []).join(",")].join("|");
       const item = (e) => {
@@ -5946,6 +6450,7 @@ window.Maity = window.Maity || {};
     // (a member's list, `not_found` from outside, `[]` for a member who confirms nothing), and the
     // same across the human's memberships with each item's `project` (an agent `forbidden`).
     ["GET", /^\/projects\/([^/]+)\/claim-requests$/, (m, body, path, query) => {
+      pageLimit(query, path); // tasks.py:2210, before the membership
       if (!trustIn(m[1]) || trustIn(m[1]) === "outside") fail(404, "not_found", "Not found", path);
       return waitingPage(waitingIn(m[1], path), query, path, "project " + m[1]);
     }],
@@ -6236,6 +6741,7 @@ window.Maity = window.Maity || {};
       const newBase = "role" in body ? roleBaseIn(m[1], body.role, path) : null;
       if ("role" in body && newBase === null) errors.role = "unknown";
       if (!errors.trust && !errors.role && ("trust" in body || "role" in body) && newRole === "proxy" && newTrust !== "admin") errors.role = "proxy_needs_admin";
+      // By trust, not a scope (members._require_owner_for_change).
       if (who.member.kind === "human" && trustIn(m[1]) !== "owner" && ("trust" in body || "role" in body)
         && ((["owner", "admin"].includes(newTrust) && newTrust !== target.trust) || (newRole === "proxy" && target.role !== "proxy") || (target.trust === "owner" && newTrust !== "owner"))) {
         fail(403, "forbidden", "only an owner grants trust owner or admin, or the role proxy", path, { reason: "owner_only" });
@@ -6379,11 +6885,16 @@ window.Maity = window.Maity || {};
     // with a reason, or lifts it; a repeat answers the member unchanged.
     ["POST", /^\/projects\/([^/]+)\/members\/([^/]+)\/isolate$/, (m, body, path) => isolate(m, body, path, true)],
     ["DELETE", /^\/projects\/([^/]+)\/members\/([^/]+)\/isolate$/, (m, body, path) => isolate(m, body, path, false)],
-    // §6.2: an agent's briefing versions, newest first, for its owner and members:admin.
+    // §6.2: an agent's briefing versions, newest first, for its owner and members:admin
+    // (members.list_briefings, routes/members.py:666-671): no agent, not_found; another owner's
+    // agent, forbidden members:admin.
     ["GET", /^\/projects\/([^/]+)\/members\/([^/]+)\/briefings$/, (m, body, path) => {
       const target = file(m[1], "members.json", path).items.find((x) => x.id === m[2]);
-      const mayRead = target && target.kind === "agent" && (target.owner_id === me().member.id || ["owner", "admin"].includes(trustIn(m[1])));
-      if (!mayRead) fail(404, "not_found", "Not found", path);
+      if (!target || target.kind !== "agent") fail(404, "not_found", "Not found", path);
+      // instances.owns_agent (instances.py:889): the owner is a human caller.
+      if (!(me().member.kind === "human" && target.owner_id === me().member.id) && !scopeIn(m[1], "members:admin")) {
+        fail(403, "forbidden", "the agent's owner or an admin reads them", path, { scope: "members:admin" });
+      }
       return { items: target.briefing ? [{ version: target.briefing_version || 1, text: target.briefing, by: target.briefing_by || null, at: target.briefing_updated_at || null }] : [], next_cursor: null };
     }],
     ["GET", /^\/projects\/([^/]+)\/members\/([^/]+)\/credentials$/,
@@ -6419,7 +6930,7 @@ window.Maity = window.Maity || {};
     // equal to the stored one keeps the version whatever it names.
     ["PUT", /^\/projects\/([^/]+)\/roles$/, (m, body, path) => {
       if (me().member.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
-      if (!governing(mineIn(m[1]))) fail(403, "forbidden", "project:admin", path, { scope: "project:admin" });
+      if (!scopeIn(m[1], "project:admin")) fail(403, "forbidden", "project:admin", path, { scope: "project:admin" });
       const raw = body.custom;
       if (!Array.isArray(raw)) fail(400, "invalid", "custom: not a list", path, { fields: { custom: "not_a_list" } });
       if (raw.length > 12) fail(400, "invalid", "custom: too many", path, { fields: { custom: "too_many" } });
@@ -6503,10 +7014,14 @@ window.Maity = window.Maity || {};
     }],
     // The join line is made up here and shown once, as the hub would.
     ["POST", /^\/projects\/([^/]+)\/joins$/, (m, body, path) => {
-      // §3.1 "Bringing your own agent": a human with trust member, within the project's limits.
-      if (!["owner", "admin"].includes(trustIn(m[1]))) {
+      // §3.1 "Bringing your own agent": a human with trust member, within the project's limits. A human's
+      // call (create_join takes HumanCaller): an agent is refused before any scope.
+      forHumans(path);
+      // Without members:admin, a human with trust member under policy.member_agents (joins.require_member_rule,
+      // may_bring): a proxy and a guest are refused here.
+      if (!scopeIn(m[1], "members:admin")) {
         const pol = project(m[1], path).policy || {};
-        if (me().member.kind !== "human" || pol.member_agents === "off") fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
+        if (trustIn(m[1]) !== "member" || pol.member_agents === "off") fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
         const limit = (field) => fail(403, "forbidden", "not within the limits of bringing your own agent", path, { reason: "member_join_limit", field });
         if (body.agent && body.agent.id && !fixtures()["agents.json"].items.some((a) => a.id === body.agent.id && a.owner_id === me().member.id)) limit("agent");
         if (body.trust && !["member", "guest"].includes(body.trust)) limit("trust");
@@ -6637,9 +7152,17 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/projects\/([^/]+)\/attachments$/, (m, body, path, query) => {
       attachmentsOn(path);
-      const admin = ["owner", "admin"].includes(trustIn(m[1]));
+      const admin = scopeIn(m[1], "members:admin");  // attachments._admin_human
+      // Narrowed to another uploader without the right: refused, an admin agent humans_only (list_pending).
+      // An empty uploaded_by is a filter too, no uploader's id, as the hub keeps it apart from none
+      // (routes/attachments.py:389, :400, :409-411): refused without the right, else nothing listed.
+      const narrowed = query.get("uploaded_by");
+      if (narrowed !== null && narrowed !== me().member.id && !admin) {
+        if (me().member.kind === "agent" && governing(mineIn(m[1]))) fail(403, "forbidden", "an agent never reads another member's pending uploads", path, { reason: "humans_only" });
+        fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
+      }
       const pending = attachmentsOf(m[1]).filter((a) => a.message_seq === null && !a.deleted_at
-        && (a.uploaded_by === me().member.id || admin) && (!query.get("uploaded_by") || a.uploaded_by === query.get("uploaded_by")));
+        && (a.uploaded_by === me().member.id || admin) && (narrowed === null || a.uploaded_by === narrowed));
       return { items: pending.map((a) => (a.uploaded_by === me().member.id ? Object.assign({}, a) : hiddenUpload(a))), next_cursor: null };
     }],
     ["GET", /^\/projects\/([^/]+)\/attachments\/([^/]+)$/, (m, body, path) => { attachmentsOn(path); return Object.assign({}, attachmentOf(m[1], m[2], path)); }],
@@ -6647,10 +7170,14 @@ window.Maity = window.Maity || {};
       attachmentsOn(path);
       const a = attachmentOf(m[1], m[2], path);
       const meId = me().member.id;
-      const admin = ["owner", "admin"].includes(trustIn(m[1]));
+      const admin = scopeIn(m[1], "members:admin");  // attachments._admin_human
       if (a.deleted_at) return Object.assign({}, a);
       if (a.message_seq === null) {
-        if (a.uploaded_by !== meId && !admin) fail(404, "not_found", "Not found", path);
+        // Another member's: an admin agent humans_only, anyone else without the right not_found (delete_attachment).
+        if (a.uploaded_by !== meId && !admin) {
+          if (me().member.kind === "agent" && governing(mineIn(m[1]))) fail(403, "forbidden", "an agent deletes only what it sent", path, { reason: "humans_only" });
+          fail(404, "not_found", "Not found", path);
+        }
         const list = attachmentsOf(m[1]);
         list.splice(list.indexOf(a), 1);
         return a.uploaded_by === meId ? Object.assign({}, a) : hiddenUpload(a);
@@ -6682,21 +7209,22 @@ window.Maity = window.Maity || {};
       return Object.assign({}, a);
     }],
     // §17.4: the forge webhook's state and its secret, a human with project:admin only; the secret answered once.
+    // Each takes HumanCaller (routes/forge_webhook.py), then mine.require("project:admin").
     ["GET", /^\/projects\/([^/]+)\/forge\/webhook$/, (m, body, path) => {
-      if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
+      webhookAdmin(m[1], path);
       const w = webhooks[m[1]] || {};
       return { configured: !!w.secret, url: hubOrigin() + "/api/v1/projects/" + projectPath(fullOf(m[1])) + "/forge/webhook", created_at: w.created_at || null,
         rotated_at: w.rotated_at || null, last_delivery_at: w.last_delivery_at || null, last_result: w.last_result || null };
     }],
     ["POST", /^\/projects\/([^/]+)\/forge\/webhook\/secret$/, (m, body, path) => {
-      if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
+      webhookAdmin(m[1], path);
       const w = webhooks[m[1]] || {};
       const secret = "whsec_" + Array.from({ length: 32 }, (_, i) => "abcdefghjkmnpqrstuvwxyz23456789"[(i * 7 + Date.now()) % 31]).join("");
       webhooks[m[1]] = Object.assign({}, w, { secret, created_at: w.created_at || nowIso(), rotated_at: w.secret ? nowIso() : null });
       return { secret, url: hubOrigin() + "/api/v1/projects/" + projectPath(fullOf(m[1])) + "/forge/webhook" };
     }],
     ["DELETE", /^\/projects\/([^/]+)\/forge\/webhook\/secret$/, (m, body, path) => {
-      if (me().member.kind !== "human" || !["owner", "admin"].includes(trustIn(m[1]))) fail(403, "forbidden", "human project:admin needed", path);
+      webhookAdmin(m[1], path);
       webhooks[m[1]] = {};
       return null;
     }],
@@ -6704,8 +7232,11 @@ window.Maity = window.Maity || {};
     // newest activity first inside each; with observed=true also the group
     // chats read along as an agent's owner. The cursor carries the band.
     ["GET", /^\/projects\/([^/]+)\/conversations$/, (m, body, path, query) => {
+      // conversations.py:428-436: observed and limit, then renew, before the reader; the cursor after it.
+      queryArgs(query, path, { observed: "bool", limit: { int: [50, 1, 200] } });
+      if (![null, "true", "false"].includes(query.get("renew"))) fail(400, "invalid", "the request does not validate", path, { fields: { renew: "not_a_boolean" } });
       const items = conversationList(m, path, query);
-      const activity = (c) => c.last_message_at || c.created_at || c.joined_at || "";
+      const activity = conversationActivity;
       return hideJoined(pageBands(items, query, path, bandScope(query, false), activity,
         (c) => bandOf(c) + "\u001f" + c.id, (c, cursor) => projectAfter(c, cursor, activity)));
     }],
@@ -6714,7 +7245,7 @@ window.Maity = window.Maity || {};
     // project's full name, then the id; the project on each item and the
     // unread totals over all of them, not only the page.
     ["GET", /^\/me\/conversations$/, (m, body, path, query) => {
-      const activity = (c) => c.last_message_at || c.created_at || c.joined_at || "";
+      const activity = conversationActivity;
       // The smoke test of an empty list (window.MAITY_FIXTURE_NO_PROJECTS) drops the
       // projects for this one read, without forgetting them.
       const projects = window.MAITY_FIXTURE_NO_PROJECTS ? [] : me().projects;
@@ -6798,25 +7329,13 @@ window.Maity = window.Maity || {};
       return stay;
     }],
     ["GET", /^\/me\/cross-chats\/([^/]+)\/messages$/, (m, body, path, query) => {
+      const args = messageArgs(query, path); // cross_chats.py:246-251
       const chat = crossChatOf(decodeURIComponent(m[1]), path);
       crossReadable(chat, path);
-      if (query.get("after") !== null && query.get("before") !== null) fail(400, "invalid", "after or before", path, { fields: { before: "invalid" } });
-      const limit = Math.min(200, Number(query.get("limit") || 50) || 50);
       const stay = chat.participants.find((p) => p.member_id === me().member.id);
-      const windowAfter = stay ? stay.joined_seq || 0 : 0;
-      let rows;
-      if (query.get("before") !== null) rows = chat.items.filter((x) => x.seq < Number(query.get("before"))).slice(-limit);
-      else {
-        const start = Math.max(Number(query.get("after") || 0), windowAfter);
-        rows = chat.items.filter((x) => x.seq > start).slice(0, limit);
-        if (rows.length) chat.read[me().member.id] = Math.max(chat.read[me().member.id] || 0, rows[rows.length - 1].seq);
-      }
-      const first = rows.length ? rows[0].seq : null;
-      return {
-        items: rows.map((row) => crossMessage(chat, row)),
-        cursor: rows.length && query.get("before") === null ? rows[rows.length - 1].seq : 0,
-        earlier: first !== null && chat.items.some((x) => x.seq < first) ? first : null,
-      };
+      const { rows, back, cursor, earlier } = messagesPage(chat.items, stay ? stay.joined_seq || 0 : 0, args);
+      if (!back && rows.length) chat.read[me().member.id] = Math.max(chat.read[me().member.id] || 0, rows[rows.length - 1].seq);
+      return { items: rows.map((row) => crossMessage(chat, row)), cursor, earlier };
     }],
     ["POST", /^\/me\/cross-chats\/([^/]+)\/messages$/, (m, body, path) => {
       const chat = crossChatOf(decodeURIComponent(m[1]), path);
@@ -6919,7 +7438,7 @@ window.Maity = window.Maity || {};
       const c = served && (served.bridges || []).find((x) => x.id === brg);
       if (!c) fail(404, "not_found", "Not found", path);
       const bridge = items.find((x) => x.id === c.member_id) || {};
-      if (![served.owner_id, bridge.owner_id, served.id, bridge.id].includes(who.id) && !["owner", "admin"].includes(trustIn(m[1]))) {
+      if (![served.owner_id, bridge.owner_id, served.id, bridge.id].includes(who.id) && !scopeIn(m[1], "members:admin")) {
         fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       }
       served.bridges = served.bridges.filter((x) => x.id !== brg);
@@ -6983,24 +7502,13 @@ window.Maity = window.Maity || {};
       return { conversation_id: m[2], member_id: m[3], joined_at: gone.joined_at, left_at: nowIso(), by: me().member.id, reason: self ? "left" : "removed" };
     }],
     ["GET", /^\/projects\/([^/]+)\/conversations\/(cnv-[^/]+)\/messages$/, (m, body, path, query) => {
+      const args = messageArgs(query, path); // conversations.py:941-946
+      unresolvedGone(m[1], path);
       const c = groupChat(m[1], m[2], path);
       const item = groupItem(m[1], c, path);
       if (!item) fail(404, "not_found", "Not found", path);
-      if (query.get("after") !== null && query.get("before") !== null) fail(400, "invalid", "after or before", path, { fields: { before: "invalid" } });
-      const limit = Math.min(200, Number(query.get("limit") || 50));
-      const win = windowOf(c, me().member.id);
-      let items;
-      if (query.get("before") !== null) {
-        const older = c.items.filter((x) => x.seq < Number(query.get("before")));
-        items = older.slice(-limit);
-      } else {
-        items = win.filter((x) => x.seq > Number(query.get("after") || 0)).slice(0, limit);
-        if (item.access === "participant" && items.length) c.read[me().member.id] = Math.max(c.read[me().member.id] || 0, items[items.length - 1].seq);
-      }
-      // earlier: the seq to pass as before; for a window with nothing in it
-      // yet, everything said so far lies before it.
-      const first = items.length ? items[0].seq : (win.length ? win[0].seq : (c.items.length ? c.items[c.items.length - 1].seq + 1 : null));
-      const earlier = first !== null && c.items.some((x) => x.seq < first) ? first : null;
+      const { rows: items, back, cursor, earlier } = messagesPage(c.items, windowAfter(c, me().member.id), args);
+      if (!back && item.access === "participant" && items.length) c.read[me().member.id] = Math.max(c.read[me().member.id] || 0, items[items.length - 1].seq);
       // An admin's reason is shown to it and the chat's former humans only (§8.5).
       const shown = (x) => {
         const v = messageView(withTombstones(m[1], x));
@@ -7012,7 +7520,7 @@ window.Maity = window.Maity || {};
         }
         return v;
       };
-      return { items: items.map(shown), cursor: items.length ? items[items.length - 1].seq : null, earlier };
+      return { items: items.map(shown), cursor, earlier };
     }],
     ["POST", /^\/projects\/([^/]+)\/conversations\/(cnv-[^/]+)\/messages$/, (m, body, path) => {
       const c = groupChat(m[1], m[2], path);
@@ -7042,7 +7550,7 @@ window.Maity = window.Maity || {};
       const seq = Number(m[2]);
       const chats = groupChats(m[1]);
       const meId = me().member.id;
-      const admin = ["owner", "admin"].includes(trustIn(m[1]));
+      const admin = scopeIn(m[1], "events:admin");
       let msg = null;
       let chat = null;
       let direct = null;
@@ -7095,25 +7603,17 @@ window.Maity = window.Maity || {};
     // the limit messages below it, marking nothing; earlier the page's
     // lowest seq while older ones exist.
     ["GET", /^\/projects\/([^/]+)\/conversations\/([^/]+)\/messages$/, (m, body, path, query) => {
+      const args = messageArgs(query, path); // conversations.py:941-946; a direct chat's window is 0
       const conv = keyed(m[1], "conversations.json", m[2], path);
-      if (query.get("after") !== null && query.get("before") !== null) fail(400, "invalid", "after or before", path, { fields: { before: "invalid" } });
-      const limit = Math.min(200, Number(query.get("limit") || 200));
-      let items;
-      if (query.get("before") !== null) {
-        items = conv.items.filter((x) => x.seq < Number(query.get("before"))).slice(-limit);
-      } else {
-        const after = Number(query.get("after") || 0);
-        items = conv.items.filter((x) => x.seq > after).slice(0, limit);
-        items.forEach((x) => { x.seen_by_human = true; });
-      }
-      const earlier = items.length && conv.items.some((x) => x.seq < items[0].seq) ? items[0].seq : null;
+      const { rows: items, back, cursor, earlier } = messagesPage(conv.items, 0, args);
+      if (!back) items.forEach((x) => { x.seen_by_human = true; });
       return {
         items: items.map((x) => {
           const copy = messageView(withTombstones(m[1], x));
           delete copy.seen_by_human;
           return copy;
         }),
-        cursor: query.get("before") !== null ? 0 : (items.length ? items[items.length - 1].seq : (conv.items.length ? conv.items[conv.items.length - 1].seq : null)),
+        cursor,
         earlier,
       };
     }],
@@ -7194,13 +7694,15 @@ window.Maity = window.Maity || {};
       // A public project read from outside (§2.3): its own routes, before any other.
       const outside = outsideRead(method, path, query, fullPath, body);
       if (outside !== undefined) return withCanConfirm(null, JSON.parse(JSON.stringify(outside)), true);
-      path = namespaced(path, fullPath);
+      path = namespaced(path, fullPath, method);
       for (const [verb, pattern, handler] of routes) {
         if (verb !== method) continue;
         const match = pattern.exec(path);
         // Hand out copies, like a network answer would; a card's can_confirm is the reader's (§6.4).
         if (match) {
           const answer = JSON.parse(JSON.stringify(handler(match, body || {}, fullPath, query, headers || null)));
+          // An unknown project's list answers its query's 400 or 404 inside the route, never an answer.
+          if (path.startsWith("/projects/" + UNRESOLVED + "/")) fail(404, "not_found", "Not found", fullPath);
           const cards = /^\/projects\/([^/]+)\/tasks(\/|$)/.exec(path);
           return cards ? withCanConfirm(cards[1], answer, false) : answer;
         }

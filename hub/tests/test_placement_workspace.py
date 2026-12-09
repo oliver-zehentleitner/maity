@@ -212,6 +212,57 @@ def test_what_a_workspace_report_needs(
     assert answer.json()["error"]["details"]["fields"][field] == why
 
 
+@pytest.mark.parametrize("field", ["removes_at", "remove_requested_at"])
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        (42, "datetime_type"),
+        ("42", "format"),
+        ("2026-10-22", "format"),
+        ("2026-02-31T00:00:00Z", "datetime_from_date_parsing"),
+        # In range as written, outside it once in UTC (§1.1).
+        ("0001-01-01T00:00:00+02:00", "out_of_range"),
+        ("9999-12-31T23:59:59-02:00", "out_of_range"),
+    ],
+)
+def test_workspace_timestamps_take_only_rfc_3339_text_in_range(
+    setup: Setup, field: str, value: Any, code: str
+) -> None:
+    placement = stopped(setup)
+    answer = workspace(setup, placement["id"], **{field: value})
+    assert (answer.status_code, answer.json()["error"]["details"]["fields"]) == (
+        400,
+        {field: code},
+    )
+
+
+@pytest.mark.parametrize("field", ["removes_at", "remove_requested_at"])
+def test_workspace_timestamps_keep_null_and_omission(setup: Setup, field: str) -> None:
+    placement = stopped(setup)
+    state: dict[str, Any] = {"state": "kept", "reason": "in_use"} if field == "removes_at" else {}
+    taken = workspace(setup, placement["id"], **state, **{field: None})
+    assert taken.status_code == 200, taken.text
+    payload = {"epoch": 1, "state": "kept", "reason": "in_use"}
+    path = f"/api/v1/runner/placements/{placement['id']}/workspace"
+    omitted = send(setup.client, setup.runner, "POST", path, payload)
+    assert omitted.status_code == 200, omitted.text
+
+
+def test_a_workspace_date_in_year_500_is_stored_and_read_back(setup: Setup) -> None:
+    """Years 1 to 9999 are taken (§1.1); the date goes through the database and back, which on
+    MariaDB is a `DATETIME(6)` documented from year 1000 only (`MAITY_TEST_DATABASE_URL`)."""
+    placement = stopped(setup)
+    early = "0500-06-01T12:00:00Z"
+    answer = workspace(setup, placement["id"], removes_at=early)
+    assert answer.status_code == 200, answer.text
+    assert get(setup, placement["id"])["workspace_outcome"]["removes_at"] == early
+    with setup.engine.connect() as conn:
+        stored = conn.execute(
+            select(t.placement.c.workspace_removes_at).where(t.placement.c.id == placement["id"])
+        ).scalar_one()
+    assert clock.rfc3339(stored) == early
+
+
 def test_retained_and_kept_are_not_for_a_running_placement(setup: Setup) -> None:
     body = placed(setup)
     reports: list[dict[str, Any]] = [{}, {"state": "kept", "reason": "in_use"}]

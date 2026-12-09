@@ -13,7 +13,6 @@ is named as the Board names a holder (hub/context/public-pages.md).
 from __future__ import annotations
 
 import logging
-import threading
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -224,8 +223,8 @@ def online(
 
 def _members_of(conn: Connection, project_ids: list[str]) -> list[tuple[str, str]]:
     """The person and agent pages of the active members of these projects, and the person
-    pages of their agents' owners: the agents page shows an agent's model and harness (§16.9,
-    "A person's agents")."""
+    pages of their agents' owners: a person's page lists each agent with its model and harness
+    (§16.9, "A person's agents")."""
     from maity_hub import public_agents, public_people
 
     if not project_ids:
@@ -242,27 +241,23 @@ def _members_of(conn: Connection, project_ids: list[str]) -> list[tuple[str, str
     ]
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Renders every public project page again every `public_pages_snapshot_minutes`, one
     replica at a time, so the snapshot follows without a connection per visitor."""
 
+    claim_name, thread_name, logger = "public-snapshot", "maity-public-snapshot", log
+    failed = "rendering the public snapshots failed"
+    pass_stop = True
+
     def __init__(self, engine: Engine, hub: Settings, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.hub = hub
         self.interval = hub.public_pages_snapshot_minutes * 60.0 if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         if not self.hub.public_pages:
             return
-        self._thread = threading.Thread(target=self._run, name="maity-public-snapshot", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
+        super().start()
 
     def run_once(self) -> None:
         from maity_hub import public_projects
@@ -280,13 +275,5 @@ class Worker:
             with self.engine.begin() as conn:
                 public_pages.refresh(conn, self.hub, kind, target_id)
 
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(
-                    self.engine, "public-snapshot", self.interval, self._stop
-                ) as held:
-                    if held is not None:
-                        self.run_once()
-            except Exception:
-                log.exception("rendering the public snapshots failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        self.run_once()

@@ -634,6 +634,63 @@ def world(make_client: ClientFactory, migrated: Engine, moment: Clock) -> dict[s
     }
 
 
+def test_the_held_decisions_are_looked_for_in_the_holders_projects(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """`_held` finds the open decision pat holds; a row naming pat's membership as holder in a
+    project pat is not in, or one no longer open, is not one (a holder is a member of the
+    request's project, §7)."""
+    w = world(make_client, migrated, moment)
+    owner = w["owner"]
+    other = flow.project(owner, "other")
+    elsewhere = owner.post(
+        "/projects/maintainer/other/requests", {"class": "decision", "title": "x"}
+    )
+    assert elsewhere.status_code == 201, elsewhere.text
+    closed = asked(owner, to="trust:admin")
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == elsewhere.json()["id"], t.request.c.project_id == other["id"])
+            .values(holder_member=w["pat_member"], holder_pool=None)
+        )
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == closed["id"])
+            .values(holder_member=w["pat_member"], holder_pool=None, status="withdrawn")
+        )
+        held = set(conn.execute(account_deletion._held(w["pat"].id)).scalars())
+    assert held == {w["held"]}
+
+
+def test_another_members_held_decision_in_the_same_project_stays_with_them(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """Deleting pat's account returns only what pat's memberships hold (§7): an open decision
+    another member of the same project holds stays theirs, untouched."""
+    from maity_hub import events
+
+    w = world(make_client, migrated, moment)
+    sam = flow.human(make_client, migrated, "sam")
+    sam_member = factory.membership(migrated, w["project_id"], "admin", human_id=sam.id)
+    theirs = asked(w["owner"], to="trust:admin")
+    claimed = sam.post(f"/projects/maintainer/maity/requests/{theirs['id']}/claim")
+    assert claimed.status_code == 200, claimed.text
+    with migrated.connect() as conn:
+        before = conn.execute(select(t.request).where(t.request.c.id == theirs["id"])).one()
+    assert (before.status, before.holder_member, before.holder_pool) == ("open", sam_member, None)
+    with events.transaction(migrated) as conn:
+        settings = w["owner"].client.app.state.settings
+        account_deletion.delete_account(conn, settings, w["pat"].id)
+    with migrated.connect() as conn:
+        after = conn.execute(select(t.request).where(t.request.c.id == theirs["id"])).one()
+        pats = conn.execute(select(t.request).where(t.request.c.id == w["held"])).one()
+    assert (after.status, after.holder_member, after.holder_pool) == ("open", sam_member, None)
+    assert after.forwarding == before.forwarding
+    # Pat's own held decision went back to the admins.
+    assert (pats.holder_member, pats.holder_pool) == (None, True)
+
+
 def test_the_deletion_does_what_the_contract_lists(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:
@@ -882,6 +939,44 @@ def test_old_event_payloads_show_the_deleted_account(
     with migrated.connect() as conn:
         stored = conn.execute(select(t.event.c.payload)).scalars().all()
     assert "Human pat" in str(stored)
+
+
+def test_the_soul_texts_in_requests_go_with_the_account(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """§19.1: the soul goes with the account, and so does every copy of its text in a
+    request: a seen notice, an open one, and a soul proposal."""
+    w = world(make_client, migrated, moment)
+    pat, agent = w["pat"], w["agent"]
+
+    def write(markdown: str, base: int) -> None:
+        answer = agent.client.put(
+            "/api/v1/me/soul",
+            json={"markdown": markdown, "base_version": base},
+            headers=agent.auth | agent.key(),
+        )
+        assert answer.status_code == 200, answer.text
+
+    write("secret soul one", 0)
+    seen = [r for r in pat.get("/requests").json()["items"] if r.get("filed_by") == "hub"]
+    assert pat.post(f"/requests/{seen[0]['id']}/answer", {"reply_id": "seen"}).status_code == 200
+    write("secret soul two", 1)
+    proposed = agent.post("/me/soul/proposals", {"markdown": "secret soul three", "reason": "r"})
+    assert proposed.status_code == 202, proposed.text
+    assert press(pat, requested(pat, migrated)).status_code == 200
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.request.c.status, t.request.c.proposal).where(
+                t.request.c.to_profile == agent.id
+            )
+        ).all()
+    kinds = sorted(row.proposal["kind"] for row in rows)
+    assert kinds == ["soul", "soul_notice", "soul_notice"]
+    assert {row.status for row in rows} >= {"answered", "withdrawn"}
+    for row in rows:
+        assert "secret soul" not in str(row.proposal)
+        keys = ("markdown",) if row.proposal["kind"] == "soul" else ("old", "new", "diff")
+        assert all(row.proposal[key] is None for key in keys)
 
 
 def test_tombstoned_profiles_lose_git_identity_and_soul(

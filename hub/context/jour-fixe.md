@@ -90,9 +90,10 @@ already marks a round's message (§20.5) and the thread's view names its round.
 
 **Id:** 872ac41e-f165-4860-bbe3-ab63f1e35e58
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** implementation session, 2026-10-25 (jour fixe, part 3a)
+**Verification:** contradicted — `asked_by` is nullable and several requests have none: an organisation's invitation (`org_id`, the inviter in `asked_by_human`), the consent an owner outside the project asks for an agent's boss across owners (`file_to_human_outside`, the asker in `asked_by_human`), the owner's digest of instances that are not listening (`file_hub_digest`), the instance admin's request about a new abuse report (`file_hub_report`), the request to chat with an owner's agents (`chat_request._insert`), the decision a lapsed claim request of an outsider's agent files to the project's admins (`file_lapse`, a hub-filed project request, not a personal one), and since #2552 a placement's flapping notice (`file_hub_notice` with a null member while its profile is not yet a member); see requests.md 486fede1. Found by the Keep the Why steward pass over #2544 to #2558, flagged on the lead's decision, seq 298088, the list completed in the code on the lead's go, seq 298201
 **Revisit when:** requests get an asker that is the hub itself, or a human owner moderates rounds and files proposals to the owner
 
 The hub files a `to_owner` proposal as an ordinary `decision` request
@@ -196,6 +197,60 @@ moderator learns at once why the proposal cannot be drawn from that source.
   placeholders, work nobody asked for, and the moderator would not be told.
 - Dropping the redacted proposal from the report silently: the moderator's
   report would differ from what was sent, without a word.
+
+## A redacted proposal's request loses every event about it, chosen by subject, not by kind
+
+**Id:** 4177b8d0-6ec9-435b-9cf6-d872b9fbcfcd
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §20.8; the merged change f0bb9797 (tsk-sxewwq0pytk7), 2026-12-06; recorded with tsk-6pmgb4fzvgyj, 2026-12-07
+**Revisit when:** a new event kind gets a request as its subject without carrying the request as its read shows it, or the ticker's `decision` item starts to carry text of the request
+
+Redacting a report proposal that filed a decision request sets the
+request's `title` to `[redacted jour fixe proposal]` and its `summary` to
+null, and replaces the payload of every event of the project whose subject
+is that request with §8.5's tombstone, each announced once to the event's
+own audience (`jourfixe/redaction.py`, `_redact_request`). The events are
+selected by their subject (`subject_type` `request`, the request's id),
+whatever their kind: `request_created`, `request_forwarded`,
+`request_claimed`, `request_answered` and `request_withdrawn` today.
+
+The one exception is the ticker's `decision` item about the request. Its
+text names the request id alone, and its `detail` reads the request's title
+per reader from the request as it is now (§17.2, §17.5), so it holds
+nothing of the proposal and is left as it is.
+
+An event written after the redaction is not replaced. The request routes
+build each event from the request's row after their write, so a later
+forward, claim, answer or withdrawal carries the placeholder title and no
+summary.
+
+A proposal redacted by a hub before revision
+`20261205184453_request_tombstone` had only its request's created and
+answered events replaced. The revision completes those it finds at the
+upgrade; the hourly pass of `jourfixe.worker` (`complete_all`) and a
+repeated redaction of the proposal (`complete_request`) do the same on the
+running hub, with the proposal's stored redaction. Each leaves the ticker's
+item and the events written after the redaction as they are.
+
+This entry is reconstructed from the code, the contract and the merged
+change; no maintainer stated it in the session that recorded it.
+
+**Reason:** every event about a request carries the request as its read
+shows it, title and summary (the proposal's reason) included
+(`_redact_request`'s own comment). A list of kinds names the kinds that
+existed when it was written and goes stale with the next kind that has a
+request as its subject; the subject is what all of them share.
+
+**Rejected alternatives:**
+- A list of kinds, as before the change (`request_created` and
+  `request_answered`): the request's forward, claim and withdrawal carry
+  the same title and summary and stayed as written.
+- Request events that no longer carry title and summary (the second
+  option the card tsk-6pmgb4fzvgyj names): a change of what every reader of
+  a request event gets (§7), for every request, and the events already
+  written would still need replacing.
 
 ## A series keeps its schedule in the old policy's shape, and the upgrade writes its own event
 

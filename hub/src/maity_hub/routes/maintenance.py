@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Connection, or_, select, update
 
 from maity_hub import clock, events, maintenance, paging
@@ -15,6 +15,7 @@ from maity_hub import tables as t
 from maity_hub.admin import require_instance_admin
 from maity_hub.deps import HumanCaller, engine_of
 from maity_hub.errors import ApiError, invalid
+from maity_hub.models import InRange
 from maity_hub.views import ts
 
 router = APIRouter()
@@ -25,9 +26,10 @@ PAGE_DEFAULT, PAGE_MAX = 50, 200
 class WindowBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # The contract's name; `from` is a keyword in Python.
-    from_: AwareDatetime = Field(alias="from")
-    until: AwareDatetime
+    # The contract's name; `from` is a keyword in Python. The range only (`out_of_range`): the
+    # text is read as pydantic reads it, as before.
+    from_: InRange = Field(alias="from")
+    until: InRange
     text: str
 
 
@@ -60,11 +62,15 @@ def put_window(request: Request, caller: HumanCaller, body: WindowBody) -> JSONR
     text = body.text.strip()
     with events.transaction(engine_of(request)) as conn:
         _admin(conn, caller)
-        row = maintenance.current(conn)
-        errors = maintenance.check({"from": body.from_, "until": body.until, "text": text}, row)
+        # One time and one read of the window for the check and the write: a running window
+        # that ends between two reads would pass the check as running and be written as new.
+        now = clock.now()
+        row = maintenance.current(conn, now)
+        fields = {"from": body.from_, "until": body.until, "text": text}
+        errors = maintenance.check(fields, row, now)
         if errors:
             raise invalid(errors)
-        saved = maintenance.put(conn, body.from_, body.until, text, caller.principal_id)
+        saved = maintenance.put(conn, row, body.from_, body.until, text, caller.principal_id, now)
         return JSONResponse({"window": maintenance.view(saved, admin=True)})
 
 

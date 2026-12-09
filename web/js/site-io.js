@@ -24,7 +24,6 @@ window.Maity = window.Maity || {};
   const KEYS = ["format", "landing", "legal", "sign_in", "sign_up", "registration"];
   // The landing part takes what the landing editor imports.
   const LANDING_KEYS = ["enabled", "default_language", "pages", "footer", "variants", "campaigns"];
-  const LANG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
   const { isObject, refusalWords } = M.jsonIo;
   // Getters: the words are the catalog's when said.
   const PAGE_WORDS = { get imprint() { return M.t("site.page.imprint"); }, get privacy() { return M.t("site.page.privacy"); }, get terms() { return M.t("site.page.terms"); } };
@@ -101,8 +100,8 @@ window.Maity = window.Maity || {};
     const steps = [], changed = [], words = [];
     for (const page of PAGES.filter((p) => Object.hasOwn(d, p))) {
       const langs = isObject(d[page]) ? d[page].languages : null;
-      const tags = isObject(langs) ? Object.keys(langs) : [];
-      if (!tags.length || tags.length > 10 || !tags.every((t) => LANG.test(t) && isObject(langs[t]) && typeof langs[t].title === "string" && typeof langs[t].markdown === "string")) {
+      // The shape a legal page's own import takes (js/landing.js), the language tag's pattern with it.
+      if (!M.legal.shapeOk(langs)) {
         return { state: "refused", words: M.t("site.refused.legal_page", { page: PAGE_WORDS[page] }) };
       }
       if (now.legal[page] && same(langs, now.legal[page].languages)) continue;
@@ -147,7 +146,7 @@ window.Maity = window.Maity || {};
     if (!changed.length) return states;
     try { await M.api.post(AUTH_PAGES + "/check", next); }
     catch (err) {
-      const fields = (err.code === "invalid" && err.details && err.details.fields) || {};
+      const fields = M.dom.invalidFields(err) || {};
       const hit = (p) => Object.entries(fields).filter(([f]) => f.startsWith("pages." + p + "."));
       const any = held.some((p) => hit(p).length);
       held.forEach((p) => {
@@ -220,8 +219,7 @@ window.Maity = window.Maity || {};
           }
         }
         now = await readNow().catch(() => now);
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("site.saved_all", { parts: M.fmt.list(saved) })));
+        status.ok(M.t("site.saved_all", { parts: M.fmt.list(saved) }));
         clear(overview);
       });
       append(clear(overview), list, h("ul", { class: "site-parts" }, ["landing", "legal", "sign_in", "sign_up", "registration"].map((k) => h("li", { class: "site-part site-" + parts[k].state, "data-part": k },
@@ -258,8 +256,7 @@ window.Maity = window.Maity || {};
           rows = Object.entries(answer.values).map(([name, value]) => ({ name, value }));
           draw();
           clear(overview);
-          said.done();
-          append(said.el, h("span", { class: "ok" }, M.t("site.values.saved")));
+          said.ok(M.t("site.values.saved"));
         } catch (err) {
           said.fail(M.t("site.values.not_saved"), { message: err.code === "cancelled" ? M.t("site.cancelled") : refusalWords(err) });
         }

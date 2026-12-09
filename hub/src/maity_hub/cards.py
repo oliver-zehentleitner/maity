@@ -621,6 +621,19 @@ def area_owner(conn: Connection, project_id: str, area: str | None) -> int | Non
     return best[1] if best else None
 
 
+def routed_owner(conn: Connection, project_id: str, area: str | None) -> int | None:
+    """Whom area routing assigns a new card (§6.2): the narrowest area's owner when that
+    owner is an agent, else nobody. A human owner leaves the card unassigned and routing
+    does not go on to a wider area; it stays the card's `area_owner` for the audience."""
+    owner = area_owner(conn, project_id, area)
+    if owner is None:
+        return None
+    agent = conn.execute(
+        select(t.membership.c.agent_id).where(t.membership.c.id == owner)
+    ).scalar_one()
+    return owner if agent is not None else None
+
+
 def _contains(owned: str, area: str) -> bool:
     if owned == "/":
         return True

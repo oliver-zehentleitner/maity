@@ -9,7 +9,7 @@ window.Maity = window.Maity || {};
 
 (function (M) {
   const { h, append, clear } = M.dom;
-  const PASSWORD_MIN = 12;
+  const { PASSWORD_MIN } = M.dom;
   // What was entered so far: choosing the page's language draws the form again in it.
   // The passwords are not kept: the person types them again, nothing holds them outside the fields.
   let kept = { address: "", language: null };
@@ -35,37 +35,32 @@ window.Maity = window.Maity || {};
     handed = found;
     return found;
   }
-  // The bar of a page without a project: the lockup and the theme. It stands where the frame
-  // (js/site-chrome.js) cannot be read; the page's h1 is its form's heading.
-  function bar(header) {
-    append(clear(header), h("div", { class: "bar" }, M.brandTitle ? M.brandTitle(undefined, "div") : null,
-      M.api.source === "fixtures" ? h("span", { class: "source" }, M.t("header.fixtures")) : null, M.themeMenu ? M.themeMenu() : null));
-  }
 
   async function register(main, header, next) {
     if (!drawnBox || main.querySelector("article.register") !== drawnBox) handed = null;
     // Signed in, there is nothing to register: on to next, or the start.
     const session = await M.api.get("/auth/session").then(() => true, () => false);
     if (session) { M.route.go(next || "/all", { replace: true }); return; }
-    bar(header);
+    M.authPages.bar(header);
     document.title = M.t("register.title") + " · Maity";
     const box = h("article", { class: "register" });
     drawnBox = box;
     // The legal pages that are set, under the form (§16.7.1), until the frame's footer names them.
-    const legal = M.legal ? M.legal.links() : null;
+    const legal = M.legal.links();
     // The panel beside the form: the art alone until the pitch is asked for (below).
     const page = M.authPages.door(null, [box, legal]);
     const panel = (next) => { page.replaceChild(next, page.firstChild); };
     append(clear(main), page);
-    M.siteChrome.enter("/register", () => { if (legal) legal.remove(); });
+    M.siteChrome.enter("/register", () => { legal.remove(); });
     const signIn = next ? "/login?next=" + encodeURIComponent(next) : "/login";
     // Where the visitor came from (§16.7.2): the landing page's link carries
     // ?v=<variant>&c=<code>; sent as origin, the hub keeps only what it knows.
     const query = M.route.current().query;
     const v = query.get("v"), c = query.get("c");
     const origin = {};
-    if (v && (v === "default" || /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(v))) origin.variant = v;
-    if (c && /^[a-z0-9-]{1,40}$/.test(c)) origin.campaign = c;
+    // The patterns are the landing editor's (js/landing.js), read here when the page is drawn.
+    if (v && (v === "default" || M.landing.SLUG.test(v))) origin.variant = v;
+    if (c && M.landing.CODE.test(c)) origin.campaign = c;
     // May this person register here? The instance's mode (§2.6.1), or an
     // address-bound invitation that admits (§3.4) when they come from one.
     let methods = null;
@@ -178,8 +173,8 @@ window.Maity = window.Maity || {};
     if (d.reason === "registration_closed") return { message: M.t("register.refused.closed") };
     // Per source an hour, the instance's breaker a minute (§2.7.3): no promise of either.
     if (err.code === "rate_limited") return { message: M.t("register.refused.rate_limited") };
-    if (d.fields) return { message: Object.entries(d.fields).map(([f, r]) => f + ": " + r).join("; ") };
-    return err;
+    const refused = M.fieldRefusal(err, { anyCode: true });
+    return refused ? { message: refused.message } : err;
   }
 
   M.register = { page: register };

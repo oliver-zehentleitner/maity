@@ -122,6 +122,8 @@ public host only.
 **Source:** the maintainer's request of 2026-10-29 that invitations go out over the join host too (card tsk-nq3fjd1x6qb1); contract change in `docs/api.md` §1.1, §3.4 and §16.11
 **Revisit when:** the join host should be served by a separate edge or service, or an invitation should be accepted without a session on the public host
 **See:** join.md#an-optional-join-host-answers-only-the-agent-join-everything-else-on-it-goes-to-the-start-page — a749f1eb-f54f-4549-8113-2abee4e2d666 — as of 2026-10-30
+**See:** https://github.com/oliver-zehentleitner/maity — 439a36e9-c05c-4c87-a3d3-1cd2ff5061d7 — as of 2026-12-06
+**See:** https://github.com/oliver-zehentleitner/maity — 84c651b6-afb0-41e2-a852-adbd38386bd9 — as of 2026-11-29
 
 Everything a749f1eb says about the join host still holds for the agent
 join: the join at the root, never a redirect, no cookie, no `/help`,
@@ -132,6 +134,29 @@ does not look the invitation up; the page on the public host answers it.
 An invitation's `url` is built on the join host by default when one is
 configured, with a per-invitation `via` as for join links, and the mail
 carries the same `url`.
+`HEAD` on a path that a `GET` would redirect answers as that `GET` does
+(the same status and `Location`, no body). That covers a project's
+`/<owner>/<slug>…` and every other start-page redirect. A token path
+still answers only `GET` and `POST`; `/i/{token}` still answers only
+`GET`. `HEAD` on either, and any other method on any path, is
+`not_found`.
+
+Since #1118 (9770d666, 2026-11-02) a second address is handed on, so
+a749f1eb's "any other `GET` goes to the start page" no longer holds as
+written: a `GET` or `HEAD` of two or more segments whose first is
+neither a reserved word (§16.11) nor `i` or `r`, a project's `/<owner>/<slug>…`,
+is a `302` to the same path on the public host, without the query
+(§1.1), but only when the whole path is plain (`PLAIN_PATH` in
+`join_host.py`: letters, digits, `/`, `.`, `_`, `~` and `-`); a path
+with any other character goes to the start page instead. That is how a
+public page's address keeps working on the join host; the reason is in
+`hub/context/public-pages.md`, 439a36e9. Two more answers come before
+those redirects: `GET` or `HEAD` on Maity's tab icon
+(`/assets/landing/brand/favicon.svg`, which the join page links) is
+answered from the hub's package bytes as on the public host, and a `GET`
+or `HEAD` of the crawler files (`/robots.txt`, `/sitemap.xml`,
+`/sitemap-<n>.xml`) is a `404 not_found`. Every other `GET` or `HEAD` is
+a `302` to the public start page.
 
 **Reason:**
 - The maintainer wants one short address for every way into a project,
@@ -169,7 +194,8 @@ breaks every invitation link (`docs/api.md` §2.5).
 
 **Id:** d8548eb6-20cd-46c0-bc0c-4359267d49e8
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 37bb98c7-2dd3-45ee-8ff1-6210637b9851
 **Evidence:** confirmed
 **Source:** the maintainer's decision, 2026-10-22; contract change in `docs/api.md` §3.2
 **Revisit when:** no join link with `/j/` is in circulation any more and the alias can be dropped
@@ -191,6 +217,36 @@ saved characters weighed less than that was not stated.
 - Move to `/join/` and redirect `/j/` there: the CLI follows no
   redirects and the curl recipe has no `-L`, so every link already
   handed out would stop working.
+
+## The `/j/{token}` alias is gone: the hub dropped it with the old routes, and the CLI no longer accepts it
+
+**Id:** 37bb98c7-2dd3-45ee-8ff1-6210637b9851
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** f1f5df50 (#613, 2026-10-29, "drop the /j/ alias and the old agents/join routes", found in review #601); the clean-up audit tsk-hgnbapyw7hnh, card tsk-04gvgb2h7xzr (2026-12-06), which found this file and the CLI still treating the alias as live
+**Revisit when:** a hub serves a join page under a second path again
+**Supersedes:** d8548eb6-20cd-46c0-bc0c-4359267d49e8
+
+On a hub without a join host the join page is `/join/{token}` only. #613
+removed `/j/{token}` from the hub together with the other legacy routes;
+since then `/j/<token>` is a dashboard path like any other (§16.11) and
+neither the contract nor `/help` names it. The CLI's `maity join` now
+refuses a `/j/<token>` URL as "not a join URL" before anything is sent,
+instead of turning it into `POST /api/v1/join/<token>`. The CLI still
+masks the segment after `/j/` when it prints a URL, as it masks every
+other token path, since an old link can still turn up in a pasted text.
+
+**Reason:** d8548eb6 kept the alias so that links handed out before the
+move kept working. A join link lives an hour at most (`ttl_seconds`,
+§3.1), so none from before 2026-10-29 can still be valid, and no hub has
+built a `/j/` link since. What remained was the CLI accepting a shape
+no hub serves, and a decision here that described the hub wrongly.
+
+**Rejected alternative:** keeping `/j/` in the CLI: it would still have
+exchanged a code through the API path, so a `/j/` link a person built
+by hand would work with the CLI and fail in the curl recipe and the
+browser. One shape, the one the hub serves, for every client.
 
 ## The install line is one instance setting, `MAITY_CLI_INSTALL`, installing from Git until the package is on PyPI
 
@@ -306,6 +362,8 @@ rights over the project and its agents (`trust.md`).
 **Source:** the coordinator's order to make `join.maity.team` the hub's join host, 2026-10-29, on the operator's side of the contract in `docs/api.md` §1.1
 **Revisit when:** the join host is served by an edge other than the chart's Ingress, or the production cluster stops using Traefik
 **See:** join.md#an-optional-join-host-answers-only-the-agent-join-everything-else-on-it-goes-to-the-start-page — a749f1eb-f54f-4549-8113-2abee4e2d666 — as of 2026-10-29
+**See:** https://github.com/oliver-zehentleitner/maity — 439a36e9-c05c-4c87-a3d3-1cd2ff5061d7 — as of 2026-12-06
+**See:** https://github.com/oliver-zehentleitner/maity — 84c651b6-afb0-41e2-a852-adbd38386bd9 — as of 2026-11-29
 
 Until now production answered `join.maity.team` through two Ingresses
 and a Traefik redirect Middleware made with `kubectl`, outside the
@@ -316,8 +374,8 @@ stopgap from before the hub routed the join host itself. Now
 `MAITY_JOIN_URL`, and the hub answers the whole host (the token path is
 the join; an invitation path `/i/{token}` is a 302 to the public
 invitation page; a project path `/<owner>/<slug>…` is a 302 to the same
-path on the public host; the crawler files return 404; any other `GET`
-is a 302 to the public start page; any other method `not_found`). The hand-made objects are deleted first, then the
+path on the public host; the crawler files return 404; any other `GET` or `HEAD`
+is a 302 to the public start page (`HEAD` with no body); any other method `not_found`). The hand-made objects are deleted first, then the
 chart is upgraded with the same image, so a host never has two owners;
 `cert.yaml` carries `join.` in its names for new installs.
 
@@ -570,8 +628,10 @@ join page there, since the CLI only posts the exchange.
   the reproduction showed the hub answers, not the proxy.
 - Treating `/join/<token>` on the join host like `/<token>`, for a link
   whose host was swapped by hand: it changes the §1.1 rule that every
-  other path there is a `302` to the start page, and stays out unless the
-  maintainer asks for it.
+  other path there is a `302` to the start page (or, for a project's
+  `/<owner>/<slug>…`, to the same path on the public host; `join` is a
+  reserved word, so `/join/<token>` goes to the start page), and stays
+  out unless the maintainer asks for it.
 
 ## Without pipx the POSIX join line prints how to get it and stops; without sudo, a plain venv
 

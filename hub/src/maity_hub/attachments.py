@@ -8,7 +8,6 @@ import hashlib
 import logging
 import math
 import re
-import threading
 import time
 import unicodedata
 from collections.abc import Sequence
@@ -21,7 +20,7 @@ from urllib.parse import quote
 from sqlalchemy import Connection, Engine, delete, func, select, update
 from sqlalchemy.exc import NoResultFound
 
-from maity_hub import attachment_store, clock, events, worker_runs
+from maity_hub import attachment_store, clock, events, image_tools, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.config import Settings
@@ -30,7 +29,6 @@ from maity_hub.policy import CLOSED_STATES
 from maity_hub.ratelimit import Limiter, Mark
 from maity_hub.views import principal_ids, ts
 
-FILE_CAP = 10 * 1024 * 1024  # per file, before re-encoding
 PENDING_COUNT = 20  # pending uploads per membership ...
 PENDING_BYTES = 100 * 1024 * 1024  # ... and their bytes
 PENDING_FOR = timedelta(hours=24)  # a pending upload expires after this
@@ -41,31 +39,9 @@ RATE_UNIT = 64 * 1024  # the byte limiter counts in units of 64 KiB: 100 MiB is 
 UPLOADS = Limiter(RATE_UPLOADS, RATE_WINDOW, name="attachments.UPLOADS")
 VOLUME = Limiter(1600, RATE_WINDOW, name="attachments.VOLUME")
 
-IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 _TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$")
-# What a stored image is named by when it has no name: a GIF is stored as PNG.
-EXTENSION = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".png"}
 # Pending uploads show another member's admin these fields only (§8.7).
 HIDDEN = ("name", "type", "kind", "sha256", "width", "height")
-
-
-def sniff(data: bytes) -> str | None:
-    """An image's type by its magic bytes, never by its name or declared type."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return "image/gif"
-    return None
-
-
-def declared_type(header: str | None) -> str:
-    """The `Content-Type` as a bare lower-case `type/subtype`, `image/jpg` as JPEG."""
-    value = (header or "").split(";", 1)[0].strip().lower()
-    return "image/jpeg" if value == "image/jpg" else value
 
 
 def file_type(declared: str) -> str:
@@ -88,11 +64,13 @@ def clean_name(raw: str, *, image_type: str | None = None) -> str:
     name = unicodedata.normalize("NFC", raw).replace("/", "_").replace("\\", "_")
     name = "".join(c for c in name if unicodedata.category(c) not in ("Cc", "Cf") and c != ":")
     name = name.strip().lstrip(".").strip()
-    if image_type == "image/gif" and name:
+    stored = image_tools.STORED.get(image_type or "")
+    extension = stored.extension if stored is not None else ""
+    if image_type == image_tools.GIF and name:
         stem, dot, ext = name.rpartition(".")
-        name = (stem if dot and stem and ext.lower() == "gif" else name) + ".png"
+        name = (stem if dot and stem and ext.lower() == "gif" else name) + extension
     if name in ("", ".", ".."):
-        return "attachment" + EXTENSION.get(image_type or "", "")
+        return "attachment" + extension
     if _fits(name):
         return name
     stem, dot, ext = name.rpartition(".")
@@ -156,25 +134,15 @@ def check_rate(uploads_key: str, size: int) -> Charged:
     return charged
 
 
-def used(conn: Connection, project_id: str) -> int:
-    """Bytes stored by a project: every attachment not deleted, pending ones included."""
-    total = conn.execute(
-        select(func.coalesce(func.sum(t.attachment.c.size), 0)).where(
-            t.attachment.c.project_id == project_id, t.attachment.c.deleted_at.is_(None)
-        )
-    ).scalar()
-    return int(total or 0)
-
-
-def used_total(conn: Connection) -> int:
-    """Bytes stored by the whole instance (§16.5 `max_attachment_storage`), counted as `used`
-    counts one project's."""
-    total = conn.execute(
-        select(func.coalesce(func.sum(t.attachment.c.size), 0)).where(
-            t.attachment.c.deleted_at.is_(None)
-        )
-    ).scalar()
-    return int(total or 0)
+def used(conn: Connection, project_id: str | None = None) -> int:
+    """Bytes stored by a project: every attachment not deleted, pending ones included; with
+    no project, by the whole instance (§16.5 `max_attachment_storage`), counted the same way."""
+    query = select(func.coalesce(func.sum(t.attachment.c.size), 0)).where(
+        t.attachment.c.deleted_at.is_(None)
+    )
+    if project_id is not None:
+        query = query.where(t.attachment.c.project_id == project_id)
+    return int(conn.execute(query).scalar() or 0)
 
 
 def pending_of(conn: Connection, membership_id: int) -> tuple[int, int]:
@@ -239,7 +207,8 @@ def message_readable(conn: Connection, mine: Any, seq: int) -> bool:
             return False
     seen = reader_row(mine)
     hidden = events.hidden_redactions(conn, [row], seen)
-    return events.readable_by(row, seen, mine.principal_id, hidden)
+    carried = bool(getattr(mine, "bridged", False))  # a bridge's read for an agent (§2.3)
+    return events.readable_by(row, seen, mine.principal_id, hidden, carried=carried)
 
 
 def readable(conn: Connection, mine: Membership, row: Any) -> bool:
@@ -338,11 +307,7 @@ def bind(
     if not ids:
         return []
     if not attachment_store.configured(settings):
-        raise ApiError(
-            409,
-            "attachments_not_configured",
-            "this hub has no attachment store: the operator sets MAITY_ATTACHMENT_DIR",
-        )
+        raise attachment_store.not_configured()
     if mine.project.state in CLOSED_STATES:
         raise ApiError(409, "project_closed", f"the project is {mine.project.state}")
     if len(ids) > MESSAGE_MAX:
@@ -600,36 +565,26 @@ def sweep(
     return done
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs the sweep in the background, one thread per process, when a store is set."""
 
+    claim_name, thread_name, logger = "attachments", "maity-attachments", log
+    failed = "the attachment sweep failed"
+    pass_stop = True
+
     def __init__(self, engine: Engine, store: attachment_store.BlobStore) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.store = store
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-attachments", daemon=True)
-        self._thread.start()
+    def every(self) -> float:
+        return SWEEP_EVERY  # read at every tick, as before: tests set it on a running worker
 
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(SWEEP_EVERY):
-            try:
-                with worker_runs.claim(self.engine, "attachments", SWEEP_EVERY, self._stop) as held:
-                    if held is not None:
-                        done = sweep(self.engine, self.store, held)
-                        # One line per pass, also when nothing went: the proof the sweep runs.
-                        log.info(
-                            "the attachment sweep removed %d expired, %d tombstoned, %d orphans",
-                            done["expired"],
-                            done["tombstoned"],
-                            done["orphans"],
-                        )
-            except Exception:
-                log.exception("the attachment sweep failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        done = sweep(self.engine, self.store, held)
+        # One line per pass, also when nothing went: the proof the sweep runs.
+        log.info(
+            "the attachment sweep removed %d expired, %d tombstoned, %d orphans",
+            done["expired"],
+            done["tombstoned"],
+            done["orphans"],
+        )

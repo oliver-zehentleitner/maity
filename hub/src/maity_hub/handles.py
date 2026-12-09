@@ -2,10 +2,15 @@
 
 A human, an organisation or an agent profile has a fixed id and a handle that can change; a
 handle given up stays with the id as an alias, which nobody else can take. A handle is unique
-among all humans and organisations, and among the live profiles of one owner (§6.3). Every path
-that gives a handle (registration, the operator's `owner create`, `POST /agents`, a join, a
-placement) asks `ensure_free` under the handle's lock; a rename is `rename`.
-The words nobody may take are `paths.handle_reserved`, which each of those paths asks too.
+among all humans and organisations, and among the live profiles of one owner (§6.3). An
+organisation's creation and a new agent profile (`POST /agents`, a join, a pickup:
+`routes.agents.create_profile`) ask `ensure_free`, which takes the handle's lock; registration
+takes the lock itself and asks `refusal`, the same answer collected per field; a rename is
+`rename`. Two paths keep their own reading under
+the same lock (`lock`, then `holder`): the operator's `owner create`, which is not held to the
+length nor to the instance's names (§11.4) and answers on the console, and a placement, which
+tells a placement's reservation apart in its answer (§15.5). The words nobody may take are
+`paths.handle_reserved`, which each of those paths asks too.
 
 The lock is a row per (scope, handle) in `handle_lock`, taken after the renamed id's own row: two
 claims of one handle in one scope run one after the other, and the second sees the first's
@@ -22,14 +27,17 @@ from typing import Any
 from sqlalchemy import Connection, delete, func, insert, select, true, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import clock, mentions, namespace, paths
+from maity_hub import clock, db, mentions, namespace, paths, ratelimit
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.models import HANDLE_PATTERN
 
 RENAME_LIMIT = 3
 RENAME_WINDOW = timedelta(hours=24)
 HUMANS = "human"  # the scope of every human's handle
-FORMAT = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}$")
+# The handle's syntax, compiled once for every module that checks one (§6.24); the request
+# models check the same pattern (`models.HANDLE_PATTERN`).
+FORMAT = re.compile(HANDLE_PATTERN)
 # MAITY_FORGE_INSTANCE_NAMESPACES (§11.4), set when the hub starts: a listed name nobody carries
 # is held for the operator, so that nobody else can register it and be read with its token.
 _instance_names: frozenset[str] = frozenset()
@@ -128,16 +136,7 @@ def org_id_of(conn: Connection, handle: str) -> str | None:
 
 def lock(conn: Connection, scope: str, handle: str) -> None:
     """Take the lock of `handle` in `scope`, making its row first when there is none."""
-    try:
-        with conn.begin_nested():
-            conn.execute(insert(t.handle_lock).values(scope=scope, handle=handle))
-    except IntegrityError:
-        pass  # there already
-    conn.execute(
-        select(t.handle_lock.c.handle)
-        .where(t.handle_lock.c.scope == scope, t.handle_lock.c.handle == handle)
-        .with_for_update()
-    ).first()
+    db.ensure_row(conn, t.handle_lock, {"scope": scope, "handle": handle})
 
 
 def holder(conn: Connection, scope: str, handle: str) -> str | None:
@@ -211,17 +210,47 @@ def ensure_free(
     the handle's lock first, so the answer holds until the transaction ends. `exclude`: the id
     that may have it (itself). `own_alias`: the handle is already that id's alias, so a
     reservation kept from new claims alone does not refuse taking it back (§6.24)."""
+    if _reserved(conn, owner_id, handle, own_alias=own_alias):
+        raise invalid({field: "reserved"})
     scope = scope_of(owner_id)
+    lock(conn, scope, handle)
+    if _taken(conn, scope, handle, exclude):
+        raise invalid({field: "taken"})
+
+
+def refusal(
+    conn: Connection,
+    owner_id: str | None,
+    handle: str,
+    *,
+    exclude: str | None = None,
+    own_alias: bool = False,
+) -> str | None:
+    """`ensure_free`'s answer without raising and without the lock: `reserved`, `taken`, or
+    None when the handle is free. For a path that collects its errors per field and has taken
+    the handle's lock itself when the answer must hold (registration, §2.7.4: before the
+    check, a reserved handle included)."""
+    if _reserved(conn, owner_id, handle, own_alias=own_alias):
+        return "reserved"
+    if _taken(conn, scope_of(owner_id), handle, exclude):
+        return "taken"
+    return None
+
+
+def _reserved(conn: Connection, owner_id: str | None, handle: str, *, own_alias: bool) -> bool:
+    """A word nobody may take (§16.11), or a human's or organisation's handle held for the
+    operator (§11.4)."""
     if paths.handle_reserved(handle, of_agent=owner_id is not None) and not (
         own_alias and _only_kept_from_new_claims(handle)
     ):
-        raise invalid({field: "reserved"})
-    if owner_id is None and held_for_instance(conn, handle):
-        raise invalid({field: "reserved"})
-    lock(conn, scope, handle)
+        return True
+    return owner_id is None and held_for_instance(conn, handle)
+
+
+def _taken(conn: Connection, scope: str, handle: str, exclude: str | None) -> bool:
+    """Another id than `exclude` has `handle` in `scope`."""
     taken = holder(conn, scope, handle)
-    if taken is not None and taken != exclude:
-        raise invalid({field: "taken"})
+    return taken is not None and taken != exclude
 
 
 def retire(conn: Connection, agent_id: str) -> None:
@@ -285,9 +314,7 @@ def rename(
         .scalars()
         .all()
     )
-    if len(recent) >= RENAME_LIMIT:
-        wait = recent[len(recent) - RENAME_LIMIT] + RENAME_WINDOW - now
-        raise rate_limited(max(1, int(wait.total_seconds()) + 1))
+    ratelimit.refuse_if_full(recent, RENAME_LIMIT, RENAME_WINDOW, now)
     name = "org_id" if org else "human_id" if owner_id is None else "agent_id"
     column = t.handle_alias.c[name]
     if back:

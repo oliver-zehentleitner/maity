@@ -19,6 +19,7 @@ from maity_runner import cli as runner_cli
 from maity_runner.asuser import RUNNER, AsUser
 
 from maity import cli, state
+from maity import session as session_module
 from maity.runner import internal
 
 MINIMAL = """\
@@ -197,19 +198,63 @@ def test_required_keys() -> None:
     assert "harness: required" in found
 
 
-@pytest.mark.parametrize(
-    ("given", "normal"),
-    [
-        ("https://GitHub.com/o/n.git", "github.com/o/n"),
-        ("https://github.com/o/n/", "github.com/o/n"),
-        ("http://user@Git.Example:8443/o/n.git/", "git.example:8443/o/n"),
-        ("github.com/o/n", "github.com/o/n"),
-        ("github.com/O/N", "github.com/O/N"),
-        ("github.com/o/*", "github.com/o/*"),
-    ],
-)
-def test_normalise_repository(given: str, normal: str) -> None:
-    assert config.normalise_repository(given) == normal
+# Repository entries in any form `maity.repourl` reads (tests/test_repourl.py has the table).
+REPOSITORIES = """\
+[hub]
+url = "https://hub.example"
+state_dir = "/srv/state"
+
+[limits]
+projects = ["oliver/maity"]
+repositories = {repositories}
+
+[harness.stub]
+{extra}
+"""
+
+
+def _parse(repositories: str, extra: str = "") -> config.Config:
+    text = REPOSITORIES.format(repositories=repositories, extra=extra)
+    return config.parse(tomllib.loads(text), Path("runner.toml"))
+
+
+def _problems(repositories: str, extra: str = "") -> list[str]:
+    with pytest.raises(config.ConfigError) as info:
+        _parse(repositories, extra)
+    return info.value.problems
+
+
+def test_the_scp_form_is_a_config_entry_normalised_to_host_owner_name() -> None:
+    cfg = _parse(
+        '["git@github.com:o/n.git", "git@GitHub.com:team/*"]',
+        '\n[repositories."git@github.com:o/n.git"]\nallow = ["make test"]\n',
+    )
+    assert cfg.limits.repositories == ("github.com/o/n", "github.com/team/*")
+    assert list(cfg.repositories) == ["github.com/o/n"]
+    assert config.repository_allowed("https://github.com/o/n", cfg.limits.repositories)
+    assert config.repository_allowed("https://github.com/team/x", cfg.limits.repositories)
+    # The clone's gate is unchanged: the project's URL in scp form is still no URL to clone.
+    assert not config.repository_allowed("git@github.com:o/n", cfg.limits.repositories)
+
+
+def test_a_port_is_another_repository() -> None:
+    cfg = _parse('["gitlab.example:2222/o/n"]')
+    assert config.repository_allowed("ssh://git@gitlab.example:2222/o/n", cfg.limits.repositories)
+    assert not config.repository_allowed("https://gitlab.example/o/n", cfg.limits.repositories)
+
+
+def test_a_malformed_entry_is_refused_with_what_is_wrong() -> None:
+    (found,) = _problems('["github.com/o", "github.com/o/n"]')
+    assert found == (
+        "limits.repositories: expected host/owner/name or host/owner/* (no other wildcard): "
+        "'github.com/o' (expected owner/name after the host, found 1 path segment(s))"
+    )
+    (found,) = _problems('["github.com/o/n"]', '\n[repositories."github.com/o/*"]\n')
+    assert found == "repositories.github.com/o/*: expected host/owner/name: no wildcard here"
+    (found,) = _problems('["github.com/o/n"]', '\n[repositories."github.com/o/.."]\n')
+    assert (
+        found == "repositories.github.com/o/..: expected host/owner/name: '..' is no owner or name"
+    )
 
 
 def test_repositories_are_normalised_and_matched_alike() -> None:
@@ -465,7 +510,7 @@ def test_pair_refuses_a_hub_url_off_the_pair_host(
 ) -> None:
     fake.hub_header = "https://evil.example"
     code = runner_cli.main(["pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
-    assert code == cli.EXIT_ERROR
+    assert code == session_module.EXIT_ERROR
     assert "nothing was stored" in capsys.readouterr().err
     assert not (home / ".config").exists() and not (home / ".local").exists()
 
@@ -500,7 +545,7 @@ def test_pair_refuses_a_configuration_for_another_hub(
     code = runner_cli.main(
         ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     assert "--config" in capsys.readouterr().err
     assert not fake.pair_used
 
@@ -514,19 +559,19 @@ def test_pair_refuses_an_existing_credential(
     code = runner_cli.main(
         ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     assert not fake.pair_used
 
 
 def test_wrong_code_writes_nothing(home: Path, fake: fakehub.FakeHub) -> None:
     code = runner_cli.main(["pair", pair_url(fake), "--code", "AAAA-BBBB-CCCC"])
-    assert code == cli.EXIT_ERROR
+    assert code == session_module.EXIT_ERROR
     assert not (home / ".config").exists()
     assert not (home / ".local").exists()
 
 
 @pytest.mark.parametrize(
-    "url", ["https://h/r/", "https://h/j/abc", "https://h/r/a/b", "https://h/api/v1/join/a"]
+    "url", ["https://h/r/", "https://h/join/abc", "https://h/r/a/b", "https://h/api/v1/join/a"]
 )
 def test_pair_token_refuses(url: str) -> None:
     from maity import hub
@@ -543,7 +588,10 @@ def test_pair_token_accepts_both_forms() -> None:
 
 
 def test_pair_refuses_plain_http_off_loopback(home: Path) -> None:
-    assert runner_cli.main(["pair", "http://hub.example/r/x", "--code", "c"]) == cli.EXIT_ERROR
+    assert (
+        runner_cli.main(["pair", "http://hub.example/r/x", "--code", "c"])
+        == session_module.EXIT_ERROR
+    )
 
 
 def test_pair_accepts_a_config_directory_the_operator_made(
@@ -566,7 +614,7 @@ def test_pair_refuses_a_loose_state_dir_before_sending(
     code = runner_cli.main(
         ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     err = capsys.readouterr().err
     assert "chmod 700" in err and "revoke the runner" in err and "session" not in err
     assert not fake.pair_used
@@ -586,7 +634,7 @@ def test_pair_refuses_a_state_dir_it_cannot_create(
         )
     finally:
         locked.chmod(0o700)
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     assert not fake.pair_used
 
 
@@ -600,7 +648,7 @@ def test_a_config_that_cannot_be_written_keeps_the_credential(
 
     monkeypatch.setattr(state, "write_file", fail)
     code = runner_cli.main(["pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
-    assert code == cli.EXIT_ERROR
+    assert code == session_module.EXIT_ERROR
     credential = home / ".local" / "state" / "maity-runner" / "credential"
     assert credential.read_text() == fakehub.RUNNER_CREDENTIAL
     err = capsys.readouterr().err
@@ -2394,7 +2442,7 @@ def test_the_runner_commands_are_refused_in_a_placed_session(
     monkeypatch.setenv("MAITY_PLACEMENT", placement)
     called: list[str] = []
     monkeypatch.setattr("maity.runner.scratchop.run", lambda *a: called.append("scratchop"))
-    assert cli.main(["runner", *argv]) == cli.EXIT_REFUSED
+    assert cli.main(["runner", *argv]) == session_module.EXIT_REFUSED
     assert "does not run for a placed agent" in capsys.readouterr().err
     assert called == []
 
@@ -2416,7 +2464,7 @@ def test_maity_runner_is_refused_in_a_placed_session(
 
     for name in ("cmd_check", "cmd_status", "cmd_serve"):
         monkeypatch.setattr(commands, name, reached)
-    assert runner_cli.main(argv) == cli.EXIT_REFUSED
+    assert runner_cli.main(argv) == session_module.EXIT_REFUSED
     assert "does not run for a placed agent" in capsys.readouterr().err
     assert called == []
 
@@ -2429,7 +2477,7 @@ def test_the_operator_commands_through_maity_name_the_runner_package(
     arguments, and `serve` exits 78, which the runner's unit does not restart."""
     monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     code = cli.main(["runner", name, "--config", "/etc/maity-runner/runner.toml", "x"])
-    assert code == (78 if name == "serve" else cli.EXIT_REFUSED)
+    assert code == (78 if name == "serve" else session_module.EXIT_REFUSED)
     err = capsys.readouterr().err
     assert "moved to the maity-runner package" in err
     assert "pipx install maity-runner" in err and f"maity-runner {name}" in err
@@ -2473,7 +2521,7 @@ def test_only_what_runs_in_a_placed_session_gets_past_the_refusal(
     if name in internal.IN_SESSION:
         assert code == 0 and reached == [f"maity.runner.{name}"]
     else:
-        assert code == cli.EXIT_REFUSED and reached == []
+        assert code == session_module.EXIT_REFUSED and reached == []
         assert "for a placed agent" in capsys.readouterr().err
 
 
@@ -2660,7 +2708,7 @@ def test_an_in_session_command_takes_only_the_file_the_runner_wrote_for_it(
     else:
         monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     reached = _reaching(monkeypatch)
-    assert cli.main(["runner", *_in_session_argv(name, str(target))]) == cli.EXIT_REFUSED
+    assert cli.main(["runner", *_in_session_argv(name, str(target))]) == session_module.EXIT_REFUSED
     assert "only the file the runner wrote for it" in capsys.readouterr().err
     assert reached == []
 
@@ -2752,7 +2800,7 @@ def test_runner_is_refused_anywhere_but_first(
         assert "invalid choice" in capsys.readouterr().err
     else:
         assert FIRST_ONLY in capsys.readouterr().err
-    assert code == cli.EXIT_USAGE
+    assert code == session_module.EXIT_USAGE
     assert reached == []
 
 
@@ -2769,7 +2817,10 @@ def test_another_command_after_a_global_option_is_not_taken_for_runner(
 ) -> None:
     """Only the `runner` group is held to the first argument; `--for` before another
     command keeps its own handling (tests/test_bridge_for.py covers those commands)."""
-    assert cli.main(["--for", "x", "join", "https://x/j/t", "--code", "c"]) == cli.EXIT_USAGE
+    assert (
+        cli.main(["--for", "x", "join", "https://x/join/t", "--code", "c"])
+        == session_module.EXIT_USAGE
+    )
     err = capsys.readouterr().err
     assert FIRST_ONLY not in err and "--for applies to project commands" in err
 

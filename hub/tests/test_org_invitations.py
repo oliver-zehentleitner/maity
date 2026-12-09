@@ -105,6 +105,56 @@ def test_an_invitation_reaches_the_human_as_a_personal_request_with_no_project(
     assert [m["id"] for m in owner.get("/orgs/oz-team/members").json()["items"]] == [owner.id]
 
 
+def test_the_invitations_request_is_filed_by_the_one_insert_of_a_request_between_humans(
+    make_client: ClientFactory, migrated: Engine, owner: flow.Human
+) -> None:
+    """`routes.requests.file_human_to_human`, which `file_to_human_outside` files through too:
+    the organisation's invitation stores no project and no `changed_via`, an unregistered
+    kind is refused before a row is written, and only the invited human answers
+    (`proposals.the_invitee`, shared with a project's invitation)."""
+    from maity_hub.routes.requests import file_human_to_human
+
+    org = make_org(owner)
+    guest = flow.human(make_client, migrated, "guest")
+    assert invite(owner, "guest").status_code == 202
+    [row] = [r for r in request_rows(migrated) if r.to_human == guest.id]
+    assert (row.project_id, row.org_id, row.changed_via, row.asked_by, row.asked_by_human) == (
+        None,
+        org["id"],
+        None,
+        None,
+        owner.id,
+    )
+    assert (row.to_kind, row.personal, row.status, row.proposal["kind"]) == (
+        "human",
+        True,
+        "open",
+        org_invitations.KIND,
+    )
+
+    def mine(human_id: str) -> Any:
+        return SimpleNamespace(row=SimpleNamespace(human_id=human_id))
+
+    with migrated.begin() as conn:
+        with pytest.raises(ValueError):
+            file_human_to_human(conn, guest.id, "T", "S", {"kind": "unheard"}, asked_by_human=None)
+        made = file_human_to_human(
+            conn,
+            guest.id,
+            "x" * (t.TITLE + 5),
+            "S",
+            row.proposal,
+            asked_by_human=owner.id,
+            org_id=org["id"],
+            via="cookie",
+        )
+        assert (made.title, made.changed_via, made.project_id) == ("x" * t.TITLE, "cookie", None)
+        assert proposals.the_invitee(conn, row, mine(guest.id)) is None
+        assert proposals.the_invitee(conn, row, mine(owner.id)) == "not_the_invitee"
+    # The refused kind wrote nothing: the invitation's request and the one made here.
+    assert len([r for r in request_rows(migrated) if r.to_human == guest.id]) == 2
+
+
 def test_go_makes_the_human_a_member_with_the_invited_role(
     make_client: ClientFactory, migrated: Engine, owner: flow.Human
 ) -> None:
@@ -196,6 +246,29 @@ def test_what_an_invitation_may_name_and_who_may_send_it(
     assert invite(stranger, "newbie").status_code == 404
     assert stranger.get(URL).status_code == 404
     assert len(owner.get(URL).json()["items"]) == 2
+
+
+def test_a_members_alias_is_a_member_too_and_a_non_members_alias_is_invited(
+    make_client: ClientFactory, migrated: Engine, owner: flow.Human
+) -> None:
+    """§6.26: a handle that is a member already, its current handle or an alias (§6.24), is
+    `invalid` / `member`; it was checked against current handles only, so an alias passed."""
+    _, people = team(make_client, migrated, owner)
+    renamed = people["member"].patch("/me", {"handle": "team-member-new"})
+    assert renamed.status_code == 200, renamed.text
+    outsider = flow.human(make_client, migrated, "outsider")
+    assert outsider.patch("/me", {"handle": "outsider-new"}).status_code == 200
+    for handle in ("team-member", "team-member-new"):
+        refused = invite(owner, handle)
+        assert refused.status_code == 400, (handle, refused.text)
+        assert refused.json()["error"]["details"]["fields"] == {"handle": "member"}
+    assert owner.get(URL).json() == {"items": []}
+    assert [r for r in request_rows(migrated) if r.org_id is not None] == []
+    # A non-member's alias is invited as before, the request filed to that person.
+    made = invite(owner, "outsider")
+    assert made.status_code == 202, made.text
+    assert made.json()["handle"] == "outsider"
+    assert len(requests_of(outsider)) == 1
 
 
 def test_an_owner_revokes_any_invitation_and_an_admin_those_for_member_and_admin(
@@ -381,7 +454,7 @@ def test_a_go_while_the_invitee_is_suspended_is_refused_and_the_request_stays_op
         )
     # The answerer as the route passes it: her password session, in good standing (§2.6.5).
     cookie = str(guest.client.cookies.get(SESSION))
-    answerer = SimpleNamespace(human_session=session_id_hash(cookie))
+    answerer = SimpleNamespace(human_session=session_id_hash(cookie), account_status="active")
     with pytest.raises(ApiError) as refused, migrated.begin() as conn:
         row = conn.execute(select(t.request).where(t.request.c.id == pending["id"])).one()
         proposals.settle(conn, row, "go", guest.id, None, answerer=answerer)

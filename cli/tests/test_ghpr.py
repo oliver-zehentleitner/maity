@@ -27,6 +27,8 @@ from maity_runner import supervisor
 from maity_runner.asuser import AsUser
 
 from maity import cli, clonecheck, ghpr, hub, inclone, state
+from maity import session as session_module
+from maity.commands import report
 
 REPOSITORY = "github.com/oliver-zehentleitner/maity"
 BRANCH = "agent-g/the-change"
@@ -103,7 +105,7 @@ def refused(argv: list[str], capsys: pytest.CaptureFixture[str]) -> str:
         code = cli.main(argv)
     except SystemExit as exc:  # argparse's own refusal of an option or command it lacks
         code = exc.code
-    assert code in (cli.EXIT_USAGE, cli.EXIT_REFUSED), code
+    assert code in (session_module.EXIT_USAGE, session_module.EXIT_REFUSED), code
     return capsys.readouterr().err
 
 
@@ -631,7 +633,7 @@ def test_list_refuses_an_answer_it_cannot_check_with_nothing_on_stdout(
     err = refused(["gh", "pr", "list"], capsys)
     assert "nothing listed" in err
     list_gh(placed, [LISTED[1], *answer] if isinstance(answer, list) else answer)
-    assert cli.main(["gh", "pr", "list", "--json"]) == cli.EXIT_REFUSED
+    assert cli.main(["gh", "pr", "list", "--json"]) == session_module.EXIT_REFUSED
     assert capsys.readouterr().out == ""
 
 
@@ -933,7 +935,7 @@ def test_list_prints_a_valid_branch_selector_refused_and_refuses_one_git_refuses
     for bad in ("version.", "a..b", "HEAD"):
         for json_flag in ([], ["--json"]):
             list_gh(placed, [LISTED[1], entry(headRefName=bad)])
-            assert cli.main(["gh", "pr", "list", *json_flag]) == cli.EXIT_REFUSED
+            assert cli.main(["gh", "pr", "list", *json_flag]) == session_module.EXIT_REFUSED
             seen = capsys.readouterr()
             assert seen.out == "" and "not a branch name; nothing listed" in seen.err
 
@@ -1061,7 +1063,7 @@ def test_a_recorded_git_that_does_not_run_is_maitys_refusal(
     refuses (exit 4) and names why, instead of failing as a general error."""
     (placed["record"].parent / clonecheck.GIT_PATH.name).write_text(str(tmp_path / "no-git") + "\n")
     code = cli.main(["gh", "pr", "create", "--title", "t", "--body", "b"])
-    assert code == cli.EXIT_REFUSED
+    assert code == session_module.EXIT_REFUSED
     assert "maity runs no git here" in capsys.readouterr().err and ran(placed) is None
 
 
@@ -1460,7 +1462,7 @@ def lead(placed: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         ROLE_READS.append("read")
         return "manager"
 
-    monkeypatch.setattr(cli, "_hub_role", manager)
+    monkeypatch.setattr(report, "_hub_role", manager)
     reads = tmp_path / "reads"
     reads.mkdir()
     (reads / "queue.json").write_text(json.dumps(queue_answer()))
@@ -1986,7 +1988,7 @@ def test_a_member_the_hub_does_not_name_a_manager_is_refused(
     lead: dict[str, Any], role: str | None, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:  # fmt: skip
-    monkeypatch.setattr(cli, "_hub_role", lambda *_: role)
+    monkeypatch.setattr(report, "_hub_role", lambda *_: role)
     err = refused(["gh", "pr", "ready", "2045"], capsys)
     assert "manager or built on it" in err and ran(lead) is None
 
@@ -1997,7 +1999,7 @@ def test_a_hub_that_does_not_answer_refuses(
     def down(*_: Any) -> str:
         raise ghpr.Refused("the hub did not say this member's role: unreachable")
 
-    monkeypatch.setattr(cli, "_hub_role", down)
+    monkeypatch.setattr(report, "_hub_role", down)
     err = refused(["gh", "pr", "merge", "2045", "--match-head-commit", SHA, "--subject", "s",
                    "--body", "b"], capsys)  # fmt: skip
     assert "unreachable" in err and ran(lead) is None
@@ -2051,7 +2053,7 @@ def test_create_and_view_need_no_lead_record_and_no_role(
     def no_read(*_: Any) -> str:
         raise AssertionError("create and view read no role")
 
-    monkeypatch.setattr(cli, "_hub_role", no_read)
+    monkeypatch.setattr(report, "_hub_role", no_read)
     assert cli.main(["gh", "pr", "view", "7"]) == 0
     # tsk-m7vpf3b3zfss: `pr list` reads no more than `pr view`, so it is not a lead command.
     assert ("pr", "list") not in ghpr.LEAD_COMMANDS
@@ -2059,12 +2061,9 @@ def test_create_and_view_need_no_lead_record_and_no_role(
     assert cli.main(["gh", "pr", "list"]) == 0
 
 
-def test_the_role_is_never_read_for_an_agent_served_with_for(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(cli.Session, "for_target", "agt-other")
+def test_the_role_is_never_read_for_an_agent_served_with_for() -> None:
     with pytest.raises(ghpr.Refused, match="--for"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED, session_module.Options(for_target="agt-other"))
 
 
 ROOT = Path("/ws/maity/agent-3")
@@ -2106,11 +2105,11 @@ def _session(
         def project_path(self, *parts: str) -> str:
             return "/projects/" + PROJECT + "/" + "/".join(parts)
 
-    def through(root: Path, top: int) -> FakeSession:
+    def through(root: Path, top: int, options: session_module.Options) -> FakeSession:
         client.calls.append(("through", f"{root}:{top}"))
         return FakeSession()
 
-    monkeypatch.setattr(cli.Session, "through", through)
+    monkeypatch.setattr(session_module.Session, "through", through)
     monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     monkeypatch.delenv("MAITY_STATE_DIR", raising=False)
     return client
@@ -2136,7 +2135,7 @@ def test_the_role_is_the_authenticated_callers_not_the_local_member_ids(
         MEMBERS + "agt-coder": {"id": "agt-coder", "role": "coder", "role_base": "coder"},
         MEMBERS + "agt-manager": {"id": "agt-manager", "role": "manager", "role_base": "manager"},
     }, local_member="agt-manager")  # fmt: skip
-    assert cli._hub_role(ROOT, OPENED) == "coder"
+    assert report._hub_role(ROOT, OPENED) == "coder"
     assert client.calls == [THROUGH, ("GET", "/me"), ("GET", MEMBERS + "agt-coder")]
 
 
@@ -2155,10 +2154,10 @@ def test_the_role_base_decides_not_the_roles_name(
         MEMBERS + "agt-l": {"id": "agt-l", "role": role, "role_base": base},
     })  # fmt: skip
     if allowed:
-        ghpr.check_role(cli._hub_role, ROOT, OPENED)
+        ghpr.check_role(report._hub_role, ROOT, OPENED)
     else:
         with pytest.raises(ghpr.Refused, match="manager or built on it"):
-            ghpr.check_role(cli._hub_role, ROOT, OPENED)
+            ghpr.check_role(report._hub_role, ROOT, OPENED)
 
 
 def test_an_isolated_member_is_refused_though_me_answers_it(
@@ -2171,7 +2170,7 @@ def test_an_isolated_member_is_refused_though_me_answers_it(
         MEMBERS + "agt-l": {"id": "agt-l", "role": "manager", "role_base": "manager"},
     })  # fmt: skip
     with pytest.raises(ghpr.Refused, match="isolated"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
     assert client.calls == [THROUGH, ("GET", "/me")]
 
 
@@ -2181,7 +2180,7 @@ def test_a_member_view_of_another_member_is_refused(monkeypatch: pytest.MonkeyPa
         MEMBERS + "agt-l": {"id": "agt-other", "role": "manager", "role_base": "manager"},
     })  # fmt: skip
     with pytest.raises(ghpr.Refused, match="not the member"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
 
 
 @pytest.mark.parametrize(
@@ -2199,13 +2198,13 @@ def test_a_me_that_does_not_list_this_project_refuses(
 ) -> None:
     _session(monkeypatch, {"/me": me})
     with pytest.raises(ghpr.Refused, match="no membership"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
 
 
 def test_a_hub_error_on_me_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     _session(monkeypatch, {"/me": hub.HubError("unreachable")})
     with pytest.raises(ghpr.Refused, match="did not say"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
 
 
 @pytest.mark.skipif(
@@ -2229,7 +2228,7 @@ def test_a_malformed_credential_is_a_refusal_not_an_error(
     top = os.open(git, os.O_RDONLY | os.O_DIRECTORY)
     try:
         with pytest.raises(ghpr.Refused, match="did not say"):
-            cli._hub_role(tmp_path / "clone", clonecheck.Opened(top=-1, git=top))
+            report._hub_role(tmp_path / "clone", clonecheck.Opened(top=-1, git=top))
     finally:
         os.close(top)
 
@@ -2243,7 +2242,7 @@ def test_a_state_dir_named_by_maity_state_dir_is_refused_under_a_placement(
     monkeypatch.setenv("MAITY_PLACEMENT", "plc-0003")
     monkeypatch.setenv("MAITY_STATE_DIR", "/elsewhere/state")
     with pytest.raises(ghpr.Refused, match="MAITY_STATE_DIR"):
-        cli._hub_role(ROOT, OPENED)
+        report._hub_role(ROOT, OPENED)
     assert client.calls == []
 
 
@@ -2252,7 +2251,7 @@ def test_without_the_checked_git_no_session_is_built(monkeypatch: pytest.MonkeyP
     refuse before any state is read or the hub asked (review A1738 of #2054)."""
     client = _session(monkeypatch, {"/me": _me("agt-l", role="manager")})
     with pytest.raises(ghpr.Refused, match="checked .git"):
-        cli._hub_role(ROOT, None)
+        report._hub_role(ROOT, None)
     assert client.calls == []
 
 
@@ -2362,7 +2361,7 @@ def test_the_session_through_the_checked_git_signs_with_that_credential(
     a state.json elsewhere that MAITY_STATE_DIR or a path would name plays no part."""
     folder, top = _placed_state(tmp_path)
     try:
-        session = cli.Session.through(tmp_path / "clone", top)
+        session = session_module.Session.through(tmp_path / "clone", top, session_module.NO_OPTIONS)
     finally:
         os.close(top)
     assert session.data["full_name"] == PROJECT

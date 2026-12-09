@@ -14,6 +14,7 @@ import pytest
 from conftest import fake_gh, git, posix
 
 from maity import cli, gitfacts, proc
+from maity import session as session_module
 
 # Absolute: the fixtures' PATH holds git alone.
 TOOLS = {"sh": shutil.which("sh") or "/bin/sh", "touch": shutil.which("touch") or "/usr/bin/touch"}
@@ -32,6 +33,16 @@ def test_matching_state_has_no_mismatches(clone: Path) -> None:
     assert facts.pr is None
     assert facts.pr_unknown_reason == "gh is not installed"
     assert gitfacts.mismatches(facts) == []
+
+
+def test_the_current_branch_is_the_branch_head_is_on_and_none_when_detached(clone: Path) -> None:
+    """`gitfacts.current_branch`, which `maity gh` reads too (ghpr.current_branch): the
+    branch by its own name also where a tag has the same name, and None on a detached HEAD."""
+    assert gitfacts.current_branch(clone) == "work"
+    git(clone, "tag", "work")
+    assert gitfacts.current_branch(clone) == "work"  # `--short` would say `heads/work`
+    git(clone, "switch", "--quiet", "--detach")
+    assert gitfacts.current_branch(clone) is None
 
 
 def test_unpushed_commit_is_refused(clone: Path) -> None:
@@ -288,7 +299,7 @@ def test_report_command_refuses_with_exit_4(
     joined: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_gh(bin_dir, pr_json("f" * 40, number=7))
-    assert cli.main(["report", "--task", "T-1", "--summary", "s"]) == cli.EXIT_REFUSED
+    assert cli.main(["report", "--task", "T-1", "--summary", "s"]) == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "report refused" in err and "#7" in err
 
@@ -302,23 +313,6 @@ def test_remote_off_github_is_unknown_without_asking_gh(clone: Path, bin_dir: Pa
     assert facts.pr is None
     assert facts.pr_unknown_reason is not None and "gitlab.example" in facts.pr_unknown_reason
     assert gitfacts.mismatches(facts) == []
-
-
-@pytest.mark.parametrize(
-    ("url", "host"),
-    [
-        ("https://github.com/a/b", "github.com"),
-        ("git@github.com:a/b.git", "github.com"),
-        ("ssh://git@gitlab.example:2222/a/b", "gitlab.example"),
-        ("/srv/git/b.git", None),
-        ("C:\\Users\\a\\b.git", None if os.name == "nt" else "C"),
-        ("C:/Users/a/b.git", None if os.name == "nt" else "C"),
-        ("https:///a/b.git", None),
-        ("host-alias:b.git", "host-alias"),
-    ],
-)
-def test_remote_host(url: str, host: str | None) -> None:
-    assert gitfacts.remote_host(url) == host
 
 
 @posix
@@ -396,7 +390,7 @@ def test_report_checks_the_join_before_asking_git_and_gh(
     clone: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_gh(bin_dir, "", exit_code=1, stderr="must not be called")
-    assert cli.main(["report", "--task", "T", "--summary", "s"]) == cli.EXIT_ERROR
+    assert cli.main(["report", "--task", "T", "--summary", "s"]) == session_module.EXIT_ERROR
     err = capsys.readouterr().err
     assert "maity join" in err and "must not be called" not in err
 

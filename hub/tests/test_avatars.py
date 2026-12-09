@@ -110,6 +110,8 @@ def test_avatar_url_follows_the_member_everywhere(
     [
         (b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml", "unsupported_type"),
         (image("PNG"), "image/jpeg", "unsupported_type"),
+        (image("JPEG"), "image/jpg", "unsupported_type"),  # the alias is an attachment's only
+        (image("GIF"), "image/gif", "unsupported_type"),  # a GIF is an attachment's only
         (image("PNG", (5000, 20)), "image/png", "dimensions"),
         (b"\x89PNG\r\n\x1a\n" + b"x" * 100, "image/png", "undecodable"),
     ],

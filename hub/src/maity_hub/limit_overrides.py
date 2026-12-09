@@ -20,13 +20,21 @@ from maity_hub import ceilings, clock, events, limits, write_guard
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from maity_hub.errors import invalid, not_found
-from maity_hub.views import ts
+from maity_hub.views import handles_of, ts
 
 UNLIMITED = ceilings.UNLIMITED
 # The lowest value of each of the four (§6.31): a project may hold no placement and let no
 # member bring an agent, but a claim limit and an instance limit start at 1.
 LOWEST = {"max_placements": 0, "member_agents_max": 0, "max_open_claims": 1, "max_instances": 1}
-ACCOUNT_VALUES = ("max_agents_per_human", "max_orgs_per_human", "max_projects_per_owner")
+# `max_instances_per_human` is the instance's value for this human, apart from the account
+# override of `max_instances` above, which lifts the ceiling of each membership's own value:
+# neither raises the other (§16.5.1).
+ACCOUNT_VALUES = (
+    "max_agents_per_human",
+    limits.INSTANCES_PER_HUMAN,
+    "max_orgs_per_human",
+    "max_projects_per_owner",
+)
 # The four values up to the hub's bound, the storage and account values in the instance's own
 # ranges (`limits.RANGES`).
 RANGES: dict[str, tuple[int, int]] = {
@@ -98,16 +106,12 @@ def patch(
         )
 
 
-def _handles(conn: Connection, rows: dict[str, Any]) -> dict[str, str | None]:
-    """The handles of the humans who set `rows`, in one statement."""
-    ids = {row.updated_by for row in rows.values() if row.updated_by is not None}
-    if not ids:
-        return {}
-    found = conn.execute(select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(ids)))
-    return {row.id: row.handle for row in found}
+def _handles(conn: Connection, rows: dict[str, Any]) -> dict[str, str]:
+    """The handles of the humans who set `rows`, in one statement (`views.handles_of`)."""
+    return handles_of(conn, (row.updated_by for row in rows.values()))
 
 
-def _field(handles: dict[str, str | None], row: Any, value: object, source: str) -> dict[str, Any]:
+def _field(handles: dict[str, str], row: Any, value: object, source: str) -> dict[str, Any]:
     by = None
     if row is not None and row.updated_by is not None:
         by = {"kind": "human", "id": row.updated_by, "handle": handles.get(row.updated_by)}

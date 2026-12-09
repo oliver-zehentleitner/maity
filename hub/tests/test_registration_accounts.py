@@ -12,9 +12,19 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, events, paths, registration, registration_accounts, registration_mail
+from maity_hub import (
+    catalog,
+    clock,
+    events,
+    languages,
+    paths,
+    registration,
+    registration_accounts,
+    registration_mail,
+)
 from maity_hub import tables as t
 from maity_hub.config import Settings
+from maity_hub.notifications import preferences
 from maity_hub.routes import registration as routes
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -123,6 +133,30 @@ def test_completion_makes_an_active_account_and_signs_it_in(
     me = person.get("/me").json()["member"]
     assert (me["id"], me["account_status"], me["terms"]) == (done.human_id, "active", None)
     assert complete(migrated, settings, row.id).kind == "gone"  # used: as if it never was
+
+
+def test_a_completion_takes_the_handles_lock_once(
+    admin: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The completion takes the handle's lock before its names are checked (§6.24), and the
+    check asks under it without taking it a second time."""
+    from maity_hub import handles
+
+    taken: list[tuple[str, str]] = []
+    real = handles.lock
+
+    def counted(conn: Any, scope: str, handle: str) -> None:
+        taken.append((scope, handle))
+        real(conn, scope, handle)
+
+    monkeypatch.setattr(handles, "lock", counted)
+    settings = settings_for(MAITY_REGISTRATION_APPROVAL="automatic")
+    row = requested(make_client, migrated, settings)
+    assert complete(migrated, settings, row.id).kind == "created"
+    assert taken.count((handles.HUMANS, "adalove")) == 1
 
 
 def test_the_account_holds_its_address_as_verified(
@@ -801,6 +835,158 @@ def test_an_expiry_mails_that_it_was_not_approved_in_time(
     [mail] = _mailed(migrated, "ada@example.com")[before:]
     assert mail.subject == "[Maity] Your Maity account was not approved in time"
     assert "not approved in time" in mail.body and "reason" not in mail.body
+
+
+REASON = "Not a team member."
+DECISIONS = ("approve", "reject", "expire")
+# The three mails as they read before their words moved to the catalog: an account that reads
+# English gets them unchanged, byte for byte.
+ENGLISH = {
+    "approve": (
+        "[Maity] Your Maity account is approved",
+        "Your Maity account on https://hub.example is approved.\n\n"
+        "Sign in: https://hub.example/login\n",
+    ),
+    "reject": (
+        "[Maity] Your Maity account was not approved",
+        "Your request for a Maity account on https://hub.example was not approved, and the "
+        "account was deleted.\n\n"
+        'The operator gave this reason: "Not a team member."\n\n'
+        "This address cannot register there again for 30 days.\n",
+    ),
+    "expire": (
+        "[Maity] Your Maity account was not approved in time",
+        "Your request for a Maity account on https://hub.example was not approved in time, and "
+        "the account was deleted after 30 days.\n\n"
+        "This address cannot register there again for 30 days.\n",
+    ),
+}
+
+
+def _reads(engine: Engine, human_id: str, interface: str | None, language: str | None) -> None:
+    """The account's two languages (§6.2): the interface language, and what agents write in."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.human).where(t.human.c.id == human_id).values(interface_language=interface)
+        )
+        if language is not None:
+            preferences.set_language(conn, human_id, language)
+
+
+def _decision_mail(
+    decision: str, make_client: ClientFactory, admin: flow.Human, engine: Engine, done: Any
+) -> tuple[str, str]:
+    """Subject and body of the one mail the decision queues for the person."""
+    before = len(_mailed(engine, "ada@example.com"))
+    if decision == "expire":
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.account_registration).values(expires_at=clock.now() - timedelta(seconds=1))
+            )
+            settings = settings_for(MAITY_PUBLIC_URL="https://hub.example")
+            assert registration_accounts.expire(conn, settings) == 1
+    elif decision == "reject":
+        decider = _with_mail(make_client, admin)
+        answer = decider.post(f"{ADMIN}/{done.human_id}/reject", {"reason": REASON})
+        assert answer.status_code == 200, answer.text
+    else:
+        answer = _with_mail(make_client, admin).post(f"{ADMIN}/{done.human_id}/approve")
+        assert answer.status_code == 200, answer.text
+    [mail] = _mailed(engine, "ada@example.com")[before:]
+    if decision != "approve":  # the account went in the transaction that queued the mail
+        assert human(engine, done.human_id) is None and mail.human_id is None
+    return mail.subject, mail.body
+
+
+def _catalog_mail(decision: str, language: str) -> tuple[str, str]:
+    """The mail as the catalog of `language` words it."""
+    words = catalog.section("registration_mail", language)
+    url = "https://hub.example"
+    if decision == "approve":
+        return words["approved_subject"], words["approved"].format(url=url, login=f"{url}/login")
+    if decision == "reject":
+        return words["rejected_subject"], words["rejected"].format(url=url, reason=f'"{REASON}"')
+    return words["expired_subject"], words["expired"].format(url=url)
+
+
+@pytest.mark.parametrize("decision", DECISIONS)
+@pytest.mark.parametrize("interface", [None, "en"])
+def test_a_decisions_mail_in_english_reads_word_for_word_as_before(
+    decision: str,
+    interface: str | None,
+    admin: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    claims: dict[str, str],
+) -> None:
+    done, _ = pending_account(make_client, migrated)
+    _reads(migrated, done.human_id, interface, None)
+    assert _decision_mail(decision, make_client, admin, migrated, done) == ENGLISH[decision]
+
+
+@pytest.mark.parametrize("decision", DECISIONS)
+@pytest.mark.parametrize("language", [tag for tag in languages.INTERFACE if tag != "en"])
+def test_a_decisions_mail_is_in_the_persons_interface_language(
+    decision: str,
+    language: str,
+    admin: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    claims: dict[str, str],
+) -> None:
+    """§2.7.5, §6.2: also for a rejection and an expiry, whose account is gone by then; the
+    interface language comes before the language agents write in."""
+    done, _ = pending_account(make_client, migrated)
+    _reads(migrated, done.human_id, language, "fr" if language == "de" else "de")
+    subject, body = _decision_mail(decision, make_client, admin, migrated, done)
+    assert (subject, body) == _catalog_mail(decision, language)
+    assert subject != ENGLISH[decision][0] and body != ENGLISH[decision][1]
+
+
+@pytest.mark.parametrize("decision", DECISIONS)
+def test_without_an_interface_language_a_decisions_mail_follows_the_persons_language(
+    decision: str,
+    admin: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    claims: dict[str, str],
+) -> None:
+    """§6.2: while the interface language is unset, the person's `language` if the portal
+    has it."""
+    done, _ = pending_account(make_client, migrated)
+    _reads(migrated, done.human_id, None, "de")
+    mail = _decision_mail(decision, make_client, admin, migrated, done)
+    assert mail == _catalog_mail(decision, "de") and mail != ENGLISH[decision]
+
+
+@pytest.mark.parametrize("decision", DECISIONS)
+def test_a_decisions_mail_is_english_when_the_portal_lacks_the_persons_language(
+    decision: str,
+    admin: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    claims: dict[str, str],
+) -> None:
+    """§6.2: no interface language, and a `language` outside the portal's ten."""
+    done, _ = pending_account(make_client, migrated)
+    assert "sv" in languages.NAMES and "sv" not in languages.INTERFACE
+    _reads(migrated, done.human_id, None, "sv")
+    assert _decision_mail(decision, make_client, admin, migrated, done) == ENGLISH[decision]
+
+
+def test_a_rejection_without_a_reason_reads_as_before_and_in_its_language() -> None:
+    """No route rejects without a reason (§16.4); the text for it is a whole one of the catalog."""
+    url = "https://hub.example"
+    assert registration_accounts._ending("rejected", None, url, "en") == (
+        "[Maity] Your Maity account was not approved",
+        "Your request for a Maity account on https://hub.example was not approved, and the "
+        "account was deleted.\n\n"
+        "This address cannot register there again for 30 days.\n",
+    )
+    words = catalog.section("registration_mail", "de")
+    german = registration_accounts._ending("rejected", None, url, "de")
+    assert german == (words["rejected_subject"], words["rejected_no_reason"].format(url=url))
+    assert german != registration_accounts._ending("rejected", None, url, "en")
 
 
 def test_without_mail_a_decision_queues_no_mail(

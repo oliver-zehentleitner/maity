@@ -167,6 +167,19 @@ extended for it. It needs a clean work tree to start, so after a red run commit
 what it rewrote (or `git checkout -- .`) before the next one. Exit 2 means
 the guards could not run, and it never ends in 0 then.
 
+## Invisible Unicode in a changed file
+
+CI's `invisible-unicode` job fails when a file the pull request changes, its
+name or a symbolic link's target holds a character that shows as nothing: tag characters
+(U+E0000–U+E007F), bidi controls, zero-width characters, variation
+selectors, control characters other than tab and line ends, and the other
+format characters. A byte order mark at the start of a file, an emoji flag
+tag sequence and the joiner and U+FE0F inside an emoji pass. Run
+`python3 tools/invisible_unicode.py --diff origin/main` before a push; write
+such a character by its code point (a string escape, or `chr(0x200B)`), and
+add a file that must hold it as written to `ALLOWED` in the tool, with
+exactly its code points and the reason. Why: `context/process.md`, the entry on invisible Unicode.
+
 ## Before merging a change to the web catalogs
 
 A pull request that changes `web/i18n/en.json` or a language file in
@@ -213,6 +226,11 @@ verified.
   main ("already on main", "main did not touch these files"), about GitHub,
   or that the old head is red names the command, the head it ran on and the
   command's full output.
+- A measurement of the dashboard's layout in a pull request text or a review
+  request ("fits on one line", "48 px high") names its method and viewport:
+  CSS px width and height and devicePixelRatio. The browser test's method is
+  `web/tools/e2e_measure.py` (lines by `Range.getClientRects`, the height in
+  px). Why: `web/context/stack.md`, the entry on one helper for line counts.
 
 ## Before the first review
 

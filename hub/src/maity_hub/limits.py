@@ -1,6 +1,7 @@
 """The caps of the admin section Limits (docs/api.md §16.5): agent profiles and organisations
-owned by a human, projects in one namespace (a human's or an organisation's), the aliases of
-one id (`max_aliases`, 1–8, never `unlimited`), the starred projects of one human
+owned by a human, the live instances of all their profiles (`max_instances_per_human`, counted
+and checked in `owner_instances`), projects in one namespace (a human's or an organisation's),
+the aliases of one id (`max_aliases`, 1–8, never `unlimited`), the starred projects of one human
 (`max_starred_per_human`, 1–1000, never `unlimited`), the attachment storage of each project
 and of the whole instance, and the reads one credential may make per minute
 (`max_reads_per_minute`, 60–100000, read through `read_limits`' cache), each from the
@@ -29,12 +30,16 @@ PROJECT_STORAGE = "max_attachment_storage_per_project"
 ALIASES = "max_aliases"
 STARRED = "max_starred_per_human"
 READS = "max_reads_per_minute"
+INSTANCES_PER_HUMAN = "max_instances_per_human"
 # The default of `max_reads_per_minute` (§1.7, §16.5): about 3.6 times the highest sum of all
 # clients' reads per minute measured on the hosted instance, 279 (hub/context/serving.md
 # aaf47866).
 READS_PER_MINUTE_DEFAULT = 1000
 DEFAULTS: dict[str, object] = {
     "max_agents_per_human": 100,
+    # Twice `max_agents_per_human`, the owner's decision (req-yht0tff059xq; context/scope.md
+    # b5ee56c1): every profile the default allows can run as two instances.
+    INSTANCES_PER_HUMAN: 200,
     "max_orgs_per_human": 5,
     "max_projects_per_owner": 10,
     ALIASES: 3,
@@ -49,6 +54,7 @@ BOUNDED = (ALIASES, STARRED)
 NAMES = tuple(DEFAULTS)
 READ_ONLY = (
     "humans_at_limit",
+    "humans_at_instance_limit",
     "humans_at_org_limit",
     "owners_at_project_limit",
     "names_at_alias_limit",
@@ -84,12 +90,17 @@ CHECKS = {name: _checker(name) for name in NAMES}
 store.register(*(store.Setting(f"limits.{name}", CHECKS[name], DEFAULTS[name]) for name in NAMES))
 
 
-def resolve(conn: Connection, hub: Settings) -> dict[str, tuple[Any, str]]:
+def resolve(conn: Connection, hub: Settings | None) -> dict[str, tuple[Any, str]]:
+    """(value, source) of every cap. `hub` None: the environment sets none of them, for a
+    caller that has looked at the environment's value itself (`read_limits.instance_value`)."""
     stored = store.stored(conn, "limits")
-    return {name: store.effective(f"limits.{name}", getattr(hub, name), stored) for name in NAMES}
+    return {
+        name: store.effective(f"limits.{name}", None if hub is None else getattr(hub, name), stored)
+        for name in NAMES
+    }
 
 
-def of(conn: Connection, hub: Settings, name: str) -> int | None:
+def of(conn: Connection, hub: Settings | None, name: str) -> int | None:
     """The cap in force, None for `unlimited`."""
     return cap_of(resolve(conn, hub)[name][0])
 
@@ -181,6 +192,8 @@ def _humans_at(conn: Connection, per_human: Any, limit: int | None) -> int:
 
 
 def view(conn: Connection, hub: Settings) -> dict[str, Any]:
+    from maity_hub import owner_instances  # it reads this module's values
+
     values = resolve(conn, hub)
     agents = select(t.agent_profile.c.owner_id).where(t.agent_profile.c.deleted_at.is_(None))
     owners = (
@@ -199,6 +212,11 @@ def view(conn: Connection, hub: Settings) -> dict[str, Any]:
     return {
         "max_agents_per_human": _answer(values["max_agents_per_human"]),
         "humans_at_limit": _humans_at(conn, agents, of(conn, hub, "max_agents_per_human")),
+        INSTANCES_PER_HUMAN: _answer(values[INSTANCES_PER_HUMAN]),
+        # By the owner's count, against the instance's value: an account override not applied.
+        "humans_at_instance_limit": owner_instances.humans_at(
+            conn, of(conn, hub, INSTANCES_PER_HUMAN)
+        ),
         "max_orgs_per_human": _answer(values["max_orgs_per_human"]),
         "humans_at_org_limit": _humans_at(conn, owners, of(conn, hub, "max_orgs_per_human")),
         "max_projects_per_owner": _answer(values["max_projects_per_owner"]),
@@ -212,7 +230,7 @@ def view(conn: Connection, hub: Settings) -> dict[str, Any]:
         PROJECT_STORAGE: _answer(values[PROJECT_STORAGE]),
         READS: _answer(values[READS]),
         STORAGE: _answer(values[STORAGE]),
-        "attachment_storage_used": attachments.used_total(conn),
+        "attachment_storage_used": attachments.used(conn),
     }
 
 

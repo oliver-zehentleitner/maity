@@ -32,8 +32,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, hub, onboarding, state
-from maity.runner import limitread, loop, restart, scratchop
+from maity import __version__, clonecheck, hub, repourl, state, textsafe
+from maity.runner import gitleftovers, limitread, loop, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
 from . import (
@@ -199,6 +199,13 @@ LOGS = "logs"
 STATE_MAX = 64 * 1024
 ADVERTISE_EVERY = 60.0  # at most one PATCH /runner for a changed `running` per this
 SIZE_EVERY = 600.0  # a placement's clone and scratch are measured at most this often
+# After a failed measure, wait this long before retrying. TICK is 5 s and
+# scratch.size can block up to SIZE_TIMEOUT (60 s); retrying a failed `du` on
+# every tick would stall the supervisor if `du` keeps timing out. SIZE_EVERY
+# (10 min) is too long for a transient failure (path churn, or a first measure
+# while the start task is still writing). 30 s is a few ticks later, well under
+# SIZE_EVERY, and a timeout is not retried the moment it returns.
+SIZE_RETRY = 30.0
 LIVE = ("starting", "running", "stopping")
 # The idle check of an interactive session (§15.14): a pane is read at most once per IDLE_EVERY;
 # the minutes come from the placement's `health.settings`, these are the contract's defaults.
@@ -215,6 +222,12 @@ NUDGE_LINE = (
 # The runner's watch (§15.14): how long work below the harness counts as work while the hub
 # says the session is not listening, until the hub carries `health.settings`.
 TOOL_CALL_MAX_MINUTES = 120
+# A supervised run's activity file is read at most once per ACTIVITY_READ; `last_activity_at`
+# alone moves a report at most once per ACTIVITY_EVERY (§15.14: at most once a minute).
+ACTIVITY_READ, ACTIVITY_EVERY = 30.0, 60.0
+# What an activity file may hold (`_activity_read`): no time before 2020-01-01 UTC, no
+# count of breaks a loop could not reach.
+ACTIVITY_FLOOR, ACTIVITY_WAITS_MAX = 1577836800.0, 2**31 - 1
 # How far past a trigger's moment a placements read must have started to count as fresh: the
 # hub's `server_time` has whole seconds, so the clock offset may move by up to one second
 # between the read and the check (Gemini A2049).
@@ -296,6 +309,75 @@ def stamp(moment: float | None) -> str | None:
     return utc_stamp(moment)
 
 
+def _shown(value: Any) -> str:
+    """A value from the agents' side in one line of the runner's log: cleaned, at most 200
+    characters."""
+    return textsafe.inline(str(value))[:200]
+
+
+def _when(mtime: Any) -> str:
+    """An mtime from the agents' side as a UTC stamp, or `unknown` for anything that is no
+    int (a bool included) or lies outside what a date can hold."""
+    if not isinstance(mtime, int) or isinstance(mtime, bool):
+        return "unknown"
+    try:
+        return utc_stamp(mtime)
+    except (ValueError, OverflowError, OSError):
+        return "unknown"
+
+
+def _activity_read(data: Any, now: float) -> tuple[str, float | None, int] | None:
+    """The loop's activity file as the agents' side left it (loop.Activity): `run`, open or
+    waiting; `last_activity_at`, null or a finite time from ACTIVITY_FLOOR on, clamped to
+    `now`; `waits`, an integer from 0 to ACTIVITY_WAITS_MAX. None when any of them is not
+    so, or the file holds anything else: nothing is taken from it then."""
+    if not isinstance(data, dict) or set(data) != {"run", "last_activity_at", "waits"}:
+        return None
+    run, at, waits = data["run"], data["last_activity_at"], data["waits"]
+    if run not in ("open", "waiting"):
+        return None
+    if not isinstance(waits, int) or isinstance(waits, bool):
+        return None
+    if not 0 <= waits <= ACTIVITY_WAITS_MAX:
+        return None
+    if at is None:
+        return run, None, waits
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return None
+    try:
+        moment = float(at)
+    except OverflowError:  # an integer past what a float holds
+        return None
+    if not math.isfinite(moment) or not ACTIVITY_FLOOR <= moment:
+        return None
+    return run, min(moment, now), waits
+
+
+def _refuse_constant(name: str) -> Any:
+    """`json.loads`'s hook for NaN and the infinities, which no file of the loop holds."""
+    raise ValueError(f"not a JSON number: {name}")
+
+
+def _entries(value: Any, most: int) -> list[dict[str, Any]]:
+    """The dicts in a list from the agents' side, at most `most` of them (a forged answer
+    cannot flood the log); nothing for any other value."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)][:most]
+
+
+def _known(value: Any, known: tuple[str, ...], other: str) -> str:
+    """A word from the agents' side's answer only when it is one of `known`; `other` for
+    anything else, which is never logged as it came."""
+    return value if isinstance(value, str) and value in known else other
+
+
+def _shown_size(value: Any) -> str:
+    """A size from the agents' side: a non-negative int (not a bool, `_count`), else
+    `unknown`."""
+    return str(value) if _count(value) else "unknown"
+
+
 @dataclass(frozen=True)
 class GateView:
     """What the start gate decided on for one harness: its probe and its sandbox. The
@@ -369,6 +451,10 @@ class Record:
     clone_bytes: int | None = None
     scratch_bytes: int | None = None
     sized_at: float | None = None
+    # Last attempt to measure, success or failure. sized_at is only the last
+    # success; a failure uses this plus SIZE_RETRY so the next tick does not
+    # run `du` again immediately.
+    size_tried_at: float | None = None
     # Where this start's scratch was made (tsk-c7zzd440x8pn): `holder` under `<root>/.scratch`,
     # `former` in the project's own `.scratch`, None for none or a record from before the
     # holder. A Claude Code session not started in the holder does not deny it
@@ -408,6 +494,39 @@ class Record:
     finding_n: int = 0
     reports_finding: bool = False
     finding_refused: int = 0  # the finding_n the hub refused once: a second refusal drops it
+    # A supervised run's activity (§15.14), read from the loop's file, and whether the hub
+    # takes it: one whose placements carry `health` takes `run` and `last_activity_at`.
+    run: str | None = None
+    activity_at: float | None = None
+    activity_read_at: float | None = None
+    reports_health: bool = False
+    # The loop's count of its breaks between runs last read, and the `run` that follows a
+    # `waiting` held until a report of it is settled (`_activity`), with its own time: a break
+    # between two reads still reaches the hub, which opens a new run on the next `open`.
+    waits: int = 0
+    run_next: str | None = None
+    run_next_at: float | None = None
+
+    # The start could not remove the activity file an earlier run left: nothing of it is
+    # taken for this run (`_activity`).
+    activity_stale: bool = False
+    # The exit a `pending` waits after, [state, reason, detail, exit_code] as `pending`
+    # overwrote them: a start from it is one after an exit, held while flapping (`_hold`).
+    # None for a first start, a start after a stop or a new generation.
+    exit_before: list[Any] | None = None
+
+    def forget_activity(self) -> None:
+        """No run read yet: a new start (its loop counts afresh), or a new generation."""
+        self.run = self.activity_at = self.activity_read_at = None
+        self.run_next = self.run_next_at = None
+        self.waits = 0
+
+    def waiting_taken(self) -> bool:
+        """Whether the last report the hub settled (took, or refused for good) said `run:
+        waiting`, with no newer report pending."""
+        tail = self.acked[-1] if self.acked else None
+        settled = isinstance(tail, list) and tail[:2] == ["health", "waiting"]
+        return settled and self.pending is None
 
     def calm(self) -> None:
         """Forget the idle check: a new start, or an agent that is listening again."""
@@ -419,13 +538,30 @@ class Record:
         # report of `running` carries it; a key of its own would send `starting` twice.
         # A finding moves it too, only once there is one: a record from before keeps its key.
         key = [self.state, self.reason, self.detail, self.generation, self.restarts]
-        return [*key, self.finding_n] if self.finding_n else key
+        key = [*key, self.finding_n] if self.finding_n else key
+        # A held exit (a flapping placement, `_hold`) is reported again, now with `retry_at:
+        # null`, though its state, reason and detail are those of the backoff before it.
+        key = [*key, "held"] if self.state == "exited" and self.retry_at is None else key
+        # The activity last, as one item, so a change of it alone is told apart (`quiet`).
+        return [*key, ["health", self.run, self.activity_at]] if self.reports_health else key
+
+    def quiet(self) -> bool:
+        """Whether the next report differs from the last one taken in its activity alone, which
+        writes no line of the runner's log."""
+
+        def bare(key: list[Any]) -> list[Any]:
+            tail = key[-1] if key else None
+            return key[:-1] if isinstance(tail, list) and tail[:1] == ["health"] else key
+
+        return self.acked is not None and bare(self.key()) == bare(self.acked)
 
     def enter(self, now: float, state_: str, reason: str | None = None, **fields: Any) -> None:
         if (state_, reason) != (self.state, self.reason):
             self.since = now
         self.state, self.reason = state_, reason
         self.detail = fields.pop("detail", None)
+        if state_ != "running":  # no run is open (§15.7); the next start's loop says so again
+            self.run = self.run_next = self.run_next_at = None
         if state_ not in ("exited", "failed", "stopped", "rate_limited"):
             self.exit_code = None
         for name, value in fields.items():
@@ -459,6 +595,23 @@ def _minutes(value: Any, default: int) -> float:
     default."""
     good = isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1440
     return float(value if good else default) * 60
+
+
+def _size_due(rec: Record | None, now: float) -> bool:
+    """Whether this placement's clone and scratch should be measured at `now`.
+
+    A successful measure waits SIZE_EVERY from sized_at. A failed measure (or
+    one that has never succeeded) waits SIZE_RETRY from the last attempt, so a
+    transient `du` failure is retried well before the ten-minute cadence, and a
+    60 s timeout is not retried on every tick.
+    """
+    if rec is None:
+        return False
+    if rec.sized_at is not None and (
+        rec.size_tried_at is None or rec.size_tried_at <= rec.sized_at
+    ):
+        return now - rec.sized_at >= SIZE_EVERY
+    return rec.size_tried_at is None or now - rec.size_tried_at >= SIZE_RETRY
 
 
 @dataclass
@@ -1085,7 +1238,7 @@ class Supervisor:
         good = [p for p in placements if valid(p)]
         if len(good) != len(placements):
             ids = [
-                onboarding.inline(p.get("id") if isinstance(p, dict) else p)
+                textsafe.inline(p.get("id") if isinstance(p, dict) else p)
                 for p in placements
                 if not valid(p)
             ]
@@ -1348,7 +1501,7 @@ class Supervisor:
                         )
                     except scratchop.OnTheWay as exc:  # a link, a foreign-owned or wrong-shaped
                         self.log(f"{p['id']}: scratch left on {target.name}: "  # name; logged once
-                                 f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                                 f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
                         continue
                     except (OSError, subprocess.SubprocessError) as exc:
                         self.log(f"{p['id']}: scratch not removed on {target.name}: {exc}")
@@ -1382,7 +1535,7 @@ class Supervisor:
           failure, a timeout, a path the runner cannot look at), or the holder op on an
           existing holder failed otherwise. Logged once per target with its cause, so an
           operator sees why a closed placement stays uncleared."""
-        root = target.workspaces if target.host else target.workspaces.resolve()
+        root = workspace.agents_root(target.workspaces, target.host)
         holder = workspace.scratch_holder_of(root, target.host)
         layout, cause = "holder", ""
         for path, name_only in ((root, False), (holder, True)):
@@ -1401,7 +1554,7 @@ class Supervisor:
             except scratchop.OnTheWay:
                 layout = "holder"
             except (OSError, subprocess.SubprocessError) as exc:
-                layout, cause = "unknown", onboarding.inline(str(exc))[:200]
+                layout, cause = "unknown", textsafe.inline(str(exc))[:200]
         with self.lock:
             first = layout == "unknown" and target.name not in self.layout_unknown
             if layout == "unknown":
@@ -1465,7 +1618,7 @@ class Supervisor:
             return True
         except scratchop.OnTheWay as exc:
             self.log(f"{p['id']}: TMPDIR left on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             return True
         except (OSError, subprocess.SubprocessError) as exc:
             self.log(f"{p['id']}: TMPDIR not removed on {target.name}: {exc}")
@@ -1482,7 +1635,7 @@ class Supervisor:
         sweep tries again. The password itself is never logged."""
         if not workspace.SCRATCH_ID.fullmatch(p["id"]):
             return True
-        root = target.workspaces if target.host else target.workspaces.resolve()
+        root = workspace.agents_root(target.workspaces, target.host)
         leaf = root / scratchop.PG_HOLDER / p["id"]
         try:
             target.as_user.pg("remove", root, leaf)
@@ -1490,21 +1643,24 @@ class Supervisor:
             return True
         except scratchop.OnTheWay as exc:  # a holder that is a link or another user's: left
             self.log(f"{p['id']}: password file left on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
         except (OSError, subprocess.SubprocessError) as exc:
             self.log(f"{p['id']}: password file not removed on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             return False
         return True
 
     def _measure(self, desired: list[dict[str, Any]], now: float) -> None:
         """The sizes of each placement's clone and scratch on its target, at most every
-        SIZE_EVERY, for `maity runner status` (§15.5); never sent to the hub."""
+        SIZE_EVERY after a success, or SIZE_RETRY after a failure, for `maity runner
+        status` (§15.5); never sent to the hub. A failed measure does not set sized_at
+        and does not clear the last good size. A scratch that is missing is not a failed
+        measure, only one that could not be measured is (scratch.Measured)."""
         for p in desired:
             with self.lock:
                 rec = self.records.get(p["id"])
                 where = rec.target if rec is not None else None
-                due = rec is not None and (rec.sized_at is None or now - rec.sized_at >= SIZE_EVERY)
+                due = _size_due(rec, now)
             target = self.targets.get(where or self._default_target())
             if rec is None or not due or target is None or not target.reachable:
                 continue
@@ -1518,10 +1674,11 @@ class Supervisor:
             except workspace.Refused:
                 continue
             clone = scratch.size(place.path, target.as_user)
-            if located is None:
-                room = None
+            found: list[scratch.Measured] = []
+            if located is None or (p.get("harness") or "") not in workspace.SCRATCH_HARNESSES:
+                pass  # a harness that is given no scratch has none to measure
             elif located[1]:
-                room = scratch.tmp_measure(located[0], target.as_user)
+                found = [scratch.tmp_measure(located[0], target.as_user)]
             else:
                 # Both while both are there (tsk-c7zzd440x8pn, A2046): a placement restarted
                 # into the holder keeps its former scratch until its close, as gc does.
@@ -1529,11 +1686,28 @@ class Supervisor:
                                               target.host, former=True)  # fmt: skip
                 in_holder = self._host_layout(target) in ("holder", "unknown")  # unknown: tried
                 paths = [*([located[0]] if in_holder else []), former]
-                sizes = [s for s in (scratch.measure(q, target.as_user) for q in paths)
-                         if s is not None]  # fmt: skip
-                room = sum(sizes) if sizes else None
+                found = [scratch.measure(q, target.as_user) for q in paths]
+            # A directory that is there but cannot be measured makes the whole scratch a failed
+            # measure: a sum of the others would be a partial total (a former 300 B directory
+            # dropped from 700 B makes 400 B). Missing directories are not there: they add
+            # nothing, and when none is there the scratch has no size.
+            room_failed = any(f.kind == "error" for f in found)
+            room = sum(f.bytes for f in found if f.kind == "size") if any(
+                f.kind == "size" for f in found
+            ) else None  # fmt: skip
+            # The stamp is the clock after the measure: a `du` that ran into SIZE_TIMEOUT took
+            # a minute, and the tick's own `now` is from before it, which would stamp a retry
+            # time that is already past and run `du` again on the next tick. `now` stays the
+            # floor for a caller that gives a later one.
+            done = max(now, self.now())
             with self.lock:
-                rec.clone_bytes, rec.scratch_bytes, rec.sized_at = clone, room, now
+                rec.size_tried_at = done
+                if clone is not None:
+                    rec.clone_bytes = clone
+                if not room_failed:
+                    rec.scratch_bytes = room
+                if clone is not None and not room_failed:
+                    rec.sized_at = done
 
     def _place(
         self,
@@ -1572,6 +1746,9 @@ class Supervisor:
         total = sum(alive.values())
         started = self._step(p, target, mine, blocking, now, total, alive[where])
         alive[where] += started
+        rec = self.records.get(p["id"])
+        if not started and rec is not None:
+            self._hold(p, rec, now)  # an exit `_step` entered: held in the report of this tick
 
     def _choose(
         self,
@@ -1605,7 +1782,7 @@ class Supervisor:
         if up:
             self.log(f"target {target.name}: reachable")
         else:
-            self.log(f"target {target.name}: unreachable ({onboarding.inline(why)[:200]})")
+            self.log(f"target {target.name}: unreachable ({textsafe.inline(why)[:200]})")
         self._advertise(None, now, force=True)
 
     # --- one placement ---------------------------------------------------------------------
@@ -1635,9 +1812,11 @@ class Supervisor:
         rec.target = target.name
         rec.reports_sessions = "fresh_session" in p
         rec.reports_finding = watch.takes_finding(p)
+        rec.reports_health = "health" in p
         if rec.generation != generation:
             rec.generation, rec.restarts, rec.crashes, rec.retry_at = generation, 0, [], None
             rec.hung_exits, rec.resume, rec.sessions = [], False, 0
+            rec.forget_activity()
             rec.state = rec.reason = rec.detail = None
             rec.waiting = None
             rec.exit_code = None
@@ -1646,9 +1825,11 @@ class Supervisor:
             rec.watch_restarts, rec.watch_end, rec.watch_verdict = [], None, None
             rec.watch_looked_at = rec.watch_episode = rec.watch_acted_at = None
             rec.watch_seen, rec.finding = None, None
+            rec.exit_before = None
 
         if p.get("desired") == "stopped":
             rec.watch_verdict = rec.watch_end = None  # a stop wins over a reaction to come
+            rec.exit_before = None  # a start after the stop is a person's act, not an exit's
             if mine is not None and not mine.dead:
                 self._stop(rec, mine, p, now, backend)
             else:
@@ -1678,7 +1859,7 @@ class Supervisor:
                 # Its start is unknown (no quick exit, no never_joined); the watch counts the
                 # not_listening grace from now, the adoption.
                 rec.enter(now, "running", "adopted", started_at=None, watch_since=now,
-                          watch_joined=False, watch_acted_at=None)  # fmt: skip
+                          watch_joined=False, watch_acted_at=None, exit_before=None)  # fmt: skip
                 # An end decided before the runner's restart and not yet sent its TERM is
                 # dropped, with no finding: the adopted session is watched afresh. One whose
                 # TERM went out keeps its kill.
@@ -1699,6 +1880,8 @@ class Supervisor:
                     rec.calm()  # paused or dormant: the own check neither nudges nor ends it
                 elif not self._prompt_shown(p, mine, backend):  # no line into a prompt
                     self._idle(p, rec, mine, backend, now)
+            if rec.state == "running" and p.get("mode") != "interactive":
+                self._activity(pid, rec, target, now)
             return 0
         if mine is not None and mine.dead:
             # Dead before the watch's TERM: it ended on its own, and goes where it would have
@@ -1717,17 +1900,52 @@ class Supervisor:
             # entered now (auth, held or a restart), never a start in its place (Gemini A1941).
             # A restart end of an agent paused meanwhile goes on below, as any gone session.
             return 0
+        if self._hold(p, rec, now):
+            return 0
         if rec.state == "failed" or (rec.retry_at is not None and now < rec.retry_at):
             return 0
         if self.cfg.limits.require_local_approval and pid not in approved(self.cfg.state_dir):
+            Supervisor._wait_after_exit(rec)
             rec.enter(now, "pending", "awaiting_operator")  # §7.1: `maity runner approve`
             return 0
         # A restart at retry_at takes the slot it kept: it never waits for capacity (§15.7).
         own = rec.state == "rate_limited"
         if alive - own >= self.cfg.limits.max_agents or alive_here - own >= target.max_agents:
+            Supervisor._wait_after_exit(rec)
             rec.enter(now, "pending", "capacity")
             return 0
         return self._launch(p, rec, now, target)
+
+    @staticmethod
+    def _wait_after_exit(rec: Record) -> None:
+        """A `pending` entered from an exit keeps the exit (`exit_before`): its start is one
+        after an exit, which a flag arriving during the wait holds (`_hold`)."""
+        if rec.state in ("exited", "rate_limited"):
+            rec.exit_before = [rec.state, rec.reason, rec.detail, rec.exit_code]
+
+    def _hold(self, p: dict[str, Any], rec: Record, now: float) -> bool:
+        """While the hub's `health.flapping` is `true`, no start after an exit (§15.14,
+        "Flapping"): an exit with a restart to come, a crash's backoff, a provider limit's,
+        the own check's or the watch's, becomes `exited` with its reason and `retry_at: null`,
+        said once. A limit's `reset_unknown` goes with `rate_limited`. So does a wait for
+        capacity or approval after such an exit, with the exit's reason, detail and code, never
+        `capacity`; a first start's wait starts once. Whether it holds: the flag cleared on the
+        same generation starts it at once, a new generation as any."""
+        health = p.get("health")
+        flapping = isinstance(health, dict) and health.get("flapping") is True
+        waited = rec.state == "pending" and rec.exit_before is not None
+        if not flapping or not (waited or rec.state in ("exited", "rate_limited")):
+            return False
+        if waited or rec.state == "rate_limited" or rec.retry_at is not None:
+            exit_: list[Any] = [rec.state, rec.reason, rec.detail, rec.exit_code]
+            if waited and rec.exit_before is not None:
+                exit_ = rec.exit_before
+            state_, reason, detail, code = exit_
+            rec.enter(now, "exited", reason, detail=detail if state_ == "exited" else None,
+                      exit_code=code, retry_at=None, exit_before=None)  # fmt: skip
+            self.note(p["id"], "held: the placement keeps restarting (flapping); "
+                      "a person or a lead starts it again")  # fmt: skip
+        return True
 
     def _stop(
         self, rec: Record, session: Session, p: dict[str, Any], now: float, backend: Tmux
@@ -2026,17 +2244,70 @@ class Supervisor:
         return target.agent_files / "agents" / pid / adapters.LIMIT_FILE
 
     def _clear_limit_file(self, pid: str, target: Target) -> None:
-        path = self._limit_file(pid, target)
+        self._clear_agent_file(self._limit_file(pid, target), target)
+
+    def _activity_file(self, pid: str, target: Target) -> Path:
+        assert target.agent_files is not None  # noqa: S101 - connected before a launch
+        return target.agent_files / "agents" / pid / adapters.ACTIVITY_FILE
+
+    @staticmethod
+    def _clear_agent_file(path: Path, target: Target) -> bool:
+        """Remove a file the loop leaves on the agents' side; whether it is gone (or was never
+        there). A removal there that answers non-zero leaves it, and says so."""
         if not target.as_user.direct:  # through sudo, or on the ssh host
-            target.as_user.run(["rm", "-f", "--", str(path)])
-        else:
-            path.unlink(missing_ok=True)
+            return target.as_user.run(["rm", "-f", "--", str(path)]).returncode == 0
+        path.unlink(missing_ok=True)
+        return True
 
     def _limit_exit_code(self, pid: str, target: Target) -> int | None:
-        """The harness's exit code from the loop's `limit.json`. The file is on the agents'
-        side, which may have written or replaced it: a regular file only, never followed
-        through a link, at most limitread.LIMIT_BYTES, and nothing but a plain exit code taken."""
-        path, as_user = self._limit_file(pid, target), target.as_user
+        """The harness's exit code from the loop's `limit.json`, nothing but a plain exit code
+        taken."""
+        data = self._agent_json(self._limit_file(pid, target), target)
+        code = data.get("exit_code") if isinstance(data, dict) else None
+        valid = isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255
+        return code if valid else None
+
+    def _activity(self, pid: str, rec: Record, target: Target, now: float) -> None:
+        """A supervised run's activity from the loop's file (loop.Activity, §15.14), read at
+        most once per ACTIVITY_READ, for a hub whose placements carry `health`: `run` as it
+        is, `last_activity_at` moved on at most once per ACTIVITY_EVERY unless `run` changed.
+        The file is the agents' and taken only whole and well-formed (`_activity_read`).
+
+        A `waiting`, read or inferred, stays the record's `run` until a report of it is
+        settled (`Record.waiting_taken`): the hub opens a new run only on an `open` after it
+        (§15.7). What the loop says meanwhile waits in `run_next`, with its own time in
+        `run_next_at`, and follows with that time. `waits` counts the loop's breaks between
+        runs, so one that fell between two reads is still seen and goes the same way. Nothing
+        is taken while the file left from an earlier run could not be removed."""
+        if rec.run_next is not None and rec.waiting_taken():  # the run that followed goes next
+            rec.run, rec.activity_at = rec.run_next, rec.run_next_at
+            rec.run_next = rec.run_next_at = None
+        if (
+            not rec.reports_health or rec.activity_stale
+            or now - (rec.activity_read_at or 0.0) < ACTIVITY_READ
+        ):  # fmt: skip
+            return
+        rec.activity_read_at = now
+        read = _activity_read(self._agent_json(self._activity_file(pid, target), target), now)
+        if read is None:
+            return
+        run, at, waits = read
+        broke, rec.waits = waits > rec.waits, waits
+        if rec.run == "waiting" and not rec.waiting_taken():  # the newest run follows it
+            rec.run_next, rec.run_next_at = (run, at) if run != "waiting" else (None, None)
+        elif broke and run == "open" and rec.run == "open":
+            rec.run, rec.activity_at = "waiting", at
+            rec.run_next, rec.run_next_at = "open", at
+        elif run != rec.run:
+            rec.run, rec.activity_at = run, at
+        elif at is not None and (rec.activity_at is None or at - rec.activity_at >= ACTIVITY_EVERY):
+            rec.activity_at = at
+
+    def _agent_json(self, path: Path, target: Target) -> Any:
+        """A small JSON file the loop wrote on the agents' side, which may have written or
+        replaced it: a regular file only, never followed through a link, at most
+        limitread.LIMIT_BYTES; None for anything else."""
+        as_user = target.as_user
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         under = str(target.agent_files)  # the agents' directory: read from it down
         try:
@@ -2049,12 +2320,9 @@ class Supervisor:
                 raw = done.stdout if done.returncode == 0 else ""
             else:
                 raw = limitread.read(str(path), under=under) or ""
-            data = json.loads(raw)
-        except Exception:  # noqa: BLE001 - whatever the agents' side left there, no exit code
+            return json.loads(raw, parse_constant=_refuse_constant)
+        except Exception:  # noqa: BLE001 - whatever the agents' side left there: nothing
             return None
-        code = data.get("exit_code") if isinstance(data, dict) else None
-        valid = isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255
-        return code if valid else None
 
     # --- starting --------------------------------------------------------------------------
 
@@ -2259,13 +2527,17 @@ class Supervisor:
             return 0
         if join and self.client is None:
             return 0
-        retrying = rec.state in ("exited", "rate_limited")
+        # A start after an exit counts, also one that waited for a slot or for approval first
+        # (`exit_before`): the hub's flapping window counts the step in `restarts` (§15.14).
+        retrying = rec.state in ("exited", "rate_limited") or (
+            rec.state == "pending" and rec.exit_before is not None
+        )
         rec.calm()
         rec.folder_prompt = None
         rec.watch_looked_at, rec.watch_verdict, rec.watch_seen = None, None, None  # a new run
         rec.watch_end = None
         rec.enter(now, "starting", retry_at=None, started_at=now, watch_since=now,
-                  watch_joined=False, watch_acted_at=None)  # fmt: skip
+                  watch_joined=False, watch_acted_at=None, exit_before=None)  # fmt: skip
         rec.sandbox = view.sandbox
         if retrying:
             rec.restarts += 1
@@ -2278,6 +2550,61 @@ class Supervisor:
         self.tasks[p["id"]] = task
         task.start()
         return 1
+
+    def _clear_git_leftovers(
+        self, p: dict[str, Any], place: workspace.Workspace, owner: str, target: Target
+    ) -> None:
+        """What a killed git left in this agent's own clone's `.git` (gitleftovers): removed
+        here, in the start task, which runs only when the runner has no session for this
+        placement (`_launch` is reached with none). A git process on the host outside maity is
+        not detected. This agent's own clone only (`workspace.owned` refuses another's before
+        anything is touched); the way to `.git` is anchored at the target's workspaces root.
+        One log line per removal: path, size, mtime.
+
+        A failure of the cleanup never fails the start: it is logged in one line, the files
+        stay, and the clone check then names what is left. What comes back is the agents'
+        side's (an mtime the agent set, JSON from the agents' user or an ssh host), so only
+        validated fields reach the log: a path only when it is one of the five allowed, a size
+        and an mtime only as ints, a reason only as one of the fixed codes; an error's text is
+        cleaned with `textsafe.inline` and cut to 200 characters."""
+        as_user = target.as_user
+        try:  # the probe runs on the agents' side too (sudo, ssh): its failure is no refusal
+            present = as_user.exists(place.repo / ".git", "-d")
+        except Exception as exc:  # noqa: BLE001 - a cleanup never fails the start
+            self.log(f"{p['id']}: git leftovers not cleared: {_shown(exc)}")
+            return
+        if not present:
+            return
+        # Mandatory before anything is removed, and a refusal of the start when the clone is
+        # another's, as for the worktree prune: not caught here.
+        workspace.owned(self.cfg, place, owner, p["id"])
+        # The clone's path is built from the resolved root on a local target
+        # (workspace.locate), so the root is resolved too, as every local caller here does: a
+        # root through a link or a relative one would otherwise put the clone "outside" it.
+        root = workspace.agents_root(Path(target.workspaces), target.host)
+        try:
+            found = as_user.git_leftovers(root, place.repo)
+            if not isinstance(found, dict):
+                self.log(f"{p['id']}: git leftovers not cleared: no answer")
+                return
+            if found.get("skipped") is not None:
+                why = _known(found["skipped"], gitleftovers.SKIPPED, "unexpected")
+                self.log(f"{p['id']}: git leftovers skipped: {why}")
+                return
+            for item in _entries(found.get("removed"), len(gitleftovers.NAMES)):
+                path = _known(item.get("path"), gitleftovers.PATHS, "an unexpected path")
+                self.log(
+                    f"{p['id']}: removed {path} left by a killed git "
+                    f"(size {_shown_size(item.get('size'))}, mtime {_when(item.get('mtime'))})"
+                )
+            for item in _entries(found.get("kept"), len(gitleftovers.NAMES)):
+                path = _known(item.get("path"), gitleftovers.PATHS, "an unexpected path")
+                why = _known(item.get("why"), gitleftovers.KEPT, "unexpected")
+                given = item.get("size")
+                size = f" ({_shown_size(given)} bytes)" if given is not None else ""
+                self.log(f"{p['id']}: kept {path}: {why}{size}")
+        except Exception as exc:  # noqa: BLE001 - a cleanup never fails the start
+            self.log(f"{p['id']}: git leftovers not cleared: {_shown(exc)}")
 
     def _start(
         self,
@@ -2334,6 +2661,7 @@ class Supervisor:
                         self.log(f"{p['id']}: left worktree(s) the prune did not remove: {where}")
                         self.note(p["id"], f"left {len(pruned['left'])} worktree(s) the prune "
                                   "did not remove: <path>", log=False)  # fmt: skip
+            self._clear_git_leftovers(p, place, owner, target)
             workspace.prepare(
                 self.cfg, place, p["workspace"].get("repository") or "", owner, p["id"],
                 p["workspace"].get("branch"), as_user,
@@ -2399,6 +2727,18 @@ class Supervisor:
                          f"{scratch / adapters.PG} would not fit a Unix socket path; "
                          "set a shorter workspaces root")  # fmt: skip
             self._clear_limit_file(p["id"], target)  # only the loop of this run may leave one
+            # Nor an activity file: one left from an earlier run is not this run's (§15.14).
+            # One that stays is not trusted: nothing of it is reported for this run.
+            try:
+                cleared = self._clear_agent_file(self._activity_file(p["id"], target), target)
+            except (OSError, subprocess.TimeoutExpired):
+                cleared = False
+            if not cleared:
+                self.log(f"{p['id']}: the earlier run's activity.json was not removed; "
+                         "no activity is reported for this run")  # fmt: skip
+            with self.lock:
+                rec.forget_activity()
+                rec.activity_stale = not cleared
             # The copy this session starts with is on disk before it runs: `gc --skills` reads
             # it from the record, and a service stopped right after the start must not leave
             # the previous run's key there (the review of #2093).
@@ -2640,12 +2980,12 @@ class Supervisor:
                 h
                 for h in (
                     urllib.parse.urlsplit(self.cfg.hub_url).hostname,
-                    urllib.parse.urlsplit(p["workspace"].get("repository") or "").hostname,
+                    repourl.host(p["workspace"].get("repository") or ""),
                 )
                 if h
             ),
             private=private,
-            workspaces=target.workspaces.resolve() if target.as_user.here else target.workspaces,
+            workspaces=workspace.agents_root(target.workspaces, not target.as_user.here),
             as_user=target.as_user,
             agent_path=target.agent_path,
             agents_home=target.agents_home,
@@ -2715,7 +3055,7 @@ class Supervisor:
             # RuntimeError: a link loop above the skills directory, on Python before 3.13.
             # ValueError too (a decoding error, the review of #2089): the skill is never what
             # fails a start, so it is never counted as a crash.
-            self.log(f"{p['id']}: no Keep the Why skill: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no Keep the Why skill: {textsafe.inline(str(exc))[:200]}")
             return None
 
     def _venvs(
@@ -2737,7 +3077,7 @@ class Supervisor:
         try:
             git_dir = venvs.fetch(self.cfg.venvs_dir, p["id"], repository, branch)
         except (venvs.Unavailable, OSError) as exc:
-            self.log(f"{p['id']}: no dev venvs: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no dev venvs: {textsafe.inline(str(exc))[:200]}")
             return ()
         built = []
         for sub in local.clone_venvs:
@@ -2745,7 +3085,7 @@ class Supervisor:
                 lock = venvs.lock_of(git_dir, sub)
                 venv = venvs.build(self.cfg.venvs_dir, p["id"], sub, lock, place.repo).resolve()
             except (venvs.Unavailable, OSError, ValueError) as exc:
-                self.log(f"{p['id']}: no dev venv for {sub}: {onboarding.inline(str(exc))[:200]}")
+                self.log(f"{p['id']}: no dev venv for {sub}: {textsafe.inline(str(exc))[:200]}")
                 continue
             if not venvs.link(place.repo, sub, venv):
                 self.log(f"{p['id']}: dev venv for {sub} built; {sub}/.venv in the clone is "
@@ -2876,7 +3216,7 @@ class Supervisor:
             scratch.tmp_make_parent(parent, target.as_user)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
             self.log(f"the shared /tmp scratch parent was not pre-created on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
 
     def _tmp_scratch_parent(self, target: Target, harness: config.Harness) -> Path | None:
         """The agy per-user `/tmp` scratch parent to hide from this placement's sandbox, or None.
@@ -2918,7 +3258,7 @@ class Supervisor:
         # per-project layout and its per-project denies. A holder that cannot be made for any
         # other reason refuses the start too: without it the session would start with no holder
         # deny, so a later scratch would not be hidden from it (the security leg's P3, A2047).
-        root = target.workspaces if target.host else target.workspaces.resolve()
+        root = workspace.agents_root(target.workspaces, target.host)
         former = False
         try:
             holder = workspace.scratch_holder_of(root, target.host)
@@ -2929,7 +3269,7 @@ class Supervisor:
             raise workspace.Refused(
                 "harness_refused",
                 why=f"the scratch holder on {target.name} is not usable: "
-                f"{onboarding.inline(str(exc))[:200]}",
+                f"{textsafe.inline(str(exc))[:200]}",
             ) from None
         path = workspace.scratch_of(target.workspaces, p["project_id"], p["id"], target.host,
                                     former=former)  # fmt: skip
@@ -2941,7 +3281,7 @@ class Supervisor:
             self.log(f"{p['id']}: no scratch: a directory on the way to {path} is a link")
             return None
         except (OSError, subprocess.SubprocessError) as exc:  # a host's maity without it, too
-            self.log(f"{p['id']}: no scratch on {target.name}: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no scratch on {target.name}: {textsafe.inline(str(exc))[:200]}")
             return None
         return path
 
@@ -2999,13 +3339,13 @@ class Supervisor:
         root, made 0700 before any settings of this start are written, so its path exists when
         a sandbox is told to deny it; None when it cannot be made (the log says why), and then
         no session of this start gets a test cluster."""
-        root = target.workspaces if target.host else target.workspaces.resolve()
+        root = workspace.agents_root(target.workspaces, target.host)
         holder = root / scratchop.PG_HOLDER
         try:
             target.as_user.pg("make", root, holder)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
             self.log(f"no test cluster password holder on {target.name}: "
-                     f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                     f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             return None
         return holder
 
@@ -3017,7 +3357,7 @@ class Supervisor:
         try:
             made = target.as_user.pg("make", holder.parent, leaf)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
-            self.log(f"{p['id']}: no MAITY_PG_DIR: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no MAITY_PG_DIR: {textsafe.inline(str(exc))[:200]}")
             return None
         if made.get("pg_pass") is not True:
             self.log(f"{p['id']}: no MAITY_PG_DIR: its password file is not one the runner made")
@@ -3044,7 +3384,7 @@ class Supervisor:
         try:
             uid = target.as_user.uid()
         except OSError as exc:
-            self.log(f"{p['id']}: no {what} on {target.name}: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no {what} on {target.name}: {textsafe.inline(str(exc))[:200]}")
             return None
         self._remove_stale(p, target, uid)
         with self.lock:
@@ -3054,7 +3394,7 @@ class Supervisor:
                 scratch.tmp_remove(workspace.tmp_scratch_of(uid, old), target.as_user)
             except (OSError, subprocess.SubprocessError) as exc:  # OnTheWay included
                 self.log(f"{p['id']}: previous {what} leaf not removed on {target.name}: "
-                         f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                         f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
                 if not isinstance(exc, scratchop.OnTheWay):  # a link or a foreign one: left
                     with self.lock:  # kept on record, tried again at the next start or close
                         kept = self.scratch_stale.setdefault(p["id"], [])
@@ -3079,7 +3419,7 @@ class Supervisor:
             scratch.tmp_make(path, target.as_user)
         except (scratchop.OnTheWay, OSError, subprocess.SubprocessError) as exc:
             # The name stays recorded; the next start removes or replaces it, so it is not orphaned.
-            self.log(f"{p['id']}: no {what} on {target.name}: {onboarding.inline(str(exc))[:200]}")
+            self.log(f"{p['id']}: no {what} on {target.name}: {textsafe.inline(str(exc))[:200]}")
             return None
         return path
 
@@ -3105,7 +3445,7 @@ class Supervisor:
                 continue  # not a leaf name the runner makes: nothing to remove
             except scratchop.OnTheWay as exc:
                 self.log(f"{p['id']}: earlier leaf left on {target.name}: "
-                         f"{onboarding.inline(str(exc))[:200]}")  # fmt: skip
+                         f"{textsafe.inline(str(exc))[:200]}")  # fmt: skip
             except (OSError, subprocess.SubprocessError) as exc:
                 self.log(f"{p['id']}: earlier leaf not removed on {target.name}: {exc}")
                 left.append(leaf)
@@ -3362,6 +3702,11 @@ class Supervisor:
             "session_hint": rec.session_hint if rec.state in ("starting", "running") else None,
             # What the watch found (§15.7), once, and only to a hub that takes it.
             **({"finding": rec.finding} if rec.reports_finding and rec.finding else {}),
+            # A supervised run's activity (§15.14), only to a hub whose placements carry
+            # `health`: an older one refuses a report with a field it does not know.
+            **({"last_activity_at": stamp(rec.activity_at)} if rec.reports_health else {}),
+            **({"run": rec.run} if rec.reports_health and rec.run and rec.state == "running"
+               else {}),  # fmt: skip
         }
 
     def _report(self, desired: list[dict[str, Any]]) -> None:
@@ -3381,14 +3726,7 @@ class Supervisor:
                     not held and key != rec.acked
                     and (rec.pending is None or rec.pending["key"] != key)
                 ):  # fmt: skip
-                    rec.seq = max(rec.seq, p.get("seq") or 0) + 1  # validated in update()
-                    body = self._body(rec)
-                    rec.pending = {"key": key, "body": body}
-                    # The finding stays on the record until a report carrying it is taken
-                    # (Codex A1940): a body that replaces this one before then carries it on.
-                    if "finding" in body:
-                        rec.pending["finding_n"] = rec.finding_n
-                    self.note(p["id"], _state_text(rec))  # the line `changed` writes
+                    self._pend(p, rec, key)
                 if rec.pending is not None:
                     outgoing.append((p["id"], rec, rec.pending))
         if not outgoing or self.client is None:
@@ -3398,6 +3736,26 @@ class Supervisor:
             again: dict[str, Any] | None = pending
             while again is not None:
                 again = self._send(pid, rec, again)
+
+    def _pend(self, p: dict[str, Any], rec: Record, key: list[Any]) -> None:
+        """The next report of `rec`, with the next `seq`, as its `pending`. A body that cannot
+        be built leaves the record as it was, so the other placements' reports still go: the
+        activity the agents' side gave is dropped, and the next tick builds it without."""
+        try:
+            body = self._body(rec)
+        except Exception as exc:  # noqa: BLE001 - one record never stops the rest
+            self.log(f"report for {p['id']} not built: {type(exc).__name__}")
+            rec.activity_at = None
+            return
+        rec.seq = max(rec.seq, p.get("seq") or 0) + 1  # validated in update()
+        body["seq"] = rec.seq
+        rec.pending = {"key": key, "body": body}
+        # The finding stays on the record until a report carrying it is taken (Codex A1940):
+        # a body that replaces this one before then carries it on.
+        if "finding" in body:
+            rec.pending["finding_n"] = rec.finding_n
+        if not rec.quiet():
+            self.note(p["id"], _state_text(rec))  # the line `changed` writes
 
     def _send(self, pid: str, rec: Record, pending: dict[str, Any]) -> dict[str, Any] | None:
         """POST one report (§15.8). Returns the report to send at once in its place, with the
@@ -3587,7 +3945,7 @@ def other_credentials(workspaces: Path, clone: Path, as_user: AsUser) -> list[Pa
     where it lies, as the agents' side resolves it; one inside the workspaces root is named
     below `workspaces` as given (resolved here), the form the clone's own path and the
     root's deny have."""
-    root = workspaces.resolve() if as_user.here else workspaces
+    root = workspace.agents_root(workspaces, not as_user.here)
     refused = workspace.Refused("harness_refused")
     if as_user.direct:
         found: list[Path] = []
@@ -3636,7 +3994,7 @@ def other_scratches(
     listing that cannot be completed refuses the start (`workspace.Refused`): an unreadable
     directory could hide one, and the sandbox would start without its deny; so does a holder
     that is a link or no directory."""
-    root = workspaces if host else workspaces.resolve()
+    root = workspace.agents_root(workspaces, host)
     refused = workspace.Refused("harness_refused")
     own_holder = own.parent if own is not None and own.parent.name == workspace.SCRATCH else None
     own_project = (own.parent if own is not None and own_holder is None

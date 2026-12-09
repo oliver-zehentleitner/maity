@@ -17,7 +17,14 @@ from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, Field, StringConstraints, model_validator
+from pydantic import (
+    Field,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 from sqlalchemy import Connection, insert, select, update
 from starlette.concurrency import run_in_threadpool
 
@@ -35,6 +42,7 @@ from maity_hub import (
     longpoll,
     namespace,
     outsiders,
+    owner_instances,
     wakeups,
 )
 from maity_hub import placements as pl
@@ -43,9 +51,9 @@ from maity_hub.auth.caller import Caller
 from maity_hub.codes import digest, new_code, new_token, normalise_code
 from maity_hub.db import retrying
 from maity_hub.deps import RunnerCaller, engine_of, settings_of, wait_of
-from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.errors import ApiError, hub_revoked_reason, invalid, not_found
 from maity_hub.ids import new_id
-from maity_hub.models import Effort, Strict
+from maity_hub.models import Effort, Strict, Timestamp
 from maity_hub.routes.events import FALLBACK_SECONDS, answer, parse_after, parse_limit
 from maity_hub.routes.joins import admission_holds, join_link, outside_origin
 from maity_hub.runners import (
@@ -94,7 +102,8 @@ class Target(Strict):
     max_agents: int = Field(ge=0, le=10_000)
     running: int = Field(ge=0, le=10_000)
     reachable: bool
-    unreachable_since: AwareDatetime | None = None
+    # Stored and served as the runner sent it, as every capability is (§15.3).
+    unreachable_since: Timestamp | None = None
     isolation: Isolation
 
 
@@ -153,8 +162,8 @@ class Tool(Strict):
     latest: Text | None = None
     state: ToolState
     reason: ToolReason | None = None
-    checked_at: AwareDatetime | None = None
-    updated_at: AwareDatetime | None = None
+    checked_at: Timestamp | None = None
+    updated_at: Timestamp | None = None
     sessions_on_older: int = Field(ge=0, le=10_000)
     # The request's `requested_at` exactly as the runner read it: a string, never parsed,
     # so no clock of the runner's is compared with the hub's.
@@ -292,9 +301,11 @@ def _refuse_revoked(conn: Connection, caller: Caller) -> None:
     """The long-poll outlives the call that authenticated it: a revocation in the
     meantime ends it on its next pass (§15.3)."""
     revoked = conn.execute(
-        select(t.runner_credential.c.revoked_at, t.runner_credential.c.revoked_reason).where(
-            t.runner_credential.c.id == caller.credential_id
-        )
+        select(
+            t.runner_credential.c.revoked_at,
+            t.runner_credential.c.revoked_by,
+            t.runner_credential.c.revoked_reason,
+        ).where(t.runner_credential.c.id == caller.credential_id)
     ).one()
     if revoked.revoked_at is not None:
         raise ApiError(
@@ -302,6 +313,7 @@ def _refuse_revoked(conn: Connection, caller: Caller) -> None:
             "credential_revoked",
             "this credential was revoked",
             {"reason": revoked.revoked_reason},
+            log_reason=hub_revoked_reason(revoked.revoked_by, revoked.revoked_reason),
         )
 
 
@@ -495,6 +507,13 @@ class Quota(Strict):
         return self
 
 
+class NudgeOutcome(Strict):
+    """What came of the placement's latest nudge (§15.7, §15.14)."""
+
+    id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[\x21-\x7e]+$")]
+    outcome: Literal["woken", "resumed", "left_running"]
+
+
 class Status(Strict):
     seq: int = Field(ge=1, le=2**31 - 1)
     observed_generation: int = Field(ge=0, le=2**31 - 1)
@@ -505,18 +524,33 @@ class Status(Strict):
     restarts: int = Field(ge=0, le=2**31 - 1)
     # Fresh sessions of the generation (§15.7); a runner from before it sends none.
     sessions: int | None = Field(default=None, ge=0, le=2**31 - 1)
-    retry_at: AwareDatetime | None = None
+    retry_at: Timestamp | None = None
     crash_count: int | None = Field(default=None, ge=0, le=2**31 - 1)
     crash_window_seconds: int | None = Field(default=None, ge=0, le=2**31 - 1)
-    deadline_at: AwareDatetime | None = None
+    deadline_at: Timestamp | None = None
     target: Name
-    since: AwareDatetime
+    # Required: `null` is `datetime_type`, as for a field without `null`.
+    since: Timestamp
     session_hint: Text | None = None
     # With `capacity` only; a runner from before it sends none (§15.7).
     quota: Quota | None = None
     # What the runner's watch found (§15.7), checked by `pl.check_finding` so that a refusal
     # names the contract's codes; a runner from before it sends none.
     finding: Any = None
+    # Placement health (§15.7, §15.14); a runner from before it sends none of them.
+    last_activity_at: Timestamp | None = None
+    run: Literal["open", "waiting"] | None = None
+    nudge: NudgeOutcome | None = None
+
+    @field_validator("run", "nudge", mode="before")
+    @classmethod
+    def _value_or_absent(cls, value: Any, info: ValidationInfo) -> Any:
+        """`run` and `nudge` are one of their values or absent, never `null` (§15.7); the
+        refusal is the one a field without `null` gets."""
+        if value is None:
+            kind = "literal_error" if info.field_name == "run" else "model_type"
+            raise PydanticCustomError(kind, "absent or one of its values, not null")
+        return value
 
 
 def _check_codes(body: Status) -> None:
@@ -531,6 +565,8 @@ def _check_codes(body: Status) -> None:
         errors["reason"] = "not_with_state"
     if body.quota is not None and body.reason != "capacity":
         errors["quota"] = "only_with_capacity"
+    if body.run is not None and body.state != "running":
+        errors["run"] = "only_with_running"  # a report not `running` carries no run (§15.7)
     if body.reason == "join_failed" and body.detail is not None:
         # Any hub error code (§15.7), also one that names a detail of another reason.
         if not pl.JOIN_DETAIL_CODE.fullmatch(body.detail):
@@ -616,10 +652,14 @@ def report_status(
         placement = _own_placement(conn, runner_id, placement_id)
         events.lock_project(conn, placement.project_id)
         placement = pl.row(conn, placement.id)  # as it is under the lock
-        try:
-            after = pl.report(conn, placement, body.model_dump(), caller.runner_actor())
-        except pl.Refusal as refusal:
-            raise ApiError(refusal.status, refusal.code, refusal.message, refusal.details) from None
+        if (
+            body.run is not None
+            and placement.mode != "supervised"
+            and body.observed_generation == placement.generation
+        ):
+            # Supervised only (§15.7); a report of an older generation may predate a mode change.
+            raise invalid({"run": "only_supervised"})
+        after = pl.report(conn, placement, body.model_dump(), caller.runner_actor())
         skill = ktw_skill.for_runner(settings_of(request))
         return JSONResponse(_runner_answer(conn, after, skill))
 
@@ -630,8 +670,8 @@ class WorkspaceReport(Strict):
     reason: str | None = None
     unsaved: int | None = Field(default=None, ge=0, le=2**31 - 1)
     size_bytes: int | None = Field(default=None, ge=0, le=2**63 - 1)
-    removes_at: AwareDatetime | None = None
-    remove_requested_at: AwareDatetime | None = None
+    removes_at: Timestamp | None = None
+    remove_requested_at: Timestamp | None = None
 
 
 def _check_workspace(body: WorkspaceReport) -> None:
@@ -668,10 +708,7 @@ def report_workspace(
         placement = _own_placement(conn, runner_id, placement_id)
         events.lock_project(conn, placement.project_id)
         placement = pl.row(conn, placement.id)  # as it is under the lock
-        try:
-            after = pl.workspace_report(conn, placement, body.model_dump(), caller.runner_actor())
-        except pl.Refusal as refusal:
-            raise ApiError(refusal.status, refusal.code, refusal.message, refusal.details) from None
+        after = pl.workspace_report(conn, placement, body.model_dump(), caller.runner_actor())
         return JSONResponse(
             {
                 **_runner_answer(conn, after, ktw_skill.for_runner(settings_of(request))),
@@ -734,16 +771,12 @@ def pick_up(
         if len(earlier) >= PICKUPS_PER_GENERATION:
             raise ApiError(409, "pickup_used", "this generation's pickups are used up")
         now = clock.now()
-        conn.execute(  # never more than one live code per placement
-            update(t.join_link)
-            .where(
-                j.placement_id == placement.id,
-                j.used_at.is_(None),
-                j.revoked_at.is_(None),
-            )
-            .values(revoked_at=now)
-        )
+        # never more than one live code per placement
+        pl.revoke_unused_joins(conn, j.placement_id == placement.id, now=now)
         values, binds = _join_fields(conn, placement)  # the instance rules refuse here
+        # Then the owner's value (§15.9, §16.5): the placement is counted already, so a
+        # pickup adds nothing and is refused only above a value lowered since its creation.
+        owner_instances.refuse(conn, settings, pl.profile_owner(conn, placement), adding=0)
         token, code = new_token(), new_code()
         via = "join" if settings.join_url else "public"
         join_id = new_id("join")

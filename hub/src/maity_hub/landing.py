@@ -19,10 +19,9 @@ from urllib.parse import urlsplit
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import Connection, insert, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import Connection, select, update
 
-from maity_hub import clock, handles, jcs, site_values
+from maity_hub import clock, db, handles, http_cache, jcs, site_values
 from maity_hub import tables as t
 from maity_hub.errors import invalid
 from maity_hub.views import ts
@@ -743,23 +742,18 @@ def lock(conn: Connection) -> None:
     before it is read: two edits at once run one after the other, so neither loses the
     other's fields and the first creation cannot race into a duplicate key. An edit
     that is refused rolls the made row back with it."""
-    try:
-        with conn.begin_nested():
-            conn.execute(
-                insert(t.instance_landing).values(
-                    id=ROW,
-                    enabled=False,
-                    default_language="en",
-                    pages={},
-                    footer=None,
-                    updated_at=clock.now(),
-                    updated_by=None,
-                )
-            )
-    except IntegrityError:
-        pass  # it exists; lock it below
-    conn.execute(
-        select(t.instance_landing.c.id).where(t.instance_landing.c.id == ROW).with_for_update()
+    db.ensure_row(
+        conn,
+        t.instance_landing,
+        {"id": ROW},
+        {
+            "enabled": False,
+            "default_language": "en",
+            "pages": {},
+            "footer": None,
+            "updated_at": clock.now(),
+            "updated_by": None,
+        },
     )
 
 
@@ -809,13 +803,13 @@ PUBLIC_CACHE = "public, max-age=60"
 
 def cached_json(request: Request, body: dict[str, Any], *, by_language: bool = False) -> Response:
     """A public JSON answer a visitor may cache for a minute, with its ETag: `304` when the
-    request names that tag in `If-None-Match`. `by_language` adds `Vary: Accept-Language` for
-    an answer that follows the visitor's language."""
+    request's `If-None-Match` names that tag, weak or strong, or is `*` (`http_cache`).
+    `by_language` adds `Vary: Accept-Language` for an answer that follows the visitor's
+    language."""
     tag = etag(body)
     headers = {"Cache-Control": PUBLIC_CACHE, "ETag": tag}
     if by_language:
         headers["Vary"] = "Accept-Language"
-    wanted = request.headers.get("if-none-match", "")
-    if tag in [part.strip() for part in wanted.split(",")]:
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     return JSONResponse(body, headers=headers)

@@ -7,14 +7,8 @@ window.Maity = window.Maity || {};
 
 (function (M) {
   const { h, append, clear } = M.dom;
-  const PASSWORD_MIN = 12;
+  const { PASSWORD_MIN } = M.dom;
   const PAGE = "/sign-in/reset";
-
-  // The bar of a page without a project, as /register has it: the lockup and the theme.
-  function bar(header) {
-    append(clear(header), h("div", { class: "bar" }, M.brandTitle ? M.brandTitle(undefined, "div") : null,
-      M.api.source === "fixtures" ? h("span", { class: "source" }, M.t("header.fixtures")) : null, M.themeMenu ? M.themeMenu() : null));
-  }
 
   // The hub's refusals of the three calls in words. code_invalid never says which reason applies
   // (§2.10), and neither does the page.
@@ -22,7 +16,7 @@ window.Maity = window.Maity || {};
     const d = (err && err.details) || {};
     if (err.code === "forbidden" && d.reason === "method_disabled") return { message: M.t("reset.disabled") };
     if (err.code === "rate_limited") return { message: M.t("reset.rate_limited", { minutes: M.secondFactor.minutes(d.retry_after) }) };
-    if (err.code === "invalid" && d.fields && d.fields.new === "too_short") return { message: M.t("reset.short_password", { min: PASSWORD_MIN }) };
+    if ((M.dom.invalidFields(err) || {}).new === "too_short") return { message: M.t("reset.short_password", { min: PASSWORD_MIN }) };
     return err;
   }
 
@@ -52,9 +46,8 @@ window.Maity = window.Maity || {};
           return;
         }
         send.disabled = false;
-        status.done();
         const minutes = Math.max(1, Math.round(((answer && answer.expires_in) || 1800) / 60));
-        append(status.el, h("span", { class: "ok" }, M.t("reset.sent", { minutes })));
+        status.ok(M.t("reset.sent", { minutes }));
       },
     },
     h("h3", { id: "reset-ask-title" }, M.t("reset.ask.title")),
@@ -95,12 +88,13 @@ window.Maity = window.Maity || {};
     const fresh = tokenFromAddress();
     if (fresh) held = { token: fresh, done: false };
     const token = held ? held.token : null;
-    bar(header);
+    // The bar of a page without a project, as /register has it: the lockup and the theme.
+    M.authPages.bar(header);
     document.title = M.t("reset.title") + " · Maity";
     const box = h("article", { class: "reset-page" });
-    const legal = M.legal ? M.legal.links() : null;
+    const legal = M.legal.links();
     append(clear(main), M.authPages.door(null, [box, legal]));
-    M.siteChrome.enter(PAGE, () => { if (legal) legal.remove(); });
+    M.siteChrome.enter(PAGE, () => { legal.remove(); });
     const status = M.statusLine();
     const heading = h("h1", { tabindex: "-1" }, M.t("reset.title"));
     append(box, heading, status.el);
@@ -207,5 +201,5 @@ window.Maity = window.Maity || {};
   // Another page drawn: a later /sign-in/reset without a token is no link, not the last one.
   function leave() { held = null; }
 
-  M.passwordReset = { forgot, page, leave, PAGE };
+  M.passwordReset = { forgot, page, leave };
 })(window.Maity);

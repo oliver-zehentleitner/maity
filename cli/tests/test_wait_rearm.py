@@ -13,11 +13,13 @@ import fakehub
 import pytest
 
 from maity import cli
+from maity import session as session_module
+from maity.commands import wait as wait_module
 
 EVENTS = "/api/v1/projects/oliver/maity/events"
 CHATS = "/api/v1/projects/oliver/maity/conversations"
-AGAIN = f"maity: {cli.WAIT_AGAIN}"
-AGAIN_TIMEOUT = f"maity: {cli.WAIT_AGAIN_TIMEOUT}"
+AGAIN = f"maity: {wait_module.WAIT_AGAIN}"
+AGAIN_TIMEOUT = f"maity: {wait_module.WAIT_AGAIN_TIMEOUT}"
 
 
 def _message(seq: int) -> dict[str, Any]:
@@ -34,22 +36,22 @@ def _lines(err: str) -> list[str]:
 
 
 def test_the_lines_say_to_start_it_again_and_not_to_poll() -> None:
-    for line in (cli.WAIT_AGAIN, cli.WAIT_AGAIN_TIMEOUT):
+    for line in (wait_module.WAIT_AGAIN, wait_module.WAIT_AGAIN_TIMEOUT):
         assert "start maity wait again the way you started this one" in line
         assert "do not poll on a timer instead" in line.lower()
-    assert "It ends after every wake" in cli.WAIT_AGAIN
+    assert "It ends after every wake" in wait_module.WAIT_AGAIN
 
 
 def test_after_events_the_line_comes_last_and_stdout_is_the_json_alone(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.events = [_message(5), {"seq": 9, "kind": "task_claimed"}]
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_OK
     out, err = capsys.readouterr()
     assert [e["seq"] for e in json.loads(out)] == [5, 9]
     lines = _lines(err)
     assert lines[-1] == AGAIN  # after the data note of the message
-    assert lines[-2] == f"maity: {cli.DATA_NOTE}"
+    assert lines[-2] == f"maity: {wait_module.DATA_NOTE}"
     assert lines.count(AGAIN) == 1 and AGAIN_TIMEOUT not in err
     assert "this wait has ended" not in out
 
@@ -58,7 +60,7 @@ def test_with_one_the_line_comes_last_too(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.events = [{"seq": 5, "kind": "task_claimed"}, {"seq": 9, "kind": "task_claimed"}]
-    assert cli.main(["wait", "--timeout", "5", "--one"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5", "--one"]) == session_module.EXIT_OK
     out, err = capsys.readouterr()
     assert json.loads(out)["seq"] == 5
     assert _lines(err)[-1] == AGAIN
@@ -69,7 +71,7 @@ def test_on_a_timeout_the_line_comes_after_the_unread_chats_note(
 ) -> None:
     items = [{"id": "cnv-1", "kind": "group", "title": None, "unread": 2, "mentions_unread": 0}]
     fake.routes[("GET", CHATS)] = lambda seen: (200, {"items": items, "next_cursor": None})
-    assert cli.main(["wait", "--timeout", "4"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "4"]) == session_module.EXIT_TIMEOUT
     out, err = capsys.readouterr()
     assert out == ""
     lines = _lines(err)
@@ -82,7 +84,7 @@ def test_a_quiet_timeout_prints_the_line_alone(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("GET", CHATS)] = lambda seen: (200, {"items": [], "next_cursor": None})
-    assert cli.main(["wait", "--timeout", "4"]) == cli.EXIT_TIMEOUT
+    assert cli.main(["wait", "--timeout", "4"]) == session_module.EXIT_TIMEOUT
     assert capsys.readouterr().err == AGAIN_TIMEOUT + "\n"
 
 
@@ -99,7 +101,7 @@ def test_under_a_runner_there_is_no_line(
     fake.routes[("GET", CHATS)] = lambda seen: (200, {"items": [], "next_cursor": None})
     if events:
         fake.events = [_message(5)]
-    expected = cli.EXIT_OK if events else cli.EXIT_TIMEOUT
+    expected = session_module.EXIT_OK if events else session_module.EXIT_TIMEOUT
     assert cli.main(["wait", "--timeout", "4"]) == expected
     assert "this wait has ended" not in capsys.readouterr().err
 
@@ -112,7 +114,7 @@ def test_with_keep_cursor_there_is_no_line(
     fake.routes[("GET", CHATS)] = lambda seen: (200, {"items": [], "next_cursor": None})
     if events:
         fake.events = [_message(5)]
-    expected = cli.EXIT_OK if events else cli.EXIT_TIMEOUT
+    expected = session_module.EXIT_OK if events else session_module.EXIT_TIMEOUT
     assert cli.main(["wait", "--timeout", "4", "--keep-cursor", "--one"]) == expected
     assert "this wait has ended" not in capsys.readouterr().err
 
@@ -125,7 +127,7 @@ def test_an_error_prints_no_line(
         403,
         {"error": {"code": "denied", "message": "denied"}},
     )
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_ERROR
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_ERROR
     assert "this wait has ended" not in capsys.readouterr().err
 
 
@@ -137,6 +139,6 @@ def test_a_superseded_wait_prints_no_line(
         200,
         {"items": [], "cursor": 0, "superseded": True},
     )
-    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_SUPERSEDED
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_SUPERSEDED
     err = capsys.readouterr().err
     assert "took over" in err and "this wait has ended" not in err

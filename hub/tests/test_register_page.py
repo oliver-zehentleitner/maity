@@ -423,7 +423,8 @@ def test_the_completion_is_a_sign_in_like_the_login(
         ).all()
     assert old.ended_at is not None and old.ended_by == "logout"
     assert mine.method == "register" and mine.password_at is not None
-    assert mine.sign_in_complete and sessions.good_standing(mine)
+    assert created.account_status == "active"  # approval is automatic here (§2.7.5)
+    assert mine.sign_in_complete and sessions.good_standing(mine, account_status="active")
     assert [r.type for r in record] == ["session_created"]
     assert created.last_login_at is not None
 

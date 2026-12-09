@@ -17,7 +17,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from maity import hub, onboarding, proc, state
+from maity import hub, proc, state, textsafe
 from maity.runner import worktree
 
 from . import (
@@ -126,10 +126,10 @@ def cmd_pair(args: argparse.Namespace) -> int:
         },
         name=STATE_FILE,
     )
-    attached = ", ".join(onboarding.inline(name) for name in result.attached) or "none yet"
+    attached = ", ".join(textsafe.inline(name) for name in result.attached) or "none yet"
     print(
-        f"paired as runner {onboarding.inline(result.runner_id)}; attached to: {attached}; "
-        f"credential {onboarding.inline(result.credential_id)} stored in {stored} "
+        f"paired as runner {textsafe.inline(result.runner_id)}; attached to: {attached}; "
+        f"credential {textsafe.inline(result.credential_id)} stored in {stored} "
         "(mode 0600, not printed)",
         file=sys.stderr,
     )
@@ -204,7 +204,7 @@ class Report:
 
     def print(self) -> None:
         for level, text in self.lines:
-            print(f"{level:5}  {onboarding.clean(text)}")
+            print(f"{level:5}  {textsafe.clean(text)}")
 
 
 DEFAULTS = (
@@ -256,8 +256,10 @@ DEFAULTS = (
 
 EXPLAIN = (
     "Required: hub.url, limits.projects, limits.repositories, one [harness.<id>].\n"
-    'limits.repositories: "host/owner/name" or "host/owner/*"; a scheme, a trailing / and\n'
-    ".git are dropped and the host lowercased, the same as for the project's repository.\n"
+    'limits.repositories: "host/owner/name" or "host/owner/*", also as an https or ssh URL or\n'
+    "git@host:owner/name; scheme, user, a trailing / and .git are dropped, the host lowercased\n"
+    "and a port kept (host:2222/owner/name), the same as for the project's repository. A local\n"
+    "path, an empty path segment and a value with a space, ?, #, \\ or % are refused.\n"
     "Unknown keys are refused. Defaults:\n"
 )
 
@@ -902,7 +904,7 @@ def _check_agy_settings(report: Report, as_user: AsUser, where: str) -> None:
 def _check_agy_workspaces(report: Report, root: Path, as_user: AsUser, where: str = "") -> None:
     """The runner refuses an antigravity start in a workspace folder inside a git work tree
     (§15.3): a `.git` in the workspaces root or above it refuses every one of them."""
-    start = root.resolve() if as_user.here else root
+    start = workspace.agents_root(root, not as_user.here)
     for directory in (start, *start.parents):
         git = directory / ".git"
         try:
@@ -935,7 +937,7 @@ def _check_codex_home(report: Report, cfg: config.Config, as_user: AsUser = RUNN
             "under the hidden state directory and Codex could run no command"
         )
         return
-    workspaces = cfg.local.workspaces.resolve() if as_user.here else cfg.local.workspaces
+    workspaces = workspace.agents_root(cfg.local.workspaces, not as_user.here)
     state_dir = cfg.state_dir.resolve() if as_user.here else cfg.state_dir
     if workspaces == state_dir or state_dir in workspaces.parents:
         report.error(
@@ -968,7 +970,7 @@ def _check_claude_root(
     if "claude-code" not in cfg.harnesses or cfg.local is None:
         return
     here = as_user.here
-    root = cfg.local.workspaces.resolve() if here else cfg.local.workspaces
+    root = workspace.agents_root(cfg.local.workspaces, not here)
     try:
         home: Path | None = config.home_of(as_user.user) if as_user.user else Path.home()
     except (OSError, KeyError):
@@ -1273,7 +1275,7 @@ def _keep_probe(report: Report, where: str, record: ProbeRecord | None, passed: 
                                   record.version if passed else None)  # fmt: skip
     except (OSError, state.StateError) as exc:
         report.warn(f"{where}harness claude-code: the probe result is not kept "
-                    f"({onboarding.inline(str(exc))[:160]})")  # fmt: skip
+                    f"({textsafe.inline(str(exc))[:160]})")  # fmt: skip
 
 
 def _check_claude_socket_probe(
@@ -1388,7 +1390,7 @@ def _check_ssh(report: Report, cfg: config.Config, only: str | None) -> None:
         )
     hosts = [t for t in targets.ssh_hosts(cfg) if only is None or t.name == only]
     if not hosts:
-        report.error(f"no host named {onboarding.inline(only or '')} in backend.ssh.hosts")
+        report.error(f"no host named {textsafe.inline(only or '')} in backend.ssh.hosts")
     for target in hosts:
         _check_host(report, cfg, target)
 
@@ -1398,7 +1400,7 @@ def _check_host(report: Report, cfg: config.Config, target: targets.Target) -> N
     try:
         home = as_user.home()
     except OSError as exc:
-        report.error(f"{name}: {onboarding.inline(str(exc))[:200]}")
+        report.error(f"{name}: {textsafe.inline(str(exc))[:200]}")
         return
     report.ok(f"{name}: reached, host key known")
     tools = ("tmux", "git", "maity")
@@ -1667,7 +1669,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(view, indent=2))
         return 0
-    show = onboarding.inline  # every string here came from the hub or a file it wrote
+    show = textsafe.inline  # every string here came from the hub or a file it wrote
     print(f"runner   {show(view['runner_id'] or 'not paired')} on {show(view['hub'] or '-')}")
     connection = "connected" if view["connected"] else "not connected"
     print(f"service  {view['service']}, {connection} (as of {show(view['updated_at'] or '-')})")

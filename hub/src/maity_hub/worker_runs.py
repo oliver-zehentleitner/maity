@@ -15,13 +15,13 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
-from typing import Protocol
+from typing import ClassVar, Protocol
 
 from sqlalchemy import Engine, update
-from sqlalchemy.dialects import postgresql
 
-from maity_hub import listening
+from maity_hub import listening, maintenance
 from maity_hub import tables as t
+from maity_hub.db import insert_ignoring_duplicates
 
 log = logging.getLogger(__name__)
 
@@ -51,9 +51,8 @@ def _take(engine: Engine, name: str, interval: float, pod: str) -> bool:
         ).first()
         if taken is None:  # RETURNING, not `rowcount`: as in `auth.nonces`
             taken = conn.execute(
-                postgresql.insert(t.worker_run)
+                insert_ignoring_duplicates(conn, t.worker_run)
                 .values(name=name, started_at=now, pod=pod, lease_until=now + LEASE)
-                .on_conflict_do_nothing()
                 .returning(t.worker_run.c.name)
             ).first()
     return taken is not None
@@ -121,3 +120,65 @@ def claim(
             held.release()
         except Exception:  # the lease expires on its own; an error of the pass goes on up
             log.exception("worker %s: releasing the pass failed", name)
+
+
+class SweepWorker:
+    """A background thread that runs one claimed pass every `interval` (hub/context/replicas.md
+    "One SweepWorker"). A module's `Worker` names its claim, thread and failure line, says
+    with two flags whether its pass waits out a maintenance window and whether it gets the
+    stop event, and writes `step`; start, stop and the loop are this class's.
+
+    The subclass sets `self.interval` itself before `start`: some read their module's constant
+    when built (tests set it), and `every` is the one place a worker that reads it at every
+    tick overrides instead."""
+
+    claim_name: ClassVar[str]
+    thread_name: ClassVar[str]
+    failed: ClassVar[str]  # the line `logger.exception` writes when a pass raises
+    logger: ClassVar[logging.Logger]
+    skip_in_window: ClassVar[bool] = False  # nobody can answer during a window (§16.12)
+    pass_stop: ClassVar[bool] = False  # the pass asks `Claim.is_set` between its steps
+    join_timeout: ClassVar[float] = 5.0
+
+    interval: float
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name=self.thread_name, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=self.join_timeout)
+
+    def every(self) -> float:
+        """The wait between two ticks, which is also the claim's interval."""
+        return self.interval
+
+    def step(self, held: Claim) -> None:
+        """One pass, run only by the pod that claimed it."""
+        raise NotImplementedError
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.every()):
+            self.tick()
+
+    def tick(self) -> bool:
+        """One pass if this pod claims it; a failure is logged, never raised. False when a
+        maintenance window skipped it, so a worker with more to do after the pass skips that
+        too, as its own `continue` did before."""
+        try:
+            if self.skip_in_window and maintenance.running_now(self.engine):
+                return False  # nobody can answer during a window; it decides after (§16.12)
+            stop = self._stop if self.pass_stop else None
+            with claim(self.engine, self.claim_name, self.every(), stop) as held:
+                if held is not None:
+                    self.step(held)
+        except Exception:
+            self.logger.exception(self.failed)
+        return True

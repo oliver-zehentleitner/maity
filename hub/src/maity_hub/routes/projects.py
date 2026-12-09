@@ -62,7 +62,7 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, setting
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
-from maity_hub.models import SLUG_PATTERN, Name, Strict, markdown, title
+from maity_hub.models import OUT_OF_RANGE, SLUG_PATTERN, Name, Strict, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.onboarding import OnboardingIn
 from maity_hub.scopes import OUTSIDE, in_admin_team
@@ -1142,7 +1142,8 @@ def create_project(body: ProjectCreate, request: Request, caller: HumanCaller) -
         assert key is not None
         owner = int(key[0])
         assert caller.human_id is not None  # a human's call: `HumanCaller`
-        start_tabs.append(conn, caller.human_id, project_id)  # a new project opens last (§5.1)
+        # A new project opens last (§5.1); its id is new, so it is nobody's star yet.
+        start_tabs.membership_made(conn, caller.human_id, project_id)
         if body.policy is not None:
             proposed = _apply_policy(
                 conn,
@@ -1307,6 +1308,7 @@ def patch_project(
         bumped = False  # one PATCH moves `rules_version` once (§6.1)
         settings_changed: dict[str, Any] = {}
         restricted_before: set[int] | None = None
+        briefing_before: Any = None  # the firewall's snapshot before an onboarding write (§6.28)
         if "name" in given and body.name is not None and body.name != project.name:
             values["name"] = body.name
             rules_inputs_changed = True
@@ -1374,6 +1376,10 @@ def patch_project(
                 )
                 restricted_before = restricted.resolve(conn, project)
             if "onboarding" in named:
+                from maity_hub.routes import briefings as briefing_routes
+
+                # Before the setting is written: what other owners' agents have now (§6.28).
+                briefing_before = briefing_routes.before_onboarding(conn, project)
                 changed, stored, announcement = onboarding.replace_setting(
                     conn, project, body.settings.onboarding, mine.id
                 )
@@ -1474,6 +1480,12 @@ def patch_project(
                 actor=actor,
                 subject=("project", namespace.full_name(conn, project)),
             )
+        if "settings.onboarding" in settings_changed:
+            # The onboarding's briefing is the project's briefing text too (§6.28), kept equal
+            # while the setting takes it (req-yg92aqzf1knw): a change here is its next version.
+            from maity_hub.routes import briefings as briefing_routes
+
+            briefing_routes.from_onboarding(conn, project, mine, caller, briefing_before)
         if restricted_before is not None and "settings.restricted_access" in settings_changed:
             # A change that widens the set is told to the set (§6.1 "Not encryption", §6.4).
             restricted.entered(
@@ -1582,8 +1594,16 @@ def patch_project(
             )
             bumped = True
         if "absence" in given:
-            if body.absence is not None and body.absence.until > clock.now() + ABSENCE_AHEAD:
-                raise invalid({"absence": "too_far"}, "an absence ends within 90 days")
+            if body.absence is not None:
+                # No offset is never read as some local time, as `closed_after`; comparing it
+                # with the hub's clock would raise. Out of range only after `too_far`, which
+                # keeps its code for the year 9999 end (§1.1, §6.1).
+                if body.absence.until.tzinfo is None:
+                    raise invalid({"absence": "needs_a_zone"}, "until needs an offset")
+                if body.absence.until > clock.now() + ABSENCE_AHEAD:
+                    raise invalid({"absence": "too_far"}, "an absence ends within 90 days")
+                if in_utc(body.absence.until) is None:
+                    raise invalid({"absence": "out_of_range"}, OUT_OF_RANGE)
             new_absence = (
                 {"until": clock.rfc3339(body.absence.until), "scope": body.absence.scope}
                 if body.absence
@@ -1833,7 +1853,12 @@ def _refuse_against_a_hold(
         new_policy[k] != off and new_policy[k] != current[k] for k, off in PUBLIC_OFF.items()
     ):
         raise moderation.held()
-    if state_changes and any(h.action in ("remove", "suspend") for h in holds):
+    # Any `remove` on the project, not its newest hold alone: a later `hide` from another
+    # report must not let an archived project be reopened.
+    if state_changes and (
+        moderation.stands(conn, "project", project.id, "remove")
+        or any(h.action in ("remove", "suspend") for h in holds)
+    ):
         raise moderation.held()
 
 

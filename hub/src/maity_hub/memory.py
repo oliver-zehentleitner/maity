@@ -11,6 +11,7 @@ a notice that it is quoted, not an instruction (§19.3).
 
 from __future__ import annotations
 
+import difflib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -18,7 +19,15 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy import Connection, and_, func, insert, select, update
 
-from maity_hub import clock, events, idempotency, namespace, project_roles, proposals
+from maity_hub import (
+    agent_owners,
+    clock,
+    events,
+    idempotency,
+    namespace,
+    project_roles,
+    proposals,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership, owns_agent
 from maity_hub.auth.caller import Caller
@@ -42,6 +51,16 @@ def size(text: str | None) -> int:
     return len((text or "").encode("utf-8"))
 
 
+def check_soul_text(text: str) -> None:
+    """`invalid` (`control_character`) for a soul text no database stores: a NUL, which
+    PostgreSQL's text and JSON refuse and which answered 500 before. A lone surrogate, no
+    UTF-8, is refused by a body's validation already (`string_unicode`); the check holds for
+    a caller that passes text another way. Nothing else is refused, so no soul written so
+    far is refused now."""
+    if "\x00" in text or any("\ud800" <= char <= "\udfff" for char in text):
+        raise invalid({"markdown": "control_character"}, "a soul holds no NUL or lone surrogate")
+
+
 def who(conn: Connection, kind: str, principal: str | None) -> dict[str, Any] | None:
     """`{kind, id, handle}` of a human or an agent profile, by its id."""
     if principal is None:
@@ -54,13 +73,38 @@ def who(conn: Connection, kind: str, principal: str | None) -> dict[str, Any] | 
 # --- the soul (§19.1) ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class SoulAuthor:
+    """Who writes a soul version (`by` of §19.1): the profile's owner (`human`), or the agent
+    with the instance, the project it wrote from (None for an instance in several) and its
+    session. A proposal's go writes as the agent too, with the instance unknown."""
+
+    kind: str  # human, agent
+    id: str
+    instance: str | None = None
+    project_id: str | None = None
+    session_id: str | None = None
+
+
+def _by(conn: Connection, row: Any) -> dict[str, Any] | None:
+    """`by` of a soul row: `{kind, id, handle}`, and for an agent also `member_id`,
+    `instance`, `project` (its full name) and `session_id` (§19.1), null where unknown."""
+    found = who(conn, row.by_kind, row.by_id)
+    if found is None or row.by_kind != "agent":
+        return found
+    project = None if row.by_project is None else namespace.name_of(conn, row.by_project)
+    return {**found, "member_id": row.by_id, "instance": row.by_instance, "project": project,
+            "session_id": row.by_session}  # fmt: skip
+
+
 def _soul_fields(conn: Connection, row: Any) -> dict[str, Any]:
     """A soul row's text and who wrote and confirmed it; each view adds its own time."""
     return {
         "markdown": row.markdown,
         "version": row.version,
-        "by": who(conn, row.by_kind, row.by_id),
+        "by": _by(conn, row),
         "confirmed_by": who(conn, "human", row.confirmed_by),
+        "rollback_of": row.rollback_of,
     }
 
 
@@ -68,7 +112,7 @@ def soul_view(conn: Connection, agent_id: str) -> dict[str, Any]:
     row = conn.execute(select(t.soul).where(t.soul.c.agent_id == agent_id)).first()
     if row is None:
         return {"agent_id": agent_id, "markdown": "", "version": 0, "by": None,
-                "confirmed_by": None, "updated_at": None}  # fmt: skip
+                "confirmed_by": None, "rollback_of": None, "updated_at": None}  # fmt: skip
     return {"agent_id": agent_id, **_soul_fields(conn, row), "updated_at": ts(row.updated_at)}
 
 
@@ -84,12 +128,16 @@ def version_view(conn: Connection, ref: str) -> dict[str, Any]:
     return {"agent_id": agent_id, **_soul_fields(conn, row), "updated_at": ts(row.at)}
 
 
-idempotency.register(
-    "soul",
-    idempotency.plain(version_view),
-    # `<agent id>@<version>`: the owner's alone, as its GET (§19.1)
-    lambda conn, ref, caller: owns_agent(conn, caller, ref.rpartition("@")[0]),
-)
+def _may_see_version(conn: Connection, ref: str, caller: Caller) -> bool:
+    """`<agent id>@<version>`: the owner's, as its GET, and the agent's own, as `GET /me/soul`
+    (§19.1); no other caller replays a soul write."""
+    agent_id = ref.rpartition("@")[0]
+    if caller.kind == "agent":
+        return str(caller.agent_id) == agent_id
+    return owns_agent(conn, caller, agent_id)
+
+
+idempotency.register("soul", idempotency.plain(version_view), _may_see_version)
 
 
 def owner_membership(conn: Connection, project_id: str, owner_id: str) -> int | None:
@@ -103,28 +151,66 @@ def owner_membership(conn: Connection, project_id: str, owner_id: str) -> int | 
     return found
 
 
+def soul_conflict(current: int, base_version: int) -> ApiError:
+    """A soul write on a version that is no longer current (§19.1): nothing changes, and the
+    writer reads the soul again and writes again."""
+    return ApiError(
+        409,
+        "conflict",
+        "the soul changed since you read it; read it again and write on the current version",
+        {"current_version": current, "base_version": base_version},
+    )
+
+
+@dataclass(frozen=True)
+class NoticeFrom:
+    """Where the owner's notice of an agent's version is filed (§19.1): the project and the
+    agent's membership in it that the agent wrote from."""
+
+    project_id: str
+    membership_id: int
+
+
 def write_soul(
     conn: Connection,
     agent: Any,
     text: str,
-    by: tuple[str, str],
+    by: SoulAuthor,
     confirmed_by: str | None,
     caller: Caller | None,
+    *,
+    base_version: int | None = None,
+    rollback_of: int | None = None,
+    notice: NoticeFrom | None = None,
 ) -> dict[str, Any]:
     """Replace the soul, `version` + 1, keep the version, and say so in every project of
-    the profile (§19.1, §19.3). The event carries the version and who, never the text."""
+    the profile (§19.1, §19.3). The event carries the version and who, never the text.
+
+    With `base_version`, a write on any other version than the current one is `conflict`
+    and writes nothing; without it (the owner's `PUT` that names none, a proposal's go, a
+    rollback) the write replaces whatever is current. With `notice`, the owner's notice of
+    this version is filed or the open one updated (`_notify_owner`)."""
+    check_soul_text(text)
     if size(text) > SOUL_MAX:
         raise invalid({"markdown": "too_long"}, "a soul is at most 8 KiB")
     # The profile row, not the soul's: a first write has no soul row to lock, and two of
-    # them (a PUT and a proposal's go) would both insert.
+    # them (a PUT and a proposal's go) would both insert. It also keeps the base_version
+    # check and the owner's notice in one order with every other write of this soul.
     conn.execute(
         select(t.agent_profile.c.id).where(t.agent_profile.c.id == agent.id).with_for_update()
     )
     now = clock.now()
-    current = conn.execute(select(t.soul.c.version).where(t.soul.c.agent_id == agent.id)).scalar()
+    before = conn.execute(
+        select(t.soul.c.version, t.soul.c.markdown).where(t.soul.c.agent_id == agent.id)
+    ).first()
+    current = None if before is None else before.version
+    if base_version is not None and base_version != (current or 0):
+        raise soul_conflict(current or 0, base_version)
     version = (current or 0) + 1
-    values = {"markdown": text, "version": version, "by_kind": by[0], "by_id": by[1],
-              "confirmed_by": confirmed_by}  # fmt: skip
+    values = {"markdown": text, "version": version, "by_kind": by.kind, "by_id": by.id,
+              "by_instance": by.instance, "by_project": by.project_id,
+              "by_session": by.session_id, "confirmed_by": confirmed_by,
+              "rollback_of": rollback_of}  # fmt: skip
     if current is None:
         conn.execute(insert(t.soul).values(agent_id=agent.id, updated_at=now, **values))
     else:
@@ -139,23 +225,168 @@ def write_soul(
     ).all()
     for member in sorted(memberships, key=lambda m: m.project_id):
         # The owner, member of the project or not (§8.2, §19.3); the actor only where the
-        # owner has a membership to act through.
+        # owner has a membership to act through. The agent writing its own soul acts through
+        # its membership in each project, as for its avatar (`avatars`).
         owner = owner_membership(conn, member.project_id, agent.owner_id)
         audience = [f"member:{agent.id}", f"member:{agent.owner_id}"]
         actor = None
         if caller is not None and caller.kind == "human" and owner is not None:
             actor = caller.actor(owner)
+        elif caller is not None and caller.kind == "agent" and str(caller.agent_id) == agent.id:
+            actor = caller.actor(member.id)
         events.emit(
             conn,
             member.project_id,
             "soul_changed",
             audience,
-            {"agent_id": agent.id, "version": version, "by": {"kind": by[0], "id": by[1]},
-             "confirmed_by": confirmed_by},  # fmt: skip
+            {"agent_id": agent.id, "version": version, "by": {"kind": by.kind, "id": by.id},
+             "confirmed_by": confirmed_by, "rollback_of": rollback_of},  # fmt: skip
             actor=actor,
             subject=("agent", agent.id),
         )
+    if notice is not None:
+        old = (version - 1, "" if before is None else before.markdown)
+        _notify_owner(conn, agent, notice, old, (version, text))
     return soul_view(conn, agent.id)
+
+
+SOUL_NOTICE = "soul_notice"
+
+
+def _notify_owner(
+    conn: Connection,
+    agent: Any,
+    where: NoticeFrom,
+    old: tuple[int, str],
+    new: tuple[int, str],
+) -> None:
+    """The owner's notice of a version the agent wrote (§19.1): one personal `info` request
+    to `profile_owner:<agent id>` with the option `seen`, `filed_by: hub`, carrying the text
+    the owner last saw, the current text and a diff (`soul_change`). While it is open, a
+    further version updates it in place: the text last seen stays, the current one and the
+    diff follow, and nobody is told again. Called under the profile's row lock
+    (`write_soul`), so two writes never both file one."""
+    from maity_hub.routes import requests as filed  # late: the routes import this module
+
+    version, new_text = new
+    handle = conn.execute(
+        select(t.agent_profile.c.handle).where(t.agent_profile.c.id == agent.id)
+    ).scalar_one()
+    title = f"{handle} changed its soul"
+    for row in conn.execute(
+        select(t.request).where(
+            t.request.c.to_profile == agent.id,
+            # The owner now: a notice left with an earlier owner stays theirs (`file_personal`).
+            t.request.c.to_human == agent.owner_id,
+            t.request.c.personal.is_(True),
+            t.request.c.filed_by == "hub",
+            t.request.c.status == "open",
+        )
+    ).all():
+        proposal = row.proposal or {}
+        if proposal.get("kind") != SOUL_NOTICE:
+            continue
+        seen_text, seen_version = proposal["old"], proposal["seen_version"]
+        change = _soul_change(agent.id, seen_version, version, seen_text, new_text)
+        if filed.update_hub_notice(conn, row.id, title, _notice_summary(change), change):
+            return
+    change = _soul_change(agent.id, old[0], version, old[1], new_text)
+    filed.file_hub_notice(
+        conn,
+        where.project_id,
+        where.membership_id,
+        agent.id,
+        title,
+        _notice_summary(change),
+        proposal=change,
+    )
+
+
+def _soul_change(
+    agent_id: str, seen_version: int, version: int, old: str, new: str
+) -> dict[str, Any]:
+    return {"kind": SOUL_NOTICE, "agent_id": agent_id, "seen_version": seen_version,
+            "version": version, "old": old, "new": new,
+            "diff": unified_diff(old, new, seen_version, version)}  # fmt: skip
+
+
+NO_NEWLINE = "\\ No newline at end of file\n"
+
+
+def unified_diff(old: str, new: str, old_version: int, new_version: int) -> str:
+    """A unified diff of two texts, one diff line per line: a text's last line without a
+    newline ends its diff line with one and is followed by `\\ No newline at end of file`,
+    as `diff -u` writes it, so it never runs into the next diff line. A line ends at LF
+    alone, as for `diff -u`: U+2028, CR and the other Unicode line boundaries stay inside it."""
+    lines = difflib.unified_diff(
+        _lf_lines(old),
+        _lf_lines(new),
+        fromfile=f"version {old_version}",
+        tofile=f"version {new_version}",
+    )
+    out: list[str] = []
+    for line in lines:
+        if line.endswith("\n"):
+            out.append(line)
+        else:
+            out.append(line + "\n" + NO_NEWLINE)
+    return "".join(out)
+
+
+def _lf_lines(text: str) -> list[str]:
+    """The text's lines, each with its LF; a last line without one is kept unterminated."""
+    lines = [line + "\n" for line in text.split("\n")]
+    lines[-1] = lines[-1][:-1]
+    return lines if lines[-1] else lines[:-1]
+
+
+SOUL_TEXT_KEYS = {SOUL_NOTICE: ("old", "new", "diff"), "soul": ("markdown",)}
+
+
+def without_soul_text(proposal: dict[str, Any]) -> dict[str, Any] | None:
+    """A soul notice's or soul proposal's payload with its copies of the text set to null
+    (account deletion, §2.9); None for any other payload, or one already without them."""
+    keys = SOUL_TEXT_KEYS.get(str(proposal.get("kind")))
+    if keys is None or all(proposal.get(key) is None for key in keys):
+        return None
+    return {**proposal, **dict.fromkeys(keys)}
+
+
+def _notice_summary(change: dict[str, Any]) -> str:
+    """One line without the text, which only `GET /requests/{id}` shows (`soul_change`)."""
+    return f"Version {change['seen_version']} -> {change['version']}"
+
+
+def _soul_notice_view(conn: Connection, request: Any, change: dict[str, Any]) -> dict[str, Any]:
+    keys = ("agent_id", "seen_version", "version", "old", "new", "diff")
+    return {"soul_change": {key: change[key] for key in keys}}
+
+
+def _settle_notice(conn: Connection, settled: proposals.Settlement) -> None:
+    """`seen` closes the notice and changes nothing else; a withdrawal neither."""
+
+
+proposals.register(
+    SOUL_NOTICE,
+    _settle_notice,
+    proposals.Answerer(humans_only=True, refusal="only the profile owner sees a soul notice"),
+    view=_soul_notice_view,
+)
+
+
+def rollback_text(conn: Connection, agent_id: str, version: int) -> str:
+    """The text of version `version` for a rollback (§19.1): `""` for 0, else the stored
+    version's; a version that never existed is `invalid` (`version: unknown`)."""
+    if version == 0:
+        return ""
+    found = conn.execute(
+        select(t.soul_version.c.markdown).where(
+            t.soul_version.c.agent_id == agent_id, t.soul_version.c.version == version
+        )
+    ).first()
+    if found is None:
+        raise invalid({"version": "unknown"}, "the soul has no such version")
+    return str(found.markdown)
 
 
 SOUL_PROPOSAL = "soul"
@@ -183,9 +414,15 @@ def _settle_soul(conn: Connection, settled: proposals.Settlement) -> None:
     agent = conn.execute(
         select(t.agent_profile).where(t.agent_profile.c.id == settled.proposal["agent_id"])
     ).one()
-    write_soul(
-        conn, agent, settled.proposal["markdown"], ("agent", agent.id), settled.approver, None
+    # As the agent, from the project and session it proposed in; the owner's go is the
+    # owner's reading, so it files no notice (superseded by PUT /me/soul, §19.1).
+    by = SoulAuthor(
+        "agent",
+        agent.id,
+        project_id=settled.request.project_id,
+        session_id=settled.request.asked_session_id,
     )
+    write_soul(conn, agent, settled.proposal["markdown"], by, settled.approver, None)
 
 
 proposals.register(
@@ -196,13 +433,23 @@ proposals.register(
 )
 
 
-def soul_versions(conn: Connection, agent_id: str) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        select(t.soul_version)
-        .where(t.soul_version.c.agent_id == agent_id)
-        .order_by(t.soul_version.c.version.desc())
-    ).all()
-    return [{**_soul_fields(conn, r), "at": ts(r.at)} for r in rows]
+def soul_versions(
+    conn: Connection, agent_id: str, limit: int | None, cursor: str | None
+) -> dict[str, Any]:
+    """`{items, next_cursor}`: the versions newest first after `cursor`, the last version of
+    the page before (§19.1); a cursor that is no version is `invalid`. Without `limit` every
+    one of them, as the list answered before it was paged: paging is the caller's choice."""
+    query = select(t.soul_version).where(t.soul_version.c.agent_id == agent_id)
+    if cursor is not None:
+        if not (cursor.isascii() and cursor.isdigit() and len(cursor) <= 9):
+            raise invalid({"cursor": "unknown"})
+        query = query.where(t.soul_version.c.version < int(cursor))
+    query = query.order_by(t.soul_version.c.version.desc())
+    rows = conn.execute(query if limit is None else query.limit(limit + 1)).all()
+    page = rows if limit is None else rows[:limit]
+    next_cursor = str(page[-1].version) if limit is not None and len(rows) > limit else None
+    items = [{**_soul_fields(conn, r), "at": ts(r.at)} for r in page]
+    return {"items": items, "next_cursor": next_cursor}
 
 
 # --- team, role and community memory (§19.2) -----------------------------------------------------
@@ -324,19 +571,14 @@ idempotency.register(
 )
 
 
-def owner_of(conn: Connection, team: Any) -> str | None:
-    owner: str | None = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == team.agent_id)
-    ).scalar()
-    return owner
-
-
 def reads_team(conn: Connection, mine: Membership, team: Any) -> bool:
     """A team's memory is read by the team, the agent's owner and humans with
     `members:admin` (§19.2) — not by the project's owner or admins as such."""
     if mine.kind == "agent":
         return bool(team.id == mine.id)
-    return mine.may("members:admin") or owner_of(conn, team) == mine.principal_id
+    return (
+        mine.may("members:admin") or agent_owners.owner_of(conn, team.agent_id) == mine.principal_id
+    )
 
 
 def readable_teams(mine: Membership) -> Any:
@@ -425,7 +667,7 @@ def _audience(conn: Connection, row: Any) -> list[str]:
     if row.store == "role":
         return [f"role:{row.role}"]
     team = member(conn, row.team_membership)
-    owner = owner_of(conn, team)
+    owner = agent_owners.owner_of(conn, team.agent_id)
     audience = [f"member:{team.agent_id}"]
     if owner is not None and owner_membership(conn, row.project_id, owner) is not None:
         audience.append(f"member:{owner}")

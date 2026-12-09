@@ -17,7 +17,6 @@ from __future__ import annotations
 import os
 import statistics
 import time
-import tracemalloc
 from collections.abc import Callable
 from typing import Any
 
@@ -29,6 +28,7 @@ from maity_hub import tables as t
 from maity_hub.ids import new_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import count_ok, peak_kib
 
 pytestmark = pytest.mark.load
 
@@ -37,27 +37,6 @@ ROUNDS = int(os.environ.get("MAITY_LOAD_ROUNDS", "20"))
 PROJECT = "/projects/maintainer/maity"
 BODY = "Steps, acceptance and pointers for this card. " * 22  # about a kilobyte
 STATEMENTS_MAX = 25  # per page of a read without a search, whatever CARDS is
-
-
-def _statements(engine: Engine, call: Callable[[], Any]) -> int:
-    from tests.statements import listening
-
-    sent: list[str] = []
-    with listening(engine, lambda *a: sent.append(a[2])):
-        response = call()
-    assert response.status_code == 200, response.text
-    return len(sent)
-
-
-def _peak_kib(call: Callable[[], Any]) -> int:
-    tracemalloc.start()
-    try:
-        response = call()
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert response.status_code == 200, response.text
-    return peak // 1024
 
 
 def _quantiles(times: list[float]) -> tuple[float, float]:
@@ -139,8 +118,8 @@ def test_card_list_and_search_timing(make_client: ClientFactory, migrated: Engin
     shown: dict[str, Any] = {"engine": migrated.dialect.name, "cards": CARDS, "rounds": ROUNDS}
     for name, call in reads.items():
         shown[name] = {
-            "statements": _statements(migrated, call),
-            "peak_kib": _peak_kib(call),
+            "statements": count_ok(migrated, call),
+            "peak_kib": peak_kib(call),
             "p50_p95_ms": _quantiles(_timed(call, ROUNDS)),
         }
     print(f"\nLOAD card list and search: {shown}")

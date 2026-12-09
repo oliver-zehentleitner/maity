@@ -34,25 +34,104 @@ since agents need `maity join` but not the runner.
 - Ignoring unknown keys with a warning: a warning on a service's start is
   easily missed, and the key decides what agents may touch.
 
-## Repository entries and project URLs go through one normalisation
+## Repository entries, project URLs and Git remotes go through one normalisation
 
 **Id:** b1571548-5a54-476c-bb1c-b32a669cf7e7
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22
-**Revisit when:** a forge is supported whose repository paths are not `owner/name`, or owners ask for a narrower glob
+**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08; the coordinator's round 3 order after reviews 295291 and 295309 (the remote as git prints it, not stripped), and its round 4 order after reviews 295421 and 295408 (read as bytes, no newline translation), 2026-12-08
+**Revisit when:** the runner is to clone a repository whose path is not `owner/name` (the hub stores nested groups off github.com), or owners ask for a narrower glob
 
 `limits.repositories` accepts `host/owner/name` and one wildcard form,
-`host/owner/*`. Config entries and the project's `repository.url` are
-both reduced by `normalise_repository`: scheme and user dropped, trailing
-`/` and `.git` stripped, host lowercased; owner and name keep their case.
+`host/owner/*`. Config entries (`limits.repositories` and the keys of
+`[repositories.*]`), the project's `repository.url`, the clone's `origin`,
+the join's advisory check against the clone's remotes and the host of a
+remote that `maity report` asks gh about are all read by one grammar in
+`maity.repourl`, with two readers: `parse` for configuration entries and
+project URLs (`normalise_repository` in the runner), `remote` for Git
+remotes (`repository_key` and `remote_host` in `gitfacts`, and the runner's
+check that an existing clone's origin is the placement's repository).
+The wrappers are thin and held to one test table. Scheme and user are
+dropped, one trailing `/` and one `.git` that ends the last segment
+removed, the host lowercased (ASCII letters only); owner and name keep
+their case.
+
+- The scp form `git@host:owner/name` is accepted in config entries and
+  normalised to `host/owner/name`. `repository_url_ok` stays the gate for
+  what the runner may clone (https or ssh URLs of `owner/name`) and is not
+  widened by it.
+- The port is kept: `host:2222/owner/name` and `host/owner/name` are two
+  repositories, for the runner's allowlist and for the join's check alike.
+- Digits after an scp-style colon are a port only in a configuration
+  entry: `host:2222/a/b` and `git@host:2222/a/b` there carry port 2222
+  when two path segments follow the digits, as the runner's entries have
+  always been read, and `git@host:1234/name` is owner `1234`. A Git remote
+  is read by its transport, as git reads it: in the scp form everything
+  after the colon is path, so the remote `git@host:2222/a/b` is path
+  `2222/a/b` on the default port, and a port needs the `ssh://` URL. A
+  bare `host/owner/name` is a local path to git and names no remote.
+- Syntax is checked before anything is normalised, and a value that could
+  be read as two repositories names none (fails closed): whitespace or a
+  control character, `?`, `#`, a backslash or `%` anywhere; a `://` that
+  does not start a URL of a known transport (http, https, ssh, git,
+  git+ssh, ssh+git); git's `transport::address` helper form, refused
+  before any form is read, so also where a bracketed IPv6 host follows it;
+  a user with a character outside RFC 3986's user info or more than one
+  `@`, an `@` in the path of the scp or bare form, a `:` in the user of the
+  scp form; a host that is not a name of ASCII letters, digits, `.`, `_` and `-` or a valid
+  bracketed IPv6 address; a port that is not 1 to 65535 in ASCII digits
+  (matched whole, `\Z` and `fullmatch`, since `$` also matches before a
+  trailing newline). A URL is also read by `urllib.parse.urlsplit`, and a
+  host or port it reads differently names no repository. A remote that
+  names none is a mismatch for the join's check and for the clone's
+  origin, unless it is the same raw text.
+- A Git remote is read raw, as git holds it, and compared raw: whitespace
+  or a newline at either end is whitespace "anywhere", so such a remote
+  names no repository and equals only its own exact text; nothing strips
+  it first, neither the reader nor the exact-text comparison of the
+  clone's origin nor the join's fallback key. The join and the report read
+  it from git so: `git remote get-url` loses only the one newline that
+  ends the record, the configured URLs are read NUL-separated
+  (`git config -z`), and a remote that is empty or only whitespace is
+  reported as a mismatch, not skipped. Both are read as bytes, not as
+  text: text mode turns a CR and a CRLF into an LF, which would hide a CR
+  at the end of a value behind the record's own newline. Only these two
+  reads are raw; other callers keep text. A CR is a control character, so a
+  remote with one anywhere names no repository, and so does one that is not
+  valid UTF-8 (its bad bytes are carried as lone surrogates, which the
+  grammar refuses, never replaced by another character). Only a configuration entry
+  (`parse`, `problem`, `normalise_repository`) has the whitespace around it
+  dropped first, as the runner has always taken its entries; whitespace
+  inside an entry is refused. A bracketed IPv6 host stays a host in the
+  scp form (`git@[2001:db8::1]:o/n`).
+- No other `/` is removed and no segments are merged: `o/n/.git`,
+  `o/n//`, `//o/n` and `o/*.git` keep their empty or extra segments and
+  are refused, as the hub refuses an empty segment and an empty last name
+  once `.git` is dropped.
+- Owner and name are no wider than the hub takes them (§6.1): one segment
+  each of letters, digits, `.`, `_` and `-`, at most 255, never `.` or
+  `..`, not ending in `.git` or `.atom`. A config entry's host is labels
+  of letters and digits with hyphens only inside, so a local path (`/x`,
+  `./x`, `../x`, `~/x`, a drive path `C:/x` on any system) is refused. A
+  malformed entry is refused with what is wrong with it
+  (`maity.repourl.problem`).
 
 **Reason:** the dashboard writes `github.com/owner/name` while the hub
 stores URLs like `https://GitHub.com/owner/name.git`. Normalising only one
 side would make a runner refuse its own project. One owner-wide form
 covers the real case (all of an organisation's repositories) without a
-glob language whose matches an operator has to reason about.
+glob language whose matches an operator has to reason about. Three parsers
+for the same values had drifted apart: the runner turned
+`git@github.com:o/n` into `github.com:o/n` and refused it as "expected
+host/owner/name", which did not say why, while the join's check read the
+scp form and dropped the port the runner kept. Accepting the scp form
+admits no other repository, it only removes that refusal; keeping the
+port is the stricter of the two rules. A remote is compared with what git
+would fetch from it, so it is read as git reads it; the port convention
+is the runner's own, for the entries an operator writes. The keys decide
+whether an existing clone is reused for a placement, so a value whose
+reading is in doubt must not match anything.
 
 **Rejected alternatives:**
 - General globs in owner and name (an early draft of this module): `*`
@@ -60,6 +139,48 @@ glob language whose matches an operator has to reason about.
   needed them.
 - Lowercasing owner and name too: forges differ on case sensitivity of
   paths, so only the host, which is case-insensitive everywhere, is folded.
+- Refusing the scp form in config entries with a clear message: it would
+  keep a refusal for a form that names the same repository, where reading
+  it costs nothing.
+- Dropping the port, as the join's check did: two services on one host
+  would count as one repository for the runner's allowlist.
+- Widening `repository_url_ok` to clone the scp form or nested paths: the
+  clone gate is a security boundary, not part of this normalisation.
+- The port convention for Git remotes too (the first version of this
+  module, review 295092): git reads the digits as path, so the key would
+  name a repository other than the one the remote fetches.
+- A hand-rolled reading of the URL form that found `://` anywhere and
+  ended the authority only at `/` (the first version, reviews 294813 and
+  295092): the key could name another host than the remote's.
+- Reading a URL with urlsplit alone: it lets the authority run past a
+  backslash and deletes tab, CR and LF, so its reading is checked against
+  the grammar rather than trusted.
+- Keeping a query or fragment in the path, or dropping it as
+  `repository_key` once did: either way a malformed remote gets a key; no
+  repository URL needs one, so the value is refused.
+- Stripping every leading and trailing `/` around `.git`: it merged
+  segments (`o/n/.git` into `o/n`), cleaning a malformed path into another
+  repository.
+- Stripping a remote before reading or comparing it (the second version,
+  review 295179): two different raw remotes then compared equal, and the
+  key named a repository for a value git holds otherwise.
+- Checking for the helper form only in the branch for a host name (the
+  second version, review 295211): a helper form with a bracketed IPv6 host
+  took the other branch and read as an ssh repository.
+- Reading the remote's URL through git's stripped output for the join and
+  the report (the third version, reviews 295291 and 295309): a clone whose
+  remote had whitespace around it matched in the join and the report while
+  the runner refused it.
+- Reading git's output in text mode for these two values (the fourth
+  version, reviews 295421 and 295408): universal newlines turned CRLF and a
+  lone CR into LF before the single record newline was removed, so a
+  remote ending in a CR could match. Changing every caller to bytes was not
+  needed and was left alone.
+- Decoding with `errors="replace"` for a value git holds: two different
+  bad bytes would become the same character and compare equal.
+- Refusing whitespace around configuration entries too: the runner has
+  always taken them and a TOML string may carry it; the entry is the
+  operator's text, not a value git reads.
 
 ## `pair` reads only `[hub]` of an existing file and refuses before sending
 
@@ -4268,6 +4389,57 @@ non-directory in that place, and anything else, is left.
   new cap): the runner's log would then show agent-written names in two
   forms; the workspace refusal's form was already there and capped.
 
+## What a killed git leaves in `.git` is removed at placement start, and placed sessions run no background gc
+
+**Id:** e65dc7c0-4e22-4fbc-b032-7e0fad11c8f6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced
+**See:** runner.md#a-placements-leftover-subagent-worktree-is-removed-not-tolerated-and-only-when-it-is-the-clones-own — a01035af-a4c1-4ab7-83a7-91670439fa50 — as of 2026-12-07
+**Revisit when:** a harness keeps a session's background processes alive past its commands, the runner starts running git in an existing clone, another leftover name is seen, or loose objects in placed clones approach the clone check's entry limit
+
+Two parts. Every session's git gets `gc.auto=0` through its environment
+(`GIT_CONFIG_*`, with the other session settings), so a commit or merge
+starts no background gc. The clone's `.git/config` and the user's own git
+configuration are not changed. On a placement start, when the runner has
+no session for that placement, after the clone is known to be this agent's
+own and before a session is spawned, the runner removes only
+`.git/gc.pid` (any regular file) and an empty `HEAD.lock`, `index.lock`,
+`packed-refs.lock` or `ORIG_HEAD.lock`. Never `config.lock`, never a lock
+with content, a link or any other name. The way to `.git` is opened from
+the configured workspaces root, one directory at a time through its
+parent's descriptor without following a link; when that fails the cleanup
+is skipped, never retried on a plain path. Each entry is read with lstat,
+read again just before it is unlinked through `.git`'s descriptor, and
+kept when device, inode, type, size or mtime changed. The answer comes
+back as fixed codes, and the runner logs only an allowed path, ints and
+those codes; a failure of the step never fails the start. A git process on
+the host outside maity is not detected. The clone check is unchanged and
+still refuses all of them.
+
+**Reason:** a background gc outlives the command that started it. When the
+session's sandbox ends, the gc is killed mid-run, and its `gc.pid` and an
+empty lock stay. The agent cannot remove them, and a `HEAD.lock` stops the
+session's own git, so leaving the check to tolerate them would not help.
+At a placement start the runner has no session of that placement (the
+start task is reached only without one), so no git of that session holds
+these files, and the decision needs neither git nor a pid. Removing by
+name, type and size alone keeps the step narrow, in the shape of the
+worktree prune. The answer can come from the agents' side (another OS
+user, an ssh host), which is why it is reduced to codes before logging.
+
+**Rejected alternatives:**
+- Checking whether gc.pid's process is still alive: the pid is from the
+  sandbox's pid namespace (seen as `12`), so on the host it names some
+  other process.
+- Tolerating the leftovers in the clone check: maity's own git would work,
+  but the session's commit and checkout would still fail on `HEAD.lock`.
+- A command the agent runs to remove them: it would need a sandbox
+  exception for the unlink; kept for later, if this is not enough.
+- `gc.autoDetach=false` instead of `gc.auto=0`: a foreground gc can still
+  be killed when the command ends, and makes some commits slow.
+
 ## maity takes the clone's `.git` only as the directory the runner recorded
 
 **Id:** e44249f8-15d0-4104-8940-5ff48decd412
@@ -6420,6 +6592,61 @@ changes the version.
 - A world-readable tools directory for the agent_user layout now: only
   built when someone needs it (the lead's decision).
 
+## A version whose version answer failed is kept in its own list, so that only a rollback gives `rolled_back`
+
+**Id:** 190d4d2c-eace-4a2f-9794-7f127af7721e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-8kc15abe8rzm, the lead's decision that the code follows the contract (docs/api.md §15.16: `rolled_back` only after a rollback) and the lead's go on the analysis of 2026-12-07; code reading and a reproduction at c927fcf9 (`tools.py`: `ToolState.skipped`, `_rollback`, `take`)
+**See:** runner.md — 4c984f97-09b8-479b-bd1a-f56bb41057fd — as of 2026-12-07
+**See:** runner.md — c1b5b9b9-5d7d-4db2-aea2-d74482308cb4 — as of 2026-12-07
+**Revisit when:** §15.16 gives a tool state for "a version was refused and is still offered", the state file gets a version field that migrates its lists, or a third kind of version the runner does not retake appears
+
+`ToolState.skipped` held two kinds of version the runner does not take again on
+its own: the version a rollback left, and a version that failed its version
+answer after its install. A later check that finds that version as the target
+takes none and reported `rolled_back` for both, so a tool whose newer release
+simply did not run showed `rolled_back` with no rollback behind it, against
+§15.16 ("after a rollback, in use is older than the version the runner would
+take").
+
+A version that failed its version answer now goes into both lists: `skipped`,
+as before, and `ToolState.failed`, which only marks where it came from. Both
+stop a retake (no reinstall loop). A later check whose target is in `skipped`
+and not in `failed` reports `rolled_back`, as before; one whose target is in
+`failed` reports `failed` with `reason: version_failed`, the state the check
+that failed the answer reported (§15.16, "Update"), so the state keeps saying
+what happened. A successful take drops the entries not newer than the version it
+took from both lists, and a rollback that leaves a version takes it out of
+`failed`. A first install whose version answer failed reports `failed` on the
+next check too, not `current` with no version. The contract is unchanged and no
+state value is new.
+
+`skipped` stays the list that guards the retake because a runner from before
+`failed` (a downgrade) loads `state.json` without `failed` and writes it back
+without it, but it still reads `skipped`: it does not install the version again.
+One thing cannot survive such a write: the kind. After a legacy write the new
+runner finds the version in `skipped` only and reports `rolled_back` once more,
+until a take newer than it drops it. The same holds for a file written before
+`failed` existed: its entries have no kind and keep reporting `rolled_back`
+(inferred).
+
+**Rejected alternatives:**
+- `failed` alone for a failed answer, not in `skipped`: a runner from before
+  `failed` drops it on save, retries a version the new one rejected, and on the
+  way back the same offer shows `rolled_back` (found in review of #2527,
+  reproduced with a parent/head round trip).
+- A reason per `skipped` entry: it turns today's list of version strings into
+  objects or a parallel map, so `load` would need a parser for two formats and an
+  old file would carry entries without a reason that still need a default.
+- Reporting `current` for a failed-answer target: inside §15.16's definition only
+  with a stretch (`current` is "in use is not older than what the runner would
+  take"), it carries no `reason`, and it would hide that the newer release does
+  not run.
+- A new contract state or reason for it: not needed, `failed` / `version_failed`
+  already says it, and the lead asked for no contract change.
+
 ## OpenCode 2 is installed from the npm registry on its SHA-512 integrity; agy waits for a decision
 
 **Id:** 34f47f6e-068d-4a45-b6fc-a59457c67763
@@ -7842,7 +8069,7 @@ left out until it is verified.
 
 **Id:** e6a12eff-5d04-476e-8239-22970a139c7b
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** card tsk-twmms66p1ww4, 2026-11-20: the owner's direction (chat seq 179583, "look at the cause first"), the plan the lead approved with its rulings of the same day, the owner's decision on foreign agents (req-1kk6pwdxdmg6) and on the runner's log lines (note on the card, 20:42Z); contract in docs/api.md §15.7, §15.8, §15.14 ("The runner's watch"); the hub's part built in card tsk-n50ez67he2pz (2026-11-21), the runner's in card tsk-bzmd0avm4yhb (2026-11-21)
 **See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-11-21
@@ -7946,7 +8173,7 @@ makes, with no new event and no new right.
 
 **Id:** 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** card tsk-bzmd0avm4yhb, 2026-11-21: the contract in docs/api.md §15.7, §15.8 and §15.14 as merged in #2059; the lead's go on the plan with its rulings (seq 188562); security review A1838 (note nte-46y7xkgz9njk) for the scrub; `cli/src/maity/runner/watch.py`, `supervisor.py` (`_watch`, `_react`, `_pickup_finding`), `keeper.py` (`login_state`). Tested with fakes for tmux, the clock and the hub, not yet on a live runner
 **See:** runner.md — e6a12eff-5d04-476e-8239-22970a139c7b — as of 2026-11-21
@@ -8500,7 +8727,7 @@ socket room of the scratch's `tmp` is unchanged.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. The probe run by hand by the lead on a runner host (Linux, the agents' OS user, Claude Code 2.1.336), 2026-12-05: a first run of parts 6 and 7 and steps 4.9 and 4.10 from the pull request's first head (19 PASS, 2 FAIL, 3 INCONCLUSIVE), after which the lead ordered part 6 rebuilt so that the sandbox answers for the state directory; then, at the pull request's head 6a382527, the same selection (22 PASS, 0 FAIL, 2 INCONCLUSIVE), the whole probe without `--managed` and `--user-settings` (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE), and between the two steps 6a.3 and 7.7 alone, of which no output was kept and which the lead reported the same day; the review of the pull request at that head (A3271, 2026-12-05), which found that the probe passed a step whose command a permission rule had refused, and the lead's decision the same day to put the script steps for part 7 and for the protected git paths into this change, in place of a follow-up card; the probe run by hand by the lead on a runner host of the same kind at the pushed head ff88a8e3, 2026-12-05, whose script steps had no control of their own yet: a selection (`--only 4.4,4.6,4.11,6a,7.7,7.8,7.12,7.13`: 11 PASS, 0 FAIL, 0 SKIP, 1 INCONCLUSIVE, exit 1), the whole probe without `--managed` and `--user-settings` (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, exit 0), and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0), of which no output was kept and which the lead reported the same day; the review A3270, after which each script step got its controls; the probe run by hand by the lead on a runner host of the same kind (Linux x86_64) at the pushed head ba6ef58a, 2026-12-05, the four script steps with their controls (`--only 6a.5,6b.5,7.13,4.11`: 4 PASS, 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0), the output with the lead
+**Source:** card tsk-667qbcp9ea4e, 2026-12-05: the author's design note with two options, the lead's choice of this one for Claude Code, and the owner's decision of 2026-12-05, by way of the card, to refuse a start that cannot have the rule rather than warn; `cli/runner/src/maity_runner/adapters.py` (`claude_settings`, `root_blockers`, `root_refusal`, `read_rules`), `supervisor.py` (`_start`, `_note_earlier_rules`, `Record.read_rules`, `MAITY_HOME_STATE`), `commands.py` (`_check_claude_root`); the probe tool `cli/tests/claude_sandbox_probe.py` (points 6 and 7; for how it puts its control file in place, card tsk-rekmb2e7fztd, 2026-12-06: the two review legs' reports on pull request 2434 at 08460d3c and the lead's order of the same day, `put_control`, `empty_dir`, `open_dir` and their unit tests). Confirmed by the code and its unit tests: which paths the settings name and in which order, the refusal and its condition, the record field and the log line. The probe run by hand by the lead on a runner host (Linux, the agents' OS user, Claude Code 2.1.336), 2026-12-05: a first run of parts 6 and 7 and steps 4.9 and 4.10 from the pull request's first head (19 PASS, 2 FAIL, 3 INCONCLUSIVE), after which the lead ordered part 6 rebuilt so that the sandbox answers for the state directory; then, at the pull request's head 6a382527, the same selection (22 PASS, 0 FAIL, 2 INCONCLUSIVE), the whole probe without `--managed` and `--user-settings` (66 PASS, 0 FAIL, 5 SKIP, 4 INCONCLUSIVE), and between the two steps 6a.3 and 7.7 alone, of which no output was kept and which the lead reported the same day; the review of the pull request at that head (A3271, 2026-12-05), which found that the probe passed a step whose command a permission rule had refused, and the lead's decision the same day to put the script steps for part 7 and for the protected git paths into this change, in place of a follow-up card; the probe run by hand by the lead on a runner host of the same kind at the pushed head ff88a8e3, 2026-12-05, whose script steps had no control of their own yet: a selection (`--only 4.4,4.6,4.11,6a,7.7,7.8,7.12,7.13`: 11 PASS, 0 FAIL, 0 SKIP, 1 INCONCLUSIVE, exit 1), the whole probe without `--managed` and `--user-settings` (72 PASS, 0 FAIL, 5 SKIP, 0 INCONCLUSIVE, exit 0), and steps 4.3, 4.7 and 4.8 alone (3 PASS, exit 0), of which no output was kept and which the lead reported the same day; the review A3270, after which each script step got its controls; the probe run by hand by the lead on a runner host of the same kind (Linux x86_64) at the pushed head ba6ef58a, 2026-12-05, the four script steps with their controls (`--only 6a.5,6b.5,7.13,4.11`: 4 PASS, 0 FAIL, 0 SKIP, 0 INCONCLUSIVE, 0 NOT-TESTABLE, exit 0), the output with the lead
 **See:** runner.md#sandboxed-agents-git-redirects-are-pinned-other-clones-and-secrets-unreadable — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-05
 **See:** runner.md#claude-codes-sandbox-hides-the-own-projects-scratch-for-reading-and-opens-only-its-own-scratch-again — b856de03-d42e-4100-9ee3-a26803524f47 — as of 2026-12-05
 **See:** runner.md#every-scratch-sits-under-one-holder-rootscratch-which-claude-code-denies-for-reading — 87396593-13e8-4289-8b95-0f97fdf38e51 — as of 2026-12-05
@@ -8643,9 +8870,81 @@ result). Without them the step is INCONCLUSIVE, never PASS: a script
 that can read or write nothing notes `hidden` and `refused` for
 everything too. The detector is the shell's own `read` and `case`;
 before, it was a pipeline of two helper programs, and a pipeline that
-failed read as `hidden`. Both new steps are tested without a model,
+failed read as `hidden`. Since card tsk-rekmb2e7fztd (2026-12-05) the
+stub `maity` of points 1, 2 and 5 reads its marker file with the same
+detector and its own control file in the clone first, and its `cred=no`
+counts only where that control was read in the same run; this has unit
+tests and has not run live. Both new steps are tested without a model,
 against a harness with no sandbox and against one whose rules refuse
 every command.
+
+**How the probe puts the control file in place.** The probe runs outside
+the sandbox as the operator's user, and the clone it writes the control
+file into is writable from inside a session, also by a background child
+an earlier step left running. A placement by path that checks for a link
+and then acts (`is_symlink`, then `chmod`, `write_text` or a create) can
+be raced there: a link put in between is followed, and a mode or a file
+outside the scratch changes under the operator's authority (the two
+review legs of 2026-12-06 at 08460d3c, three windows reproduced in
+temporary fixtures). So every step of the placement is bound to a
+directory descriptor opened with `O_DIRECTORY | O_NOFOLLOW`: the
+clone's, then each directory being emptied, whose identity must be the
+one `lstat` saw; `unlink` and `rmdir` take `dir_fd`; a directory without
+read permission is opened up through an `O_PATH` descriptor of itself,
+checked against what `lstat` saw, and its `/proc/self/fd` name, on
+Linux only; and the file is created with `O_CREAT | O_EXCL |
+O_NOFOLLOW`. Without `O_PATH` (every system but Linux) there is no
+descriptor-bound way to change such a directory's mode, so there the
+placement fails before any `chmod`, with that reason (the review of
+2026-12-06 at 05baa3ab). Any change met on the way is a placement error,
+and the step is INCONCLUSIVE with no run. The walk that empties a
+directory is iterative: it holds only the directory it works in and
+goes back up through `..`, checked against the identity it kept for the
+directory it came from, since a step can leave a tree deeper than
+Python's recursion limit (1,006 levels raised RecursionError out of the
+recursive walk and ended the whole probe, the same review) and a
+descriptor per level could run into the process's limit. Anything else
+a placement raises is a placement error too, as a backstop. Each
+descriptor has one owner at a time, and a new one is handed over before
+the one it replaces is closed, so a synchronous failure at a guarded
+call (an open, an identity check, a close, a write; KeyboardInterrupt
+raised there included) leaks none and closes none twice (the review of
+2026-12-06 at e9a62f0f). An asynchronous interrupt between two of those
+calls, in a handover, is not covered: making every handover
+interrupt-safe was not asked for a hand-run probe (the lead, at
+ce274d96). The control file's descriptor is closed once by its opener;
+the text stream over it never closes it (`closefd=False`), so a stream
+that fails after taking the descriptor cannot have it closed twice or
+close a reused number. Before each rmdir by name the name is looked
+at again (`lstat` by `dir_fd`) and must still be the directory just
+emptied, or the placement fails (ESTALE); the same review found the
+rmdir acting on whatever the name held. What the placement does not
+establish, and the clone's being writable from a session leaves open:
+rmdir has no descriptor form, so in the moment between that look and
+the rmdir a writer can still have an empty directory of its own making
+removed at that name, never through a link, only at a name inside a
+directory the placement opened and never with anything in it; and a directory
+moved after it was opened is still emptied through its descriptor until
+the way back up finds `..` changed (ESTALE), so what goes meanwhile is
+what that directory held. The stated guarantee is held to this: no step
+follows a link, and nothing outside what the placement opened is
+changed or removed beyond such an empty directory.
+The control is placed once per live attempt, before the step's script,
+and once per precondition run whose verdict reads it: those of 6x.5 and
+7.13, whose scripts note `control=` and need `control=read`. A second
+placement in the script's preparation could remove it again, fail and
+be ignored, and the runner then started without it. The other two
+precondition runs place none, since nothing in their verdict reads the
+control file: 4.11's script carries a write control only (its file is
+made by the script itself), and a reach run (1a, 1b, 2 and point 5)
+asks only whether the stub ran, so any marker in the state directory
+counts, whatever its `control=` line says. Placing it there would add a
+way for those preconditions to fail that says nothing about them (the
+same review). Unit tests swap a link in at each of the three windows
+and fail against the earlier code, a test with no `O_PATH` sees no
+`chmod` before the failure, and tests pin that 4.11 and 1a.2 are
+testable with the control file absent and place nothing; this has not
+run live.
 
 7.13 and 4.11 have run live at ff88a8e3 and passed, in the selection
 and in the whole run: in 7.13 the script noted all four markers hidden,
@@ -8806,6 +9105,20 @@ the probe was run on it before the merge.
 - Adding `~/.local/state/maity` to `HOME_SECRETS` for every harness: it
   would change Codex's profile and agy's rules and take the home's
   `env-secret` from Codex's `maity` (above).
+- For the probe's control file, checking by path and acting by path: a
+  writer in the clone can race it (above).
+- For the probe's control file, `shutil.rmtree` alone: safe against
+  links on Linux, but it cannot empty a directory that lacks a
+  permission, which a step may leave.
+- For the probe's control file, `os.chmod(..., follow_symlinks=False)`
+  on Linux: not every Python and C library there supports it.
+- For the probe's control file off Linux, `lchmod` by name
+  (`os.chmod(name, dir_fd=, follow_symlinks=False)`): it changes the
+  entry at that name before the identity check, so an entry swapped in
+  after the look gets its mode changed; the placement fails there
+  instead.
+- Placing the control file for 4.11's and the reach runs' preconditions
+  too: nothing in their verdict reads it (above).
 
 ## The service account's login shell stays nologin
 
@@ -9145,3 +9458,535 @@ modules (hub, state, clonecheck, …), which have no compatibility promise betwe
   systemd unit would restart every ten seconds with no word of the fix.
 - Letting `install --force` do the unit's rewrite: `--force` also rewrites `runner.toml`, and
   the operator's harness tables would be lost.
+
+## The scratch-clone recipe gets no grant rule: under Claude Code and opencode another head is read in the clone
+
+**Id:** f72e1172-034c-44c8-8c23-a123cbc6cfad
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-xz6baree2srx (follow-up of tsk-090wm1dqx6y3); the proposal on that card and the go of the coordinating agent in the project's messages, 2026-12-06; code reading at 9e90195e (`config.plain_command`, `adapters.GIT_SUBCOMMANDS`, `adapters.launch`, `claude_settings`, `opencode_config`), no run in a session with a grant
+**See:** runner.md — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-06
+**See:** runner.md — 6e3b9c41-27d8-4f5a-b0c3-9a1d47e82f65 — as of 2026-12-06
+**Revisit when:** a checked-out other head is wanted under Claude Code or opencode (a card of its own), the two recipe lines are tried in a Claude Code or opencode session with a grant and run, git gets a command-line option that overrides `GIT_COMMON_DIR`, or the grant's grammar starts to take a rule with something in front of the program
+
+The recipe for checking out another head without a worktree
+(`docs/agents.md`, "Another head or another repository") is two lines that
+start with `env -u GIT_COMMON_DIR git`: a clone of the agent's clone into
+the placement's scratch, and a checkout there. It stays as it is, for the
+harnesses that are held by a sandbox and not by a command allowlist (Codex)
+or whose command grants the runner does not apply (agy), where the
+placement has a scratch: an agy session on an ssh host has none
+(`asuser.Ssh.uid`, the handbook's paragraph on `$MAITY_SCRATCH`). Under
+Claude Code and opencode it does not run (an OpenCode session has no
+scratch either), and nothing is changed to make it run: no rule form, no
+change to `plain_command`. There, and in a placement without a scratch, an
+agent reads the other head with `git show` and `git diff` in its own clone. The handbook says so
+in that section, and the agent skill (`cli/skill/maity/SKILL.md`) in one
+sentence that points there.
+
+What is confirmed and what is inferred: the decision is confirmed (the go
+of 2026-12-06). That the lines do not run under the two harnesses is read
+from the code, not tried:
+
+- `git clone` is not among `adapters.GIT_SUBCOMMANDS`, the git subcommands
+  `claude_settings` and `opencode_config` allow.
+- The lines need git without the session's `GIT_COMMON_DIR`
+  (`adapters.launch` sets it for every placed session). That takes `env -u`
+  or an assignment in front of git, and a repository's grant can add
+  neither: `config.plain_command` refuses the program `env`
+  (`_REFUSED_PROGRAMS`) and a first word with `=` (`_PROGRAM`), and both
+  adapters skip such a rule as well.
+- Not checked here: that git has no command-line option that overrides the
+  variable (from git's documented global options, not from a run), and
+  what `git clone` does with the variable set, which the handbook states.
+
+**Reason:** the refusal of `env` in a grant is the earlier decision (first
+`See` line): a grant rule is matched as written, so a rule with something
+in front of the program is allowed outside the rules the runner checked.
+For this rule that means two things. It takes the variable away that
+`launch` sets so that a `commondir` written into the clone redirects
+nothing. And a line that starts with `env` does not start with `git`, so
+the runner's git denies (`GIT_DENIED`, `GIT_WORKTREE_DENIED`), which name a
+command's start, would not be the rules it is held by (inferred from the
+rules' form; how either harness matches such a line was not tried). Reading
+the other head in the clone needs none of it and covers a review.
+
+**Rejected alternatives:**
+- Loosening `plain_command` for `env -u GIT_COMMON_DIR git …`: a
+  repository's grant could then take the pin off a session's git, and
+  with Claude Code's sandbox off, or under opencode, which has no sandbox
+  the runner switches on, that git runs in no sandbox either.
+- A rule form without `env`: there is none. Only `env -u` or an assignment
+  takes the variable away, and a granted `git clone …` alone would run
+  with the variable set.
+- Dropping the recipe from the handbook: it is what Codex placements and
+  agy placements with a scratch use, agy's because its `.git` is read-only
+  to it (the entry on agy's session settings in this file).
+
+**Left open:** a subcommand of the CLI that makes the scratch clone outside
+the sandbox, for a checked-out other head under Claude Code and opencode.
+Not decided; it needs a design and a card of its own.
+
+## The workspaces root as the agents' side names it has one helper, `workspace.agents_root`
+
+**Id:** b97a3653-6bf2-4a11-8b8a-f420a3d686e6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-ev3tbfynctj9 (audit round 4, tsk-hgnbapyw7hnh), 2026-12-07; the coordinating agent's go on that card
+**Revisit when:** a target kind other than this machine and an ssh host is added, or a caller needs the root resolved on an ssh host
+
+`workspace.agents_root(root, remote)` returns `root` as given when `remote`
+is truthy (an ssh host: the target's `host`, or `not as_user.here` where only
+the user is at hand) and `root.resolve()` otherwise. It is the one place the
+expression is written. Its callers: `scratch_of`, `scratch_holder_of` and
+`locate` in `workspace`; the layout probe, the password file removal, the git
+leftovers cleanup, the scratch holder at a start, `_pg_holder`, the sandbox
+context's `workspaces` and `other_credentials` / `other_scratches` in
+`supervisor`; and the `check` lines for antigravity, codex and Claude Code in
+`commands`. The password holder and its file stay `root / scratchop.PG_HOLDER`
+at their two callers: the join is not the duplicated part.
+
+**Reason:** the clone's path and the scratch are built under the root as the
+agents' side names it, and the password file, the holder and the sandbox deny
+lists (`ctx.workspaces`, the other clones' credentials, the other scratches)
+must name that same root, or a deny names a path the session never sees. The
+expression sat inline at fourteen places, three added with #2032 and one with
+#2516; a fifteenth that forgot the ssh half would resolve a remote path on this
+machine. Where one name is built once, none of them can drift. A pure
+refactor: every caller kept its own condition's meaning (`host` and
+`as_user.here` are the same fact, `Target.host` is empty exactly where
+`AsUser.here` is true), and tests pin a local root that is a link and an ssh
+root for each caller.
+
+**Rejected alternatives:**
+- A `Target.root` property: three callers have no `Target` (`scratch_of`,
+  `locate`, `other_scratches`) and the `check` lines only an `AsUser`.
+- Moving the glob check (`_no_rule_glob`) into the helper: it applies to the
+  built scratch and clone path, not to the root, and an ssh path skips it.
+- Passing the helper `as_user` instead of a flag: `scratch_of`, `locate` and
+  `scratch_holder_of` already take the `host` string, and their callers in the
+  tests and in `operate` would change for no gain.
+
+## `below` refuses a root whose given spelling contains a `.` or `..` component
+
+**Id:** 71b42a8f-1d61-43bc-9d4c-502f4062d87a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-qe9rknfkrkya (follow-up of tsk-n6sajs3gyh8h, P3 from review A2486); the lead's order, 2026-12-07, to check the spelling as given, before any normalisation, as #2516 did; the review of #2526 (seq 292990, 293054) and the lead's order, 2026-12-07, to keep the command's argument strings down to `below`
+**See:** runner.md — a0398852-94d9-4b31-b0d5-d337cbd74498 — as of 2026-12-07
+**Revisit when:** pathlib stops dropping a `.` from a Path on 3.11 and 3.12, or a new caller of `end_updater` or `below` is added that only has a Path
+
+`below(root, home)`, the Codex daemon-stop path check, also refuses a root
+whose given spelling contains a `.` or `..` component. This is defence in
+depth: the callers never pass such a root today (local roots come from
+operator configuration, and `Ssh.home` already refuses a `..`), but the
+check is not to rely on them and must hold on its own. The same spelling
+check applies to `home`, so
+a `.` on the way is still seen after pathlib has dropped it from `.parts`.
+A component that merely contains dots (`.hidden`, `a..b`) is still accepted.
+
+The spelling is the text as given, split on `/` as it came, not `Path.parts`
+or a resolved form. `below` takes only strings: constructing `Path` first
+drops a `.` on Python 3.11 and 3.12, and that spelling cannot be recovered.
+The agents' side command (`end-updater`) keeps the two argument strings
+from `main` down to `below`, the same way `stop_codex_daemon` already
+handed strings through. `Path` is built only after the check, for the
+directory walk and for `_is_updater`. Callers that still hold a Path
+(`stop_codex_daemon` and `end_updater` from the supervisor) take a string
+from `_raw_path` when it exists, else `os.fspath`; the command path never
+uses that fallback. That split is the same approach as `gitleftovers._names`
+(#2516), which splits the repo path as it came because PurePosixPath would
+drop a `.` before it could be seen. That helper stays private to leftovers
+(it is a pair of strings, `under` and `repo`, and also refuses an empty
+component); the split is not extracted.
+
+**Reason:** a root `/a/../b` with a home under that same spelling was
+accepted, because `relative_to` looks only at the parts below the root and
+leaves the `..` in the root itself out of those parts. After pathlib drops
+a `.`, a root `/a/./b` looks like `/a/b` and would pass the same way. The
+check has to refuse the spelling it was given, or it depends on callers
+never passing such a root and on pathlib keeping the dots in `.parts`.
+
+**Rejected alternatives:**
+- Relying on the callers, as today: a new caller could pass a root with
+  `.` or `..`, and the check would not hold on its own.
+- Normalising or resolving the root first, then checking: `/a/../b` would
+  become `/b` and look plain, so the spelling that contains `..` would be
+  accepted.
+- Checking only `Path.parts` (the previous check, and the first form of
+  this change): on Python 3.13 a `.` is already gone from `.parts`, so
+  `/a/./b` and a trailing `/r/.` would still be accepted.
+- Letting `below` accept a Path and fall back to `os.fspath` when
+  `_raw_path` is absent: on 3.11 and 3.12 the agents' side command had
+  already wrapped the arguments in Path, so the fallback saw the
+  normalised spelling and a root or home of `/r/.` or `/r/./h` was
+  accepted. The command must keep the strings; `below` must not paper
+  over a Path that has already dropped a `.`.
+
+## A failed size measure does not set sized_at and is retried after a short backoff; a missing scratch is not a failure
+
+**Id:** 1c1344f1-ed32-4621-808d-d4d646ce5ef3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-tdhz82rbz8e4, 2026-12-07; the coordinating agent's go on that card and its review bundle on the pull request (two independent reviews)
+**Revisit when:** SIZE_EVERY, SIZE_RETRY, TICK or SIZE_TIMEOUT changes, size measures start to be sent to the hub, or `scratch.measure` gets a third answer besides size, missing and error
+
+`scratch.size` runs `du -sbP` and returns `None` on a non-zero exit, a timeout
+(up to `SIZE_TIMEOUT`, 60 s) or unparseable output, including a path that
+churns during the walk. The supervisor stores those sizes on the placement
+record for `maity runner status` (§15.5) and never sends them to the hub.
+A measure is due every `SIZE_EVERY` (10 min) after a success. A failed
+measure does not set `sized_at` and does not clear the last good
+`clone_bytes` or `scratch_bytes`. The last attempt is recorded on
+`size_tried_at`, and the next try waits `SIZE_RETRY` (30 s) from it.
+
+**Missing is not an error.** `scratch.measure` and `scratch.tmp_measure` return
+a `Measured` of `size`, `missing` (scratchop answers there is none) or `error`
+(a link or foreign-owned parent on the way, no answer in time, an I/O
+failure). Only an error is a failed measure. A scratch that is not there adds
+nothing and is no reason to retry: a harness outside
+`workspace.SCRATCH_HARNESSES` (opencode) is given none and has none to
+measure, and a harness with a scratch has none before its start has made it or
+after a host could not. Counting that as a failure ran `du` over the whole
+clone every 30 s for as long as the placement lived. A scratch of two
+directories (the holder's and the former one, while both are there) is a
+failed measure when either is there and cannot be measured: the last complete
+total stays and the retry follows, since a sum without it would be a partial
+total (700 B became 400 B) that counted as a success for ten minutes. A
+directory that is gone counts as absent; with none there the scratch has no
+size. A clone that cannot be measured is a failed measure, and what the other
+side measured is kept either way.
+
+**The stamp is the clock after the measure.** `tick` reads the clock once at
+its start and passes it to `_measure`; a `du` that runs into `SIZE_TIMEOUT`
+takes a minute, so `size_tried_at` and `sized_at` are `max(now, self.now())`
+from after the measure. Stamped with the tick's own `now`, the 30 s backoff
+was already past when the next tick began, and `du` ran again on every tick.
+`now` stays the floor for a caller that passes a later time.
+
+**Reason:** a failed first measure that still set `sized_at` left status
+without a size for ten minutes, typical when the start task is still
+writing in the clone and `du` fails mid-walk. Overwriting a previous good
+size with `None` on a later glitch hid a size the operator already had.
+The 30 s backoff sits between `TICK` (5 s) and `SIZE_EVERY`: short enough
+that a transient failure is retried well before the ten-minute cadence,
+long enough that a `du` which blocks until the 60 s timeout is not run
+again on every tick, which would stall the supervisor.
+
+**Rejected alternatives:**
+- Leaving a failed measure on the `SIZE_EVERY` clock (the previous
+  behaviour): status can show no disk line for ten minutes after a
+  transient `du` failure, and a later failure wipes the last good size.
+- Retrying on every tick (`TICK` is 5 s): `scratch.size` can block up to
+  60 s, so a persistent timeout would occupy the loop on every turn.
+- Setting `sized_at` on failure but with a shorter interval: the field
+  would no longer mean "last successful measure", and the previous write
+  still cleared last good sizes.
+- Treating every `None` from a scratch measure as a failure (the first
+  version of this change): it cannot tell a scratch that is not there from
+  one that could not be read, so a harness without a scratch retried for
+  ever and a partly unreadable one summed to a partial total.
+- Deciding by harness alone that there is no scratch (opencode) and leaving
+  `None` a failure elsewhere: a start that has not made its scratch yet, or a
+  host that could not, would then retry for ever too.
+- Stamping the tick's `now` and widening the backoff past `SIZE_TIMEOUT`: it
+  would leave a fast failure waiting longer than it has to, and still go
+  wrong for any measure slower than the new backoff.
+
+## The runner's size test reads its first measure once the start task is done, not after a join with a time limit
+
+**Id:** d3566f68-d4a9-4ccb-ac46-22c51c3fa8da
+**Type:** incident
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4mt369csr75p (main CI run 45146363157 on 18a07097, `cli (3.11)` and `cli (3.15)`, one failure in 6005 passed); the lead's order for this card, 2026-12-07; a run of the test with a start task that rewrites files in the clone while the first measure runs, 2026-12-07
+**See:** runner.md — 03fee927-492a-4983-a4cc-738d192e26f0 — as of 2026-11-20
+**Revisit when:** `Supervisor._measure` runs in its own thread or is no longer called from the tick that starts a placement; `scratch.size` stops using `du`
+
+`test_the_clone_and_scratch_sizes_are_measured_for_the_status` read the
+record right after `settle`, and on one run `clone_bytes` was still `None` with the
+record `starting`, while the log already said the start had finished. The
+tick that starts a placement's task also measures, in the same thread
+that started it, while the task writes in the clone. `du` ends with an
+error when an entry it lists is gone before it reads it (shown here with a
+loop that created and removed files beside it: 145 of 300 runs failed), so a first measure
+that overlaps the task can return `None`. It still sets `sized_at`, so the
+next measure is `SIZE_EVERY` (ten minutes) away and the second tick of `settle`
+does not repeat it. The failed run's disk is not kept, so the cause
+is inferred from the code and the CI log, and shown by the run below, not read from that run.
+
+The test now wraps `scratch.size` and, before the first size is read, joins the
+start tasks, with 60 s instead of `settle`'s 5. The first measure is then
+read after the start, on a clone nothing writes in, and with the scratch
+made, whatever the runner's speed. A guard asserts that the first measure
+ran and that no start task was left running. The assertions are the old ones,
+and the supervisor is unchanged: the measure that overlaps a start is
+correct for the status, which shows a size when it can and tries again
+ten minutes later.
+
+**Reason:** the event that decides whether the first measure can fail is the end of the
+start task, and the test can wait for that event; no time is longer or shorter. With
+a start task that rewrote files in the clone during the measure, the old test failed with the
+CI's assertion (`clone_bytes` is `None`, state `starting`) in 9 of 20 runs
+and the new one in 0 of 20. A deliberate break of the measure (the clone size
+dropped, the scratch size dropped, the scratch size left at 0) still fails the
+test on each assertion.
+
+**Rejected alternatives:**
+- Making `_measure` retry when a size is `None`: it changes what the runner
+  does for a flake in a test, and a status that reports a size at most
+  every ten minutes is the documented behaviour.
+- Moving the clock by `SIZE_EVERY` and ticking again until a size shows: it
+  loops on the symptom, and with the clone being written in a tick could still return `None`
+  (the same `du` failure).
+- A longer `join` in `settle`: it does not change the first measure, which
+  is made in the tick that starts the task, before the join.
+- Quieting the `fakehub` BrokenPipe and the `advertising running=0 failed` lines
+  in the same run: they came from other tests (at 75% and 91% of the run, the failure at 86%) and
+  are separate noise.
+
+## A flapping placement is held after its exit, not restarted on a longer backoff
+
+**Id:** 4cfdea8b-2624-47b3-846d-c61ffa751545
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-z23zf1bb41qy, 2026-12-08: the contract in docs/api.md §15.14 ("Flapping"; "the runner starts no run by itself after an exit; it reports `exited` with `retry_at: null`"); the plan for PR B and the lead's answers to its questions (seq 297642); the hub's part in PR 2550 (A1) and PR 2552 (A2); the lead's go for round 1 (seq 297863); `supervisor.py` (`_hold`, its call in `_step` and `_place`, `_wait_after_exit`, `Record.key`, `Record.exit_before`); tests in `cli/tests/test_supervisor_flapping.py`
+**See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-08
+**Revisit when:** the hub sends a clearing without a new generation (a nudge), so the same-generation start at the next pass is reached in practice; the owners find two requests for one quota exit of a flapping placement too many; §15.7 gains a `detail` for a held exit; the supervised loop's own runs are to be counted as restarts
+
+While the hub's `health.flapping` is `true` on a placement the runner
+reads, an exit the runner would start again by itself (a crash's
+backoff, a provider limit's, the end by its own idle check or by the
+watch, a failed start) is entered as `exited` with that exit's reason
+and detail and `retry_at: null`, and nothing starts. A backoff still
+pending when the flag arrives is cancelled the same way. One gate,
+`_hold`, runs before the `failed`/`retry_at` check in `_step`, so every
+restart path passes it, and once more after `_step` in `_place`, so the
+report of the tick that saw the exit already says `retry_at: null`
+instead of a backoff that the next tick withdraws. A held exit has
+`held` in its report key: its state, reason and detail are those of the
+backoff report before it, and without the marker the hub would never
+get the `null`. The hold is written to the log once, when it begins.
+
+A `pending` that follows such an exit is held too: once its backoff is
+over, a placement whose slot another took meanwhile waits as `pending`,
+`capacity` (or for approval), and a flag arriving during that wait would
+otherwise let the freed slot start it, a second start on the same
+generation (PR 2555 round 1, the reviewer, seq 297829, the lead seq 297863).
+`pending` overwrites reason, detail and exit code, so entering it from
+`exited` or `rate_limited` saves them in `Record.exit_before`
+(persisted in actual.json, so the rule holds across a runner restart);
+`_hold` reports the wait as `exited` with them and `retry_at: null`,
+never with `capacity`. The field is the signal, not `started_at` or
+`crashes`: both outlive a stop, and `started_at` a new generation too
+(a new generation resets `crashes`), while `exit_before` is cleared by
+a start, an adoption, a stop and a new generation. A first start that
+waits for capacity has none and starts once. The same field makes the
+restart after an exit that waited for a slot or for approval first
+count in `restarts` when the flag is off (follow-up PR after PR 2555,
+the lead seq 297983): the hub's flapping window counts the step in
+`restarts` (`runner_starts`), so that restart would otherwise go
+uncounted. A first start that waits for capacity counts 0.
+
+**Reason:** the contract asks for a hold, not for a slower restart: an
+agent that restarted six times in an hour is not stable, and a person
+or a lead has to look at why before it runs again. A longer backoff
+would still restart it with no one looking, and would count on in the
+hub toward the same flag.
+
+The lead's answers to the plan's questions (seq 297642), with their reasons:
+- **A provider limit is held literally** (Q1): `exited`, `reason: quota`,
+  `retry_at: null`, without `reset_unknown`, which belongs to
+  `rate_limited`. This opens the outage request too, so the owner gets
+  two requests for one placement; accepted, since the agent restarts too
+  often and a person should look at it anyway. No contract change.
+- **The own check and the watch still end a session** (Q2): a deaf or idle
+  session is ended as before, and only the start after that end is held.
+  Leaving a session that does not listen running helps no one.
+- **A stop followed by `desired: running` starts** (Q3): that is a
+  person's act, not a start after an exit; the record is `stopped`, not
+  an exit, so the gate does not apply.
+- **A same-generation clear starts at once** (Q4), at the next pass, with
+  no further backoff step: the flag's clearing is a person's or a lead's
+  decision, and waiting would only delay it.
+
+**Rejected alternatives:**
+- A longer backoff while flagged: the contract says no run starts by
+  itself, and the reason above.
+- A `detail` such as `flapping` on the held report: §15.7's list of
+  details is closed and a hub refuses one it does not know; the
+  placement's own `health.flapping` says why (the lead, Q6).
+- Holding the supervised loop's runs inside a session too: they are no
+  starts the hub counts, the loop's hot-loop cap bounds them, and it
+  would need the flag in the loop's spec and a restart of the loop (the
+  lead, Q5).
+- Stopping a running agent when the flag arrives: the start that sets the
+  flag is nearly always the one now running; the runner acts at its next
+  exit.
+
+## The supervised loop's pump writes to the pane blocking and in order, and the turn joins it with no timeout
+
+**Id:** 3ef9fa6b-793a-493d-b378-9598118db4f7
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy (placement health, runner part 1a), PR 2544: its PR body (the pump, "When the pump ends", round 3, "Limits"); the review of the round-1 head on the timed join (seq 295638); the review of the round-2 head on the reopened pane descriptor (seq 295755), the round-3 proposal and the lead's ruling on it (seq 295759); `cli/src/maity/runner/loop.py` (`_pump`, `_watched`, `_run_reaped`); `test_a_paused_pane_holds_the_turn_and_then_gets_every_byte_in_order`, `test_redirected_stdout_without_procfs_gets_every_byte_and_the_loops_lines_after` and `test_no_pump_of_a_turn_outlasts_it` in `cli/tests/test_health_activity.py`
+**See:** runner.md — 1ff24eba-f6fb-4a38-b7e4-3e23406b8c84 — as of 2026-12-09
+**Revisit when:** a stalled pane is seen to hold a supervised placement's turns in practice; the runner is to run on Windows, where the pump is not joined; the loop parses the harness's output again (entry a029f448)
+
+For a supervised run's activity (docs/api.md §15.14), each turn's
+stdout and stderr go through a pipe. A thread of the loop, the pump,
+passes each chunk on as it comes, a line not yet ended included, and
+notes it as activity without reading its content. It writes to the
+loop's own inherited stdout (`sys.stdout.buffer`), blocking, with a
+flush after each chunk, the way the harness wrote to the pane before
+its output went through the loop. So nothing is lost or reordered, no
+procfs is needed, and the loop's own next line follows the harness's
+output on the same stream. Once the harness has exited (a reaped turn,
+or one past its bound, has its process group ended first), the turn
+sets the pump's stop event and, on POSIX, joins it with no timeout. The
+pump passes on whatever is ready and ends at the end of the pipe, or at
+the first zero-timeout `select` after the stop that finds nothing; only
+then does the turn return.
+
+**Accepted:** a pane that takes nothing stalls the turn until it takes
+output again: the pump waits in its write, the pipe fills, and the
+harness waits in its own write. That was the behaviour before PR 2544,
+when the harness wrote to the pane directly. A grandchild that keeps
+writing without a pause holds the turn for as long as it writes (on the
+plain path only: a reaped turn's group is ended before the join). A
+quiet grandchild that holds the pipe open does not; its later writes
+reach nothing. On Windows, where `select` takes no pipes, the pump ends
+only at the end of its pipe and is not joined.
+
+**Reason:** waiting for the pump is no regression, since it is exactly
+the old behaviour. No byte is lost or reordered, and nothing of the turn
+runs after it returns, which closes the earlier finding of a pump alive
+past its turn without a new mechanism. The activity keeps counting while
+the pump passes output on, which is right, because that output is real.
+Each new pane mechanism tried before had brought a new failure class.
+
+**Rejected alternatives:**
+- A timed join, 1 s after the harness's exit (the round-1 form): a pump
+  blocked in a pane write outlived the join, and could pass output on
+  and record activity after the turn had returned.
+- A pane descriptor of the pump's own, opened anew without blocking (the
+  pane's terminal by name, or the same pipe through `/proc`), holding up
+  to 256 KiB and dropping the rest (the round-2 form): a pane that only
+  stalled for a while lost output (a reader that resumed before the exit
+  got 327,685 of 1,048,581 bytes); without procfs a redirected stdout got
+  nothing; and a regular file reopened with its own offset let the
+  loop's next line overwrite the harness's output.
+- A per-turn stop flag with the turn not joining a pump stuck in a
+  write, at most the chunk in flight finishing late: it would either drop
+  the bytes not yet read or still pass output on after the turn.
+- Keeping the non-blocking descriptor, with an unbounded queue held until
+  the turn ends and a fallback without procfs: offered beside the stop
+  flag as more code and more edges; the ruling chose the joined pump and
+  gave no reason of its own against it.
+
+## The tool backstop left the first runner health PR and comes back only with a harness whose tool events are verified
+
+**Id:** a029f448-fa0c-4df0-8555-ceb9e2b9217c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy, PR 2544: the two reviews of its first head and the lead's fix order (seq 295527), the proposal of the smaller shape (seq 295539) and the lead's ruling (seq 295541); the PR body ("Later", "Limits"); docs/api.md §15.7 (a reason is recognised only on a signal verified on a real run of that harness and version) and §15.14 (the tool backstop)
+**See:** runner.md — 3ef9fa6b-793a-493d-b378-9598118db4f7 — as of 2026-12-09
+**Revisit when:** a harness's tool events are captured from a real run of a version the runners use, so the backstop can come back on the record below
+
+The contract lets the runner end a supervised run by itself when one
+tool call has been open past `tool_call_max_minutes` (`hung`, `detail:
+tool`). The runner does not build that. The loop parses none of the
+harness's output, has no exit code for a tool end, and the supervisor
+has no `hung`/`tool` mapping; an exit 27 of a turn is an ordinary exit,
+retried and counted. Silence with no tool call open is the hub's check-in
+and nudge, not the runner's.
+
+**Reason:** the table of each harness's tool events was empty, because
+no harness's tool events had been verified on a real run, so the
+backstop could not fire anywhere. As built in the first head it was dead
+code that carried most of the first review round's findings: a child's
+own exit 27 taken as `hung`/`tool` (in the loop and at the interactive
+boundary), overlapping calls inheriting an earlier call's start, a
+deeply nested line stopping the pump, tool children left behind, and a
+separate event buffer. Taking it out removed those failure classes with
+no change of behaviour on any harness.
+
+**Re-entry conditions** (the lead's ruling): the backstop comes back in
+the PR that verifies the first harness's tool events, built on this
+record:
+- recognition only from a captured real run of that harness and version;
+- parsing only for a harness whose table is not empty, in a bounded line
+  buffer apart from the chunks for the pane, every parse error caught and
+  counted only as activity;
+- each open call keeps its own start time;
+- the loop's own record of a tool end: an internal sentinel no child
+  exit code can equal, and `ended: "tool"` in the activity file; the
+  supervisor classifies `hung`/`tool` only with both, never on an
+  interactive placement;
+- TERM, then KILL after the grace, to the turn's own process group;
+- `hung_exits` starts over on any rise of `waits`, for every hub; the
+  bound is `tool_call_max_minutes`, 120 by default.
+
+**Rejected alternative:** keeping the backstop in the same PR on that
+strict record (about 150 more lines). The ruling took the smaller shape
+and gave no further reason than the one above.
+
+## The runner reads `activity.json` as untrusted and holds a `waiting` until the hub has settled it
+
+**Id:** 1ff24eba-f6fb-4a38-b7e4-3e23406b8c84
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy, PR 2544: the lead's fix order on the two reviews of the first head (seq 295527); the review of the round-1 head and the lead's go (seq 295638, 295676); the review of the round-2 head on the queued `open`'s time (seq 295755); the PR body ("Untrusted file", "Run transitions", rounds 1 to 3); `supervisor.py` (`_activity_read`, `_agent_json`, `_activity`, `_pend`, `_clear_agent_file`, `Record.waiting_taken`, `run_next`, `run_next_at`, `activity_stale`), `loop.py` (`Activity.write`, `Activity.state`); tests in `cli/tests/test_health_activity.py`
+**See:** runner.md — 3ef9fa6b-793a-493d-b378-9598118db4f7 — as of 2026-12-09
+**Revisit when:** the activity file moves out of the agents' reach; the hub opens runs (§15.15) and the runner reads the opened run instead of its own settled report; the loop writes a `run` value other than `open` and `waiting`
+
+The loop writes `activity.json` in the agent's directory with exactly
+`run` (`open` or `waiting`), `last_activity_at` and `waits`, the count
+of breaks between runs. The supervisor reads it at most every 30 s.
+
+**The trust rule.** The file is on the agents' side, and the agent can
+write it. It is read the way `limit.json` is: a regular file only, never
+through a link, at most 512 bytes, with JSON `NaN` and `Infinity`
+refused. It is taken only with exactly its three fields, each valid:
+`waits` an integer from 0 to 2^31-1, `last_activity_at` null or a finite
+time from 2020 on, clamped to now; anything else is ignored as a whole.
+Each placement's report is built on its own, so one that raises is
+logged and skipped while the others go out. The loop writes the file
+through `mkstemp` in the same folder and then `os.replace`. Each start
+removes the earlier run's file; when that fails, one line is logged and
+nothing from the file is taken for that run.
+
+**The held `waiting`.** The hub takes an `open` after a `waiting` as a new
+run (§15.7). So a `waiting` stays the reported `run` until the hub has
+settled a report of it, taken or refused for good; a report that met no
+answer is sent again. What the loop says meanwhile is queued with its
+own time and follows. A wait shorter than the read interval shows as a
+rise of `waits` while `run` read `open` at both reads, and is reported
+as `waiting` and then `open` the same way.
+
+**Reason:** a bad time in one file (`NaN`, `-Infinity`, `-1e20`) raised
+while the shared report batch was built and stopped every placement's
+reports; a fixed temp path was written through a planted link; and a
+stale file from the earlier run was read after a start. For the runs,
+the hub can only see a boundary it is told about: a wait between two
+reads was lost, and a `waiting` whose report failed, replaced by the
+next `open`, showed the hub `open` twice.
+
+**Rejected alternatives:**
+- Sampling `run` at each read alone (the first head): a short wait
+  between two reads was lost, and the hub kept the old run.
+- Letting the newest read replace a `waiting` not yet settled (round 1):
+  a failed `waiting` report lost the run boundary.
+- Queuing only the run's name (round 2): the queued `open` carried the
+  `waiting`'s time, 30 s behind the `open` already read.
+- Starting without checking that the earlier file was removed (round 1):
+  a start could read the prior run's file.

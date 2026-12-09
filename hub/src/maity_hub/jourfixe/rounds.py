@@ -14,11 +14,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, delete, func, insert, or_, select, update
-from sqlalchemy.dialects import postgresql
 
 from maity_hub import availability, clock
 from maity_hub import tables as t
 from maity_hub.cards import open_claims
+from maity_hub.db import insert_ignoring_duplicates
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_id
@@ -145,19 +145,6 @@ def presence(conn: Connection, project: Any, members: list[Any]) -> dict[int, di
 # --- the moderator order (§20.2) --------------------------------------------------------------
 
 
-def _handles(conn: Connection, agent_ids: list[str]) -> dict[str, str]:
-    if not agent_ids:
-        return {}
-    return {
-        r.id: r.handle
-        for r in conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.handle).where(
-                t.agent_profile.c.id.in_(agent_ids)
-            )
-        )
-    }
-
-
 def moderator_order(conn: Connection, series_id: str, members: list[Any]) -> list[Any]:
     """The members holding the series' moderator right (§20.2), most minutes online in the last
     24 hours first, ties by handle and member id."""
@@ -186,13 +173,10 @@ def moderator_order(conn: Connection, series_id: str, members: list[Any]) -> lis
 
 
 def _count_minute(conn: Connection, membership_id: str, minute: datetime) -> None:
+    # Another pod's pass may count the same minute after `known` was read (only PostgreSQL runs
+    # replicas): the row is the same, so either one will do.
     values = {"membership_id": membership_id, "minute": minute}
-    if conn.dialect.name == "postgresql":
-        # Another pod's pass may count the same minute after `known` was read (only PostgreSQL
-        # runs replicas): the row is the same, so either one will do.
-        conn.execute(postgresql.insert(t.presence_minute).values(values).on_conflict_do_nothing())
-    else:
-        conn.execute(insert(t.presence_minute).values(values))
+    conn.execute(insert_ignoring_duplicates(conn, t.presence_minute).values(values))
 
 
 def record_presence(conn: Connection, now: datetime) -> None:
@@ -320,22 +304,14 @@ def _principal(row: Any) -> str:
 
 def _who(conn: Connection, rows: list[Any]) -> dict[int, dict[str, Any]]:
     """`{member_id, kind, handle}` per membership row."""
-    agents = _handles(conn, [r.agent_id for r in rows if r.agent_id])
-    humans_ids = [r.human_id for r in rows if r.human_id]
-    humans = (
-        dict(
-            conn.execute(
-                select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(humans_ids))
-            ).all()
-        )
-        if humans_ids
-        else {}
-    )
+    from maity_hub.views import handles_of
+
+    handles = handles_of(conn, (_principal(r) for r in rows))
     return {
         r.id: {
             "member_id": _principal(r),
             "kind": "agent" if r.agent_id else "human",
-            "handle": agents.get(r.agent_id) if r.agent_id else humans.get(r.human_id),
+            "handle": handles.get(_principal(r)),
         }
         for r in rows
     }

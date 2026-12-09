@@ -12,6 +12,7 @@ from conftest import assert_private
 from test_onboarding import packet
 
 from maity import cli, onboarding, state
+from maity import session as session_module
 
 RESUME = "/api/v1/me/resume"
 KINDS = ("task_updated", "probe_observed", "ticker", "member_updated", "task_created")
@@ -295,24 +296,24 @@ def test_resume_stores_the_packet_privately_and_full_renders_it_without_the_hub(
 ) -> None:
     data = realistic()
     fake.routes[("POST", RESUME)] = lambda seen: (200, data)
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
     compact = capsys.readouterr().out
-    stored = joined / cli.LAST_PACKET
+    stored = joined / session_module.LAST_PACKET
     assert_private(Path(stored))
-    kept = state.load_state(joined, name=cli.LAST_PACKET)
+    kept = state.load_state(joined, name=session_module.LAST_PACKET)
     # Bound to the credential it was stored under (review A3019 of #2324).
-    assert kept.pop(cli.PACKET_CREDENTIAL) == state.credential_fingerprint(joined)
+    assert kept.pop(session_module.PACKET_CREDENTIAL) == state.credential_fingerprint(joined)
     assert kept == data
 
     calls = len(fake.seen)
-    assert cli.main(["resume", "--full"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--full"]) == session_module.EXIT_OK
     assert len(fake.seen) == calls  # no second session
     full = capsys.readouterr().out
     head = "Stored packet of the last resume; run maity resume for what changed since.\n\n"
     assert full == head + onboarding.render(data, full=True)
     assert len(full) > len(compact) and "Not shown" not in full
 
-    assert cli.main(["resume", "--full", "--json"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--full", "--json"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out) == data
 
 
@@ -321,18 +322,18 @@ def test_full_without_a_stored_packet_resumes_and_prints_in_full(
 ) -> None:
     data = realistic()
     fake.routes[("POST", RESUME)] = lambda seen: (200, data)
-    assert cli.main(["resume", "--full"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--full"]) == session_module.EXIT_OK
     assert any(r.path == RESUME for r in fake.signed())
     assert "Not shown" not in capsys.readouterr().out
-    assert (joined / cli.LAST_PACKET).is_file()
+    assert (joined / session_module.LAST_PACKET).is_file()
 
 
 def test_join_prints_the_compact_text(
     clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.routes[("POST", RESUME)] = lambda seen: (200, realistic())
-    url = f"{fake.url}/j/{fakehub.TOKEN}"
-    assert cli.main(["join", url, "--code", fakehub.CODE, "--no-pointer"]) == cli.EXIT_OK
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
+    assert cli.main(["join", url, "--code", fakehub.CODE, "--no-pointer"]) == session_module.EXIT_OK
     out = capsys.readouterr().out
     assert "Not shown: " in out and len(out.encode()) < 8 * 1024
 
@@ -341,9 +342,9 @@ def test_full_says_when_the_stored_packet_is_from(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     data = {**packet(), "session": {"id": "ses-b-0004", "started_at": "2026-10-31T07:00:00Z"}}
-    mark = {cli.PACKET_CREDENTIAL: state.credential_fingerprint(joined)}
-    state.save_state(joined, {**data, **mark}, name=cli.LAST_PACKET)
-    assert cli.main(["resume", "--full"]) == cli.EXIT_OK
+    mark = {session_module.PACKET_CREDENTIAL: state.credential_fingerprint(joined)}
+    state.save_state(joined, {**data, **mark}, name=session_module.LAST_PACKET)
+    assert cli.main(["resume", "--full"]) == session_module.EXIT_OK
     first = capsys.readouterr().out.split("\n", 1)[0]
     assert first == (
         "Stored packet of the resume at 2026-10-31T07:00:00Z; run maity resume for what "
@@ -365,10 +366,10 @@ def test_full_keeps_the_board_check_of_the_resume(
         200,
         {"items": []},
     )
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
     assert "The board is empty" in capsys.readouterr().out
     calls = len(fake.seen)
-    assert cli.main(["resume", "--full"]) == cli.EXIT_OK
+    assert cli.main(["resume", "--full"]) == session_module.EXIT_OK
     assert "The board is empty" in capsys.readouterr().out
     assert len(fake.seen) == calls
 

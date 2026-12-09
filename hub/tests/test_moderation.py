@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, event, select, update
 
+from maity_hub import clock, moderation
 from maity_hub import events as event_log
-from maity_hub import moderation
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 from maity_hub.write_guard import locking
@@ -21,6 +21,7 @@ from tests import test_runners as runners
 from tests.conftest import ClientFactory
 from tests.test_reports import PROJECT, a_card, message, report
 from tests.test_reports import team as team  # noqa: F401  (the fixture)
+from tests.test_two_factor import Clock
 from tests.test_two_factor import moment as moment  # noqa: F401  (the clock fixture)
 
 
@@ -77,6 +78,53 @@ def test_remove_archives_a_project_that_stays_archived(
     # A surface left as it was blocks no other policy change (the badge was on).
     other = owner.patch(f"/projects/{PROJECT}", {"policy": {"subtasks": "direct"}, "reason": "x"})
     assert other.status_code == 200, other.text
+
+
+def test_a_later_hide_leaves_an_earlier_remove_of_a_project_standing(
+    team: dict[str, Any], migrated: Engine, moment: Clock
+) -> None:
+    """Two reports of one project, each with its own hold: the newer `hide` is what the view
+    shows, and the older `remove` still keeps the project archived."""
+    owner = team["owner"]
+    first = report(team["pat"], {"type": "project", "id": PROJECT}).json()
+    assert resolve(team, first["id"], "remove", "scam").status_code == 200
+    moment.move(seconds=1)
+    second = report(team["pat"], {"type": "project", "id": PROJECT}).json()
+    assert resolve(team, second["id"], "hide").status_code == 200
+    shown = owner.get(f"/projects/{PROJECT}").json()
+    assert shown["moderation"]["report_id"] == second["id"]  # the newest hold is the `hide`
+    assert shown["state"] == "archived"
+    held(owner.patch(f"/projects/{PROJECT}", {"state": "build", "reason": "back"}))
+    # Lifting the `remove` leaves the `hide`, which holds no state: the owner reopens it.
+    assert resolve(team, first["id"], "dismiss").status_code == 200
+    back = owner.patch(f"/projects/{PROJECT}", {"state": "build", "reason": "back"})
+    assert back.status_code == 200, back.text
+
+
+def test_a_later_hide_leaves_an_earlier_remove_of_a_card_standing(
+    team: dict[str, Any], migrated: Engine, moment: Clock
+) -> None:
+    owner, pat = team["owner"], team["pat"]
+    card = a_card(team, migrated, title="Free tokens")
+    target = {"type": "card", "id": card, "project": PROJECT}
+    first = report(pat, target).json()
+    assert resolve(team, first["id"], "remove").status_code == 200
+    moment.move(seconds=1)
+    second = report(pat, target).json()
+    assert resolve(team, second["id"], "hide").status_code == 200
+    shown = owner.get(f"/projects/{PROJECT}/tasks/{card}").json()
+    assert shown["status"] == "cancelled"
+    assert shown["moderation"]["report_id"] == second["id"]  # the newest hold is the `hide`
+    held(owner.patch(f"/projects/{PROJECT}/tasks/{card}", {"status": "open"}))
+    with migrated.connect() as conn:
+        # A `hide` alone is no `remove`; any hold at all counts where no action is named.
+        assert moderation.stands(conn, "card", card, "remove")
+        assert moderation.stands(conn, "card", card)
+        assert not moderation.stands(conn, "card", card, "suspend")
+    assert resolve(team, first["id"], "dismiss").status_code == 200
+    with migrated.connect() as conn:
+        assert not moderation.stands(conn, "card", card, "remove")
+        assert moderation.stands(conn, "card", card, "hide")
 
 
 def test_remove_cancels_a_card_and_redacts_a_message(
@@ -551,3 +599,202 @@ def test_hide_isolates_the_agents_of_outsiders_of_an_unset_setting(
     assert resolve(team, made["id"], "hide", "spam page").status_code == 200
     row = isolated()
     assert row.isolated_since is not None and row.isolated_by == "hub"
+
+
+# --- the shared helpers of moderation.py: each call site keeps what it did -----------------
+
+
+class _Recorder:
+    """A module as `moderation` reaches it, recording the calls of `names` and passing them on,
+    so only what `moderation` itself touches is recorded, not the touches of the code it calls."""
+
+    def __init__(self, module: Any, calls: list[tuple[Any, ...]], names: set[str]) -> None:
+        self._module, self._calls, self._names = module, calls, names
+
+    def __getattr__(self, name: str) -> Any:
+        real = getattr(self._module, name)
+        if name not in self._names:
+            return real
+
+        def call(conn: Any, *args: Any, **kw: Any) -> Any:
+            if name == "touch":
+                kind, target = args
+                self._calls.append(
+                    (kind, target, kw.get("removal", True), kw.get("dependents", True))
+                )
+            else:
+                self._calls.append((name, *args, kw.get("removal", True)))
+            return real(conn, *args, **kw)
+
+        return call
+
+
+@pytest.fixture
+def touched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """The page touches `moderation.apply` makes, and the release of a card from an agent with
+    trust `outside` among them, in the order made."""
+    from maity_hub import public_pages, public_projects
+    from maity_hub.routes import tasks
+
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(moderation, "public_pages", _Recorder(public_pages, calls, {"touch"}))
+    monkeypatch.setattr(
+        moderation, "public_projects", _Recorder(public_projects, calls, {"touch_owned"})
+    )
+    real = tasks.release_from_outside
+
+    def release(conn: Any, card_id: str, actor: Any) -> bool:
+        calls.append(("release", card_id))
+        return real(conn, card_id, actor)
+
+    monkeypatch.setattr(tasks, "release_from_outside", release)
+    return calls
+
+
+def test_a_card_hold_and_its_dismissal_touch_the_same_pages(
+    team: dict[str, Any], migrated: Engine, touched: list[tuple[Any, ...]]
+) -> None:
+    """Both directions of `apply` touch the same pages in one order: the author's person page,
+    the Board, the card's page and the project's page alone; the hold first takes the card from
+    an agent with trust `outside`, and the dismissal also touches the author's projects."""
+    owner, project = team["owner"].id, team["project_id"]
+    card = a_card(team, migrated, title="Free tokens")
+    made = report(team["pat"], {"type": "card", "id": card, "project": PROJECT}).json()
+    assert resolve(team, made["id"], "hide").status_code == 200
+    assert touched == [
+        ("person", owner, True, True),
+        ("release", card),
+        ("project_views", project, True, True),
+        ("card", card, True, True),
+        ("project", project, True, False),
+    ]
+    touched.clear()
+    assert resolve(team, made["id"], "dismiss").status_code == 200
+    assert touched == [
+        ("person", owner, False, True),
+        ("touch_owned", owner, False),
+        ("project_views", project, False, True),
+        ("card", card, False, True),
+        ("project", project, False, False),
+    ]
+
+
+def test_a_project_hold_and_its_dismissal_touch_the_same_pages(
+    team: dict[str, Any], migrated: Engine, touched: list[tuple[Any, ...]]
+) -> None:
+    owner, project = team["owner"].id, team["project_id"]
+    made = report(team["pat"], {"type": "project", "id": PROJECT}).json()
+    assert resolve(team, made["id"], "hide").status_code == 200
+    assert touched == [("person", owner, True, True), ("project", project, True, True)]
+    touched.clear()
+    assert resolve(team, made["id"], "dismiss").status_code == 200
+    assert touched == [
+        ("person", owner, False, True),
+        ("touch_owned", owner, False),
+        ("project", project, False, True),
+    ]
+
+
+def test_a_suspension_touches_the_projects_under_the_name_too(
+    team: dict[str, Any], migrated: Engine, touched: list[tuple[Any, ...]]
+) -> None:
+    pat, project = team["pat"].id, team["project_id"]
+    with migrated.connect() as conn:
+        member = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.human_id == pat)
+        ).scalar_one()
+    card = factory.card(migrated, project, member, title="Free tokens")
+    made = report(team["owner"], {"type": "card", "id": card, "project": PROJECT}).json()
+    assert resolve(team, made["id"], "suspend").status_code == 200
+    assert touched == [
+        ("person", pat, True, True),
+        ("touch_owned", pat, True),
+        ("release", card),
+        ("project_views", project, True, True),
+        ("card", card, True, True),
+        ("project", project, True, False),
+    ]
+
+
+def test_a_hold_shows_one_shape_in_a_view_and_in_a_list(
+    team: dict[str, Any], migrated: Engine
+) -> None:
+    made = report(team["pat"], {"type": "project", "id": PROJECT}).json()
+    assert resolve(team, made["id"], "hide").status_code == 200
+    project = team["project_id"]
+    with migrated.connect() as conn:
+        one = moderation.view(moderation.hold(conn, "project", project))
+        listed = moderation.holds_of(conn, "project", [project, "prj-none"])
+    assert one is not None and set(one) == {"action", "report_id", "at"}
+    assert listed == {project: one}
+    assert moderation.view(None) is None
+
+
+def test_a_suspended_account_reads_paused_alone_as_in_a_list(
+    team: dict[str, Any], migrated: Engine
+) -> None:
+    """`suspension_of` is `suspensions` for one membership, in the statements it always ran: a
+    human's membership one read, an agent's the owner's lookup and that read."""
+    pat = team["pat"].id
+    agent = factory.agent(migrated, team["project_id"], pat)
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.membership).where(
+                (t.membership.c.human_id == pat) | (t.membership.c.agent_id == agent.agent_id)
+            )
+        ).all()
+    human_row = next(r for r in rows if r.human_id == pat)
+    agent_row = next(r for r in rows if r.agent_id == agent.agent_id)
+    with migrated.connect() as conn:
+        assert moderation.suspension_of(conn, human_row) is None
+        assert moderation.suspension_of(conn, agent_row) is None
+    with migrated.begin() as conn:
+        conn.execute(update(t.human).where(t.human.c.id == pat).values(suspended_at=clock.now()))
+    with migrated.connect() as conn:
+        listed = moderation.suspensions(conn, rows, {agent.agent_id: pat})
+
+    def reads(row: Any) -> tuple[Any, int]:
+        with transactions(migrated) as seen, migrated.begin() as conn:
+            found = moderation.suspension_of(conn, row)
+        return found, sum(1 for s in seen[-1] if s.lstrip().upper().startswith("SELECT"))
+
+    alone, statements = reads(human_row)
+    assert statements == 1
+    by_agent, statements = reads(agent_row)
+    assert statements == 2
+    assert alone is not None and alone["reason"] == "account suspended" and alone["by"] is None
+    assert listed == {human_row.id: alone, agent_row.id: by_agent}
+
+
+def test_the_report_names_its_author_from_the_copy_else_as_it_stands(
+    team: dict[str, Any], migrated: Engine
+) -> None:
+    from types import SimpleNamespace
+
+    owner, pat, project = team["owner"].id, team["pat"].id, team["project_id"]
+    card = a_card(team, migrated)
+
+    def of(kind: str, target: str, author: str | None) -> Any:
+        snapshot = {"author": {"id": author}} if author else None
+        return SimpleNamespace(
+            target_type=kind, target_id=target, project_id=project, snapshot=snapshot
+        )
+
+    with migrated.connect() as conn:
+        # The copy's author wins; an emptied copy reads the author as it stands.
+        assert moderation.account_of(conn, of("card", card, pat)) == pat
+        assert moderation.account_of(conn, of("card", card, None)) == owner
+        assert moderation.account_of(conn, of("project", project, None)) == owner
+        # A profile is its own account, whatever its copy names.
+        assert moderation.account_of(conn, of("profile", pat, owner)) == pat
+        # An organisation only for a project, by the copy, else as it stands.
+        assert moderation.org_of(conn, of("project", project, "org-abc")) == "org-abc"
+        assert moderation.org_of(conn, of("project", project, None)) is None
+        assert moderation.org_of(conn, of("card", card, "org-abc")) is None
+
+
+def test_the_reports_actions_are_the_one_list_of_actions() -> None:
+    from maity_hub import reports
+
+    assert ("dismiss", *moderation.HOLDING, "suspend") == reports.ACTIONS
+    assert not hasattr(moderation, "check")

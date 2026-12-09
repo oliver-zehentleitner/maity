@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, Engine, func, insert, select, update
 
-from maity_hub import clock, instances, policy
+from maity_hub import agent_owners, clock, instances, policy
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, not_found
 from maity_hub.events import Actor, emit, lock_project, transaction
@@ -87,16 +87,6 @@ def view(conn: Connection, row: Any) -> dict[str, Any]:
         "instance": row.instance,
         "requested_at": clock.rfc3339(row.requested_at),
     }
-
-
-def owner_of(conn: Connection, member: Any) -> str | None:
-    """The human who owns the agent membership `member`, None for a human's."""
-    if member.agent_id is None:
-        return None
-    owner: str | None = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == member.agent_id)
-    ).scalar()
-    return owner
 
 
 def _member(conn: Connection, membership_id: int) -> Any:
@@ -475,7 +465,7 @@ def refuse_placement(conn: Connection, mine: Any, target: Any) -> None:
     names it, whether or not a request waits."""
     if not is_outside(target) or mine.kind != "human":
         return
-    if owner_of(conn, target) == mine.row.human_id:
+    if agent_owners.owner_of(conn, target.agent_id) == mine.row.human_id:  # None for a human's
         raise not_a_confirmer()
 
 
@@ -499,7 +489,7 @@ def refuse_own_claim(conn: Connection, mine: Any, card: Any) -> Any | None:
     own = waiting is not None and waiting.member_id == mine.id
     cap = project.outside_claims_max
     if cap is not None:
-        owner = owner_of(conn, mine.row)
+        owner = agent_owners.owner_of(conn, mine.row.agent_id)
         counted = owner_claims(conn, project.id, owner) if owner is not None else 0
         if own:
             counted -= 1  # its claim here is that request again
@@ -614,7 +604,7 @@ def file(conn: Connection, mine: Any, card: Any, actor: Actor) -> Any:
     """File the waiting request of the calling instance (§6.5, "The claim request") and
     emit `claim_requested` to the confirmers of this moment and the requesting instance."""
     project = mine.project
-    owner = owner_of(conn, mine.row)
+    owner = agent_owners.owner_of(conn, mine.row.agent_id)
     assert owner is not None
     now = clock.now().replace(microsecond=0)  # the hub's time to the second (Q18)
     request_id = new_id("claim_request")
@@ -950,16 +940,11 @@ def _lead(reason: str | None) -> str:
 
 
 def _handle_of(conn: Connection, membership_id: int) -> str | None:
+    from maity_hub.views import handles_of
+
     decider = _member(conn, membership_id)
-    if decider.agent_id is not None:
-        found: str | None = conn.execute(
-            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == decider.agent_id)
-        ).scalar()
-        return found
-    handle: str | None = conn.execute(
-        select(t.human.c.handle).where(t.human.c.id == decider.human_id)
-    ).scalar()
-    return handle
+    principal = decider.agent_id if decider.agent_id is not None else decider.human_id
+    return None if principal is None else handles_of(conn, [principal]).get(principal)
 
 
 def _reads_as(conn: Connection, project_id: str, human_id: str | None) -> tuple[bool, bool]:

@@ -232,6 +232,65 @@ and it would name a project that is private now. Rejected: a `star` table (human
 project, position) — it would let the database count and filter stars, which no server
 query needs, at the cost of a multi-row rewrite on every `PATCH` and a join on every poll.
 
+**2026-12-07 (card tsk-eenx7q9thxyz):** the start tabs and the stars are written by one
+call where a membership is made, which a project's creation makes too; the entry below
+has it.
+
+## A human's new membership writes both lists of tabs in one hook, and both `PATCH /me` checks read one membership rule
+
+**Id:** 56689313-4949-4352-926b-a747e658d0cd
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-eenx7q9thxyz (clean-up audit, round 4), 2026-12-07
+**See:** persistence.md#nested-values-as-json-columns-tables-only-where-the-server-queries-or-constrains — c0e833f1-b49c-48e8-94ad-3bc436ba1cf0 — as of 2026-12-07
+
+Chosen while building the card, not confirmed by a maintainer; behaviour was to stay as
+it was.
+
+Wherever a human's membership is made (`invitations.admit`, `org_projects.keep_owner`,
+the project creation in `routes/projects.py`), one call, `start_tabs.membership_made`,
+locks the human's row once and writes `start_tabs` and `starred` in at most one `UPDATE`.
+Before, each list had a helper of its own (`start_tabs.append`, `stars.drop`), called
+back to back, each with its own `SELECT … FOR UPDATE` of the same row and its own write.
+What is stored is the same: a set `start_tabs` is written with the project at its end
+even when it was there already, `null` stays `null`, a star is dropped and the last one
+leaves `[]`, and nothing is written when no list is set and the project is no star.
+
+The project creation goes through the same call, although the entry above says it needs
+no hook for the stars: that still holds (the id is made in the same transaction, and a
+star is stored only for a project that is public, so nobody can hold it), and the star
+half of the call finds nothing there. It is called anyway so that a place that makes a
+membership has one thing to call and none has to know which of the two lists applies.
+
+Who is a member now is one function for both lists, `start_tabs.memberships`: an active
+membership (`active IS TRUE`), as `access` reads it and as the lead ruled for the stars
+(entry above). The start tabs' check read `removed_at IS NULL` before. The two agree for
+every row the hub writes: a membership is inserted active with no `removed_at`, the one
+write that ends one (`apply_remove` in `routes/members.py`, the only write of either
+column, which leaving, a removal, an organisation owner's release and the account
+deletion go through) sets `active` to NULL and `removed_at` in the same `UPDATE`, nothing
+sets either back (a person who joins again gets a new row), and a CHECK keeps `active` from being
+false. So the start tabs' answer does not change. `GET /me`'s own project list still
+reads `removed_at IS NULL`; it is not part of this.
+
+**Reason:** two locks of one row in a row cost a statement and say nothing, and the
+pairing was a convention each maker had to remember; two spellings of "is a member"
+beside each other invite the question whether they differ, which they do not.
+
+**Rejected alternatives:**
+- A module of its own for the hook and the reader: `stars` and `start_tabs` would both
+  import it and it would hold ten lines; `start_tabs` imports nothing of the hub but the
+  tables, so `stars` can import it without a cycle.
+- The hook in `stars`: the start tabs came first and `stars` loads the public pages'
+  modules for its reads, which a membership maker does not need.
+- `removed_at IS NULL` as the one rule: it would move the stars off the rule recorded
+  for them, for no difference in any row.
+- Leaving the project creation with a start-tabs-only call: it keeps the convention the
+  card set out to remove.
+- Skipping the write when a set `start_tabs` already ends with the project: fewer
+  writes, but not what the code did, and the card was to change no behaviour.
+
 ## Timestamps: aware UTC in Python, naive UTC with microseconds in the database
 
 **Id:** f6041871-9416-4565-b3dc-c5af45c4528b
@@ -324,6 +383,12 @@ uniqueness must be exact (release version, idempotency key, observed
 ref), as the review proposed. It is narrower, but every future unique
 text column would have to remember the variant, and one forgotten column
 would bring the inconsistency back.
+
+**2026-12-07, one exception (the review of #2479):** `utf8mb4_bin` pads, so trailing spaces
+do not count in `=`, `IN`, `GROUP BY` or a unique key on MariaDB and MySQL: `'a '` equals
+`'a'` there and not on the other two engines. Where a CHECK must be exact it adds a length
+test (persistence.md#on-mariadb-a-text-value-set-check-adds-a-length-test-against-the-padding-collation,
+51da8edb-916f-430b-a0d4-e5eccf004bfc).
 
 ## File SQLite runs in WAL mode with a five-second busy timeout
 
@@ -453,6 +518,82 @@ a read before it.
   the first write, so the reads before it ran unlocked: two crossing
   `depends_on` changes stored a cycle, and a claim racing a cancel
   answered 500.
+
+## One `ensure_row` for "insert the row if absent, then lock it"; each caller keeps its order and lock
+
+**Id:** b719e05a-37e0-475d-bde4-24b6499b3f18
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the clean-up card tsk-dzpzpn5xrm5j (from the audit tsk-hgnbapyw7hnh), item 2; the copies on `main` at `faf9dbf1`; `tests/test_ensure_row.py`
+**See:** notifications.md#a-second-first-write-of-the-same-humans-settings-finds-the-row-the-first-made — 7caa2c14-307e-461c-95c8-34aedab837c8 — as of 2026-12-08
+**Revisit when:** a server engine runs at `REPEATABLE READ`, or a caller needs a shared lock (`FOR SHARE`) on a row it may have to make
+
+Seven callers made a row if it was missing and then locked it, each with its own savepoint,
+`except IntegrityError` and locking read: the address and registration locks
+(`mail.address.take_lock`), the handle lock, the landing and legal settings rows, the mail
+budget (`mail.outbox._admit`), the notification mail state and the notification settings row
+(`notifications.address.row_of`). They now call `db.ensure_row(conn, table, key, defaults, *,
+read_first, lock)`. The two choices the copies differed on are arguments, set per caller to what
+it did: `read_first` (the mail budget, the mail state and the settings row read first, since
+their row almost always exists; the lock rows and the two instance settings insert first) and
+`lock` (only the notification mail state reads without `FOR UPDATE`). A row that a sweep deletes
+between the insert and the read (`forget_locks`) is made once more and a second miss raises,
+which only the address lock did before; for the others such a miss was not possible in practice
+(their rows are not deleted while in use) and would have gone on unlocked or raised
+`NoResultFound`. The card's `write_guard.ensure_row` is gone since the account lock rows are made
+at account creation (tsk-447hj5cxcjvc), so it was not one of the callers.
+
+**Reason:** the pattern is subtle on MariaDB (next-key locks, the duplicate-key deadlock that the
+settings write retries) and on SQLite (no `FOR UPDATE`), so it is written and tested once, on all
+three engines; keeping each caller's order and lock mode keeps the change behaviour-neutral on the
+hot lock paths (registration, handles, the mail budget).
+
+**Rejected alternatives:**
+- **Read first everywhere, as the card sketched (`ensure_locked`, read, insert when missing, lock
+  again):** it would change the order of the four insert-first callers on hot lock paths, and a
+  read-first insert on MariaDB is what can end in a duplicate-key deadlock under three first
+  writers at once (notifications.md 7caa2c14); the order stays a per-caller argument instead.
+- **Insert first everywhere (`INSERT … ON CONFLICT DO NOTHING`, then lock):** a write for a row
+  that nearly always exists on the settings and budget paths, and `INSERT IGNORE` on MariaDB turns
+  other errors into warnings (`insert_ignoring_duplicates`).
+- **Also take the other savepoint inserts (contacts, avatars, campaigns, known sources and more):**
+  they insert and go on without locking the row, a different pattern; not this helper's.
+
+## `db.ensure_row` refuses an empty key; the MariaDB path rule counts a bare `ensure_row(` but not `_ensure_row(`
+
+**Id:** c7129728-8b78-4028-a13e-8b2b86f33520
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the follow-up card tsk-fb2157z46q9f, from the non-blocking P3s of the review of #2543 (merged as `ec97dd38`)
+**See:** persistence.md#one-ensure_row-for-insert-the-row-if-absent-then-lock-it-each-caller-keeps-its-order-and-lock — b719e05a-37e0-475d-bde4-24b6499b3f18 — as of 2026-12-08
+**See:** https://github.com/oliver-zehentleitner/maity — 273d7464-1bcc-42f3-ae9d-435ffa21d002 — as of 2026-12-08
+
+Two small follow-ups to `db.ensure_row`, and nothing else from that review:
+
+- **The MariaDB-on-PR lock rule** (`LOCK_CALL` in `tools/test_mariadb_pr_workflow.py`) matched only
+  `db.ensure_row(`. It is now `(?<!\w)(?:db\.)?ensure_row\(`, so a caller that imports the helper
+  bare (`from maity_hub.db import ensure_row`, then `ensure_row(`) is counted too. The lookbehind
+  keeps `second_factor._ensure_row(` out: that is a private helper of the second factor that reads
+  and inserts without a lock. The stand-in sources of the pattern test have one case each way.
+  Today no hub source calls the helper bare, so the workflow's path list does not change.
+- **An empty key** makes `db.ensure_row` raise `ValueError` before any statement. Without a key the
+  read has no condition and would return the table's first row, locked, as "the" row. No caller
+  passes an empty key; the guard is for the next one.
+
+**Reason:** both are cheap guards against a later mistake (a new bare-import caller that MariaDB on
+a pull request would not see, a key built from nothing) and change no behaviour today.
+
+**Left as it was, from the same review:**
+- **The broad `except IntegrityError` around the savepoint insert:** a duplicate key means the row
+  exists, but another integrity error (a NOT NULL or CHECK violation) is swallowed the same way.
+  That error is not lost: the read then finds no row, the second attempt meets it again, and
+  "vanished twice" raises. It is not a regression of #2543 (the seven copies caught it the same
+  way) and it fails closed, so narrowing the catch was judged not worth changing.
+- **The landing lock reads the settings row twice:** `landing.lock` now reads through
+  `db.ensure_row`, which inserts and then reads, where the lock it calls next reads again. One more
+  read of a one-row settings table, not a regression, so it stays.
 
 ## A transaction that only reads takes no write lock on SQLite
 
@@ -1255,6 +1396,90 @@ the test suite this broke the worker's schema for every later test.
 **Known limit:** a migration that fails between two DDL statements of one step still leaves that
 step half done on MariaDB; no transaction can undo it. An upgrade that fails there stays at the last
 step that finished, and the operator repairs the half-done step before the next `migrate`.
+
+## A new CHECK on stored rows refuses the upgrade on a row outside it, never rewrites it
+
+**Id:** 86032589-6c8c-421f-a2c0-13aa038b33da
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's go of 2026-12-07 on tsk-b7mtzr8xybp5 (the P3 roll-up, item 9das: "I prefer it fails loudly over silently rewriting"); `migrations/versions/20261207005429_avatar_size_sourc.py`
+**Revisit when:** a CHECK is added on a table whose rows are not a cache the hub makes again, so that deleting the offending rows is no longer the operator's obvious way out
+**See:** persistence.md#on-mariadb-a-migration-run-commits-per-step-and-a-refusal-stays-where-it-refused — e7f302f4-ee65-49f6-bc75-849bacb94ba8 — as of 2026-12-07
+
+`avatar_size` got `CHECK source IN ('uploaded', 'forge', 'generated')`, the set `avatar_image`
+already checks. Before it adds the constraint, the upgrade counts the rows outside the set and,
+when there are any, raises with their number and distinct values and changes nothing. It runs
+before any DDL, so a refusal leaves the revision where it was on every engine, MariaDB included.
+
+**Reason:** the hub's one writer of the table (`avatars.keep_size`) keeps a size only under the
+source of a stored `avatar_image` row, so a row outside the set was not written by the hub.
+Rewriting it would hide that. Without the count, the engine refuses the constraint on such rows
+by itself, with its own error and no hint which rows. The table is a cache: an operator deletes
+the named rows and runs the upgrade again.
+
+**Rejected alternatives:**
+- Rewriting an unknown source to a default (or deleting the rows) inside the migration: it
+  changes data silently, and it would also hide a writer the code review missed.
+- Letting the `ALTER` fail on its own: the error names the constraint, not the rows or values,
+  and on SQLite it surfaces from the batch copy of the table.
+
+**2026-12-07, the exact source check (tsk-6qag6a57cqmv):** the same refusal now guards
+`avatar_image`, whose rows are not a cache, which is this entry's `Revisit when`. The lead's
+order for that card was again a preflight that refuses and never rewrites, for both tables. The
+way out there is to correct the row (only a trailing space can get past the old check, and the
+primary key keeps a padded source from sitting beside its exact twin on MariaDB) or to delete
+it; the message says so. The values are read one row each and counted in Python, since a
+`GROUP BY` on MariaDB merges `'forge '` with `'forge'`
+(persistence.md#on-mariadb-a-text-value-set-check-adds-a-length-test-against-the-padding-collation,
+51da8edb-916f-430b-a0d4-e5eccf004bfc).
+
+## On MariaDB a text value-set CHECK adds a length test against the padding collation
+
+**Id:** 51da8edb-916f-430b-a0d4-e5eccf004bfc
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the review of #2479 (the finding: `utf8mb4_bin` pads); card tsk-6qag6a57cqmv and the lead's order for it, 2026-12-07; `migrations/versions/20261207025158_avatar_source_exa.py`
+**Revisit when:** the hub's MySQL-family tables move to a NO PAD collation, or a writer of one of the other value-set columns takes a value it has not compared exactly in Python
+**See:** persistence.md#on-mysql-and-mariadb-every-table-is-utf8mb4-with-the-binary-collation — ae5662be-59b8-4f99-a4cc-665ce4aedc6a — as of 2026-12-07
+**See:** persistence.md#value-sets-are-checked-by-the-api-the-schema-constrains-only-invariants — 7322ba9d-27f6-4642-83f4-12a1139012f2 — as of 2026-12-07
+
+`utf8mb4_bin` is a PAD SPACE collation on MariaDB (and MySQL): `=`, `IN` and `GROUP BY` ignore
+trailing spaces, so `CHECK (source IN ('forge', ...))` takes `'forge '`. PostgreSQL's `VARCHAR`
+and SQLite compare exactly. The two picture-source checks (`ck_avatar_image_source`,
+`ck_avatar_size_source`, one expression `tables.AVATAR_SOURCE`) are now
+`source IN (...) AND LENGTH(source) = LENGTH(RTRIM(source))`: `LENGTH` counts the trailing
+spaces on all three engines and `RTRIM` drops them, so only the padding's blind spot is closed
+and nothing changes on the other two.
+
+The other `col IN (...)` checks on text columns keep their form: `handle_register.kind`,
+`org.public_page`, `org_member.role`, `org_invitation.role`, `chat_verdict.value`,
+`chat_access.kind`, `chat_access_agent.side`, `chat_access_history.kind`, `attachment.kind`,
+`project_image.kind`, `project_image.source`. So do the shape checks that compare a text column
+with `=` (`request.to_shape`, `request.personal_shape`, `request.scope_known`,
+`membership.org_keep_shape`, `memory_entry.store_shape`, `project_image.upload_has_data`).
+
+**Reason:** every writer of those columns passes a constant or a value it compared exactly in
+Python (`orgs.ROLES`, `orgs.PUBLIC_PAGE`, the verdict body's `Literal`, ...), so no padded value
+reaches them, as none reaches the avatar columns. The avatar pair is changed because the review
+found it where an upgrade had just counted with `=`, and the two checks are one rule that must
+stay one expression. Changing the rest would rebuild ten more tables on SQLite (most with
+foreign keys) and copy them on MariaDB for no value the hub can write, against this file's rule
+that value sets are the API's to check. The shape checks tie columns together; the value of
+`to_kind` or `store` is not what they guard.
+
+**Rejected alternatives:**
+- `source NOT LIKE '% '`: the same effect, but a `%` in DDL text is escaped differently per
+  driver (the format-style drivers read it as a placeholder character), a pitfall the length
+  test does not have.
+- `BINARY source IN (...)` or `CAST(... AS BINARY)`: MySQL-family syntax, which PostgreSQL and
+  SQLite refuse, and a revision may not carry engine-specific SQL.
+- A NO PAD collation (`utf8mb4_nopad_bin`) on the avatar tables: MySQL has no such name, and a
+  column compared or joined with another table's `utf8mb4_bin` column would mix collations.
+  Changing every table is a decision about all text comparisons, not about two checks.
+- Every value-set check at once: see the reason; it stays open for a card of its own if a
+  writer ever takes outside text.
 
 ## A card is written in one shape by a migration, and no read branch carries the old one
 

@@ -8,7 +8,7 @@ name: hub-mariadb-pr
 # with no cache, and on the pull request's merge commit, as ci.yml tests it. The 11.4 suite runs in four shards.
 #
 # The path list is exact and tools/test_mariadb_pr_workflow.py holds it: every file under hub/src/maity_hub/ that
-# calls `.with_for_update(` or `xact_lock(`, every test file that uses tests/concurrency.py or is named for a race,
+# calls `.with_for_update(`, `xact_lock(` or `ensure_row(` (not `_ensure_row(`), every test file that uses tests/concurrency.py or is named for a race,
 # a lock or concurrency, and the fixed entries that test names. A new locking file fails that test until it is here.
 on:
   pull_request:
@@ -27,6 +27,7 @@ on:
       - "hub/src/maity_hub/auth/sign_in_settings.py"
       - "hub/src/maity_hub/auth/single_use.py"
       - "hub/src/maity_hub/avatars.py"
+      - "hub/src/maity_hub/briefing_firewall.py"
       - "hub/src/maity_hub/briefings.py"
       - "hub/src/maity_hub/chat_access.py"
       - "hub/src/maity_hub/chat_gate.py"
@@ -50,8 +51,10 @@ on:
       - "hub/src/maity_hub/notifications/address.py"
       - "hub/src/maity_hub/notifications/mailer.py"
       - "hub/src/maity_hub/notifications/preferences.py"
+      - "hub/src/maity_hub/notifications/quotes.py"
       - "hub/src/maity_hub/notifications/records.py"
       - "hub/src/maity_hub/orgs.py"
+      - "hub/src/maity_hub/owner_instances.py"
       - "hub/src/maity_hub/preferences.py"
       - "hub/src/maity_hub/public_pages.py"
       - "hub/src/maity_hub/registration_accounts.py"
@@ -74,6 +77,7 @@ on:
       - "hub/tests/test_address_lock.py"
       - "hub/tests/test_bell_confirm.py"
       - "hub/tests/test_concurrency.py"
+      - "hub/tests/test_ensure_row.py"
       - "hub/tests/test_contacts.py"
       - "hub/tests/test_invitation_by_handle.py"
       - "hub/tests/test_join_pickup.py"
@@ -84,6 +88,7 @@ on:
       - "hub/tests/test_moderation.py"
       - "hub/tests/test_outsider_block.py"
       - "hub/tests/test_outsider_runners.py"
+      - "hub/tests/test_owner_instances.py"
       - "hub/tests/test_password_reset.py"
       - "hub/tests/test_placement_races.py"
       - "hub/tests/test_project_limit.py"
@@ -92,6 +97,7 @@ on:
       - "hub/tests/test_rekey.py"
       - "hub/tests/test_runner_revoke.py"
       - "hub/tests/test_second_factor_daily.py"
+      - "hub/tests/test_sessions.py"
       - "hub/tests/test_settings_race.py"
       - "hub/tests/test_subtasks.py"
       # MariaDB's left-to-right UPDATE SET: the claim release and its tests (review A3105)
@@ -120,10 +126,12 @@ jobs:
   # shards differ.
   hub-mariadb:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # main's 150 since 2026-12-09 (held equal, above); the legs here took 24 to 50 minutes on pull requests 2550, 2552 and
+    # 2557, so the 150 only bounds a hang and these legs needed no more than the 90 they had.
+    timeout-minutes: 150
     # Four shards side by side by test file (MAITY_TEST_SHARD, hub/tests/conftest.py and shard.py), as hub-postgresql,
-    # each with its own MariaDB and the 90 minutes on its own: the whole suite in one hosted job was cancelled at 90
-    # (run 46733946835); main's job fits in 90 on the rented runner. Four, not hub-postgresql's three: that cancel says
+    # each with its own MariaDB and main's limit on its own: the whole suite in one hosted job was cancelled at 90
+    # (run 46733946835); main's job then fit in 90 on its runner. Four, not hub-postgresql's three: that cancel says
     # nothing about how far past 90 the suite runs. tools/test_mariadb_pr_workflow.py holds that every test file is in
     # exactly one shard and none is empty; the shard is the one difference from main's job it allows beyond the runner
     # and the checkout (context/process.md, the entry on this run).

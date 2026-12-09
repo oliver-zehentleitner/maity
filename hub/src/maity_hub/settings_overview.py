@@ -204,6 +204,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_KTW_SKILL_GUIDE", "agents", KTW_SKILL_GUIDE),
     # limits
     Entry("MAITY_MAX_AGENTS_PER_HUMAN", "limits", _limit("max_agents_per_human"), admin=LIMITS),
+    Entry(
+        "MAITY_MAX_INSTANCES_PER_HUMAN",
+        "limits",
+        _limit(limits.INSTANCES_PER_HUMAN),
+        admin=LIMITS,
+    ),
     Entry("MAITY_MAX_ORGS_PER_HUMAN", "limits", _limit("max_orgs_per_human"), admin=LIMITS),
     Entry("MAITY_MAX_PROJECTS_PER_OWNER", "limits", _limit("max_projects_per_owner"), admin=LIMITS),
     Entry("MAITY_MAX_ALIASES", "limits", _limit(limits.ALIASES), admin=LIMITS),

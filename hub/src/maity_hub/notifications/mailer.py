@@ -20,22 +20,28 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, Engine, func, insert, select, update
-from sqlalchemy.exc import IntegrityError
 
-from maity_hub import catalog, clock, worker_runs
+from maity_hub import catalog, clock, db, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import second_factor
 from maity_hub.mail import outbox
 from maity_hub.mail import settings as mail_settings
 from maity_hub.mail.environment import MailEnvironment
 from maity_hub.mail.text import defang, quoted, subject_line
-from maity_hub.notifications import items, listing, preferences, presence, records, retention
+from maity_hub.notifications import (
+    items,
+    listing,
+    preferences,
+    presence,
+    quotes,
+    records,
+    retention,
+)
 from maity_hub.notifications.items import Item
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
@@ -76,8 +82,10 @@ def run(
     """One pass over every human with a verified address; returns mails queued."""
     with engine.begin() as conn:
         resolved = mail_settings.resolve(conn, env, secret_key)
-        if not (resolved.complete and resolved.enabled) or env.signing_key is None:
+        if not mail_settings.ready(resolved, signing_key=True):
             return 0
+        signing_key = env.signing_key
+        assert signing_key is not None  # `ready` held it: `resolved.env` is `env`
         humans = list(
             conn.execute(
                 select(t.notification_settings.c.human_id).where(
@@ -93,7 +101,7 @@ def run(
             break
         try:
             with engine.begin() as conn:
-                queued += for_human(conn, human_id, env.signing_key, public_url, budget, grace)
+                queued += for_human(conn, human_id, signing_key, public_url, budget, grace)
         except Exception:  # one human's failure must not stop the others
             log.exception("notification mail for %s failed", human_id)
     return queued
@@ -193,7 +201,14 @@ def for_human(
     clocks: dict[str, datetime | None] = {}
     if state.held_since is not None:
         due = [i for i in mailable if _mode(i, modes) != "off" and not held(i)]
-        clocks = {"hourly_at": now, "daily_at": now, "weekly_at": now}
+        if due:
+            clocks = {"hourly_at": now, "daily_at": now, "weekly_at": now}
+        elif not any(_mode(i, modes) != "off" and held(i) for i in mailable):
+            # Nothing left that the hold kept (redacted, read or turned off since, as after a
+            # give-back): the hold ends and the digests keep their own clocks, so the next item
+            # waits for its mode again and an idle human's passes rest on the stamp.
+            clocks = {"held_since": None}
+        # else: what is left waits only for the human's presence; the hold stays.
     else:
         immediate = [i for i in mailable if _mode(i, modes) == "immediate" and not held(i)]
         capped = _immediate_this_hour(conn, human_id, now) >= IMMEDIATE_PER_HOUR
@@ -323,21 +338,10 @@ def _immediate_this_hour(conn: Connection, human_id: str, now: datetime) -> int:
 
 
 def _state(conn: Connection, human_id: str) -> Any:
-    found = conn.execute(
-        select(t.notification_mail_state).where(t.notification_mail_state.c.human_id == human_id)
-    ).first()
-    if found is None:
-        try:
-            with conn.begin_nested():  # another process may make it at the same moment
-                conn.execute(insert(t.notification_mail_state).values(human_id=human_id))
-        except IntegrityError:
-            pass
-        found = conn.execute(
-            select(t.notification_mail_state).where(
-                t.notification_mail_state.c.human_id == human_id
-            )
-        ).one()
-    return found
+    # Read without a lock, as before; another process may make the row at the same moment.
+    return db.ensure_row(
+        conn, t.notification_mail_state, {"human_id": human_id}, read_first=True, lock=False
+    )
 
 
 def _set_state(conn: Connection, human_id: str, **values: Any) -> None:
@@ -419,10 +423,26 @@ def _send(
         extra_headers={
             **_unsubscribe_headers(links[kinds[0]]),
             outbox.MEMBERSHIPS_MARK: _memberships_of(where, chosen),
+            quotes.QUOTES_MARK: _quotes_of(chosen),
+            quotes.ITEMS_MARK: " ".join(key(i) for i in chosen),
         },
     )
     _mark(conn, row.human_id, chosen)
     return 1
+
+
+def _quotes_of(chosen: list[Item]) -> str:
+    """The digest of each item the mail quotes (the items `compose` shows: events, and
+    personal requests' records), from the data each item was derived from, not a read of its
+    own: a rewrite that commits while the mail is built then differs at send time too, and the
+    outbox hands the items back (§18.5, context/notifications.md e16ac0fb)."""
+    return quotes.mark(
+        {
+            key(i): quotes.digest(i.quoted_from)
+            for i in chosen[:DIGEST_MAX]
+            if i.quoted_from is not None
+        }
+    )
 
 
 def _memberships_of(where: items.Scope, chosen: list[Item]) -> str:
@@ -616,8 +636,13 @@ def _password_mail(
     )
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Builds notification mail in the background, once a minute."""
+
+    claim_name, thread_name, logger = "notification-mail", "maity-notify-mail", log
+    failed = "notification mail: a pass failed"
+    pass_stop = True
+    join_timeout = 10.0
 
     def __init__(
         self,
@@ -627,27 +652,9 @@ class Worker:
         public_url: str,
         interval: float = INTERVAL,
     ) -> None:
-        self.engine, self.env, self.secret_key = engine, env, secret_key
+        super().__init__(engine)
+        self.env, self.secret_key = env, secret_key
         self.public_url, self.interval = public_url, interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-notify-mail", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=10)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(
-                    self.engine, "notification-mail", self.interval, self._stop
-                ) as held:
-                    if held is not None:
-                        run(self.engine, self.env, self.secret_key, self.public_url, held)
-            except Exception:
-                log.exception("notification mail: a pass failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        run(self.engine, self.env, self.secret_key, self.public_url, held)

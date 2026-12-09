@@ -34,6 +34,11 @@ log = logging.getLogger(__name__)
 
 TEXT_MAX = 500
 MARGIN = timedelta(minutes=1)  # deadlines this soon after `until` move too (§16.12)
+# How far back a window that does not run yet may start (§16.12): the form's minute and the time
+# it takes to fill it in. `shift` moves the deadlines it names that fall into
+# `(from, until + 1 min]`, so a start hours back would bring back those that passed in the hours
+# before the window was set.
+FROM_PAST_MAX = timedelta(minutes=5)
 AGENTS_MAX = 200
 MODES = ("accept_all", "refuse_all", "accept_only", "refuse_for")
 CACHE_SECONDS = 5.0  # how long one replica trusts its last read of the window
@@ -54,10 +59,11 @@ def _parse(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def current(conn: Connection) -> Any:
-    """The window that is active or upcoming now, or None. One the clock has passed but whose
-    deadlines are not moved yet is settled first, in this transaction."""
-    now = clock.now()
+def current(conn: Connection, now: datetime | None = None) -> Any:
+    """The window that is active or upcoming at `now` (the clock's, when not given), or None.
+    One the clock has passed but whose deadlines are not moved yet is settled first, in this
+    transaction."""
+    now = now or clock.now()
     settle(conn, now)
     return conn.execute(
         select(t.maintenance_window).where(
@@ -324,11 +330,20 @@ def _record(conn: Connection, row: Any, action: str, by: str, now: datetime) -> 
     )
 
 
-def put(conn: Connection, starts_at: datetime, ends_at: datetime, text: str, by: str) -> Any:
-    """Create the window, or change the active or upcoming one; returns the row. The caller
-    has checked the fields (`check`)."""
-    now = clock.now()
-    row = current(conn)
+def put(
+    conn: Connection,
+    row: Any | None,
+    starts_at: datetime,
+    ends_at: datetime,
+    text: str,
+    by: str,
+    now: datetime,
+) -> Any:
+    """Create the window (`row` is None), or change `row`, the active or upcoming one; returns
+    the row. `row` and `now` are the ones the caller checked the fields against (`check`): one
+    read of the window (`current(conn, now)`) and one time decide both. A second read here
+    could find that the running window `check` saw has ended meanwhile, and would create a new
+    one with the old window's `from`, which `check` refuses for a window that does not run."""
     if row is None:
         window_id = new_id("maintenance_window")
         conn.execute(
@@ -390,20 +405,27 @@ def end(conn: Connection, row: Any, by: str) -> None:
     forget()
 
 
-def check(fields: dict[str, Any], running: Any | None) -> dict[str, str]:
-    """The field errors of a `PUT` (§16.12): `from` before `until`, `until` in the future,
-    the text 1–500 characters; a running window keeps its `from`."""
+def check(fields: dict[str, Any], running: Any | None, now: datetime) -> dict[str, str]:
+    """The field errors of a `PUT` (§16.12) at `now`, against `running`, the window read at
+    that same `now` (`current(conn, now)`; `put` takes both): `from` before `until`, `until`
+    in the future, the text 1–500 characters; a running window keeps its `from`, and one that
+    does not run yet starts at most `FROM_PAST_MAX` ago. `shift` moves the deadlines it names
+    that fall into `(from, until + 1 min]`, so a start further back would bring back those
+    that passed between it and the moment the window was set."""
     errors: dict[str, str] = {}
     starts_at, ends_at, text = fields["from"], fields["until"], fields["text"]
+    runs = running is not None and state(running, now) == "running"
     if not text:
         errors["text"] = "too_short"
     elif len(text) > TEXT_MAX:
         errors["text"] = "too_long"
-    if ends_at <= clock.now():
+    if ends_at <= now:
         errors["until"] = "until_past"
     if starts_at >= ends_at:
         errors["from"] = "from_after_until"
-    if running is not None and state(running) == "running" and starts_at != running.starts_at:
+    elif not runs and starts_at < now - FROM_PAST_MAX:
+        errors["from"] = "from_past"
+    if running is not None and runs and starts_at != running.starts_at:
         errors["from"] = "running"
     return errors
 

@@ -235,7 +235,7 @@ window.Maity = window.Maity || {};
       relabel();
       await load();
       draw();
-      if (words) { status.done(); append(status.el, h("span", { class: "ok" }, words)); }
+      if (words) status.ok(words);
     }
     async function markAll() {
       // Security alerts are among what it covers: asked first, declined, nothing.
@@ -425,7 +425,7 @@ window.Maity = window.Maity || {};
           // The session is gone (signed out elsewhere, revoked): the next render
           // shows sign-in; knocking on would only collect more 401s.
           if (err.status === 401) break;
-          if (err.code === "invalid" && err.details && err.details.fields && err.details.fields.after === "position") {
+          if ((M.dom.invalidFields(err) || {}).after === "position") {
             after = null;
             changed();
           }

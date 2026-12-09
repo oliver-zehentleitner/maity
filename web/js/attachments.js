@@ -50,7 +50,8 @@ window.Maity = window.Maity || {};
   // in force (its 10 MiB for files, or a smaller body cap where it has no
   // upload route yet) is the hub's to name, not this page's.
   function said(err, size) {
-    const why = err.code === "invalid" && err.details && err.details.fields && (err.details.fields.body || err.details.fields.name);
+    const fields = M.dom.invalidFields(err) || {};
+    const why = fields.body || fields.name;
     if (why) return { message: Object.hasOwn(REFUSED, why) ? REFUSED[why]() : why };
     if (err.code === "payload_too_large") {
       // The hub's own words when it sent words; anything else is left out.
@@ -75,7 +76,7 @@ window.Maity = window.Maity || {};
   // The image type the hub would read from these bytes (§8.7: PNG, JPEG,
   // WebP or GIF), or null.
   async function imageType(file) {
-    const sniffed = M.dom.sniffImage ? await M.dom.sniffImage(file) : null;
+    const sniffed = await M.dom.sniffImage(file);
     if (sniffed) return sniffed;
     // GIF87a or GIF89a whole, as the hub sniffs it: any other GIF8… is no image there.
     const b = new Uint8Array(await file.slice(0, 6).arrayBuffer());
@@ -451,8 +452,7 @@ window.Maity = window.Maity || {};
           onclick: async () => {
             try {
               await M.api.del(ctx.base + "/attachments/" + encodeURIComponent(a.id));
-              status.done();
-              append(status.el, h("span", { class: "ok" }, M.t("attach.admin.deleted")));
+              status.ok(M.t("attach.admin.deleted"));
               status.el.focus();
               load();
             } catch (err) {
@@ -468,5 +468,6 @@ window.Maity = window.Maity || {};
 
   M.attachments = {
     // The hub is asked again whether it keeps files (the smoke test's hubs).
-    forget: () => { hubOff = false; }, picker, render, markDeleted, pendingPanel, sizeOf, said };
+    // sizeOf is read outside this file only by tools/smoke.js ("attachments: sizes stay as they read").
+    forget: () => { hubOff = false; }, picker, render, markDeleted, pendingPanel, sizeOf };
 })(window.Maity);

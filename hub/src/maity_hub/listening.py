@@ -37,6 +37,7 @@ from sqlalchemy.dialects import postgresql
 
 from maity_hub import tables as t
 from maity_hub import write_guard
+from maity_hub.db import insert_ignoring_duplicates
 
 log = logging.getLogger(__name__)
 
@@ -270,9 +271,9 @@ def _apply(engine: Engine, kind: str, wait_id: str, key: str) -> None:
         write_guard.exempt(conn)  # the registry is no write of an account
         if kind == "open":
             conn.execute(
-                postgresql.insert(t.long_poll)
-                .values(wait_id=wait_id, listening_key=key, pod=POD, opened_at=_DB_NOW)
-                .on_conflict_do_nothing()
+                insert_ignoring_duplicates(conn, t.long_poll).values(
+                    wait_id=wait_id, listening_key=key, pod=POD, opened_at=_DB_NOW
+                )
             )
         else:
             conn.execute(delete(t.long_poll).where(t.long_poll.c.wait_id == wait_id))

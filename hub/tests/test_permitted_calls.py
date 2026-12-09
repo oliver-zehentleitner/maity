@@ -350,7 +350,14 @@ def _human_session(sign_in_complete: bool = True, standing: bool = True) -> Call
         confirmed_at=None,
         second_factor=None,
     )
-    return Caller(kind="human", via="cookie", human_id="h-1", human_session="s-1", session_row=row)
+    return Caller(
+        kind="human",
+        via="cookie",
+        human_id="h-1",
+        human_session="s-1",
+        session_row=row,
+        account_status="active",  # as authentication reads it with the session
+    )
 
 
 def _gate_passes(
@@ -462,6 +469,9 @@ PENDING_ALLOWED = [
     ("GET", "/api/v1/auth/sessions"),
     ("POST", "/api/v1/auth/sessions/end-others"),
     ("POST", "/api/v1/auth/password"),
+    # Finishing its second factor (§2.7.5, §2.8.2).
+    ("POST", "/api/v1/auth/second-factor/verify"),
+    ("POST", "/api/v1/auth/second-factor/email"),
     # Every DELETE below `/api/v1/auth/sessions/`: its own session by id, and whatever else
     # starts so (the gate's `startswith`).
     ("DELETE", "/api/v1/auth/sessions/s-1"),
@@ -497,6 +507,12 @@ PENDING_REFUSED = [
     ("GET", "/api/v1/auth/sessions/"),
     ("POST", "/api/v1/auth/password/"),
     ("POST", "/api/v1/auth/logoutx"),
+    # Of the second factor only the two calls that finish it: no reading, no enrolment.
+    ("GET", "/api/v1/auth/second-factor"),
+    ("GET", "/api/v1/auth/second-factor/verify"),
+    ("POST", "/api/v1/auth/second-factor/verify/"),
+    ("POST", "/api/v1/auth/second-factor/emailx"),
+    ("POST", "/api/v1/auth/second-factor/totp"),
     ("GET", "/api/v1/bootstrap"),
     ("GET", "/API/V1/me"),
     ("GET", "/api/v1"),

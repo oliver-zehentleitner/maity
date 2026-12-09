@@ -23,6 +23,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from maity_hub import http_cache
 from maity_hub.errors import not_found
 
 HERE = Path(__file__).with_name("landing_assets")  # the pictures, inline in the page
@@ -154,7 +155,6 @@ def answer(name: str, version: str | None, if_none_match: str) -> Response | Non
         "X-Content-Type-Options": "nosniff",
     }
     # A revalidation of a file that has not changed costs no body (a stale link's `no-cache`).
-    sent = {tag.strip().removeprefix("W/") for tag in if_none_match.split(",")}
-    if etag in sent or "*" in sent:
+    if http_cache.names(if_none_match, etag):
         return Response(status_code=304, headers=headers)
     return Response(asset.body, media_type=asset.kind, headers=headers)

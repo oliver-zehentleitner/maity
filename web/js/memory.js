@@ -221,8 +221,7 @@ window.Maity = window.Maity || {};
       status.busy(M.t("memory.soul.saving"));
       try {
         show(await M.api.put(path, { markdown: text.value }));
-        status.done();
-        append(status.el, h("span", { class: "ok" }, M.t("memory.soul.saved")));
+        status.ok(M.t("memory.soul.saved"));
       } catch (err) {
         status.fail(M.t("memory.not_done"), said(err));
       } finally {

@@ -19,6 +19,7 @@ from sqlalchemy import Connection, select
 
 from maity_hub import (
     campaigns,
+    http_cache,
     landing,
     landing_stats,
     legal,
@@ -190,8 +191,7 @@ def read_explore(request: Request) -> Response:
         "ETag": tag,
         "X-Content-Type-Options": "nosniff",
     }
-    candidates = request.headers.get("if-none-match", "").split(",")
-    if any(c.strip() == "*" or c.strip().removeprefix("W/") == tag for c in candidates):
+    if http_cache.not_modified(request, tag):
         return Response(status_code=304, headers=headers)
     return Response(payload, media_type="application/json", headers=headers)
 

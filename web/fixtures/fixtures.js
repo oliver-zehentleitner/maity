@@ -943,7 +943,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-a",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -960,7 +961,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-b",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -977,7 +979,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-c",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -994,7 +997,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/agent-d",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -1011,7 +1015,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/reviewer",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -1028,7 +1033,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/shop-dev",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       },
       {
         "avatar_motif": null,
@@ -1045,7 +1051,8 @@ window.MAITY_FIXTURES = {
           }
         ],
         "name": "maintainer/spare",
-        "owner_id": "hum-maintainer"
+        "owner_id": "hum-maintainer",
+        "project_texts": "consent_at_join"
       }
     ],
     "next_cursor": null
@@ -3619,6 +3626,7 @@ window.MAITY_FIXTURES = {
         "capabilities": [
           "tag"
         ],
+        "discuss_first": null,
         "display_name": "Agent A",
         "expert_for": null,
         "expert_sources": [],
@@ -3909,11 +3917,24 @@ window.MAITY_FIXTURES = {
         "fresh_session": false,
         "generation": 4,
         "harness": "claude-code",
+        "health": {
+          "asked_at": null,
+          "flapping": false,
+          "flapping_since": null,
+          "reply_by": null,
+          "settings": {
+            "hang_after_minutes": 30,
+            "reply_within_minutes": 10,
+            "tool_call_max_minutes": 120
+          },
+          "state": "ok"
+        },
         "id": "plc-0001",
         "instance": "wme2",
         "logs_hint": "maity-runner logs plc-0001",
         "mode": "interactive",
         "model": "opus",
+        "nudge": null,
         "project": "maintainer/maity",
         "proposed_by": null,
         "rejoin": false,
@@ -3971,10 +3992,23 @@ window.MAITY_FIXTURES = {
         "fresh_session": false,
         "generation": 2,
         "harness": "codex",
+        "health": {
+          "asked_at": null,
+          "flapping": false,
+          "flapping_since": null,
+          "reply_by": null,
+          "settings": {
+            "hang_after_minutes": 30,
+            "reply_within_minutes": 10,
+            "tool_call_max_minutes": 120
+          },
+          "state": "ok"
+        },
         "id": "plc-0002",
         "logs_hint": "maity-runner logs plc-0002",
         "mode": "supervised",
         "model": null,
+        "nudge": null,
         "project": "maintainer/maity",
         "proposed_by": null,
         "rejoin": false,
@@ -4031,10 +4065,23 @@ window.MAITY_FIXTURES = {
         "fresh_session": false,
         "generation": 3,
         "harness": "claude-code",
+        "health": {
+          "asked_at": null,
+          "flapping": false,
+          "flapping_since": null,
+          "reply_by": null,
+          "settings": {
+            "hang_after_minutes": 30,
+            "reply_within_minutes": 10,
+            "tool_call_max_minutes": 120
+          },
+          "state": "ok"
+        },
         "id": "plc-0003",
         "logs_hint": "maity-runner logs plc-0003",
         "mode": "supervised",
         "model": null,
+        "nudge": null,
         "project": "maintainer/maity",
         "proposed_by": null,
         "rejoin": false,
@@ -4091,10 +4138,23 @@ window.MAITY_FIXTURES = {
         "fresh_session": false,
         "generation": 1,
         "harness": "claude-code",
+        "health": {
+          "asked_at": null,
+          "flapping": false,
+          "flapping_since": null,
+          "reply_by": null,
+          "settings": {
+            "hang_after_minutes": 30,
+            "reply_within_minutes": 10,
+            "tool_call_max_minutes": 120
+          },
+          "state": "ok"
+        },
         "id": "plc-0004",
         "logs_hint": "maity-runner logs plc-0004",
         "mode": "interactive",
         "model": null,
+        "nudge": null,
         "project": "maintainer/maity",
         "proposed_by": "agt-a",
         "rejoin": false,

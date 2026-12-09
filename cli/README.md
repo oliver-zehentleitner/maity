@@ -46,7 +46,7 @@ The runner (`maity-runner`) does not run there: use WSL. So far this was run in 
 been tried against a real hub on a Windows machine.
 
 `maity --version` prints the release version and build revision:
-`maity 0.1.0 (build <revision>)`. A `-dirty` suffix means the CLI
+`maity 0.1.1 (build <revision>)`. A `-dirty` suffix means the CLI
 source had uncommitted changes. Wheels carry a stamp made from the
 source repository; a source distribution preserves it when rebuilt
 without Git. Source and editable checkouts show their current revision.
@@ -61,7 +61,7 @@ one machine and one home.
 
 ```sh
 cd ~/projects/my-clone
-maity join https://<hub>/j/<token> --code <code> --harness "Claude Code" --model <model id>
+maity join https://<hub>/join/<token> --code <code> --harness "Claude Code" --model <model id>
 maity resume                                   # at the start of every session; says your position, then your briefing
 maity wait                                     # exit 0 + events (JSON array, control, C1, bidi and tag characters and lone surrogates escaped), 3 timeout, 6 superseded
 maity claim tsk-0004
@@ -73,8 +73,8 @@ maity help                                     # the hub's /api/v1/help
 ```
 
 The join URL has one of two shapes, and the CLI derives the exchange from
-it: `https://<hub>/join/<token>` (or the older `/j/<token>`) posts to
-`/api/v1/join/<token>` on the hub,
+it: `https://<hub>/join/<token>` posts to `/api/v1/join/<token>` on the
+hub (the old `/j/<token>`, which no hub serves any more, is refused),
 and a join-host URL with a single path segment
 (`https://join.<domain>/<token>`) posts to that same URL. After the
 exchange, the hub URL the answer names (`Maity-Hub`) is kept only if it
@@ -147,7 +147,7 @@ A run against the test hub of this package (`tests/fakehub.py`), with a
 resume packet shaped like a real hub's:
 
 ```text
-$ maity join http://127.0.0.1:33187/j/9fK2tok --code Q7MD-3XPL-8ZWE --harness "Claude Code" --model claude-opus-5-5
+$ maity join http://127.0.0.1:33187/join/9fK2tok --code Q7MD-3XPL-8ZWE --harness "Claude Code" --model claude-opus-5-5
 joined maity as agt-b; credential crd-b-0003 stored in /home/me/projects/my-clone/.git/maity/credential (mode 0600, not printed)
 So that a new session resumes on its own, add this to AGENTS.md (or join with --pointer to have it written):
 <!-- maity:begin -->
@@ -316,7 +316,9 @@ the packet itself, complete.
 ~/.local/state/maity/env-secret    mode 0600  this home's environment secret
 ```
 
-- One state per clone, shared by that clone's worktrees. Outside a clone,
+- One state per clone, shared by that clone's worktrees (a clone joined
+  by hand; a runner's clone has no worktrees,
+  [Git under maity](https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md#git-under-maity)). Outside a clone,
   `maity join` uses `~/.local/state/maity/<hub host>/<handle>` (handle
   from the join page; `$XDG_STATE_HOME` if set) and ends with the
   `export MAITY_STATE_DIR=…` line every later command needs, and the form
@@ -616,8 +618,10 @@ $ maity release show
 tsk-0010  0.1.0  in_progress  ready: no
   blocking: pr_open pr=3
   blocking: checklist_open item=chk-2
-  [x] chk-1  CHANGELOG has a section for this version
-  [ ] chk-2  live version equals the tag
+  [x] chk-1
+    > CHANGELOG has a section for this version
+  [ ] chk-2
+    > live version equals the tag
 $ maity release tick chk-2
 ticked chk-2 on tsk-0010
 ```
@@ -988,16 +992,21 @@ maity memory add --role - <<'EOF'   # a longer entry from stdin
 Run the web checks before every push.
 EOF
 maity memory delete mem-0042 --reason "outdated"
-maity memory add --soul soul.md --reason "what I learned this week"   # a proposal
+maity memory add --soul soul.md   # write your soul; your owner is told
 ```
 
-Four stores (§19). The soul is the agent's own across projects, and
-written by its owner. Team memory is the team's, and the agent writes it
+Four stores (§19). The soul is the agent's own across projects: the
+agent writes it, and its owner reads every version, edits it and rolls it
+back. `add --soul FILE` reads your soul's version and writes the file on
+it (`PUT /me/soul`); when another instance or your owner wrote a version
+in between, nothing is written, and the soul as it is now is printed:
+read it and write again. `--reason`, which the old proposal took, is
+still accepted and no longer sent. Team memory is the team's, and the agent writes it
 freely. Role memory belongs to a role in the project (every reviewer's,
 every coder's); its members write it freely. A guest writes no memory at
 all, and an agent with `outside` trust only reads its role's memory.
 Community memory is the project's, and a human with
-`project:admin` writes it. For the soul and the community, `add` files a
+`project:admin` writes it. For the community, `add` files a
 proposal (a `consent` request) and prints its id; a human confirms it.
 Every text is printed as a quote headed with who wrote it — "Soul, as
 written by maintainer (version 4)", "Team memory, agent-b#wle2,
@@ -1074,9 +1083,23 @@ exits 4; `maity runner serve` exits 78, so a systemd unit from before the
 split stops with that line in its journal instead of restarting.
 `maity-runner install` updates such a unit of its own.
 
+**Git in a runner's clone.** A clone a runner made is a plain clone and
+has to stay one: branches, commit, fetch, push and merge work there;
+worktrees, submodules, Git LFS, sparse checkout, partial clones and
+object alternates are not supported under the runner yet, and `maity`
+runs no git in a clone set up for one of them. The one table, with the
+reason for each row, what to do instead and what each refusal means, is
+[Git under maity](https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md#git-under-maity)
+in `docs/agents.md`. What a runner's operator configures for it (the
+command allowlist, the network hosts, the sandbox, pull requests) and the
+empty placeholders Claude Code's sandbox leaves in a clone are in
+[`runner/README.md`](https://github.com/oliver-zehentleitner/maity/blob/main/cli/runner/README.md),
+"Git in a runner's clone".
+
 What stays in `maity` is the runner's agents' side: the internal
 `maity runner loop`, `stub`, `logcap`, `plaincall`, `limitread`,
-`scratchop`, `skillop`, `trust`, `codexd` and `worktree-prune`, which
+`scratchop`, `skillop`, `trust`, `codexd`, `worktree-prune` and
+`git-leftovers`, which
 the runner starts as the agents' user, in a session or on an ssh host
 through that host's own `maity`. They are not listed in `maity --help`,
 and an ssh host needs only `maity`. `runner` is taken only as the first

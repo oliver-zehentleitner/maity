@@ -25,6 +25,7 @@ from maity_hub import (
     contacts,
     cross_chats,
     export,
+    handles,
     org_invitations,
 )
 from maity_hub import tables as t  # noqa: F401  (registers every table on the metadata)
@@ -37,7 +38,9 @@ from maity_hub.routes import agents, members, runners
 ACCOUNT = "human"
 
 # A column name that looks like a person's.
-LOOKS_LIKE_A_PERSON = re.compile(r"human|_by$|^owner_id$|^caller$|^address")
+# `by_id` (a writer) and `scope_id` (an account's or a project's id) since the briefing texts
+# (§6.28): a column of either name went past the guard once (#2448's review).
+LOOKS_LIKE_A_PERSON = re.compile(r"human|_by$|^by_id$|^scope_id$|^owner_id$|^caller$|^address")
 # Whether each such column without a foreign key names a human (True), or is something
 # else that only looks like one (False): a reason, a time, a mode, a session's id.
 NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
@@ -52,6 +55,11 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("avatar_image", "owner_id"): True,
     ("avatar_size", "owner_id"): True,  # the sizes of the same picture
     ("bridge", "created_by"): True,  # the human who asked for the connection
+    ("briefing_hold", "scope_id"): True,  # a kept text's owner: an account's id or a project's
+    ("briefing_text", "by_id"): True,  # the writer, a human's or an agent's id
+    ("briefing_text", "scope_id"): True,  # the account's human, or a project's id
+    ("briefing_text_version", "by_id"): True,
+    ("briefing_text_version", "scope_id"): True,
     ("bridge", "ended_by"): True,  # who ended it, a human's or an agent's principal id
     ("chat_access", "their_human"): False,  # whether an allow covers the side's human
     ("conversation_participant", "added_by"): True,
@@ -97,8 +105,10 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("pending_registration", "address"): True,
     ("pending_registration", "address_normalized"): True,
     ("placement", "updated_by"): True,
+    ("preferences", "by_id"): True,  # who wrote the version: the human or a proposing agent
     ("preferences", "confirmed_by"): True,
     ("preferences", "proposed_by"): True,
+    ("preferences_version", "by_id"): True,
     ("preferences_version", "confirmed_by"): True,
     ("preferences_version", "proposed_by"): True,
     ("project", "owner_id"): True,  # a human's or an organisation's id; the FK is the pair
@@ -109,12 +119,16 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("request", "humans_only"): False,
     ("runner_attachment", "detached_by"): True,
     ("runner_credential", "revoked_by"): True,
+    ("soul", "by_id"): True,  # who wrote the version: the agent or its owner (§19.1)
+    ("soul_version", "by_id"): True,
 }
 
 # Tables the deletion hands to the module that removes such a row anywhere (§2.9: "as a
 # removal does", "as §6.3 deletes a profile", "as DELETE /runners/{id} removes it").
 DELETION_THROUGH: dict[str, ModuleType] = {
     "agent_profile": agents,  # delete_profile
+    "avatar_image": avatars,  # remove_all
+    "avatar_size": avatars,  # remove_all, through drop_sizes
     "chat_access": chat_access,  # forget_human: the lists, and every entry naming the account
     "contact": contacts,  # forget, both ways
     "cross_chat": cross_chats,  # remove_owned, which account_deletion calls
@@ -177,6 +191,8 @@ EXPORT_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # exported: `contacts` and `contact_of`
     "cross_chat": cross_chats,  # export_of, which export.py calls
     "cross_chat_participant": cross_chats,
+    # The account's aliases, retired ones included (§2.9, §6.24): `handles.aliases`.
+    "handle_alias": handles,
     "notification_settings": notification_preferences,
     "recovery_code": second_factor,  # only how many are left, never a code
     "second_factor": second_factor,  # only whether one is enrolled, never a secret
@@ -188,14 +204,22 @@ _SECRET = "a credential, code or sign-in state: never in the export (§2.9)"
 _BOOKKEEPING = "the hub's own bookkeeping, not the caller's data"
 _UNLISTED = "not in §2.9's list of what the export holds"
 _INSTANCE = f"the instance's, not the caller's; {_UNLISTED}"
+# The owner's decision of 2026-12-05 (tsk-ne6hk5m95dr4): left out of §2.9 by name.
+_WORKING_STATE = (
+    "the agents' and runners' working state beyond what the agent profiles and runners "
+    "already give, not the person's data (§2.9)"
+)
 EXPORT_LEAVES_OUT = {
     "account_deletion": _UNLISTED,
     "account_lock": _BOOKKEEPING,
-    "account_record": _UNLISTED,
-    "account_registration": _UNLISTED,
+    "account_registration": "the record of a registration once completed; its address is in "
+    "the account's addresses (§2.9, §2.7.5)",
     "attachment": f"names a person only as who deleted it; {_UNLISTED}",
     "avatar_size": "smaller copies of the picture, which the export names by its URL only",
     "bridge": f"names a person only as who asked for or ended a connection; {_UNLISTED}",
+    "briefing_hold": f"which version another owner's agent keeps: {_BOOKKEEPING}",
+    "briefing_text": "the current version of each of the account's texts, which "
+    "`briefing_versions` holds with every earlier one (§2.9, §6.28)",
     "chat_verdict": "the current verdict, read from the events: the export holds every "
     "`chat_verdict` event the person gave, the whole history (§2.9, §9.7)",
     "claim_request": "names a person only as the owner of the agent that asked for a card; "
@@ -208,12 +232,11 @@ EXPORT_LEAVES_OUT = {
     "password_reset": _SECRET,
     "password_reset_wrong": _BOOKKEEPING,
     "forge_link_state": _SECRET,
-    "handle_alias": _UNLISTED,
     "handle_register": f"the handle is in the account; {_UNLISTED}",
     "human_device": _SECRET,
     "known_source": "not part of the export, by the maintainer's decision (§2.1)",
     "idempotency_key": _BOOKKEEPING,
-    "instance_attachment": f"an agent instance's projects, not the caller's data; {_UNLISTED}",
+    "instance_attachment": f"an agent instance's projects: {_WORKING_STATE}",
     "not_listening_seen": f"what the digest's `seen` silences (§5.3): {_BOOKKEEPING}",
     "instance_landing": _INSTANCE,
     "instance_legal": _INSTANCE,
@@ -221,15 +244,12 @@ EXPORT_LEAVES_OUT = {
     "instance_secret": _INSTANCE,
     "instance_setting": _INSTANCE,
     "limit_override": _INSTANCE,
-    "invitation": _UNLISTED,
-    "join_link": _UNLISTED,
     "jour_fixe_moderator": f"names a person only as who granted a right; {_UNLISTED}",
     "jour_fixe_series": f"the project's jour fixe, not the caller's data; {_UNLISTED}",
     "mail_item_sent": _BOOKKEEPING,
     "maintenance_change": _INSTANCE,
     "maintenance_window": _INSTANCE,
     "mail_outbox": _BOOKKEEPING,
-    "memory_entry": _UNLISTED,
     "notification_mail_state": _BOOKKEEPING,
     "notification_position": _BOOKKEEPING,
     "notification_read": _BOOKKEEPING,
@@ -237,16 +257,14 @@ EXPORT_LEAVES_OUT = {
     "outsider_setting": "a project's block of a person, which the project never tells them "
     f"(§3.1); {_UNLISTED}",
     "pending_registration": _SECRET,  # the password chosen with it
-    "placement": _UNLISTED,
-    "preferences_version": f"the current preferences are exported; {_UNLISTED}",
-    "project_alias": _UNLISTED,
+    "placement": _WORKING_STATE,
+    "project_alias": "a project's former name: the project's, not the person's (§2.9, §6.25)",
     "registration_block": _INSTANCE,
-    "runner_attachment": _UNLISTED,
+    "runner_attachment": _WORKING_STATE,
     "runner_credential": _SECRET,
     "runner_enrollment": _SECRET,
     "second_factor_reset": _SECRET,
     "second_factor_day": _BOOKKEEPING,
-    "soul_version": f"the current souls are exported; {_UNLISTED}",
 }
 
 
@@ -262,6 +280,46 @@ PERSONAL_COLUMNS: dict[tuple[str, str], str] = {
     ("notification_settings", "pending_os"): "left out of the export",
     ("notification_settings", "pending_ip"): "left out of the export",
 }
+
+
+# The account row stays (§2.9), so the deletion decides each of its columns: reset in
+# `account_deletion._remove_person`, or kept and named here with what it still holds. A new
+# column of `human` fails until it is one or the other (the person's links were missed
+# once, tsk-xqev8wh4rd76).
+_OPEN = "kept as it is; §2.9 names it neither as deleted nor as kept (open, tsk-3bbsg1esb6nv)"
+ACCOUNT_ROW_KEEPS = {
+    "id": "every stored id keeps resolving (§2.9)",
+    "handle": "stays reserved for good (§2.9, §6.24)",
+    "password_generation": "a counter of the password's changes, nothing the person wrote",
+    "account_status": "`active` or `pending`: a state of the account, nothing the person wrote",
+    "suspended_at": "the instance's moderation record (§16.8), cleared only by the operator",
+    "suspended_report": "the instance's moderation record (§16.8), cleared only by the operator",
+    "created_at": f"when the account was made: {_OPEN}",
+    "registered_at": f"when the person registered: {_OPEN}",
+    "last_login_at": f"when the person last signed in: {_OPEN}",
+    "last_seen_at": f"when the person last called: {_OPEN}",
+    "terms_version": f"the terms the person accepted: {_OPEN}",
+    "terms_accepted_at": f"when the person accepted the terms: {_OPEN}",
+}
+
+
+def _reset_on_the_account_row() -> set[str]:
+    """The columns `_remove_person` names in its `update(t.human)…values(…)`."""
+    tree = ast.parse(inspect.getsource(account_deletion))
+    removal = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_remove_person"
+    )
+    return {
+        str(keyword.arg)
+        for call in ast.walk(removal)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "values"
+        and "update(t.human)" in ast.unparse(call.func.value)
+        for keyword in call.keywords
+    }
 
 
 def _foreign_to_human(column: Any) -> bool:
@@ -354,6 +412,21 @@ def test_the_lists_name_only_what_they_must() -> None:
         assert table in HUMAN_TABLES and not _named_in(export, table), table
     for table, module in EXPORT_THROUGH.items():
         assert table in HUMAN_TABLES and _named_in(module, table), table
+
+
+def test_the_deletion_decides_every_column_of_the_account_row() -> None:
+    columns = {column.name for column in metadata.tables[ACCOUNT].columns}
+    reset = _reset_on_the_account_row()
+    assert {"display_name", "deleted_at"} <= reset <= columns, reset  # the update was found
+    undecided = sorted(columns - reset - set(ACCOUNT_ROW_KEEPS))
+    assert (
+        undecided == []
+    ), "reset in account_deletion._remove_person or decide in ACCOUNT_ROW_KEEPS: " + ", ".join(
+        undecided
+    )
+    # An entry for a column that is gone, or that the deletion resets after all, is stale.
+    stale = sorted(name for name in ACCOUNT_ROW_KEEPS if name not in columns or name in reset)
+    assert stale == [], stale
 
 
 def test_personal_columns_go_with_the_account_and_stay_out_of_the_export() -> None:

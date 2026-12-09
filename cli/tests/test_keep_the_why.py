@@ -12,6 +12,8 @@ import pytest
 from test_onboarding import packet
 
 from maity import cli, onboarding, state
+from maity import parser as parser_module
+from maity import session as session_module
 
 REPORT = "/api/v1/projects/oliver/maity/tasks/T/report"
 ACK = "/api/v1/me/keep-the-why/ack"
@@ -152,7 +154,7 @@ def test_resume_remembers_whether_the_commitment_is_required(
 ) -> None:
     resume = {"session": {"id": "ses-b-0005"}, "events": {"cursor": 1}, "keep_the_why": block}
     fake.routes[("POST", "/api/v1/me/resume")] = lambda s: (200, resume)
-    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert cli.main(["resume"]) == session_module.EXIT_OK
     assert state.load_state(joined)["keep_the_why_required"] is required
 
 
@@ -163,7 +165,7 @@ def test_a_code_report_without_why_is_refused_where_it_is_required(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _require(joined)
-    assert cli.main(["report", "--task", "T", "--summary", "s"]) == cli.EXIT_REFUSED
+    assert cli.main(["report", "--task", "T", "--summary", "s"]) == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "--why" in err and "--no-why" in err
     assert not fake.seen  # refused before git, gh or the hub
@@ -181,14 +183,14 @@ def test_a_code_report_sends_its_why(
 ) -> None:
     _require(joined)
     fake.routes[("POST", REPORT)] = lambda s: (200, {"status": "review"})
-    assert cli.main(["report", "--task", "T", "--summary", "s", *flags]) == cli.EXIT_OK
+    assert cli.main(["report", "--task", "T", "--summary", "s", *flags]) == session_module.EXIT_OK
     assert fake.signed()[-1].json()["why"] == why
 
 
 def test_without_the_requirement_a_report_needs_no_why(joined: Path, fake: fakehub.FakeHub) -> None:
     _require(joined, required=False)
     fake.routes[("POST", REPORT)] = lambda s: (200, {"status": "review"})
-    assert cli.main(["report", "--task", "T", "--summary", "s"]) == cli.EXIT_OK
+    assert cli.main(["report", "--task", "T", "--summary", "s"]) == session_module.EXIT_OK
     assert "why" not in fake.signed()[-1].json()
 
 
@@ -206,13 +208,15 @@ def test_without_the_requirement_a_report_needs_no_why(joined: Path, fake: fakeh
 def test_a_malformed_why_is_a_usage_error(
     flags: list[str], joined: Path, fake: fakehub.FakeHub
 ) -> None:
-    assert cli.main(["report", "--task", "T", "--summary", "s", *flags]) == cli.EXIT_USAGE
+    assert (
+        cli.main(["report", "--task", "T", "--summary", "s", *flags]) == session_module.EXIT_USAGE
+    )
     assert not fake.seen
 
 
 def test_why_and_no_why_exclude_each_other() -> None:
     with pytest.raises(SystemExit):
-        cli.build_parser().parse_args(
+        parser_module.build_parser().parse_args(
             ["report", "--task", "T", "--summary", "s", "--why", "a.md#b", "--no-why", "x" * 12]
         )
 
@@ -220,7 +224,9 @@ def test_why_and_no_why_exclude_each_other() -> None:
 def test_a_no_code_report_is_never_refused_for_its_why(joined: Path, fake: fakehub.FakeHub) -> None:
     _require(joined)
     fake.routes[("POST", REPORT)] = lambda s: (200, {"status": "review"})
-    assert cli.main(["report", "--task", "T", "--summary", "s", "--no-code"]) == cli.EXIT_OK
+    assert (
+        cli.main(["report", "--task", "T", "--summary", "s", "--no-code"]) == session_module.EXIT_OK
+    )
     assert "why" not in fake.signed()[-1].json()
 
 
@@ -233,7 +239,7 @@ def test_ack_prints_the_confirmation(
     answer = {"acknowledged_at": "2026-10-25T11:07:00Z", "instance": "wqe2",
               "session_id": "ses-b-0004"}  # fmt: skip
     fake.routes[("POST", ACK)] = lambda s: (200, answer)
-    assert cli.main(["ack", "keep-the-why"]) == cli.EXIT_OK
+    assert cli.main(["ack", "keep-the-why"]) == session_module.EXIT_OK
     assert capsys.readouterr().out == (
         "confirmed Keep the Why for instance wqe2 at 2026-10-25T11:07:00Z\n"
     )
@@ -246,7 +252,7 @@ def test_ack_where_it_is_not_required_is_no_error(
     fake.routes[("POST", ACK)] = lambda s: (
         409, {"error": {"code": "keep_the_why_not_required", "message": "optional", "details": {}}}
     )  # fmt: skip
-    assert cli.main(["ack", "keep-the-why"]) == cli.EXIT_OK
+    assert cli.main(["ack", "keep-the-why"]) == session_module.EXIT_OK
     assert "does not require Keep the Why" in capsys.readouterr().out
 
 
@@ -256,7 +262,7 @@ def test_ack_where_it_is_not_required_answers_json_with_json(
     fake.routes[("POST", ACK)] = lambda s: (
         409, {"error": {"code": "keep_the_why_not_required", "message": "optional", "details": {}}}
     )  # fmt: skip
-    assert cli.main(["ack", "keep-the-why", "--json"]) == cli.EXIT_OK
+    assert cli.main(["ack", "keep-the-why", "--json"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out) == {"required": False, "acknowledged_at": None}
 
 
@@ -265,12 +271,12 @@ def test_ack_with_json_prints_the_hubs_answer(
 ) -> None:
     answer = {"acknowledged_at": "2026-10-25T11:07:00Z", "instance": "wqe2"}
     fake.routes[("POST", ACK)] = lambda s: (200, answer)
-    assert cli.main(["ack", "keep-the-why", "--json"]) == cli.EXIT_OK
+    assert cli.main(["ack", "keep-the-why", "--json"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out) == answer
 
 
 def test_ack_on_a_hub_without_the_route_fails_loud(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["ack", "keep-the-why"]) == cli.EXIT_ERROR
+    assert cli.main(["ack", "keep-the-why"]) == session_module.EXIT_ERROR
     assert "not_found" in capsys.readouterr().err

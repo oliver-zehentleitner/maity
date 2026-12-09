@@ -471,6 +471,22 @@ Two things stay per pod on purpose: the concurrency caps that protect the pod it
 `passwords._SLOTS`, the bell's `AT_ONCE`), and the statistics line (`request_stats`), which reports
 the pod.
 
+**2026-12-07, the estimate is compared exactly (card tsk-a62a06pakm2m, the lead's decision on
+#2513):** one rule, `shared_counts.fits`, used by `Limiter`, `blocked`, the registration breaker
+and the reads per credential (`read_limits`). It compares in whole clock ticks (µs), with no
+float: current × D + previous × (D − e) ≤ limit × D, D the window's length and e the time into
+it; limits are whole numbers. An exact fit passes and every excess is refused. The float
+compare got both wrong: 60 in one minute and 20 at 20 s into the next came out at
+60.00000000000001 of 60, since 1 − 20/60 is a hair over 2/3 in binary (an exact-fraction scan
+of 35942 edge cases found 7 such refusals on the shared limiters). `read_limits` alone had a band
+of 1e-9 against that. The window's start, its elapsed time and its length are whole ticks too
+(`shared_counts.ticks`), so no float rounds a moment across a window's edge. `Retry-After`
+still follows the float estimate (`ratelimit.estimate_wait`), as before. Rejected: a fixed band
+of 1e-9 on every limit, first built in #2513. It lets a real excess through, not only float
+noise: with a limit of 1 on a day (`single_use`), 1 now, 1 before and one tick left, the estimate
+is (D + 1)/D, over by about 1.2e-11, inside the band (the review of #2513). Also rejected: the
+band in `read_limits` alone, the rule written two ways.
+
 **Reason:** with N pods every limit is N times its value, and the guessing bounds (second factor,
 device codes, registration) are security properties, not courtesy. Keeping the interface means no
 caller changes. An exact sliding log per request would cost a row per hit; the two-window estimate
@@ -547,6 +563,49 @@ full hour a pass that began at 10:00:30 would refuse the pod that looks at 11:00
 within the interval the probe's first sweep is refused like any other. The digest's lock before
 `latest()` was already in place when this was built (`reconcile` takes it); only the presence
 insert changed.
+
+## One SweepWorker for the claimed background loops; each module keeps its step and two flags
+
+**Id:** 74de280c-1bca-49d1-9727-69d1bfa0432c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the clean-up card tsk-dzpzpn5xrm5j (from the audit tsk-hgnbapyw7hnh), item 1; the seventeen copied `Worker` loops on `main` at `faf9dbf1`
+**See:** replicas.md#each-workers-pass-is-claimed-once-per-interval-in-a-shared-row-whichever-pod-is-first — 24489a9c-6035-41d0-9236-9eb0e04fc902 — as of 2026-12-08
+**Revisit when:** a worker needs a loop shape the base cannot express with `every`, `tick` or `step`, or every sweep is decided to wait out a maintenance window (or to get the stop event)
+
+Seventeen modules had the same thread loop around `worker_runs.claim`: thread name, `Event`,
+`join`, `while not stop.wait(interval)`, the claim, `log.exception`. They now subclass
+`worker_runs.SweepWorker` and keep only their claim name, thread name, failure line, logger and
+`step`. Two choices that had drifted between the copies are class flags, set per worker to what
+its copy did, not unified: `skip_in_window` (nine wait out a maintenance window) and `pass_stop`
+(seven hand the stop event to the claim, so a long pass can stop and renew its lease). The join
+timeout stays per worker (25 s mail, 10 s notification mail, 5 s the rest). A test table in
+`test_worker_runs.py` pins every worker's names, flags and logger.
+
+Workers whose loop does more than one claimed pass override a hook instead of the loop: the
+attachments sweep reads its module constant at every tick (`every`); the public pages and the
+public snapshot start no thread without public pages (`start`), and the public pages prepare once
+before the loop (`_run`); the jour fixe runs the redactions after the pass and the mail outbox
+the hourly prune (`tick`, after `super().tick()`; the jour fixe skips its redactions when a window
+skipped the pass, as its `continue` did); the digest keeps its own `tick`, since its hour check
+comes before the window check and its claim is for half an hour, not its tick. `probe.Worker` stays
+as it is: a job queue plus named passes, not one claimed step.
+
+**Reason:** the copies had already drifted on the two flags without a recorded reason; one loop
+makes each choice a visible line per worker and a later change (every sweep with the stop event,
+or every sweep waiting out a window) one edit. Keeping each worker's flags as they were keeps the
+change behaviour-neutral, so the decision on unifying them stays separate.
+
+**Rejected alternatives:**
+- **A function `SweepWorker(engine, name, interval, step, *, thread_name, skip_in_window,
+  pass_stop)` that each module builds:** the card's first sketch; it would change every
+  module's `Worker` from a class to a factory, and app.py, the tests that build `Worker(...)`
+  with their own arguments and the hooks above (prepare, prune, redactions) fit a subclass better.
+- **Unify the flags now (every sweep waits out a window and gets the stop event):** a behaviour
+  change per worker that the card asks to decide per worker; left to a card of its own.
+- **Move probe onto it too:** its loop is a job queue with several named passes and `stopping`
+  rather than one step per tick; forcing it in would need more hooks than it saves.
 
 ## The forge budget is shared; forge caches stay per pod
 
@@ -695,7 +754,7 @@ hub has to keep.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the card's scope (tsk-enpbgadqgmbr: "a command or documented step that copies the existing files from the volume into the bucket, idempotent"), the coordinator's request of 2026-11-03 for a one-off copy that checks the digest, the operator's question of 2026-11-03 whether the hub would read through instead, the reviews of #1282 on 2026-11-03 (an overwritten object, an unreadable folder, deleted attachments copied back, what the check after a put compares, a deletion while the hub still serves from the volume); `attachment_store.copy_local_to_s3`, `cli._copy_to_s3`
+**Source:** the card's scope (tsk-enpbgadqgmbr: "a command or documented step that copies the existing files from the volume into the bucket, idempotent"), the coordinator's request of 2026-11-03 for a one-off copy that checks the digest, the operator's question of 2026-11-03 whether the hub would read through instead, the reviews of #1282 on 2026-11-03 (an overwritten object, an unreadable folder, deleted attachments copied back, what the check after a put compares, a deletion while the hub still serves from the volume); the lead's decision on tsk-8axntrksjmwx (2026-12-06: the copy enforces the upload's cap and stays, since self-hosted hubs may still move from a volume to a bucket); `attachment_store.copy_local_to_s3`, `cli._copy_to_s3`
 **Revisit when:** a deployment's volume is too large to copy while the hub serves, or a second migration (between buckets) is needed
 **See:** replicas.md#attachments-move-to-s3-compatible-object-storage — a70d7269-a0a9-45aa-94c5-54715f112c10 — as of 2026-11-03
 
@@ -727,7 +786,10 @@ the last run left it: one more run with `--apply` cleans it, or the bucket's pre
 upload past its 24 hours that the sweep has not removed yet still has its row and is copied;
 once the hub's sweep has expired the row, the object has no row and goes like any other. After each put one HEAD
 compares the size and the metadata the put wrote, not the bytes: reading every object back would
-double the traffic. Each file is read whole, at most `FILE_CAP` like an upload. A folder no
+double the traffic. Each file is read whole, at most the cap an upload has (`ATTACHMENT_CAP`,
+10 MiB): its size is checked on the open file before a byte is read, and a larger file, or one
+that grows past the cap while it is read, is not copied but counted as failed and named in the
+log by its key; no upload could have stored it, and once in the bucket the hub would serve it. A folder no
 project has (`lost+found` on an ext4 volume) is left alone before its keys are read, as the sweep
 does, and named in the log: counted as failed, it ended every clean run with exit 1. A project's
 folder or a file the pod cannot read counts as failed, and the copy goes on.
@@ -757,6 +819,8 @@ bucket is what the hub serves.
   path two removals; the copy's own clean-up reaches the same state at each run.
 - **Comparing by the ETag:** it is an MD5 of the bytes only for a single-part upload without
   server-side encryption by a managed key, which not every bucket guarantees.
+- **Removing the copy once production serves from the bucket:** self-hosted hubs
+  may still move from a volume to a bucket, and the copy is their way there (2026-12-06).
 
 ## Connections: a per-pod pool sized to the database, PgBouncer only in session mode until prepared statements are off
 

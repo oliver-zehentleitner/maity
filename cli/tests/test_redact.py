@@ -14,6 +14,7 @@ from maity_runner import cli as runner_cli
 from maity_runner import config
 
 from maity import cli, gitfacts, proc
+from maity import session as session_module
 from maity.redact import without_userinfo
 
 SECRET = "ghs_s3cret"
@@ -87,7 +88,9 @@ def test_report_refused_on_a_deleted_branch_prints_no_token(
     clone = joined.parent.parent
     _upstream_is_the_token_url(clone)
     git(clone, "push", "--quiet", "origin", "--delete", "work")
-    assert cli.main(["report", "--task", "tsk-0004", "--summary", "s"]) == cli.EXIT_REFUSED
+    assert (
+        cli.main(["report", "--task", "tsk-0004", "--summary", "s"]) == session_module.EXIT_REFUSED
+    )
     captured = capsys.readouterr()
     assert "report refused" in captured.err
     assert SECRET not in captured.out + captured.err
@@ -101,7 +104,7 @@ def test_report_sends_the_upstream_without_the_token(
         200,
         {"id": "tsk-0004", "status": "review"},
     )
-    assert cli.main(["report", "--task", "tsk-0004", "--summary", "s"]) == cli.EXIT_OK
+    assert cli.main(["report", "--task", "tsk-0004", "--summary", "s"]) == session_module.EXIT_OK
     body = fake.signed()[-1].json()
     assert body["upstream"] == "https://github.com/acme/widget.git/work"
     assert SECRET not in json.dumps(body) + capsys.readouterr().out

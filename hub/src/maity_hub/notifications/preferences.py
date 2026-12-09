@@ -19,10 +19,11 @@ from sqlalchemy import Connection, select, update
 
 from maity_hub import clock, languages
 from maity_hub import tables as t
+from maity_hub.auth import sessions
 from maity_hub.errors import invalid
 from maity_hub.mail import address as addresses
-from maity_hub.notifications import tokens
-from maity_hub.notifications.address import change_address, held, row_of
+from maity_hub.notifications import records, tokens
+from maity_hub.notifications.address import change_address, held, row_of, session_forbidden
 from maity_hub.ratelimit import Attempt
 
 KINDS = ("inbox", "chat", "mention", "security", "invitation")
@@ -189,6 +190,9 @@ def _check_browser(given: Any, errors: dict[str, str]) -> dict[str, Any]:
 
 # The mail settings' on/off keys (§18.4).
 SWITCHES = ("sign_in_link", "password_reset", "hold_while_online")
+# The switches of a way in by mail (§2.6.3, §2.10): turning one off is free, turning one back
+# on is a sensitive call and is recorded (§2.8.4, §18.4).
+MAIL_PATHS = ("sign_in_link", "password_reset")
 
 
 def _check_email(given: Any, errors: dict[str, str]) -> dict[str, Any]:
@@ -325,7 +329,7 @@ def patch(
     `password_attempt` takes a `current_password` its place in the address change's own count
     of wrong passwords before it is compared (§2.1), and `step_up`
     raises when the caller's session owes the second factor the change of a verified
-    address needs (§2.8.4)."""
+    address or turning a mail path back on needs (§2.8.4)."""
     errors: dict[str, str] = {}
     for key in body:
         if key == "kinds" or key in READ_ONLY:
@@ -340,6 +344,15 @@ def patch(
     if errors:
         raise invalid(errors)
     row = row_of(conn, human.id, lock=True)
+    # A mail path that is off and is asked on (§18.4); on to on and off to off change nothing.
+    was = _merged(row.preferences)["email"]
+    turned_on = [key for key in MAIL_PATHS if email.get(key) is True and was[key] is False]
+    if turned_on:
+        # Before anything is changed: a session in good standing, then the second factor,
+        # as for the address (§2.6.5, §2.8.4).
+        if not sessions.good_standing(session, account_status=human.account_status):
+            raise session_forbidden("not_in_good_standing")
+        step_up()
     status = 200
     if "address" in email:
         status = change_address(
@@ -395,6 +408,14 @@ def patch(
         from maity_hub.auth import password_resets
 
         password_resets.void_human(conn, human.id)
+    for key in turned_on:
+        # The account hears of it, with where it was done from (§18.1).
+        records.write(
+            conn,
+            human.id,
+            records.MAIL_PATH_ON,
+            {"path": key, "ip": session.ip, "browser": session.browser, "os": session.os},
+        )
     return status
 
 

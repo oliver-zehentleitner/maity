@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy import Connection, func, insert, select, update
 
-from maity_hub import clock, events, proposals
+from maity_hub import agent_owners, clock, events, proposals
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid
 from maity_hub.plain_text import plain
@@ -212,6 +212,24 @@ def _announce(
         )
 
 
+def discuss_first_of(conn: Connection, human_id: str) -> bool:
+    """The human's "discuss first" switch (§19.4): false for a new account."""
+    return bool(
+        conn.execute(select(t.human.c.discuss_first).where(t.human.c.id == human_id)).scalar()
+    )
+
+
+def set_discuss_first(conn: Connection, human_id: str, on: bool, actor_of: Any) -> None:
+    """`PATCH /me/preferences` `{discuss_first}`: no new version, since the text is unchanged;
+    a change emits `preferences_changed` with `{human_id, discuss_first}`, to the audience of a
+    change of the text."""
+    conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
+    if discuss_first_of(conn, human_id) == on:
+        return
+    conn.execute(update(t.human).where(t.human.c.id == human_id).values(discuss_first=on))
+    _announce(conn, human_id, {"human_id": human_id, "discuss_first": on}, actor_of)
+
+
 def switch(conn: Connection, membership: Any, include: bool, actor: Any) -> None:
     """`PUT /me/preferences/projects/{slug}`: the project reads the text or not."""
     if membership.preferences_include == include:
@@ -249,14 +267,10 @@ def readable(conn: Connection, reader: Any, project: Any, human_id: str) -> bool
     ).first()
     if member is not None and member.preferences_include:
         return True
-    return bool(reader.owner_preferences) and _owner_of(conn, reader.agent_id) == human_id
-
-
-def _owner_of(conn: Connection, agent_id: str) -> str:
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
-    return owner
+    return (
+        bool(reader.owner_preferences)
+        and agent_owners.require_owner(conn, reader.agent_id) == human_id
+    )
 
 
 def item(conn: Connection, human_id: str) -> dict[str, Any] | None:
@@ -274,7 +288,7 @@ def item(conn: Connection, human_id: str) -> dict[str, Any] | None:
 def texts(conn: Connection, mine: Any) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The `preferences` a packet carries and `membership.owner_preferences` (§19.4): at most 8
     texts in all, the agent's own owner first and never cut, then by handle and id."""
-    owner = _owner_of(conn, mine.row.agent_id)
+    owner = agent_owners.require_owner(conn, mine.row.agent_id)
     humans = conn.execute(
         select(t.membership.c.human_id, t.human.c.handle)
         .join(t.human, t.human.c.id == t.membership.c.human_id)
@@ -329,7 +343,7 @@ def packet(
 def basis_errors(conn: Connection, agent_id: str, basis: dict[str, Any]) -> dict[str, str]:
     """`human_id` must own the deciding agent's profile and `preferences_version` exist
     for that human; version 0 (no preferences written) is a valid basis."""
-    if basis.get("human_id") != _owner_of(conn, agent_id):
+    if basis.get("human_id") != agent_owners.require_owner(conn, agent_id):
         return {"basis": "not_owner_preferences"}
     version = basis.get("preferences_version")
     if not isinstance(version, int) or isinstance(version, bool) or version < 0:

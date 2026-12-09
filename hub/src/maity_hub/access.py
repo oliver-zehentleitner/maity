@@ -39,9 +39,9 @@ from maity_hub.auth.caller import (
     Caller,
     attachment_in,
     in_attachment,
+    presented_hash,
     refuse_if_isolated,
     session_alive,
-    session_id_hash,
 )
 from maity_hub.errors import ApiError, forbidden, not_found
 from maity_hub.scopes import GOVERNANCE, OUTSIDE, has_scope
@@ -61,12 +61,13 @@ class Membership:
     bridged: bool = False  # a bridge calls as this agent, with `Maity-For` (§2.3)
     go: proxy_go.ProxyGo | None = None  # a proxy's call: the owner's go for it (§2.3)
     # A bridge's call: its own membership's hidden windows (§6.2), which the reads hide beside
-    # the served agent's. `row` is then the agent's row with both (`events.carried_row`), also
-    # after a `replace` with a row read again.
+    # the served agent's. `row` is then the agent's row as the bridge reads it, with both
+    # windows and without what `owner` and `admin` add (`events.carried_row`), also after a
+    # `replace` with a row read again.
     bridge_windows: tuple[dict[str, int], ...] = ()
 
     def __post_init__(self) -> None:
-        if self.bridge_windows:
+        if self.bridged:
             from maity_hub.events import carried_row
 
             object.__setattr__(self, "row", carried_row(self.row, self.bridge_windows))
@@ -620,7 +621,8 @@ def refuse_outside_call(
 def _session_human(conn: Connection, cookie: str) -> str | None:
     """The human a live session cookie names, or None. One read; it writes nothing (the
     authentication after the gate writes the call's presence, §2.4)."""
-    if not cookie.isascii():
+    id_hash = presented_hash(cookie)
+    if id_hash is None:
         return None
     row = conn.execute(
         select(
@@ -631,7 +633,7 @@ def _session_human(conn: Connection, cookie: str) -> str | None:
             t.human.c.deleted_at,
         )
         .join(t.human, t.human.c.id == t.human_session.c.human_id)
-        .where(t.human_session.c.id_hash == session_id_hash(cookie))
+        .where(t.human_session.c.id_hash == id_hash)
     ).first()
     if row is None or row.ended_at is not None or row.deleted_at is not None:
         return None
@@ -911,6 +913,25 @@ def member_row(conn: Connection, project_id: str, principal_id: str) -> Any:
     if row is None:
         raise not_found()
     return row
+
+
+def admin_humans(conn: Connection, project_id: str) -> list[str]:
+    """`member:<id>` of every active human of the admin team (§2.3, `scopes.in_admin_team`):
+    trust `owner` or `admin`, never a proxy, who holds no `members:admin`, no seat and names
+    none. In the order they joined. The audience of an invitation's events (§3.4), of a
+    seat's reset (`seats`) and of a jour fixe answer's readers (§20.3)."""
+    humans = conn.execute(
+        select(t.membership.c.human_id)
+        .where(
+            t.membership.c.project_id == project_id,
+            t.membership.c.human_id.is_not(None),
+            t.membership.c.trust.in_(("owner", "admin")),
+            t.membership.c.role != "proxy",
+            t.membership.c.active.is_(True),
+        )
+        .order_by(t.membership.c.joined_at)
+    ).scalars()
+    return [f"member:{human_id}" for human_id in humans]
 
 
 def owns_agent(conn: Connection, caller: Caller, agent_id: str) -> bool:

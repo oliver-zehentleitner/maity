@@ -73,7 +73,7 @@ window.Maity = window.Maity || {};
       return { message: deps.length ? M.t("cards.refused.subtasks_and_deps", o) : M.t("cards.refused.subtasks", o) };
     }
     if (refusal(err.code)) return { message: refusal(err.code) };
-    const fields = err.code === "invalid" && err.details && err.details.fields;
+    const fields = M.dom.invalidFields(err);
     if (fields) {
       const words = Object.entries(fields).map(([f, r]) => f.replace("_", " ") + ": " + (refusal(r) || r));
       return { message: words.join("; ") };
@@ -162,22 +162,10 @@ window.Maity = window.Maity || {};
 
   // Icons for Place, in the text colour: an arrow up or down, with a bar
   // for "to the top" or "to the bottom".
-  const SVG = "http://www.w3.org/2000/svg";
   function arrow(way) {
-    const svg = document.createElementNS(SVG, "svg");
-    [["viewBox", "0 0 24 24"], ["width", "16"], ["height", "16"], ["aria-hidden", "true"], ["focusable", "false"], ["class", "icon"]]
-      .forEach(([k, v]) => svg.setAttribute(k, v));
     const up = way === "up" || way === "top";
-    const path = document.createElementNS(SVG, "path");
-    path.setAttribute("d", up ? "M12 7l-6 6h4v6h4v-6h4z" : "M12 17l6-6h-4V5h-4v6H6z");
-    path.setAttribute("class", "icon-fill");
-    svg.appendChild(path);
-    if (way === "top" || way === "bottom") {
-      const bar = document.createElementNS(SVG, "rect");
-      [["x", "5"], ["y", way === "top" ? "3" : "19"], ["width", "14"], ["height", "2"], ["class", "icon-fill"]].forEach(([k, v]) => bar.setAttribute(k, v));
-      svg.appendChild(bar);
-    }
-    return svg;
+    return M.icon(16, M.iconFill(up ? "M12 7l-6 6h4v6h4v-6h4z" : "M12 17l6-6h-4V5h-4v6H6z"),
+      way === "top" || way === "bottom" ? M.dom.svg("rect", { x: "5", y: way === "top" ? "3" : "19", width: "14", height: "2", class: "icon-fill" }) : null);
   }
 
   // Card order within its column (§6.4), for the keyboard and a phone as
@@ -282,6 +270,9 @@ window.Maity = window.Maity || {};
   // Which role a card is for (§6.4), the built-in ones and then the project's
   // own, added when they arrive so that a choice made meanwhile stays. A role
   // the list does not offer stays chosen: a save never drops what it cannot show.
+  // A failed read of the project's roles is said in `note`, which the form puts under the
+  // select, with Try again: else a project role missing from the list looks like none kept
+  // (tsk-ampersnvpg34). Returns the select, its note on it.
   function needsSelect(ctx, id, current) {
     const option = (r) => h("option", { value: r }, M.trust.roleLabel(r));
     const offered = M.trust.NEEDS_ROLES.slice();
@@ -289,7 +280,12 @@ window.Maity = window.Maity || {};
     const add = (r) => { if (!offered.includes(r)) { offered.push(r); select.appendChild(option(r)); } };
     if (current) add(current);
     select.value = current || "";
-    M.api.get(ctx.base + "/roles").then((r) => { ((r && r.custom) || []).forEach((x) => add(x.name)); }).catch(() => {});
+    const roles = M.readNote(select, id + "-read", (reason) => M.t("roles.load_failed", { reason }), async () => {
+      const r = await M.api.get(ctx.base + "/roles");
+      ((r && r.custom) || []).forEach((x) => add(x.name));
+    });
+    select.note = roles.el;
+    roles.start();
     return select;
   }
 
@@ -447,7 +443,7 @@ window.Maity = window.Maity || {};
     h("label", { for: id("body") }, M.t("cards.new.field.body", { keys: M.dom.SEND_KEYS })), body, M.projectMentionPicker(ctx, body),
     h("label", { for: id("kind") }, M.t("cards.new.field.kind")), kind,
     h("label", { for: id("label") }, M.t("cards.new.field.label")), label,
-    h("label", { for: id("needs") }, M.t("cards.new.field.needs")), needs,
+    h("label", { for: id("needs") }, M.t("cards.new.field.needs")), needs, needs.note,
     h("label", { for: id("area") }, M.t("cards.new.field.area")), area, areaList,
     h("label", { for: id("status") }, M.t("cards.new.field.status")), status,
     locked ? h("p", { class: "hint" }, M.t("cards.new.proposed_hint")) : null,

@@ -1,0 +1,34 @@
+name: install-cli-isolated
+description: >-
+  The CLI in a virtual environment of its own ($RUNNER_TEMP/cli), from its hashed release lock, whose
+  setuptools is the CLI's build backend pin; editable without build isolation, so nothing is resolved
+  unpinned. Only `maity` (and with `runner: "true"` also `maity-runner`) goes on PATH, through
+  $RUNNER_TEMP/cli-path: the environment's own python and pip would otherwise come before the job's
+  (context/process.md, entry 9a0ed6f7). Needs the repository checked out and a python on PATH.
+inputs:
+  runner:
+    description: '"true": the runner package (cli/runner) as well, and its `maity-runner` on PATH; "false" (the default): the CLI alone'
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Install the CLI in an environment of its own
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        WITH_RUNNER: ${{ inputs.runner }}
+      run: |
+        case "$WITH_RUNNER" in
+          true) packages=(-e cli -e cli/runner); commands=(maity maity-runner) ;;
+          false) packages=(-e cli); commands=(maity) ;;
+          *) echo "::error::install-cli-isolated: runner is '$WITH_RUNNER', not true or false"; exit 1 ;;
+        esac
+        python -m venv "$RUNNER_TEMP/cli"
+        "$RUNNER_TEMP/cli/bin/pip" install --quiet --require-hashes -r cli/requirements/release.txt
+        "$RUNNER_TEMP/cli/bin/pip" install --quiet --no-deps --no-build-isolation "${packages[@]}"
+        mkdir "$RUNNER_TEMP/cli-path"
+        for command in "${commands[@]}"; do
+          ln -s "$RUNNER_TEMP/cli/bin/$command" "$RUNNER_TEMP/cli-path/$command"
+        done
+        echo "$RUNNER_TEMP/cli-path" >> "$GITHUB_PATH"

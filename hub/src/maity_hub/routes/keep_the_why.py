@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from maity_hub import access, clock, errors, forge, forge_access, ktw, ktw_reads
+from maity_hub import access, errors, forge, http_cache, ktw, ktw_reads
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import (
@@ -37,13 +37,9 @@ def _require_why(mine: access.Membership | access.OutsideReader) -> None:
 
 
 def _spent(retry_at: datetime) -> ApiError:
-    """`probe_unavailable` while the reader's budget is spent (§11.4), as for a member."""
-    return ApiError(
-        503,
-        "probe_unavailable",
-        "the forge's rate limit is spent",
-        {"retry_at": clock.rfc3339(retry_at)},
-    )
+    """`probe_unavailable` while the reader's budget is spent (§11.4), as for a member, with
+    these reads' own message."""
+    return errors.probe_unavailable(retry_at, message="the forge's rate limit is spent")
 
 
 def _outside_token(request: Request, project: Any) -> str:
@@ -108,28 +104,20 @@ def _org_link_serves(
     reason = fg.refused
     org = fg.owner_reason in errors.ORG_REASONS or fg.org_grants
     if reason is not None and fg.org_grants:
-        confirmer = forge_access.is_confirmer(caller, project)
-        admin = mine.may("project:admin")
-        raise errors.forge_refusal(reason, admin=admin, confirmer=confirmer, views=True)
+        raise errors.forge_refusal_for(caller, mine, reason, views=True)
     if reason is None and fg.granted is None and org:
         try:  # the operator's token after such a link: only while the repository is public
             fg.require_covered(forge.repository_of(project.repository_url))
         except forge.NotCoveredError as error:
             # Any refusal, `repository_moved` included, which keeps its own reason: by reader,
             # never the cache (review A2574 P2-2).
-            confirmer = forge_access.is_confirmer(caller, project)
-            admin = mine.may("project:admin")
-            raise errors.forge_refusal(
-                error.reason, admin=admin, confirmer=confirmer, views=True
-            ) from None
+            raise errors.forge_refusal_for(caller, mine, error.reason, views=True) from None
         except forge.ForgeUnavailableError as error:
             if error.retry_at is not None:
                 raise _spent(error.retry_at) from None
             raise ktw_unavailable("forge_unavailable") from None
     if reason in errors.ORG_REASONS:
-        confirmer = forge_access.is_confirmer(caller, project)
-        admin = mine.may("project:admin")
-        raise errors.forge_refusal(reason, admin=admin, confirmer=confirmer, views=True)
+        raise errors.forge_refusal_for(caller, mine, reason, views=True)
     return fg
 
 
@@ -186,14 +174,6 @@ def read_keep_the_why(
 # --- §11.5: the Keep the Why views' reads -------------------------------------------------------
 
 
-def _matches(header: str | None, etag: str) -> bool:
-    """Whether `If-None-Match` names `etag`, weak or strong, or is `*`."""
-    if not header:
-        return False
-    tags = [tag.strip() for tag in header.split(",")]
-    return "*" in tags or any(tag.removeprefix("W/") == etag for tag in tags)
-
-
 def _views_read(
     which: str,
     mine: access.Membership | access.OutsideReader,
@@ -239,7 +219,6 @@ def _views_read(
         return _answer(which, served, request)
     base = reader_of(request)
     fg = base.for_project(project.id)
-    admin = mine.may("project:admin")
     try:
         if not fg.configured_for(project.repository_url):
             raise forge.NotCoveredError(forge.unread_reason(fg, project.repository_url))
@@ -263,10 +242,7 @@ def _views_read(
             max_age,
         )
     except forge.NotCoveredError as error:
-        confirmer = forge_access.is_confirmer(caller, project)
-        raise errors.forge_refusal(
-            error.reason, admin=admin, confirmer=confirmer, views=True
-        ) from None
+        raise errors.forge_refusal_for(caller, mine, error.reason, views=True) from None
     except forge.ForgeUnavailableError as error:
         if error.retry_at is None:
             raise ktw_unavailable("forge_unavailable") from None
@@ -276,7 +252,7 @@ def _views_read(
 
 def _answer(which: str, served: ktw_reads.Served, request: Request) -> Response:
     headers = {"ETag": served.etag, "Cache-Control": "private, no-cache"}
-    if _matches(request.headers.get("If-None-Match"), served.etag):
+    if http_cache.not_modified(request, served.etag):
         return Response(status_code=304, headers=headers)
     return Response(served.document(which), media_type="application/json", headers=headers)
 

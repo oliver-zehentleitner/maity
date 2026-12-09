@@ -79,6 +79,24 @@ or factored out, and every later route added to the main app would have to
 be kept off the join host deliberately; with the rewrite, nothing but the
 two token paths can be reached there by construction.
 
+## On the join host, HEAD of a non-token path answers as GET does
+
+**Id:** 84c651b6-afb0-41e2-a852-adbd38386bd9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-gj1prw0sptwf (a13 production smoke), 2026-11-29
+**See:** joins.md#the-join-host-is-a-path-rewrite-in-the-middleware-not-a-second-app — 605569db-5baa-4fdf-ae94-d730590a354a — as of 2026-11-29
+**Revisit when:** the join host answers HEAD on a token path or an invitation path, or the redirect rules of §1.1 change
+
+`join_host.route` treated only `GET` as a redirect to the public host. `HEAD` on `/` and the other non-token paths fell through to `not_found`, while `GET` on the same paths answered `302` with `Location`. After the a13 production smoke, `HEAD` on those paths answers as `GET` does: the same status and `Location`, and no body. The crawler files stay `404` for both methods. A join token path still answers only `GET` and `POST`; an invitation path still answers only `GET`. Those shapes are refused for any other method before the shared `GET`/`HEAD` redirect, so a `HEAD /{token}` cannot fall through and look like an ordinary other path.
+
+**Reason:** `HEAD` is the method probes and some clients use to check a URL without reading a body. A `404` on a path that `GET` redirects makes the join host look broken to those checks, and the HTTP rule is that `HEAD` carries the same status and headers as `GET`. The join and the invitation stay method-narrow so a `HEAD` cannot be mistaken for the page or the exchange, and so the CLI and curl recipe are unchanged.
+
+**Rejected alternatives:**
+- Registering the redirects as Starlette or FastAPI `GET` routes so the framework would add `HEAD` itself: the join host is not a second app, it is a method check in the middleware rewrite (`605569db`). Adding routes would undo that.
+- Answering `HEAD` like `GET` on a token path (`/{token}`) or on `/i/{token}`: the card was the non-token redirects, and a token path is the join (or the invitation), which §1.1 names as `GET`/`POST` and `GET` only.
+
 ## An invitation's link on the join host is answered by the join router with no lookup; its host is stored on the invitation
 
 **Id:** 63ff4653-7a66-4c81-a178-1d5f8ce6bda0
@@ -1142,7 +1160,7 @@ would decide what the contract says no one decides.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); the functional review A2823 of #2268 (the read mark of an owner who joins); the maintainer's and the lead's go of 2026-12-02 (its asks of its own owner as personal requests, card tsk-rgx0h4k2gzjx); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §7 "Personal requests" ("An outside asker"), §8.2, §8.6, §9.1, §9.2, §20.2
+**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); the functional review A2823 of #2268 (the read mark of an owner who joins); the maintainer's and the lead's go of 2026-12-02 (its asks of its own owner as personal requests, card tsk-rgx0h4k2gzjx); audit card tsk-dd1epavb0306 (the SQL copies of its asks in `request_sql`); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §7 "Personal requests" ("An outside asker"), §8.2, §8.6, §9.1, §9.2, §20.2
 **Revisit when:** the claim request of §6.5 is built and gives such an agent cards of its own choosing; the outsider's own read view gains memory, messages or the project's requests; such an agent is to take part in a jour fixe or a group chat, to ask anyone but its own owner, to answer, forward or claim a request, to ask with a member-only field (`task_id`, `action`, `on_behalf_of`, `urgent`, a `contract`), or to link forge items; its direct chat is to admit anyone besides its own owner, or attachments; the owner's redaction in that chat is decided (after the launch); the outsiders' own quota or block (§3.1) is built, which the open-join cap then reads; or the security label becomes settable through the API, whose edit path the release already covers
 **See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-25
 **See:** memory.md#an-outsiders-agent-reads-and-writes-no-memory-of-the-project — d8275bae-25a1-40be-bc17-c5e42342261c — as of 2026-11-25
@@ -1294,10 +1312,20 @@ profile, asked by this membership in its own name, no proposal, placement, organ
 takeover or claim notice): `_project_request` answers it `not_found` for every other request,
 the withdraw route lets it withdraw that one, `may_see` replays it, and the resume packet lists
 those alone. Its events go through the gate of the events too: `events._outside_requests` reads
-once per batch which request events name its own asks, by the same shape in SQL, and
+once per batch which request events name its own asks, by the same rule in SQL
+(`request_sql.outside_ask`, beside the other request rules there, its shape
+`outside_ask_shape` read by the owner's count too, both built from the one column list
+`inbox.OUTSIDE_ASK_EMPTY` and tested against the Python rule on every engine; tsk-dd1epavb0306), and
 `_outside_reads` lets through only those; the audience and the ids-only payload stay §7's. The
 owner answers through the account routes, unchanged, and the asks stay personal when the owner
-joins, as the chat stays theirs.
+joins, as the chat stays theirs. The two SQL readers differ on purpose in their membership
+half, not in the shape: the outsider's read takes its own membership as the asker and needs
+no `active` term, since a removed membership resolves no caller (`access.membership`); the
+owner's count (`listing._open_personal`) takes any membership of the profile as the asker and
+the profile's current membership (`active` true) as the one whose trust and visibility decide,
+because it counts what the owner's dashed tab lists (`docs/api.md` §18.2). An ask whose
+profile has no current membership there counts in `counts.inbox` alone; that is the contract,
+not a gap between the copies (audit card tsk-dd1epavb0306).
 **Rejected:** an audience rule of its own for these events: §7's personal-request audience
 (the asking instance, the owner while a member, ids and status only) already says who reads
 them, and a second rule would have to be kept in step with it. Opening the project's request
@@ -1371,3 +1399,37 @@ tells nobody whether they are blocked there (§3.1).
 - A notice to the blocked person: §3.1 keeps a project without the opt-in silent about a
   block, and with the opt-in `…/contribution` already says it (H3).
 - Building the quota (`PATCH`) in the same change: the lead left it to a card of its own (Q2).
+
+## Which joins are open is one clause, beside the count of an owner's agents
+
+**Id:** 49559b66-9ba4-49db-8f87-616ace7a6eab
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-tmqxrvj8aj8q (clean-up audit, round 6), 2026-12-07
+
+`member_agents.open_joins(now=None)` is the one place that says which joins are open: `used_at`,
+`burned_at` and `revoked_at` null and `expires_at` after `now`. A join that expires at exactly
+`now` is not open, the side the join page and the exchange already took for a loaded row
+(`routes.joins._spent`, `expires_at <= now` is expired). Every count, list and check of open
+joins uses it: an owner's agents (`agents_held`), an outsider's caps and join list, the
+outsiders of a project, a project role's use, and the exchange's attempt slot. A caller that
+dates something else in the same statement passes its own `now`. Chosen while building the
+card, not confirmed by a maintainer.
+
+**Reason:** the clause was written five times, once as a private helper of the joins' route
+module, which a domain module cannot import without importing the routes. `member_agents`
+imports only the clock and the tables, so the route module, `outsiders` and `project_roles` all
+import it without a cycle, and its own count is one of the callers. The copies were compared
+before the move and agreed in every column and in the comparison, so nothing changed for any
+caller.
+
+**Rejected alternatives:**
+- `join_revocation`: it imports `invitations` and the events, more than `project_roles` should
+  pull in for one clause, and it is about ending joins, not about reading them.
+- A new module `joins` beside `routes/joins`: two modules of one name, for one function.
+- Reading the clock inside the clause only: `project_roles.uses` and the exchange compare a
+  second thing with the same moment, and would then read two.
+- Using it for the selectors handed to `join_revocation.revoke` as well: two of them name no
+  expiry (a leaving creator's joins, a blocked outsider's) and so also revoke and announce an
+  expired join, two do not; making them one is a change of behaviour and a decision of its own.

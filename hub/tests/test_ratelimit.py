@@ -13,8 +13,30 @@ import pytest
 from sqlalchemy import Engine
 
 from maity_hub.auth import passwords
-from maity_hub.ratelimit import Limiter
+from maity_hub.errors import ApiError
+from maity_hub.ratelimit import Limiter, refuse_if_full
 from tests.conftest import process_limiters
+
+
+def test_a_limit_counted_from_rows_waits_for_the_limit_th_newest_to_leave() -> None:
+    """`refuse_if_full`, the one rule of a handle's renames, a project's name changes and an
+    organisation's invitations: below the limit nothing, at it `rate_limited` until the
+    `limit`-th newest leaves the window, in whole seconds past it and at least 1."""
+    now = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+    window = timedelta(hours=24)
+    times = [now - timedelta(hours=h) for h in (20, 10, 5)]  # oldest first
+    refuse_if_full(times, 4, window, now)  # three of four: nothing
+    with pytest.raises(ApiError) as refused:
+        refuse_if_full(times, 3, window, now)
+    # The third newest is the oldest here, 20 hours ago: it leaves in 4 hours, plus one.
+    assert (refused.value.status, refused.value.code) == (429, "rate_limited")
+    assert refused.value.headers == {"Retry-After": str(4 * 3600 + 1)}
+    with pytest.raises(ApiError) as refused:
+        refuse_if_full(times, 2, window, now)  # the second newest, 10 hours ago
+    assert refused.value.headers == {"Retry-After": str(14 * 3600 + 1)}
+    with pytest.raises(ApiError) as refused:  # one past the window's end already: at least 1
+        refuse_if_full([now - window - timedelta(seconds=5)], 1, window, now)
+    assert refused.value.headers == {"Retry-After": "1"}
 
 
 def test_the_limit_and_the_retry_after() -> None:
@@ -166,6 +188,123 @@ def test_a_late_release_frees_no_later_attempt(monkeypatch: pytest.MonkeyPatch) 
     assert wait >= 1 and mark is None
 
 
+# --- the window's edge: an exact fit passes, every excess is refused --------------------------
+
+MINUTE = 60_000_000  # ticks (µs)
+DAY = 86_400_000_000
+START = datetime(2026, 12, 7, tzinfo=UTC)
+
+
+def _window(current: int, previous: int, elapsed: int, length: int) -> Any:
+    from maity_hub import shared_counts
+
+    return shared_counts.Window(current, previous, START, elapsed, length)
+
+
+class _Counts:
+    """`shared_counts` in memory, frozen `elapsed` ticks into a window of `length` ticks whose
+    previous one holds `previous`: what the database would answer, without one. By default 20 s
+    into a minute after 60, where 1 - 20/60 is a hair over 2/3 in binary: a float compare put 20
+    more at 60.00000000000001 of 60, which fit exactly."""
+
+    def __init__(self, previous: int = 60, elapsed: int = 20_000_000, length: int = MINUTE) -> None:
+        self.current = 0
+        self.previous = previous
+        self.elapsed = elapsed
+        self.length = length
+        self.shut_until = 0.0
+
+    def window(self) -> Any:
+        return _window(self.current, self.previous, self.elapsed, self.length)
+
+    def add(self, bucket: str, key: str, seconds: float, count: int = 1) -> Any:
+        self.current += count
+        return self.window()
+
+    def subtract(self, bucket: str, key: str, start: datetime, count: int) -> None:
+        self.current -= count
+
+    def read(self, bucket: str, key: str, seconds: float) -> Any:
+        return self.window()
+
+    def set_until(self, bucket: str, key: str, until_epoch: float) -> None:
+        self.shut_until = max(self.shut_until, until_epoch)
+
+    def until(self, bucket: str, key: str) -> float:
+        return self.shut_until
+
+
+@pytest.fixture
+def edge(monkeypatch: pytest.MonkeyPatch) -> _Counts:
+    from maity_hub import shared_counts
+
+    counts = _Counts()
+    monkeypatch.setattr(shared_counts, "active", lambda: True)
+    for name in ("add", "subtract", "read", "set_until", "until"):
+        monkeypatch.setattr(shared_counts, name, getattr(counts, name))
+    return counts
+
+
+def test_the_shared_rule_lets_an_exact_fit_through_at_any_moment() -> None:
+    from maity_hub import shared_counts
+
+    exact = _window(20, 60, 20_000_000, MINUTE)
+    assert exact.estimate() > 60  # the float's last digit
+    assert shared_counts.fits(exact, 60)
+    assert not shared_counts.fits(_window(21, 60, 20_000_000, MINUTE), 60)
+    # On a day too: 3 before, two thirds in, 1 of them still weighs, so 2 more fit 3 exactly.
+    assert shared_counts.fits(_window(2, 3, DAY * 2 // 3, DAY), 3)
+    assert not shared_counts.fits(_window(3, 3, DAY * 2 // 3, DAY), 3)
+
+
+def test_the_shared_rule_refuses_an_excess_however_small() -> None:
+    """The review's witness: a limit of 1 on a day (`single_use`'s), 1 now and 1 before, one
+    tick before the window ends. The estimate is (D + 1) / D, over 1 by 1/D, about 1.2e-11; a
+    float band of 1e-9 let it through."""
+    from maity_hub import shared_counts
+
+    assert not shared_counts.fits(_window(1, 1, DAY - 1, DAY), 1)
+    assert shared_counts.fits(_window(1, 0, DAY - 1, DAY), 1)  # nothing before: it fits
+    assert not shared_counts.fits(_window(1, 1, MINUTE - 1, MINUTE), 1)  # and on a minute
+
+
+def test_a_shared_limit_refuses_an_excess_on_a_long_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A day-long limit over `EXACT_UP_TO`: 1 before, 29 now, one tick before the day ends. The
+    30th makes 30 + 1/D of 30, refused by `hit` and `blocked` alike; the 29th fit."""
+    from maity_hub import shared_counts
+
+    counts = _Counts(previous=1, elapsed=DAY - 1, length=DAY)
+    monkeypatch.setattr(shared_counts, "active", lambda: True)
+    for name in ("add", "subtract", "read"):
+        monkeypatch.setattr(shared_counts, name, getattr(counts, name))
+    limiter = Limiter(30, 86400, name="test.edge.day")
+    assert not limiter.exact
+    for n in range(29):
+        assert limiter.hit("ada") == 0, n
+    assert limiter.blocked("ada") > 0
+    assert limiter.hit("ada") > 0
+    assert counts.current == 29  # the refusal was given back
+
+
+def test_a_shared_limit_lets_through_what_fits_exactly_at_the_edge(edge: _Counts) -> None:
+    limiter = Limiter(60, 60, name="test.edge")  # over `EXACT_UP_TO`: the estimate
+    for n in range(20):
+        assert limiter.blocked("ada") == 0, n
+        assert limiter.hit("ada") == 0, n
+    assert limiter.blocked("ada") > 0
+    assert limiter.hit("ada") > 0
+    assert edge.current == 20  # the refusal was given back
+
+
+def test_the_registration_breaker_does_not_trip_on_an_exact_fit(edge: _Counts) -> None:
+    from maity_hub import registration
+
+    breaker = registration.Breaker()
+    assert [breaker.hit(60) for _ in range(20)] == [0] * 20
+    assert edge.shut_until == 0.0
+    assert breaker.hit(60) > 0  # the 21st is over: shut for a minute
+
+
 def test_at_most_four_scrypt_derivations_run_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     running = 0
     peak = 0
@@ -283,6 +422,21 @@ def test_blocked_answers_as_hit_would_with_a_weighted_previous_window(
     for _ in range(29):
         assert limiter.hit("ada") == 0
     assert limiter.blocked("ada") > 0
+
+
+def test_an_exact_fit_at_the_edge_passes_across_replicas(
+    shared: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """60 in one minute, then 20 s into the next 20 more fit a limit of 60 exactly, and the
+    21st does not (`_Counts`, in the database)."""
+    now = _frozen_shared_clock(monkeypatch, datetime(2026, 12, 7, 0, 0, 30, tzinfo=UTC))
+    limiter = Limiter(60, 60, name="test.edge.shared")  # over `EXACT_UP_TO`: the estimate
+    for n in range(60):
+        assert limiter.hit("ada") == 0, n
+    now[0] = datetime(2026, 12, 7, 0, 1, 20, tzinfo=UTC)
+    for n in range(20):
+        assert limiter.hit("ada") == 0, n
+    assert limiter.blocked("ada") > 0 and limiter.hit("ada") > 0
 
 
 def test_a_small_limit_counts_every_attempt_exactly_across_replicas(

@@ -32,8 +32,10 @@ def test_the_instance_admin_sees_each_answers_statements_and_time(
     flow.project(admin)
     for path in ("/projects/maintainer/maity/tasks?status=all", "/projects/maintainer/maity"):
         answers: list[Any] = []
-        sent = count_statements(
-            migrated, lambda path=path, answers=answers: answers.append(admin.get(path))
+        sent = count_statements(  # every statement, a `PRAGMA` too, as the header counts them
+            migrated,
+            lambda path=path, answers=answers: answers.append(admin.get(path)),
+            pragmas=True,
         )
         [response] = answers
         assert response.status_code == 200, response.text

@@ -26,6 +26,7 @@ from sqlalchemy import Engine, select
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import count_ok
 
 pytestmark = pytest.mark.load
 
@@ -34,16 +35,6 @@ AGENTS = 10
 ROUNDS = int(os.environ.get("MAITY_LOAD_ROUNDS", "300"))
 FLOOD = 2000
 PROJECT = "/projects/maintainer/maity"
-
-
-def _statements(engine: Engine, call: Callable[[], Any]) -> int:
-    from tests.statements import listening
-
-    sent: list[str] = []
-    with listening(engine, lambda *a: sent.append(a[2])):
-        response = call()
-    assert response.status_code == 200, response.text
-    return len(sent)
 
 
 def _quantiles(times: list[float]) -> tuple[float, float]:
@@ -80,10 +71,10 @@ def test_reads_per_credential_timing(make_client: ClientFactory, migrated: Engin
         return lambda: client.get(f"/api/v1{path}", headers=headers)
 
     statements = {
-        "me_session": _statements(migrated, lambda: owner.get("/me")),
-        "me_agent": _statements(migrated, bearer(agents[0], "/me")),
-        "tasks_session": _statements(migrated, lambda: owner.get(f"{PROJECT}/tasks?limit=50")),
-        "tasks_agent": _statements(migrated, bearer(agents[0], f"{PROJECT}/tasks?limit=50")),
+        "me_session": count_ok(migrated, lambda: owner.get("/me")),
+        "me_agent": count_ok(migrated, bearer(agents[0], "/me")),
+        "tasks_session": count_ok(migrated, lambda: owner.get(f"{PROJECT}/tasks?limit=50")),
+        "tasks_agent": count_ok(migrated, bearer(agents[0], f"{PROJECT}/tasks?limit=50")),
     }
     # One credential each, under the default limit: ROUNDS stays below it.
     session_times = _timed(lambda: owner.get("/me"), ROUNDS)

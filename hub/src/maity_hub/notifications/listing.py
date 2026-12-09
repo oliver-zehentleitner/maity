@@ -3,16 +3,13 @@ the counts, the items, positions and read marks, all from one snapshot."""
 
 from __future__ import annotations
 
-import base64
 import binascii
-import json
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, NamedTuple
 
-from sqlalchemy import Connection, and_, case, false, func, insert, or_, select, true, update
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy import Connection, and_, case, false, func, or_, select, true, update
 
 from maity_hub import (
     claim_requests,
@@ -21,10 +18,12 @@ from maity_hub import (
     events,
     namespace,
     outside_chat,
+    paging,
     wakeups,
 )
 from maity_hub import tables as t
 from maity_hub.auth import sessions
+from maity_hub.db import insert_ignoring_duplicates
 from maity_hub.inbox import open_requests
 from maity_hub.notifications import items as derived
 from maity_hub.notifications import records
@@ -135,8 +134,11 @@ def _open_personal(conn: Connection, human_id: str) -> list[Any]:
     human, served), the profile theirs now. So an isolated or held agent's ask counts in
     `counts.inbox` alone, as its tab lists it not, and the ask of a membership since removed
     counts again once the profile joined again, as its tab lists it again by the profile
-    (tsk-7bdmppqfma8r). The shape is restated here: a change there is a change here."""
-    from maity_hub import public_members, public_people
+    (tsk-7bdmppqfma8r). The shape is `request_sql.outside_ask_shape`, the one SQL copy of
+    `inbox.outside_ask_shape`; the rest is the owner's side, which `inbox.outside_ask` (the
+    outsider's own read) has not: its asker any membership of the profile, the profile's
+    current membership (`now`, `active` true) the one the tab reads."""
+    from maity_hub import public_members, public_people, request_sql
 
     c = t.request.c
     asker = t.membership.alias("asker")
@@ -146,19 +148,11 @@ def _open_personal(conn: Connection, human_id: str) -> list[Any]:
     outside_ask = and_(
         # The owner's account served: else the members the outsider reads name no agent of theirs.
         true() if public_people.served(conn, human) else false(),
-        c.filed_by.is_(None),
-        c.to_kind == "profile_owner",
+        request_sql.outside_ask_shape(),
         asker.c.agent_id == c.to_profile,
         now.c.trust == OUTSIDE,
         public_members.agent_shown(now.c, c.to_profile),
         agent.owner_id == human_id,
-        c.on_behalf_of.is_(None),
-        c.proposal.is_(None),
-        c.placement_id.is_(None),
-        c.org_id.is_(None),
-        c.takeover_id.is_(None),
-        c.claim_notice.is_(None),
-        c.claim_request_id.is_(None),
     )
     # No join multiplies a request: `asker` and the profile by their keys, `now` by the
     # unique (project_id, agent_id, active), which holds one active membership per profile and
@@ -593,13 +587,12 @@ def at_least(position: Position, floor: Position | None) -> Position:
 def cursor_of(item: Item) -> str:
     """The exact place of the last listed item: its `at` to the microsecond and the tie
     keys, so items that share a timestamp are neither skipped nor repeated."""
-    raw = json.dumps([item.at.astimezone(UTC).isoformat(), item.order[1], item.order[2]])
-    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+    return paging.encode_cursor([item.at.astimezone(UTC).isoformat(), item.order[1], item.order[2]])
 
 
 def older_than(cursor: str) -> tuple[datetime, int, int] | None:
     try:
-        at, side, number = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        at, side, number = paging.decode_cursor(cursor)
         moment = datetime.fromisoformat(str(at))
         place = (moment, int(side), int(number))
     except (binascii.Error, ValueError, TypeError):
@@ -630,17 +623,23 @@ def mark(
     found: list[Item],
     chosen: Iterable[Item],
     session: Any,
+    *,
+    account_status: str,
 ) -> list[dict[str, str]]:
     """Mark `chosen` read as this session may (§18.3): a chat item moves the chat's own
     mark, never backwards; a security item only from a session allowed to. Reading confirms
-    nothing (§2.6.5). Returns the security items it left unread, each with its reason."""
+    nothing (§2.6.5). Returns the security items it left unread, each with its reason.
+    `account_status` is the session's account's, which its good standing depends on (§2.7.5)."""
     now = clock.now()
     seqs: list[int] = []
     skipped: list[dict[str, str]] = []
     for item in chosen:
         if item.read or item.record_type in records.INBOX:
             continue  # an open matter reads as read only once it is closed (§18.3)
-        if item.kind == "security" and (reason := refusal(item, session)) is not None:
+        if (
+            item.kind == "security"
+            and (reason := refusal(item, session, account_status=account_status)) is not None
+        ):
             skipped.append({"id": item.id, "reason": reason})
             continue
         if item.record is not None:
@@ -657,21 +656,11 @@ def mark(
             seqs.append(item.seq)
     if seqs:  # one statement; a mark that another wrote meanwhile is skipped, not an error
         conn.execute(
-            ignoring_duplicates(conn, t.notification_read),
+            insert_ignoring_duplicates(conn, t.notification_read),
             [{"human_id": where.human_id, "seq": seq, "at": now} for seq in seqs],
         )
     wakeups.ring(conn, "bell", where.human_id)  # the human's other held bells look again
     return skipped
-
-
-def ignoring_duplicates(conn: Connection, table: Any) -> Any:
-    """`INSERT` that skips a row whose key exists, waiting for a concurrent writer of it
-    first, on every database the hub runs on."""
-    if conn.dialect.name == "postgresql":
-        return postgresql.insert(table).on_conflict_do_nothing()
-    if conn.dialect.name == "sqlite":
-        return sqlite.insert(table).on_conflict_do_nothing()
-    return insert(table).prefix_with("IGNORE")  # MariaDB / MySQL
 
 
 # The security items that only an earlier session in good standing marks read (§18.3); the
@@ -679,7 +668,7 @@ def ignoring_duplicates(conn: Connection, table: Any) -> Any:
 GUARDED = ("email_address_changed",)
 
 
-def refusal(item: Item, session: Any) -> str | None:
+def refusal(item: Item, session: Any, *, account_status: str) -> str | None:
     """Why `session` may not mark the security `item` read, or None (§18.3): `not_earlier`
     when it was created after the address change, else `not_in_good_standing`."""
     if item.record_type not in GUARDED:
@@ -687,7 +676,7 @@ def refusal(item: Item, session: Any) -> str | None:
     since = item.at
     if not session.created_at < since:
         return "not_earlier"
-    if not sessions.good_standing(session):
+    if not sessions.good_standing(session, account_status=account_status):
         return "not_in_good_standing"
     return None
 

@@ -126,7 +126,8 @@
        }
       },
       "name": "string",
-      "owner_id": "string"
+      "owner_id": "string",
+      "project_texts": "string"
      }
     }
    },
@@ -799,6 +800,7 @@
        }
       },
       "cross_owner": "boolean",
+      "discuss_first": "null",
       "display_name": "string",
       "expert_for": "null",
       "expert_sources": {
@@ -1895,6 +1897,7 @@
     }
    },
    "cross_owner": "boolean",
+   "discuss_first": "null",
    "display_name": "string",
    "expert_for": "null",
    "expert_sources": {
