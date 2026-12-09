@@ -1023,6 +1023,10 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     record_type=row.type,
                 )
             )
+        elif row.type in records.PROJECT_SECURITY:
+            found = _project_security_item(conn, where, row, data)
+            if found is not None:
+                items.append(found)
         elif row.type == "registration_pending":
             # Listed while the registration waits, however old, and read once decided
             # (§18.1, §18.3); no read mark closes it.
@@ -1174,6 +1178,75 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                 )
             )
     return items
+
+
+def _project_security_item(
+    conn: Connection, where: Scope, row: Any, data: dict[str, Any]
+) -> Item | None:
+    """The `security` item of a security event of a project (§18.1): listed only while the
+    human still is what made them a recipient, the names read now, never a value."""
+    from maity_hub.notifications import security_events
+
+    if not security_events.still_for(conn, where.human_id, row.type, data):
+        return None
+    project_id = data.get("project_id")
+    project_name = None
+    if isinstance(project_id, str):
+        project_name = conn.execute(
+            select(t.project.c.name).where(t.project.c.id == project_id)
+        ).scalar()
+        if project_name is None:
+            return None  # the project is gone, and with it what the item named
+    runner_id = data.get("runner_id")
+    runner_name = (
+        conn.execute(select(t.runner.c.name).where(t.runner.c.id == runner_id)).scalar()
+        if isinstance(runner_id, str)
+        else None
+    )
+    agent_id = data.get("agent_id")
+    agent = _handle(conn, agent_id) if isinstance(agent_id, str) else None
+    target: dict[str, str] = {"type": "agents"}
+    route = f"/agents/{agent_id}" if isinstance(agent_id, str) else "/agents"
+    if row.type == security_events.LEAKED and not agent_id:
+        title = where.say("leaked_runner", runner=runner_name or runner_id)
+        target, route = {"type": "runner", "id": str(runner_id)}, "/runners"
+    elif row.type == security_events.LEAKED:
+        title = where.say("leaked_agent", agent=agent)
+    elif row.type == security_events.SANDBOX:
+        title = where.say(
+            "sandbox_off",
+            agent=agent or data.get("placement_id"),
+            runner=runner_name or runner_id,
+        )
+    elif row.type == security_events.TRUST_RAISED:
+        member = str(data.get("member_id") or "")
+        name = _handle(conn, member) if member.startswith("agt-") else _principal_name(conn, member)
+        title = where.say("trust_raised", member=name, trust=data.get("new"), project=project_name)
+        target = {"type": "member", "id": member}
+        route = f"/{namespace.name_of(conn, str(project_id))}/team/{member}"
+    else:
+        named = data.get("fields")
+        fields: list[Any] = named if isinstance(named, list) else []
+        title = where.say(
+            "policy_by_agent",
+            agent=_handle(conn, str(data.get("actor"))),
+            project=project_name,
+            fields=", ".join(str(f) for f in fields) or "-",
+        )
+        target = {"type": "settings", "id": "policy"}
+        route = f"/{namespace.name_of(conn, str(project_id))}/settings"
+    return Item(
+        kind="security",
+        at=row.at,
+        record=row.n,
+        project_id=project_id if isinstance(project_id, str) else None,
+        title=_cut(title),
+        target=target,
+        url=_url(where, route),
+        read=row.read_at is not None,
+        member=isinstance(project_id, str) and where.membership(project_id) is not None,
+        record_type=row.type,
+    )
 
 
 class RestrictedNotices:

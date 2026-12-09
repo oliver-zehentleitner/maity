@@ -445,4 +445,10 @@ def bump(
         .where(t.project.c.id == project.id)
         .values(rules_version=version, rules_changed_seq=seq)
     )
+    if kind == "policy_changed":
+        # Every policy change passes here: one made by an agent is told to the project's
+        # owners in the bell and by mail (§18.1, "Security events of a project").
+        from maity_hub.notifications import security_events
+
+        security_events.policy_changed(conn, project.id, seq, actor, payload)
     return version

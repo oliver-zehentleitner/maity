@@ -99,6 +99,7 @@ def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = N
             subject=("member", human_id),
         )
         _entered(conn, project, in_set_before, "joined", by or human_id)
+        _told(conn, project, row, None, by)
         from maity_hub import invitations
 
         # A member now: their open invitations by handle to it end (§3.4).
@@ -118,6 +119,20 @@ def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = N
     )
     _announce(conn, project, found.id, human_id)
     _entered(conn, project, in_set_before, "trust_raised", by or human_id)
+    raised = conn.execute(select(t.membership).where(t.membership.c.id == found.id)).one()
+    _told(conn, project, raised, found.trust, by)
+
+
+def _told(conn: Connection, project: Any, row: Any, old: str | None, by: str | None) -> None:
+    """A human made an owner of the project because someone made them an owner of its
+    organisation, or moved the project there (`by`), is told to the project's other owners
+    (§18.1). Without `by` (a project created in the organisation or moved there by the hub's
+    own step) nobody is: the owners come with the project, no one raised them."""
+    if by is None:
+        return
+    from maity_hub.notifications import security_events
+
+    security_events.trust_raised(conn, project.id, row, old, [by])
 
 
 def _entered(conn: Connection, project: Any, before: set[int], cause: str, by: str) -> None:

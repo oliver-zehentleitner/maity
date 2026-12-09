@@ -26,8 +26,17 @@ SESSION_RECORDS = (SIGN_IN, "session_ended")
 # The human turned sign-in by mail or the password reset by mail back on (§18.4); `path` in
 # its data names which.
 MAIL_PATH_ON = "mail_path_enabled"
+# The security events of a project (§18.1; `security_events`): `security` items mailed as
+# notification mail by the `security` mode, counted against `max_per_hour` (§16.2).
+PROJECT_SECURITY = (
+    "credential_leaked",
+    "trust_raised",
+    "policy_changed_by_agent",
+    "sandbox_unavailable",
+)
 # The records that are `security` items in the bell.
 SECURITY = (
+    *PROJECT_SECURITY,
     "email_address_changed",
     MAIL_PATH_ON,
     "second_factor_changed",

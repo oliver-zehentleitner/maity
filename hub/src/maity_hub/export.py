@@ -627,6 +627,13 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "restricted_changed": ("project_id", "task_id", "seq"),
     "moderation_applied": ("report", "action", "type"),
     "agents_not_listening": ("instances", "holding"),
+    # The security events of a project (notifications/security_events.py): ids of the
+    # account's own agent, runner or credential, and the project; never `by` or `actor`, who
+    # made a change, nor `projects`, which no reference rule above covers.
+    "credential_leaked": ("credential_id", "agent_id", "runner_id"),
+    "trust_raised": ("project_id", "member_id", "old", "new"),
+    "policy_changed_by_agent": ("project_id", "seq", "fields"),
+    "sandbox_unavailable": ("project_id", "placement_id", "generation", "agent_id", "runner_id"),
 }
 
 

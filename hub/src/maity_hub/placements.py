@@ -1845,6 +1845,14 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         # The hub's own event, not the runner's: a runner never reads what it caused
         # (`events.runner_reads`), and it is the runner that must read the flag.
         announce(conn, placement.id, "placement_updated", None)
+    if current and fields["state"] == "running" and fields["detail"] == "sandbox_unavailable":
+        # The agent runs without its sandbox: its profile's owner is told once per placement
+        # and generation (§18.1), not the runner's owner, normally the same human.
+        from maity_hub.notifications import security_events
+
+        security_events.sandbox_unavailable(
+            conn, row(conn, placement.id), profile_owner(conn, placement), agent_of(conn, placement)
+        )
     if current:
         # A rate limit is the agent's limit (§6.12, §15.7); the next other report ends it.
         availability.runner_reported(conn, placement, body["state"], body.get("retry_at"), actor)

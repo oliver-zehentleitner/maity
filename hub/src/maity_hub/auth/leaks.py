@@ -20,6 +20,7 @@ from maity_hub.auth import credentials, verifiers
 from maity_hub.auth.caller import is_runner_credential
 from maity_hub.auth.revocation import projects_of, revoke, revoke_runner_credential
 from maity_hub.events import emit, lock_projects
+from maity_hub.notifications import security_events
 
 REASON = "leaked_in_payload"
 
@@ -100,6 +101,10 @@ def revoke_leaked(conn: Connection, found: list[credentials.Presented]) -> list[
     for runner in runners:
         revoke_runner_credential(conn, runner.id, REASON, by=None)
         revoked.append(runner.id)
+        # The runner's owner is told in the bell and by mail (§18.1).
+        security_events.runner_credential_leaked(conn, runner.id, runner.runner_id)
+    # The projects each agent credential is told in, for its owner's one record (§18.1).
+    told_in: dict[str, list[str]] = {}
     # One row per project the instance was ever attached to: revoked once whatever its
     # attachments, told in each project it is in now. A project it was detached from hears
     # nothing (§6.17).
@@ -109,8 +114,10 @@ def revoke_leaked(conn: Connection, found: list[credentials.Presented]) -> list[
         if row.id not in revoked:
             revoke(conn, row.id, REASON, by=None)
             revoked.append(row.id)
+        told_in.setdefault(row.id, [])
         if row.detached_at is not None:
             continue
+        told_in[row.id].append(row.project_id)
         payload = {"credential_id": row.id, "reason": REASON}
         subject = ("credential", row.id)
         emit(
@@ -129,6 +136,10 @@ def revoke_leaked(conn: Connection, found: list[credentials.Presented]) -> list[
             {"credential_id": row.id},
             subject=subject,
         )
+    # One record per credential for its profile's owner, whatever its attachments (§18.1).
+    agents = {row.id: row.agent_id for row in rows}
+    for credential_id, projects in told_in.items():
+        security_events.credential_leaked(conn, credential_id, agents[credential_id], projects)
     return revoked
 
 
