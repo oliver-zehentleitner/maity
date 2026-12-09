@@ -104,9 +104,9 @@ def request_reset(
 
 
 def _eligible(conn: Connection, hub: Settings, human_id: str) -> tuple[Any, Any] | None:
-    """The human and their mail settings while a reset mail may go to them: active, not
-    suspended, with a password, a verified address, their own switch on, and the instance
-    offering the reset (§2.10)."""
+    """The human and their mail settings while a reset mail may go to them: active or waiting
+    for approval, not suspended, with a password, a verified address, their own switch on, and
+    the instance offering the reset (§2.10)."""
     human = conn.execute(select(t.human).where(t.human.c.id == human_id)).first()
     row = conn.execute(
         select(t.notification_settings)
@@ -128,7 +128,9 @@ def _eligible(conn: Connection, hub: Settings, human_id: str) -> tuple[Any, Any]
 
 
 def _active(human: Any) -> bool:
-    return bool(human.account_status == "active" and human.suspended_at is None)
+    """Not disabled (§2.10): an account that waits for approval may reset its password, since
+    the session it signs in to afterwards is the restricted one (§2.7.5)."""
+    return bool(human.account_status in ("active", "pending") and human.suspended_at is None)
 
 
 def deliver(
@@ -197,7 +199,7 @@ def deliver(
 
 def _live(conn: Connection, hub: Settings, token: str, *, lock: bool) -> tuple[Any, Any] | None:
     """The token's row and its human while the token holds: signed, unexpired, unused, of the
-    current password and address, of an account still active (§2.10). None otherwise."""
+    current password and address, of an account not disabled (§2.10). None otherwise."""
     payload = resets.read(hub.mail.signing_key, token)
     if payload is None:
         return None
