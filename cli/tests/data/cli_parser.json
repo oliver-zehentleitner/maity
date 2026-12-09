@@ -1719,7 +1719,7 @@
  },
  "maity request forward": {
   "prog": "maity request forward",
-  "description": "Forward an open decision request (POST …/requests/{id}/forward) to an admin, its original addressee or trust:admin. The hub checks the holder and target.",
+  "description": "Forward an open decision request (POST …/requests/{id}/forward) to an admin, its original addressee or trust:admin. The hub checks the holder and target. A proxy decides nothing: it relays its owner's forward with --on-behalf-of.",
   "epilog": "output discipline:\n  maity prints status and facts, never a credential. The session credential is\n  written straight to a file and read only by the code that signs a request; no\n  command prints it, and no command prints anything else from that file. A\n  request whose body contains a string in the credential format is refused\n  before it is sent.\n\nstate:\n  <git common dir>/maity/credential   the session credential, mode 0600\n  <git common dir>/maity/state.json   hub URL, project, identity, cursor, mode 0600\n  One state per clone, shared by its worktrees. MAITY_STATE_DIR overrides it.\n  Under a runner: the runner's clone's .git/maity, wherever maity runs.\n  Joined outside a clone: $XDG_STATE_HOME/maity/<hub host>/<handle>[#<instance>]\n  (~/.local/state by default, %LOCALAPPDATA% on Windows).\n  A credential its directory refused after a join: <state home>/maity/rescued-*\n  (else maity-rescued-* in the system's temporary directory).\n\nexit codes:\n  0 success, 1 error, 2 usage, 3 wait timed out, 4 refused locally, nothing sent,\n  5 isolated, 6 wait superseded by another wait of this credential (do not start a\n  second one), 7 the hub is in a maintenance window (never from wait), 8 claim: a claim\n  request waits for a confirmation, the card is not yours yet, 130 interrupted\n\nplain HTTP:\n  refused except to a hub on loopback; there is no flag to allow it\n",
   "formatter": "RawDescriptionHelpFormatter",
   "handler": "cmd_request_forward",
@@ -1781,6 +1781,21 @@
     "required": false,
     "help": "why the request is forwarded",
     "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [
+     "--on-behalf-of"
+    ],
+    "dest": "on_behalf_of",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "a proxy: record the forward of this owner (id or handle), relayed by you",
+    "metavar": "MEMBER"
    },
    {
     "class": "_StoreTrueAction",
