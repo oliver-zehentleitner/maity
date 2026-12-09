@@ -659,10 +659,7 @@ def report_status(
         ):
             # Supervised only (§15.7); a report of an older generation may predate a mode change.
             raise invalid({"run": "only_supervised"})
-        try:
-            after = pl.report(conn, placement, body.model_dump(), caller.runner_actor())
-        except pl.Refusal as refusal:
-            raise ApiError(refusal.status, refusal.code, refusal.message, refusal.details) from None
+        after = pl.report(conn, placement, body.model_dump(), caller.runner_actor())
         skill = ktw_skill.for_runner(settings_of(request))
         return JSONResponse(_runner_answer(conn, after, skill))
 
@@ -711,10 +708,7 @@ def report_workspace(
         placement = _own_placement(conn, runner_id, placement_id)
         events.lock_project(conn, placement.project_id)
         placement = pl.row(conn, placement.id)  # as it is under the lock
-        try:
-            after = pl.workspace_report(conn, placement, body.model_dump(), caller.runner_actor())
-        except pl.Refusal as refusal:
-            raise ApiError(refusal.status, refusal.code, refusal.message, refusal.details) from None
+        after = pl.workspace_report(conn, placement, body.model_dump(), caller.runner_actor())
         return JSONResponse(
             {
                 **_runner_answer(conn, after, ktw_skill.for_runner(settings_of(request))),
@@ -777,15 +771,8 @@ def pick_up(
         if len(earlier) >= PICKUPS_PER_GENERATION:
             raise ApiError(409, "pickup_used", "this generation's pickups are used up")
         now = clock.now()
-        conn.execute(  # never more than one live code per placement
-            update(t.join_link)
-            .where(
-                j.placement_id == placement.id,
-                j.used_at.is_(None),
-                j.revoked_at.is_(None),
-            )
-            .values(revoked_at=now)
-        )
+        # never more than one live code per placement
+        pl.revoke_unused_joins(conn, j.placement_id == placement.id, now=now)
         values, binds = _join_fields(conn, placement)  # the instance rules refuse here
         # Then the owner's value (§15.9, §16.5): the placement is counted already, so a
         # pickup adds nothing and is refused only above a value lowered since its creation.

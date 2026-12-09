@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,8 +16,9 @@ from maity_hub import events, moderation
 from maity_hub import placements as pl
 from maity_hub import tables as t
 from maity_hub.config import KTW_SKILL_COMMIT, KTW_SKILL_SOURCE
+from maity_hub.routes import placements as placement_routes
 from maity_hub.routes import runner as runner_routes
-from tests import factory, flow
+from tests import factory, flow, statements
 from tests.conftest import ClientFactory
 from tests.test_runner_stream import CAPABILITIES, attach, hello, member, send
 from tests.test_runners import Runner, call, enroll, error, paired
@@ -943,6 +945,107 @@ def test_detaching_and_archiving_close_the_uniform_way(
     assert get(setup, other["id"])["closed_reason"] == "project_archived"  # never reported
 
 
+# The three ways a placement is ended from outside, each with the reason it closes under:
+# a detach of its runner, the archive of its project and a DELETE of the placement.
+ENDINGS = pytest.mark.parametrize("ending", ["detach", "archive", "delete"])
+CLOSED_AS = {"detach": "detached", "archive": "project_archived", "delete": "removed"}
+
+
+def end(setup: Setup, ending: str, placement: dict[str, Any]) -> Any:
+    if ending == "detach":
+        return setup.owner.delete(f"/projects/maintainer/maity/runners/{setup.runner.id}")
+    if ending == "archive":
+        return setup.owner.patch(
+            "/projects/maintainer/maity", {"state": "archived", "reason": "over"}
+        )
+    return setup.owner.delete(f"/projects/maintainer/maity/placements/{placement['id']}")
+
+
+def closing_of(setup: Setup, placement_id: str) -> str | None:
+    """The stored closing reason: what the placement closes as on the runner's report."""
+    with setup.engine.connect() as conn:
+        found: str | None = conn.execute(
+            select(t.placement.c.closing).where(t.placement.c.id == placement_id)
+        ).scalar_one()
+    return found
+
+
+@ENDINGS
+def test_every_ending_closes_a_proposal_the_runner_never_saw_at_once(
+    setup: Setup, make_client: ClientFactory, ending: str
+) -> None:
+    proposed = place(setup, admin_agent(make_client, setup), reason="try").json()
+    request_id = proposed["approval"]["request_id"]
+    end(setup, ending, proposed)
+    closed = get(setup, proposed["id"])
+    assert (closed["active"], closed["closed_reason"]) == (False, CLOSED_AS[ending])
+    assert setup.owner.get(f"/requests/{request_id}").json()["status"] == "withdrawn"
+
+
+@ENDINGS
+def test_every_ending_stops_what_runs_and_closes_on_its_terminal_report(
+    setup: Setup, ending: str
+) -> None:
+    body = placed(setup)
+    report(setup, body, 1)
+    end(setup, ending, body)
+    closing = get(setup, body["id"])
+    assert (closing["active"], closing["desired"], closing["closed_reason"]) == (
+        True,
+        "stopped",
+        None,
+    )
+    assert len(events_of(setup, "agent_stop_requested")) == 1
+    report(setup, body, 2, state="stopped", reason="stopped_by_hub")
+    closed = get(setup, body["id"])
+    assert (closed["active"], closed["closed_reason"]) == (False, CLOSED_AS[ending])
+
+
+@pytest.mark.parametrize("ending", ["detach", "archive"])
+def test_only_a_delete_escapes_a_placement_that_is_closing(setup: Setup, ending: str) -> None:
+    body = placed(setup)
+    report(setup, body, 1)
+    setup.owner.delete(f"/projects/maintainer/maity/placements/{body['id']}")
+    assert closing_of(setup, body["id"]) == "removed"  # closing, as the first DELETE left it
+    answer = end(setup, ending, body)  # a detach or an archive waits for the runner's report
+    assert answer.status_code == 200  # the ending went through ...
+    assert closing_of(setup, body["id"]) == CLOSED_AS[ending]  # ... and reached this placement
+    waiting = get(setup, body["id"])
+    assert (waiting["active"], waiting["desired"]) == (True, "stopped")
+    escape = setup.owner.delete(f"/projects/maintainer/maity/placements/{body['id']}").json()
+    assert (escape["active"], escape["closed_reason"]) == (False, "removed")
+
+
+def test_the_agents_handle_for_a_consent_request_is_one_query_or_none(setup: Setup) -> None:
+    """One joined query for a placement with a membership, one for an admitted profile, none
+    for a profile still to be created (its handle is on the placement)."""
+    body = placed(setup)
+    with setup.engine.connect() as conn:
+        placement = pl.row(conn, body["id"])
+        handle = conn.execute(
+            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == setup.agent.id)
+        ).scalar_one()
+    admitted = SimpleNamespace(membership_id=None, agent_id=setup.agent.id, new_handle=None)
+    created = SimpleNamespace(membership_id=None, agent_id=None, new_handle="fresh-agent")
+
+    def asked(of: Any) -> tuple[int, str]:
+        reads: list[str] = []
+
+        def heard(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+            reads.append(statement)
+
+        with (
+            setup.engine.connect() as conn,
+            statements.listening(setup.engine, heard, async_engines=False),
+        ):
+            answer = pl.agent_handle(conn, of)
+        return len([r for r in reads if r.lstrip().upper().startswith("SELECT")]), answer
+
+    assert asked(placement) == (1, handle)
+    assert asked(admitted) == (1, handle)
+    assert asked(created) == (0, "fresh-agent")
+
+
 def test_a_revoked_runner_closes_what_is_closing(setup: Setup) -> None:
     body = placed(setup)
     report(setup, body, 1)
@@ -1707,6 +1810,12 @@ def test_the_runner_shapes_match_the_constants() -> None:
     assert typing.get_args(runner_routes.Harness) == pl.HARNESSES
     assert typing.get_args(runner_routes.Mode) == pl.MODES
     assert typing.get_args(runner_routes.REPORTED_STATES) == pl.STATES
+    workspace = runner_routes.WorkspaceReport.model_fields["state"].annotation
+    assert typing.get_args(workspace) == pl.WORKSPACE_STATES
+
+
+def test_the_retention_shape_matches_the_constant() -> None:
+    assert typing.get_args(placement_routes.Retention) == pl.RETENTIONS
 
 
 # --- review of #111 -------------------------------------------------------------------------
