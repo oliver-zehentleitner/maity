@@ -9,7 +9,7 @@
   agree, and is nudged once after the reset instead of being restarted as hung (after the
   nudge, a limit message written anew continues the limit until the next reset, work ends
   it, and an unchanged screen goes to the normal hang check; the check lasts at most an
-  hour, a paused or dormant agent is not nudged, and a limit line already seen at a wake-up
+  hour, a nudge typed up to 3 minutes late still fits within the 24-hour bound, a paused or dormant agent is not nudged, and a limit line already seen at a wake-up
   does not start a second limit); the
   runner's placement read carries a self-set limit's end (`session.limit_until`) so the
   session is woken then, and `member_limit_ended` is sent at every self-set limit's end;

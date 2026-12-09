@@ -486,8 +486,28 @@ fixed in the contract; the rule above is unchanged):
   24-hour lease hold, defeating the one-reset bound.
 Rejected: keeping the check at the full `reply_within_minutes` with
 only the 24-hour cap (the arithmetic breaks near the 1440 maximum);
-renewing on through a pause (the rest someone ordered would keep cover
-running for an agent nobody may wake).
+renewing on through a pause (it would keep the runner's limit and its
+lease hold for an agent nobody may wake; `running` clears only the
+runner's limit, and the member's outage and cover stay as §6.12
+computes them, so a paused member stays paused).
+
+2026-12-09, the fourth review round (two P2 findings, fixed in the
+contract; L5 unchanged):
+- A slack of 3 minutes after the nudge time. `retry_at` is the nudge
+  time plus the cover span plus the slack. The nudge time is at most
+  24 hours minus the cover span, the slack and the 2-minute reserve
+  after the report, a later one moved to it. The capped nudge of round
+  3 left zero room: a tick one second late failed step 1, and the
+  renewal then ran past the 24-hour bound, so the nudge was skipped.
+- A pause or dormancy seen while the runner waits for a detach ends
+  the wake-up too, at the first read that shows it from the nudge time
+  on.
+- A `running` report clears the runner's limit only. The member's
+  outage and cover end as §6.12 has them end, when the member is
+  `available` again. Round 3's text had said they end with the report.
+- The seen mark ends with work below the harness even while the old
+  line is visible. It is kept with the runner's records, like a
+  scheduled wake, and dropped with the session.
 
 **Reason:** such an agent cannot run `maity limit` once its provider
 refuses it, and the watch takes it for a hang: it nudges into the limit,

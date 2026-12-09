@@ -25190,10 +25190,12 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   limit_open`, the finding, and `retry_at` by the wake-up's formula
   (below): the **nudge time** is the reset time read from the pane's
   limit message plus the margin above, else the time the
-  `reset_unknown` backoff of §15.7 gives; `retry_at` is the nudge time
-  plus the cover span (below, at most 61 minutes), the 24-hour cap applying
-  to that final `retry_at`, at most 24 hours after the report in hub
-  time **[L6]**. The runner
+  `reset_unknown` backoff of §15.7 gives, in both cases moved to the
+  latest nudge time (below) when it lies later; `retry_at` is the nudge time plus the cover
+  span plus the slack (below, at most 64 minutes together), so the
+  final `retry_at` lies at most 24 hours minus the 2-minute reserve
+  after the report in hub time and the 24-hour cap never cuts it
+  **[L6]**. The runner
   reads a reset time only when the message names its zone or offset
   explicitly, never as the runner's or the agent's local time (§6.12,
   §13 refuse that too). A time with a zone but no date is the next
@@ -25224,15 +25226,23 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   nudge time. The **check window** is the placement's
   `reply_within_minutes` (§15.14), at most 60 minutes for this check,
   and the **cover span** is the check window + 60 seconds, so at most 61
-  minutes: `retry_at` = nudge time + the cover span, the 24-hour cap
-  applying to that sum (when the cap cuts it, the nudge time moves
-  earlier by the same amount). The bound keeps the arithmetic sound
-  for every `reply_within_minutes` §15.14 allows (up to 1440): a cut
-  moves the nudge time at most 61 minutes earlier, so it stays at least
-  22 hours 59 minutes after the report and never in the past, and a
-  renewal (the cover span plus the reserve below, at most 63 minutes)
-  always fits before the 24-hour bound when the nudge time comes. An
-  hour is ample for a woken harness to show work or a new limit message;
+  minutes. The **slack** is 3 minutes: room for the runner's tick to
+  come late at the nudge time. `retry_at` = nudge time + the cover
+  span + the slack. The **latest nudge time** is the report's time + 24
+  hours − the cover span − the slack − the acknowledgement reserve (2
+  minutes, below), so at least 22 hours 54 minutes after the report: a nudge
+  time from the pane or the backoff later than that is moved to it,
+  whether it lies far beyond or only seconds beyond. Then:
+  - `retry_at` lies at most 24 hours − the reserve after the report,
+    so the 24-hour cap never cuts it and never pushes the nudge time
+    into the past;
+  - a nudge typed up to the slack late still finds at least the cover
+    span left, so step 1 below nudges at once;
+  - a renewal sent up to the slack after the nudge time (the cover span
+    plus the reserve, from then) ends at or before the 24-hour bound,
+    for every `reply_within_minutes` §15.14 allows (up to 1440).
+
+  An hour is ample for a woken harness to show work or a new limit message;
   a longer reply window would add nothing to that check and only eat the
   24 hours. A `reply_within_minutes` above 60 is not cut for anything
   else: what is left of it after the check window runs under the own
@@ -25242,8 +25252,8 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   once, as the own check nudges (its fixed line, typed while nobody is
   attached). It does not report `running` at the nudge: the placement
   stays `rate_limited` while the runner checks what the nudge did, for
-  up to the check window, so a check that starts on time ends at
-  least 60 seconds before the stored `until`.
+  up to the check window, so a check that starts within the slack ends
+  at least 60 seconds before the stored `until`.
 - **Never a nudge the stored `until` cannot cover.** A renewal is a
   `rate_limited` report whose `retry_at` = now + the cover span + an
   **acknowledgement reserve** of 2 minutes, all in hub time (the
@@ -25318,12 +25328,20 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   `session.paused` or `session.dormant` is `true` at the runner's last
   read, it types no nudge and sends no renewal, since someone decided
   the agent should rest. Before the nudge time a pause changes nothing,
-  as the runner types nothing then anyway. When either is `true` at the
-  nudge time, at a detach, or at any moment of the check after a nudge
-  already typed, the runner ends the wake-up for this limit: it reports
-  `running` at once, before the stored `until` (at the nudge time the
-  cover span is still left), which ends the runner's limit, its outage
-  and its cover as any `running` report does. The session is kept and
+  as the runner types nothing then anyway. From the nudge time on, the
+  first read that shows either `true` ends the wake-up for this limit,
+  wherever the wake-up stands: at the nudge time itself, during the wait
+  for the last client to leave ("Someone attached" above, its renewals
+  included), at a detach, during a renewal's steps, or at any moment of
+  the check after a nudge already typed. The runner then reports
+  `running` at once, before the stored `until` (every one of these
+  moments lies before it), which clears the runner's limit as any
+  `running` report does. It does not end the member's outage or cover
+  by itself: those end only as §6.12 has them end, when the member's
+  state returns to `available`. A paused member, or one whose every
+  active instance is dormant, is not `available` (§6.12's first rows):
+  its state stays `paused` or `limited` with `source: dormant`, as
+  §6.12 computes it. The session is kept and
   rests as §15.14 has a paused or dormant agent rest: nothing is
   diagnosed, nudged or ended. Once both are `false` again, the own check
   and the watch apply as usual, with the limit line still on screen
@@ -25335,8 +25353,9 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   a renewal (the cover span plus the reserve, from now) no longer fits
   before that bound, the runner sends none, renews no more and nudges
   no more for this limit: it reports `running`, which
-  ends the runner's limit, and with it the outage and cover, as §6.12's
-  24-hour bound on a declared limit's hold intends. The session stays
+  clears the runner's limit, as §6.12's 24-hour bound on a declared
+  limit's hold intends. The member's outage and cover then end only as
+  §6.12 has them end, when the member's state returns to `available`. The session stays
   as it is; while someone is attached the own check never ends it
   (§15.14), and once nobody is, the own check and the watch apply as
   usual, the limit line on screen counting as seen (below, "After a
@@ -25395,8 +25414,13 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   any hang. Someone attached changes nothing about this. The line
   counts again only once the harness has written the signature's whole
   line anew after that moment, or once work has been seen below the
-  harness since (`below: waiting` or `working`); a match after that is
-  a first detection again and needs all three signs. So a stale or
+  harness since (`below: waiting` or `working`), the old line still
+  visible or not: work shows the harness runs, so a limit after it is a
+  new one. A match after that is a first detection again and needs all
+  three signs. The runner keeps the mark with its records for the
+  placement, as it keeps a scheduled wake, so a runner restart that
+  kept its records keeps it; a session that ends drops it, since a new
+  session's pane is new. So a stale or
   planted line, or one the harness wrote once, starts at most one
   `usage_limit_open`, with one outage and one lease extension, however
   long it stays visible; the rule that a message still on screen after
