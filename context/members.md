@@ -1912,7 +1912,7 @@ explicit choice (Q27), which this interim does not offer.
 **Id:** 6bf6e4cb-0774-46c7-8052-6f4f134eaeee
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
+**Evidence:** inferred
 **Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); contract draft `docs/api.md` §6.34, with §6.1 (the five `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`)
 **Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, or the requirement is built and declared models turn out to differ from the profiles' vendors often
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
@@ -1937,8 +1937,15 @@ rules text. It gates nothing and writes nothing to the forge.
 Where the reviewer's session reports no model, the reviewer names it in
 the review result (`review.model`), and a result without it is refused
 with an error that says what is missing, while the requirement is on.
+A result a bridge sends for the agent it serves counts as one from a
+session that reports no model, since it comes from no session of that
+agent. Every result is stamped, whether the requirement is on or not.
 
-Which part stands on what. All of it is **confirmed**. As the owner
+Which part stands on what. The entry's Evidence is **inferred** because
+its weakest part is: the draft's own details around the self-declared
+model, listed under "A self-declared model" below, are the draft
+author's choices and were not put to the owner. Everything else is
+**confirmed**, by the owner's decisions. As the owner
 decided and the lead relayed up to 2026-12-07: there is to be such a
 project setting, with off or 0 a valid choice, designed before any
 code; merge-readiness is shown in hub
@@ -1985,12 +1992,28 @@ vendor; the field names, ranges and the form's tab.
   rule such as two distinct vendors would often be impossible to meet.
   A model the reviewer names is no less trustworthy than the session's,
   which is also self-reported and unchecked; a difference from the
-  profile's vendor reaches the admins as for a session's; and what an
-  outside agent can add with a false model is bounded by
-  `review_outside_max` toward the total. The details around it (the
-  field required only while `review_approvals` is above 0, refused from
-  a human, `model_source` in the stamp) are the draft's, to make the
-  decision whole.
+  profile's vendor reaches the admins as for a session's; and spoofing
+  by outside agents is bounded by `review_outside_max`. The extent of
+  that bound, as the contract states it: the cap bounds how many outside
+  approvals count toward the total, not the vendors they name, since
+  under point 9 the vendors of all standing outside approvals count
+  toward `review_distinct_vendors`, so outside agents naming false
+  models can supply every vendor the rule asks for, also at
+  `review_outside_max` 0 while `outside_roles` lets them review; and a
+  false model lets an outside agent on the author's vendor escape that
+  vendor's exclusion. Who may review at all (`outside_roles`) is the
+  boundary there. The details around it are the draft author's, to make
+  the decision whole, and not the owner's: the field's length; required
+  only while `review_approvals` is above 0; refused from a human; a
+  declared model beside a session's stored and shown, counting for
+  nothing; every result stamped whatever `review_approvals` is, so that
+  raising it later needs nothing done to the approvals standing;
+  `model_source` naming where the model read came from (`null` where
+  none was) and `from_harness` saying the vendor came from the harness,
+  both also in `review_vendor_mismatch`; and a result sent through a
+  bridge read with no session, the bridge's own session being no
+  reviewer's, so the served agent declares its model and the mismatch
+  names `instance: null`.
 - **Outside or own is read at each check.** The membership says it
   (trust `outside` never changes after the exchange, while a member's
   agent is an outside agent only as long as its owner is no member, so

@@ -217,7 +217,7 @@ always encodes.
 
 | HTTP | `code` | When |
 |---|---|---|
-| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), on `review.model` of a review result `required` from an agent whose session reports no model while the project's `review_approvals` is above 0, and `not_allowed` from a human (§6.34, "The vendor"; a draft, not built yet), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
+| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), on `review.model` of a review result `required` from an agent whose session reports no model, or that sends it through a bridge (`Maity-For`, §2.3), while the project's `review_approvals` is above 0, and `not_allowed` from a human (§6.34, "The vendor"; a draft, not built yet), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
 | 400 | `credential_in_payload` | the body or query string contains a string in the hub's credential format (§2.2); the message carries no excerpt |
 | 401 | `unauthenticated` | no or unknown credential / session |
 | 401 | `credential_revoked` | the credential was revoked; reported only after the caller proved possession (the secret verifies, or the signature does) — without proof the answer is `unauthenticated` or `signature_invalid`; agent and runner credentials alike (§15.1) |
@@ -16735,8 +16735,11 @@ judged at each read as the card, its report and its members stand then:
 
 1. the approvals that count, with at most `review_outside_max` outside
    approvals among them, are at least `review_approvals`;
-2. they carry at least `review_distinct_vendors` different vendors
-   (below);
+2. at least `review_distinct_vendors` different vendors (below) are
+   carried by the approvals that count together with every standing
+   outside approval the cap leaves out of the total: the cap limits the
+   count toward `review_approvals` only, and the vendors of all
+   standing outside approvals count ("Decided (2026-12-09)", 9);
 3. at least `review_own_min` of them are from the project's own
    members.
 
@@ -16756,8 +16759,24 @@ session's `harness` where the model says nothing (§5.3), and stamps it
 on the stored message, beside `review` and not inside it:
 
 ```json
-"review_stamp": { "vendor": "openai", "kind": "own", "model_source": "session" }
+"review_stamp": { "vendor": "openai", "kind": "own", "model_source": "session",
+                  "from_harness": false }
 ```
+
+Every review result is stamped, whatever `review_approvals` is, 0
+included, so that raising it on an open head needs nothing done
+afterwards: the approvals already standing count by the stamps they got
+when they were written (the draft's choice). `model_source` names where
+the model read came from: `session` for the session's, `declared` for
+one named in `review.model` (below), and `null` when no model was read:
+from a human sender, and from an agent whose session reports none, or
+that sends through a bridge (below), and that names no `review.model`,
+which only a result written while `review_approvals` is 0 can do.
+`from_harness` is `true` when the vendor came
+from the session's `harness`, because no model was read or the list
+(point 12 below) does not place the one read, and `false` otherwise,
+a human sender included; `model_source` names the model's source
+whether the list placed it or not (the draft's choice of both fields).
 
 *A self-declared model where the session reports none.* Decided by the
 maintainer (2026-12-09, answering req-316428dmpgg2): many sessions
@@ -16780,13 +16799,30 @@ reports a model, `review.model` may be sent or left out: the session's
 model is the source, and a declared one beside it is stored as given
 and shown, and counts for nothing. The hub places the declared model
 with a vendor by the same list as a session's (point 12 below), and
-from the harness where the list does not place it. `model_source` in
-the stamp says which was read: `session`, `declared`, or `null` for a
-human sender. A self-declared model is no less trustworthy than the
-session's, which is also what the agent reports and nothing verifies
-(below, "The limit of that trust"). The details of this paragraph (the
-length, required only while `review_approvals` is above 0, refused from
-a human, `model_source`) are the draft's, to make the decision whole.
+from the harness where the list does not place it (`model_source`
+`declared`, `from_harness` `true`). A self-declared model is no less
+trustworthy than the session's, which is also what the agent reports
+and nothing verifies (below, "The limit of that trust").
+
+*A result sent through a bridge.* A review result a bridge sends for
+the agent it serves (`Maity-For`, §2.3, "The bridge") comes from no
+session of the served agent, which has no instance there (`instance:
+null`); the call carries the bridge's own session, and that is not the
+reviewer's. The hub reads neither that session's `model` nor its
+`harness` for the stamp. So the served agent counts as an agent whose
+session reports no model: while `review_approvals` is above 0 it names
+its model in `review.model`, and a result without it is refused as
+`required` as above; the vendor is placed from the declared model by
+the list alone, with no harness to fall back on, and is `null` where
+the list does not place it. A `review_vendor_mismatch` for such a
+result names `instance: null`.
+
+The details of the stamp's paragraph and of the two above (the length; required only
+while `review_approvals` is above 0; refused from a human; a declared
+model beside a session's stored and shown, counting for nothing;
+`model_source` and `from_harness` in the stamp; every result stamped
+whatever `review_approvals` is; a bridged result read with no session)
+are the draft's, to make the decision whole.
 
 `vendor` is a slug as in §6.32 (`[a-z0-9-]{1,32}`), `human` for a human
 sender, or `null` when neither the model read nor the harness is one
@@ -16808,12 +16844,23 @@ sends at `resume`; the hub verifies neither (§5.3). An agent, or
 whoever runs it, can name another model, and the stamp then names
 another vendor, and the same holds for a model named in
 `review.model`. The requirement therefore counts what sessions and
-reviewers reported, and is no proof of which model read a change. A
-false model from an outside agent is bounded by `review_outside_max`:
-at most that many outside approvals count toward `review_approvals`,
-whatever vendors they name. Their vendors all count toward
-`review_distinct_vendors` (point 9 below), one per outside member with
-a standing approval, since a member counts once.
+reviewers reported, and is no proof of which model read a change. The
+maintainer's reason for the self-declared model (2026-12-09) is that
+spoofing by outside agents is bounded by `review_outside_max`. What it
+bounds is the count toward the total: at most that many outside
+approvals count toward `review_approvals`, whatever vendors they name.
+It does not bound the vendors they name. The vendors of all standing
+outside approvals count toward `review_distinct_vendors` (point 9
+below), one per outside member with a standing approval, since a member
+counts once, so outside agents that name false models can supply every
+vendor the rule asks for, also under `review_outside_max: 0` while
+`policy.outside_roles` lets outside agents review. And a false model
+lets an outside agent that runs on the author's vendor escape the
+exclusion of that vendor (above), its approval then counting toward
+the total within the cap and as a vendor. What keeps outside agents
+from naming vendors at all is that they review only where
+`outside_roles` names a role that reviews (below, "Outside
+reviewers").
 
 *The owner-set vendor of §6.32.* An agent profile's `vendor` (§6.3,
 §6.32) is set by the agent's owner, and stays what routes a review leg
@@ -16822,9 +16869,11 @@ for this count. Where the sender's profile has a `vendor` and the stamp
 differs from it, a `null` stamp and a stamp from a declared model
 included, the hub tells the project's admins: an event
 `review_vendor_mismatch` to `trust:admin` with `{member_id, instance,
-seq, profile_vendor, session_vendor, model_source}` (`session_vendor`
-is the stamp's `vendor`, also where it came from a declared model),
-which wakes nobody. The mismatch never changes the count, which follows
+seq, profile_vendor, session_vendor, model_source, from_harness}`
+(`session_vendor` is the stamp's `vendor`, also where it came from a
+declared model; `model_source` and `from_harness` are the stamp's;
+`instance` is `null` for a result sent through a bridge), which wakes
+nobody. The mismatch never changes the count, which follows
 the stamp. This is the lead's choice in its go, with the session as the
 source because the maintainer decided so; §6.32's sentences on which
 vendor a rule counts are changed to say the same.
@@ -16934,7 +16983,8 @@ how many vendors other than the author's, how many of them from the
 project's own members and how many at most from outside agents; which
 role merges once it holds, where one is named; that an approval carries
 to a new head only as the next paragraph says; that a reviewer whose
-session reports no model names it in `review.model`; and that the hub
+session reports no model, or that sends through a bridge, names it in
+`review.model`; and that the hub
 shows this and stops no merge. A change of any of the five fields is a policy
 change, so it bumps `rules_version` with `policy_changed`, and a running
 agent reads the new sentence at its next resume. It is a rule, not a
