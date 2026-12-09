@@ -262,7 +262,7 @@ always encodes.
 | 401 | `signature_invalid` | HMAC does not verify, or a signature header is malformed: a `Maity-On-Request` of a form the hub never issues as a request id among them (§2.2) |
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
-| 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}` |
+| 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}`. Drafted, not adopted, not built: a GitLab delivery whose `X-Gitlab-Token` is missing, repeated or wrong (§17.4.1) |
 | 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done` or `cancelled`, a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
 | 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
@@ -311,7 +311,7 @@ always encodes.
 | 409 | `project_closed` | claim or task creation while the project is `archived`, an import included; there also creating a group chat or adding a participant to one (§9.2), adding a card link and posting a note (§6.13, §6.16), an attachment upload and a message that names one (§8.7), and creating a milestone (§6.33; not built yet) |
 | 409 | `already_linked` | the same forge item or URL is linked on the card already (`details.link`), or the issue is imported on a card that is not closed (`details.task`) (§6.13, §6.14) |
 | 409 | `idempotency_mismatch` | same `Idempotency-Key`, a different call (method, route, project, path parameters or body) |
-| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5) |
+| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Drafted, not adopted, not built: `host_not_listed` for a GitLab host the operator does not list, also to a verified GitLab webhook delivery (§17.4.1) |
 | 409 | `placement_exists` | a second active placement for (runner, clone) in a project, for one agent credential, or that creates the same new profile (§15.5); `details.placement` |
 | 409 | `runner_not_attached` | a placement names a runner that is not attached to the project (§15.4) |
 | 409 | `already_attached` | attaching a runner that is attached already, under a new idempotency key (§15.4); `details.attachment` |
@@ -7691,7 +7691,9 @@ does not use `repository.url`. `github.example.com` is
 `other`. A self-hosted GitLab whose host is named `gitlab.…` is
 `gitlab` for the link only; one whose host does not say so
 (`git.corp.example`) is `other` and still has the repository link.
-Deriving the kind never requests the host.
+Deriving the kind never requests the host. Reading a GitLab repository
+whose host the operator lists is drafted in §17.4.1 (draft, not
+adopted, not built); the kind alone never makes the hub read.
 
 `required_check` names the one check that says a commit is good to
 merge or deploy (`ci-ok` in the example, as in Maity's own CI,
@@ -12871,7 +12873,9 @@ not match the kind (an `/issues/` URL sent as `pr`), another host or
 another owner is `invalid` with `details.fields.forge_url` one of
 `not_a_forge_url`, `kind_mismatch`, `foreign_repository`. A project
 without a repository accepts no forge link (`foreign_repository`).
-Whoever wants to point at a foreign issue uses `kind: url`.
+Whoever wants to point at a foreign issue uses `kind: url`. Merge
+request and commit links on a GitLab repository the hub reads are
+drafted in §17.4.1 (draft, not adopted, not built).
 
 `observed` is the hub's own read, never the client's: a request that
 sends `title`, `state` or `observed` is `invalid`
@@ -21283,7 +21287,8 @@ for a public repository of the operator's own namespaces only — is
 what the project can observe. The hub caches an observation for
 `max_age` seconds (default 60, `0` forces a fresh read) and never writes
 to the forge. Probes, CI status and merge-request reads for a reachable
-GitLab are not this section.
+GitLab are not this section; they are drafted in §17.4.1 (draft, not
+adopted, not built), for a host on the operator's list only.
 
 ```json
 {
@@ -21426,7 +21431,9 @@ read:
   the repository; that equality does not make `repository.url` a
   target and does not refuse the export URL. The
   export URL is not exempt from the address rule. A self-hosted forge
-  on a private network is not fetched.
+  on a private network is not fetched. Drafted, not adopted, not built
+  (§17.4.1): a self-managed GitLab host the operator lists is such a
+  configured host and is read on a private address too.
 - 10 seconds per read, connect to last byte. The body is read up to its
   cap and the read is refused at the first byte past it, or at once when
   its declared length is over the cap; the cap counts the decoded bytes
@@ -21750,7 +21757,9 @@ The maintainer's decision of 2026-10-28: a project's forge reads use a
 grant from the repository's owner, not only the operator's one token.
 The grants below are considered only when `repository.forge` is
 `github` (§6.1). A URL on any other host is not covered, no token is
-sent, and the first look of §16.9 is not made.
+sent, and the first look of §16.9 is not made. The grant of a GitLab
+repository on a listed host, a token of the project set by its
+namespace owner, is drafted in §17.4.1 (draft, not adopted, not built).
 One instance token cannot read the private repositories of the people
 who host projects on an instance, and a token from the operator's own
 account can read the operator's private repositories, which no other
@@ -31472,6 +31481,263 @@ every member and wakes no one (§17.3): a forge may report a deployment
 for every preview environment of every pull request, and a wake per
 supervised agent per push is a model run each.
 
+#### 17.4.1 GitLab: the webhook, the merge scan and the probe (draft)
+
+**Draft, not adopted, not built.** The contract draft of step 1 of card
+tsk-44qnhjh9nsdm, from the owner's topic of 2026-12-09 ("gitlab support
+für webhook/ticker"). Until the owner adopts it, this section changes no
+rule of §6.1, §6.6, §6.13, §11, §11.1, §11.4, §16.9 or §17.4: a project on
+GitLab gets links only, as those sections say. **[Gn]** marks a point
+this draft proposes and the owner decides; the list goes to the lead
+before the pull request.
+
+Goal (the card): a project on GitLab, gitlab.com or self-managed, gets
+the live picture a GitHub project has: merge request events in, merges
+in the change ticker, the card's merge request read by the probe, and
+"merge ready" and "PR merged" on the card (§6.6).
+
+**What is decided already** (the owner, 2026-12-09, on card
+tsk-sqpcbndm0tvd and in the answer to req-7j47z7022ck0, point 1, as the
+card and that card's holder relay it):
+
+- The hub reads a forge (a probe, a webhook, the merge scan) only for a
+  host on an operator list in the environment, `host=kind`. That list is
+  defined with card tsk-sqpcbndm0tvd as `MAITY_FORGE_HOSTS` (§16.14,
+  group `forge`, when that card's contract lands); this section names no
+  second list and adds no field to it.
+- A host a member chooses never makes the hub call out. The kind a host
+  has for links, from its leftmost label (§6.1) or from the project
+  setting that card adds, gives links and nothing read.
+- Whether gitlab.com is on the list without the operator naming it is
+  decided here **[G1]**.
+
+**Which projects are read as GitLab.** A project's repository is read as
+GitLab when its stored host (§6.1) is on the operator's list with kind
+`gitlab`, or is `gitlab.com` while gitlab.com is on the list by default
+**[G1]**. This section calls such a project a *GitLab project*. Every
+other host with the link kind `gitlab` stays links only:
+`probe_configured: false`, and every probe read answers
+`probe_not_configured` with `details.reason: host_not_listed` for a
+reader with `project:admin` (a new reason, beside `forge_not_github`,
+which stays for `gitea`, `bitbucket` and `other`).
+
+- The API is `https://{host}/api/v4`, the project named by its full path
+  from the stored URL, percent-encoded as one path segment
+  (`/api/v4/projects/group%2Fsub%2Fproj`). A GitLab served under a path
+  prefix (`https://host/gitlab/…`) is not read in this draft **[G2]**:
+  its reads find no project and answer `probe_unavailable`.
+- The transport is §11.1's, with the API host of a GitLab project as the
+  fixed host of the read. A self-managed host on the list whose address
+  is private is read **[G3]**: the operator's listing is what makes it a
+  host "the operator configures" in §11.1, never a member's setting.
+  `https` on port 443 only, TLS verified against the system's
+  certificate store (no CA of the project's or the operator's in this
+  draft), no redirect followed on a repository read.
+- A project whose read answers another project path than the stored one
+  (`path_with_namespace`, compared ignoring case) is treated as moved:
+  `details.reason: repository_moved`, as §11.4 says for a redirect.
+
+**The grant: a token of the project, set by its namespace owner**
+**[G4]**. GitLab has no App installation, so the one source is a
+GitLab access token that the namespace owner (§6.25; for an
+organisation, one of its owners, §11.4) gives the hub for this project.
+The recommended token is a GitLab project access token of the project's
+own repository with the role Reporter and the scope `read_api`, the
+narrowest read grant GitLab has. No instance token reads GitLab
+**[G5]**: `MAITY_FORGE_INSTANCE_NAMESPACES` and
+`MAITY_FORGE_GITHUB_TOKEN` stay GitHub's.
+
+| Endpoint | Scope | Notes |
+|---|---|---|
+| `GET /projects/{owner}/{slug}/forge/token` | `project:admin`, human only | `{configured, set_at, set_by, expires_at, scopes, last_result}`; `set_by` `{id, handle}`; `scopes` and `expires_at` as GitLab named them at the last check; `last_result` `ok`, `rejected` or `null`; never the token |
+| `PUT /projects/{owner}/{slug}/forge/token` | the namespace owner (an owner of the organisation for an organisation's project), as a human acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{"token": "…"}`; the hub checks it with one read of the project and one of the token itself (`/api/v4/personal_access_tokens/self`) before it stores anything; `200` with the `GET` shape. Emits `forge_token_changed` |
+| `DELETE /projects/{owner}/{slug}/forge/token` | as `PUT`, or any human with `project:admin` | removes it; reads answer `no_grant` from then on. Emits `forge_token_changed` |
+
+- The token is refused, and nothing is stored, when the read of the
+  project fails (`invalid`, `details.fields.token: "rejected"`), when it
+  carries a scope that can write (`api`, `write_repository` or any
+  `write_` or `admin_` scope; `"too_broad"`), or when the project is no
+  GitLab project (`409 probe_not_configured` with its reason).
+- It is stored encrypted with `MAITY_SECRET_KEY`, as the webhook secret
+  is (`409 secret_key_missing` without it). It is a credential: masked in
+  the request log, in no event, in no answer, in no export (§2.9), and no
+  agent sets or reads it, admin agents included. `forge_token_changed`
+  goes to `trust:owner` and `trust:admin` with `action` (`set`,
+  `replaced`, `removed`) and `by`, never the token.
+- It is used only while `owner_confirmed` is `true` and `confirmed_by`
+  (§11.4) is the human who set it, or for a human's project, the
+  namespace owner. A change of the URL leaves it stored and unused until
+  the owner confirms again; a transfer removes it.
+- With it, `probe_via` is `owner_token` (no new value) and
+  `probe_configured` `true`. A token GitLab refuses later, an expired one
+  included, answers `token_rejected`, as §11.4.
+
+**What the probe reads** (§11, the same shape, `forge: "gitlab"`,
+`repository` the full path). `?pr=<n>` reads the merge request with
+the iid `n`:
+
+| Probe field | GitLab |
+|---|---|
+| `state` | `opened` and `locked` → `open`; `merged` → `merged`; `closed` → `closed` |
+| `draft` | `draft` |
+| `head_sha`, `head_ref` | `sha`, `source_branch` |
+| `head_repo` | the project's own path when `source_project_id` is the project's id, else `null` |
+| `mergeable` | `detailed_merge_status`: `mergeable` → `mergeable`; `conflict`, or `has_conflicts` `true` → `conflicting`; anything else `unknown`. On a GitLab without it, `merge_status`: `can_be_merged` → `mergeable`, `cannot_be_merged` → `conflicting`, else `unknown` |
+| `checks`, `checks_detail` | the commit statuses of the head (`/repository/commits/{sha}/statuses`, one per job and per external status, by `name`): `success` → `success`; `failed` and `canceled` → `failure`; `created`, `waiting_for_resource`, `preparing`, `pending`, `running`, `scheduled` → `pending`; `skipped` and `manual` not counted; a failed job with `allow_failure` counts as `success` **[G9]**; no status at all → `none` |
+| `required_check` | matched against a status's `name`, exactly, as §6.1 |
+| `merged_at`, `merge_sha` | `merged_at`; `merge_commit_sha`, else `squash_commit_sha`, else (a fast-forward merge) `sha` |
+| `card_ids` | from `title` and `description`, as §11 |
+
+`?branch=`, `?tag=` and `?commit=` read `/repository/branches/{name}`,
+`/repository/tags/{name}` (the commit the tag points to) and
+`/repository/commits/{sha}` with its statuses, `ahead` from
+`/repository/compare`. The budget is read from GitLab's `RateLimit-*`
+headers (GitLab writes them without GitHub's `X-`); a GitLab that sends
+none gives the hub no budget to read, and the probe keeps to its own
+intervals and cache.
+
+**What a card shows (§6.6).** With the probe configured, a GitLab
+project's report fills `observed` from these reads, so `mismatch`, the
+head's `checks` and `required_check`, "PR merged", `task_merged`
+and the policy `merged_closes` (§6.6, "A merge closes the loop") work as
+on GitHub, with the merge request's iid as `pr.number`. `maity report`
+needs no change: `gh` cannot answer on a GitLab remote (`unknown`), so the
+hub's probe stands in for the card's `pr` links, as §13 says. The
+dashboard's words stay "PR" in this draft.
+
+**Card links (§6.13).** A GitLab project accepts two forge link shapes
+on its own repository: `kind: pr` as
+`https://{host}/{path}/-/merge_requests/{n}` and `kind: commit` as
+`https://{host}/{path}/-/commit/{sha}`, `{path}` being the stored path
+exactly (another project of the same group is `foreign_repository`).
+`kind: issue` and the issue import (§6.14) stay GitHub's **[G8]**.
+
+**Visibility (§11.4, §16.9).** GitLab's `visibility` is `public`,
+`internal` or `private`; only `public` counts as public **[G10]**:
+`internal` is readable by every signed-in user of that GitLab, which is
+not a page without sign-in. That answer sets `merge.public` (§17.2) and
+the repository visibility of §16.9, so the public pages and §6.22's
+counts treat a public GitLab project as a public GitHub one, and a
+private or internal one never reaches a page without sign-in.
+
+**The merge scan** (§17.4, "The probe"). With the ticker enabled the hub
+reads, on the same 2-minute interval, the project's merge requests with
+`state=merged`, `target_branch` the project's `default_branch`,
+`updated_after` the scan's cursor, ordered by `updated_at`; it keeps
+those whose `merged_at` is after the cursor and writes a `merge` item
+for each not yet announced, under the same 1-hour rule for a merge it
+missed. The files come from `/merge_requests/{iid}/diffs`, at most 300
+paths; a diff GitLab marks `too_large` or `collapsed`, or a list cut
+short, sets `paths_truncated` or `contract.sections_unknown` as §17.3
+says. A contract file is read at the merge commit and the base with
+`/repository/files/{path}/raw?ref=`.
+
+| `merge` field | GitLab |
+|---|---|
+| `pr` | the iid |
+| `title`, `author` | `title`, `author.username` |
+| `merge_sha`, `merged_at`, `base` | as the probe reads them (above), `target_branch` |
+| `public` | the read's `visibility` (above) |
+| `url` | `{repository.url}/-/merge_requests/{iid}`, built from the stored URL, never the forge's `web_url` |
+
+`text` is §17.2's with `!<n>` for `#<n>` **[G7]**, GitLab's own way to
+name a merge request (`#<n>` is an issue there). `dedupe_key` stays
+`merge:<n>`: a project has one repository, and an iid is unique in it.
+`subject` stays `{type: "pull_request", id: "<n>"}`.
+
+**The webhook.** One route for every forge **[G6]**: `POST
+/api/v1/projects/{owner}/{slug}/forge/webhook`, with the same secret
+(`POST …/forge/webhook/secret`), the same body cap, `Content-Length`
+rule, buckets, deadline and `60` verified deliveries per minute as §17.4.
+Which forge sent it is told by its headers alone:
+
+- A request with exactly one `X-Gitlab-Token` header and no
+  `X-Hub-Signature-256` is a GitLab delivery. GitLab sends the secret
+  itself in that header (no signature over the body), so the hub
+  compares the header's value with the project's secret in constant time
+  over its whole length. A missing or wrong token, a repeated header,
+  both headers at once, a project without a secret or one that does not
+  exist is `401 webhook_signature` with `details: {}`, as for GitHub,
+  and before that comparison every slug is treated the same.
+- The token proves only that the sender knows the secret, not what the
+  body says: TLS carries the body, and anyone who saw one delivery can
+  send it again. That is enough because the body is a trigger and never
+  a fact (§17.4): the hub reads what it announces from the API with the
+  project's own grant, and a repeated delivery finds the `dedupe_key`
+  and writes nothing. Should GitLab sign its bodies, verifying that is a
+  later, additive change.
+- **A verified delivery for a project that is not a GitLab project** —
+  its host is not on the list, or its repository is on GitHub — is
+  `409 probe_not_configured` with `details.reason` `host_not_listed` (or
+  `forge_not_github` for a GitHub repository), so the forge's own
+  delivery log shows why nothing happens **[G11]**. The caller knows the
+  secret, so the reason tells it nothing about the project it did not
+  know. It counts as a verified delivery for the limit and sets
+  `last_result: not_read`. Nothing is read and nothing is written. A
+  verified GitHub delivery to a GitLab project is refused the same way,
+  with `forge_not_github`.
+- On a GitLab project without a grant (`probe_configured: false`), or
+  with the ticker not enabled, a verified delivery is `202` and writes
+  nothing, as §17.4 says.
+
+Accepted events, by `X-Gitlab-Event` with the body's `object_kind`
+agreeing (else `202`, ignored):
+
+| `X-Gitlab-Event` | `object_kind`, the action | What the hub does | Ticker item |
+|---|---|---|---|
+| `Merge Request Hook` | `merge_request`, `object_attributes.action` `merge` | reads the merge request `object_attributes.iid` through the probe; a merge into `default_branch` the probe observes is announced (§17.4), and every card whose report names it is read again (§6.6) | `merge` |
+| `Merge Request Hook` | `merge_request`, action `close` | reads it; the cards whose report names it are read again | none |
+| `Deployment Hook` | `deployment`, `status` `success` | reads the deployment `deployment_id` (`/deployments/{id}`) and announces what the read observes: `environment`, `sha`, `log_url` the deployment's job page as the API names it, else `null` | `deploy` |
+| any other: `Push Hook`, `Tag Push Hook`, `Pipeline Hook`, `Job Hook`, `Note Hook`, `Issue Hook`, other merge request actions, other deployment statuses | — | `202`, ignored, `last_result: ignored` | none |
+
+- A push to the default branch without a merge request writes no item,
+  as on GitHub (§17.2, §17.11); a fast-forward merge of a merge request
+  is announced as its merge by the scan.
+- GitLab's "Test" button sends a sample of the event chosen; a verified
+  one answers like that event, so the webhook view shows the delivery.
+- A body whose `project.web_url`, stored as §6.1 stores a URL, is not the
+  project's `repository.url` is `202` and ignored: a group webhook that
+  sends the events of other projects with the same secret triggers no
+  read.
+- `X-Gitlab-Event-UUID` is kept as `origin.delivery` when it fits §17.4's
+  rule (at most 64 letters, digits and `-`), on the merge that delivery
+  named only.
+- Pipeline and job events would carry the watches of §11.6; those stay
+  GitHub's in this draft **[G8]**, so the sweep alone reads a GitLab
+  project's checks.
+
+**Registering the webhook.** A human with `project:admin` creates the
+secret in the dashboard (`POST …/forge/webhook/secret`, answered once as
+`{secret, url}`), then in GitLab, under the project's Settings →
+Webhooks, adds `url` as the URL, the secret as its "Secret token", the
+triggers "Merge request events" and "Deployment events", and keeps SSL
+verification on. The dashboard's webhook view (§17.4, `GET …/webhook`)
+says the same per forge; it shows `last_result` `not_read` beside the
+three values of §17.4.
+
+**gitlab.com and a self-managed GitLab.** Both are read through the same
+API and the same rules. What differs: a self-managed host is read only
+once the operator lists it; it may sit on a private network **[G3]**; it
+may be an older GitLab, so the reads use only fields of API v4 and fall
+back where a field is newer (`detailed_merge_status`); its rate limit is
+its operator's, read from its headers where it sends them.
+
+**What stays GitHub's** **[G8]**: the GitHub App and its links, the
+instance token and the operator's namespaces (§11.4), issue links and the
+import (§6.14), the contract text on a card (§6.8), the logo and banner
+(§11.2), the Keep the Why reads (§11.3, §11.5), the watches (§11.6) and a
+human's forge avatar (§6.10). For those a GitLab project answers as today:
+`probe_not_configured` with `details.reason: forge_not_github`.
+
+**Errors, in sum.** `401 webhook_signature` (above); `409
+probe_not_configured` with `host_not_listed`, `no_grant`,
+`unconfirmed`, `token_rejected` or `repository_moved`;
+`probe_unavailable` for a read that fails, never with GitLab's own body
+or error text (§11.1); `invalid` (`token`: `rejected`, `too_broad`) and
+`409 secret_key_missing` on `PUT …/forge/token`; `400 invalid` for a
+verified body that is not a JSON object; `payload_too_large`,
+`rate_limited` and `request_timeout` as §17.4.
+
 ### 17.5 Who reads an item, and who is woken
 
 - **Reading.** A ticker event's audience holds `all` and the computed
@@ -31874,6 +32140,7 @@ written so that the other answer fits without a change of shape.
 | Others' `reasons` and subscriptions | visible to human owners and admins only; never to an agent, admin agents included |
 | A human's notification for a ticker item | none: decided 2026-10-26 (§17.10, §18.1) |
 | A cross-project ticker for humans (`GET /ticker`) | not specified |
+| Merges and deploys from GitLab | drafted in §17.4.1 (draft, not adopted, not built): the same items from a GitLab host the operator lists, open points G1 to G11 |
 
 ### 17.12 Events and audit
 
