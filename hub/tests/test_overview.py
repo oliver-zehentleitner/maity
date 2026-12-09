@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, forge, inbox
+from maity_hub import clock, forge, inbox, probe
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.board import importing
+from maity_hub.config import Settings
 from maity_hub.ids import new_id
 from maity_hub.routes.requests import _filtered
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_probe import READER, REPO, TOKEN, FakeGitHub
 from tests.test_tasks import task
+from tests.test_ticker_merges import enable, merged, project_id
+from tests.test_ticker_merges import github as github  # noqa: F401  (fixture)
 
 REPOSITORY = "https://github.com/oliver-zehentleitner/maity"
 ISSUE = f"{REPOSITORY}/issues/41"
@@ -30,6 +34,7 @@ NO_SETUP = {
     "maity_badge": False,
 }
 ZWSP = "​"
+OVERVIEW = "/projects/maintainer/maity/overview"
 
 
 @pytest.fixture
@@ -177,6 +182,123 @@ def test_the_overview_lists_the_latest_reports_newest_first(
     owner.delete(f"/projects/maintainer/maity/members/{agent.id}")
     again = owner.get("/projects/maintainer/maity/overview").json()["reports"]
     assert again[0]["reported_by"]["handle"] == shown["reported_by"]["handle"]
+
+
+# --- the ticker's merges beside the reports (tsk-f5fw4f4y3pqj) --------------------------------
+
+
+@pytest.fixture
+def settings(settings: Settings, request: pytest.FixtureRequest) -> Settings:
+    """The operator's forge token for the tests that let the probe observe merges."""
+    if "github" in request.fixturenames:
+        return replace(
+            settings, forge_github_token=TOKEN, forge_instance_namespaces=frozenset({"maintainer"})
+        )
+    return settings
+
+
+@pytest.fixture
+def merging(make_client: ClientFactory, migrated: Engine, github: FakeGitHub) -> flow.Human:
+    """A project on the probe's repository with the ticker switched on (§17.4)."""
+    human = flow.human(make_client, migrated)
+    flow.project(human, "maity", repository=REPO, setup=NO_SETUP)
+    enable(human)
+    return human
+
+
+def _announce(github: FakeGitHub, engine: Engine, number: int) -> None:
+    merged(github, number, [{"filename": "hub/a.py", "patch": ""}])
+    assert probe.announce_merges(engine, READER, project_id(engine)) == 1
+
+
+def _report_names(engine: Engine, owner: flow.Human, number: int) -> str:
+    """A card whose latest report names pull request `number`, found by the forge."""
+    card = task(owner)
+    report = {
+        "reported_by": owner.id,
+        "reported_at": clock.rfc3339(clock.now()),
+        "code": True,
+        "pr_status": "found",
+        "pr": {"number": number, "url": f"https://github.com/acme/maity/pull/{number}"},
+    }
+    with engine.begin() as conn:
+        conn.execute(update(t.card).where(t.card.c.id == card["id"]).values(report=report))
+    return str(card["id"])
+
+
+def test_the_overview_lists_the_merges_no_card_report_names(
+    merging: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """One merge the probe observed that no card reports, one a card report names: the first
+    is in `merges`, the second only in `reports` (the owner's ruling of 2026-12-09)."""
+    _announce(github, migrated, 7)
+    card = _report_names(migrated, merging, 8)
+    _announce(github, migrated, 8)
+    body = merging.get("/projects/maintainer/maity/overview").json()
+    assert [r["task"]["id"] for r in body["reports"]] == [card]
+    assert body["reports"][0]["pr"]["number"] == 8
+    [merge] = body["merges"]
+    listed = merging.get("/projects/maintainer/maity/ticker?type=merge").json()["items"]
+    assert [i["subject"]["id"] for i in listed] == ["8", "7"]
+    assert merge == listed[1]  # the listing's form, as the ticker serves it (§17.9)
+    assert merge["subject"] == {"type": "pull_request", "id": "7"}
+    assert merge["url"] == "https://github.com/acme/maity/pull/7"
+
+
+def test_the_merges_are_newest_first_under_the_reports_limit(
+    merging: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    for number in (11, 12, 13):
+        _announce(github, migrated, number)
+    _report_names(migrated, merging, 12)
+    merges = merging.get("/projects/maintainer/maity/overview").json()["merges"]
+    assert [m["subject"]["id"] for m in merges] == ["13", "11"]
+    # The limit counts what is listed, after the reported one is left out.
+    one = merging.get("/projects/maintainer/maity/overview?limit=1").json()
+    assert [m["subject"]["id"] for m in one["merges"]] == ["13"]
+    assert len(one["reports"]) == 1
+    # Only the reports listed count: one pushed out of `reports` by the limit leaves its
+    # merge in `merges`.
+    _report_names(migrated, merging, 98)
+    _report_names(migrated, merging, 99)
+    shown = merging.get("/projects/maintainer/maity/overview?limit=2").json()
+    assert [r["pr"]["number"] for r in shown["reports"]] == [99, 98]
+    assert [m["subject"]["id"] for m in shown["merges"]] == ["13", "12"]
+    three = merging.get("/projects/maintainer/maity/overview?limit=3").json()
+    assert [r["pr"]["number"] for r in three["reports"]] == [99, 98, 12]
+    assert [m["subject"]["id"] for m in three["merges"]] == ["13", "11"]
+
+
+def test_a_reader_who_may_not_read_a_merge_item_does_not_get_it_in_merges(
+    merging: flow.Human,
+    github: FakeGitHub,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """Who reads which item is the ticker's rule (§17.5, §8.2): an agent released from
+    isolation reads no event of its hidden window (§6.2), so its overview lists no merge
+    written then; a member beside it does."""
+    member = flow.agent(make_client, merging)
+    released = flow.agent(make_client, merging)
+    _announce(github, migrated, 21)
+    [item] = member.get("/projects/maintainer/maity/ticker").json()["items"]
+    window = [{"from_seq": item["seq"], "to_seq": item["seq"]}]
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == released.id)
+            .values(isolation_windows=window)
+        )
+    assert [m["subject"]["id"] for m in member.get(OVERVIEW).json()["merges"]] == ["21"]
+    assert released.get("/projects/maintainer/maity/ticker").json()["items"] == []
+    answer = released.get(OVERVIEW)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["merges"] == []
+
+
+def test_without_the_ticker_the_merges_are_empty(owner: flow.Human) -> None:
+    """The ticker is off by default (§17.11): no merge item, `merges` is there and empty."""
+    assert owner.get(OVERVIEW).json()["merges"] == []
 
 
 # --- the overview against the listing's own rule (tsk-ybc2ma72dzvq) ---------------------------

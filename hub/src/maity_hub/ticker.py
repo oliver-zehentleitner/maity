@@ -728,6 +728,24 @@ def listing(
     return [compact(v, mine.principal_id, page=page) for v in views], more
 
 
+def merges(conn: Connection, mine: Any, *, named: set[int], limit: int) -> list[dict[str, Any]]:
+    """The project overview's `merges` (§6.11): the newest `limit` merge items the caller may
+    read, in the listing's form, leaving out a merge whose pull request number is in `named`
+    (the PRs its card reports already show). Read and shaped as the listing reads them."""
+    rows: list[Any] = []
+    page = as_page(mine)
+    for row in _readable(conn, mine, before=None, after=None):
+        shown = _page_places(conn, row) if page else None
+        if not _keep(row, mine.principal_id, ["merge"], None, False, None, page=shown):
+            continue
+        if ((row.payload or {}).get("merge") or {}).get("pr") in named:
+            continue
+        rows.append(row)
+        if len(rows) == limit:
+            break
+    return [compact(v, mine.principal_id, page=page) for v in event_views(conn, rows, mine)]
+
+
 PACKET_ITEMS = 20
 
 

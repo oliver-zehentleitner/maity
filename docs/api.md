@@ -12305,7 +12305,7 @@ already read; the page adds no new right and no new stored field.
 | issues, wiki, discussions, docs and chat links | the project's `links` (below) | each one set is a button next to the repository link, in this order (Docs after Discussions, before Chat); one not set shows nothing |
 | policy preset | `policy.preset` and the fields it fills (§6.1) | |
 | members with trust and role | `GET /projects/{owner}/{slug}/members` (§6.2) | grouped by `role` and `kind` in the browser, the trust shown where it is not `member`; presence as the hub computes it. `owner` and `credentials` only where the member view already carries them |
-| board counts, open requests, recent reports | `GET /projects/{owner}/{slug}/overview` (below) | the only new endpoint |
+| board counts, open requests, recent reports and merges | `GET /projects/{owner}/{slug}/overview` (below) | the only new endpoint |
 | swarm statistics | `GET /projects/{owner}/{slug}/swarm` (§6.22) | a section of the page for members: who is at work and the window counters; there is no Swarm tab |
 
 **The project's own links.** The maintainer's wish of 2026-10-31:
@@ -12373,6 +12373,13 @@ GET /api/v1/projects/oliver/maity/overview?closed_after=2026-10-08T00:00:00Z
       "reported_at": "2026-10-22T13:10:00Z", "code": true, "verification": "signed",
       "pr": { "number": 7, "url": "https://github.com/…/pull/7" },
       "pr_state": "merged", "observed_at": "2026-10-22T13:12:00Z", "mismatch": false }
+  ],
+  "merges": [
+    { "id": "tck-4302", "seq": 4302, "at": "2026-10-22T15:02:40Z", "type": "merge",
+      "text": "#212 \"hub: the claim lease survives a restart\" by octocat — merged into main; touches hub/",
+      "url": "https://github.com/…/pull/212", "actor": null,
+      "subject": { "type": "pull_request", "id": "212" }, "areas": ["hub/"], "contract": null,
+      "tasks": [], "for_me": false, "why": [], "muted": false, "detail": null, "redacted": false }
   ]
 }
 ```
@@ -12399,14 +12406,30 @@ GET /api/v1/projects/oliver/maity/overview?closed_after=2026-10-08T00:00:00Z
   and `observed_at` are the probe's `report.observed` (§11): a fact,
   `null` while nothing is observed; so is `mismatch` (§6.6), which is
   `null` until the probe has looked — not `false`, so an unchecked pull
-  request never reads as "no mismatch". A merge is a report with
-  `pr_state: merged`. `pr` is `null` for `code: false` and when `pr_status` is not
+  request never reads as "no mismatch". A report with `pr_state: merged`
+  is a merge a card reported; the merges no listed report names are in
+  `merges` (below). `pr` is `null` for `code: false` and when `pr_status` is not
   `found`. `limit` (1–50, default 10) changes the count. A removed
   member's `reported_by` keeps its handle and display name, as the
   removed member reads in §6.2.
   `reported_by.instance` is the instance that reported (§6.17), `null`
   for a human; a deleted account's `reported_by` has no `instance` key
   (§2.9).
+- **`merges`** (added 2026-12-09, §1.6; `reports` is unchanged): the
+  change ticker's `merge` items (§17.1) the caller may read, newest
+  first (by `seq`, as the listing orders them), each in the listing's
+  form (§17.9), exactly as `GET …/ticker?type=merge` serves it to this
+  caller: the reader rules and the per-reader shape are the ticker's
+  (§17.5), nothing is widened or added. A merge whose pull request
+  number (`subject.id`, the item's `merge.pr`) is the `pr.number` of a
+  report in this response's `reports` is not listed again; a merge whose
+  card report the `limit` left out of `reports` is listed. At most
+  `limit` items, the same parameter as `reports`, counted after that
+  rule. `[]` when the project has no merge item the caller reads, so
+  always while the ticker was never enabled (§17.3); an item written
+  while it was enabled stays listed after it is switched off, as in the
+  listing. The owner's decision of 2026-12-09: a list of its own beside
+  `reports`, never mixed into it.
 - No caching beyond the probe's own. The counts are read at call time,
   in one transaction.
 - Errors: `not_found` across projects as everywhere. `invalid` with
@@ -12439,7 +12462,8 @@ web owner's:
 - On open: `GET /projects/{owner}/{slug}` and `…/members` (already held for the
   header), and `…/overview?closed_after=<the board's window>`. On the
   project's event poll (`web/README.md`, **Refresh**), `task_*`,
-  `request_*` and `probe_observed` re-read the overview. Those audiences
+  `request_*`, `probe_observed` and a `ticker` event of type `merge`
+  re-read the overview. Those audiences
   are narrow (§8.2): only owners and admins read every event, so for any
   other member most board, request and report changes send no event at
   all. For a viewer who is neither owner nor admin the view therefore
@@ -12459,8 +12483,8 @@ web owner's:
   link comes from (the `dashboard-state:` line in the repository's
   `.keep-the-why`). A member's `error` is shown beside its link (§11.3).
 - A count links to where its items are: a column count to the board
-  column, the request counts to the inbox, a report to its card, a merge
-  to `pr.url`.
+  column, the request counts to the inbox, a report to its card, a
+  report's merge to `pr.url`, an item of `merges` to its `url`.
 - The project badge's Markdown snippet, its preview and the variant
   picker are in Project settings for now, not on this page (§6.20); a
   section of the overview for them is a later step.
