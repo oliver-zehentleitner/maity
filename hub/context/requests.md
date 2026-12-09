@@ -408,6 +408,8 @@ The last check is not redundant with `_holds`: a role in `to` (or a role the ask
 
 Revisited on 2026-12-07 (card tsk-tj0w7gexsq3b) and it still holds: the seven checks are the same calls in the same order on both routes, but the routes differ in what runs around them (the relayed owner, which only an answer carries) and in where the holder test sits (before the first check on a forward, after the fourth on an answer), so sharing the checks in one helper was looked at again and declined. The refusal builders are shared instead (`errors.runner_owner_only`, `errors.action_needs_owner`), and `tests/test_request_answerer_checks.py` holds the two copies to each other, check by check and in their order.
 
+Changed on 2026-12-09 (card tsk-e8ftz4fqqada, the maintainer's decision req-mebqeep66nqe, option A): the relayed owner is no longer the answer's alone. A proxy forwards only with `on_behalf_of` an owner, as it answers, so `_refuse_unless_answerer` runs `_relayed_owner` at the place `answer` runs it, after `action_needs_owner` and before `humans_only`, with the same refusals (`proxy_relays_only`; `invalid` for `proxy_only`, `not_a_member`, `not_an_owner`), and returns the owner, whom the forward's step records as `on_behalf_of`. §2.3 says the proxy decides nothing itself, and choosing who answers is a decision. The holder test still sits first on a forward, so the rest of this entry stands.
+
 **Reason:** a forward is an answer's cousin: it moves the request to someone who then answers on the addressee's behalf. Whoever may not answer should not decide who does, and a demotion must end that at once, as it ends the answer.
 
 **Rejected alternatives:**
