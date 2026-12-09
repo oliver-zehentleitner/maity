@@ -430,9 +430,11 @@ crash and toward no cap. A reset time read from the pane holds for at
 most 24 hours; one it cannot read unambiguously falls back to the fixed
 backoff.
 
-How the nudge is checked was worked out in the pull request's review
-(A3262, A3263 and the review of 2026-12-06), not decided by the
-maintainer: the placement stays
+The timing of the check (when the nudge comes, how long the check runs,
+the renewals and the 24-hour bound) was worked out in the pull
+request's review (A3262, A3263, the review of 2026-12-06 and the third
+round's), not decided by the maintainer; what the check reads and its
+three outcomes he decided on 2026-12-09 (below): the placement stays
 `rate_limited` after the nudge until the runner has seen what it did,
 and the runner reports every outcome before the stored `until` passes
 (the reported `retry_at` is the end of the check, the nudge comes
@@ -462,6 +464,30 @@ means the normal hang check applies (no new limit, no crash, the session
 is kept). A stale or planted message holds an agent for at most one
 reset. Until then this continuation was the review's proposal, an
 exception to the three signs he had not seen.
+
+2026-12-09, the third review round (four P2 findings on the timing,
+fixed in the contract; the rule above is unchanged):
+- The check after the nudge lasts at most 60 minutes, so the cover span
+  is at most 61. `reply_within_minutes` may be 1440, and a cover span
+  that long pushed a capped nudge into the past and left no room for a
+  renewal before the 24-hour bound. An hour is ample for a woken harness
+  to show work or a new message. The rest of a longer reply window runs
+  under the own check after the hand-off, which counts the wake-up's
+  nudge as its own.
+- A paused or dormant agent is never nudged or renewed for. At the
+  nudge time, or during the check, the wake-up ends with `running` and
+  the session rests as §15.14 has it, consistent with the watch's rule
+  for a paused agent.
+- After a wake-up ends without a new message (an unchanged screen, a
+  renewal exit, the 24-hour exit, a pause), the limit line still on
+  screen is "seen" and no sign for a new `usage_limit_open` until the
+  harness writes it anew or works. Without this, the old line plus a
+  returning `not_listening` would open a second outage and a second
+  24-hour lease hold, defeating the one-reset bound.
+Rejected: keeping the check at the full `reply_within_minutes` with
+only the 24-hour cap (the arithmetic breaks near the 1440 maximum);
+renewing on through a pause (the rest someone ordered would keep cover
+running for an agent nobody may wake).
 
 **Reason:** such an agent cannot run `maity limit` once its provider
 refuses it, and the watch takes it for a hang: it nudges into the limit,

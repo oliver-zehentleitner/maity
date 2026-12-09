@@ -24709,8 +24709,9 @@ placement as `reported`; the history is the `placement_reported` events.
 One detail of a provider limit joins the table above once the hub takes
 it, adopted on 2026-12-05 and not built yet (§15.7.1, L5): `limit_open`
 with `rate_limited` (the harness is still open at its limit in an
-interactive session; the runner keeps it and nudges it once at
-`retry_at`). Until then it is a code outside the table, which the hub
+interactive session; the runner keeps it, nudges it once at the nudge
+time after the reset and checks the answer; `retry_at` is the end of
+that check, not the nudge). Until then it is a code outside the table, which the hub
 refuses, and a runner sends it only to a hub whose placements carry
 `session.limit_until` (§15.7.1, "Rollout").
 
@@ -25190,7 +25191,7 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   (below): the **nudge time** is the reset time read from the pane's
   limit message plus the margin above, else the time the
   `reset_unknown` backoff of §15.7 gives; `retry_at` is the nudge time
-  plus `reply_within_minutes` plus 60 seconds, the 24-hour cap applying
+  plus the cover span (below, at most 61 minutes), the 24-hour cap applying
   to that final `retry_at`, at most 24 hours after the report in hub
   time **[L6]**. The runner
   reads a reset time only when the message names its zone or offset
@@ -25220,17 +25221,28 @@ changes nothing about the diagnosis, since the reaction ends nothing.
 - **The wake-up.** For `detail: limit_open` the reported `retry_at` is
   the end of the wake-up, not its start. A report that schedules a
   nudge, the reaction above and a continuation below, forms it from the
-  nudge time: `retry_at` = nudge time +
-  `reply_within_minutes` (§15.14) + 60 seconds, the 24-hour cap
+  nudge time. The **check window** is the placement's
+  `reply_within_minutes` (§15.14), at most 60 minutes for this check,
+  and the **cover span** is the check window + 60 seconds, so at most 61
+  minutes: `retry_at` = nudge time + the cover span, the 24-hour cap
   applying to that sum (when the cap cuts it, the nudge time moves
-  earlier by the same amount). Call `reply_within_minutes` + 60 seconds
-  the **cover span**. A renewal schedules no new nudge and forms its
+  earlier by the same amount). The bound keeps the arithmetic sound
+  for every `reply_within_minutes` §15.14 allows (up to 1440): a cut
+  moves the nudge time at most 61 minutes earlier, so it stays at least
+  22 hours 59 minutes after the report and never in the past, and a
+  renewal (the cover span plus the reserve below, at most 63 minutes)
+  always fits before the 24-hour bound when the nudge time comes. An
+  hour is ample for a woken harness to show work or a new limit message;
+  a longer reply window would add nothing to that check and only eat the
+  24 hours. A `reply_within_minutes` above 60 is not cut for anything
+  else: what is left of it after the check window runs under the own
+  check (below, "An unchanged screen"). A renewal schedules no new nudge and forms its
   `retry_at` from the moment it is sent, by its own rule below. At the
   nudge time the runner nudges the session
   once, as the own check nudges (its fixed line, typed while nobody is
   attached). It does not report `running` at the nudge: the placement
   stays `rate_limited` while the runner checks what the nudge did, for
-  up to `reply_within_minutes`, so a check that starts on time ends at
+  up to the check window, so a check that starts on time ends at
   least 60 seconds before the stored `until`.
 - **Never a nudge the stored `until` cannot cover.** A renewal is a
   `rate_limited` report whose `retry_at` = now + the cover span + an
@@ -25251,7 +25263,9 @@ changes nothing about the diagnosis, since the reaction ends nothing.
      the stored `until` passed, it nudges nothing for this limit: it
      reports `running` (when the `until` already passed, the gap below
      has happened anyway), and the own check and the watch apply as
-     usual, never while someone is attached (§15.14).
+     usual, never while someone is attached (§15.14), the limit line on
+     screen counting as seen (below, "After a wake-up without a new
+     message").
 
   So each nudge has at most two renewals before it, and the renewals
   cannot repeat without end. A renewal that would not fit before the
@@ -25300,6 +25314,21 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   client leaves; 10 minutes 30 seconds are left, less than the cover
   span, so the runner renews (to 12:15:30) and checks again before it
   nudges.
+- **A paused or dormant agent.** §15.14's rule holds here too: while
+  `session.paused` or `session.dormant` is `true` at the runner's last
+  read, it types no nudge and sends no renewal, since someone decided
+  the agent should rest. Before the nudge time a pause changes nothing,
+  as the runner types nothing then anyway. When either is `true` at the
+  nudge time, at a detach, or at any moment of the check after a nudge
+  already typed, the runner ends the wake-up for this limit: it reports
+  `running` at once, before the stored `until` (at the nudge time the
+  cover span is still left), which ends the runner's limit, its outage
+  and its cover as any `running` report does. The session is kept and
+  rests as §15.14 has a paused or dormant agent rest: nothing is
+  diagnosed, nudged or ended. Once both are `false` again, the own check
+  and the watch apply as usual, with the limit line still on screen
+  seen (below, "After a wake-up without a new message"). A pause lifted
+  before the nudge time leaves the wake-up as it was.
 - **The 24-hour bound.** No renewal reports a `retry_at` more than 24
   hours after the report that set the nudge time (the first
   `limit_open` report, or the continuation that set a new one). When
@@ -25310,7 +25339,8 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   24-hour bound on a declared limit's hold intends. The session stays
   as it is; while someone is attached the own check never ends it
   (§15.14), and once nobody is, the own check and the watch apply as
-  usual.
+  usual, the limit line on screen counting as seen (below, "After a
+  wake-up without a new message").
 - **What the check reads: two signs and a changed screen.** The first
   detection of the limit needs all three signs together (above). After
   the nudge, two signs and a screen that has changed since the nudge are
@@ -25343,15 +25373,40 @@ changes nothing about the diagnosis, since the reaction ends nothing.
     line included. This is no new limit, so it ends `usage_limit_open`:
     the runner reports `running` by the end of the check, before the
     stored `until`. The check itself counts no crash and ends nothing;
-    the session is kept, and the normal hang check takes it from there:
-    the own check (§15.14) applies as after an unanswered nudge, and an
-    end it makes is its own (`hung`/`idle`, counted toward `crash_cap`
+    the session is kept, live, and the normal hang check takes it from
+    there: the own check (§15.14) counts the wake-up's nudge as its own
+    nudge, typed at the nudge time and unanswered so far, and its reply
+    time, the full `reply_within_minutes`, runs from that nudge. With
+    a reply window of at most 60 minutes it has run out at the hand-off;
+    with a longer one the rest runs under the own check, and an answer
+    in it (a pane change or a process) counts as for any nudge. At its
+    end the own check ends the session as after any unanswered nudge,
+    and that end is its own (`hung`/`idle`, counted toward `crash_cap`
     as its ends are).
+- **After a wake-up without a new message.** When a wake-up ends with
+  `running` for any reason but "It works again" (an unchanged screen,
+  step 3's exit, the 24-hour bound's exit, a pause or dormancy), the
+  limit line on screen at that moment is **seen**. While it is still
+  the one visible, it is no sign: its pane match does not count for
+  `usage_limit_open`, so once §5.3 stops suppressing `not_listening`
+  (the member is `available` again) and the watch's grace has passed,
+  the diagnosis takes the next cause that fits (`not_waiting` for an
+  idle harness) and the own check and the watch treat the session as
+  any hang. Someone attached changes nothing about this. The line
+  counts again only once the harness has written the signature's whole
+  line anew after that moment, or once work has been seen below the
+  harness since (`below: waiting` or `working`); a match after that is
+  a first detection again and needs all three signs. So a stale or
+  planted line, or one the harness wrote once, starts at most one
+  `usage_limit_open`, with one outage and one lease extension, however
+  long it stays visible; the rule that a message still on screen after
+  the wake-up is not read for a reset time again (above, "The
+  reaction") does not by itself prevent a new diagnosis, this one does.
 - **Counting.** `usage_limit_open` and its continuations are never
   turned into `failed`/`hung` by the cap and count toward neither
   `auto_restarts`, `crash_count` nor the own check's `crash_cap`; the
-  nudge at `retry_at` is not a `not_waiting` nudge and does not use up
-  an episode's one nudge. An end after an unchanged screen (above) is
+  wake-up's nudge (at the nudge time, before `retry_at`) is not a
+  `not_waiting` nudge and does not use up an episode's one nudge. An end after an unchanged screen (above) is
   the own check's and counts as its ends do.
 - **Capacity** as for `rate_limited` (§15.7): the placement keeps its
   slot; its process still runs.
@@ -25366,7 +25421,8 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   early (above, "While limited"), and at the wake-up a screen without a
   limit line written anew after the nudge is an unchanged screen, never
   a new limit, so a stale or planted message holds an agent for at most
-  one reset (req-tq7xacrb96z7, 2026-12-09 15:46Z), and a hung harness
+  one reset (req-tq7xacrb96z7, 2026-12-09 15:46Z) and afterwards counts
+  as seen ("After a wake-up without a new message"), and a hung harness
   under it reaches the own check's end. A pane-read
   reset time is capped at 24 hours rather than 7 days for that reason
   **[L6]**. The maintainer chose this narrowing on
@@ -25441,7 +25497,8 @@ shows "Limit until <until>"; a human and every other agent limit keep
 
 **Errors and fields.** Once the hub takes them, §15.7's `detail` table
 gains `limit_open` (`rate_limited`: the harness is still open at its
-limit; the runner nudges it at `retry_at`), §15.7's closed `cause` table
+limit; the runner nudges it at the nudge time and checks the answer
+until `retry_at`), §15.7's closed `cause` table
 gains `usage_limit_open`, and §15.14's diagnosis and reaction table
 gain it too; until then both are codes outside the tables, which the
 hub refuses (the notes below each table in §15.7). **Rollout:** the hub
@@ -26789,7 +26846,8 @@ cause.
   Adopted on 2026-12-05, not built yet (§15.7.1, L5): `usage_limit_open`
   comes after `login_invalid` and before `usage_limit`, when the pane
   match `usage_limit`, the trigger `not_listening` and `below: idle`
-  hold together while the harness still runs; it reports `rate_limited`,
+  hold together while the harness still runs (a limit line §15.7.1 has
+  marked seen after a wake-up is no match for it); it reports `rate_limited`,
   `detail: limit_open`, ends nothing, and is never counted toward a cap.
   While the placement is so limited, and while `session.limit_until`
   lies in the future, the watch and the own check rest for it as for a
