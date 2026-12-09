@@ -4388,6 +4388,7 @@ window.MAITY_FIXTURES = {
         "CHANGELOG has a section for this version",
         "live version equals the tag"
       ],
+      "repository_forge": null,
       "restricted_access": null,
       "ticker": {
         "contract_files": [
@@ -8058,6 +8059,7 @@ window.MAITY_FIXTURES = {
         "CHANGELOG has a section for this version",
         "live version equals the tag"
       ],
+      "repository_forge": null,
       "restricted_access": null
     },
     "setup": {
