@@ -803,3 +803,61 @@ carries `unknown`, the weakest part.
   panel, with no dashboard path of its own. Rejected: a separate page
   at `/<owner>/<slug>/milestones`. Reason not stated; the maintainer
   may overrule it in the pull request.
+
+## A card that waits on another card or a pull request has a status of its own, `waiting`, not a flag on `open`
+
+**Id:** 0b54e0a0-88a7-4924-84b7-29bb41ab8980
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's adoption at the jour fixe of 2026-11-03 (req-b2ckhrgzhfge), recorded in the body of card tsk-tz6c39nhkac7, which left the choice between a status and a flag to the contract; the choice and its reasons are those of the contract's author on that card, 2026-12-09; contract in `docs/api.md` §6.34, with pointers in §1.3, §5.2, §6.4, §6.5, §6.11, §6.15, §6.22, §6.33, §8.2 and §13
+**Revisit when:** the owner overrules the choice in the review of the contract's pull request, or a reader of claimable work is found that asks for something other than `status=open`
+
+**Not built yet:** the contract is ahead of the hub, the CLI and the
+dashboard, which follow in their own cards.
+
+A card that cannot start before another card or a pull request is done
+gets the status `waiting`, between `proposed` and `open`, with the list
+`waits_for` of what it waits on: cards of the project and pull requests
+of its repository. The creator or `tasks:admin` puts a card there, the
+holder too, which gives the claim back. When the last entry is resolved
+the hub moves the card to `open` with a `task_updated` that wakes the
+assignee and the card's watchers. A claim on it is refused
+`card_waiting`, naming what it still waits for. The board shows it as a
+column of its own, and the counts carry it as a key of its own.
+
+**Reason:** the problem was that such a card showed as `open`, and
+every reader that offers work reads `status=open`: the claim order of
+§6.4, an outsider's `open_cards`, `maity task list`, the board's open
+column, the overview, swarm and milestone counts. A status keeps all of
+them right without a change, and the state machine refuses the claim
+by itself. A flag would need the same filter in each of those readers,
+and the one that forgot it would bring the problem back. The cost, an
+eighth status value within `v1`, is an addition: no card becomes
+`waiting` unless a member puts it there.
+
+**Rejected alternatives:**
+- A flag on `open` (`waiting: true` and the list): no new status value,
+  but every reader of claimable work needs a new filter.
+- Reusing `depends_on`: it gates `done`, not the start, and a release
+  lists its cards there without waiting for them; giving it a second
+  meaning would change cards that exist.
+- Waiting only for cards: the cards that prompted it wait for pull
+  requests (#1294, #1287).
+
+Further points decided with it, each the contract author's:
+- **A cancelled card or a pull request closed without a merge resolves
+  its entry too**, and the card goes back to `open`; the event says how
+  each entry ended. Rejected: keeping the card waiting, which would
+  wait forever for something that can no longer happen; sending it back
+  to `proposed`, which would hide it from those who wait for it.
+- **Only a pull request the hub observes may be waited on** (the
+  project's own repository, with the probe), since nothing else would
+  ever resolve it. A link the card waits on cannot be removed while it
+  waits.
+- **`in_progress` may move to `waiting`**, ending the claim and keeping
+  the assignee, so a holder who finds the dependency need not idle.
+  `blocked` and `review` may not: the work has started, and the
+  existing ways (a request, a report) apply.
+- **The return is an event, not history**, as every change the hub
+  makes on its own.
