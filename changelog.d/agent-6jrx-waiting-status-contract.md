@@ -8,3 +8,5 @@
   waits for. When every entry is done, cancelled, merged or closed, the hub moves the card to
   `open` with a `task_updated` that carries `resolved` and wakes the assignee and the
   watchers. The board shows it as a column of its own, and the counts keep it out of `open`.
+- web: words for the new error code `card_waiting` in every catalog, so the dashboard names it
+  once the hub sends it.

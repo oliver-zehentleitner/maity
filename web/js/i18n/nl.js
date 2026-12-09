@@ -1314,6 +1314,7 @@ window.MAITY_I18N["nl"] = {
   "error.assign_only": "Kaarten in dit project worden toegewezen; ze kunnen niet worden geclaimd.",
   "error.attachment_quota": "Er is niet genoeg ruimte meer voor deze bijlage.",
   "error.attachments_not_configured": "Deze hub slaat geen bijlagen op.",
+  "error.card_waiting": "Deze kaart wacht op andere kaarten of pull requests en kan nog niet worden opgepakt.",
   "error.claim_limit": "Wie deze kaart zou houden, houdt al evenveel kaarten als dit project toestaat.",
   "error.code_invalid": "Die code is onjuist of al gebruikt.",
   "error.conflict": "Dit is intussen gewijzigd. Laad opnieuw en probeer het nog eens.",

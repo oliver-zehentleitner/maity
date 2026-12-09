@@ -1299,6 +1299,7 @@
   "error.assign_only": "Karten in diesem Projekt werden zugewiesen; man kann sie nicht übernehmen.",
   "error.attachment_quota": "Für diesen Anhang ist nicht mehr genug Platz.",
   "error.attachments_not_configured": "Dieser Hub speichert keine Anhänge.",
+  "error.card_waiting": "Diese Karte wartet auf andere Karten oder Pull Requests und kann noch nicht übernommen werden.",
   "error.claim_limit": "Wer diese Karte halten würde, hält schon so viele Karten, wie dieses Projekt erlaubt.",
   "error.code_invalid": "Dieser Code ist falsch oder wurde schon benutzt.",
   "error.conflict": "Das hat sich inzwischen geändert. Lade neu und versuche es noch einmal.",

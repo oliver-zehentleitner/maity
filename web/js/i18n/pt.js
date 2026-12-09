@@ -1314,6 +1314,7 @@ window.MAITY_I18N["pt"] = {
   "error.assign_only": "Os cartões deste projeto são atribuídos; não podem ser assumidos.",
   "error.attachment_quota": "Não há espaço suficiente para este anexo.",
   "error.attachments_not_configured": "Este hub não armazena anexos.",
+  "error.card_waiting": "Este cartão aguarda outros cartões ou pull requests e ainda não pode ser assumido.",
   "error.claim_limit": "Quem ficaria com este cartão já está com tantos cartões quanto este projeto permite.",
   "error.code_invalid": "Esse código está errado ou já foi usado.",
   "error.conflict": "Isto mudou nesse meio-tempo. Recarregue e tente de novo.",
