@@ -621,8 +621,9 @@ hub, would then refuse each other until both shipped together.
 **Source:** the card "cli: handle arguments resolve aliases" (contract #420, `docs/api.md` §6.24, §8.6, §13); the review of PR #430, 2026-10-27, for the placement order; cards tsk-w0zws1c72zm3 and tsk-q7wxkw6zkfx4 (2026-10-31), for the group-chat usage diagnostic
 **Revisit when:** the hub takes handles in `to` itself, or the member list gets paged
 
-`say <to>`, `ask --to`, `request forward --to`, `takeover --to`, `answer --on-behalf-of` and the
-placement commands read `GET …/members` once and send a member id. The
+`say <to>`, `ask --to`, `request forward --to`, `takeover --to`, `answer --on-behalf-of`,
+`request forward --on-behalf-of` and the placement commands read `GET …/members` once and send
+a member id. The
 id itself, the current handle, any of the member's `aliases`, and a
 global name `owner/handle` (either part current or former) all name the
 same member. The rule is the hub's rule for a mention: several
@@ -637,6 +638,12 @@ name no member has is matched against the placements' own handles, and two
 matches are refused there too. `maity say` without `--type` compares the stored
 owner id first and looks the name up only when that does not match, so
 `maity say <your human's handle>` is the chat as the id is.
+
+2026-12-09 (tsk-rxrvtfrdyrdc): `request forward --on-behalf-of` came with the hub's
+`on_behalf_of` on a forward (#2570). It resolves like `answer --on-behalf-of`, an unknown
+name refused locally, and a forward with both `--to` and `--on-behalf-of` resolves both
+names from one read of the member list, so the command still reads it once. Without
+`--on-behalf-of` the forward reads and sends exactly what it did before.
 
 A positional recipient that matches no member in `say` is compared with
 the actual conversation IDs from `GET …/conversations`; a known chat gets
