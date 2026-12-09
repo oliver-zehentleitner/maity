@@ -127,8 +127,12 @@ def test_presence_is_computed_from_the_last_call(
     assert (
         owner.get(f"/projects/maintainer/maity/members/{agent.id}").json()["presence"] == "offline"
     )  # no session
-    agent.resume()
+    # The clock stands still from before the resume, so the last use it stores is `start`
+    # itself: read after it on the real clock, a slow machine's second between the two
+    # turned 179 s into 180 s and more (tsk-y3jwc49858hj).
     start = clock.now()
+    clock.set_source(lambda: start)
+    agent.resume()
     # An instance's last use is written at most once a minute, so its presence counts from
     # the latest call the stored time may stand for, 60 s after it (§2.4, §5.3).
     steps = ((60, "online"), (179, "online"), (181, "away"), (2 * 3600 + 61, "offline"))
