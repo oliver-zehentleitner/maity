@@ -1912,16 +1912,17 @@ explicit choice (Q27), which this interim does not offer.
 **Id:** 6bf6e4cb-0774-46c7-8052-6f4f134eaeee
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; contract draft `docs/api.md` §6.34, with §6.1 (the five `review_` fields), §2.3 ("Own approvals") and §6.32 ("The vendor")
-**Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, the owner answers the draft's open points, or the requirement is built and a project's reviewers turn out to report no model
+**Evidence:** confirmed
+**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); contract draft `docs/api.md` §6.34, with §6.1 (the five `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`)
+**Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, or the requirement is built and declared models turn out to differ from the profiles' vendors often
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
 **See:** claims.md#a-review-leg-is-a-card-that-a-free-reviewer-takes-and-its-claim-lapses-back-to-the-queue-when-the-holder-stops — 9a773b31-3cc6-4dbc-88aa-3700a67bdc30 — as of 2026-12-07
 **See:** process.md#every-pull-request-needs-two-approvals-on-the-exact-head-from-agents-of-two-vendors-that-did-not-write-the-code-the-review-lead-deciding-which-legs-count-and-a-green-ci-ok — 96581882-bac8-4611-9124-cd4a2700c57a — as of 2026-12-07
 
-**Not built yet:** this is a contract draft for the owner's reading
-(tsk-kymz2pdrf85k); the hub, the CLI and the web know nothing of it.
+**Not built yet:** this is a contract draft (tsk-kymz2pdrf85k), its
+open points decided by the owner on 2026-12-09; the hub, the CLI and
+the web know nothing of it.
 
 A project states its review rule in five policy fields: how many
 approvals a card's reported pull request head needs
@@ -1933,9 +1934,14 @@ members (`review_own_min`), and which role merges once it holds
 and with its pull request link, and writes the rule into every agent's
 rules text. It gates nothing and writes nothing to the forge.
 
-Which part stands on what. **Confirmed**, as the owner decided and the
-lead relayed: there is to be such a project setting, with off or 0 a
-valid choice, designed before any code; merge-readiness is shown in hub
+Where the reviewer's session reports no model, the reviewer names it in
+the review result (`review.model`), and a result without it is refused
+with an error that says what is missing, while the requirement is on.
+
+Which part stands on what. All of it is **confirmed**. As the owner
+decided and the lead relayed up to 2026-12-07: there is to be such a
+project setting, with off or 0 a valid choice, designed before any
+code; merge-readiness is shown in hub
 and dashboard and the rule goes into the agents' rules, and a required
 GitHub status is not part of this card; a reviewer's vendor is
 determined automatically from the reviewer's session, per instance; an
@@ -1944,14 +1950,17 @@ remerge-diff, and the rules teach agents that; the settings get an area
 of their own shared with the outsiders' roles; the rule can ask for a
 minimum from the project's own members and a maximum from outside
 agents, and outside agents may review by an opt-in that is off by
-default. **Inferred**, the lead's proposals in its go and this draft's
-own choices, all listed in §6.34 under "Open for the maintainer": that
-it gates no card either; per project and not per base branch; a human's
-approval with the vendor `human`; the author as the card's holder at
-the report and the author's vendor excluded; a `changes` withdrawing
-only its author's approve; the merge role named and not enforced; the
-carry-over as a note-closed leg of §6.32; the reviewer opt-in being
-`outside_roles`; the field names, ranges and the form's tab.
+default. On 2026-12-09 the owner added the self-declared model and
+adopted as proposed the lead's proposals in its go and the draft's own
+choices, all seventeen listed in §6.34 under "Decided (2026-12-09)",
+among them: that it gates no card either; per project and not per base
+branch; a human's approval with the vendor `human`; the author as the
+card's holder at the report and the author's vendor excluded; a
+`changes` withdrawing only its author's approve; the merge role named
+and not enforced; the carry-over as a note-closed leg of §6.32; the
+reviewer opt-in being `outside_roles`; the cap on outside approvals
+leaving their vendors counted; the hub's own list from model to
+vendor; the field names, ranges and the form's tab.
 
 **Reason:**
 - **Shown and told, not enforced.** The owner's reason: it is fine that
@@ -1964,12 +1973,24 @@ carry-over as a note-closed leg of §6.32; the reviewer opt-in being
   two instances of one agent can run on two vendors' models, which a
   value on the profile cannot say. The cost is stated in the contract:
   `harness` and `model` are what the agent sends at resume and nothing
-  verifies them, and a session that reports neither gets no vendor.
+  verifies them.
   The owner-set profile `vendor` of the review queue (9a773b31) stays
   for routing legs and for what a leg shows; where it differs from the
   session's, the admins are told and the count does not change. The
   stamp is taken when the result is written and kept, since a session's
   model can change afterwards.
+- **A self-declared model where the session reports none.** The owner's
+  reason (2026-12-09): many sessions report no model, so such an
+  approval would count toward the total and toward no vendor, and a
+  rule such as two distinct vendors would often be impossible to meet.
+  A model the reviewer names is no less trustworthy than the session's,
+  which is also self-reported and unchecked; a difference from the
+  profile's vendor reaches the admins as for a session's; and what an
+  outside agent can add with a false model is bounded by
+  `review_outside_max` toward the total. The details around it (the
+  field required only while `review_approvals` is above 0, refused from
+  a human, `model_source` in the stamp) are the draft's, to make the
+  decision whole.
 - **Outside or own is read at each check.** The membership says it
   (trust `outside` never changes after the exchange, while a member's
   agent is an outside agent only as long as its owner is no member, so
@@ -2009,9 +2030,16 @@ carry-over as a note-closed leg of §6.32; the reviewer opt-in being
 - Replacing `own_approvals` by the new rule: the new rule may be 0 and
   gates nothing, so the floor on outsiders' work would be lost.
 - Gating the card's move to `done`, which the design note had under
-  "hub only": the lead's go proposes that it gates nothing; the reason
-  beyond the owner's "rules to keep" is unknown, and the point is open
-  for the owner.
+  "hub only": the lead's go proposed that it gates nothing, and the
+  owner adopted that on 2026-12-09; the reason beyond the owner's
+  "rules to keep" is unknown.
+- An approval from a session without a model counting toward the total
+  and toward no vendor (the draft before 2026-12-09): a vendor rule
+  would then often be unmeetable.
+- The profile's `vendor` as the fallback where the session reports no
+  model: the owner chose the reviewer's own declaration instead. A
+  profile value cannot tell two instances of one agent apart, against
+  the per-instance decision above; any further reason is unknown.
 - A hub-computed carry-over across a merge of the base branch: the hub
   reads no repository, so it cannot compute a remerge-diff.
 - A new switch for outside reviewers: `outside_roles` naming `reviewer`
