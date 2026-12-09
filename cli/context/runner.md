@@ -9809,3 +9809,164 @@ The lead's answers to the plan's questions (seq 297642), with their reasons:
 - Stopping a running agent when the flag arrives: the start that sets the
   flag is nearly always the one now running; the runner acts at its next
   exit.
+
+## The supervised loop's pump writes to the pane blocking and in order, and the turn joins it with no timeout
+
+**Id:** 3ef9fa6b-793a-493d-b378-9598118db4f7
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy (placement health, runner part 1a), PR 2544: its PR body (the pump, "When the pump ends", round 3, "Limits"); the review of the round-1 head on the timed join (seq 295638); the review of the round-2 head on the reopened pane descriptor (seq 295755), the round-3 proposal and the lead's ruling on it (seq 295759); `cli/src/maity/runner/loop.py` (`_pump`, `_watched`, `_run_reaped`); `test_a_paused_pane_holds_the_turn_and_then_gets_every_byte_in_order`, `test_redirected_stdout_without_procfs_gets_every_byte_and_the_loops_lines_after` and `test_no_pump_of_a_turn_outlasts_it` in `cli/tests/test_health_activity.py`
+**See:** runner.md — 1ff24eba-f6fb-4a38-b7e4-3e23406b8c84 — as of 2026-12-09
+**Revisit when:** a stalled pane is seen to hold a supervised placement's turns in practice; the runner is to run on Windows, where the pump is not joined; the loop parses the harness's output again (entry a029f448)
+
+For a supervised run's activity (docs/api.md §15.14), each turn's
+stdout and stderr go through a pipe. A thread of the loop, the pump,
+passes each chunk on as it comes, a line not yet ended included, and
+notes it as activity without reading its content. It writes to the
+loop's own inherited stdout (`sys.stdout.buffer`), blocking, with a
+flush after each chunk, the way the harness wrote to the pane before
+its output went through the loop. So nothing is lost or reordered, no
+procfs is needed, and the loop's own next line follows the harness's
+output on the same stream. Once the harness has exited (a reaped turn,
+or one past its bound, has its process group ended first), the turn
+sets the pump's stop event and, on POSIX, joins it with no timeout. The
+pump passes on whatever is ready and ends at the end of the pipe, or at
+the first zero-timeout `select` after the stop that finds nothing; only
+then does the turn return.
+
+**Accepted:** a pane that takes nothing stalls the turn until it takes
+output again: the pump waits in its write, the pipe fills, and the
+harness waits in its own write. That was the behaviour before PR 2544,
+when the harness wrote to the pane directly. A grandchild that keeps
+writing without a pause holds the turn for as long as it writes (on the
+plain path only: a reaped turn's group is ended before the join). A
+quiet grandchild that holds the pipe open does not; its later writes
+reach nothing. On Windows, where `select` takes no pipes, the pump ends
+only at the end of its pipe and is not joined.
+
+**Reason:** waiting for the pump is no regression, since it is exactly
+the old behaviour. No byte is lost or reordered, and nothing of the turn
+runs after it returns, which closes the earlier finding of a pump alive
+past its turn without a new mechanism. The activity keeps counting while
+the pump passes output on, which is right, because that output is real.
+Each new pane mechanism tried before had brought a new failure class.
+
+**Rejected alternatives:**
+- A timed join, 1 s after the harness's exit (the round-1 form): a pump
+  blocked in a pane write outlived the join, and could pass output on
+  and record activity after the turn had returned.
+- A pane descriptor of the pump's own, opened anew without blocking (the
+  pane's terminal by name, or the same pipe through `/proc`), holding up
+  to 256 KiB and dropping the rest (the round-2 form): a pane that only
+  stalled for a while lost output (a reader that resumed before the exit
+  got 327,685 of 1,048,581 bytes); without procfs a redirected stdout got
+  nothing; and a regular file reopened with its own offset let the
+  loop's next line overwrite the harness's output.
+- A per-turn stop flag with the turn not joining a pump stuck in a
+  write, at most the chunk in flight finishing late: it would either drop
+  the bytes not yet read or still pass output on after the turn.
+- Keeping the non-blocking descriptor, with an unbounded queue held until
+  the turn ends and a fallback without procfs: offered beside the stop
+  flag as more code and more edges; the ruling chose the joined pump and
+  gave no reason of its own against it.
+
+## The tool backstop left the first runner health PR and comes back only with a harness whose tool events are verified
+
+**Id:** a029f448-fa0c-4df0-8555-ceb9e2b9217c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy, PR 2544: the two reviews of its first head and the lead's fix order (seq 295527), the proposal of the smaller shape (seq 295539) and the lead's ruling (seq 295541); the PR body ("Later", "Limits"); docs/api.md §15.7 (a reason is recognised only on a signal verified on a real run of that harness and version) and §15.14 (the tool backstop)
+**See:** runner.md — 3ef9fa6b-793a-493d-b378-9598118db4f7 — as of 2026-12-09
+**Revisit when:** a harness's tool events are captured from a real run of a version the runners use, so the backstop can come back on the record below
+
+The contract lets the runner end a supervised run by itself when one
+tool call has been open past `tool_call_max_minutes` (`hung`, `detail:
+tool`). The runner does not build that. The loop parses none of the
+harness's output, has no exit code for a tool end, and the supervisor
+has no `hung`/`tool` mapping; an exit 27 of a turn is an ordinary exit,
+retried and counted. Silence with no tool call open is the hub's check-in
+and nudge, not the runner's.
+
+**Reason:** the table of each harness's tool events was empty, because
+no harness's tool events had been verified on a real run, so the
+backstop could not fire anywhere. As built in the first head it was dead
+code that carried most of the first review round's findings: a child's
+own exit 27 taken as `hung`/`tool` (in the loop and at the interactive
+boundary), overlapping calls inheriting an earlier call's start, a
+deeply nested line stopping the pump, tool children left behind, and a
+separate event buffer. Taking it out removed those failure classes with
+no change of behaviour on any harness.
+
+**Re-entry conditions** (the lead's ruling): the backstop comes back in
+the PR that verifies the first harness's tool events, built on this
+record:
+- recognition only from a captured real run of that harness and version;
+- parsing only for a harness whose table is not empty, in a bounded line
+  buffer apart from the chunks for the pane, every parse error caught and
+  counted only as activity;
+- each open call keeps its own start time;
+- the loop's own record of a tool end: an internal sentinel no child
+  exit code can equal, and `ended: "tool"` in the activity file; the
+  supervisor classifies `hung`/`tool` only with both, never on an
+  interactive placement;
+- TERM, then KILL after the grace, to the turn's own process group;
+- `hung_exits` starts over on any rise of `waits`, for every hub; the
+  bound is `tool_call_max_minutes`, 120 by default.
+
+**Rejected alternative:** keeping the backstop in the same PR on that
+strict record (about 150 more lines). The ruling took the smaller shape
+and gave no further reason than the one above.
+
+## The runner reads `activity.json` as untrusted and holds a `waiting` until the hub has settled it
+
+**Id:** 1ff24eba-f6fb-4a38-b7e4-3e23406b8c84
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy, PR 2544: the lead's fix order on the two reviews of the first head (seq 295527); the review of the round-1 head and the lead's go (seq 295638, 295676); the review of the round-2 head on the queued `open`'s time (seq 295755); the PR body ("Untrusted file", "Run transitions", rounds 1 to 3); `supervisor.py` (`_activity_read`, `_agent_json`, `_activity`, `_pend`, `_clear_agent_file`, `Record.waiting_taken`, `run_next`, `run_next_at`, `activity_stale`), `loop.py` (`Activity.write`, `Activity.state`); tests in `cli/tests/test_health_activity.py`
+**See:** runner.md — 3ef9fa6b-793a-493d-b378-9598118db4f7 — as of 2026-12-09
+**Revisit when:** the activity file moves out of the agents' reach; the hub opens runs (§15.15) and the runner reads the opened run instead of its own settled report; the loop writes a `run` value other than `open` and `waiting`
+
+The loop writes `activity.json` in the agent's directory with exactly
+`run` (`open` or `waiting`), `last_activity_at` and `waits`, the count
+of breaks between runs. The supervisor reads it at most every 30 s.
+
+**The trust rule.** The file is on the agents' side, and the agent can
+write it. It is read the way `limit.json` is: a regular file only, never
+through a link, at most 512 bytes, with JSON `NaN` and `Infinity`
+refused. It is taken only with exactly its three fields, each valid:
+`waits` an integer from 0 to 2^31-1, `last_activity_at` null or a finite
+time from 2020 on, clamped to now; anything else is ignored as a whole.
+Each placement's report is built on its own, so one that raises is
+logged and skipped while the others go out. The loop writes the file
+through `mkstemp` in the same folder and then `os.replace`. Each start
+removes the earlier run's file; when that fails, one line is logged and
+nothing from the file is taken for that run.
+
+**The held `waiting`.** The hub takes an `open` after a `waiting` as a new
+run (§15.7). So a `waiting` stays the reported `run` until the hub has
+settled a report of it, taken or refused for good; a report that met no
+answer is sent again. What the loop says meanwhile is queued with its
+own time and follows. A wait shorter than the read interval shows as a
+rise of `waits` while `run` read `open` at both reads, and is reported
+as `waiting` and then `open` the same way.
+
+**Reason:** a bad time in one file (`NaN`, `-Infinity`, `-1e20`) raised
+while the shared report batch was built and stopped every placement's
+reports; a fixed temp path was written through a planted link; and a
+stale file from the earlier run was read after a start. For the runs,
+the hub can only see a boundary it is told about: a wait between two
+reads was lost, and a `waiting` whose report failed, replaced by the
+next `open`, showed the hub `open` twice.
+
+**Rejected alternatives:**
+- Sampling `run` at each read alone (the first head): a short wait
+  between two reads was lost, and the hub kept the old run.
+- Letting the newest read replace a `waiting` not yet settled (round 1):
+  a failed `waiting` report lost the run boundary.
+- Queuing only the run's name (round 2): the queued `open` carried the
+  `waiting`'s time, 30 s behind the `open` already read.
+- Starting without checking that the earlier file was removed (round 1):
+  a start could read the prior run's file.

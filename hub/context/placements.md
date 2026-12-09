@@ -1181,14 +1181,14 @@ and reaches nothing.
   undefined, since the report comes with a runner credential, not a
   member's; replaced by the rule above (A2497).
 
-## Flapping counts restarts in a table of its own, and a clearing starts a new window
+## Flapping counts restarts in a table of its own, a clearing starts a new window, an agent below trust admin or owner is refused, and the owner is asked while the placement is to run
 
 **Id:** c3f1a7d2-6b84-4e19-9a5c-2d7f80b4e631
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-z23zf1bb41qy (placement health, part 1b); the plan's gaps G1 to G3 and the lead's ruling on them, seq 296585; the maintainer's answer req-8epn4jg083hy (only starts after `network` are exempt); docs/api.md §15.7, §15.14 ("Flapping")
-**Revisit when:** the runner reports which exit a start followed, or a nudge (`resumed`) or a replacement starts counting
+**Source:** card tsk-z23zf1bb41qy (placement health, part 1b); the plan's gaps G1 to G7 and the lead's ruling on them, seq 296585 (G1 to G3 for the count, G4 to G7 for the refusals, the request and the clearing); the maintainer's answer req-8epn4jg083hy (only starts after `network` are exempt); the hub's part in PR 2550 (A1: record, count, flag, clearing) and PR 2552 (A2: refusals, event, request), with the PR body of PR 2552; the two reviews of PR 2552's first head (seq 297016, 297345) and the lead's fix order (seq 297347); `placements._flagged`, `withdraw_flapping_request`, `refuse_flapping`, `clears_flapping`, `routes/placements.py` (`patch_placement`, `restart_placement`); docs/api.md §15.6, §15.7, §15.14 ("Flapping")
+**Revisit when:** the runner reports which exit a start followed, or a nudge (`resumed`) or a replacement starts counting; the "keeps losing its provider" request is built; the outage request is filed for a profile before its first membership too, so the two requests no longer differ there
 
 Six restarts of a placement within an hour set `flapping_since`. Each
 restart that may count is a row of `placement_restart` (`source`
@@ -1206,18 +1206,50 @@ change of the spec by a human, or by an agent with trust `admin` or
 then the first row of a new window (G1). A human's `go` on an agent's
 proposed change clears it as the human's own change.
 
-While flagged, any other agent's restart or change of the spec, proposed
-or direct, gets `placement_flapping`; a `PATCH` of `workspace_retention`
-or `desired` alone does not, as §15.6 lists them apart from the spec (G4,
-§15.14 now says so). The owner's "keeps restarting" request is withdrawn
-on a clearing, a stop and a close, as an outage's is; a stop keeps the
-flag (G5).
+**Refusals.** While flagged, any other agent's restart (a reset too) or
+change of the spec, proposed or direct, gets `409 placement_flapping`
+with `details.flapping_since`, and changes nothing, also when the
+`PATCH` carries `workspace_retention` beside a spec field. A `PATCH` of
+`workspace_retention` or `desired` alone is taken and does not clear,
+as §15.6 lists them apart from the spec (G4, §15.14 now says so). Trust
+`owner` counts as `admin` does (G6). The route's own refusals come
+first, all before any write: `forbidden` (proposals `off` too, for a
+change), `runner_owner_only`, `invalid_transition` and, while a consent
+request is open, `approval_pending`.
+
+**The event and the owner's request.** Setting the flag emits
+`placement_flapping` once, with the reasons of the last six counted
+restarts (`null` where the hub saw none). While `desired` is `running`,
+it also files a personal request to the agent profile's owner, as an
+outage does (§15.7): "keeps restarting", class `info`, option `seen`,
+the reasons in its summary (`unknown` for a `null`). A late sixth start
+after a stop, or while the placement closes, sets the flag and emits the
+event but files nothing. A profile the placement admits before its
+first membership has its owner asked too, with `asked_by` `null`; only a
+profile still to be made, which the request could not name, gets none.
+The request is withdrawn on a clearing, a stop and a close, as an
+outage's is; a stop keeps the flag (G5). One the owner already marked
+`seen` stays answered, and seeing it clears nothing: the flag is beside
+`health.state`, and only the clearing acts of §15.14 clear it (today a
+restart or a change of the spec by someone allowed).
 
 **Reason:** without the reset, the runner's next start after a person
 cleared the flag would find six rows and set it again at once, so the
 clearing would not hold. A table keeps the reasons of the counted
-restarts for the owner's request to come (`placement_flapping` and its
-summary), and lets the hour slide without a sweep.
+restarts for the event's `reasons` and the request's summary, and lets
+the hour slide without a sweep.
+
+The refusals keep a caller's answer as it was without the flag: a
+caller the route would refuse anyway gets that same refusal. §15.6 is the
+more specific row for what a change of the spec is, so §15.14 follows
+it (G4). The request asks the owner only while there is something to
+act on: a stopped or closing placement needs no one to look, and a
+request filed then would stay open, since a repeated stop returns
+before any withdrawal. The withdrawals follow the outage request's, so
+the two requests behave alike (G5). A profile admitted before its first
+membership already has an owner the placement names, so skipping it on
+the missing membership left that owner unasked. Why trust `owner` is
+counted with `admin` (G6) is not recorded beyond the ruling's "yes".
 
 **Known limit (G3):** reports the runner coalesced while the hub was
 unreachable show a jump in `restarts` and none of the exits between. Those
@@ -1232,6 +1264,105 @@ want. A jump counts at most six rows, all a flag needs.
   hub for a while would never flag.
 - Keeping the rows at a clearing: the flag would come back with the
   next start (above).
+- Refusing a `PATCH` of `workspace_retention` alone, as §15.14's earlier
+  wording ("anything but `desired`") read (G4): §15.6, the more specific
+  row, keeps retention apart from the spec.
+- `placement_flapping` before the route's own refusals (the first form
+  of PR 2552): proposals `off` and an open consent request answered
+  `placement_flapping` instead of `forbidden` and `approval_pending`, so
+  the flag changed the answer of a caller refused anyway.
+- Filing the request whenever the flag is set (the first form): a late
+  report after a stop or during a close filed an open request that
+  nothing withdrew.
+- Skipping the request for every placement without a membership (the
+  first form): it missed the owner of a profile admitted before its
+  first membership.
+- Other withdrawal rules for the request than the outage request's
+  (G5): alternatives unknown; the plan proposed the outage's rules and
+  the ruling took them.
+
+## A status report keeps the runner's own `since` beside the clamped one and never serves it, stores `run` without opening a run, and refuses an explicit `null` for `run` and `nudge`
+
+**Id:** 4128b8dd-188e-4a95-84b0-b5b3e8f49af6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy (placement health, the hub side before 1b), PR 2548: the plan's questions Q1 to Q3 and the lead's go (seq 295891, 295894); the two reviews of the first head and the lead's fix order (seq 296125, 296137, 296138); the review of the round-1 head (seq 296185); the PR body ("Contract mapping", "Noticed, not changed", rounds 1 and 2); `placements.py` (`SINCE_REPORTED`, `_activity_only`, `clamp_since`, `shown_report`), `routes/runner.py` (`Status`, `_value_or_absent`); docs/api.md §15.7, §15.14 ("Activity"), §15.15; the runner's side is cli/context/runner.md, entry 1ff24eba
+**Revisit when:** the usage PR opens runs and keeps `open_run` (§15.15); the hub's check-in measures silence from `last_activity_at`; a runner sends `run` or `nudge` as `null`
+
+A runner's status report takes `last_activity_at`, `run` and `nudge`
+(§15.7), each optional, so an older runner's reports are taken as
+before.
+
+**The runner's own `since`.** The stored report keeps the `since` the
+runner sent, in UTC and unclamped, as `since_reported`, beside the
+`since` the hub serves, which stays clamped into [the previous report's
+`reported_at`, hub time]. `since_reported` is never served: not in the
+placement view, the status answer or the `placement_reported` payload.
+A report is activity only (it moves `reported` and `seq` and writes no
+event, §15.14) when it is a current `running` report,
+equal to the stored one apart from `last_activity_at` and `reported_at`,
+with the same `session_hint` and the same `since_reported`, raw against
+raw; a stored report from before the field compares with its `since`.
+Such a report keeps the stored `since`, since the clamp would otherwise
+move it forward every minute. Another `since` is the state entered
+again: stored, with its event. A repeated report of any other state
+takes the whole path, outage and close included.
+
+**`run` is stored, no run is opened.** The hub stores the reported `run`
+in `reported` as sent, refuses it with a `state` other than `running`
+(`only_with_running`) and on an interactive placement of the current
+generation (`only_supervised`, §15.7's "supervised only"), and issues no
+run id and keeps no `open_run`. Those come with the usage PR, which
+§15.15 describes as the first hub release that opens runs, so a run
+already going at that upgrade has no `open_run`, as §15.15 says.
+§15.15's sentence that the hub stores no `run` before that release is
+inexact since then: the reported `run` is in `reported`. The plan named
+this and held that what that release does is unchanged (a stored `open`
+followed by `open` opens nothing); the sentence was left as it is.
+
+**An explicit `null`.** `run` takes `open` or `waiting`, `nudge` its
+object; each may be left out, and an explicit `null` is `invalid` with
+the code a field without `null` gets (`run: literal_error`, `nudge:
+model_type`). `last_activity_at` takes RFC 3339 text or an explicit
+`null`, which the runner sends on `starting` and for interactive
+placements; a number is `datetime_type`. Before refusing `null`, the
+runner on main was checked: it sends `run` only with a value and
+`state: running`, and no `nudge` key.
+
+**Reason:** comparing the incoming `since` with the stored, clamped one
+let the hub's own clamp decide what the runner reported: after a clamp
+up, a real state entry was taken as activity only and lost its event;
+after a clamp down, a repeated future `since` made a spurious event. The
+served `since` stays clamped, as the contract asks, so the raw value is
+kept only for the comparison. Opening runs needs a run id that is never
+issued again and `open_run` on the placement, a migration the usage PR
+brings; keeping that out here leaves §15.15's account of the first
+release that opens runs true. §15.7 lists `run` and `nudge` as a value
+"or absent" and `last_activity_at` as "timestamp or `null`", and the
+refusals take exactly that.
+
+**Rejected alternatives:**
+- Leaving `since` out of the comparison altogether (the first head): a
+  report whose `since` really moved, together with new activity, was
+  taken as activity only, the old `since` restored and no event written.
+- Comparing the incoming `since` with the stored, clamped one (round 1):
+  the clamp in either direction hid a state entry or made one (above).
+- Issuing the run id and keeping `open_run` in this PR (Q2): a migration
+  and a counter that §15.15 places in the usage PR.
+- Taking an explicit `null` for `run` and `nudge` as absent (the first
+  head): outside the wire contract; the reviewer's signed reports with
+  `null` were answered 200.
+- Ignoring `run` on an interactive placement instead of refusing it
+  (Q3): the plan proposed the refusal as the strict form, the ruling
+  took it, and the runner sends `run` only for supervised placements.
+
+**Open question (the clamp floor):** §15.7 clamps `last_activity_at`
+"like `since`", so never before the previous report's `reported_at`: an
+activity time older than the last report is stored as that report's
+time. The hub follows the contract as written. Whether that floor suits
+activity is open, for whoever builds the check-in, where silence is
+measured from this time; no one has answered it yet.
 
 ## A runner's typed timestamps are RFC 3339 text and a time in the years 1 to 9999 once in UTC, checked by one shared type; the other time inputs share its range check after their own zone check
 
