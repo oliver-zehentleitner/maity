@@ -639,16 +639,19 @@ def test_a_second_cycle_files_a_fresh_request(setup: Setup, now: list[datetime])
     body = placed(setup)
     runner = Runner(setup, body)
     flapped(setup, runner)
+    # The clock stands still, so both requests share one `created_at`: each is told by its id.
+    [first] = _flapping_requests(setup)
     restarted = restart(setup.owner, body["id"])
     runner.generation(restarted["generation"])
     for _ in range(5):
         runner.exit_and_start()
     assert flapping(setup, body["id"])
-    first, second = _flapping_requests(setup)
-    assert (first.status, second.status) == ("withdrawn", "open")
+    status = {r.id: r.status for r in _flapping_requests(setup)}
+    [second_id] = set(status) - {first.id}
+    assert (status[first.id], status[second_id]) == ("withdrawn", "open")
     assert len(_flapping_events(setup)) == 2
     with setup.engine.connect() as conn:
-        assert pl.row(conn, body["id"]).flapping_request_id == second.id
+        assert pl.row(conn, body["id"]).flapping_request_id == second_id
 
 
 def test_an_agents_reset_is_refused_while_flapping(

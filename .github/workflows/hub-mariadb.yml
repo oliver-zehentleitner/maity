@@ -124,8 +124,11 @@ jobs:
     # pull_request or push trigger; the clock and ci's start test the head of main, and decide refuses a hand
     # start's commit outside main. The pull request run is hub-mariadb-pr.yml, hosted only.
     runs-on: ${{ (vars.HUB_RUNNER_LABEL != '' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' maria ')) && fromJSON(format('["self-hosted","{0}-maria"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}
-    # A hang fails after 90 minutes instead of GitHub's 6 hours (context/process.md, the entry on job timeouts).
-    timeout-minutes: 90
+    # A hang fails after 150 minutes instead of GitHub's 6 hours (context/process.md, the entry on job timeouts). 150, not
+    # the 90 before 2026-12-09: the suite in this one job took about 86 minutes at 5271becb and was cancelled at 90 at 94 %
+    # at 184eafa7 (run 48241223819), so about 96 for a whole run; 150 is about 1.5 times that. hub-mariadb-pr.yml's shards
+    # carry the same number, since its test holds the timeout equal to this one.
+    timeout-minutes: 150
     services:
       mariadb:
         image: mariadb:11.4@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620 # pinned: a local tag cannot replace it
@@ -247,7 +250,7 @@ jobs:
           # cancelled is red too: nothing here cancels a running job (cancel-in-progress is false), so it is the
           # job's timeout or a cancel by hand, and either must not end silently.
           elif [ "$RESULT" = failure ] || [ "$RESULT" = cancelled ]; then
-            how=""; [ "$RESULT" = cancelled ] && how=" (cancelled: a job's timeout, 90 minutes on 11.4 and 30 on 11.8, or a cancel by hand)"
+            how=""; [ "$RESULT" = cancelled ] && how=" (cancelled: a job's timeout, 150 minutes on 11.4 and 30 on 11.8, or a cancel by hand)"
             text="hub-mariadb is red at $SHA$how ($RUN_URL). Last green run was at $BASE; the change is in $BASE..$SHA."
             if [ -n "$num" ]; then
               gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$text"

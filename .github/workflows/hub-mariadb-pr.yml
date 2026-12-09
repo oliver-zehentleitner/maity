@@ -126,10 +126,12 @@ jobs:
   # shards differ.
   hub-mariadb:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # main's 150 since 2026-12-09 (held equal, above); the legs here took 24 to 50 minutes on pull requests 2550, 2552 and
+    # 2557, so the 150 only bounds a hang and these legs needed no more than the 90 they had.
+    timeout-minutes: 150
     # Four shards side by side by test file (MAITY_TEST_SHARD, hub/tests/conftest.py and shard.py), as hub-postgresql,
-    # each with its own MariaDB and the 90 minutes on its own: the whole suite in one hosted job was cancelled at 90
-    # (run 46733946835); main's job fits in 90 on the rented runner. Four, not hub-postgresql's three: that cancel says
+    # each with its own MariaDB and main's limit on its own: the whole suite in one hosted job was cancelled at 90
+    # (run 46733946835); main's job then fit in 90 on its runner. Four, not hub-postgresql's three: that cancel says
     # nothing about how far past 90 the suite runs. tools/test_mariadb_pr_workflow.py holds that every test file is in
     # exactly one shard and none is empty; the shard is the one difference from main's job it allows beyond the runner
     # and the checkout (context/process.md, the entry on this run).
