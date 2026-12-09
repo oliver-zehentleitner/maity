@@ -4,7 +4,7 @@
 
 **Id:** ce4670d6-650f-4cac-9a44-a1b28797f333
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** the maintainer's request and decision, 2026-10-22 (a magic-link or code login for the phone; SMS codes and an OAuth-only login rejected, OAuth through a forge a later design of its own); contract in `docs/api.md` §2.6
 **Revisit when:** the OAuth design (GitHub, GitLab) is taken up, or a sign-in method is found to grant a session without the approval or the mailbox it is meant to require, or the mailbox it requires is found to be held by an agent in practice more often than the per-human switch can cover
@@ -469,3 +469,109 @@ so every account has no known source until its next sign-in.
   warning at start is enough.
 - The source of the first wrong attempt as the one that keeps the
   password: that is the address the wrong passwords come from.
+
+## GitHub and GitLab sign in as a first factor beside the password; the hub verifies the address itself, and a provider session earns good standing like a mail sign-in
+
+**Id:** 045bff96-74b4-4d00-8025-f3359f4a7cdd
+**Type:** decision
+**Status:** open
+**Evidence:** inferred
+**Source:** the owner's topic of 2026-12-09 (card tsk-0w4vqp95bmfr: sign up and sign in with GitHub or GitLab, an alternative and not a replacement); the ten decision points sent to the lead for the owner the same day with a recommendation each, drafted here as recommended and not yet answered; contract draft in `docs/api.md` §2.11
+**Revisit when:** the owner answers the ten points; the accounts design adds accounts without a password; a provider's own "verified" address is to stand in for the hub's mail; GitHub offers OpenID Connect for sign-in; or a self-hosted provider is to be listed whose admins the operator does not control
+**See:** sign-in.md#humans-may-sign-in-without-a-password--a-device-code-approved-on-a-signed-in-device-or-a-link-by-mail--and-no-agent-credential-yields-a-human-session — ce4670d6-650f-4cac-9a44-a1b28797f333 — as of 2026-12-09
+**See:** sign-in.md#registration-verifies-the-address-before-an-account-exists — f592cf44-de6c-4eca-b83f-7c4125729373 — as of 2026-12-09
+**See:** sign-in.md#a-second-factor-for-humans-starts-with-totp-and-recovery-codes-asked-after-every-first-factor-passkeys-come-later — 3ec96221-b8f8-49d4-951f-9cbc9fc39d91 — as of 2026-12-09
+**See:** sign-in.md#a-sign-in-link-is-only-as-strong-as-the-mailbox--the-hub-says-so-and-makes-a-mail-sign-in-visible-instead-of-claiming-to-stop-it — 7865693c-fe02-4df8-ac9e-ebb1bbf8cf20 — as of 2026-12-09
+
+A human may sign up and sign in with github.com, gitlab.com, or a
+self-hosted GitLab on the operator's own sign-in list. Every provider is
+off by default, and its client secret comes from a Secret. The points as
+drafted:
+1. An unknown identity's address is mailed by the hub before an account
+   exists, as in registration.
+2. Every account keeps a password.
+3. A provider sign-in is a first factor; TOTP or the mail factor
+   follows it.
+4. A provider session is in good standing only with TOTP or a "This was
+   me", and it is alerted like a mail sign-in.
+5. Linking needs good standing, the password within 10 minutes and
+   step-up.
+6. GitHub uses an OAuth App with `user:email` only.
+7. GitLab uses OpenID Connect.
+8. The self-hosted list belongs to sign-in, apart from the forge list.
+9. The on/off switch lives in the environment or the instance admin's
+   settings, with the environment winning.
+10. The callback is the second cross-site navigation, with a `Lax` flow
+    cookie bound by `state`, PKCE and, for GitLab, `nonce`.
+
+An identity is matched only by the provider's user id, never by address
+or login name. No provider token outlives the callback.
+
+All ten are this contract's recommendations, sent to the owner as one
+decision; none is confirmed yet. The provider set, "not a replacement",
+default off, no takeover by address and no stored tokens are the
+owner's card.
+
+**Reason:**
+- The address check stays the hub's own (f592cf44). A self-hosted
+  GitLab's admins can mark any address as verified there, and a page
+  that told the browser an address already has an account would leak
+  what registration keeps uniform. The registration's existing-account
+  mail answers "never take over by address" without a second path.
+- Keeping a password on every account leaves the proofs that assume one
+  as they are (enrolment, address change, unlink), and leaves accounts
+  without a password to the pending accounts design (3ec96221).
+- The factor after every first factor is what closes a way around it
+  (3ec96221).
+- Good standing stays away from a provider session because that session
+  is usually a standing cookie in the same browser. One click there is
+  the "moment at an unlocked dashboard", or the agent driving the
+  browser, that good standing exists to distrust (7865693c). The limit
+  is stated in §2.3 rather than claimed away.
+- Linking adds a lasting way in, so it needs the proof that keeps a
+  mailbox session from installing a factor.
+- A sign-in app needs neither the GitHub App's repository reach nor its
+  setup, and the probe's own reason against an OAuth App (its `repo`
+  scope) does not apply to `user:email`.
+- OpenID Connect binds the answer to the request (`nonce`, `aud`) with a
+  narrower grant than GitLab's `read_user`.
+- The sign-in list says whose identities may enter accounts here. The
+  forge list says which hosts the hub reads repositories from. One list
+  would make every forge a sign-in trust root.
+- The callback arrives cross-site by design, as the forge setup does, so
+  the `state` does what the site check does elsewhere.
+
+**Rejected alternatives:**
+- Trusting the provider's verified address with no mail of the hub's
+  own: it rests the allowlist and the address's uniqueness on the
+  provider, a self-hosted one included, and the callback would tell
+  apart addresses that have an account.
+- Accounts without a password made through a provider: they would pull
+  the pending accounts design into this card (first good standing,
+  first enrolment, the address change without a password), and a lost
+  provider account would lock the human out.
+- Trusting the provider's own two-factor sign-in and skipping the hub's
+  factor: the hub cannot see whether the provider asked for one.
+- A provider session in good standing like a password sign-in: one click
+  in a signed-in browser could end the human's trusted sessions and
+  confirm others.
+- Linking with step-up alone: a mailbox session of a human without TOTP
+  could link its own provider account and keep it past a password
+  change.
+- Reusing the instance's GitHub App for sign-in: its user token acts
+  within the App's repository permissions, and sign-in would depend on
+  the probe's setup.
+- Plain OAuth with `read_user` for GitLab: a wider grant, without
+  `nonce` or `aud`.
+- One list of self-hosted forges for sign-in and probes: different
+  grants and secrets, and every probed forge would become a sign-in
+  trust root.
+- Keeping the flow cookie `Strict` and adding a "Continue" page after the
+  callback: it adds no safety beyond `state`, PKCE and the flow cookie,
+  and costs a click on every sign-in.
+- Matching an identity by address or login name: an address is the
+  takeover the card rules out, and a login name can be renamed and then
+  taken by someone else.
+- A provider sign-in replacing the password: the owner's card asks for an
+  alternative; ce4670d6 already rejected an outside provider as the only
+  way in for a self-hosted instance.
