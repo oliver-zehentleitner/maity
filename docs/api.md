@@ -16871,7 +16871,7 @@ link to the report under `/admin/reports/{id}`.
 **Personal requests.** Some requests concern one human as the owner
 of an agent profile, not the project: the notice of a soul change
 (§19.1), the notice of or consent to a change of another owner's
-project texts (§6.28; not built yet, tsk-m80nbn1k7axh), the
+project texts (§6.28, by the profile's `project_texts`, §6.3), the
 notice of a cross-owner takeover (§6.19; not built yet,
 tsk-m80nbn1k7axh: the hub refuses every cross-owner takeover with
 `cross_owner` and so files no such notice), the notice of the agent's
