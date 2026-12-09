@@ -2789,6 +2789,8 @@ window.MAITY_I18N["en"] = {
   "mail.password_reset.hint.mailbox": "Turn this off if an agent or anyone else can read this mailbox: whoever reads it can set your password. Turning it off voids a link that was already sent.",
   "mail.password_reset.hint.totp": "A reset by mail also needs a code from your authenticator app. Turning it off voids a link that was already sent.",
   "mail.paths.forbidden.not_in_good_standing": "this session is not confirmed, so it cannot turn a sign-in link or a password reset by mail back on. Sign in with your password, or confirm this session from another one: {link}.",
+  "mail.paths.password_hint": "Turning a sign-in link or a password reset by mail back on takes your password, if you have one.",
+  "mail.paths.password_required": "Enter your password to turn a sign-in link or a password reset by mail back on.",
   "mail.paths.step_up": "Turning a sign-in link or a password reset by mail back on",
   "mail.quiet.from": "From",
   "mail.quiet.legend": "Quiet hours",

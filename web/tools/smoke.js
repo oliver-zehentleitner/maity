@@ -21991,6 +21991,50 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && !mpSection().querySelector("form.step-up")
       && text(mpSection()).includes("Saved."),
       "mail modes: turning the reset off asks for no factor");
+    // §18.4: a human without a second factor turns a mail path back on with the current password,
+    // beside `email` as for the address; required and wrong are said at the field, off asks for nothing.
+    {
+      const npGet = win.Maity.api.get, npPatch = win.Maity.api.patch;
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: false, required: false, via: null }) : npGet(p, ...r));
+      win.Maity.api.patch = (p, b) => {
+        maPatches.push([p, JSON.parse(JSON.stringify(b))]);
+        if (b.email && (b.email.password_reset === true || b.email.sign_in_link === true)) {
+          if (!b.current_password) return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { current_password: "required" } }));
+          if (b.current_password !== "pw") return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { current_password: "mismatch" } }));
+        }
+        return nlPatch(p, b);
+      };
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      const npBox = () => main.querySelector(".mail-paths-password");
+      expect(byId("mail-paths-password") && npBox().hidden && !byId("mail-password-reset").checked,
+        "mail paths: no password is asked while no switch is turned back on");
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(!npBox().hidden && text(byId("mail-paths-password-hint")) === "Turning a sign-in link or a password reset by mail back on takes your password, if you have one.",
+        "mail paths: turning the reset back on shows the password field");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && text(byId("mail-paths-password-error")) === "Enter your password to turn a sign-in link or a password reset by mail back on."
+        && byId("mail-paths-password").getAttribute("aria-invalid") === "true"
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths: without the password the hub's refusal is said at the field, the reset stays off");
+      byId("mail-paths-password").value = "nope";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "nope" })
+        && text(byId("mail-paths-password-error")) === "The password is wrong.",
+        "mail paths: a wrong password is said at the field");
+      byId("mail-paths-password").value = "pw";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "pw" })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved.")
+        && !byId("mail-paths-password").value && npBox().hidden
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === true,
+        "mail paths: with the password the reset is back on, the field emptied and hidden");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && text(mpSection()).includes("Saved."),
+        "mail paths: turning the reset off sends no password");
+      win.Maity.api.get = npGet; win.Maity.api.patch = npPatch;
+    }
     // The tab's presence (§18.4), driven here with its own clock, timers and listeners: fixture mode
     // never starts it (js/app.js), so the dashboard drawn above did not.
     expect(!win.Maity.presence.running(), "presence: fixture mode sends no presence");

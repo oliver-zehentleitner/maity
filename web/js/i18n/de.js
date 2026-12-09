@@ -2789,6 +2789,8 @@ window.MAITY_I18N["de"] = {
   "mail.password_reset.hint.mailbox": "Schalte das aus, wenn ein Agent oder sonst jemand dieses Postfach lesen kann: Wer es liest, kann dein Passwort setzen. Ausschalten macht einen schon gesendeten Link ungültig.",
   "mail.password_reset.hint.totp": "Ein Zurücksetzen per Mail braucht auch einen Code aus deiner Authenticator-App. Ausschalten macht einen schon gesendeten Link ungültig.",
   "mail.paths.forbidden.not_in_good_standing": "diese Sitzung ist nicht bestätigt und kann einen Anmelde-Link oder das Passwort-Zurücksetzen per Mail nicht wieder einschalten. Melde dich mit deinem Passwort an oder bestätige diese Sitzung aus einer anderen: {link}.",
+  "mail.paths.password_hint": "Einen Anmelde-Link oder das Passwort-Zurücksetzen per Mail wieder einzuschalten braucht dein Passwort, falls du eines hast.",
+  "mail.paths.password_required": "Gib dein Passwort ein, um einen Anmelde-Link oder das Passwort-Zurücksetzen per Mail wieder einzuschalten.",
   "mail.paths.step_up": "Einen Anmelde-Link oder das Passwort-Zurücksetzen per Mail wieder einschalten",
   "mail.quiet.from": "Von",
   "mail.quiet.legend": "Ruhezeiten",

@@ -2728,6 +2728,8 @@ window.MAITY_I18N["ko"] = {
   "mail.password_reset.hint.mailbox": "에이전트나 다른 누군가가 이 메일함을 읽을 수 있다면 끄세요. 메일함을 읽는 사람은 비밀번호를 설정할 수 있습니다. 끄면 이미 보낸 링크가 무효가 됩니다.",
   "mail.password_reset.hint.totp": "메일로 재설정할 때도 인증 앱의 코드가 필요합니다. 끄면 이미 보낸 링크가 무효가 됩니다.",
   "mail.paths.forbidden.not_in_good_standing": "이 세션은 확인되지 않았으므로 메일 로그인 링크나 메일로 비밀번호 재설정을 다시 켤 수 없습니다. 비밀번호로 로그인하거나 다른 세션에서 이 세션을 확인하세요: {link}.",
+  "mail.paths.password_hint": "메일 로그인 링크 또는 메일로 비밀번호 재설정을 다시 켜려면, 비밀번호가 있는 경우 비밀번호가 필요합니다.",
+  "mail.paths.password_required": "메일 로그인 링크 또는 메일로 비밀번호 재설정을 다시 켜려면 비밀번호를 입력하세요.",
   "mail.paths.step_up": "메일 로그인 링크 또는 메일로 비밀번호 재설정 다시 켜기",
   "mail.quiet.from": "시작",
   "mail.quiet.legend": "방해 금지 시간",

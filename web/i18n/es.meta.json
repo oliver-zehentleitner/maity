@@ -10407,6 +10407,14 @@
     "en": "372f4052151ac420",
     "text": "4e58c493f5708b2a"
   },
+  "mail.paths.password_hint": {
+    "en": "91d8e7ca033e845c",
+    "text": "cd96579691e6e4eb"
+  },
+  "mail.paths.password_required": {
+    "en": "680e1c300822eb48",
+    "text": "4ecbcbb7066c1f0e"
+  },
   "mail.paths.step_up": {
     "en": "f42f66fa5c8870dc",
     "text": "739ff83d84836cb1"

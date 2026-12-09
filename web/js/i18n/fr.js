@@ -2789,6 +2789,8 @@ window.MAITY_I18N["fr"] = {
   "mail.password_reset.hint.mailbox": "Désactivez cette option si un agent ou quelqu'un d'autre peut lire cette boîte mail : qui la lit peut définir votre mot de passe. La désactiver annule un lien déjà envoyé.",
   "mail.password_reset.hint.totp": "Une réinitialisation par e-mail demande aussi un code de votre application d'authentification. La désactiver annule un lien déjà envoyé.",
   "mail.paths.forbidden.not_in_good_standing": "cette session n'est pas confirmée, elle ne peut donc pas réactiver un lien de connexion ni la réinitialisation du mot de passe par e-mail. Connectez-vous avec votre mot de passe, ou confirmez cette session depuis une autre : {link}.",
+  "mail.paths.password_hint": "Réactiver un lien de connexion ou la réinitialisation du mot de passe par e-mail demande votre mot de passe, si vous en avez un.",
+  "mail.paths.password_required": "Saisissez votre mot de passe pour réactiver un lien de connexion ou la réinitialisation du mot de passe par e-mail.",
   "mail.paths.step_up": "La réactivation d'un lien de connexion ou de la réinitialisation du mot de passe par e-mail",
   "mail.quiet.from": "De",
   "mail.quiet.legend": "Heures calmes",
