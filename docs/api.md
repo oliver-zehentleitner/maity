@@ -16772,11 +16772,11 @@ one named in `review.model` (below), and `null` when no model was read:
 from a human sender, and from an agent whose session reports none, or
 that sends through a bridge (below), and that names no `review.model`,
 which only a result written while `review_approvals` is 0 can do.
-`from_harness` is `true` when the vendor came
-from the session's `harness`, because no model was read or the list
-(point 12 below) does not place the one read, and `false` otherwise,
-a human sender included; `model_source` names the model's source
-whether the list placed it or not (the draft's choice of both fields).
+`from_harness` is `true` when the vendor came from the session's
+`harness`, because no model was read or the list (point 12 below) does
+not place the one read, and `false` otherwise, a human sender included;
+`model_source` names the model's source whether the list placed it or
+not (the draft's choice of both fields).
 
 *A self-declared model where the session reports none.* Decided by the
 maintainer (2026-12-09, answering req-316428dmpgg2): many sessions
@@ -16817,12 +16817,12 @@ the list alone, with no harness to fall back on, and is `null` where
 the list does not place it. A `review_vendor_mismatch` for such a
 result names `instance: null`.
 
-The details of the stamp's paragraph and of the two above (the length; required only
-while `review_approvals` is above 0; refused from a human; a declared
-model beside a session's stored and shown, counting for nothing;
-`model_source` and `from_harness` in the stamp; every result stamped
-whatever `review_approvals` is; a bridged result read with no session)
-are the draft's, to make the decision whole.
+The details of the stamp's paragraph and of the two above (the length;
+required only while `review_approvals` is above 0; refused from a
+human; a declared model beside a session's stored and shown, counting
+for nothing; `model_source` and `from_harness` in the stamp; every
+result stamped whatever `review_approvals` is; a bridged result read
+with no session) are the draft's, to make the decision whole.
 
 `vendor` is a slug as in §6.32 (`[a-z0-9-]{1,32}`), `human` for a human
 sender, or `null` when neither the model read nor the harness is one
@@ -16873,10 +16873,10 @@ seq, profile_vendor, session_vendor, model_source, from_harness}`
 (`session_vendor` is the stamp's `vendor`, also where it came from a
 declared model; `model_source` and `from_harness` are the stamp's;
 `instance` is `null` for a result sent through a bridge), which wakes
-nobody. The mismatch never changes the count, which follows
-the stamp. This is the lead's choice in its go, with the session as the
-source because the maintainer decided so; §6.32's sentences on which
-vendor a rule counts are changed to say the same.
+nobody. The mismatch never changes the count, which follows the stamp.
+This is the lead's choice in its go, with the session as the source
+because the maintainer decided so; §6.32's sentences on which vendor a
+rule counts are changed to say the same.
 
 **Outside approvals.** As the lead's go has it: whether an approval is
 an outside approval is read from the membership at each check, as
