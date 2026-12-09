@@ -2571,7 +2571,8 @@ limit the hub states, not one it closes. What it does instead:
   in good standing (§2.6.5) and the second factor within the last 10
   minutes (§2.8.4), as a change of the verified address does, or for a
   human without a second factor the current password in the same
-  request (§18.4), and the account records it: a `security` item in
+  request, or without a password either a session at least 24 hours
+  old (§18.4), and the account records it: a `security` item in
   the dashboard's bell, with no mail of its own (§18.4).
 - **Every mail sign-in is shown where the agent cannot hide it.** Every
   other session of the human shows it in the dashboard at once, with
@@ -4125,7 +4126,8 @@ The sensitive calls:
 - turning sign-in by mail or the password reset by mail back on for the
   account (`email.sign_in_link`, `email.password_reset` from `false` to
   `true`, §18.4), where a human who is not asked for a factor gives the
-  current password instead; turning one off needs none;
+  current password instead, or without a password a session at least
+  24 hours old; turning one off needs none;
 - `POST /auth/password`;
 - every change of the second factor itself (§2.8.1) and an admin reset
   (§2.8.3);
@@ -4806,7 +4808,8 @@ reset mail to that human; `POST /auth/password-reset` still answers
 `202`, and `GET /auth/methods` is unchanged, since it never speaks
 about an account. Turning it off voids an open reset link. Turning it
 back on is a sensitive call, needs the current password from a human
-without a second factor, and is recorded (§18.4, `password_reset`). The
+without a second factor (without a password either, a session at least
+24 hours old), and is recorded (§18.4, `password_reset`). The
 dashboard shows the switch beside "Allow sign-in links by mail" with a
 sentence that fits the human's factor (§2.3): without TOTP, "Turn this
 off if an agent or anyone else can read this mailbox: whoever reads it
@@ -32247,9 +32250,12 @@ device; the browser's own permission is per browser and is not stored.
   `invalid` with `details.fields.current_password: "required"`; wrong:
   `"mismatch"`, counted in the address change's bucket, §2.1). A human
   with a second factor is asked for the factor, not the password. A
-  human with neither a password nor a second factor turns a switch back
-  on with a session in good standing alone. Every refusal changes
-  nothing, also none of the other fields of the same
+  human with neither a password nor a second factor needs a session of
+  theirs in good standing (#169 §2.6.5) and at least 24 hours old, as for
+  approving a held address change (above); from a younger one it is
+  `forbidden` with `details.reason: session_too_new`. Unlike an address
+  change, nothing is held: the human turns the switch back on from a
+  session that is old enough. Every refusal changes nothing, also none of the other fields of the same
   body. Once applied, the hub writes one account
   record `mail_path_enabled` `{path, ip, browser, os}` per switch
   turned on, `path` being `sign_in_link` or `password_reset` and the

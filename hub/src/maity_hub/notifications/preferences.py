@@ -27,6 +27,7 @@ from maity_hub.notifications.address import (
     change_address,
     held,
     require_current_password,
+    require_old_enough,
     row_of,
     session_forbidden,
 )
@@ -338,7 +339,8 @@ def patch(
     raises when the caller's session owes the second factor the change of a verified
     address or turning a mail path back on needs (§2.8.4). `factor_asked` says whether the
     human has a second factor to be asked for (`second_factor.asks`); turning a mail path back
-    on asks a human without one for the current password instead."""
+    on asks a human without one for the current password instead, or, without a password
+    either, for a session at least 24 hours old."""
     errors: dict[str, str] = {}
     for key in body:
         if key == "kinds" or key in READ_ONLY:
@@ -366,6 +368,9 @@ def patch(
             step_up()
         elif human.password_hash is not None:
             require_current_password(human, body.get("current_password"), password_attempt)
+        else:
+            # Neither: the age that approves a held address change, refused here, not held.
+            require_old_enough(session)
     status = 200
     if "address" in email:
         status = change_address(

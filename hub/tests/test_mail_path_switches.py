@@ -1,17 +1,25 @@
 """The account's two mail path switches, `email.sign_in_link` and `email.password_reset`
 (docs/api.md §18.4, §2.8.4): turning one off is free; turning one back on needs a session in
 good standing and the second factor within the last ten minutes, or for a human without a
-second factor the current password, and the account records it."""
+second factor the current password (for one with neither, a session at least 24 hours old),
+and the account records it."""
 
 from __future__ import annotations
 
+from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Connection, Engine, select, update
 
+from maity_hub import clock
 from maity_hub import tables as t
-from maity_hub.notifications import mailer
+from maity_hub.auth import password_limits
+from maity_hub.errors import ApiError
+from maity_hub.notifications import mailer, preferences
+from maity_hub.notifications.address import APPROVER_AGE
+from maity_hub.ratelimit import Attempt
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_address_step_up import given, person
@@ -256,3 +264,85 @@ def test_a_refused_mail_path_changes_nothing_else_in_the_same_call(
     assert refused.status_code == 403, refused.text
     email = human.get(S).json()["email"]
     assert email["sign_in_link"] is False and email["daily_at"] == "08:00"
+
+
+# --- a human with neither a password nor a second factor ------------------------------
+# No account has no password yet (the accounts design adds them); the rule is there for when
+# one does, and is driven here directly, as `test_notification_address` drives the address's.
+
+
+def _without_password(conn: Connection, human: flow.Human) -> tuple[Any, Any]:
+    """The human as one with neither a password nor a second factor, and their session, in
+    good standing (signed in by password)."""
+    session = conn.execute(
+        select(t.human_session).where(t.human_session.c.human_id == human.id)
+    ).one()
+    bare = SimpleNamespace(
+        id=human.id, handle="maintainer", password_hash=None, account_status="active"
+    )
+    return bare, session
+
+
+def _patch(conn: Connection, bare: Any, session: Any, email: dict[str, Any]) -> int:
+    hub = mail_env()
+    return preferences.patch(
+        conn,
+        human=bare,
+        session=session,
+        body={"email": email},
+        signing_key=hub.mail.signing_key,
+        public_url="https://hub.example",
+        mail_ready=True,
+        password_attempt=lambda: Attempt(password_limits.ADDRESS_CHANGE, bare.id),
+        step_up=lambda: None,
+        keeps_factor=lambda: None,
+        factor_asked=lambda: False,
+    )
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_without_password_or_factor_a_session_under_24_hours_is_refused(
+    make_client: ClientFactory, migrated: Engine, key: str
+) -> None:
+    """The age the approval of a held address change needs (§18.4): refused, not held."""
+    human = plain(make_client, migrated)
+    with migrated.begin() as conn:
+        bare, session = _without_password(conn, human)
+        assert _patch(conn, bare, session, {key: False}) == 200
+        young = session.created_at + APPROVER_AGE - timedelta(seconds=1)
+        clock.set_source(lambda: young)
+        with pytest.raises(ApiError) as refused:
+            _patch(conn, bare, session, {key: True, "daily_at": "06:30"})
+        assert (refused.value.status, refused.value.code) == (403, "forbidden")
+        assert refused.value.details == {"reason": "session_too_new"}
+        email = preferences.view(conn, human.id, True)["email"]
+        assert email[key] is False and email["daily_at"] == "08:00"
+        assert "address_change" not in email  # nothing is held
+    assert recorded(migrated) == []
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_without_password_or_factor_a_session_of_24_hours_turns_it_back_on(
+    make_client: ClientFactory, migrated: Engine, key: str
+) -> None:
+    human = plain(make_client, migrated)
+    with migrated.begin() as conn:
+        bare, session = _without_password(conn, human)
+        assert _patch(conn, bare, session, {key: False}) == 200
+        old = session.created_at + APPROVER_AGE
+        clock.set_source(lambda: old)
+        assert _patch(conn, bare, session, {key: True}) == 200
+        assert preferences.view(conn, human.id, True)["email"][key] is True
+    assert [r.data["path"] for r in recorded(migrated)] == [key]
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_without_password_or_factor_a_young_session_turns_it_off(
+    make_client: ClientFactory, migrated: Engine, key: str
+) -> None:
+    human = plain(make_client, migrated)
+    with migrated.begin() as conn:
+        bare, session = _without_password(conn, human)
+        assert _patch(conn, bare, session, {key: False}) == 200
+        assert preferences.view(conn, human.id, True)["email"][key] is False
+    assert recorded(migrated) == []
