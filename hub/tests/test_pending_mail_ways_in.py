@@ -147,9 +147,17 @@ def test_a_disabled_account_gets_no_sign_in_mail_and_no_way_in(
     client, human = active(make_client, migrated)
     assert ask_link(client).status_code == 202
     url, code = sign_in_mail(migrated)
+    assert client.get(url).status_code == 200  # the page, and with it the form's cookie
+    form = client.cookies.get("maity_form")
+    assert form
     wait(migrated, human)  # asked for before; now the account waits and is disabled
     disable(migrated, human, how)
     assert client.get(url).status_code == 404
+    posted = client.post(
+        url, data={"form": form}, headers={"sec-fetch-site": "same-origin"}, follow_redirects=False
+    )
+    assert posted.status_code == 404
+    assert client.get("/api/v1/auth/session").status_code == 401  # nobody was signed in
     answer = client.post(
         CODE, json={"code": code}, headers={"x-csrf-token": client.cookies.get("maity_csrf", "")}
     )
@@ -177,8 +185,10 @@ def test_a_pending_account_gets_the_reset_mail_and_a_pending_session_after_it(
     answer = signing_in.post("/api/v1/auth/login", json={"email": ADDRESS, "password": NEW})
     assert answer.status_code == 200, answer.text
     still_pending(signing_in, "password")
-    old = make_client().post("/api/v1/auth/login", json={"email": ADDRESS, "password": "x" * 20})
-    assert old.status_code == 401
+    old = make_client().post(
+        "/api/v1/auth/login", json={"email": ADDRESS, "password": factory.PASSWORD}
+    )
+    assert old.status_code == 401  # the password before the reset is void
 
 
 @pytest.mark.parametrize("how", ["suspended", "disabled"])
@@ -196,6 +206,27 @@ def test_a_disabled_account_gets_no_reset_mail_and_its_link_dies(
     assert done.json()["error"]["code"] == "code_invalid"
     assert client.post(RESET, json={"address": ADDRESS}).status_code == 202
     assert len(mails(migrated, "password_reset")) == 1  # the new request sent nothing
+
+
+@pytest.mark.parametrize("waits", [False, True])
+def test_a_reset_link_asked_for_before_a_suspension_stays_dead_after_it_is_lifted(
+    make_client: ClientFactory, migrated: Engine, waits: bool
+) -> None:
+    client, human = active(make_client, migrated)
+    if waits:
+        wait(migrated, human)
+    assert client.post(RESET, json={"address": ADDRESS}).status_code == 202
+    token = reset_token(migrated)
+    disable(migrated, human, "suspended")
+    with migrated.begin() as conn:
+        assert moderation.unsuspend(conn, human)
+    checked = client.post(f"{RESET}/check", json={"token": token})
+    done = client.post(f"{RESET}/complete", json={"token": token, "new": NEW})
+    assert (checked.status_code, done.status_code) == (403, 403)
+    assert done.json()["error"]["code"] == "code_invalid"
+    assert client.post(RESET, json={"address": ADDRESS}).status_code == 202
+    fresh = reset_token(migrated)  # a link asked for after the suspension works
+    assert client.post(f"{RESET}/check", json={"token": fresh}).status_code == 200
 
 
 # --- both together -----------------------------------------------------------------------

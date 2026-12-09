@@ -1697,8 +1697,10 @@ unchanged, since `good_standing` still answers false for every session of an acc
 `active`. One reading above no longer holds: "no such session exists" (a pending session not
 made by password ending one that was) is now possible, since a mail-link session of a pending
 account is one. The target of an end is not in good standing either, so by §2.6.5 such a session
-an hour old can end the password sessions of the account, and a younger one cannot. Nothing else
-of that rule moved, and the password change still needs the current password.
+an hour old can end the account's older password sessions, and a younger one cannot end an
+older target. Nothing else of that rule moved, and the password change still needs the current
+password. A suspension now also voids the account's open reset links, so a link asked for before
+it stays dead after it is lifted (reports.md, a62e70ef).
 `hub/tests/test_pending_mail_ways_in.py` pins it: the mail goes out, the link, the code and the
 reset lead to a pending session, `GET /me` still shows `pending` and the session is not in good
 standing, and a disabled account (suspended, or any status other than the two) gets neither mail
