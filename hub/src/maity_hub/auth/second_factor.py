@@ -821,13 +821,22 @@ def verify(
 def require_step_up(conn: Connection, hub: Settings, caller: Caller) -> None:
     """A sensitive call of an enrolled human needs the factor within the last 10
     minutes on the calling session (§2.8.4); otherwise it changes nothing."""
+    step_up_if_asked(conn, hub, caller)
+
+
+def step_up_if_asked(conn: Connection, hub: Settings, caller: Caller) -> bool:
+    """`require_step_up`, and whether the factor was asked for: True when the human is asked
+    and the factor is fresh, False when nobody asks. A caller that picks another proof for a
+    human who is not asked reads the answer here, from the one reading that also enforced the
+    factor, never from a second one."""
     if caller.kind != "human" or caller.human_session is None:
-        return
+        return False
     if not asks(conn, hub, caller.principal_id):
-        return
+        return False
     row = _session(conn, caller.human_session)
     if row.second_factor_at is None or clock.now() - row.second_factor_at >= FRESH:
         raise refused("step_up_required", "this call needs your second factor first")
+    return True
 
 
 # --- enrolment ---------------------------------------------------------------------------

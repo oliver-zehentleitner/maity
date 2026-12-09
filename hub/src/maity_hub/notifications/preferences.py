@@ -331,16 +331,17 @@ def patch(
     password_attempt: Callable[[], Attempt],
     step_up: Callable[[], None],
     keeps_factor: Callable[[], None],
-    factor_asked: Callable[[], bool],
+    step_up_if_asked: Callable[[], bool],
 ) -> int:
     """Apply a `PATCH`; returns 200, or 202 when an address change is held for approval.
     `password_attempt` takes a `current_password` its place in the address change's own count
     of wrong passwords before it is compared (§2.1), and `step_up`
     raises when the caller's session owes the second factor the change of a verified
-    address or turning a mail path back on needs (§2.8.4). `factor_asked` says whether the
-    human has a second factor to be asked for (`second_factor.asks`); turning a mail path back
-    on asks a human without one for the current password instead, or, without a password
-    either, for a session at least 24 hours old."""
+    address needs (§2.8.4). `step_up_if_asked` does the same for turning a mail path back on
+    and returns whether the human was asked for the factor at all
+    (`second_factor.step_up_if_asked`): one reading chooses the proof and enforces it. A
+    human who is not asked gives the current password instead, or, without a password
+    either, needs a session at least 24 hours old."""
     errors: dict[str, str] = {}
     for key in body:
         if key == "kinds" or key in READ_ONLY:
@@ -364,8 +365,9 @@ def patch(
         # password, checked as the address change checks it (§18.4).
         if not sessions.good_standing(session, account_status=human.account_status):
             raise session_forbidden("not_in_good_standing")
-        if factor_asked():
-            step_up()
+        # One reading chooses the proof and enforces the factor when it is the one.
+        if step_up_if_asked():
+            pass
         elif human.password_hash is not None:
             require_current_password(human, body.get("current_password"), password_attempt)
         else:
