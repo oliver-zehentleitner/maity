@@ -32246,8 +32246,10 @@ device; the browser's own permission is per browser and is not stored.
   verified address (above): `current_password` beside `email` (missing:
   `invalid` with `details.fields.current_password: "required"`; wrong:
   `"mismatch"`, counted in the address change's bucket, §2.1). A human
-  with a second factor is asked for the factor, not the password. Every
-  refusal changes nothing, also none of the other fields of the same
+  with a second factor is asked for the factor, not the password. A
+  human with neither a password nor a second factor turns a switch back
+  on with a session in good standing alone. Every refusal changes
+  nothing, also none of the other fields of the same
   body. Once applied, the hub writes one account
   record `mail_path_enabled` `{path, ip, browser, os}` per switch
   turned on, `path` being `sign_in_link` or `password_reset` and the
