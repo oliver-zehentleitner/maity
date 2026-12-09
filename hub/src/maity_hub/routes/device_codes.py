@@ -53,9 +53,6 @@ WRONG_CODES = Limiter(60, 60, name="routes.device_codes.WRONG_CODES")
 BREAKER_SECONDS = 60
 _breaker = {"until": 0.0}  # monotonic time until which every redemption is refused
 
-# The one long-poll per session or pending cookie; a newer one supersedes it.
-_holding: dict[str, object] = {}
-
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -94,26 +91,17 @@ async def _hold(
     first = await run_in_threadpool(read)
     if wait == 0 or first["status"] in ("used", "denied", "expired"):
         return first
-    token = object()
-    _holding[key] = token  # held before the announcement, which may supersede it at once
+    # One long-poll per session or pending cookie: a newer one supersedes it (`wakeups.held`).
     # The code's writers ring the key (`ring_code`); expiry, which nothing writes, is the
     # fallback's to see.
-    hold = wakeups.held(engine, "device", wait_key=key, ring_key=key, poll=POLL)
-
-    def taken_over() -> None:  # a newer wait of the key on another replica (`wakeups`)
-        if _holding.get(key) is token:
-            del _holding[key]
-        hold.wake()
-
-    closed: Callable[[], None] | None = None
     deadline = time.monotonic() + wait
+    hold = await wakeups.held(engine, "device", wait_key=key, ring_key=key, poll=POLL)
     current = first
     try:
-        closed = await wakeups.opened(engine, "device", key, taken_over)
         # A stopping hub answers with what it has; the client simply waits again (§8.3).
         while time.monotonic() < deadline and not longpoll.stopping.is_set():
             await hold.pause(deadline - time.monotonic())
-            if _holding.get(key) is not token:
+            if hold.superseded:
                 return {**current, "superseded": True}
             current = await run_in_threadpool(read)
             if current["status"] != first["status"]:
@@ -121,10 +109,6 @@ async def _hold(
         return current
     finally:
         hold.close()
-        if closed is not None:
-            closed()
-        if _holding.get(key) is token:
-            del _holding[key]
 
 
 # --- the signed-in device (A) --------------------------------------------------------

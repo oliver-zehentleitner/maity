@@ -127,8 +127,8 @@ design:
    kind and key that started earlier ends it with `superseded`; a wait that started later, or the
    announcing wait itself when its own notice comes back, stays. The rule of §8.3, "the wait that
    took over owns what came in", holds again across pods. The bell's and the device codes' own
-   "newer wait supersedes" maps (`routes/notifications._holding`, `routes/device_codes._holding`)
-   use the same channel, each as a kind of its own (`bell`, `device`, `events` for agents and
+   "newer wait supersedes" rule (`wakeups.held`, the registry's; the former `_holding` maps are gone)
+   uses the same channel, each as a kind of its own (`bell`, `device`, `events` for agents and
    runners). A closing wait removes only what it owns: its own `wait_id` (point 4), never the row
    or the holder entry of the wait that superseded it, as `longpoll.Registry` already checks in
    the one process. Built with two departures from the first wording, `key || ':' || token`:
@@ -1091,6 +1091,33 @@ SQLite, the later arrival still takes over.
 **Rejected alternatives:**
 - Entering before the announcement, so that arrival and start share an order: the start comes from the database, and the wait
   would have to hold a key it has no start for.
+
+## One waiter per key: the registry decides for the bell and the device codes too
+
+**Id:** 1f6ab2ea-6c94-4585-a4a9-638a9b4d03dd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-javm686g22kx (item A2-5 of the clean-up audit tsk-hgnbapyw7hnh); `test_longpoll_waiter_rule.py` failed on PostgreSQL before the change, both waits answering `superseded`
+**See:** replicas.md#the-newer-start-decides-which-wait-of-a-key-stays-inside-a-process-too — 7c2e91d4-5b0f-4a63-8e17-2f6ad0c4b915 — as of 2026-12-09
+
+The bell's and the device codes' long-polls kept a map of their own (`_holding`, the last arrival wins) next to
+`longpoll.Registry` (the newer start on the database clock wins), and their waiter entered the registry before it was
+announced, so its start stayed 0. On PostgreSQL the two rules could disagree: when the older wait's announcement read the
+clock after the newer one's (a slow pooled connection), the newer wait's notice ended it, while the older one had already lost
+the map to the newer arrival. Both answered `superseded` and no wait was left. `wakeups.held` now announces the wait first
+(`opened`, with `on_start`) and only then enters it in the registry, as the events routes do, and `Held.superseded` says
+whether it was replaced; the maps are gone. The rule is the one of the entry 7c2e91d4: the newer start wins, at the same start
+or without a clock (SQLite, MariaDB) the later arrival.
+
+**Reason:** one rule for every long-poll, so that exactly one of two waits of a key ends as superseded wherever they run.
+
+**Rejected alternatives:**
+- **Keeping the maps and passing `on_start`:** the two rules would still be two, and the map would still decide by arrival.
+- **Entering the registry before the announcement and re-deciding at the start:** the entry 7c2e91d4 rejected holding a key before its start is known.
+
+**Left as it was:** a wait that is replaced while its announcement is still running ends as superseded at its first look,
+as before; nothing is read for it.
 
 ## Several workers per pod: uvicorn's supervisor, each process a replica of its own
 

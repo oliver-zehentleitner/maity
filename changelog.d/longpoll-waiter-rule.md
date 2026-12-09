@@ -1,0 +1,7 @@
+### Fixed
+
+- hub: two long-polls of one device code or one bell session on one replica now leave exactly
+  one of them superseded, also when the older wait's announcement reaches the database after
+  the newer one's. On PostgreSQL both could end as `superseded` and neither kept waiting; the
+  newer wait now wins by its start on the database clock, as the events waits already did, and
+  the later arrival where no clock is announced (tsk-javm686g22kx).
