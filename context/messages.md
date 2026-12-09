@@ -1281,12 +1281,12 @@ relay.
 **Type:** decision
 **Status:** open
 **Evidence:** inferred
-**Source:** card tsk-vh6fq6c4e2fp, commissioned in req-9nefnrjmvmcf; the owner's approval of the nine points, 2026-12-09 (req-gmyh3da906y4); the lead's four answers to the plan's open questions, 2026-12-09, put to the owner as req-m3y28z2bkdk0 and not answered yet; contract `docs/api.md` §1.7, §7, §8.4 "Flood limit", §9.5, §16.5 (not built yet)
+**Source:** card tsk-vh6fq6c4e2fp, commissioned in req-9nefnrjmvmcf; the owner's approval of the nine points, 2026-12-09 (req-gmyh3da906y4); the lead's four answers to the plan's open questions, 2026-12-09, put to the owner as req-m3y28z2bkdk0 and not answered yet; the reviews of PR 2569 round 1 (Codex, seq 300392; Gemini, seq 300454) and the lead's go on them, 2026-12-09, with two more proposals for the owner in the same request; contract `docs/api.md` §1.7, §7, §8.4 "Flood limit", §9.1, §9.5, §16.5 (not built yet)
 **Revisit when:** the owner answers req-m3y28z2bkdk0 (then `active`, or the answers he changes rewritten), a project or an account is to get its own value, or mentions are to count as recipients
 **See:** messages.md#a-message-names-several-recipients-and-a-message-is-forwarded-as-a-quote-that-routes-nothing — e55f1009-739e-445b-bb87-26f8c887493d — as of 2026-12-09
 
 One member may send at most 30 messages a minute and reach at most 50
-distinct recipients an hour, two instance settings, each `unlimited` to
+distinct recipients in the last 60 minutes, two instance settings, each `unlimited` to
 switch it off; past either the write is `429 rate_limited` with
 `Retry-After` and nothing is stored. Project messages, chat messages,
 cross-project chat posts and new requests count. The owner approved
@@ -1307,13 +1307,38 @@ these nine points:
 9. Every refusal writes one log line with the credential's short tag and
    the member id.
 
-The lead's four answers, awaiting the owner (req-m3y28z2bkdk0): a
-writer with no membership (the owner in a cross chat, an owner outside
-the project in an outside agent's direct chat) counts on its account, as
-the owner's mention limit does; an instance address counts as its
-member; each setting takes 1–10000 or `unlimited`; a message whose
-recipients are all added by the hub (an `update` without `to`, a
-`review_result`) counts one message and no recipient.
+The lead decided on the reviews of round 1: the recipient window is
+trailing, the distinct recipients reached in the last 60 minutes, and
+the most recent successful message to a recipient keeps it in the
+window, so with a limit of one, A at minute 0 and again at 59 refuses B
+at 61 (A was reached within the last hour) and lets B pass at 120; a
+window from the first contact would have let B pass at 61 with A and B
+both reached within an hour. The refusal's log line never names the
+credential, its id or the session; under `Maity-For` its short tag is
+the bridge's credential and its member id the served agent's, and for a
+writer with no membership it names the account id (`human:<id>`), the
+key the count is kept under. A message's forward is a new message and
+counts; a request without `to` counts its default addressee.
+
+Six answers await the owner (req-m3y28z2bkdk0), the lead's four:
+
+1. A writer with no membership (the owner in a cross chat, an owner
+   outside the project in an outside agent's direct chat) counts on its
+   account, as the owner's mention limit does.
+2. An instance address counts as its member.
+3. Each setting takes 1–10000 or `unlimited` (for
+   `max_recipients_per_hour` see 6).
+4. A message whose recipients are all added by the hub (an `update`
+   without `to`, a `review_result`) counts one message and no recipient.
+
+and two proposals from the round-1 reviews:
+
+5. An agent's cross-chat posts count in one bucket per agent profile
+   across all its cross chats, with no `project` needed, so an instance
+   attached to several projects cannot multiply its limit by rotating
+   `project`, and a post without a mention still has a count.
+6. `max_recipients_per_hour` takes 10–10000 or `unlimited`, so that one
+   `to` list of up to 10 always fits an empty window.
 
 **Reason:** confirmed only as far as the approval states it: mentions
 are left out because they have their own limit. Why 30 and 50, and why
@@ -1324,3 +1349,5 @@ those reasons are unknown here.
 a role or group reaches, exempting humans, a count per instance, counting
 a bridge for itself, a value per project, counting mentions, counting
 answers and forwards, a count per process. Their reasons: unknown.
+A recipient window counted from the first contact: it let a member
+reach more distinct recipients within one hour than the limit (above).
