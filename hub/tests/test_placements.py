@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,7 +18,7 @@ from maity_hub import tables as t
 from maity_hub.config import KTW_SKILL_COMMIT, KTW_SKILL_SOURCE
 from maity_hub.routes import placements as placement_routes
 from maity_hub.routes import runner as runner_routes
-from tests import factory, flow
+from tests import factory, flow, statements
 from tests.conftest import ClientFactory
 from tests.test_runner_stream import CAPABILITIES, attach, hello, member, send
 from tests.test_runners import Runner, call, enroll, error, paired
@@ -946,13 +947,23 @@ ENDINGS = pytest.mark.parametrize("ending", ["detach", "archive", "delete"])
 CLOSED_AS = {"detach": "detached", "archive": "project_archived", "delete": "removed"}
 
 
-def end(setup: Setup, ending: str, placement: dict[str, Any]) -> None:
+def end(setup: Setup, ending: str, placement: dict[str, Any]) -> Any:
     if ending == "detach":
-        setup.owner.delete(f"/projects/maintainer/maity/runners/{setup.runner.id}")
-    elif ending == "archive":
-        setup.owner.patch("/projects/maintainer/maity", {"state": "archived", "reason": "over"})
-    else:
-        setup.owner.delete(f"/projects/maintainer/maity/placements/{placement['id']}")
+        return setup.owner.delete(f"/projects/maintainer/maity/runners/{setup.runner.id}")
+    if ending == "archive":
+        return setup.owner.patch(
+            "/projects/maintainer/maity", {"state": "archived", "reason": "over"}
+        )
+    return setup.owner.delete(f"/projects/maintainer/maity/placements/{placement['id']}")
+
+
+def closing_of(setup: Setup, placement_id: str) -> str | None:
+    """The stored closing reason: what the placement closes as on the runner's report."""
+    with setup.engine.connect() as conn:
+        found: str | None = conn.execute(
+            select(t.placement.c.closing).where(t.placement.c.id == placement_id)
+        ).scalar_one()
+    return found
 
 
 @ENDINGS
@@ -991,11 +1002,44 @@ def test_only_a_delete_escapes_a_placement_that_is_closing(setup: Setup, ending:
     body = placed(setup)
     report(setup, body, 1)
     setup.owner.delete(f"/projects/maintainer/maity/placements/{body['id']}")
-    end(setup, ending, body)  # a detach or an archive waits for the runner's report as before
+    assert closing_of(setup, body["id"]) == "removed"  # closing, as the first DELETE left it
+    answer = end(setup, ending, body)  # a detach or an archive waits for the runner's report
+    assert answer.status_code == 200  # the ending went through ...
+    assert closing_of(setup, body["id"]) == CLOSED_AS[ending]  # ... and reached this placement
     waiting = get(setup, body["id"])
     assert (waiting["active"], waiting["desired"]) == (True, "stopped")
     escape = setup.owner.delete(f"/projects/maintainer/maity/placements/{body['id']}").json()
     assert (escape["active"], escape["closed_reason"]) == (False, "removed")
+
+
+def test_the_agents_handle_for_a_consent_request_is_one_query_or_none(setup: Setup) -> None:
+    """One joined query for a placement with a membership, one for an admitted profile, none
+    for a profile still to be created (its handle is on the placement)."""
+    body = placed(setup)
+    with setup.engine.connect() as conn:
+        placement = pl.row(conn, body["id"])
+        handle = conn.execute(
+            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == setup.agent.id)
+        ).scalar_one()
+    admitted = SimpleNamespace(membership_id=None, agent_id=setup.agent.id, new_handle=None)
+    created = SimpleNamespace(membership_id=None, agent_id=None, new_handle="fresh-agent")
+
+    def asked(of: Any) -> tuple[int, str]:
+        reads: list[str] = []
+
+        def heard(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+            reads.append(statement)
+
+        with (
+            setup.engine.connect() as conn,
+            statements.listening(setup.engine, heard, async_engines=False),
+        ):
+            answer = pl.agent_handle(conn, of)
+        return len([r for r in reads if r.lstrip().upper().startswith("SELECT")]), answer
+
+    assert asked(placement) == (1, handle)
+    assert asked(admitted) == (1, handle)
+    assert asked(created) == (0, "fresh-agent")
 
 
 def test_a_revoked_runner_closes_what_is_closing(setup: Setup) -> None:

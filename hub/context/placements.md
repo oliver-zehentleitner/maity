@@ -1205,7 +1205,15 @@ decides it once.
   `require_allowed` (the agent's owner still allows the project). The routes
   and `_still_allowed`, the check of a `go`, call them, so the code and the
   message of a refused start are one for a new placement, a restart, a
-  `desired: running` and an answer.
+  `desired: running` and an answer, for the two rules every start has
+  (`require_live`, `require_open`). The owner's allowance is not one of them:
+  it gates the creation or proposal of a placement (`allowed_projects.refuse`)
+  and the approval of an open proposal (`require_allowed`, from a `go` and from
+  the runner owner's settling by right). Restarting or running an
+  already-approved placement does not check it again, so an owner who
+  withdraws a project's allowance after the approval stops neither; that
+  was so before this change, and it is left as it was (a reading still open,
+  not a decision).
 - `close_for` is the one way a person's or the hub's ending of a placement
   from outside closes it: withdraw its open request, then close the uniform
   way (§15.5), which closes at once what nobody will report on, a proposal
@@ -1217,8 +1225,12 @@ decides it once.
 - `revoke_unused_joins` takes the caller's `now`, and the pickup passes its
   own, so the revocation, the new pickup and its expiry carry one time.
 - The consent request of a proposed placement or change names the agent by
-  `agent_handle`, one row, instead of a placement view with its runner,
-  project, avatar, owner and request.
+  `agent_handle`, instead of a placement view with its runner, project,
+  avatar, owner and request. It takes one query: the profile joined through
+  the placement's membership, or the admitted profile when there is no
+  membership. A profile still to be created costs none, as its handle is on
+  the placement. The runner's view (`_agent_ref`) reads id and handle the
+  same way.
 - `WORKSPACE_STATES` and `RETENTIONS` stay, and tests tie them to the
   runner report's `state` and the placement's `workspace_retention`, as they
   tie the harnesses, modes and states.
@@ -1237,6 +1249,11 @@ have hidden a field added to the error.
 - Letting every ending escape a closing placement: a detach or an archive
   would close what is still stopping before the runner's terminal report;
   only a person's `DELETE` asks for that.
+- Reading the membership first and then the profile (two lookups), or passing
+  a handle read earlier into `agent_handle`: `_file`, its one caller, holds
+  only the placement row and has read no handle before it, so there is
+  nothing to pass; the join does the one lookup the card (item 9) asks for,
+  and a test counts the three cases.
 - Keeping the separate "close at once if the runner never saw it" branch in
   `close_for`: the uniform close already closes a placement that is not
   approved at once, so the branch decided nothing and no test could tell it

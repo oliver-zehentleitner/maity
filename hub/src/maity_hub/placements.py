@@ -242,18 +242,30 @@ def _agent(conn: Connection, placement: Any) -> dict[str, Any]:
 
 def _agent_ref(conn: Connection, placement: Any) -> tuple[str | None, str]:
     """The agent's id and handle alone, as its runner reads them (§15.8): the runner gets no
-    name, display name or picture, so none is read on a route every runner polls."""
-    if placement.membership_id is not None or placement.agent_id is not None:
-        profile = t.agent_profile.c
+    name, display name or picture, so none is read on a route every runner polls. One query
+    for a placement with a membership (the profile joined through it) or with an admitted
+    profile (the profile itself); none for a profile still to be created, whose handle the
+    placement already holds."""
+    profile = t.agent_profile.c
+    if placement.membership_id is not None:
         found = conn.execute(
-            select(profile.id, profile.handle).where(profile.id == agent_of(conn, placement))
+            select(profile.id, profile.handle)
+            .select_from(t.membership.join(t.agent_profile, t.membership.c.agent_id == profile.id))
+            .where(t.membership.c.id == placement.membership_id)
+        ).one()
+        return found.id, found.handle
+    if placement.agent_id is not None:
+        found = conn.execute(
+            select(profile.id, profile.handle).where(profile.id == placement.agent_id)
         ).one()
         return found.id, found.handle
     return None, placement.new_handle
 
 
 def agent_handle(conn: Connection, placement: Any) -> str:
-    """The agent's handle alone: one read, no name, picture or owner."""
+    """The agent's handle alone, no name, picture or owner: one query (the profile joined
+    through the placement's membership, or the admitted profile itself), and none for a
+    profile still to be created, whose handle the placement already holds."""
     return _agent_ref(conn, placement)[1]
 
 
