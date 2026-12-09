@@ -25089,7 +25089,8 @@ creator is no longer told (§18.1).
 **Adopted, not built yet.** The contract of card tsk-0mc4eghn51mm,
 "Rate-limit pause and automatic wake-up". The maintainer adopted every
 point as proposed on 2026-12-05: L5 and L6 in req-s6jnd25wmzw5, L1 to
-L4 and L7 to L10 in req-qpzfhdvddera. **[Ln]** marks where each point
+L4 and L7 to L10 in req-qpzfhdvddera; on 2026-12-09 he adopted the check
+after the wake-up's nudge in req-tq7xacrb96z7 (L5). **[Ln]** marks where each point
 lands; the sections it changes (§6.12, §8.2, §13, §15.7, §15.8, §15.10, §15.14)
 say so where they change and point here. **The order of building:** the
 runner's recognition (the supervised reset time, L2 to L4) is built only
@@ -25175,7 +25176,9 @@ organisation ids and private paths removed.
 diagnosis (§15.14), `usage_limit_open`, after `login_invalid` and before
 `usage_limit`: the trigger `not_listening` holds, the harness process
 still runs, nothing runs below it (`below: idle`), and the pane matches
-`usage_limit` **[L5]**: all three signs together, never one alone.
+`usage_limit` **[L5]**: all three signs together, never one alone. That
+holds for every first detection; only the check after the wake-up's
+nudge (below) reads two signs and a changed screen.
 The pane match is the adapter's verified, whole-line signature for that
 harness version, read on the visible screen only, never in scrollback,
 as every pane signature of §15.14 is. Someone attached to the session
@@ -25308,36 +25311,48 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   as it is; while someone is attached the own check never ends it
   (§15.14), and once nobody is, the own check and the watch apply as
   usual.
+- **What the check reads: two signs and a changed screen.** The first
+  detection of the limit needs all three signs together (above). After
+  the nudge, two signs and a screen that has changed since the nudge are
+  enough: the two the runner reads itself, the harness process still
+  running with what runs below it, and the pane's whole-line limit
+  signature on the visible screen, while the screen has changed since
+  the nudge beyond the nudge's own echo. The third sign, the hub's
+  `not_listening`, cannot be asked again here, since §5.3 suppresses it
+  while the member is `limited` or `offline`. The maintainer decided
+  this on 2026-12-09 at 15:46Z (req-tq7xacrb96z7, "So übernehmen
+  (Empfehlung)"), as the lead recommended it.
 - **The outcomes of the check:**
   - **It works again:** something runs below the harness (`below:
-    waiting` or `working`). The runner reports `running`, which ends the
-    runner's limit as any `running` report does, and starts the backoff
-    row over.
-  - **It answers with the limit again** (this continuation waits for
-    the maintainer's answer, req-tq7xacrb96z7): the harness has written the
-    limit signature's whole line anew after the nudge, below the nudge's
-    own echo, and nothing runs below the harness. A screen that changed
-    elsewhere (a status line, a clock) while the line matched before the
-    nudge is still the one visible does not count: that is no answer
-    (below). This continues the diagnosis already made:
-    the hub's `not_listening` cannot be asked again here, since §5.3
-    suppresses it while the member is `limited` or `offline`. The runner
-    reports `rate_limited` again, before the stored `until`, with the
-    next `retry_at` formed as above: from a reset time read from the new
+    waiting` or `working`). The limit is over: the runner reports
+    `running`, which ends the runner's limit as any `running` report
+    does, and starts the backoff row over.
+  - **A new limit message:** the harness has written the limit
+    signature's whole line anew after the nudge, below the nudge's own
+    echo, and nothing runs below the harness (`below: idle`). The agent
+    is limited again until the next reset: the runner reports
+    `rate_limited` again, before the stored `until`, with the next
+    `retry_at` formed as above: from a reset time read from the new
     message, else from the backoff row continued as for `reset_unknown`.
-  - **No answer:** within that time no limit line was written anew
-    after the nudge and no work started: the screen has not changed
+    A screen that changed elsewhere (a status line, a clock) while the
+    line matched before the nudge is still the one visible is no new
+    message: it counts as an unchanged screen (below).
+  - **An unchanged screen:** within that time no limit line was written
+    anew after the nudge and no work started: the screen has not changed
     beyond the nudge's echo, or it changed only elsewhere, the old limit
-    line included. No fresh limit is shown, so this ends `usage_limit_open`: the runner reports
-    `running` by the end of the check, before the stored `until`, and the own check takes the session from there as after
-    an unanswered nudge (§15.14): it ends it as `hung`/`idle`, counted
-    toward `crash_cap`.
+    line included. This is no new limit, so it ends `usage_limit_open`:
+    the runner reports `running` by the end of the check, before the
+    stored `until`. The check itself counts no crash and ends nothing;
+    the session is kept, and the normal hang check takes it from there:
+    the own check (§15.14) applies as after an unanswered nudge, and an
+    end it makes is its own (`hung`/`idle`, counted toward `crash_cap`
+    as its ends are).
 - **Counting.** `usage_limit_open` and its continuations are never
   turned into `failed`/`hung` by the cap and count toward neither
   `auto_restarts`, `crash_count` nor the own check's `crash_cap`; the
   nudge at `retry_at` is not a `not_waiting` nudge and does not use up
-  an episode's one nudge. The "no answer" end above is the own check's
-  and counts as its ends do.
+  an episode's one nudge. An end after an unchanged screen (above) is
+  the own check's and counts as its ends do.
 - **Capacity** as for `rate_limited` (§15.7): the placement keeps its
   slot; its process still runs.
 - **The pane rule.** A pane match alone still decides neither
@@ -25349,10 +25364,10 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   accident (a file printed into it) costs at most a pause until the
   reset time read or the backoff: the harness working again ends it
   early (above, "While limited"), and at the wake-up a screen without a
-  limit line written anew after the nudge is "no answer", never a
-  renewed limit, so a stale or
-  planted message cannot hold the placement beyond one `retry_at`, and
-  a hung harness under it reaches the own check's end. A pane-read
+  limit line written anew after the nudge is an unchanged screen, never
+  a new limit, so a stale or planted message holds an agent for at most
+  one reset (req-tq7xacrb96z7, 2026-12-09 15:46Z), and a hung harness
+  under it reaches the own check's end. A pane-read
   reset time is capped at 24 hours rather than 7 days for that reason
   **[L6]**. The maintainer chose this narrowing on
   2026-12-05 (req-s6jnd25wmzw5, option 1): the session is kept and

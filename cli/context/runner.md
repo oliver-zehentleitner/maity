@@ -8122,7 +8122,9 @@ rule above. The match is a verified whole-line signature on the visible
 screen, never scrollback; after the wake-up's nudge only a limit line
 the harness wrote anew counts as a renewed limit, so a screen with the
 old line still on it, changed elsewhere or not, still reaches the own
-check's end.
+check's end. That check after the nudge (two signs and a screen changed
+since the nudge, without the hub's suppressed `not_listening`) was
+adopted by the maintainer on 2026-12-09 (request req-tq7xacrb96z7).
 
 2026-11-21, the hub's part (tsk-n50ez67he2pz): the hub computes `session`
 on each placement the runner reads, in a fixed number of statements per

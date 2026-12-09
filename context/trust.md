@@ -415,7 +415,7 @@ would turn real crashes into limits (924bb731).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's answer to request req-s6jnd25wmzw5 (option 1), 2026-12-05, relayed by the lead on card tsk-0mc4eghn51mm; `docs/api.md` §15.7.1 (L5 and L6) and §15.14, not built yet. The nudge check below comes from the pull request's review (A3262, A3263, and the review of 2026-12-06), not from the maintainer; its continuation after a renewed limit line is pending his answer to request req-tq7xacrb96z7, put to him on 2026-12-05
+**Source:** the maintainer's answer to request req-s6jnd25wmzw5 (option 1), 2026-12-05, relayed by the lead on card tsk-0mc4eghn51mm; `docs/api.md` §15.7.1 (L5 and L6) and §15.14, not built yet. The nudge check below comes from the pull request's review (A3262, A3263, and the review of 2026-12-06), not from the maintainer; what the check after the nudge reads, and its three outcomes, the maintainer adopted on 2026-12-09 at 15:46Z in his answer to request req-tq7xacrb96z7 (option "So übernehmen (Empfehlung)"), relayed by the lead on card tsk-0mc4eghn51mm
 **Revisit when:** a harness shows the limit message in the pane while it still works, or a pane-read reset time turns out wrong often enough that the backoff would serve better
 **See:** trust.md#a-provider-limits-wake-up-reuses-the-existing-report-read-and-event-and-the-runners-recognition-waits-for-a-real-capture — 6bed292c-56b5-409f-aa6d-e1cefe10835c — as of 2026-12-05
 **See:** trust.md#a-limit-without-a-reset-time-is-retried-on-a-fixed-backoff-not-on-the-restart-policy — 43285f03-e565-446e-bd22-ea929fb571ad — as of 2026-12-05
@@ -441,13 +441,9 @@ around an unconfirmed wake-up, and the outage's start keeps bounding the
 lease hold. The harness working again ends the limit and the backoff
 row. A limit line the harness wrote anew after the nudge continues the
 limit, because the hub's `not_listening` is suppressed while the
-member is limited or offline; **this continuation is pending**: it is
-an exception to the decision's three signs that the maintainer has not
-seen, put to him as request req-tq7xacrb96z7 on 2026-12-05 with the
-lead's recommendation to adopt it, and unanswered at this writing; if
-he declines it, a renewed limit line counts as no answer. Anything else, the old limit line still
-visible beside an unrelated change included, is no answer and goes to
-the own check's end. A reset time needs an explicit zone or
+member is limited or offline. Anything else, the old limit line still
+visible beside an unrelated change included, is an unchanged screen and
+goes to the normal hang check. A reset time needs an explicit zone or
 offset, and a message still on screen after the nudge is not read again,
 so a stale or planted message holds the placement for one reset at
 most. Rejected: reporting `running` at the nudge (the first draft), which
@@ -455,6 +451,17 @@ ended the limit and cover before the agent answered and, past two hours,
 left no trigger to notice the limit again. This narrows the watch's rule that a pane match alone never
 decides a limit (`cli/context/runner.md` e6a12eff), which stays for
 every other case.
+
+2026-12-09, decided by the maintainer (req-tq7xacrb96z7, answered at
+15:46Z, option "So übernehmen (Empfehlung)", as the lead recommended):
+the first detection of a provider limit still needs all three signs.
+After the nudge, two signs plus a screen that has changed since the
+nudge are enough: a new limit message means limited again until the
+next reset; working again means the limit is over; an unchanged screen
+means the normal hang check applies (no new limit, no crash, the session
+is kept). A stale or planted message holds an agent for at most one
+reset. Until then this continuation was the review's proposal, an
+exception to the three signs he had not seen.
 
 **Reason:** such an agent cannot run `maity limit` once its provider
 refuses it, and the watch takes it for a hang: it nudges into the limit,
