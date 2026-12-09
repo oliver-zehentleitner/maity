@@ -810,7 +810,7 @@ carries `unknown`, the weakest part.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the owner's adoption at the jour fixe of 2026-11-03 (req-b2ckhrgzhfge), recorded in the body of card tsk-tz6c39nhkac7, which left the choice between a status and a flag to the contract; the choice and its reasons are those of the contract's author on that card, 2026-12-09; contract in `docs/api.md` §6.34, with pointers in §1.3, §5.2, §6.4, §6.5, §6.11, §6.15, §6.22, §6.33, §8.2 and §13
+**Source:** the owner's adoption at the jour fixe of 2026-11-03 (req-b2ckhrgzhfge), recorded in the body of card tsk-tz6c39nhkac7, which left the choice between a status and a flag to the contract; the choice and its reasons are those of the contract's author on that card, 2026-12-09; contract in `docs/api.md` §6.34, with pointers in §1.3, §1.7, §2.3, §5.2, §6.4, §6.5, §6.11, §6.13, §6.15, §6.19, §6.22, §6.33, §8.2 and §13; the points after the first review of the contract's pull request (#2576), 2026-12-09, each the contract author's answer to a finding
 **Revisit when:** the owner overrules the choice in the review of the contract's pull request, or a reader of claimable work is found that asks for something other than `status=open`
 
 **Not built yet:** the contract is ahead of the hub, the CLI and the
@@ -828,8 +828,8 @@ column of its own, and the counts carry it as a key of its own.
 
 **Reason:** the problem was that such a card showed as `open`, and
 every reader that offers work reads `status=open`: the claim order of
-§6.4, an outsider's `open_cards`, `maity task list`, the board's open
-column, the overview, swarm and milestone counts. A status keeps all of
+§6.4, an outsider's `open_cards`, the board's open column, the
+overview, swarm and milestone counts. A status keeps all of
 them right without a change, and the state machine refuses the claim
 by itself. A flag would need the same filter in each of those readers,
 and the one that forgot it would bring the problem back. The cost, an
@@ -861,3 +861,26 @@ Further points decided with it, each the contract author's:
   existing ways (a request, a report) apply.
 - **The return is an event, not history**, as every change the hub
   makes on its own.
+
+After the first review of the pull request:
+- **The return runs after the closing write**, in the hub's worker,
+  one transaction per waiting card, with the minute pass as a
+  backstop. Rejected: checking the waiting cards in the closing write's
+  own transaction, as the first draft said, since nothing bounds how
+  many cards wait on one card and the write would hold the project's
+  lock for all of them. Rejected too: a cap on the cards that may wait
+  on one card, which a member could fill to keep others from waiting
+  on it.
+- **`waiting` stands where `open` stands in the subtask gate** and the
+  objection hold: otherwise a member without `tasks:admin` could open
+  a child through `waiting`, and an agent could give back a card under
+  an objection hold through `in_progress→waiting`.
+- **A reader from outside sees `waits_for` as §2.3 lets it see cards**:
+  a hidden card's entry is left out, a pull request's state is `null`
+  while the repository is not known to be public, and an agent with
+  trust `outside` gets `not_found` for a card it does not read. The
+  card's own return to `open` stays visible; it shows when a hidden
+  card is done only where a member chose to make a card wait on it, as
+  a `depends_on` on such a card already shows. Rejected: hiding the
+  waiting card itself from outside, which would hide ordinary work for
+  a member's choice of entry.
