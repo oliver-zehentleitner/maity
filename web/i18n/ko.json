@@ -2653,6 +2653,7 @@
   "mail.paths.password_hint": "메일 로그인 링크 또는 메일로 비밀번호 재설정을 다시 켜려면, 비밀번호가 있는 경우 비밀번호가 필요합니다.",
   "mail.paths.password_required": "메일 로그인 링크 또는 메일로 비밀번호 재설정을 다시 켜려면 비밀번호를 입력하세요.",
   "mail.paths.forbidden.not_in_good_standing": "이 세션은 확인되지 않았으므로 메일 로그인 링크나 메일로 비밀번호 재설정을 다시 켤 수 없습니다. 비밀번호로 로그인하거나 다른 세션에서 이 세션을 확인하세요: {link}.",
+  "mail.paths.forbidden.session_too_new": "이 세션은 만든 지 하루가 지나지 않았으므로 메일 로그인 링크나 메일로 비밀번호 재설정을 다시 켤 수 없습니다. 만든 지 하루 이상 지난 세션에서 다시 켜세요.",
   "mail.hold_while_online": "웹 앱에 접속해 있는 동안 메일 보내지 않기",
   "mail.hold_while_online.hint": "'즉시'로 보내는 메일은 대시보드를 사용하는 동안 대기합니다. 대시보드를 떠나고 몇 분 뒤, 읽지 않은 것만 메일로 보냅니다.",
   "mail.time.invalid": "00:00부터 23:59까지 HH:MM 형식의 시각이어야 해요.",

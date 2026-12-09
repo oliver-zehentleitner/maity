@@ -2789,6 +2789,7 @@ window.MAITY_I18N["nl"] = {
   "mail.password_reset.hint.mailbox": "Zet dit uit als een agent of iemand anders deze mailbox kan lezen: wie hem leest, kan je wachtwoord instellen. Uitzetten maakt een al verzonden link ongeldig.",
   "mail.password_reset.hint.totp": "Opnieuw instellen per e-mail vraagt ook om een code uit je authenticator-app. Uitzetten maakt een al verzonden link ongeldig.",
   "mail.paths.forbidden.not_in_good_standing": "deze sessie is niet bevestigd en kan een inloglink of wachtwoord opnieuw instellen per e-mail dus niet weer inschakelen. Log in met je wachtwoord of bevestig deze sessie vanuit een andere: {link}.",
+  "mail.paths.forbidden.session_too_new": "deze sessie is jonger dan een dag en kan een inloglink of wachtwoord opnieuw instellen per e-mail dus niet weer inschakelen. Schakel het weer in vanuit een sessie die minstens een dag oud is.",
   "mail.paths.password_hint": "Een inloglink of wachtwoord opnieuw instellen per e-mail weer inschakelen vraagt je wachtwoord, als je er een hebt.",
   "mail.paths.password_required": "Voer je wachtwoord in om een inloglink of wachtwoord opnieuw instellen per e-mail weer in te schakelen.",
   "mail.paths.step_up": "Een inloglink of wachtwoord opnieuw instellen per e-mail weer inschakelen",

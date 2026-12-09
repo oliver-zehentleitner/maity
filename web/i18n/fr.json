@@ -2705,6 +2705,7 @@
   "mail.paths.password_hint": "Réactiver un lien de connexion ou la réinitialisation du mot de passe par e-mail demande votre mot de passe, si vous en avez un.",
   "mail.paths.password_required": "Saisissez votre mot de passe pour réactiver un lien de connexion ou la réinitialisation du mot de passe par e-mail.",
   "mail.paths.forbidden.not_in_good_standing": "cette session n'est pas confirmée, elle ne peut donc pas réactiver un lien de connexion ni la réinitialisation du mot de passe par e-mail. Connectez-vous avec votre mot de passe, ou confirmez cette session depuis une autre : {link}.",
+  "mail.paths.forbidden.session_too_new": "cette session a moins d'un jour, elle ne peut donc pas réactiver un lien de connexion ni la réinitialisation du mot de passe par e-mail. Réactivez-le depuis une session vieille d'au moins un jour.",
   "mail.hold_while_online": "Pas d'e-mail tant que je suis en ligne dans l'application web",
   "mail.hold_while_online.hint": "Les e-mails envoyés « Immédiatement » attendent tant que vous utilisez le tableau de bord. Quelques minutes après l'avoir quitté, seul ce que vous n'avez pas lu est envoyé.",
   "mail.time.invalid": "Une heure au format HH:MM, de 00:00 à 23:59.",

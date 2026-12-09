@@ -370,6 +370,13 @@ window.Maity = window.Maity || {};
               button.disabled = false;
               return;
             }
+            // Nor, for a human with neither a password nor a second factor, a session younger
+            // than 24 hours (§18.4, as for approving an address change); nothing changes.
+            if (err.code === "forbidden" && err.details && err.details.reason === "session_too_new") {
+              status.fail(M.t("notify.not_saved"), { message: M.t("mail.paths.forbidden.session_too_new") });
+              button.disabled = false;
+              return;
+            }
             const fields = M.dom.invalidFields(err) || {};
             Object.keys(fields).forEach((name) => {
               const kind = /^email\.kinds\.(\w+)/.exec(name);

@@ -22033,6 +22033,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await mmSubmit();
       expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && text(mpSection()).includes("Saved."),
         "mail paths: turning the reset off sends no password");
+      // §18.4: with neither a password nor a second factor, a session younger than 24 hours is
+      // refused with session_too_new; the form says so and the reset stays off.
+      const npRecording = win.Maity.api.patch;
+      win.Maity.api.patch = (p, b) => {
+        maPatches.push([p, JSON.parse(JSON.stringify(b))]);
+        return Promise.reject(new win.Maity.api.ApiError("this session is too new", 403, p, "forbidden", { reason: "session_too_new" }));
+      };
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && text(mpSection()).includes("Not saved: this session is less than a day old, so it cannot turn a sign-in link or a password reset by mail back on. Turn it back on from a session at least a day old.")
+        && !byId("mail-paths-password-error").textContent
+        && !mmForm().querySelector('button[type="submit"]').disabled
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths: a session too new is told why the reset stays off " + JSON.stringify(text(mpSection()).slice(-260)));
+      win.Maity.api.patch = npRecording;
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
       win.Maity.api.get = npGet; win.Maity.api.patch = npPatch;
     }
     // The tab's presence (§18.4), driven here with its own clock, timers and listeners: fixture mode

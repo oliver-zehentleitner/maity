@@ -10407,6 +10407,10 @@
     "en": "372f4052151ac420",
     "text": "ed1bdc15d915acf0"
   },
+  "mail.paths.forbidden.session_too_new": {
+    "en": "3814d8595bdf91a4",
+    "text": "679de4a99a12db7c"
+  },
   "mail.paths.password_hint": {
     "en": "91d8e7ca033e845c",
     "text": "798d38df6d3ba055"

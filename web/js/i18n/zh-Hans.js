@@ -2728,6 +2728,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "mail.password_reset.hint.mailbox": "如果代理或其他任何人能读这个邮箱，请关闭此项：能读它的人可以设置你的密码。关闭后，已发送的链接失效。",
   "mail.password_reset.hint.totp": "通过邮件重置时也需要验证器应用中的验证码。关闭后，已发送的链接失效。",
   "mail.paths.forbidden.not_in_good_standing": "此会话尚未确认，因此不能重新开启邮件登录链接或通过邮件重置密码。请使用密码登录，或从另一个会话确认此会话：{link}。",
+  "mail.paths.forbidden.session_too_new": "此会话创建不足一天，因此不能重新开启邮件登录链接或通过邮件重置密码。请从至少已存在一天的会话中重新开启。",
   "mail.paths.password_hint": "如果你有密码，重新开启邮件登录链接或通过邮件重置密码需要输入密码。",
   "mail.paths.password_required": "请输入你的密码以重新开启邮件登录链接或通过邮件重置密码。",
   "mail.paths.step_up": "重新开启邮件登录链接或通过邮件重置密码",

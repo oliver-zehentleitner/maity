@@ -2705,6 +2705,7 @@
   "mail.paths.password_hint": "Turning a sign-in link or a password reset by mail back on takes your password, if you have one.",
   "mail.paths.password_required": "Enter your password to turn a sign-in link or a password reset by mail back on.",
   "mail.paths.forbidden.not_in_good_standing": "this session is not confirmed, so it cannot turn a sign-in link or a password reset by mail back on. Sign in with your password, or confirm this session from another one: {link}.",
+  "mail.paths.forbidden.session_too_new": "this session is less than a day old, so it cannot turn a sign-in link or a password reset by mail back on. Turn it back on from a session at least a day old.",
   "mail.hold_while_online": "No mail while I'm online in the web app",
   "mail.hold_while_online.hint": "Mail of what goes out At once waits while you use the dashboard. A few minutes after you have left it, only what you have not read is mailed.",
   "mail.time.invalid": "A time as HH:MM, from 00:00 to 23:59.",
