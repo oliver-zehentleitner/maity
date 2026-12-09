@@ -6,7 +6,9 @@ request "must also be one who may answer" it, "by the checks of an answer in its
 the same caller and the same request go to both routes, and the two refusals are compared
 with each other and with the literal: a change of one copy, or of both at once, is seen.
 The order of the refusals is pinned for each route, and so is what differs between the
-routes by the contract: where the holder test sits, and what only an answer carries."""
+routes by the contract: where the holder test sits, and what only an answer carries. The
+relayed owner of a proxy (`on_behalf_of`, §2.3) sits between the second and the third check
+on both routes (the owner's decision req-mebqeep66nqe of 2026-12-09)."""
 
 from __future__ import annotations
 
@@ -71,6 +73,19 @@ NOT_HOLDER: dict[str, Any] = {
     "message": "only the request's holder does this",
     "details": {"reason": "not_request_holder"},
 }
+PROXY_RELAYS_ONLY: dict[str, Any] = {
+    "code": "forbidden",
+    "message": "a proxy records its owner's answer, with on_behalf_of",
+    "details": {"reason": "proxy_relays_only"},
+}
+
+
+def invalid(fields: dict[str, str]) -> dict[str, Any]:
+    return {
+        "code": "invalid",
+        "message": "the request does not validate",
+        "details": {"fields": fields},
+    }
 
 
 def unknown_kind(request: dict[str, Any]) -> dict[str, Any]:
@@ -208,6 +223,89 @@ def test_the_asker_holding_its_own_request_gets_self_answer_on_both_routes(
     request = asked(worker, to="role:coder")
     same_on_both(worker, request, admin.id, 409, SELF_ANSWER)
     untouched(owner, request)
+
+
+# --- the proxy relays its owner on both routes (§2.3; req-mebqeep66nqe, 2026-12-09) ------
+
+
+@pytest.mark.parametrize("to", ["member", "role:proxy"])
+def test_a_proxy_neither_answers_nor_forwards_in_its_own_right(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, to: str
+) -> None:
+    """The relayed owner, between the second and the third check: a proxy holding a request
+    addressed to it, by its member id or by its role, without `on_behalf_of`."""
+    proxy = flow.agent(make_client, owner, role="proxy")
+    admin = admin_human(make_client, migrated, "admin")
+    request = asked(flow.agent(make_client, owner), to=proxy.id if to == "member" else to)
+    same_on_both(proxy, request, admin.id, 403, PROXY_RELAYS_ONLY)
+    untouched(owner, request)
+
+
+def test_a_proxy_forwards_for_its_owner_as_it_answers_for_them(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    proxy = flow.agent(make_client, owner, role="proxy")
+    admin = admin_human(make_client, migrated, "admin")
+    worker = flow.agent(make_client, owner)
+    request = asked(worker, to=proxy.id)
+    named = forward(proxy, request, admin.id, on_behalf_of=worker.id)
+    assert refusal(named) == (400, invalid({"on_behalf_of": "not_an_owner"}))
+    nobody = forward(proxy, request, admin.id, on_behalf_of="hum-nobody")
+    assert refusal(nobody) == (400, invalid({"on_behalf_of": "not_a_member"}))
+    untouched(owner, request)
+    moved = forward(proxy, request, admin.id, on_behalf_of=owner.id, reason="the owner's")
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["holder"] == admin.id
+    [step] = moved.json()["forwarding"]
+    assert (step["action"], step["to"], step["by"], step["on_behalf_of"], step["reason"]) == (
+        "forwarded",
+        admin.id,
+        proxy.id,
+        owner.id,
+        "the owner's",
+    )
+    done = answer(admin, request, text="yes")
+    assert done.status_code == 200, done.text
+
+
+def test_an_admin_forwards_as_before_and_names_no_one_on_whose_behalf(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    holder = admin_human(make_client, migrated, "holder")
+    admin = admin_human(make_client, migrated, "admin")
+    request = asked(flow.agent(make_client, owner), to=holder.id)
+    named = forward(holder, request, admin.id, on_behalf_of=owner.id)
+    assert refusal(named) == (400, invalid({"on_behalf_of": "proxy_only"}))
+    assert refusal(answer(holder, request, text="yes", on_behalf_of=owner.id)) == refusal(named)
+    untouched(owner, request)
+    moved = forward(holder, request, admin.id)
+    assert moved.status_code == 200, moved.text
+    [step] = moved.json()["forwarding"]
+    assert set(step) == {"action", "from", "to", "by", "reason", "at"}
+    assert (step["from"], step["to"], step["by"]) == (holder.id, admin.id, holder.id)
+
+
+def test_a_proxys_call_comes_before_the_relayed_owner_on_both_routes(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    proxy = flow.agent(make_client, owner, role="proxy")
+    admin = admin_human(make_client, migrated, "admin")
+    request = asked(flow.agent(make_client, owner), to=proxy.id)
+    mark(migrated, request, action=ACTION)
+    same_on_both(proxy, request, admin.id, 403, ACTION_NEEDS_OWNER)
+
+
+def test_the_relayed_owner_comes_before_humans_only_on_both_routes(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    proxy = flow.agent(make_client, owner, role="proxy")
+    admin = admin_human(make_client, migrated, "admin")
+    request = asked(flow.agent(make_client, owner), to=proxy.id)
+    mark(migrated, request, humans_only=True)
+    same_on_both(proxy, request, admin.id, 403, PROXY_RELAYS_ONLY)
+    relayed = {"on_behalf_of": owner.id}
+    answered = refusal(answer(proxy, request, text="yes", **relayed))
+    assert answered == refusal(forward(proxy, request, admin.id, **relayed)) == (403, HUMANS_ONLY)
 
 
 # --- the order, on both routes: whoever fails two checks gets the first one's refusal ----
