@@ -15,7 +15,7 @@ from sqlalchemy import Connection, Engine, select, update
 
 from maity_hub import clock
 from maity_hub import tables as t
-from maity_hub.auth import password_limits
+from maity_hub.auth import password_limits, second_factor
 from maity_hub.errors import ApiError
 from maity_hub.notifications import mailer, preferences
 from maity_hub.notifications.address import APPROVER_AGE
@@ -163,6 +163,35 @@ def test_a_human_without_a_second_factor_turns_a_mail_path_off_without_the_passw
     assert recorded(migrated) == []
 
 
+@pytest.mark.parametrize("key", PATHS)
+def test_the_proof_is_chosen_once_per_request(
+    make_client: ClientFactory,
+    migrated: Engine,
+    moment: Clock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    """Whether the human is asked for a factor is read once: a request that was told the
+    factor applies needs it fresh, even when a later reading would say it no longer does."""
+    human, _ = person(make_client, migrated, moment)  # enrolled, the factor long ago
+    assert switch(human, key, False).status_code == 200
+    readings: list[bool] = []
+
+    def asks_once(*_args: Any, **_kwargs: Any) -> bool:
+        readings.append(not readings)
+        return readings[-1]  # True the first time, False after
+
+    real = second_factor.asks
+    monkeypatch.setattr(second_factor, "asks", asks_once)
+    refused = switch(human, key, True)
+    monkeypatch.setattr(second_factor, "asks", real)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["reason"] == "step_up_required"
+    assert readings == [True]
+    assert stored(human, key) is False
+    assert recorded(migrated) == []
+
+
 def test_both_mail_paths_turned_back_on_in_one_call_are_recorded_each(
     make_client: ClientFactory, migrated: Engine
 ) -> None:
@@ -296,7 +325,7 @@ def _patch(conn: Connection, bare: Any, session: Any, email: dict[str, Any]) -> 
         password_attempt=lambda: Attempt(password_limits.ADDRESS_CHANGE, bare.id),
         step_up=lambda: None,
         keeps_factor=lambda: None,
-        factor_asked=lambda: False,
+        step_up_if_asked=lambda: False,
     )
 
 

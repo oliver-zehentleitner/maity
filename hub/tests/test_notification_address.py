@@ -200,7 +200,7 @@ def test_a_human_without_a_password_needs_an_old_session(
             conn,
             step_up=lambda: None,
             keeps_factor=lambda: None,
-            factor_asked=lambda: False,
+            step_up_if_asked=lambda: False,
             human=human,
             session=session,
             body={"email": {"address": "new@example.org"}},
@@ -328,7 +328,7 @@ def test_only_a_session_in_good_standing_decides_or_replaces_a_held_change(
             password_attempt=lambda: Attempt(password_limits.ADDRESS_CHANGE, human.id),
             step_up=lambda: None,
             keeps_factor=lambda: None,
-            factor_asked=lambda: False,
+            step_up_if_asked=lambda: False,
         )  # fmt: skip
         assert preferences.patch(
             conn, human=human, session=strong, body={"email": {"address": "a@example.org"}},
