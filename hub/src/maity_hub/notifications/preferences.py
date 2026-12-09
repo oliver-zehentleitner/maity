@@ -23,7 +23,13 @@ from maity_hub.auth import sessions
 from maity_hub.errors import invalid
 from maity_hub.mail import address as addresses
 from maity_hub.notifications import records, tokens
-from maity_hub.notifications.address import change_address, held, row_of, session_forbidden
+from maity_hub.notifications.address import (
+    change_address,
+    held,
+    require_current_password,
+    row_of,
+    session_forbidden,
+)
 from maity_hub.ratelimit import Attempt
 
 KINDS = ("inbox", "chat", "mention", "security", "invitation")
@@ -324,12 +330,15 @@ def patch(
     password_attempt: Callable[[], Attempt],
     step_up: Callable[[], None],
     keeps_factor: Callable[[], None],
+    factor_asked: Callable[[], bool],
 ) -> int:
     """Apply a `PATCH`; returns 200, or 202 when an address change is held for approval.
     `password_attempt` takes a `current_password` its place in the address change's own count
     of wrong passwords before it is compared (§2.1), and `step_up`
     raises when the caller's session owes the second factor the change of a verified
-    address or turning a mail path back on needs (§2.8.4)."""
+    address or turning a mail path back on needs (§2.8.4). `factor_asked` says whether the
+    human has a second factor to be asked for (`second_factor.asks`); turning a mail path back
+    on asks a human without one for the current password instead."""
     errors: dict[str, str] = {}
     for key in body:
         if key == "kinds" or key in READ_ONLY:
@@ -349,10 +358,14 @@ def patch(
     turned_on = [key for key in MAIL_PATHS if email.get(key) is True and was[key] is False]
     if turned_on:
         # Before anything is changed: a session in good standing, then the second factor,
-        # as for the address (§2.6.5, §2.8.4).
+        # as for the address (§2.6.5, §2.8.4); a human without one gives the current
+        # password, checked as the address change checks it (§18.4).
         if not sessions.good_standing(session, account_status=human.account_status):
             raise session_forbidden("not_in_good_standing")
-        step_up()
+        if factor_asked():
+            step_up()
+        elif human.password_hash is not None:
+            require_current_password(human, body.get("current_password"), password_attempt)
     status = 200
     if "address" in email:
         status = change_address(

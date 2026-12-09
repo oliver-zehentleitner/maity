@@ -159,13 +159,7 @@ def change_address(
         if wanted is None and row.address_status == "verified":
             keeps_factor()  # under `email` it may be the account's second factor (§2.8.8)
         if human.password_hash is not None:
-            if not isinstance(given_password, str) or not given_password:
-                raise invalid({"current_password": "required"})
-            # Wrong passwords count here too, in a bucket of their own, before the compare (§2.1).
-            with password_attempt() as attempt:
-                if not passwords.verify_password(given_password, human.password_hash):
-                    attempt.wrong()
-                    raise invalid({"current_password": "mismatch"})
+            require_current_password(human, given_password, password_attempt)
         else:
             pending = held(row)
             standing = sessions.good_standing(session, account_status=human.account_status)
@@ -189,6 +183,22 @@ def change_address(
         public_url=public_url, session=session,
     )  # fmt: skip
     return 200
+
+
+def require_current_password(
+    human: Any, given_password: Any, password_attempt: Callable[[], Attempt]
+) -> None:
+    """The human's current password, given as `current_password` in the same request: a
+    change of the verified address asks for it, and so does turning a mail path back on for a
+    human without a second factor (§18.4). Missing is `invalid` `current_password: required`,
+    wrong is `mismatch`; `human` has a password."""
+    if not isinstance(given_password, str) or not given_password:
+        raise invalid({"current_password": "required"})
+    # Wrong passwords count here too, in a bucket of their own, before the compare (§2.1).
+    with password_attempt() as attempt:
+        if not passwords.verify_password(given_password, human.password_hash):
+            attempt.wrong()
+            raise invalid({"current_password": "mismatch"})
 
 
 def apply_address(

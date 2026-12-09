@@ -1,6 +1,7 @@
 """The account's two mail path switches, `email.sign_in_link` and `email.password_reset`
 (docs/api.md §18.4, §2.8.4): turning one off is free; turning one back on needs a session in
-good standing and the second factor within the last ten minutes, and the account records it."""
+good standing and the second factor within the last ten minutes, or for a human without a
+second factor the current password, and the account records it."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from sqlalchemy import Engine, select, update
 
 from maity_hub import tables as t
 from maity_hub.notifications import mailer
-from tests import flow
+from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_address_step_up import given, person
 from tests.test_email_sign_in import setup
@@ -104,15 +105,54 @@ def test_turning_a_mail_path_back_on_needs_a_recent_factor_and_is_recorded(
     assert item["kind"] == "security"
 
 
-def test_a_human_without_a_second_factor_turns_a_mail_path_back_on_from_good_standing(
-    make_client: ClientFactory, migrated: Engine
+@pytest.mark.parametrize("key", PATHS)
+def test_a_human_without_a_second_factor_turns_a_mail_path_back_on_with_the_password(
+    make_client: ClientFactory, migrated: Engine, key: str
 ) -> None:
-    """Nobody is asked for a factor they do not have (§2.8.4); the record is still written."""
+    """Nobody is asked for a factor they do not have (§2.8.4); a human with a password gives
+    it in the same request instead, as for the address (§18.4). The record is still written."""
     human = plain(make_client, migrated)
-    assert switch(human, "password_reset", False).status_code == 200
-    assert switch(human, "password_reset", True).status_code == 200
-    assert stored(human, "password_reset") is True
-    assert [r.data["path"] for r in recorded(migrated)] == ["password_reset"]
+    assert switch(human, key, False).status_code == 200  # off asks for nothing
+    missing = human.patch(S, {"email": {key: True, "daily_at": "06:30"}})
+    assert missing.status_code == 400, missing.text
+    assert missing.json()["error"]["code"] == "invalid"
+    assert missing.json()["error"]["details"]["fields"] == {"current_password": "required"}
+    wrong = human.patch(S, {"email": {key: True}, "current_password": "not it at all"})
+    assert wrong.status_code == 400, wrong.text
+    assert wrong.json()["error"]["details"]["fields"] == {"current_password": "mismatch"}
+    email = human.get(S).json()["email"]
+    assert email[key] is False and email["daily_at"] == "08:00"  # nothing else changed
+    assert recorded(migrated) == []
+    on = human.patch(S, {"email": {key: True}, "current_password": factory.PASSWORD})
+    assert on.status_code == 200, on.text
+    assert stored(human, key) is True
+    assert [r.data["path"] for r in recorded(migrated)] == [key]
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_a_human_with_a_second_factor_is_not_let_in_by_the_password_alone(
+    make_client: ClientFactory, migrated: Engine, moment: Clock, key: str  # noqa: F811
+) -> None:
+    """The password does not stand in for an owed factor; the factor alone turns it back on
+    (`test_turning_a_mail_path_back_on_needs_a_recent_factor_and_is_recorded`)."""
+    human, _ = person(make_client, migrated, moment)  # enrolled, the factor long ago
+    assert switch(human, key, False).status_code == 200
+    refused = human.patch(S, {"email": {key: True}, "current_password": factory.PASSWORD})
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["reason"] == "step_up_required"
+    assert stored(human, key) is False
+    assert recorded(migrated) == []
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_a_human_without_a_second_factor_turns_a_mail_path_off_without_the_password(
+    make_client: ClientFactory, migrated: Engine, key: str
+) -> None:
+    human = plain(make_client, migrated)
+    off = switch(human, key, False)
+    assert off.status_code == 200, off.text
+    assert off.json()["email"][key] is False
+    assert recorded(migrated) == []
 
 
 def test_both_mail_paths_turned_back_on_in_one_call_are_recorded_each(
@@ -121,7 +161,13 @@ def test_both_mail_paths_turned_back_on_in_one_call_are_recorded_each(
     human = plain(make_client, migrated)
     off = human.patch(S, {"email": {"sign_in_link": False, "password_reset": False}})
     assert off.status_code == 200, off.text
-    on = human.patch(S, {"email": {"sign_in_link": True, "password_reset": True}})
+    on = human.patch(
+        S,
+        {
+            "email": {"sign_in_link": True, "password_reset": True},
+            "current_password": factory.PASSWORD,
+        },
+    )
     assert on.status_code == 200, on.text
     assert sorted(r.data["path"] for r in recorded(migrated)) == ["password_reset", "sign_in_link"]
 
@@ -162,7 +208,8 @@ def test_turning_a_mail_path_back_on_queues_no_mail_of_its_own(
     assert switch(ada, "password_reset", False).status_code == 200
     mailer.run(migrated, hub.mail, None, PUBLIC)  # what the sign-in itself may mail goes first
     before = len(outbox_rows(migrated))
-    assert switch(ada, "password_reset", True).status_code == 200
+    on = ada.patch(S, {"email": {"password_reset": True}, "current_password": factory.PASSWORD})
+    assert on.status_code == 200, on.text
     assert [r.data["path"] for r in recorded(migrated)] == ["password_reset"]
     mailer.run(migrated, hub.mail, None, PUBLIC)
     assert len(outbox_rows(migrated)) == before
@@ -177,7 +224,8 @@ def test_the_account_export_carries_the_record_of_a_mail_path_turned_back_on(
 ) -> None:
     human = plain(make_client, migrated)
     assert switch(human, "sign_in_link", False).status_code == 200
-    assert switch(human, "sign_in_link", True).status_code == 200
+    on = human.patch(S, {"email": {"sign_in_link": True}, "current_password": factory.PASSWORD})
+    assert on.status_code == 200, on.text
     export = human.get("/me/export")
     assert export.status_code == 200, export.text
     [shown] = [r for r in export.json()["account_records"] if r["type"] == RECORD]

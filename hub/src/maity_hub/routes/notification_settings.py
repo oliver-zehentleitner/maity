@@ -106,6 +106,7 @@ def patch_settings(
                 password_attempt=password_attempt,
                 step_up=lambda: second_factor.require_step_up(conn, hub, caller),  # §2.8.4
                 keeps_factor=lambda: second_factor.refuse_losing_the_address(conn, hub, human.id),
+                factor_asked=lambda: second_factor.asks(conn, hub, human.id),
             )
             if preferences.preferences(conn, human.id)["email"]["language"] != before:
                 _announce_language(conn, human.id)
