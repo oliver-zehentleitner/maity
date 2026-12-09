@@ -22050,6 +22050,69 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "mail paths: a session too new is told why the reset stays off " + JSON.stringify(text(mpSection()).slice(-260)));
       win.Maity.api.patch = npRecording;
       byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      // The effective factor decides, not a stored enrollment (§2.8.8, §18.4): TOTP enrolled but
+      // turned off on the instance (instance_off, via null) asks no factor, so the hub takes the
+      // password; the reset's hint is the mailbox's. A field hidden again is emptied.
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, instance_off: true, required: false, via: null }) : npGet(p, ...r));
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(!npBox().hidden && text(byId("mail-password-reset-hint")).startsWith("Turn this off if an agent or anyone else can read this mailbox"),
+        "mail paths: a TOTP enrollment the instance turned off shows the password field and the mailbox's hint");
+      byId("mail-paths-password").value = "pw";
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      expect(npBox().hidden && !byId("mail-paths-password").value, "mail paths: the field hidden again is emptied");
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      byId("mail-paths-password").value = "pw";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "pw" })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved.") && npBox().hidden && !byId("mail-paths-password").value,
+        "mail paths: with TOTP turned off on the instance the password is sent and the reset is back on");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      // A factor the page read but the hub no longer asks (reset since): its refusal shows the field,
+      // and the next submit sends the password typed there.
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, instance_off: false, required: false, via: "totp" }) : npGet(p, ...r));
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(npBox().hidden && text(byId("mail-password-reset-hint")).startsWith("A reset by mail also needs a code from your authenticator app"),
+        "mail paths: with TOTP in force no password is asked, the reset's hint is the app's");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } }) && !npBox().hidden
+        && text(byId("mail-paths-password-error")) === "Enter your password to turn a sign-in link or a password reset by mail back on.",
+        "mail paths: the hub asking for the password shows the field");
+      byId("mail-paths-password").value = "pw";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "pw" })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved."),
+        "mail paths: the retry after the hub asked sends the password and the reset is back on");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      // The instance's mail factor in force (via "email"): no field, no password sent, the mail code asked.
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: false, instance_off: false, required: false, via: "email" }) : npGet(p, ...r));
+      win.Maity.api.patch = (p, b) => {
+        maPatches.push([p, JSON.parse(JSON.stringify(b))]);
+        if ("current_password" in b) return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { current_password: "unexpected" } }));
+        return nlPatch(p, b);
+      };
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      const npMailFrom = maPatches.length;
+      win.MAITY_FIXTURE_STEP_UP = Date.now();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(npBox().hidden, "mail paths: under the mail factor no password is asked");
+      byId("mail-paths-password").value = "pw";
+      mmForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+      expect(mpSection().querySelector("form.step-up") && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths: under the mail factor the factor is asked, nothing saved yet");
+      const npCode = mpSection().querySelector("form.step-up input");
+      npCode.value = npCode.id === "step-up-step_up_mail" ? "654321" : "123456";
+      mpSection().querySelector("form.step-up").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+      win.MAITY_FIXTURE_STEP_UP = false;
+      expect(maPatches.length > npMailFrom && maPatches.slice(npMailFrom).every(([, b]) => !("current_password" in b))
+        && JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved."),
+        "mail paths: under the mail factor no password is sent, the code given turns the reset back on " + JSON.stringify(maPatches.slice(npMailFrom)));
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
       win.Maity.api.get = npGet; win.Maity.api.patch = npPatch;
     }
     // The tab's presence (§18.4), driven here with its own clock, timers and listeners: fixture mode

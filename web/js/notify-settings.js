@@ -292,22 +292,29 @@ window.Maity = window.Maity || {};
       const reset = h("input", { type: "checkbox", id: "mail-password-reset", "aria-describedby": "mail-password-reset-hint" });
       reset.checked = email.password_reset !== false;
       const resetHint = h("p", { class: "hint", id: "mail-password-reset-hint" }, M.t("mail.password_reset.hint.mailbox"));
-      // §18.4: turning either back on takes the current password from a human without a second
-      // factor, as the address change does; shown while one is being turned on, unless TOTP is
-      // enrolled (then the factor is asked). The hub decides; without a password it asks nothing.
+      // §18.4: turning either back on asks for the second factor where the hub asks one (`via`,
+      // not a stored enrollment the instance has turned off), else for the current password, as
+      // the address change does; with neither a password nor a factor, a session a day old. The
+      // field shows while one is being turned on without a factor, and after the hub asked for it.
       const turningOn = () => (signIn.checked && email.sign_in_link === false) || (reset.checked && email.password_reset === false);
-      let enrolled = false;
+      let factor = false, asked = false;
       const password = h("input", { id: "mail-paths-password", type: "password", autocomplete: "current-password",
         "aria-describedby": "mail-paths-password-hint mail-paths-password-error" });
       const passwordBox = h("div", { class: "mail-paths-password" },
         h("label", { for: "mail-paths-password" }, M.t("mail.address.password")), password,
         h("p", { class: "hint", id: "mail-paths-password-hint" }, M.t("mail.paths.password_hint")));
-      const showPassword = () => { passwordBox.hidden = enrolled || !turningOn(); };
+      const showPassword = () => {
+        passwordBox.hidden = !turningOn() || (factor && !asked);
+        if (passwordBox.hidden) password.value = "";
+      };
       showPassword();
       signIn.addEventListener("change", showPassword);
       reset.addEventListener("change", showPassword);
       M.api.get("/auth/second-factor").then((sf) => {
-        if (sf && sf.enrolled) { resetHint.textContent = M.t("mail.password_reset.hint.totp"); enrolled = true; showPassword(); }
+        // The reset's own hint: a reset asks for the app's code only with TOTP in force.
+        if (sf && sf.enrolled && !sf.instance_off) resetHint.textContent = M.t("mail.password_reset.hint.totp");
+        factor = Boolean(sf && sf.via);
+        showPassword();
       }, () => { /* the stricter sentence stays */ });
       const errors = {
         daily_at: h("p", { class: "field-error", id: "mail-daily-at-error", role: "alert" }),
@@ -350,17 +357,21 @@ window.Maity = window.Maity || {};
           if (!Object.keys(patch).length) { status.ok(M.t("notify.unchanged")); return; }
           // Beside `email`, as for the address; only with a switch turned on, ignored otherwise.
           const body = { email: patch };
-          if (turningOn() && !enrolled && password.value) body.current_password = password.value;
+          if (turningOn() && !passwordBox.hidden && password.value) body.current_password = password.value;
           button.disabled = true;
           status.busy(M.t("notify.saving"));
           try {
             // Turning sign_in_link or password_reset back on is a sensitive call (§2.8.4, §18.4):
             // the hub asks for the second factor then, and only then, or for the password above.
             settings = await M.stepUp.run(() => M.api.patch("/me/notification-settings", body), stepSlot, M.t("mail.paths.step_up"));
+            password.value = "";
             saved(settings);
             draw();
             status.ok(M.t("notify.saved"));
           } catch (err) {
+            const fields = M.dom.invalidFields(err) || {};
+            // The password stays in the field only for the hub's answer about it.
+            if (fields.current_password !== "required" && fields.current_password !== "mismatch") password.value = "";
             if (err.code === "cancelled") { status.done(); button.disabled = false; return; }
             // A session not in good standing turns neither back on (§18.4): said with the way to the sessions.
             if (err.code === "forbidden" && err.details && err.details.reason === "not_in_good_standing") {
@@ -377,7 +388,6 @@ window.Maity = window.Maity || {};
               button.disabled = false;
               return;
             }
-            const fields = M.dom.invalidFields(err) || {};
             Object.keys(fields).forEach((name) => {
               const kind = /^email\.kinds\.(\w+)/.exec(name);
               if (kind && byKind(kind[1])) byKind(kind[1]).textContent = M.t("mail.mode.unknown");
@@ -385,7 +395,9 @@ window.Maity = window.Maity || {};
               if (name === "email.quiet_hours") fail("quiet_hours", M.t("mail.time.invalid"));
             });
             if (fields.current_password === "required" || fields.current_password === "mismatch") {
-              passwordBox.hidden = false;
+              // The hub asks for the password (a factor gone since the page read it): sent from now on.
+              asked = true;
+              showPassword();
               fail("password", fields.current_password === "required" ? M.t("mail.paths.password_required") : M.t("mail.address.password_wrong"));
               password.focus();
             }

@@ -2705,7 +2705,7 @@
   "mail.paths.password_hint": "Einen Anmelde-Link oder das Passwort-Zurücksetzen per Mail wieder einzuschalten braucht dein Passwort, falls du eines hast.",
   "mail.paths.password_required": "Gib dein Passwort ein, um einen Anmelde-Link oder das Passwort-Zurücksetzen per Mail wieder einzuschalten.",
   "mail.paths.forbidden.not_in_good_standing": "diese Sitzung ist nicht bestätigt und kann einen Anmelde-Link oder das Passwort-Zurücksetzen per Mail nicht wieder einschalten. Melde dich mit deinem Passwort an oder bestätige diese Sitzung aus einer anderen: {link}.",
-  "mail.paths.forbidden.session_too_new": "diese Sitzung ist jünger als einen Tag und kann einen Anmelde-Link oder das Passwort-Zurücksetzen per Mail nicht wieder einschalten. Schalte es aus einer Sitzung wieder ein, die mindestens einen Tag alt ist.",
+  "mail.paths.forbidden.session_too_new": "diese Sitzung ist jünger als ein Tag und kann einen Anmelde-Link oder das Passwort-Zurücksetzen per Mail nicht wieder einschalten. Schalte es aus einer Sitzung wieder ein, die mindestens einen Tag alt ist.",
   "mail.hold_while_online": "Keine Mail, solange ich in der Web-App online bin",
   "mail.hold_while_online.hint": "Mails mit „Sofort“ warten, solange du das Dashboard nutzt. Ein paar Minuten nachdem du es verlassen hast, geht nur noch, was du nicht gelesen hast.",
   "mail.time.invalid": "Eine Uhrzeit als HH:MM, von 00:00 bis 23:59.",

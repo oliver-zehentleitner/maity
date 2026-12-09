@@ -3899,9 +3899,10 @@ window.Maity = window.Maity || {};
     ["GET", /^\/languages$/, () => ({ items: FIXTURE_LANGUAGES })],
     ["PATCH", /^\/me\/notification-settings$/, (m, body, path) => {
       const set = fixtures()["notifications.json"].settings;
-      // §18.4: a mail path turned back on by a human without a second factor takes the password,
-      // as the address change below does; refused before anything is stored.
-      if (body.email && !mockFactorOn && mailPathOn(body.email)) {
+      // §18.4: a mail path turned back on by a human for whom the hub asks no second factor (no
+      // TOTP, no instance mail factor: GET /auth/second-factor's via null) takes the password, as
+      // the address change below does; refused before anything is stored.
+      if (body.email && !mockFactorOn && signInSetting.second_factor.value !== "email" && mailPathOn(body.email)) {
         if (!body.current_password) fail(400, "invalid", "the request does not validate", path, { fields: { current_password: "required" } });
         if (fixturePassword !== null && body.current_password !== fixturePassword) fail(400, "invalid", "the request does not validate", path, { fields: { current_password: "mismatch" } });
       }
