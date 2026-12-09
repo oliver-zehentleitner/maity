@@ -62,7 +62,7 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, setting
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
-from maity_hub.models import SLUG_PATTERN, Name, Strict, markdown, title
+from maity_hub.models import OUT_OF_RANGE, SLUG_PATTERN, Name, Strict, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.onboarding import OnboardingIn
 from maity_hub.scopes import OUTSIDE, in_admin_team
@@ -1594,8 +1594,16 @@ def patch_project(
             )
             bumped = True
         if "absence" in given:
-            if body.absence is not None and body.absence.until > clock.now() + ABSENCE_AHEAD:
-                raise invalid({"absence": "too_far"}, "an absence ends within 90 days")
+            if body.absence is not None:
+                # No offset is never read as some local time, as `closed_after`; comparing it
+                # with the hub's clock would raise. Out of range only after `too_far`, which
+                # keeps its code for the year 9999 end (§1.1, §6.1).
+                if body.absence.until.tzinfo is None:
+                    raise invalid({"absence": "needs_a_zone"}, "until needs an offset")
+                if body.absence.until > clock.now() + ABSENCE_AHEAD:
+                    raise invalid({"absence": "too_far"}, "an absence ends within 90 days")
+                if in_utc(body.absence.until) is None:
+                    raise invalid({"absence": "out_of_range"}, OUT_OF_RANGE)
             new_absence = (
                 {"until": clock.rfc3339(body.absence.until), "scope": body.absence.scope}
                 if body.absence

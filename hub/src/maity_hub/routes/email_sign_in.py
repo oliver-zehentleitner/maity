@@ -131,7 +131,7 @@ def _eligible(conn: Connection, hub: Settings, human_id: str, epoch: int | None 
     ).first()
     if (
         human is None
-        or human.account_status != "active"
+        or human.account_status not in ("active", "pending")  # a pending account too (§2.7.5)
         or human.suspended_at is not None  # no way in for a suspended account (§16.8)
         or row is None
         or row.address_status != "verified"

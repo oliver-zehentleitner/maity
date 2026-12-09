@@ -1718,6 +1718,15 @@ already had. No run history was read for them; the limits are set well above wha
 option, narrowing this entry's title to the jobs `ci-ok` waits for, was not taken. `tools/test_workflows.py` holds every
 job to a `timeout-minutes`, except one that calls a reusable workflow, whose own job carries it.)
 
+(2026-12-09: `hub-mariadb` (`hub-mariadb.yml`) now carries 150, not 90; the title's "90 minutes for the database jobs"
+holds for `hub-sqlite` only. The revisit condition fired: the one unsharded 11.4 job on main took about 86 minutes at
+5271becb and was cancelled at 90 at 94 % at 184eafa7 (run 48241223819, job 148115104858), so a whole run there is about
+96 minutes (an estimate from the percentage, not a measured run). 150 is about 1.5 times that. The runner of those two
+runs was not read. `hub-mariadb-pr.yml`'s four 11.4 shards carry 150 as well, because `tools/test_mariadb_pr_workflow.py`
+holds their timeout equal to main's job (273d7464); they needed no more: on pull requests 2550, 2552 and 2557 the legs
+took 24 to 50 minutes (from each check's startedAt and completedAt). The 11.8 subset keeps 30 on both: 4 to 6 minutes on
+the same pull requests. Card tsk-32ev68tjy07h.)
+
 ## The team lead or ops may cancel a hanging CI run after a fixed limit; the limit is open
 
 **Id:** 6fd85f09-8fe4-4941-98d2-fecafb969da4
@@ -1780,7 +1789,7 @@ in the run.
 - On the `make test` line (`PYTEST_ARGS`): repeats the Makefile's `-n auto`, and a later change to that line drops the
   limit unnoticed.
 
-`hub-mariadb` (`hub-mariadb.yml`) also runs `make test` under 90 minutes, and the cleanup's lock timeout is PostgreSQL
+`hub-mariadb` (`hub-mariadb.yml`) also runs `make test` under 90 minutes (150 since 2026-12-09), and the cleanup's lock timeout is PostgreSQL
 only, so a leaked lock there is not bounded by the suite. It stays out here: the card and the jour fixe named
 `hub-postgresql`, the job where the hangs were seen; MariaDB runs on main outside `ci-ok`, and a timed-out run already
 counts as red and opens a ci-red issue (the entries on the timeouts and on MariaDB). No hang on MariaDB has been
@@ -1974,7 +1983,7 @@ the top-level defaults and env) but for the runner, main's `decide` condition an
 names as the only intended differences, and one named exception: the 11.4 suite runs here in four shards side by side,
 as `hub-postgresql` does (a matrix `shard: [1, 2, 3, 4]` with `fail-fast: false`, `MAITY_TEST_SHARD: ${{ matrix.shard }}/4`,
 `hub/tests/conftest.py` keeping a shard's test files by `hub/tests/shard.py`), each leg with its own MariaDB and main's
-90 minutes on its own. Only that test selection (the job's `strategy` and its shard variable) may differ from main's
+90 minutes (150 since 2026-12-09, 97f338fd) on its own. Only that test selection (the job's `strategy` and its shard variable) may differ from main's
 job; its steps, its other variables, its services and its timeout stay main's. The test runs `shard.py`'s function, the
 one conftest selects by, over the tree: every test file the full suite collects is in exactly one leg and no leg is
 empty, so the legs together run what main's one job runs. It is not in `ci.yml` and not in `ci-ok`: advisory, read before

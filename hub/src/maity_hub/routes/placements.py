@@ -50,10 +50,10 @@ from maity_hub.errors import (
 )
 from maity_hub.models import HANDLE_PATTERN, Effort, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
-from maity_hub.policy import CLOSED_STATES, REASON_STATES
+from maity_hub.policy import REASON_STATES
 from maity_hub.routes import joins
 from maity_hub.routes.requests import file_to_runner_owner
-from maity_hub.runners import active_attachment, live_credential_id
+from maity_hub.runners import active_attachment
 from maity_hub.scopes import OUTSIDE
 from maity_hub.views import event_views
 
@@ -292,10 +292,6 @@ def _placement(conn: Connection, mine: Membership, placement_id: str) -> Any:
     return found
 
 
-def _refused(refusal: pl.Refusal) -> ApiError:
-    return ApiError(refusal.status, refusal.code, refusal.message, refusal.details)
-
-
 def _transition(placement: Any) -> None:
     """Closed, or closing the uniform way: no change of spec, no start, no restart."""
     state = "closed" if placement.active is None else "closing" if placement.closing else None
@@ -305,27 +301,13 @@ def _transition(placement: Any) -> None:
         )
 
 
-def _require_open(project: Any) -> None:
-    """`desired: running` in an accepted or archived project is `project_closed` (§15.5)."""
-    if project.state in CLOSED_STATES:
-        raise ApiError(409, "project_closed", f"the project is {project.state}")
-
-
-def _require_live(conn: Connection, runner: Any) -> None:
-    if live_credential_id(conn, runner.id) is None:
-        raise ApiError(409, "runner_revoked", "the runner has no live credential")
-
-
 def _check_spec(runner: Any, spec: dict[str, Any], repository_url: str | None) -> None:
     if spec["harness"] not in pl.HARNESSES:
         raise invalid({"harness": "unknown"})
     if spec["mode"] not in pl.MODES:
         raise invalid({"mode": "unknown"})
-    try:
-        pl.check_offered(runner, spec)
-        pl.check_repository(runner, repository_url)
-    except pl.Refusal as refusal:
-        raise _refused(refusal) from None
+    pl.check_offered(runner, spec)
+    pl.check_repository(runner, repository_url)
 
 
 def _exists(conn: Connection, *conditions: Any) -> None:
@@ -464,8 +446,8 @@ def create_placement(
             raise invalid({"reason": "required"}, f"the project is in {project.state}: say why")
         # Whatever `desired` says: an active placement in a closed project would never
         # close, and one on a revoked runner never run (§15.5, §15.6).
-        _require_open(project)
-        _require_live(conn, runner)
+        pl.require_open(project)
+        pl.require_live(conn, runner.id)
         _refuse_over_placements(conn, mine, project)
         agent_values, handle = _agent_values(conn, mine, project, body, right, member_rule, named)
         member_id = agent_values.get("membership_id")
@@ -522,10 +504,7 @@ def create_placement(
             "proposed_by": None if right else mine.id,
         }
         actor = _actor(caller, mine)
-        try:
-            placement = pl.create(conn, values, actor, None if right or proposed else body.reason)
-        except pl.Refusal as refusal:
-            raise _refused(refusal) from None
+        placement = pl.create(conn, values, actor, None if right or proposed else body.reason)
         if proposed:
             _file(conn, mine, caller, placement, runner, "Start", body.reason, spec)
         return idempotency.Outcome(201, "placement", placement.id, _view(conn, mine, placement))
@@ -580,8 +559,8 @@ def _outsider_places(
         raise _runner_owner_only()
     if project.state in REASON_STATES and not body.reason:
         raise invalid({"reason": "required"}, f"the project is in {project.state}: say why")
-    _require_open(project)
-    _require_live(conn, runner)
+    pl.require_open(project)
+    pl.require_live(conn, runner.id)
     _refuse_over_placements(conn, outsider, project)
     allowed_projects.refuse(conn, body.agent.id, project)  # §6.3
     existing = (
@@ -689,10 +668,7 @@ def _outsider_places(
         "created_by": human,
         "proposed_by": None,
     }
-    try:
-        placement = pl.create(conn, values, caller.nonmember_actor(), None)
-    except pl.Refusal as refusal:
-        raise _refused(refusal) from None
+    placement = pl.create(conn, values, caller.nonmember_actor(), None)
     owner = outside_owner(conn, caller, slug)
     return _outcome(owner, 201, placement, _view(conn, owner, placement))
 
@@ -949,7 +925,7 @@ def _file(
     reason: str | None,
     spec: dict[str, Any],
 ) -> None:
-    handle = pl.view(conn, placement, viewer_id="", briefing=False)["agent"]["handle"]
+    handle = pl.agent_handle(conn, placement)
     isolation = pl.request_summary(conn, placement.id)
     summary = pl.consent_summary(
         {
@@ -1061,6 +1037,8 @@ def patch_placement(
                     raise _pending(conn, placement)
                 if project.spawn_requests == "off":
                     raise forbidden(message="this project takes no placement proposals")
+                if mine.kind != "human":  # proposed or direct, after the refusals above
+                    pl.refuse_flapping(conn, placement, actor)
                 if not body.reason:
                     raise invalid({"reason": "required"}, "a proposal says why")
                 _check_spec(runner, new_spec, project.repository_url)
@@ -1073,8 +1051,8 @@ def patch_placement(
             placement = pl.set_retention(conn, placement, body.workspace_retention, actor, by)
         if body.desired is not None and "desired" in given:
             if body.desired == "running":
-                _require_open(project)
-                _require_live(conn, runner)
+                pl.require_open(project)
+                pl.require_live(conn, runner.id)
                 _check_rejoin(conn, placement, runner, owner, asked=False)
             placement = pl.set_desired(conn, placement, body.desired, actor, by)
         return _outcome(mine, 200, placement, _view(conn, mine, placement))
@@ -1100,8 +1078,7 @@ def _settle_by_right(
         pl.withdraw_open_request(conn, placement, "settled by the runner's owner", actor)
         return pl.row(conn, placement.id)
     project = conn.execute(select(t.project).where(t.project.c.id == placement.project_id)).one()
-    if not allowed_projects.admits_membership(conn, placement.membership_id, project):
-        raise allowed_projects.not_allowed()  # as for a `go` on the consent request (§6.3)
+    pl.require_allowed(conn, placement, project)  # as for a `go` on the consent request (§6.3)
     pl.answer_open_request(conn, placement, actor, by)
     return pl.approve(conn, placement, actor, by)
 
@@ -1159,8 +1136,10 @@ def restart_placement(
             if not right:
                 raise _pending(conn, placement)
             placement = _settle_by_right(conn, placement, actor, mine.principal_id, approve=True)
-        _require_open(project)
-        _require_live(conn, runner)
+        if mine.kind != "human":  # after `approval_pending`; an agent never settles above
+            pl.refuse_flapping(conn, placement, actor)
+        pl.require_open(project)
+        pl.require_live(conn, runner.id)
         placement = pl.restart(
             conn, placement, rejoin, actor, mine.principal_id, fresh_session=fresh
         )
@@ -1185,10 +1164,7 @@ def remove_workspace(
         owner = pl.profile_owner(conn, placement) == mine.principal_id
         if not (owner or mine.may("members:admin")):
             raise forbidden("members:admin")
-        try:
-            placement = pl.request_removal(conn, placement, _actor(caller, mine), mine.principal_id)
-        except pl.Refusal as refusal:
-            raise _refused(refusal) from None
+        placement = pl.request_removal(conn, placement, _actor(caller, mine), mine.principal_id)
         return _outcome(mine, 202, placement, _view(conn, mine, placement))
 
     return idempotency.run(engine_of(request), request, caller, action)
@@ -1237,11 +1213,9 @@ def _remove(conn: Connection, placement: Any, actor: events.Actor, by: str) -> A
     """A `DELETE` by a caller allowed to make it (§15.6)."""
     if placement.active is None:
         return placement
-    withdrawn = pl.withdraw_open_request(conn, placement, "the placement was deleted", actor)
-    never_seen = withdrawn and placement.approval_status != "approved"
-    if never_seen or placement.closing is not None:
-        # A proposed creation the runner never saw, or the escape when a runner never
-        # reports (§15.5).
-        return pl.close_now(conn, pl.row(conn, placement.id), "removed", actor, by)
-    # A withdrawn change of a running placement stops like any other.
-    return pl.close_uniform(conn, pl.row(conn, placement.id), "removed", actor, by)
+    # A proposed creation the runner never saw closes at once, and so does a closing one:
+    # the escape when a runner never reports (§15.5). A withdrawn change of a running
+    # placement stops like any other.
+    return pl.close_for(
+        conn, placement, "removed", "the placement was deleted", actor, by, escape_closing=True
+    )

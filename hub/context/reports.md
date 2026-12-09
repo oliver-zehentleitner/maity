@@ -285,6 +285,13 @@ member that holds every scope: it would carry a membership the admin
 does not have into history and events, and pass checks meant for
 members that the contract waives only for this one change.
 
+**Updated 2026-12-09 (tsk-darqt21f0fpc, review of the pull request that let a pending account
+reset its password):** `moderation.suspend` also voids the account's open reset links
+(`password_resets.void_human`), as it voids its sign-in links. §2.10 makes a reset link dead
+for an account disabled after the link was issued; the eligibility check at use alone let it
+live again once the suspension was lifted, since lifting clears the flag and the link's row
+was still open. Nothing else in the suspension changed.
+
 ## Holds live in their own table, keyed by report; `hide` is the hold alone until public pages
 
 **Id:** aab2c1b8-0a27-4bcf-832d-4f34a389e3d8

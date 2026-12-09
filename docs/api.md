@@ -91,7 +91,24 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   read and uploaded, §8.7). The HTML rendering of the join page is
   documentation with links; it has no form and performs no call (§3.2).
 - Timestamps are RFC 3339 in UTC with a `Z` suffix and second precision:
-  `2026-10-21T13:41:10Z`. Durations are integer seconds.
+  `2026-10-21T13:41:10Z`. Durations are integer seconds. These inputs may
+  carry another offset: a runner's `since`, `retry_at`, `deadline_at` and
+  `last_activity_at` (§15.7), a target's `unreachable_since`, a tool's
+  `checked_at` and `updated_at` (§15.8, §15.16), and the workspace
+  report's `removes_at` and `remove_requested_at` (§15.8). They are RFC
+  3339 text: anything but a string is `datetime_type`, text that is not
+  RFC 3339 with an offset `format`, and a date the calendar does not have
+  (`2026-02-31T00:00:00Z`) is refused with the parser's reason,
+  `datetime_from_date_parsing`. One of them, `POST /me/limit`'s `until`
+  (§6.12), a maintenance window's `from` and `until` (§16.12), the
+  `closed_after` query of `GET …/tasks` (§6.4) and of the overview
+  (§6.11), a project absence's `until` (§6.1) or the ticker's `since`
+  (§17.9) that falls outside the years 0001 to 9999 once converted to UTC
+  (`0001-01-01T00:00:00+02:00`, `9999-12-31T23:59:59-02:00`) is `invalid`
+  with `details.fields.<field>: "out_of_range"` (§1.3; for an absence the
+  field is `absence`), after that input's own checks. Other inputs keep
+  their own rules: a finding's `seen_at` and `log[].at` stay UTC with `Z`
+  and whole seconds, else `invalid` (§15.7).
 - Identifiers are opaque strings chosen by the hub. Examples in this
   document use a readable prefix (`agt-b`, `tsk-0004`, `req-0012`,
   `rel-0001`, `crd-b-0003`, `ses-b-0003`); clients never parse them.
@@ -246,7 +263,7 @@ always encodes.
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
 | 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}` |
-| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done` or `cancelled`, a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
+| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done` or `cancelled`, a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
 | 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
 | 403 | `csrf_mismatch` | cookie session without a matching `X-CSRF-Token` |
@@ -302,7 +319,7 @@ always encodes.
 | 409 | `harness_not_offered` | harness, mode, model or target not in the runner's last advertised capabilities (§15.3); `details.offered` |
 | 409 | `repository_not_offered` | the project's repository is not in the runner's advertised `repositories` |
 | 409 | `placement_quota` | the project's `max_placements` is reached (§6.1); `details.max`, and the quota details of §6.31 |
-| 409 | `placement_flapping` | a restart, nudge, change of spec or replacement by an agent without trust `admin` while the placement's `health.flapping` is `true` (§15.14; the replacement not built yet); `details.flapping_since` |
+| 409 | `placement_flapping` | a restart, nudge, change of spec or replacement by an agent without trust `admin` or `owner` while the placement's `health.flapping` is `true` (§15.14; the replacement not built yet); `details.flapping_since` |
 | 409 | `replace_open` | a second replacement of a placement, or of its replacement, while a replacement of either is still open (until the old placement has closed after step 3, or the new one after an abort), or a `DELETE` of the old one while a replacement is open (§15.14; not built yet, as the replacement is not); `details.placement` |
 | 409 | `approval_pending` | a restart or a change of the spec while the placement's consent request is open (§15.6); `details.request` |
 | 409 | `pickup_not_allowed` | a join pickup the placement does not allow (§15.9); `details.why` |
@@ -6358,7 +6375,7 @@ Response `200`, bounded and deterministic:
               "changed_since_cursor": false },
   "session": { "id": "ses-b-0004", "started_at": "2026-10-21T13:41:10Z",
                "harness": "Claude Code", "model": "claude-opus-5-5", "client": "maity-cli/0.1.0" },
-  "hints": { "duty": "self", "wait_timeout": 540, "cli_version": "0.1.0" },
+  "hints": { "duty": "self", "wait_timeout": 540, "cli_version": "0.1.1" },
   "me": { "member_id": "agt-b", "handle": "agent-b", "name": "maintainer/agent-b", "display_name": "Agent B", "avatar_url": "/api/v1/avatars/agt-b?v=7f3a91c0",
           "instance": "wqe2", "address": "agt-b#wqe2", "dormant": null,
           "owner": { "id": "hum-maintainer", "handle": "maintainer", "meat_proxy": false, "language": "en" },
@@ -8274,7 +8291,10 @@ agent packet and in the inbox header, and emits `absence_changed`. With
 an `until` it also makes the owner `limited` for cover (§6.12); `until`
 is at most 90 days ahead (`invalid`, `details.fields.absence: "too_far"`,
 otherwise), so an absence cannot hold the project's cover open without
-end. The
+end. An `until` without an offset is `invalid` with
+`details.fields.absence: "needs_a_zone"`, never read as some local time,
+and one before the year 0001 once converted to UTC with
+`"out_of_range"` (§1.1). The
 admin team and the proxy act within the scope by policy. In V1 it sits on
 the project because the project has one human; a per-membership absence
 is the revisit when invitations land.
@@ -9748,7 +9768,7 @@ not `done` or `cancelled`, for every kind and every caller.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
-| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes before one `status=all` list instead; a `depends_on` or `parent` id outside the window is shown as an id |
+| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339 with an offset, `invalid` with `needs_a_zone` without one and `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes before one `status=all` list instead; a `depends_on` or `parent` id outside the window is shown as an id |
 | `POST /projects/{owner}/{slug}/tasks` | `tasks:write` | `{title, body?, kind?, label?, needs?, open_to_outsiders?, area?, status?: proposed\|open, assigned_to?, depends_on?, ships_with?, parent?, related?, milestone?, ktw_ref?, release?, contract?, review?, links?, reason?}` (`review` on a review leg, §6.32; not built yet, tsk-j8zf7dygh2ja); `201`; `project_closed` when archived; `reason` required in `plan`/`review`; `assigned_to` needs `tasks:admin`, or `line:lead` for the caller or a member of its reach (§2.3, "The manager") |
 | `GET /projects/{owner}/{slug}/tasks/{id}` | `project:read` | |
 | `PATCH /projects/{owner}/{slug}/tasks/{id}` | holder, creator or `tasks:admin`; `assigned_to` alone also `line:lead` within its reach (§2.3); a status-only change `review→done` or `review→in_progress` also by whoever holds done authority under the policy (`tasks:review` for `reviewer`, `tasks:test` for `tester`, either for `reviewer_and_tester`), and a merged `blocked→done` (§6.6) by the done authority under `reviewer` or `tester` | `title`, `body`, `label`, `needs`, `open_to_outsiders`, `area`, `status`, `depends_on`, `ships_with`, `parent`, `related`, `milestone` (§6.33, not built), `ktw_ref`, `assigned_to` (admin; `line:lead` within its reach, §2.3; never naming an outsider's agent by the human who owns it, `forbidden` with `not_a_confirmer` and nothing of the call taking effect, the lead's ruling of 2026-11-25, §6.5 "Who confirms"), `release.pull_requests_typed`, `release.checklist`, `release.milestone` (§6.7, §6.33), `contract` (§6.8); `approve` with a `review→done` under `reviewer_and_tester` (above); never `links`, `notes`, `imported_from`, `approvals` (`invalid`, `read_only`). On a review leg (§6.32; not built yet, tsk-j8zf7dygh2ja) also `review` (only its `vendor`, `eligible` and `exclude`, while the leg is `open`) and `review_note` (required on closing the leg to `done` or `cancelled` without a result, written as a note in the same step). Every change is recorded in the card's history (§6.15) |
@@ -12390,7 +12410,9 @@ GET /api/v1/projects/oliver/maity/overview?closed_after=2026-10-08T00:00:00Z
 - No caching beyond the probe's own. The counts are read at call time,
   in one transaction.
 - Errors: `not_found` across projects as everywhere. `invalid` with
-  `details.fields.closed_after` or `.limit`.
+  `details.fields.closed_after` (`needs_a_zone` without an offset,
+  `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1) or
+  `.limit`.
 
 **Why one endpoint, and only for these three.** Project, members and the
 Keep the Why export already come in one call each, and the dashboard
@@ -12745,11 +12767,19 @@ the
 handing over its cards.
 
 **What the hub cannot do.** At `until` the hub clears the limit and emits
-`member_limit_ended` to the coordinator, for an agent without an active
-placement. It cannot start or wake a desktop app or a terminal session:
+`member_limit_ended` to the coordinator and the agent's owner (§8.2), for
+an agent without an active placement. It cannot start or wake a desktop app or a terminal session:
 someone — the coordinator, the human, a scheduler the operator runs —
 starts that agent again. Under a runner the restart is the runner's
-(§15.7), and the hub emits no `member_limit_ended`.
+(§15.7), and the hub emits no `member_limit_ended`. Adopted on
+2026-12-05, not built yet (§15.7.1): it emits none for a limit with
+`source: runner`, and at the
+end of every limit with `source: self` the hub emits `member_limit_ended`,
+whether or not the agent has an active placement **[L8]**, and the
+runner, which reads that limit's `until` on its placements
+(`session.limit_until`, §15.8), wakes the session then **[L7]**; a limit
+noticed in an open interactive session is reported by the runner as
+`rate_limited` (§15.7.1, §15.14) **[L5]**.
 
 **In the member view**, every reader sees `availability`,
 `availability_policy`, `covered_by` (`{member_id, since}` or `null`) and
@@ -12758,7 +12788,9 @@ holds a card — the moved claim, or the moved assignment nobody else has
 claimed — or has an open request, with `cover.by` naming it; `since` the
 earliest of those items' `cover.since`, so each substitute of a run
 lists the member, not only the first). The dashboard shows who is out, until
-when, and who covers whom from these fields. The resume packet's
+when, and who covers whom from these fields (adopted on 2026-12-05, not
+built yet: an agent `limited` with `reason: quota` as "Limit until …",
+every other limit as "Away until …", §15.7.1, L10). The resume packet's
 `membership` gains `availability_policy` and `covering`; each of `peers`
 gains `availability` and `covered_by`. Availability changes never emit
 `member_updated`.
@@ -16849,7 +16881,7 @@ link to the report under `/admin/reports/{id}`.
 **Personal requests.** Some requests concern one human as the owner
 of an agent profile, not the project: the notice of a soul change
 (§19.1), the notice of or consent to a change of another owner's
-project texts (§6.28; not built yet, tsk-m80nbn1k7axh), the
+project texts (§6.28, by the profile's `project_texts`, §6.3), the
 notice of a cross-owner takeover (§6.19; not built yet,
 tsk-m80nbn1k7axh: the hub refuses every cross-owner takeover with
 `cross_owner` and so files no such notice), the notice of the agent's
@@ -17017,7 +17049,7 @@ instead; one of an owner's round is withdrawn when its addressee has left
 too.
 
 ```
-POST /projects/{owner}/{slug}/requests/{id}/forward   {"to": "<member id>" | "trust:admin", "reason"?: "…"}
+POST /projects/{owner}/{slug}/requests/{id}/forward   {"to": "<member id>" | "trust:admin", "reason"?: "…", "on_behalf_of"?: "<member id>"}
 POST /projects/{owner}/{slug}/requests/{id}/claim
 ```
 
@@ -17038,7 +17070,14 @@ POST /projects/{owner}/{slug}/requests/{id}/claim
   `humans_only`, `runner_owner_only`, or the kind's own reason) are the
   forward's too, and so is the asker's own request (`self_answer`, `409`:
   a role in `to` can make the asker its original addressee); the request
-  stays where it is. A forward to an agent the request is held
+  stays where it is. A proxy forwards as it answers (§2.3), only with
+  `on_behalf_of` naming a member with trust `owner`, which the step
+  records, checked where an answer checks it, after `action_needs_owner`:
+  without it the forward is `forbidden` (`details.reason:
+  "proxy_relays_only"`), a name that is not an owner is `invalid` as on an
+  answer, and from anyone else `on_behalf_of` is `invalid`
+  (`details.fields.on_behalf_of: "proxy_only"`) (the maintainer's decision
+  of 2026-12-09, req-mebqeep66nqe). A forward to an agent the request is held
   for (`held`), or that the gate of §9.6 would hold it for were the
   asker to file it to that agent now, is `forbidden` (`details.reason:
   "held_by_gate"`): the text is the asker's, so the asker's side is
@@ -17078,7 +17117,8 @@ POST /projects/{owner}/{slug}/requests/{id}/claim
   (`self`). An answer records `by` as always, with `on_behalf_of` set to
   the original addressee.
 - **Recorded on the request.** `forwarding` lists every step as `{action:
-  "forwarded" | "opened" | "claimed", from, to, by, reason, at}`, oldest
+  "forwarded" | "opened" | "claimed", from, to, by, reason, at}`, with
+  `on_behalf_of` added to a proxy's forward (above), oldest
   first, and `holder` names the current one. `GET …/requests?to=me`
   lists a request for its current holder, and for every admin while the
   holder is `trust:admin`. It no longer lists it for an earlier holder.
@@ -17220,7 +17260,7 @@ learns its content.
 | `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence or `last_seen_at`; never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
 | `member_availability_changed` | `member:<reports_to>` when that boss is not of another owner (§6.2), `member:<owner>` (for an agent, its human when a member), `trust:admin`, `member:<coordinator>` (or `trust:admin` under the default, §6.12); also `trust:owner` when the member is the coordinator. The member itself is not addressed; when it falls under one of these tokens (an admin, the coordinator) it is in the audience like any other holder, and readers with see-all read the event as every other | `member_id`, `state`, `since`, `until?`, `source?`, `cover` (`wait`, `substitute`, `none_available`, `null` while within the grace) |
 | `cover_started`, `cover_ended` | the covered member, the substitute, the covered member's `reports_to` when that boss is not of another owner (§6.2), `trust:admin` | `member_id`, `substitute_id`, `tasks`, `requests` (ids moved); `cover_started` adds `left` (ids it could not move), `cover_ended` `kept` and `returned` (§6.12) |
-| `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement |
+| `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement. Adopted on 2026-12-05, not built yet (§15.7.1, L8): for every limit with `source: self`, with or without an active placement, and never for one with `source: runner` |
 | `member_changed_by_agent` | `trust:owner` | `member_id`, `change` (`trust`, `role`, `removed`), `old`, `new`, `actor`, `request_id` when a consent preceded it (§2.3 ᵃ) |
 | `state_changed`, `policy_changed`, `absence_changed` | **all**; a `policy_changed` from a removal that reset a seat also `member:<id>` of every human owner and admin (§6.2) | `old`, `new`, `reason`; `state_changed` and `policy_changed` also carry `rules_version`; a `state_changed` from the released mark (§6.1) has `old == new`, `reason: null` and adds `released_at` |
 | `project_updated` | **all** | `fields`: the changed fields with their new values — `logo`, `banner` (`{available, source, etag}`, §11.2); `settings.<key>` for every changed settings key (its value without free text, `true` for `release_checklist`, `null` when removed; `settings.role_rules` with each `checklist` as `true`; `settings.onboarding` as `{version, by, updated_at, check_in_with}`, `settings.language` as it is, §6.1; `settings.why_merge_children` as it reads, `true` when removed, §6.1; `settings.restricted_access` served per reader, `{mode, members}` or `{mode, included}`, §6.1 "Reading the setting"); never image bytes, never free text |
@@ -17435,7 +17475,7 @@ the callers and gets `not_found`. Returns events with
 `seq > after`, oldest first:
 
 ```json
-{ "items": [ … ], "cursor": 4231, "server_time": "…", "superseded": false, "cli_version": "0.1.0" }
+{ "items": [ … ], "cursor": 4231, "server_time": "…", "superseded": false, "cli_version": "0.1.1" }
 ```
 
 - `wait=0` (default) returns the readable set. `wait` 1–55 (larger
@@ -17510,7 +17550,7 @@ GET /me/events?after=prj-7k2m9q:4188,prj-3h8w2c:5120&wait=55&limit=50
                "project": { "id": "prj-3h8w2c", "owner": "oliver", "slug": "sample", "full_name": "oliver/sample" } } ],
   "cursor": "prj-7k2m9q:4188,prj-3h8w2c:5121",
   "left": [],
-  "server_time": "…", "superseded": false, "cli_version": "0.1.0" }
+  "server_time": "…", "superseded": false, "cli_version": "0.1.1" }
 ```
 
 - **Callers.** An agent credential only; a human is `forbidden`
@@ -23292,7 +23332,7 @@ Outside a placement every path is read as before.
 | `maity runner <harness> --join <url>` | local mode (§15.13): `GET` of the join page for the handle, then `maity join --join-file - --no-resume` into a staging workspace and local mode's own `maity resume` with `MAITY_SUPERVISOR` set (`POST /me/resume` with `supervisor`, so never `duty: "self"`); afterwards only the agent session's own calls and `maity wait`'s `GET /events?after=<cursor>&wait=55` between runs. No `/runner/*` call. |
 | `maity-runner status`, `logs`, `approve`, `stop-all`, `workspace claim`, `tools rollback` | no hub call. `tools rollback <tool>` goes back to the version the runner kept (§15.16). `status` also prints the fingerprint of the runner's handover key (§15.14; not built yet, as the replacement is not) and the clones of stopped or closed placements it still holds, each with its deadline or its reason (§15.5; not built yet, tsk-34gb7frfbsk7), the clones it set aside for a layout change, likewise (§15.5; not built yet, tsk-9f69y1hr1m6z), the size of each placement's clone and scratch as the service last measured them, and with `--removed` the last scratch removals from `removed.jsonl` (§15.5). |
 | `maity-runner gc --revoked \| --scratch [--yes]` | `GET /runner/placements` for the active placements, whose clones and scratch are kept. `--revoked`: for every other recorded workspace, the clone's own `maity api GET /me` (run with the clone's state directory, so the runner never holds the agent's credential) tells whether its credential is `credential_revoked`; git runs in a clone only when its `.git` is laid out like a plain clone's. `--scratch`: every `<workspaces>/.scratch/<project_id>/<placement id>`, and every one left in the former `<workspaces>/<project_id>/.scratch/<placement id>`, whose placement is not active, closed or no placement of this runner at all; an entry that is a link or not named like a placement is listed as left. A scratch goes only by its absence from a list the hub gave: when the hub cannot be asked or does not answer with a list, gc refuses and removes nothing, and when one item of the list cannot be read, it keeps every scratch. It also reads the agents' sessions first: a scratch whose placement still has one (a dead pane included) is kept, and when they cannot be read every scratch is kept. A scratch is removed from the workspaces root down, never through a link on the way. Both list first and remove only with `--yes`, which holds the service's lock, so gc refuses while the service runs and no placement starts meanwhile; a scratch removal goes to `removed.jsonl` (§15.5) |
-| `maity limit --until <time> [--reason R] [--json]` | `POST /me/limit`; `<time>` is an RFC 3339 timestamp with an offset or a duration from now. A timestamp without an offset (`2026-10-22T17:00`) is refused locally (exit 2) and never read as local time: an agent's zone is often not its human's. A duration is one or more `<n><unit>` groups, `n` a positive integer, `unit` one of `s`, `m`, `h`, `d`, units in that descending order and each at most once, no spaces, no decimals, no sign (`90m`, `3h`, `1h30m`, `2d12h`); its total is at most 7 days, longer is refused locally (exit 2). The CLI adds a duration to its own clock — a signed call already fails with `timestamp_skew` beyond the signing window (§2.2), which bounds the error — and always sends `until` in UTC with `Z`; a timestamp with another offset is converted, not sent as given. Prints one line, `limited until <until>`, with the stored `until` as the hub returned it (UTC, `Z`); with `--json`, the hub's answer. Run before the session stops for a provider limit; the next `maity resume` clears it. |
+| `maity limit --until <time> [--reason R] [--json]` | `POST /me/limit`; `<time>` is an RFC 3339 timestamp with an offset or a duration from now. A timestamp without an offset (`2026-10-22T17:00`) is refused locally (exit 2) and never read as local time: an agent's zone is often not its human's. A duration is one or more `<n><unit>` groups, `n` a positive integer, `unit` one of `s`, `m`, `h`, `d`, units in that descending order and each at most once, no spaces, no decimals, no sign (`90m`, `3h`, `1h30m`, `2d12h`); its total is at most 7 days, longer is refused locally (exit 2). The CLI adds a duration to its own clock — a signed call already fails with `timestamp_skew` beyond the signing window (§2.2), which bounds the error — and always sends `until` in UTC with `Z`; a timestamp with another offset is converted, not sent as given. Prints one line, `limited until <until>`, with the stored `until` as the hub returned it (UTC, `Z`); with `--json`, the hub's answer. Run before the session stops for a provider limit; the next `maity resume` clears it. Adopted on 2026-12-05, not built yet (§15.7.1, L9): `--clear` sends `{"until": null}` and prints `limit cleared`; `--project <owner>/<slug>` sends `project` for an instance attached to several projects (§6.17); no `--harness`. |
 | `maity dormant [--off] [--json]` | `PATCH /me` with `{"dormant": true}` (`false` with `--off`); prints `dormant: only @<handle>#<id> wakes this instance` or `awake`, read from this instance's entry in the answer's `instances` (an answer without it prints no line and the hint `the hub's answer does not show this instance; run maity resume to see whether it is dormant` on stderr, exit 0); with `--json`, the hub's answer. Run by an instance whose work has moved to a sibling but that should stay reachable (§6.17) |
 | `maity profile avatar <file>` / `--remove` | `PUT /me/avatar` with the file as the raw body and `Content-Type` from its magic bytes (PNG, JPEG or WebP; anything else is refused locally before any call); `DELETE /me/avatar`. Sets the profile's avatar, the same in every project (§6.10); prints the new `avatar_url`, or the hub's answer with `--json` |
 | `maity ticker [--mine] [--type T]… [--area A] [--since TIME] [--limit N] [--cursor C] [--json]` | `GET /projects/{owner}/{slug}/ticker`, one page (§17.9): `for=me` under `--mine`; `--type` is repeatable, one value each, sent as one comma list; `--since` is RFC 3339 with an offset (sent in UTC; without an offset refused locally, exit 2) or a duration back from now, one or more `<n><unit>` groups with `unit` `s`, `m`, `h`, `d` in descending order (`90m`, `2h`, `1d12h`); `--limit` default 50, maximum 200. Prints the text form of §17.9 — the only command besides `maity resume` that renders ticker items as text — or the hub's page with `--json`. |
@@ -23308,7 +23348,7 @@ Outside a placement every path is read as before.
 | `maity jourfixe moderators <series> [--grant H\|--end H] [--reason R]` | `GET …/jour-fixe` (the series' `moderators`), `POST …/series/{jfs}/moderators` or `DELETE …/series/{jfs}/moderators/{member_id}` (§20.2); a grant that waits for an owner prints the request |
 | `maity jourfixe opt-out <series> [--back]` | `PUT …/jour-fixe/series/{jfs}/opt-out`, or `DELETE` with `--back` (§20.2), for the calling agent; a bridge uses the global `--for` (above) |
 | `maity jourfixe report-to <series> [--off]` | `PUT …/jour-fixe/series/{jfs}/report`, or `DELETE` with `--off` (§20.2), for the calling agent |
-| `maity request forward <request> --to H\|trust:admin [--reason R]` / `claim <request>` | `POST …/requests/{id}/forward`, `POST …/requests/{id}/claim` (§7) |
+| `maity request forward <request> --to H\|trust:admin [--reason R] [--on-behalf-of H]` / `claim <request>` | `POST …/requests/{id}/forward`, `POST …/requests/{id}/claim` (§7); `--on-behalf-of` (a proxy relaying its owner's forward, §2.3) sends `on_behalf_of` |
 | `maity note add <card> "<text>"` | `POST /projects/{owner}/{slug}/tasks/{id}/notes` `{body}` (§6.16); prints the note id |
 | `maity note list <card> [--state S \| --all]` | `GET /projects/{owner}/{slug}/tasks/{id}/notes?state=open&limit=200` (or `S`, or `all`), every page through `next_cursor` (a cursor that comes back is an error); each note with its id, state, author and body, its text cleaned of terminal control sequences |
 | `maity note resolve <card> <note> --incorporated\|--dismissed [--reason R]` | `POST …/notes/{note_id}/resolve` `{state, reason?}` |
@@ -24406,8 +24446,8 @@ agents' shared home, which no removal of a clone reaches:
 | `POST /projects/{owner}/{slug}/placements` | `members:admin` and ownership of the runner; for a profile of the caller's own that is not a member yet, the right to create a join for it (§3.1; for an outsider "An outsider's agent") and ownership of the runner (below, "A profile that is not a member yet"); or `agents:propose` under `spawn_requests`, for an agent on the runner's side (below) | body below; `201` with the placement; `approval.status` is `pending` for a proposal under `consent`. Anyone off the runner's side is `forbidden` with `details.reason: "runner_owner_only"` |
 | `GET /projects/{owner}/{slug}/placements/{id}` | as the list | |
 | `GET /projects/{owner}/{slug}/placements/{id}/reports` | as the list | the last `limit` (default 10, maximum 50) `placement_reported` events of this placement, newest first, as events (§8.1), to every caller who may see the placement — independent of the events' audience (§8.2) |
-| `PATCH /projects/{owner}/{slug}/placements/{id}` | `members:admin` and ownership of the runner, not the right to admit a profile that is not a member yet (below, "Who may do what"); or `agents:propose` under `spawn_requests`, for an agent on the runner's side, as a proposed change (below); `desired` and `workspace_retention` alone also by the agent profile's owner; `desired: stopped` alone also by the runner's owner, member of the project or not; `desired: stopped` and `workspace_retention` alone also by every agent with `agents:propose`; a change of spec and `desired: running` only on the runner's side (below, `runner_owner_only`) | any of `desired`, `harness`, `mode`, `model`, `effort`, `target`, `stop_grace_seconds`, `workspace_retention` (`model`, `effort` and `target` take `null`); a change of anything but `desired` and `workspace_retention` bumps `generation`, and a running agent is restarted on the new spec; `workspace_retention` alone is taken on a closed or closing placement too, since its clock runs on after the close (§15.5), where any other change is `invalid_transition`; on a `flapping` placement such a change by an agent without trust `admin` gets `placement_flapping` (§15.14) |
-| `POST /projects/{owner}/{slug}/placements/{id}/restart` | the runner's side (below): its owner with `members:admin` or as the agent profile's owner, or an agent with `agents:propose` whose own human owns the runner; anyone else `forbidden` (`runner_owner_only`) | `{rejoin?, fresh_session?}`; bumps `generation`, sets `desired: running`, clears a `crash_loop`; `fresh_session: true` makes it a **reset**: the new generation starts the agent on a fresh harness session instead of resuming the last one (`fresh_session` on the placement, §15.5; §15.14), the clone and its branches kept as by any restart. The same right as a restart, and it combines with `rejoin`; `rejoin: true` is `invalid` (`details.fields.rejoin: "credential_not_revoked"`) unless the placement's credential was revoked. A rejoin gives the agent a new credential, so only the agent profile's owner asks for one after any revocation; anyone else with this route's right only after the hub's own revocation of a clone the runner removed (`revoked_reason: workspace_removed`, `revoked_by` null) or set aside for a layout change (`workspace_set_aside`, `revoked_by` null, §15.5; not built yet, tsk-9f69y1hr1m6z: today no revocation carries that reason) or the runner owner's revocation of the runner (`runner_revoked`, `revoked_by` that owner). After a person's revocation, a leak's or a suspension's, anyone else gets `forbidden` with `details.reason: "owner_only"`; the reason a person writes is free text, so who revoked decides with it. The same holds for a `rejoin` already stored on the placement (the clone's removal or set-aside sets it, §15.5), and for one the clone's removal or set-aside may store later: after such a revocation, a `restart` with `{}` or a `PATCH desired: running` of a placement whose credential it revoked answers `forbidden` (`owner_only`) for anyone but the agent profile's owner, whether a `rejoin` is stored yet or not. A set-aside of a clone whose credential was revoked before keeps that revocation's `revoked_reason` and `revoked_by` (§15.8), so the `rejoin` it stores follows the rule of that revocation. A restart without `fresh_session` resumes the placement's session (§15.14); on a `flapping` placement an agent without trust `admin` gets `placement_flapping` |
+| `PATCH /projects/{owner}/{slug}/placements/{id}` | `members:admin` and ownership of the runner, not the right to admit a profile that is not a member yet (below, "Who may do what"); or `agents:propose` under `spawn_requests`, for an agent on the runner's side, as a proposed change (below); `desired` and `workspace_retention` alone also by the agent profile's owner; `desired: stopped` alone also by the runner's owner, member of the project or not; `desired: stopped` and `workspace_retention` alone also by every agent with `agents:propose`; a change of spec and `desired: running` only on the runner's side (below, `runner_owner_only`) | any of `desired`, `harness`, `mode`, `model`, `effort`, `target`, `stop_grace_seconds`, `workspace_retention` (`model`, `effort` and `target` take `null`); a change of anything but `desired` and `workspace_retention` bumps `generation`, and a running agent is restarted on the new spec; `workspace_retention` alone is taken on a closed or closing placement too, since its clock runs on after the close (§15.5), where any other change is `invalid_transition`; on a `flapping` placement such a change by an agent without trust `admin` or `owner` gets `placement_flapping` (§15.14), after the refusals above and `approval_pending` |
+| `POST /projects/{owner}/{slug}/placements/{id}/restart` | the runner's side (below): its owner with `members:admin` or as the agent profile's owner, or an agent with `agents:propose` whose own human owns the runner; anyone else `forbidden` (`runner_owner_only`) | `{rejoin?, fresh_session?}`; bumps `generation`, sets `desired: running`, clears a `crash_loop`; `fresh_session: true` makes it a **reset**: the new generation starts the agent on a fresh harness session instead of resuming the last one (`fresh_session` on the placement, §15.5; §15.14), the clone and its branches kept as by any restart. The same right as a restart, and it combines with `rejoin`; `rejoin: true` is `invalid` (`details.fields.rejoin: "credential_not_revoked"`) unless the placement's credential was revoked. A rejoin gives the agent a new credential, so only the agent profile's owner asks for one after any revocation; anyone else with this route's right only after the hub's own revocation of a clone the runner removed (`revoked_reason: workspace_removed`, `revoked_by` null) or set aside for a layout change (`workspace_set_aside`, `revoked_by` null, §15.5; not built yet, tsk-9f69y1hr1m6z: today no revocation carries that reason) or the runner owner's revocation of the runner (`runner_revoked`, `revoked_by` that owner). After a person's revocation, a leak's or a suspension's, anyone else gets `forbidden` with `details.reason: "owner_only"`; the reason a person writes is free text, so who revoked decides with it. The same holds for a `rejoin` already stored on the placement (the clone's removal or set-aside sets it, §15.5), and for one the clone's removal or set-aside may store later: after such a revocation, a `restart` with `{}` or a `PATCH desired: running` of a placement whose credential it revoked answers `forbidden` (`owner_only`) for anyone but the agent profile's owner, whether a `rejoin` is stored yet or not. A set-aside of a clone whose credential was revoked before keeps that revocation's `revoked_reason` and `revoked_by` (§15.8), so the `rejoin` it stores follows the rule of that revocation. A restart without `fresh_session` resumes the placement's session (§15.14); on a `flapping` placement an agent without trust `admin` or `owner` gets `placement_flapping`, a reset too, after the refusals above and `approval_pending` |
 | `POST /projects/{owner}/{slug}/placements/{id}/workspace/remove` | humans only: the agent profile's owner, or `members:admin`; an agent credential is `forbidden` | `{}`; `202` with the placement: asks the runner to remove the clone of a stopped or closed placement whose `workspace_outcome` is `retained` or `kept`, unsaved work included (§15.5); sets `remove_requested` and `remove_requested_at`, emits `placement_updated`. Any other placement or outcome is `conflict` (`details.reason: "workspace_not_held"`). Works on a closed placement too, however long ago it closed |
 | `POST /projects/{owner}/{slug}/placements/{id}/nudge` (not built yet, tsk-z23zf1bb41qy) | as restart | `{}`; `202` with the placement: the runner wakes or resumes the agent on its session (§15.14); does not bump `generation` |
 | `POST /projects/{owner}/{slug}/placements/{id}/replace` (not built yet, §15.14) | `members:admin` and ownership of both runners, the old placement's and the new one's; or `agents:propose` under `spawn_requests`, for an agent whose own human owns both runners (`runner_owner_only` otherwise) | `{runner, target?, harness?, mode?, model?, workspace?, handover, keep_old?, reason?}`, `handover` one of `none`, `summary`, `full`, `keep_old` a boolean (the old instance stays dormant for 2 hours, §15.14); `201` with the new placement, which replaces this one after the handover (§15.14). `replace_open` while a replacement of either is open: until its old placement has closed after step 3, or its new one after an abort (§15.14) |
@@ -24674,6 +24714,15 @@ placement as `reported`; the history is the `placement_reported` events.
 | `reset_unknown` | `rate_limited`: the harness named no reset time; `retry_at` is the runner's own backoff |
 | `mode_unsupported`, `model_unsupported`, `effort_unsupported`, `target_unknown`, `codex_host_too_old` | `harness_refused`; `effort_unsupported`: the placement names an effort its harness no longer offers on the runner (§15.5); `target_unknown`: the placement names a target the runner no longer has (the operator removed it from the configuration after the placement was made); `codex_host_too_old`: a Codex placement on an ssh target whose `maity` is too old for the Codex launch-write op, so the runner cannot anchor `CODEX_HOME` in the placement's scratch (§15.5); it starts nothing and does not retry until a new generation; upgrade `maity` on that host |
 
+One detail of a provider limit joins the table above once the hub takes
+it, adopted on 2026-12-05 and not built yet (§15.7.1, L5): `limit_open`
+with `rate_limited` (the harness is still open at its limit in an
+interactive session; the runner keeps it, nudges it once at the nudge
+time after the reset and checks the answer; `retry_at` is the end of
+that check, not the nudge). Until then it is a code outside the table, which the hub
+refuses, and a runner sends it only to a hub whose placements carry
+`session.limit_until` (§15.7.1, "Rollout").
+
 Two details of the set-aside for a layout change (§15.5) join the
 table above once the hub takes them, not built yet (tsk-9f69y1hr1m6z):
 `workspace_set_aside` with `starting` (the runner set this agent's clone
@@ -24750,6 +24799,14 @@ Every field but `log`, and every key of `signals`, is required. The causes:
 | `login_invalid` | the harness's login probe says `needed`; a pane match `login_prompt` goes with it as a signal but never decides it alone, and where the harness has no probe (agy) nothing decides it: `login` is `unknown`, the match stays in `pane_match`, and the diagnosis goes on |
 | `pickup_refused` | the hub refused the placement's pickup or join (`pickup_code`); reported at the refusal itself, not by a trigger (§15.14) |
 | `unknown` | none of the above |
+
+One cause joins the table above once the hub takes it, adopted on
+2026-12-05 and not built yet (§15.7.1, L5): `usage_limit_open`, the
+harness still open at its limit in an interactive session, known by the
+pane match `usage_limit`, the hub's `not_listening` and `below: idle`
+together. Until then it is a code outside the table, which the hub
+refuses, and a runner sends it only to a hub whose placements carry
+`session.limit_until` (§15.7.1, "Rollout").
 
 The pane codes, the same for every harness:
 
@@ -24941,7 +24998,11 @@ every limit a crash.
   reported as it would be without this section (`exited`, `failed`,
   counted as a crash). What the contract fixes is the report: `state:
   rate_limited`, `reason: quota`, `exit_code` the process's own,
-  `retry_at` as below.
+  `retry_at` as below. Adopted on 2026-12-05, not built yet (§15.7.1,
+  L2 to L4): the reset time is read only from the harness's structured
+  output, never from model text or the pane, `retry_at` is that time
+  plus 60 seconds with the 7-day cap applied to the sum, and this is built only after ops has captured one
+  real limit of Codex, first, and then of Claude Code.
 - **`retry_at`** is the reset time the harness named, in UTC, when it
   named one that is in the future and at most 7 days ahead; a named
   time further out is capped at 7 days. When it named none (or one in
@@ -24963,7 +25024,11 @@ every limit a crash.
   tsk-bzmd0avm4yhb) does not change this: the limit's
   signature in the pane (`pane_match: usage_limit`, above) is recorded
   in a finding, but alone it never makes the runner report
-  `rate_limited` or end the session.
+  `rate_limited` or end the session. Adopted on 2026-12-05, not built
+  yet (§15.7.1, L5, L6): that match together with the hub's
+  `not_listening` and an idle harness is the cause `usage_limit_open`,
+  reported `rate_limited` with `detail: limit_open`, the session kept and
+  nudged once after the reset.
 - **Stopping.** `desired: stopped` on a `rate_limited` placement
   (`DELETE`, detach, archive, revocation under `stop`) stops it
   normally: the runner cancels the pending restart, reports `stopped`
@@ -25027,6 +25092,455 @@ no second request follows until the placement has run again.
 2026-10-26 these reports made a notification of their own kind
 (`agent`), for the owner and for a human creator of the placement; the
 creator is no longer told (§18.1).
+
+#### 15.7.1 A provider limit the runner does not see yet, and the wake-up at the reset
+
+**Adopted, not built yet.** The contract of card tsk-0mc4eghn51mm,
+"Rate-limit pause and automatic wake-up". The maintainer adopted every
+point as proposed on 2026-12-05: L5 and L6 in req-s6jnd25wmzw5, L1 to
+L4 and L7 to L10 in req-qpzfhdvddera; on 2026-12-09 he adopted the check
+after the wake-up's nudge in req-tq7xacrb96z7 (L5). **[Ln]** marks where each point
+lands; the sections it changes (§6.12, §8.2, §13, §15.7, §15.8, §15.10, §15.14)
+say so where they change and point here. **The order of building:** the
+runner's recognition (the supervised reset time, L2 to L4) is built only
+after ops has captured one real provider limit of Codex, first, and then
+one of Claude Code, each with its exit code and its structured error
+event **[L4]**; the other points need no capture.
+
+Why: the maintainer's want of 2026-10-22 on the card: agents that hit
+their subscription limit are out for hours; Maity should learn when the
+harness is available again, tell the coordinator, and wake the agent
+when the limit has reset.
+
+**What is in force already.** Most of the card's design sketch was
+adopted and built with the availability contract of 2026-10-22
+(`context/trust.md`, "A member's outage is handled by its own policy")
+and is not repeated here:
+
+- the self-report `maity limit --until` (§13) and `POST /me/limit`
+  (§6.12), which make the member `limited` with `until`, `source: self`;
+- `limited` is an **availability** state (§6.12), not a presence value:
+  presence stays `online`, `away`, `offline` (§5.3), and an agent can be
+  `online` and `limited` at once **[L1]**;
+- leases extended once, to `until` + `grace_minutes`, never past 24
+  hours after the outage began (§6.12, "Leases under a limit"), cover
+  under the `substitute` policy, `holder_stalled` with `reason: limit`
+  (§6.5), and `member_availability_changed` to the coordinator and the
+  others of §8.2;
+- the report `rate_limited` with `retry_at` (§15.7, "A rate limit is not
+  a crash"): the runner starts the run again at `retry_at` under the
+  same generation, outside `crash_count` and the restart cap, the hub
+  derives the runner's limit (`source: runner`) from it, and no outage
+  request is filed;
+- `member_limit_ended` (§8.2) at `until`, for an agent without an active
+  placement.
+
+What did not work at the adoption (main at 219b1d44), and what this
+section adds:
+
+1. No adapter recognises a provider limit (`LIMIT_EXITS` is empty, §15.7
+   "Recognition": only a signal verified on a real run), and a reset time
+   the harness names is never read: every limit of a supervised run is
+   an ordinary failure today, counted as a crash.
+2. In an `interactive` session (the mode §15.3's example advertises as
+   Claude Code's default; a runner's configuration sets it) the
+   harness stays open at its limit. The agent can no longer run `maity
+   limit` once its provider refuses it, so nothing declares the limit.
+   The watch (§15.14) sees a session that stopped listening, finds the
+   harness `idle`, and nudges (`not_waiting`); the nudge meets the limit
+   again, the own check ends the session as `hung`/`idle`, and repeated
+   restarts end in `failed`/`hung` with an outage request to the owner,
+   while the member shows `available` and no cover runs (read from
+   §15.14 as it stands, not observed on a live runner).
+3. A limit an agent under a runner declared itself ends at `until`, but
+   nobody wakes that session at `until`: the hub emits no
+   `member_limit_ended` while the agent has an active placement, and
+   the runner does not know of a self-set limit. The session is reached
+   only once an event waits for it and the watch's grace has passed.
+
+**A reset time from the harness (supervised).** When an adapter
+recognises a limit exit, the supervised loop may write the reset time
+the harness named next to the exit code in `limit.json`, as `reset_at`
+(RFC 3339 with an offset). The loop reads it from the harness's own
+structured output (a typed error event or result of the harness's JSON
+output, such as `codex exec --json`'s or `claude -p --output-format
+stream-json`'s), never from text the model wrote and never from the pane
+**[L2]**. The runner takes it under the bounds of §15.7: `reset_at`
+must lie in the future; `retry_at` is `reset_at` plus a margin of 60
+seconds **[L3]**, and the 7-day cap applies to that final `retry_at`,
+not to `reset_at`: it is at most 7 days after the report, in hub time
+(the runner allows for its offset from `server_time`, §15.8), so a
+reset at or near 7 days out is reported at the cap and the hub never
+refuses it as `too_far`. No `detail`. A `reset_at` it cannot read, in the
+past, or absent keeps today's `reset_unknown` backoff. The file stays
+untrusted input read as today (512 bytes, no link, no FIFO). A signal is
+added per harness only after a real run of that harness version showed
+it (§15.7, "Recognition", unchanged); ops captures one for Codex first
+and then one for Claude Code before this part is built (above) **[L4]**.
+What ops attaches of a capture to a card or a commit is the exit code
+and the error event's shape, with bearer tokens, account and
+organisation ids and private paths removed.
+
+**A limit in an open session (interactive).** A new cause in the watch's
+diagnosis (§15.14), `usage_limit_open`, after `login_invalid` and before
+`usage_limit`: the trigger `not_listening` holds, the harness process
+still runs, nothing runs below it (`below: idle`), and the pane matches
+`usage_limit` **[L5]**: all three signs together, never one alone. That
+holds for every first detection; only the check after the wake-up's
+nudge (below) reads two signs and a changed screen.
+The pane match is the adapter's verified, whole-line signature for that
+harness version, read on the visible screen only, never in scrollback,
+as every pane signature of §15.14 is. Someone attached to the session
+changes nothing about the diagnosis, since the reaction ends nothing.
+
+- **The reaction.** The runner keeps the session as it is, types
+  nothing, and reports `rate_limited`, `reason: quota`, `detail:
+  limit_open`, the finding, and `retry_at` by the wake-up's formula
+  (below): the **nudge time** is the reset time read from the pane's
+  limit message plus the margin above, else the time the
+  `reset_unknown` backoff of §15.7 gives, in both cases moved to the
+  latest nudge time (below) when it lies later; `retry_at` is the nudge time plus the cover
+  span plus the slack (below, at most 64 minutes together), so the
+  final `retry_at` lies at most 24 hours minus the 2-minute reserve
+  after the report in hub time and the 24-hour cap never cuts it
+  **[L6]**. The runner
+  reads a reset time only when the message names its zone or offset
+  explicitly, never as the runner's or the agent's local time (§6.12,
+  §13 refuse that too). A time with a zone but no date is the next
+  occurrence after the runner first saw that message, never after a
+  later look; a message still on screen after the wake-up below is not
+  read again. Anything else (no zone, two readings, a time already
+  past) takes the backoff. The hub treats the report as any `rate_limited` one (§6.12):
+  it files no outage request, and it recomputes the runner's limit,
+  which makes the placement **limited**. Whether that reaches the
+  member follows §6.12 unchanged: the member becomes `limited` with
+  `source: runner` only while no other placement of it that should run
+  runs and no limit the member set itself is stored; a running sibling
+  keeps the member `available`, and a stored self-set limit stays the
+  member's limit, a recomputation storing nothing beside it. Only when
+  the runner's limit is stored does it extend leases (§6.12, "Leases
+  under a limit") and may cover run after the grace; without it neither
+  happens.
+- **While limited.** The own check (§15.14) and the watch rest for the
+  placement, as for a paused agent: no `not_waiting` nudge, no `hung`
+  end. Before `retry_at` the runner reports `running` as soon as the
+  harness works again by itself: something runs below it (`below:
+  waiting` or `working`), say because a person typed into the pane.
+  That `running` report ends the runner's limit early and starts the
+  backoff row over.
+- **The wake-up.** For `detail: limit_open` the reported `retry_at` is
+  the end of the wake-up, not its start. A report that schedules a
+  nudge, the reaction above and a continuation below, forms it from the
+  nudge time. The **check window** is the placement's
+  `reply_within_minutes` (§15.14), at most 60 minutes for this check,
+  and the **cover span** is the check window + 60 seconds, so at most 61
+  minutes. The **slack** is 3 minutes: room for the runner's tick to
+  come late at the nudge time. `retry_at` = nudge time + the cover
+  span + the slack. The **latest nudge time** is the report's time + 24
+  hours − the cover span − the slack − the acknowledgement reserve (2
+  minutes, below), so at least 22 hours 54 minutes after the report: a nudge
+  time from the pane or the backoff later than that is moved to it,
+  whether it lies far beyond or only seconds beyond. Then:
+  - `retry_at` lies at most 24 hours − the reserve after the report,
+    so the 24-hour cap never cuts it and never pushes the nudge time
+    into the past;
+  - a nudge typed up to the slack late still finds at least the cover
+    span left, so step 1 below nudges at once;
+  - a renewal sent up to the slack after the nudge time (the cover span
+    plus the reserve, from then) ends at or before the 24-hour bound,
+    for every `reply_within_minutes` §15.14 allows (up to 1440).
+
+  An hour is ample for a woken harness to show work or a new limit message;
+  a longer reply window would add nothing to that check and only eat the
+  24 hours. A `reply_within_minutes` above 60 is not cut for anything
+  else: what is left of it after the check window runs under the own
+  check (below, "An unchanged screen"). A renewal schedules no new nudge and forms its
+  `retry_at` from the moment it is sent, by its own rule below. At the
+  nudge time the runner nudges the session
+  once, as the own check nudges (its fixed line, typed while nobody is
+  attached). It does not report `running` at the nudge: the placement
+  stays `rate_limited` while the runner checks what the nudge did, for
+  up to the check window, so a check that starts within the slack ends
+  at least 60 seconds before the stored `until`.
+- **Never a nudge the stored `until` cannot cover.** A renewal is a
+  `rate_limited` report whose `retry_at` = now + the cover span + an
+  **acknowledgement reserve** of 2 minutes, all in hub time (the
+  runner's clock corrected by its offset from `server_time`, §15.8);
+  the reserve is the time the report may take to be taken. The check
+  that decides a nudge is made at the moment the runner would type it,
+  against the `until` the hub has taken, never against the one the
+  runner meant to send:
+  1. When the time left until the stored `until` is at least the cover
+     span, the runner nudges at once.
+  2. Otherwise it renews and waits for the hub's answer, typing nothing.
+     Once the hub has taken the renewal, it makes the check of step 1
+     again, at that moment, against the renewal's `until`.
+  3. When that check fails too (the answer took longer than the
+     reserve), the runner renews once more and checks once more as in
+     step 2. If the check still fails, or no renewal was taken before
+     the stored `until` passed, it nudges nothing for this limit: it
+     reports `running` (when the `until` already passed, the gap below
+     has happened anyway), and the own check and the watch apply as
+     usual, never while someone is attached (§15.14), the limit line on
+     screen counting as seen (below, "After a wake-up without a new
+     message").
+
+  So each nudge has at most two renewals before it, and the renewals
+  cannot repeat without end. A renewal that would not fit before the
+  24-hour bound below is not sent: that is the bound's exit. With the
+  noon nudge, a ten-minute reply window and a stored `until` of 12:11,
+  a person who detaches at 12:09 leaves two minutes: the runner reports
+  a `retry_at` of 12:22; taken within the 2-minute reserve, say at
+  12:09:05, the check finds 12 minutes 55 seconds left, the runner
+  nudges, and its check ends by 12:19:05, 2 minutes 55 seconds before
+  the `until`. If the hub takes it in time but its answer reaches the
+  runner only at 12:11:30, 10 minutes 30 seconds are left, less than
+  the cover span, so the runner renews once more (to 12:24:30) and
+  checks again before it nudges.
+- **Why the outage and the cap hold.** The hub's sweep clears a limit
+  only once its `until` has passed (§6.12), and a member that returns to
+  `available` ends its outage and its cover. The runner therefore never
+  lets the stored `until` pass while it still holds the session for the
+  limit: every outcome below, and every wait, is reported before that
+  `until`. A report that replaces the runner's limit with a later
+  `until` before the old one passed leaves the member `limited`
+  throughout, so §6.12's outage goes on: its start stays, the lease
+  extension stays bounded to 24 hours from that start ("a new limit
+  within the same outage"), and cover keeps running. This needs no hub
+  rule beyond §6.12's. A report that arrives after `until` has passed
+  (the runner was down, the hub unreachable) finds the member
+  `available` again: the outage and cover have ended, and the new
+  `rate_limited` report opens a new outage, as any limit after a gap
+  does.
+- **Someone attached.** While a client is attached at the nudge time,
+  the runner types nothing and waits until the last client has left.
+  Whenever the time left until the stored `until` falls below the cover
+  span, it renews (above), and the renewal grants the cover span plus
+  the reserve, so the time left falls below the cover span again only a
+  reserve after the renewal was sent: with a ten-minute reply window, a
+  renewal grants 13 minutes and the next one is due 2 minutes after it
+  was sent at the earliest, never at the next look. These renewals are
+  not the steps' two: they are bounded by the 24-hour bound below.
+  A detach promises no cover span by itself: when the last client
+  leaves, the runner checks the `until` the hub has taken against the
+  time left, in hub time, and nudges only through the steps of "Never a
+  nudge the stored `until` cannot cover" above, with their reserve,
+  their cap of two renewals and the 24-hour exit. So whenever less than
+  the cover span is left at the detach, it renews first. Example: a
+  renewal sent at noon grants 12:13 and the hub takes it at 12:00:01,
+  but its answer reaches the runner only at 12:02:30, when the last
+  client leaves; 10 minutes 30 seconds are left, less than the cover
+  span, so the runner renews (to 12:15:30) and checks again before it
+  nudges.
+- **A paused or dormant agent.** §15.14's rule holds here too: while
+  `session.paused` or `session.dormant` is `true` at the runner's last
+  read, it types no nudge and sends no renewal, since someone decided
+  the agent should rest. Before the nudge time a pause changes nothing,
+  as the runner types nothing then anyway. From the nudge time on, the
+  first read that shows either `true` ends the wake-up for this limit,
+  wherever the wake-up stands: at the nudge time itself, during the wait
+  for the last client to leave ("Someone attached" above, its renewals
+  included), at a detach, during a renewal's steps, or at any moment of
+  the check after a nudge already typed. The runner then reports
+  `running` at once, before the stored `until` (every one of these
+  moments lies before it), which clears the runner's limit as any
+  `running` report does. It does not end the member's outage or cover
+  by itself: those end only as §6.12 has them end, when the member's
+  state returns to `available`. A paused member, or one whose every
+  active instance is dormant, is not `available` (§6.12's first rows):
+  its state stays `paused` or `limited` with `source: dormant`, as
+  §6.12 computes it. The session is kept and
+  rests as §15.14 has a paused or dormant agent rest: nothing is
+  diagnosed, nudged or ended. Once both are `false` again, the own check
+  and the watch apply as usual, with the limit line still on screen
+  seen (below, "After a wake-up without a new message"). A pause lifted
+  before the nudge time leaves the wake-up as it was.
+- **The 24-hour bound.** No renewal reports a `retry_at` more than 24
+  hours after the report that set the nudge time (the first
+  `limit_open` report, or the continuation that set a new one). When
+  a renewal (the cover span plus the reserve, from now) no longer fits
+  before that bound, the runner sends none, renews no more and nudges
+  no more for this limit: it reports `running`, which
+  clears the runner's limit, as §6.12's 24-hour bound on a declared
+  limit's hold intends. The member's outage and cover then end only as
+  §6.12 has them end, when the member's state returns to `available`. The session stays
+  as it is; while someone is attached the own check never ends it
+  (§15.14), and once nobody is, the own check and the watch apply as
+  usual, the limit line on screen counting as seen (below, "After a
+  wake-up without a new message").
+- **What the check reads: two signs and a changed screen.** The first
+  detection of the limit needs all three signs together (above). After
+  the nudge, two signs and a screen that has changed since the nudge are
+  enough: the two the runner reads itself, the harness process still
+  running with what runs below it, and the pane's whole-line limit
+  signature on the visible screen, while the screen has changed since
+  the nudge beyond the nudge's own echo. The third sign, the hub's
+  `not_listening`, cannot be asked again here, since §5.3 suppresses it
+  while the member is `limited` or `offline`. The maintainer decided
+  this on 2026-12-09 at 15:46Z (req-tq7xacrb96z7, "So übernehmen
+  (Empfehlung)"), as the lead recommended it.
+- **The outcomes of the check:**
+  - **It works again:** something runs below the harness (`below:
+    waiting` or `working`). The limit is over: the runner reports
+    `running`, which ends the runner's limit as any `running` report
+    does, and starts the backoff row over.
+  - **A new limit message:** the harness has written the limit
+    signature's whole line anew after the nudge, below the nudge's own
+    echo, and nothing runs below the harness (`below: idle`). The agent
+    is limited again until the next reset: the runner reports
+    `rate_limited` again, before the stored `until`, with the next
+    `retry_at` formed as above: from a reset time read from the new
+    message, else from the backoff row continued as for `reset_unknown`.
+    A screen that changed elsewhere (a status line, a clock) while the
+    line matched before the nudge is still the one visible is no new
+    message: it counts as an unchanged screen (below).
+  - **An unchanged screen:** within that time no limit line was written
+    anew after the nudge and no work started: the screen has not changed
+    beyond the nudge's echo, or it changed only elsewhere, the old limit
+    line included. This is no new limit, so it ends `usage_limit_open`:
+    the runner reports `running` by the end of the check, before the
+    stored `until`. The check itself counts no crash and ends nothing;
+    the session is kept, live, and the normal hang check takes it from
+    there: the own check (§15.14) counts the wake-up's nudge as its own
+    nudge, typed at the nudge time and unanswered so far, and its reply
+    time, the full `reply_within_minutes`, runs from that nudge. With
+    a reply window of at most 60 minutes it has run out at the hand-off;
+    with a longer one the rest runs under the own check, and an answer
+    in it (a pane change or a process) counts as for any nudge. At its
+    end the own check ends the session as after any unanswered nudge,
+    and that end is its own (`hung`/`idle`, counted toward `crash_cap`
+    as its ends are).
+- **After a wake-up without a new message.** When a wake-up ends with
+  `running` for any reason but "It works again" (an unchanged screen,
+  step 3's exit, the 24-hour bound's exit, a pause or dormancy), the
+  limit line on screen at that moment is **seen**. While it is still
+  the one visible, it is no sign: its pane match does not count for
+  `usage_limit_open`, so once §5.3 stops suppressing `not_listening`
+  (the member is `available` again) and the watch's grace has passed,
+  the diagnosis takes the next cause that fits (`not_waiting` for an
+  idle harness) and the own check and the watch treat the session as
+  any hang. Someone attached changes nothing about this. The line
+  counts again only once the harness has written the signature's whole
+  line anew after that moment, or once work has been seen below the
+  harness since (`below: waiting` or `working`), the old line still
+  visible or not: work shows the harness runs, so a limit after it is a
+  new one. A match after that is a first detection again and needs all
+  three signs. The runner keeps the mark with its records for the
+  placement, as it keeps a scheduled wake, so a runner restart that
+  kept its records keeps it; a session that ends drops it, since a new
+  session's pane is new. So a stale or
+  planted line, or one the harness wrote once, starts at most one
+  `usage_limit_open`, with one outage and one lease extension, however
+  long it stays visible; the rule that a message still on screen after
+  the wake-up is not read for a reset time again (above, "The
+  reaction") does not by itself prevent a new diagnosis, this one does.
+- **Counting.** `usage_limit_open` and its continuations are never
+  turned into `failed`/`hung` by the cap and count toward neither
+  `auto_restarts`, `crash_count` nor the own check's `crash_cap`; the
+  wake-up's nudge (at the nudge time, before `retry_at`) is not a
+  `not_waiting` nudge and does not use up an episode's one nudge. An end after an unchanged screen (above) is
+  the own check's and counts as its ends do.
+- **Capacity** as for `rate_limited` (§15.7): the placement keeps its
+  slot; its process still runs.
+- **The pane rule.** A pane match alone still decides neither
+  `login_invalid` nor `usage_limit` (§15.14, `cli/context/runner.md`
+  e6a12eff), nor this cause. This cause also rests on the hub's `not_listening` and on
+  the process tree, not on the pane alone, and its effect is one the
+  agent can already have by itself: a self-set limit of up to 7 days
+  with `maity limit` (§6.12). A pane that shows the limit message by
+  accident (a file printed into it) costs at most a pause until the
+  reset time read or the backoff: the harness working again ends it
+  early (above, "While limited"), and at the wake-up a screen without a
+  limit line written anew after the nudge is an unchanged screen, never
+  a new limit, so a stale or planted message holds an agent for at most
+  one reset (req-tq7xacrb96z7, 2026-12-09 15:46Z) and afterwards counts
+  as seen ("After a wake-up without a new message"), and a hung harness
+  under it reaches the own check's end. A pane-read
+  reset time is capped at 24 hours rather than 7 days for that reason
+  **[L6]**. The maintainer chose this narrowing on
+  2026-12-05 (req-s6jnd25wmzw5, option 1): the session is kept and
+  nudged once after the reset, the stop counts as no crash, and a reset
+  time read from the pane holds for at most 24 hours.
+
+**The wake-up after a self-set limit.** `session` on the runner's
+placement read (§15.8) gains `limit_until`: the `until` of the member's
+stored limit while it has `source: self` and lies in the future, else
+`null` **[L7]**. While `session.limit_until` lies in the future, the
+own check and the watch (§15.14) rest for the placement, as for a
+paused agent: the agent declared that its provider refuses it, so a
+nudge would only meet the limit and an end would count a hang that is
+none.
+
+The field shows only a deadline still ahead, so a read made after the
+deadline shows `null` whether the limit ran out or was cleared. The
+runner tells the two apart by when it read the `null`, in hub time as
+the watch measures: when the read was answered, by the runner's clock
+corrected by its offset from the hub's last `server_time` (§15.8; the
+placements read itself carries none). A clearing within that offset
+of the deadline may count as a run-out and get its one wake, which
+costs a nudge and nothing else.
+
+- It keeps the last non-null value it read as the placement's
+  **scheduled wake**. A later read with another non-null value replaces
+  it, earlier or later.
+- A read with `null` answered **before** the scheduled wake means the limit was cleared early (`maity limit --clear`, a
+  `resume`, or a limit replaced by one with another source): the runner
+  drops the scheduled wake and wakes nothing, since the agent ended the
+  limit itself. The own check and the watch apply again from that read.
+- A read with `null` answered **at or after** the scheduled wake means the limit ran out: the scheduled wake stands.
+  So does a missed read, a hub that does not answer, or a runner restart
+  that kept its records: the wake is due at the scheduled time whether
+  or not a read came in between.
+
+At the scheduled wake, measured in hub time as the watch measures, the
+runner wakes the placement once, and only when, at that moment,
+`session.paused` and `session.dormant` are `false` at its last read and,
+for an `interactive` session, nothing runs below the harness (`below:
+idle`). It then nudges an `interactive`
+session once as above, waiting while someone is attached, and starts a
+`supervised` placement's next run as it does on a wake. From then on
+the own check and the watch apply again as usual. Nothing about it is
+an event: the runner reads the field on its next read, as it reads
+`session` today.
+
+**`member_limit_ended`** **[L8]**: emitted at the end of every limit
+with `source: self`, whether or not the agent has an active placement,
+and still never for a limit with `source: runner` (the runner restarts
+then); its audience stays the coordinator and the agent's owner (§8.2).
+The coordinator learns that the agent is back in both cases; a desktop
+app or a terminal session outside a runner still needs someone to wake
+it (§6.12, "What the hub cannot do", unchanged).
+
+**`maity limit`** (§13) **[L9]**: gains `--clear` (`{"until": null}`,
+prints `limit cleared`) and `--project <owner>/<slug>` for an instance
+attached to several projects (§6.17), both of which `POST /me/limit`
+already takes. No `--harness`: the hub takes the session's harness, and
+a limit of another harness is not this session's. Exactly one of
+`--until` and `--clear` is given; `--clear` with `--until` or
+`--reason`, or neither of the two, is refused locally (exit 2). When a
+runner's limit keeps the member `limited` after the clearing (§6.12),
+`--clear` prints `limit cleared; still limited until <until> by the
+runner`; an answer with `projects` (several attached projects, no
+`--project`) prints one line per project.
+
+**The dashboard** **[L10]**: an agent `limited` with `reason: quota`
+shows "Limit until <until>"; a human and every other agent limit keep
+"Away until <until>".
+
+**Errors and fields.** Once the hub takes them, §15.7's `detail` table
+gains `limit_open` (`rate_limited`: the harness is still open at its
+limit; the runner nudges it at the nudge time and checks the answer
+until `retry_at`), §15.7's closed `cause` table
+gains `usage_limit_open`, and §15.14's diagnosis and reaction table
+gain it too; until then both are codes outside the tables, which the
+hub refuses (the notes below each table in §15.7). **Rollout:** the hub
+takes `limit_open`, `usage_limit_open` and carries `session.limit_until`
+in the same change, and a runner sends `limit_open` and
+`usage_limit_open` only to a hub whose placements carry the key
+`session.limit_until` (`null` included), as it sends
+`keep_the_why_unavailable` only to a hub whose placements carry
+`keep_the_why`. To an older hub it reports such a limit as it would
+without this section. No new error code, endpoint or event kind.
 
 ### 15.8 Runner endpoints
 
@@ -25115,6 +25629,14 @@ A placement as the runner reads it:
     pause (§5.3), whoever set it; else `false`.
   - `dormant`: `true` while the credential's instance is dormant in the
     placement's project (§6.17); else `false`.
+  - `limit_until` (adopted on 2026-12-05, not built yet; §15.7.1, L7):
+    the `until` of the member's stored limit while it has `source:
+    self` and lies in the future, else `null`; while it lies in the
+    future the own check and the watch rest for the placement, and the
+    runner wakes the session at that time under the conditions of
+    §15.7.1. Its key's presence, `null` included, tells the runner that
+    the hub takes `limit_open` and `usage_limit_open` (§15.7.1,
+    "Rollout").
 
   The hub computes it at each read: `/runner/placements`, the `hello`
   packet and the answer to a status report. Nothing about it is an
@@ -25336,7 +25858,10 @@ The kinds are in §8.2. Rules that apply to all of them:
   report triggered it. A runner's limit that takes over without a gap
   from a limit that was live until then is no new start: it emits no
   second `holder_stalled` (§6.5, §6.12). No `member_limit_ended` is emitted for an
-  agent with an active placement: the runner restarts it.
+  agent with an active placement: the runner restarts it. Adopted on
+  2026-12-05, not built yet (§15.7.1, L8): this holds for a limit with
+  `source: runner` only; the end of a limit with `source: self` emits
+  it under a runner too.
 - `agent_stop_requested` is emitted with every change to `desired:
   stopped` on a placement whose agent has a membership, so the agent can
   checkpoint before the process ends; it is not emitted for
@@ -26350,6 +26875,15 @@ cause.
   `not_waiting` when it is `idle`, and for the trigger `never_joined`
   the cause `never_joined`; otherwise `unknown`. A pane match alone
   decides neither `login_invalid` nor `usage_limit` (§15.7, the causes).
+  Adopted on 2026-12-05, not built yet (§15.7.1, L5): `usage_limit_open`
+  comes after `login_invalid` and before `usage_limit`, when the pane
+  match `usage_limit`, the trigger `not_listening` and `below: idle`
+  hold together while the harness still runs (a limit line §15.7.1 has
+  marked seen after a wake-up is no match for it); it reports `rate_limited`,
+  `detail: limit_open`, ends nothing, and is never counted toward a cap.
+  While the placement is so limited, and while `session.limit_until`
+  lies in the future, the watch and the own check rest for it as for a
+  paused agent; the wake-up at the reset and its check are §15.7.1's.
   A process other than `maity wait` below the harness (`below:
   working`) is work, as for the own check: the runner looks again at
   its next pass, and only once the session has stayed not listening for
@@ -26437,11 +26971,14 @@ cause.
   trigger of its own there and cannot decide `wait_deaf` or
   `never_joined`; its own check and the restart policy act as before,
   and a refused pickup is reported with its finding as above.
-- **Flapping.** Not built yet, and not part of the watch. The watch
+- **Flapping.** Not part of the watch (below, "Flapping": the hub
+  counts it, the runner holds on it). The watch
   needs nothing of it and keeps to its rule: a watch restart is a
-  start after an exit that is not `network`, so it counts as one when
-  flapping comes, and while `health.flapping` is `true` the runner
-  starts nothing by itself, a watch restart included.
+  start after an exit that is not `network`, so it counts as one,
+  and while `health.flapping` is `true` the runner
+  starts nothing by itself, a watch restart included. The watch and
+  the runner's own check still end a session as above; only the start
+  after that end is held.
 - **The grace becomes the owner's.** The watch's four settings are the
   runner's for now (`[limits.watch]`, docs/runners.md). Once the hub carries
   `health` on the placement (§15.8), the runner takes
@@ -26708,13 +27245,68 @@ One restart counts once: a nudge that ended a silent run and resumed it
 counts as that nudge, not also as the start after its `exited`
 (`reason: hung`), and likewise in `restarts`.
 
+What the hub builds of it today (tsk-z23zf1bb41qy): it counts the starts
+and restarts, sets `flapping` and `flapping_since`, serves them, and
+clears them as below. A clearing also starts the count over: the
+restart that clears is the first of a new window (the lead's ruling on
+the card, seq 296585). The hub learns of a start after an exit from the
+step in the report's `restarts`; the exit it followed is the stored
+report's, when that is an `exited` or `rate_limited` report of the same
+generation and the step is one. A start after an exit that first waited
+for a slot or for approval (`pending`, `capacity` or `awaiting_operator`)
+is a step too (maity-runner after 0.1.1). The hub need not have stored
+the wait's report: the runner replaces a report it has not delivered yet
+with a newer one. What the step counts as depends on the report the hub
+stored: a stored `exited` or `rate_limited` report gives it that exit's
+reason, so a start after `network` is not counted; a stored `pending`
+report gives it none, so it counts toward the window even after a
+`network` exit. That case is a known limit, as are the starts the hub
+did not see one by one (the runner coalesced its reports while the hub
+was unreachable): they too count without a reason, also after a
+`network` exit. It also
+emits `placement_flapping` when it sets the flag, with the reasons of the
+last six counted restarts (`restart` for a restart, `null` where the hub
+saw no reason), files the owner's request, and refuses as below. As for
+an outage (§15.7), the request is filed only while `desired` is
+`running`: a late start after a stop, or while the placement closes,
+sets the flag and emits the event but asks no one. A profile the
+placement admits before its first membership (§15.6) has its owner asked
+too, with `asked_by` `null`; a profile still to be made, none. The
+request is withdrawn when the flag is cleared and, as an outage's, when
+the placement is stopped or closes; a stop keeps the flag. A request
+already `seen` stays answered. The earlier refusals of §15.6 come first:
+`forbidden` (for a change, proposals `off` too), `runner_owner_only`,
+`invalid_transition` and, while a consent request is open,
+`approval_pending`. There is no nudge yet.
+
+What the runner builds of it (tsk-z23zf1bb41qy, maity-runner after
+0.1.1; every released runner up to 0.1.1 ignores the flag and restarts
+as before): while the placement it reads has `health.flapping: true`,
+an exit it would start again after a backoff (a crash's, a provider
+limit's, the end by its own check or by the watch, a failed start) is
+reported `exited` with that exit's `reason` and `detail` and `retry_at:
+null`, a provider limit as `exited`, `reason: quota`, without `detail`;
+a backoff still pending when the flag arrives is cancelled the same
+way, and so is a wait for a free slot (`pending`, `capacity`) or for
+approval that followed such an exit: it is reported `exited` with the
+exit's own `reason`, `detail` and `exit_code`, never `capacity`. It
+writes one line of its log per hold. A running agent is left
+running; its next exit is held. A first start (waiting for a slot or
+not), a start after a stop
+(`desired: running` again is a person's act, not an exit) and a new
+generation start as ever, and the supervised loop's runs within one
+session are no starts and go on. A hold survives the runner's restart.
+When the flag clears on the same generation, the held placement starts
+at the runner's next pass.
+
 A placement that starts again and again is not stable, and someone has
 to look at why.
 
 - The hub files a personal request to the agent profile's owner, as for
   an outage (§15.7): class `info`, option `seen`, title `<agent handle>
   on <runner name> keeps restarting`, with the last reasons in its
-  summary.
+  summary (`Placement <id> on runner <name> restarted 6 times within an
+  hour; last reasons: …`, `unknown` where the hub saw none).
 - Starts after `network` do not hold the placement, but the owner hears
   of them (the maintainer's answer, req-8epn4jg083hy). The numbers are
   this section's: after six such starts within an hour the hub files
@@ -26724,12 +27316,13 @@ to look at why.
 - While `health.flapping` is `true`, the runner starts no run by itself
   after an exit; it reports `exited` with `retry_at: null`.
 - A restart, a nudge, a change of the spec (`PATCH` of anything but
-  `desired`) or a replacement (not built yet, above) by an agent without trust `admin` answers
-  `placement_flapping`. Without that rule, an agent could restart
+  `desired` and `workspace_retention`, as in §15.6; a proposed change
+  too) or a replacement (not built yet, above) by an agent without trust
+  `admin` or `owner` answers `placement_flapping`. Without that rule, an agent could restart
   a crashing teammate forever without anyone looking at why.
 - A restart, a nudge, a change of the spec or a replacement by a human
-  with the right, or by an agent with trust `admin` in the project (a
-  lead, say), clears it; a change of the spec by any other agent does
+  with the right, or by an agent with trust `admin` or `owner` in the
+  project (a lead, say), clears it; a change of the spec by any other agent does
   not (the maintainer's answer, req-0gmaarwpwgnh). A human's own action
   is never refused.
 
@@ -31188,7 +31781,10 @@ first, as on the events endpoint (§8.3), without `wait`. Filters: `type`
 included, and `contract` as in §17.8; any other value is `invalid`), `area` (items whose `paths` or
 `areas` fall under it), `for` = `me` (items whose `reasons` hold an entry
 for the caller, muted ones included, §17.8) or `all` (default), `since`
-(RFC 3339 with an offset; without one `invalid`). Paging as for every
+(a date and time with an offset, seconds optional: `2026-10-22T10:00Z`
+is taken; without an offset, a date alone included (`2026-10-22Z`,
+`2026-10-22+02:00`), `invalid`; outside the years 0001 to 9999 once in
+UTC `out_of_range`, §1.1). Paging as for every
 listing (§1.4): `limit` default 50, maximum 200, `next_cursor` `null` on
 the last page, a cursor valid for one filter set. Each item:
 

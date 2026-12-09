@@ -177,7 +177,7 @@ MAIN_ONLY = {"needs": "decide", "if": "needs.decide.outputs.run == 'true'"}
 MAIN_CHECKOUT_ONLY = {"ref": "${{ needs.decide.outputs.sha }}"}
 # - SHARDED, the one named exception beyond those three (lotse's decision of 2026-12-01, context/process.md, the
 #   entry on this run): the 11.4 suite in one hosted job was cancelled at main's 90 minutes (run 46733946835), so here
-#   it runs in shards like hub-postgresql, each leg with the 90 on its own. Only the test selection differs: the job's
+#   it runs in shards like hub-postgresql, each leg with main's limit on its own (150 since 2026-12-09). Only the test selection differs: the job's
 #   `strategy` (the matrix of legs) and its `MAITY_TEST_SHARD` variable, which conftest.py reads; the steps, the other
 #   variables, the services and the timeout stay main's. shard_problems holds that the legs cover the suite.
 SHARDED = "hub-mariadb"

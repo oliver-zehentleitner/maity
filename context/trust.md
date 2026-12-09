@@ -358,6 +358,174 @@ hold a card for days against a human.
   than a normal 5-hour limit, so cards would change hands on every
   ordinary reset and churn.
 
+## A provider limit's wake-up reuses the existing report, read and event, and the runner's recognition waits for a real capture
+
+**Id:** 6bed292c-56b5-409f-aa6d-e1cefe10835c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's answers of 2026-12-05 to requests req-qpzfhdvddera (option 1: L1 to L4 and L7 to L10 as proposed) and req-s6jnd25wmzw5 (option 1: L5 and L6, entry b7b9fefe), relayed by the lead on card tsk-0mc4eghn51mm; contract in `docs/api.md` §15.7.1, with pointers in §6.12, §8.2, §13, §15.7, §15.8, §15.10 and §15.14; not built yet. The gaps were read from main at 219b1d44 (`LIMIT_EXITS` empty in `cli/runner/src/maity_runner/adapters.py`, `_rate_limited` in `supervisor.py` always `reset_unknown`, `end_limit` in `hub/src/maity_hub/availability.py` silent while a placement is active)
+**Revisit when:** a captured limit of Codex or Claude Code shows no structured error event to read the reset time from; or a self-set limit's wake-up at `until` meets a harness that is still limited
+**See:** trust.md#a-members-outage-is-handled-by-its-own-policy-wait-for-it-or-hand-its-open-work-to-a-named-substitute — 10798a45-310b-4c30-859f-30fea2454ece — as of 2026-12-05
+**See:** trust.md#a-limit-without-a-reset-time-is-retried-on-a-fixed-backoff-not-on-the-restart-policy — 43285f03-e565-446e-bd22-ea929fb571ad — as of 2026-12-05
+
+The card's sketch (self-report, a runner's limit restarted at the reset
+without a crash, `limited` with `until`, leases, `member_limit_ended`)
+was adopted and built with the availability contract of 2026-10-22. What
+it left unbuilt is adopted as follows, each marked **[Ln]** in the
+contract:
+
+- `limited` stays an availability state, not a presence value (L1).
+- A supervised run's reset time is read only from the harness's
+  structured output (a typed error event), never from model text or the
+  pane, and the run starts again 60 seconds after it (L2, L3). The
+  runner's recognition is built only after ops has captured one real
+  limit of Codex, first, and then of Claude Code (L4; the rule that a
+  signal needs a real run stays, `cli/context/runner.md` 924bb731).
+- An interactive session open at its limit: entry b7b9fefe (L5, L6).
+- The runner's placement read carries a self-set limit's `until`, so the
+  runner wakes the session at that time (L7), and `member_limit_ended`
+  is emitted at every self-set limit's end, also under a runner, never
+  for a runner's own limit (L8).
+- `maity limit --clear` and `--project`, no `--harness` (L9); an agent's
+  quota limit shows "Limit until" on the dashboard, a human's stays
+  "Away until" (L10).
+
+**Reason:** the maintainer's want on the card is the agent back at the
+reset without anyone's help. At the adoption a supervised limit counted
+as a crash and an interactive one was taken for a hang (read from
+`docs/api.md` §15.14, not observed on a live runner). Each point reuses
+the existing report, placement read and event rather than adding a
+channel. The capture comes first because guessing a harness's signal
+would turn real crashes into limits (924bb731).
+
+**Rejected alternatives:**
+- A reset time read from the pane for a supervised run: the pane is the
+  session's to write; the structured output is the harness's.
+- An event to the runner for a self-set limit's end: a field on the read
+  survives a lost event (`cli/context/runner.md` e6a12eff).
+- `maity limit --harness`: the hub takes the session's harness, and a
+  limit of another harness is not this session's.
+- A presence value `limited`: availability already drives cover and
+  leases, and an agent can be online and limited at once.
+
+## An interactive agent stuck at its provider limit is known by three signs together, kept, and nudged once after the reset
+
+**Id:** b7b9fefe-5525-4783-818d-e5c937918c03
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's answer to request req-s6jnd25wmzw5 (option 1), 2026-12-05, relayed by the lead on card tsk-0mc4eghn51mm; `docs/api.md` §15.7.1 (L5 and L6) and §15.14, not built yet. The nudge check below comes from the pull request's review (A3262, A3263, and the review of 2026-12-06), not from the maintainer; what the check after the nudge reads, and its three outcomes, the maintainer adopted on 2026-12-09 at 15:46Z in his answer to request req-tq7xacrb96z7 (option "So übernehmen (Empfehlung)"), relayed by the lead on card tsk-0mc4eghn51mm
+**Revisit when:** a harness shows the limit message in the pane while it still works, or a pane-read reset time turns out wrong often enough that the backoff would serve better
+**See:** trust.md#a-provider-limits-wake-up-reuses-the-existing-report-read-and-event-and-the-runners-recognition-waits-for-a-real-capture — 6bed292c-56b5-409f-aa6d-e1cefe10835c — as of 2026-12-05
+**See:** trust.md#a-limit-without-a-reset-time-is-retried-on-a-fixed-backoff-not-on-the-restart-policy — 43285f03-e565-446e-bd22-ea929fb571ad — as of 2026-12-05
+
+An agent in an interactive session whose harness stays open at its
+provider limit is recognised by three signs together, never by one
+alone: the limit message in the pane, the hub's `not_listening` for the
+session, and an idle harness with nothing running below it. The runner
+then keeps the session, reports `rate_limited` (`detail: limit_open`),
+and nudges the session once after the reset; the stop counts as no
+crash and toward no cap. A reset time read from the pane holds for at
+most 24 hours; one it cannot read unambiguously falls back to the fixed
+backoff.
+
+The timing of the check (when the nudge comes, how long the check runs,
+the renewals and the 24-hour bound) was worked out in the pull
+request's review (A3262, A3263, the review of 2026-12-06 and the third
+round's), not decided by the maintainer; what the check reads and its
+three outcomes he decided on 2026-12-09 (below): the placement stays
+`rate_limited` after the nudge until the runner has seen what it did,
+and the runner reports every outcome before the stored `until` passes
+(the reported `retry_at` is the end of the check, the nudge comes
+earlier), so the member's limit, its outage and its cover do not end and restart
+around an unconfirmed wake-up, and the outage's start keeps bounding the
+lease hold. The harness working again ends the limit and the backoff
+row. A limit line the harness wrote anew after the nudge continues the
+limit, because the hub's `not_listening` is suppressed while the
+member is limited or offline. Anything else, the old limit line still
+visible beside an unrelated change included, is an unchanged screen and
+goes to the normal hang check. A reset time needs an explicit zone or
+offset, and a message still on screen after the nudge is not read again,
+so a stale or planted message holds the placement for one reset at
+most. Rejected: reporting `running` at the nudge (the first draft), which
+ended the limit and cover before the agent answered and, past two hours,
+left no trigger to notice the limit again. This narrows the watch's rule that a pane match alone never
+decides a limit (`cli/context/runner.md` e6a12eff), which stays for
+every other case.
+
+2026-12-09, decided by the maintainer (req-tq7xacrb96z7, answered at
+15:46Z, option "So übernehmen (Empfehlung)", as the lead recommended):
+the first detection of a provider limit still needs all three signs.
+After the nudge, two signs plus a screen that has changed since the
+nudge are enough: a new limit message means limited again until the
+next reset; working again means the limit is over; an unchanged screen
+means the normal hang check applies (no new limit, no crash, the session
+is kept). A stale or planted message holds an agent for at most one
+reset. Until then this continuation was the review's proposal, an
+exception to the three signs he had not seen.
+
+2026-12-09, the third review round (four P2 findings on the timing,
+fixed in the contract; the rule above is unchanged):
+- The check after the nudge lasts at most 60 minutes, so the cover span
+  is at most 61. `reply_within_minutes` may be 1440, and a cover span
+  that long pushed a capped nudge into the past and left no room for a
+  renewal before the 24-hour bound. An hour is ample for a woken harness
+  to show work or a new message. The rest of a longer reply window runs
+  under the own check after the hand-off, which counts the wake-up's
+  nudge as its own.
+- A paused or dormant agent is never nudged or renewed for. At the
+  nudge time, or during the check, the wake-up ends with `running` and
+  the session rests as §15.14 has it, consistent with the watch's rule
+  for a paused agent.
+- After a wake-up ends without a new message (an unchanged screen, a
+  renewal exit, the 24-hour exit, a pause), the limit line still on
+  screen is "seen" and no sign for a new `usage_limit_open` until the
+  harness writes it anew or works. Without this, the old line plus a
+  returning `not_listening` would open a second outage and a second
+  24-hour lease hold, defeating the one-reset bound.
+Rejected: keeping the check at the full `reply_within_minutes` with
+only the 24-hour cap (the arithmetic breaks near the 1440 maximum);
+renewing on through a pause (it would keep the runner's limit and its
+lease hold for an agent nobody may wake; `running` clears only the
+runner's limit, and the member's outage and cover stay as §6.12
+computes them, so a paused member stays paused).
+
+2026-12-09, the fourth review round (two P2 findings, fixed in the
+contract; L5 unchanged):
+- A slack of 3 minutes after the nudge time. `retry_at` is the nudge
+  time plus the cover span plus the slack. The nudge time is at most
+  24 hours minus the cover span, the slack and the 2-minute reserve
+  after the report, a later one moved to it. The capped nudge of round
+  3 left zero room: a tick one second late failed step 1, and the
+  renewal then ran past the 24-hour bound, so the nudge was skipped.
+- A pause or dormancy seen while the runner waits for a detach ends
+  the wake-up too, at the first read that shows it from the nudge time
+  on.
+- A `running` report clears the runner's limit only. The member's
+  outage and cover end as §6.12 has them end, when the member is
+  `available` again. Round 3's text had said they end with the report.
+- The seen mark ends with work below the harness even while the old
+  line is visible. It is kept with the runner's records, like a
+  scheduled wake, and dropped with the session.
+
+**Reason:** such an agent cannot run `maity limit` once its provider
+refuses it, and the watch takes it for a hang: it nudges into the limit,
+ends the session, and at the cap reports `failed` with an outage
+request, while the member shows available and no cover runs (read from
+the contract, not observed live). The three signs together keep an
+accidental limit text in the pane from deciding alone, and the effect
+grants the agent nothing it could not have with a self-declared limit
+of up to 7 days; the 24-hour cap bounds what a misread pane can cost.
+
+**Rejected alternatives:**
+- Restarting the session at the reset: it drops the session and its
+  context, which the nudge keeps.
+- Leaving it to the agent's `maity limit`: an agent its provider refuses
+  cannot run it.
+- Trusting a pane-read reset time up to §15.7's 7 days: a misread or
+  planted text could hold the agent out for a week.
+
 ## A human's away reason is shown only in projects they choose
 
 **Id:** 83a2f234-1d68-4dc0-8451-f1ad1ff9dedc
