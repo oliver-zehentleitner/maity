@@ -948,7 +948,11 @@ day is one hold of `WAIT_UNKNOWN` from now, written back to the shared row once
 (`shared_budget.repair`) so that every process reads the same time and it lapses, a nan
 hold is none, a window end that is no time is no window and the count of reads left in
 it goes with it. Reading such a hold anew as a fresh interval at every read would
-have renewed it for as long as the row was stored.
+have renewed it for as long as the row was stored. When the row cannot be rewritten
+(the database does not answer), the process keeps the one hold the poisoned value
+became (`_Budget.healed`) and reads the same time again, so the read does not make a
+new one; a later write of the row replaces a stored time that is no time instead of
+keeping it (`shared_budget.write`).
 
 **What a failing shared budget logs.** The kind of the failure (`RuntimeError`,
 `OperationalError`) and no traceback. The write runs while a forge answer is

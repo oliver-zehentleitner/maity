@@ -203,3 +203,17 @@ def test_a_healthy_row_is_not_touched_by_a_read(shared: Engine) -> None:
     _other_pod_starts()
     assert forge._take(SOURCE) is None
     assert _row(shared) == before
+
+
+@pytest.mark.parametrize("poison", [1e18, float("inf"), float("nan")])
+def test_a_write_does_not_keep_a_stored_time_that_is_no_time(shared: Engine, poison: float) -> None:
+    """PostgreSQL's greatest keeps a NaN, which is above every number: a later write of the
+    row would keep the poisoned hold. It gives way to what is written."""
+    forge._note(SOURCE, headers(4000, time.time() + HOUR), spent=False)
+    with shared.begin() as conn:
+        conn.execute(update(t.forge_budget).values(until=poison, reset=poison))
+    _other_pod_starts()
+    shared_budget.write(SOURCE, 5000, 4000, time.time() + HOUR, 0.0)
+    row = _row(shared)
+    assert row.until == 0.0
+    assert row.reset is not None and abs(row.reset - (time.time() + HOUR)) < 5

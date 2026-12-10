@@ -580,3 +580,25 @@ def test_a_rate_limited_visibility_check_is_unavailable_not_not_public(
     with pytest.raises(forge.ForgeUnavailableError) as raised:
         forge.Forge(None).visibility("acme/widget")
     assert raised.value.retry_at is not None
+
+
+@pytest.mark.parametrize("poison", [1e18, float("inf")])
+def test_a_poisoned_shared_row_that_cannot_be_rewritten_is_still_one_hold(
+    monkeypatch: pytest.MonkeyPatch, poison: float, later: Callable[[float], None]
+) -> None:
+    """The database does not answer the rewrite: the process keeps the one hold the poisoned
+    value became, so reading the row again does not make a new one."""
+    row = SimpleNamespace(until=poison, limit=5000, remaining=None, reset=None)
+    monkeypatch.setattr(shared_budget, "read", lambda source: row)
+    monkeypatch.setattr(shared_budget, "repair", lambda source, latest, until: False)
+    held = forge._take(APP.source)
+    assert held is not None and abs(held.timestamp() - (time.time() + forge.WAIT_UNKNOWN)) < 5
+    for step in (20, 40, 59):
+        later(step)
+        again = forge._take(APP.source)
+        assert again is not None and abs(again.timestamp() - held.timestamp()) < 1
+    later(forge.WAIT_UNKNOWN + 10)
+    assert forge._take(APP.source) is None, "a retry is possible after one interval"
+    later(forge.WAIT_UNKNOWN + 300)
+    assert forge._take(APP.source) is None
+    assert forge.source_retry_at(APP.source) is None

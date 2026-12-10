@@ -23,5 +23,11 @@
   anything else holds a spent source for the usual interval instead of storing a time no
   datetime holds that would fail every later read. A stored hold or window that cannot be a
   time is healed when read: one hold of the usual interval, written back once, then it
-  lapses. A shared forge budget that cannot be written or read logs the kind of the failure
+  lapses, also when the shared row cannot be rewritten. A shared row whose stored time is no
+  time is not kept by a later write either.
+- hub: the budget source of a token and that of an App's JWT calls are digests of texts
+  that start `token:` and `app:`, so no token is an App's source. Budget rows stored under the earlier
+  keys are not migrated: they stay unread and are deleted by the sweep of sources not seen
+  for two hours.
+- hub: a shared forge budget that cannot be written or read logs the kind of the failure
   alone, never the chained forge answer.

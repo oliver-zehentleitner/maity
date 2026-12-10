@@ -552,6 +552,9 @@ class _Budget:
     reset: float | None = None  # epoch seconds the forge names for the window's end
     in_flight: int = 0  # reads sent and not answered yet, each counted against `remaining`
     until: float = 0.0  # epoch seconds before which this source is not read
+    # a poisoned shared until seen while its row could not be rewritten: the one hold of
+    # WAIT_UNKNOWN it became, here, so that no read of the row makes it a new one
+    healed: float | None = None
 
 
 _budgets: dict[str, _Budget] = {}
@@ -563,9 +566,11 @@ BUDGETS_KEPT = 256
 
 def _says_nothing(budget: _Budget, now: float) -> bool:
     """A budget that a new `_Budget()` would answer exactly as: nothing in flight, no
-    hold, and no `remaining` that still counts (none, or its window over)."""
+    hold, and no `remaining` that still counts (none, or its window over); nor while it
+    remembers the hold a poisoned shared row became (`healed`)."""
     return (
         budget.in_flight == 0
+        and budget.healed is None
         and budget.until <= now
         and (budget.remaining is None or (budget.reset is not None and budget.reset <= now))
     )
@@ -638,11 +643,31 @@ def _shared(source: str, now: float) -> Any | None:
     `_sane_reset` make of it, and read so: a hold of `WAIT_UNKNOWN` from now, stored once,
     which every process then reads as the same time and lets lapse, and no window."""
     shared = shared_budget.read(source)
-    if shared is None or not (_poisoned(shared.until, now) or _poisoned(shared.reset, now)):
+    if shared is None:
+        return None
+    until_bad = _poisoned(shared.until, now)
+    reset_gone = _poisoned(shared.reset, now)
+    if not until_bad and not reset_gone:
+        with _budgets_lock:
+            known = _budgets.get(source)
+            if known is not None:
+                known.healed = None  # the row is a time again
         return shared
     until = _sane_until(shared.until, now)
-    reset_gone = _poisoned(shared.reset, now)
-    shared_budget.repair(source, now + HOLD_MAX, until)
+    if until_bad:
+        # The one hold it becomes is kept here first: if the row cannot be rewritten (the
+        # database does not answer), the next read of the same poisoned row finds it and
+        # reads the same time, which lapses, instead of a new WAIT_UNKNOWN from now.
+        with _budgets_lock:
+            known = _budgets.setdefault(source, _Budget())
+            if known.healed is None:
+                known.healed = until
+            until = known.healed
+    if shared_budget.repair(source, now + HOLD_MAX, until):
+        with _budgets_lock:
+            known = _budgets.get(source)
+            if known is not None:
+                known.healed = None
     return SimpleNamespace(
         until=until,
         limit=shared.limit,
