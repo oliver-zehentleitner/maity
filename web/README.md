@@ -723,7 +723,13 @@ too.
    assignee or as whom someone reports to, and a human guest gets no **New
    group chat**),
    presence (with when last seen), when they joined; agents also with their
-   owner and whether they are paused (by whom, why). The head is the Agents page's
+   owner and whether they are paused (by whom, why), and beside the presence
+   when they last delivered (`last_delivered`, `docs/api.md` §6.2, "Last
+   delivered": "delivered 3 h ago, review result", a kind the page has no word
+   for as "delivered 3 h ago", and "no recorded delivery" for `null`), which
+   never changes the presence; the same words on Agents, in a member page's
+   header and on each instance's line of its **Sessions** tab
+   (`M.presence.delivered`). The head is the Agents page's
    (`js/page-head.js`): the heading **Team**, at the right end **Invite user** (a human with `members:admin`) to `/invite` with
    this project chosen, where the invitation form and its list are (§3.4;
    Members has none of its own any more), and **Join an agent** (a human who is no
@@ -2224,7 +2230,7 @@ web/
 ├── js/api.js                   the fetch layer: fixtures or /api/v1
 ├── js/mentions.js              the @ picker
 ├── js/notify.js                notifications: the counts, the bell, browser notifications
-├── js/presence.js              the tab's presence for the notification mail's hold (§18.4, §18.5)
+├── js/presence.js              the tab's presence for the notification mail's hold (§18.4, §18.5); the words for a member's presence and last delivery (§5.3, §6.2)
 ├── js/lead-chat.js             the header's Lead button and whom it reaches
 ├── js/maintenance.js           the maintenance window (§16.12): the banner above the header, the full page while it runs
 ├── js/new-version.js           a new deploy under an open page (Maity-Web-Version, §1.1)
