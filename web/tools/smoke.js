@@ -13486,7 +13486,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   repoIn().value = "  https://github.com/acme/widget/ "; await repoSave();
   expect(repoPatches.length === 3 && text(main).includes("Nothing changed."), "repository: the stored URL with a trailing slash or spaces around it is unchanged, nothing sent");
   // Only an empty field removes the repository (round 4): spaces are sent as typed, the hub refuses them, nothing is removed.
-  for (const blank of ["   ", " "]) {
+  for (const blank of ["   ", "\u00a0"]) {
     const before = repoPatches.length;
     repoAsked = null;
     await projectSettings();
