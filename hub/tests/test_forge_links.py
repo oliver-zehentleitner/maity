@@ -868,9 +868,10 @@ def user_api(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """`GET /user` with the token: answers for FINE, refuses anything else."""
     seen: list[str] = []
 
-    def call(path: str, authorization: str, post: bool = False) -> Any:
+    def call(path: str, token: str, source: str, post: bool = False) -> Any:
         seen.append(path)
-        if authorization != f"Bearer {FINE}":
+        assert source == forge.source_of(token), "the token's own budget (§11.4)"
+        if token != FINE:
             raise forge.ForgeUnavailableError("the forge answered 401", 401)
         return {"id": 42, "login": "maintainer-gh"}
 

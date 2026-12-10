@@ -397,7 +397,7 @@ class ForgeAccess:
         if spend is not None:
             spend()  # a read with the owner's token
         try:
-            found = probe._send(f"/repos/{repository}")
+            found = probe.read_repository(repository)
         except forge.ForgeUnavailableError as error:
             if error.status == 401:
                 self._token_rejected_owner(facts.owner_id, _digest(sealed))

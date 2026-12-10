@@ -41,6 +41,8 @@ from maity_hub import shared_budget
 # URL's kind is `kind_of`; only `github.com` is read, and not from this map.
 HOSTS = {"github.com": "github"}  # host -> forge kind the probe reads
 API_HOST = "api.github.com"
+GITHUB_JSON = "application/vnd.github+json"
+GITHUB_RAW = "application/vnd.github.raw"  # a file's bytes (`Forge.file_at`)
 TIMEOUT = 10.0
 # The bounds on a request to the forge, as `outbound` keeps them for the hooks: from the
 # connection to the body's last byte it ends at READ_SECONDS however slowly the bytes come
@@ -565,7 +567,11 @@ def _says_nothing(budget: _Budget, now: float) -> bool:
     )
 
 
-def _source(token: str | None) -> str:
+def source_of(token: str | None) -> str:
+    """The budget source of a credential (§11.4): its digest, never the token; "" for reads
+    without one. Every read with the same token counts against one budget, whichever module
+    sends it: the probe's, the App's owner check with an installation token, an owner token's
+    check before it is stored."""
     return hashlib.sha256(token.encode()).hexdigest() if token is not None else ""
 
 
@@ -683,7 +689,11 @@ def _settled(source: str) -> None:
 
 def retry_at(token: str | None) -> datetime | None:
     """When the source of `token` may be read again; None while it may now."""
-    source = _source(token)
+    return source_retry_at(source_of(token))
+
+
+def source_retry_at(source: str) -> datetime | None:
+    """When `source` may be read again; None while it may now."""
     shared = shared_budget.read(source)
     with _budgets_lock:
         budget = _budgets.get(source)
@@ -691,6 +701,89 @@ def retry_at(token: str | None) -> datetime | None:
             budget.until if budget is not None else 0.0, shared.until if shared is not None else 0.0
         )
     return datetime.fromtimestamp(until, UTC) if until > time.time() else None
+
+
+# --- the one transport (§11.1, §11.4) --------------------------------------------------------
+
+
+def request(
+    path: str,
+    *,
+    authorization: str | None,
+    source: str | None,
+    data: bytes | None = None,
+    content_type: str | None = None,
+    accept: str = GITHUB_JSON,
+    host: str = API_HOST,
+    method: str | None = None,
+    raw_cap: int | None = None,
+) -> Any | None:
+    """Every request the hub sends to GitHub: the probe's reads (`Forge._send`), the App's
+    calls and the OAuth code exchange (`github_app`). JSON, or with `raw_cap` a file's raw
+    bytes (at most `raw_cap + 1` read); None for a 404; anything else that is no answer is
+    `ForgeUnavailableError`, a rate limit with `rate_limited` and `retry_at`, never the
+    forge's error text. Within `bounded`, through `_opener`, which follows no redirect.
+
+    `source` is the budget the request counts against (§11.4, `source_of`): while it is
+    spent nothing is sent. None counts against no budget, for the one request that is no
+    read of the API (the OAuth code exchange on `github.com`, which carries no rate limit
+    headers of the API's)."""
+    if source is not None:
+        held = _take(source)
+        if held is not None:
+            raise ForgeUnavailableError(
+                "the forge's rate limit is spent until " + held.isoformat(),
+                rate_limited=True,
+                retry_at=held,
+            )
+    outgoing = urllib.request.Request(f"https://{host}{path}", data=data, method=method)
+    outgoing.add_header("Accept", accept)
+    if host == API_HOST:
+        outgoing.add_header("X-GitHub-Api-Version", "2022-11-28")
+    if authorization is not None:
+        outgoing.add_header("Authorization", authorization)
+    if content_type is not None:
+        outgoing.add_header("Content-Type", content_type)
+    outgoing.add_header("User-Agent", "maity-hub")
+    noted = False  # whether the read's answer already took it out of flight
+    try:
+        with bounded(), _opener.open(outgoing, timeout=TIMEOUT) as response:
+            if source is not None:
+                _note(source, getattr(response, "headers", None), spent=False)
+            noted = True
+            if raw_cap is not None:
+                return read_bounded(response, raw_cap + 1)
+            return json_answer(response)
+    except urllib.error.HTTPError as error:
+        headers: Any = error.headers or {}
+        if error.code == 404:
+            if source is not None:
+                _note(source, headers, spent=False)
+            return None
+        limited = error.code in (403, 429) and (
+            headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in headers
+        )
+        if source is not None:
+            _note(source, headers, spent=limited)
+        raise ForgeUnavailableError(
+            f"the forge answered {error.code}" + (" (rate limit)" if limited else ""),
+            error.code,
+            rate_limited=limited,
+            retry_at=source_retry_at(source) if limited and source is not None else None,
+        ) from None
+    except ForgeUnavailableError:
+        # The redirect guard refuses a redirect (`NotCoveredError` within the API
+        # host): the read is no longer in flight, and it carried no budget headers.
+        if not noted and source is not None:
+            _settled(source)
+        raise
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        # A protocol error (IncompleteRead, BadStatusLine, …) is a forge that did not
+        # answer, like a timeout; never the error text, which may quote the request and
+        # the request may carry a secret.
+        if not noted and source is not None:
+            _settled(source)
+        raise ForgeUnavailableError(f"the forge did not answer: {type(error).__name__}") from None
 
 
 # --- how check runs and commit statuses count ------------------------------------------------
@@ -980,61 +1073,15 @@ class Forge:
         answer is a file's raw bytes, at most `raw_cap + 1` read, so a caller tells a file
         over its cap from one at it without the forge sending the rest."""
         repository_checked(path, query)  # before `_take`: a refused read holds no budget
-        source = _source(self.token)
-        held = _take(source)
-        if held is not None:
-            raise ForgeUnavailableError(
-                "the forge's rate limit is spent until " + held.isoformat(),
-                rate_limited=True,
-                retry_at=held,
-            )
-        data = None if query is None else json.dumps(query).encode()
-        request = urllib.request.Request(f"https://{API_HOST}{path}", data=data)
-        accept = "application/vnd.github+json" if raw_cap is None else "application/vnd.github.raw"
-        request.add_header("Accept", accept)
-        request.add_header("X-GitHub-Api-Version", "2022-11-28")
-        if self.token is not None:
-            request.add_header("Authorization", f"Bearer {self.token}")
-        if data is not None:
-            request.add_header("Content-Type", "application/json")
-        request.add_header("User-Agent", "maity-hub")
-        noted = False  # whether the read's answer already took it out of flight
-        try:
-            with bounded(), _opener.open(request, timeout=TIMEOUT) as response:
-                _note(source, getattr(response, "headers", None), spent=False)
-                noted = True
-                if raw_cap is not None:
-                    return read_bounded(response, raw_cap + 1)
-                return json_answer(response)
-        except urllib.error.HTTPError as error:
-            headers: Any = error.headers or {}
-            if error.code == 404:
-                _note(source, headers, spent=False)
-                return None
-            limited = error.code in (403, 429) and (
-                headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in headers
-            )
-            _note(source, headers, spent=limited)
-            raise ForgeUnavailableError(
-                f"the forge answered {error.code}" + (" (rate limit)" if limited else ""),
-                error.code,
-                rate_limited=limited,
-                retry_at=retry_at(self.token) if limited else None,
-            ) from None
-        except ForgeUnavailableError:
-            # The redirect guard refuses a redirect (`NotCoveredError` within the API
-            # host): the read is no longer in flight, and it carried no budget headers.
-            if not noted:
-                _settled(source)
-            raise
-        except (OSError, ValueError, http.client.HTTPException) as error:
-            # A protocol error (IncompleteRead, BadStatusLine, …) is a forge that did not
-            # answer, like a timeout; never the error text, which may quote the request.
-            if not noted:
-                _settled(source)
-            raise ForgeUnavailableError(
-                f"the forge did not answer: {type(error).__name__}"
-            ) from None
+        return request(
+            path,
+            authorization=None if self.token is None else f"Bearer {self.token}",
+            source=source_of(self.token),
+            data=None if query is None else json.dumps(query).encode(),
+            content_type=None if query is None else "application/json",
+            accept=GITHUB_JSON if raw_cap is None else GITHUB_RAW,
+            raw_cap=raw_cap,
+        )
 
     def _missing(self, repository: str) -> None:
         """A 404 for a ref is an answer only when the token can see the repository: GitHub
@@ -1384,18 +1431,45 @@ class Forge:
             "is_pull_request": "pull_request" in found,
         }
 
+    def read_repository(self, repository: str) -> Any | None:
+        """`GET /repos/{repository}` asked of the forge itself, never of the hub's cache: with
+        a grant through `_call` (its refusal makes the project choose again), with the
+        hub's own token without the visibility check (this read is that check's own
+        question), without a token anonymously. None for a `404`; a refused reader raises
+        its `NotCoveredError`."""
+        path = f"/repos/{repository}"
+        if self.token is None and self.refused is None:
+            return self._send(path)
+        return self._get(path, uncached=True)
+
+    def visibility(self, repository: str) -> str | None:
+        """None when the forge reports the repository public, asked uncached (`read_repository`);
+        else why it is not: `repository_moved` for a redirect (never followed, §11.4),
+        `not_public` for a private repository, a refusal, or an answer that does not say
+        `private: false`. A spent budget is no verdict: `ForgeUnavailableError` with
+        `retry_at` goes to the caller."""
+        try:
+            found = self.read_repository(repository)
+        except NotCoveredError as error:
+            return "repository_moved" if error.reason == "repository_moved" else "not_public"
+        except ForgeUnavailableError as error:
+            if error.retry_at is not None:
+                raise
+            return "not_public"
+        return None if isinstance(found, dict) and found.get("private") is False else "not_public"
+
     def repository_public(self, repository: str) -> bool:
         """Whether the forge reports the repository public, whatever grant reads it (§16.9).
         A repository it has not looked at, or whose answer it could not read, counts as
-        private: anything but an answer that says `private: false` is False. The hub's own
-        token asks the forge itself, not the ten-minute cache of the visibility check that
-        guards its other reads (a second identical request, and an answer up to ten
-        minutes old); an answer that is not public drops that cache entry."""
+        private: anything but an answer that says `private: false` is False, a spent budget
+        too. Asked of the forge itself (`visibility`), not of the ten-minute cache of the
+        visibility check that guards the hub's own token's other reads (a second identical
+        request, and an answer up to ten minutes old); an answer that is not public drops
+        that cache entry. A reader without a token asks nothing and answers False."""
         try:
-            found = self._get(f"/repos/{repository}", uncached=True)
-        except ForgeUnavailableError:  # a refusal, a private repository, a spent budget
-            found = None
-        public = isinstance(found, dict) and found.get("private") is False
+            public = self.token is not None and self.visibility(repository) is None
+        except ForgeUnavailableError:  # a spent budget
+            public = False
         if not public and self.granted is None:
             self.forget_visibility(repository)  # the next read asks again whether it is public
         return public

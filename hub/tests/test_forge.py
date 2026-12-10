@@ -297,7 +297,7 @@ def test_a_refused_redirect_leaves_no_read_in_flight(target: str, opener: FakeOp
     opener.open = redirected  # type: ignore[method-assign]
     with pytest.raises(forge.ForgeUnavailableError):
         READER._get("/repos/a/b/branches/main")
-    assert forge._budgets[forge._source(TOKEN)].in_flight == 0
+    assert forge._budgets[forge.source_of(TOKEN)].in_flight == 0
 
 
 @pytest.mark.parametrize("refusal", [401, 403, None])  # None: a 404
@@ -622,7 +622,7 @@ def test_parallel_reads_never_spend_more_than_was_left() -> None:
     the 5 % kept; the others wait for the reset instead of going out together."""
     import time
 
-    source = forge._source(TOKEN)
+    source = forge.source_of(TOKEN)
     forge._note(source, _limits(6, time.time() + 600, limit=100), spent=False)
     sent = [forge._take(source) is None for _ in range(8)]
     assert sent.count(True) == 1
@@ -634,7 +634,7 @@ def test_a_late_answer_does_not_raise_what_is_left() -> None:
     reset starts a new window."""
     import time
 
-    source = forge._source(TOKEN)
+    source = forge.source_of(TOKEN)
     reset = time.time() + 600
     forge._note(source, _limits(2000, reset), spent=False)
     forge._note(source, _limits(3000, reset), spent=False)  # sent earlier, answered later
@@ -644,7 +644,7 @@ def test_a_late_answer_does_not_raise_what_is_left() -> None:
 
 
 def test_a_read_without_an_answer_is_no_longer_counted(opener: FakeOpener) -> None:
-    source = forge._source(TOKEN)
+    source = forge.source_of(TOKEN)
     opener.answers["/repos/acme/maity"] = TimeoutError()
     with pytest.raises(forge.ForgeUnavailableError):
         READER._get("/repos/acme/maity")
@@ -656,7 +656,7 @@ def test_a_late_answer_from_an_earlier_window_leaves_the_new_one_alone() -> None
     after the new hour's first answer, neither lowers the new budget nor holds it."""
     import time
 
-    source = forge._source(TOKEN)
+    source = forge.source_of(TOKEN)
     now = time.time()
     forge._note(source, _limits(4999, now + 3600), spent=False)
     forge._note(source, _limits(0, now - 1), spent=True)
@@ -669,7 +669,7 @@ def test_a_late_answer_from_an_earlier_window_leaves_the_new_one_alone() -> None
 def test_a_retry_after_from_an_earlier_window_still_holds() -> None:
     import time
 
-    source = forge._source(TOKEN)
+    source = forge.source_of(TOKEN)
     now = time.time()
     forge._note(source, _limits(4999, now + 3600), spent=False)
     late = {**_limits(0, now - 1), "Retry-After": "30"}
@@ -1018,7 +1018,7 @@ def test_a_token_read_of_an_invalid_repository_is_refused_as_one(
 
 
 def test_a_refused_read_holds_none_of_the_budget(opener: FakeOpener) -> None:
-    source = forge._source(TOKEN)
+    source = forge.source_of(TOKEN)
     before = forge._budgets[source].in_flight if source in forge._budgets else 0
     for _ in range(3):
         with pytest.raises(forge.InvalidRepositoryError):
@@ -1076,13 +1076,13 @@ def test_an_answer_cut_short_is_no_answer(head: bytes, body: bytes) -> None:
     ):
         try:
             forge.json_answer(response)
-        except http.client.HTTPException:  # as `Forge._send` and `github_app._open` map it
+        except http.client.HTTPException:  # as `forge.request` maps it
             raise forge.ForgeUnavailableError("the forge did not answer") from None
 
 
 class _ToLocal:
     """The forge's opener, sent to a server on this machine over plain HTTP: the request
-    keeps its path and headers, so `Forge._send` and `github_app._open` run as they are."""
+    keeps its path and headers, so `forge.request` runs as it is."""
 
     def __init__(self, port: int) -> None:
         self.port = port
@@ -1116,7 +1116,7 @@ def test_every_forge_reader_is_cut_off_at_the_deadline(
             elif reader == "send_raw":
                 READER._send("/repos/a/b/contents/x", raw_cap=1_000_000)
             else:
-                github_app._call("/app/installations", "Bearer x")
+                github_app._call("/app/installations", "x", forge.source_of("x"))
         assert time.monotonic() - started < 2.0
 
 
@@ -1152,4 +1152,4 @@ def test_the_app_reads_are_bounded_too(monkeypatch: pytest.MonkeyPatch) -> None:
         type("O", (), {"open": lambda _s, r, timeout: io.BytesIO(b'"' + b"x" * 100 + b'"')})(),
     )
     with pytest.raises(forge.ForgeUnavailableError, match="over the size"):
-        github_app._call("/app", "Bearer x")
+        github_app._call("/app", "x", forge.source_of("x"))

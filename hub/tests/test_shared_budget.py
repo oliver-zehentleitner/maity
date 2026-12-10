@@ -77,7 +77,7 @@ def test_another_pods_read_counts_what_this_one_spent(shared: Engine) -> None:
 
 
 def test_a_hold_reaches_retry_at_on_another_pod(shared: Engine) -> None:
-    token_source = forge._source("a token")
+    token_source = forge.source_of("a token")
     forge._note(token_source, {"Retry-After": "120"}, spent=True)
     _other_pod_starts()
     held = forge.retry_at("a token")
