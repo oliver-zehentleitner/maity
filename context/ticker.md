@@ -160,7 +160,7 @@ run per answer, the broadcast the ticker exists to avoid.
 
 **Id:** 657e8d51-360b-4c94-bf3e-30a24ec6dc33
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** contract owner's rulings on the review of the ticker pull request, 2026-10-22
 **Revisit when:** a project needs merge items without a configured probe

@@ -31525,14 +31525,18 @@ which stays for `gitea`, `bitbucket` and `other`).
   from the stored URL, percent-encoded as one path segment
   (`/api/v4/projects/group%2Fsub%2Fproj`). A GitLab served under a path
   prefix (`https://host/gitlab/…`) is not read in this draft **[G2]**:
-  its reads find no project and answer `probe_unavailable`.
+  its reads find no project and answer `probe_unavailable`. This is a
+  known limit, and the operator guide names it as one.
 - The transport is §11.1's, with the API host of a GitLab project as the
   fixed host of the read. A self-managed host on the list whose address
   is private is read **[G3]**: the operator's listing is what makes it a
   host "the operator configures" in §11.1, never a member's setting.
   `https` on port 443 only, TLS verified against the system's
-  certificate store (no CA of the project's or the operator's in this
-  draft), no redirect followed on a repository read.
+  certificate store, no redirect followed on a repository read. A CA
+  bundle of the operator's, for a GitLab whose certificate comes from an
+  internal CA, is open **[G12]**. In this draft there is none, and such a
+  GitLab's reads fail TLS and answer `probe_unavailable`. A project never
+  brings a CA of its own.
 - A project whose read answers another project path than the stored one
   (`path_with_namespace`, compared ignoring case) is treated as moved:
   `details.reason: repository_moved`, as §11.4 says for a redirect.
@@ -31571,6 +31575,15 @@ narrowest read grant GitLab has. No instance token reads GitLab
 - With it, `probe_via` is `owner_token` (no new value) and
   `probe_configured` `true`. A token GitLab refuses later, an expired one
   included, answers `token_rejected`, as §11.4.
+- GitLab tokens expire: a self-managed GitLab caps their lifetime (365
+  days by default), and newer versions require an expiry date. The `GET`
+  answer carries `expires_at` for this reason, and the dashboard shows it
+  and warns from 14 days before it.
+- A GitLab admin can turn project access tokens off for the instance.
+  The hub then takes a group access token, or last a personal access
+  token, under the same checks: `read_api` and no write scope. Such a
+  token reads more than the one project, and the dashboard's form says
+  so before it is saved.
 
 **What the probe reads** (§11, the same shape, `forge: "gitlab"`,
 `repository` the full path). `?pr=<n>` reads the merge request with
@@ -31643,7 +31656,8 @@ says. A contract file is read at the merge commit and the base with
 `text` is §17.2's with `!<n>` for `#<n>` **[G7]**, GitLab's own way to
 name a merge request (`#<n>` is an issue there). `dedupe_key` stays
 `merge:<n>`: a project has one repository, and an iid is unique in it.
-`subject` stays `{type: "pull_request", id: "<n>"}`.
+`subject` stays `{type: "pull_request", id: "<n>"}`. Until a project is
+read, a merge is still never posted by hand (§17.6) **[G13]**.
 
 **The webhook.** One route for every forge **[G6]**: `POST
 /api/v1/projects/{owner}/{slug}/forge/webhook`, with the same secret
@@ -31687,24 +31701,29 @@ agreeing (else `202`, ignored):
 |---|---|---|---|
 | `Merge Request Hook` | `merge_request`, `object_attributes.action` `merge` | reads the merge request `object_attributes.iid` through the probe; a merge into `default_branch` the probe observes is announced (§17.4), and every card whose report names it is read again (§6.6) | `merge` |
 | `Merge Request Hook` | `merge_request`, action `close` | reads it; the cards whose report names it are read again | none |
+| `Merge Request Hook` | `merge_request`, action `update` with `object_attributes.oldrev` set (new commits on the merge request, GitHub's `synchronize`) | reads it; the cards whose report names it are read again, so their head and `mismatch` (§6.6) follow the push | none |
 | `Deployment Hook` | `deployment`, `status` `success` | reads the deployment `deployment_id` (`/deployments/{id}`) and announces what the read observes: `environment`, `sha`, `log_url` the deployment's job page as the API names it, else `null` | `deploy` |
-| any other: `Push Hook`, `Tag Push Hook`, `Pipeline Hook`, `Job Hook`, `Note Hook`, `Issue Hook`, other merge request actions, other deployment statuses | — | `202`, ignored, `last_result: ignored` | none |
+| any other: `Push Hook`, `Tag Push Hook`, `Pipeline Hook`, `Job Hook`, `Note Hook`, `Issue Hook`, other merge request actions (an `update` without `oldrev` changes no commit), other deployment statuses | — | `202`, ignored, `last_result: ignored` | none |
 
 - A push to the default branch without a merge request writes no item,
   as on GitHub (§17.2, §17.11); a fast-forward merge of a merge request
   is announced as its merge by the scan.
 - GitLab's "Test" button sends a sample of the event chosen; a verified
   one answers like that event, so the webhook view shows the delivery.
-- A body whose `project.web_url`, stored as §6.1 stores a URL, is not the
-  project's `repository.url` is `202` and ignored: a group webhook that
-  sends the events of other projects with the same secret triggers no
-  read.
+- A body whose `project.web_url` is not the project's `repository.url`
+  is `202` and ignored: a group webhook that sends the events of other
+  projects with the same secret triggers no read. Both are compared as
+  §6.1 stores a URL: scheme and host in lower case, one trailing `/` and
+  a lower-case `.git` dropped. The path is then compared ignoring case,
+  as the moved-path check above compares it.
 - `X-Gitlab-Event-UUID` is kept as `origin.delivery` when it fits §17.4's
   rule (at most 64 letters, digits and `-`), on the merge that delivery
   named only.
 - Pipeline and job events would carry the watches of §11.6; those stay
   GitHub's in this draft **[G8]**, so the sweep alone reads a GitLab
-  project's checks.
+  project's checks. A `Pipeline Hook` that makes the probe read the head
+  of the merge request it names is the first follow-up after this
+  section, for teams that gate on CI.
 
 **Registering the webhook.** A human with `project:admin` creates the
 secret in the dashboard (`POST …/forge/webhook/secret`, answered once as
@@ -31715,9 +31734,20 @@ verification on. The dashboard's webhook view (§17.4, `GET …/webhook`)
 says the same per forge; it shows `last_result` `not_read` beside the
 three values of §17.4.
 
+On a self-managed GitLab whose hub is on a local or private address,
+one admin step comes first. GitLab blocks webhooks to such addresses by
+default, and creating the webhook fails with "Requests to the local
+network are not allowed". A GitLab admin allows it under Admin →
+Settings → Network → Outbound requests. The preferred way is to add
+only the hub's host to the allowlist there; the broader switch is "Allow
+requests to the local network from webhooks and integrations". The
+dashboard's webhook help names this step.
+
 **gitlab.com and a self-managed GitLab.** Both are read through the same
 API and the same rules. What differs: a self-managed host is read only
-once the operator lists it; it may sit on a private network **[G3]**; it
+once the operator lists it; it may sit on a private network **[G3]**,
+and then its admin allows webhooks to the hub (above); its certificate
+must verify against the system's store **[G12]**; it
 may be an older GitLab, so the reads use only fields of API v4 and fall
 back where a field is newer (`detailed_merge_status`); its rate limit is
 its operator's, read from its headers where it sends them.
@@ -32140,7 +32170,7 @@ written so that the other answer fits without a change of shape.
 | Others' `reasons` and subscriptions | visible to human owners and admins only; never to an agent, admin agents included |
 | A human's notification for a ticker item | none: decided 2026-10-26 (§17.10, §18.1) |
 | A cross-project ticker for humans (`GET /ticker`) | not specified |
-| Merges and deploys from GitLab | drafted in §17.4.1 (draft, not adopted, not built): the same items from a GitLab host the operator lists, open points G1 to G11 |
+| Merges and deploys from GitLab | drafted in §17.4.1 (draft, not adopted, not built): the same items from a GitLab host the operator lists, open points G1 to G13 |
 
 ### 17.12 Events and audit
 
