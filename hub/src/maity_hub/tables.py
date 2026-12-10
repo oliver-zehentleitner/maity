@@ -925,6 +925,12 @@ membership = Table(
     # with the row (`events.newest_seq`), so no read looks for it in the event log.
     Column("joined_seq", BIG_ID, nullable=False),
     Column("last_seen_at", UtcDateTime),
+    # The agent's last delivery in this project (§6.2, "Last delivered"): the latest of all
+    # its instances', a bridge's for it included, when and which `kind`; both null while the
+    # hub has none on record. Written in place by `delivered.record`, never read back from
+    # the events but by the migration that added it.
+    Column("last_delivered_at", UtcDateTime),
+    Column("last_delivered_kind", String(16)),
     Column("removed_at", UtcDateTime),
     # True while the membership exists, NULL once removed: a removed member
     # keeps its row (§6.2) and can join the project again.
@@ -1256,6 +1262,10 @@ instance_attachment = Table(
     Column("paused_since", UtcDateTime),
     Column("paused_by", String(ID)),
     Column("paused_line", Boolean, nullable=False, server_default=false()),
+    # This instance's last delivery in this project (§6.2, "Last delivered"), as the
+    # membership's is stored; never on the credential, which every project shares.
+    Column("last_delivered_at", UtcDateTime),
+    Column("last_delivered_kind", String(16)),
     # The database form of `instance_id_taken` within a membership (§6.17).
     UniqueConstraint(
         "membership_id", "instance", name="uq_instance_attachment_membership_instance"
@@ -1634,6 +1644,10 @@ placement = Table(
     # again, and the notice the hub filed to the profile's owner for it.
     Column("outage_since", UtcDateTime),
     Column("outage_request_id", String(ID)),
+    # Since when it keeps restarting (§15.14, "Flapping"); null while it does not. And the
+    # request the hub filed to the profile's owner for it, until withdrawn.
+    Column("flapping_since", UtcDateTime),
+    Column("flapping_request_id", String(ID)),
     Column("reported_seq", Integer, nullable=False),
     Column("session_hint", String(TITLE)),
     # Set when the placement closes the uniform way (§15.5): the reason it will close with.
@@ -1655,6 +1669,22 @@ placement = Table(
         "membership_id IS NOT NULL OR new_handle IS NOT NULL OR agent_id IS NOT NULL",
         name="names_an_agent",
     ),
+    **MYSQL_TABLE,
+)
+
+# A placement's restarts of the last hour that may count toward flapping (§15.14): a start
+# the runner reported after an exit (`reason` the exit it followed, as far as the hub saw it;
+# one after `network` does not count), a restart (§15.6), a nudge that resumed.
+placement_restart = Table(
+    "placement_restart",
+    metadata,
+    Column("n", BIG_ID, primary_key=True, autoincrement=True),
+    _ref("placement_id", "placement.id", nullable=False),
+    Column("at", UtcDateTime, nullable=False),
+    Column("source", String(16), nullable=False),  # runner, restart, nudge
+    Column("reason", String(32)),
+    Index("ix_placement_restart_placement", "placement_id", "at"),
+    sqlite_autoincrement=True,
     **MYSQL_TABLE,
 )
 
@@ -1714,6 +1744,10 @@ card = Table(
     # and a renewed lease, a new value, counts again.
     Column("lease_expiry_reported", UtcDateTime),
     Column("checkpoint", JSON_VALUE),
+    # The `head` of the card's last checkpoint that had one (§6.2, "Last delivered"): a
+    # checkpoint counts as a delivery only with a head other than this. `checkpoint` above
+    # is overwritten by a checkpoint without a head, so it cannot hold it; shown in no view.
+    Column("checkpoint_head", String(64)),
     # No foreign key: request.task_id points back here.
     Column("blocked_by_request", String(ID)),
     # The hub opened it for an adopted jour fixe proposal: `{round_id, proposal_id}` (§20.6).
@@ -2257,6 +2291,19 @@ event = Table(
     Index("ix_event_conversation", "project_id", "conversation_id", "seq"),
     # A placement's reports, newest first (§15.6).
     Index("ix_event_subject", "project_id", "subject_type", "subject_id", "seq"),
+    # The overview's merges (§6.11): a project's ticker items about pull requests, newest
+    # first, seeked in seq order however many other ticker items the project has. `subject_id`
+    # after `seq` serves no seek: it makes the index wider than `ix_event_subject`, so SQLite
+    # without statistics, which rates three equalities on either the same, still takes that
+    # one for a read that names a card (hub/context/overview.md).
+    Index(
+        "ix_event_project_kind_subject_seq",
+        "project_id",
+        "kind",
+        "subject_type",
+        "seq",
+        "subject_id",
+    ),
     # SQLite would reuse the highest rowid after a delete; seq never repeats.
     sqlite_autoincrement=True,
     **MYSQL_TABLE,

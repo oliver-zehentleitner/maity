@@ -20,12 +20,17 @@ within `crash_window`, with the runner's backoff between runs.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
 import json
 import os
 import random
+import select
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -57,6 +62,70 @@ EXIT_FOLDER = {"workspace_not_bare": 24, "workspace_in_repository": 25}
 # runs it again nor counts it: a turn that long is past `quick_exit`, so a counted retry would
 # reset the crash count and never reach the cap. The loop waits for the next event instead.
 EXIT_TURN = 26
+ACTIVITY_EVERY = 10.0  # output alone rewrites the activity file at most this often
+POLL = 1.0  # how often a running turn is checked against its bound
+CHUNK = 65536  # the most of the harness's output passed on to the pane at once
+PUMP_POLL = 0.2  # how often a pump waiting for output checks whether its turn has ended
+# Whether the pump can wait on its pipe with a timeout (`select` takes pipes on POSIX only).
+WAITS_ON_PIPES = sys.platform != "win32"
+
+
+@dataclass
+class Activity:
+    """What the loop tells the runner about its runs (§15.14), in the spec's `activity` file:
+    `run` (`open` while a run is, `waiting` while the loop waits for an event), the time of the
+    latest output or loop call, and `waits`, how many times a run ended and the loop went to
+    wait, so a break the runner did not see between two reads is still counted. The output's
+    content is never read: any of it is activity."""
+
+    path: str | None = None
+    now: Callable[[], float] = time.time
+    run: str = "open"
+    last: float | None = None
+    waits: int = 0
+    written: float = 0.0
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    @classmethod
+    def of(cls, spec: dict[str, Any]) -> Activity:
+        path = spec.get("activity")
+        return cls(path if isinstance(path, str) and path else None)
+
+    def write(self, force: bool = False) -> None:
+        """The file, replaced whole: written to a new temporary file in the same folder
+        (created exclusively, never through a link) and renamed over it, so the runner reads
+        the last complete one and no planted name redirects the write. The caller holds the
+        lock."""
+        now = self.now()
+        if self.path is None or (not force and now - self.written < ACTIVITY_EVERY):
+            return
+        self.written = now
+        data = {"run": self.run, "last_activity_at": self.last, "waits": self.waits}
+        folder, name = os.path.split(self.path)
+        try:
+            fd, temp = tempfile.mkstemp(prefix=f".{name}.", suffix=".new", dir=folder or ".")
+        except OSError:  # the runner then reads the last one, or none
+            return
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            os.replace(temp, self.path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(temp)
+
+    def state(self, run: str) -> None:
+        with self.lock:
+            if run == "waiting" and self.run != "waiting":
+                self.waits += 1
+            self.run, self.last = run, self.now()
+            self.write(force=True)
+
+    def seen(self) -> None:
+        """Output came from the run."""
+        with self.lock:
+            self.last = self.now()
+            self.write()
 
 
 def check_folder(folder: str) -> None:
@@ -78,6 +147,7 @@ class Loop:
     clean: bool = False  # a run of this loop ended cleanly: a later limit is not "in a row"
     log: Callable[[str], None] = lambda line: print(f"maity loop: {line}", flush=True)
     check: Callable[[str], None] = check_folder
+    activity: Activity = field(default_factory=Activity)
 
     def policy(self) -> restart.Restart:
         return restart.Restart(**self.spec["restart"])
@@ -135,6 +205,7 @@ class Loop:
             if refused is not None:
                 return refused
             started = self.now()
+            self.activity.state("open")
             code = self.run(argv, self.spec.get("env") or {})
             if code == 0:
                 self.clean = True
@@ -160,6 +231,7 @@ class Loop:
         handed: int | None = None  # the seq of the event the last run was started for
         failures = 0
         while True:
+            self.activity.state("waiting")
             code, out, err = self.wait()
             if code == 3:
                 continue
@@ -195,11 +267,97 @@ def _seq(out: str) -> int | None:
     return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
 
 
-def _run(argv: list[str], env: dict[str, str]) -> int:
-    return subprocess.run(argv, env={**os.environ, **env}, check=False).returncode  # noqa: S603
+def _pump(stream: Any, activity: Activity, stop: threading.Event) -> None:
+    """The harness's output, stdout and stderr together, passed on to the pane as each chunk
+    comes (a line not yet ended included), each chunk noted as activity. Its content is never
+    read. It writes to the loop's own stdout as the harness did before, blocking and in
+    order, so nothing is lost or reordered and the loop's own lines follow it: a pane that
+    takes nothing holds the pump, and the turn with it (`_watched`), as it held the harness.
+    Ends at the end of the output, or once `stop` is set (the turn's harness has exited, or
+    its turn was ended) and nothing more is ready to read: what is in the pipe then is
+    passed on first, and what a leftover of the turn writes after that reaches nothing.
+    Where `select` takes no pipes (Windows), only at the end of the output."""
+    fd = stream.fileno()
+    pane = getattr(sys.stdout, "buffer", None)
+    while True:
+        if WAITS_ON_PIPES:
+            ended = stop.is_set()  # read before the wait: a stop during it gets one more look
+            try:
+                ready, _, _ = select.select([fd], [], [], 0 if ended else PUMP_POLL)
+            except (OSError, ValueError):  # closed under it: the turn is over
+                return
+            if not ready:
+                if ended:
+                    return
+                continue
+        try:
+            chunk = os.read(fd, CHUNK)
+        except OSError:
+            return
+        if not chunk:
+            return
+        activity.seen()
+        if pane is not None:
+            try:
+                pane.write(chunk)
+                pane.flush()
+            except (OSError, ValueError):  # the pane is gone: the run is still read
+                pass
 
 
-def _run_reaped(argv: list[str], env: dict[str, str], *, timeout: float = TURN_TIMEOUT) -> int:
+def _run(argv: list[str], env: dict[str, str], *, activity: Activity | None = None) -> int:
+    """One turn in the loop's own process group. With `activity`, its output is read
+    (`_pump`) on the way to the pane."""
+    if activity is None:
+        return subprocess.run(argv, env={**os.environ, **env}, check=False).returncode  # noqa: S603
+    proc = subprocess.Popen(  # noqa: S603
+        argv, env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+    return _watched(proc, activity, None)
+
+
+def _watched(
+    proc: subprocess.Popen[bytes], activity: Activity, timeout: float | None,
+    end: Callable[[], None] | None = None,
+) -> int:  # fmt: skip
+    """Wait for the turn while `_pump` reads its output: its exit code, EXIT_TURN past
+    `timeout`. Never ends the process itself; `end`, when given, is called once the harness
+    has exited or the turn ran past `timeout` (`_run_reaped` ends the turn's group there).
+    Then the pump is stopped and, on POSIX, joined with no timeout: this returns only once
+    every byte in the pipe has been passed on and the pump has ended, so nothing of the turn
+    runs after it. A pane that takes nothing holds this until it takes the output again, as
+    it held the harness before the output went through the loop. Where `select` takes no
+    pipes (Windows), the pump ends only at the end of its pipe and is not joined."""
+    assert proc.stdout is not None  # noqa: S101 - started with a pipe
+    stop = threading.Event()
+    reader = threading.Thread(target=_pump, args=(proc.stdout, activity, stop),
+                              name=f"maity-pump-{proc.pid}", daemon=True)  # fmt: skip
+    reader.start()
+    started = time.monotonic()
+    try:
+        while True:
+            try:
+                return proc.wait(timeout=POLL)
+            except subprocess.TimeoutExpired:
+                pass
+            if timeout is not None and time.monotonic() - started >= timeout:
+                return EXIT_TURN
+    finally:
+        try:
+            if end is not None:
+                end()
+        finally:
+            stop.set()
+            if WAITS_ON_PIPES:
+                reader.join()  # every byte ready passed on; a paused pane holds it, as before
+            if not reader.is_alive():
+                proc.stdout.close()
+
+
+def _run_reaped(
+    argv: list[str], env: dict[str, str], *, timeout: float = TURN_TIMEOUT,
+    activity: Activity | None = None,
+) -> int:  # fmt: skip
     """Run one turn in a process group of its own and end that group when the turn ends, so no
     background process the turn started (a stray `maity wait`, say) outlives it (§6.2), and so a
     harness that never terminates is still bounded.
@@ -214,15 +372,32 @@ def _run_reaped(argv: list[str], env: dict[str, str], *, timeout: float = TURN_T
     never name another session's or placement's processes (the hard safety requirement in
     cli/context/runner.md). The loop itself runs in the tmux pane's own, separate group and is
     never touched."""
-    proc = subprocess.Popen(argv, env={**os.environ, **env}, start_new_session=True)  # noqa: S603
-    bounded = False
+    out = subprocess.PIPE if activity is not None else None
+    err = subprocess.STDOUT if activity is not None else None
+    proc = subprocess.Popen(  # noqa: S603
+        argv, env={**os.environ, **env}, start_new_session=True, stdout=out, stderr=err
+    )
+    bounded, reaped = False, False
+
+    def end() -> None:
+        nonlocal reaped
+        reaped = True
+        _reap(proc.pid)  # pid == the new group's id (start_new_session)
+
     try:
-        code = proc.wait(timeout=timeout)
+        if activity is not None:
+            # The group is ended before the pump is joined: nothing of it then writes on, and
+            # a harness past its bound cannot hold the join.
+            code = _watched(proc, activity, timeout, end)
+            bounded = code == EXIT_TURN and proc.poll() is None
+        else:
+            code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         bounded = True  # the harness ran past the bound: end and reap it below
         code = EXIT_TURN
     finally:
-        _reap(proc.pid)  # pid == the new group's id (start_new_session)
+        if not reaped:
+            end()
     if bounded:  # the harness was in the reaped group; collect it so it leaves no zombie
         try:
             proc.wait(timeout=REAP_GRACE + 1.0)
@@ -316,14 +491,18 @@ def main(args: Sequence[str] | None = None) -> int:
     # to end each turn's own process group instead and bound the turn (adapters._supervised,
     # reap). A spec may lower the turn's bound with `turn_timeout`; without one the default
     # TURN_TIMEOUT applies, so the plain `_run_reaped` is used.
+    # With an `activity` file in the spec, the turn's output is read for it (Activity).
+    activity = Activity.of(spec)
+    watched = activity if activity.path else None
     run: Callable[[list[str], dict[str, str]], int]
     if not spec.get("reap_process_group"):
-        run = _run
+        run = functools.partial(_run, activity=watched)
     elif bound := spec.get("turn_timeout"):
-        run = lambda argv, env: _run_reaped(argv, env, timeout=float(bound))  # noqa: E731
+        run = functools.partial(_run_reaped, timeout=float(bound), activity=watched)
     else:
-        run = _run_reaped
-    return Loop(spec, run, lambda: _wait(clone if isinstance(clone, str) else None)).main()
+        run = functools.partial(_run_reaped, activity=watched)
+    waits = lambda: _wait(clone if isinstance(clone, str) else None)  # noqa: E731
+    return Loop(spec, run, waits, activity=activity).main()
 
 
 if __name__ == "__main__":

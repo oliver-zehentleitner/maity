@@ -3635,6 +3635,10 @@ window.MAITY_FIXTURES = {
         "id": "agt-a",
         "joined_at": "2026-10-21T07:55:00Z",
         "kind": "agent",
+        "last_delivered": {
+          "at": "2026-10-21T13:12:04Z",
+          "kind": "report"
+        },
         "last_seen_at": "2026-10-21T13:41:10Z",
         "model": "claude-opus-5-5",
         "name": "maintainer/agent-a",
@@ -3687,6 +3691,10 @@ window.MAITY_FIXTURES = {
             "keep_the_why_acknowledge_by": "2026-10-21T10:42:00Z",
             "keep_the_why_acknowledged_at": null,
             "label": "agent-b#wme2",
+            "last_delivered": {
+              "at": "2026-10-21T11:02:11Z",
+              "kind": "review_result"
+            },
             "last_seen_at": "2026-10-21T11:20:00Z",
             "lead": false,
             "model": "claude-opus-5-5",
@@ -3700,6 +3708,10 @@ window.MAITY_FIXTURES = {
         "joined_at": "2026-10-21T10:12:00Z",
         "keep_the_why_unconfirmed": true,
         "kind": "agent",
+        "last_delivered": {
+          "at": "2026-10-21T11:02:11Z",
+          "kind": "review_result"
+        },
         "last_seen_at": "2026-10-21T13:39:30Z",
         "model": "claude-opus-5-5",
         "name": "maintainer/agent-b",
@@ -3759,6 +3771,10 @@ window.MAITY_FIXTURES = {
             "keep_the_why_acknowledge_by": null,
             "keep_the_why_acknowledged_at": "2026-10-21T10:20:00Z",
             "label": "agent-c#k3pa",
+            "last_delivered": {
+              "at": "2026-10-21T11:58:40Z",
+              "kind": "checkpoint"
+            },
             "last_seen_at": "2026-10-21T13:40:00Z",
             "lead": false,
             "model": null,
@@ -3772,6 +3788,10 @@ window.MAITY_FIXTURES = {
         "joined_at": "2026-10-21T08:00:00Z",
         "keep_the_why_unconfirmed": false,
         "kind": "agent",
+        "last_delivered": {
+          "at": "2026-10-21T11:58:40Z",
+          "kind": "checkpoint"
+        },
         "last_seen_at": "2026-10-21T12:05:00Z",
         "model": "claude-sonnet-5-5",
         "name": "maintainer/agent-c",
@@ -3823,6 +3843,7 @@ window.MAITY_FIXTURES = {
         "id": "agt-d",
         "joined_at": "2026-10-21T13:00:00Z",
         "kind": "agent",
+        "last_delivered": null,
         "last_seen_at": "2026-10-21T13:42:00Z",
         "model": "claude-opus-5-5",
         "name": "maintainer/agent-d",
@@ -3869,6 +3890,7 @@ window.MAITY_FIXTURES = {
         "id": "agt-r",
         "joined_at": "2026-10-21T08:00:00Z",
         "kind": "agent",
+        "last_delivered": null,
         "last_seen_at": "2026-10-20T18:30:00Z",
         "model": null,
         "name": "maintainer/reviewer",
@@ -3917,11 +3939,24 @@ window.MAITY_FIXTURES = {
         "fresh_session": false,
         "generation": 4,
         "harness": "claude-code",
+        "health": {
+          "asked_at": null,
+          "flapping": false,
+          "flapping_since": null,
+          "reply_by": null,
+          "settings": {
+            "hang_after_minutes": 30,
+            "reply_within_minutes": 10,
+            "tool_call_max_minutes": 120
+          },
+          "state": "ok"
+        },
         "id": "plc-0001",
         "instance": "wme2",
         "logs_hint": "maity-runner logs plc-0001",
         "mode": "interactive",
         "model": "opus",
+        "nudge": null,
         "project": "maintainer/maity",
         "proposed_by": null,
         "rejoin": false,
@@ -3979,10 +4014,23 @@ window.MAITY_FIXTURES = {
         "fresh_session": false,
         "generation": 2,
         "harness": "codex",
+        "health": {
+          "asked_at": null,
+          "flapping": false,
+          "flapping_since": null,
+          "reply_by": null,
+          "settings": {
+            "hang_after_minutes": 30,
+            "reply_within_minutes": 10,
+            "tool_call_max_minutes": 120
+          },
+          "state": "ok"
+        },
         "id": "plc-0002",
         "logs_hint": "maity-runner logs plc-0002",
         "mode": "supervised",
         "model": null,
+        "nudge": null,
         "project": "maintainer/maity",
         "proposed_by": null,
         "rejoin": false,
@@ -4039,10 +4087,23 @@ window.MAITY_FIXTURES = {
         "fresh_session": false,
         "generation": 3,
         "harness": "claude-code",
+        "health": {
+          "asked_at": null,
+          "flapping": false,
+          "flapping_since": null,
+          "reply_by": null,
+          "settings": {
+            "hang_after_minutes": 30,
+            "reply_within_minutes": 10,
+            "tool_call_max_minutes": 120
+          },
+          "state": "ok"
+        },
         "id": "plc-0003",
         "logs_hint": "maity-runner logs plc-0003",
         "mode": "supervised",
         "model": null,
+        "nudge": null,
         "project": "maintainer/maity",
         "proposed_by": null,
         "rejoin": false,
@@ -4099,10 +4160,23 @@ window.MAITY_FIXTURES = {
         "fresh_session": false,
         "generation": 1,
         "harness": "claude-code",
+        "health": {
+          "asked_at": null,
+          "flapping": false,
+          "flapping_since": null,
+          "reply_by": null,
+          "settings": {
+            "hang_after_minutes": 30,
+            "reply_within_minutes": 10,
+            "tool_call_max_minutes": 120
+          },
+          "state": "ok"
+        },
         "id": "plc-0004",
         "logs_hint": "maity-runner logs plc-0004",
         "mode": "interactive",
         "model": null,
+        "nudge": null,
         "project": "maintainer/maity",
         "proposed_by": "agt-a",
         "rejoin": false,
@@ -4336,6 +4410,7 @@ window.MAITY_FIXTURES = {
         "CHANGELOG has a section for this version",
         "live version equals the tag"
       ],
+      "repository_forge": null,
       "restricted_access": null,
       "ticker": {
         "contract_files": [
@@ -7901,6 +7976,10 @@ window.MAITY_FIXTURES = {
         "id": "agt-s1",
         "joined_at": "2026-10-21T08:30:00Z",
         "kind": "agent",
+        "last_delivered": {
+          "at": "2026-10-21T13:12:04Z",
+          "kind": "report"
+        },
         "last_seen_at": "2026-10-21T13:38:00Z",
         "model": "unknown",
         "name": "maintainer/shop-dev",
@@ -7933,6 +8012,7 @@ window.MAITY_FIXTURES = {
         "id": "agt-s2",
         "joined_at": "2026-10-21T11:00:00Z",
         "kind": "agent",
+        "last_delivered": null,
         "last_seen_at": "2026-10-21T12:00:00Z",
         "model": "claude-sonnet-5-5",
         "name": "anna/shop-dev",
@@ -8006,6 +8086,7 @@ window.MAITY_FIXTURES = {
         "CHANGELOG has a section for this version",
         "live version equals the tag"
       ],
+      "repository_forge": null,
       "restricted_access": null
     },
     "setup": {

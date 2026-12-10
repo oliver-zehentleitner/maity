@@ -277,6 +277,7 @@ def lock_for_yes(conn: Connection, owner: str, project_id: str, agent_ids: Itera
         events.lock_project(conn, found)
 
 
+@chat_access_history.flushes
 def owner_yes(conn: Connection, conversation: Any, current: list[Any], agent_id: str) -> None:
     """The owner's add is the yes (§9.6): an allow entry for the agent and each other side in
     the chat now, `their_agents` that side's agents in it and `their_human` whether its human
@@ -488,6 +489,7 @@ def _expired(owner: str | None, now: Any) -> Any:
     return query if owner is None else query.where(c.human_id == owner)
 
 
+@chat_access_history.flushes
 def lapse(conn: Connection, owner: str) -> int:
     """The worker's pass for one owner: the allow entries whose `until` passed since the last
     pass let the agents they admitted wait again in each open chat that needs them. Returns how

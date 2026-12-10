@@ -115,8 +115,21 @@ release, which `check` notes as unchecked
 `[maity] update` is not carried out yet; `check` and `serve` refuse it.
 
 Repository entries and the project's repository URL are compared after
-the same normalisation: scheme dropped, trailing `/` and `.git` stripped,
-host lowercased. `host/owner/*` is the only wildcard.
+the same normalisation: scheme and user dropped, one trailing `/` and one
+`.git` at the end of the name dropped, host lowercased, a port kept
+(`host:2222/owner/name` is another repository than `host/owner/name`). An
+entry may also be written as an https or ssh URL or in git's scp form,
+`git@host:owner/name`. In an entry, digits after the colon followed by
+`owner/name` are a port (`git@host:2222/owner/name`); in a clone's remote
+git reads them as part of the path, so the runner does too. A clone's
+remote is read as git holds it: with whitespace around it, or as a
+transport helper (`helper::address`), it matches no repository. Spaces
+around an entry are dropped. Owner and
+name are one segment each, as the hub takes them: letters, digits, `.`,
+`_` and `-`, never `.` or `..`, not ending in `.git` or `.atom`. A local
+path, a value with a space, a control character, `?`, `#`, `\` or `%`,
+an empty path segment and a malformed user, host or port are refused,
+each with what is wrong with it. `host/owner/*` is the only wildcard.
 
 A repository can get more than the default grant, in a table of its own:
 
@@ -457,30 +470,15 @@ project's own harness configuration is never loaded:
   applies inside it. Network goes only to the hub, the forge and the
   repository's `network` list. Sandboxed commands cannot read the
   runner's state directory and configuration or the listed secrets in the
-  agents' home (below). A sandboxed Claude Code session reads its own
-  clone and its own scratch under the workspaces root, and nothing else
-  there: no other agent's clone, whenever it was made. Its own
-  `.git/maity` stays hidden from the commands it runs; only `maity`
-  itself reads it. A start whose workspaces root cannot be hidden
-  (something its commands need lies under it: the agents' home, a
-  directory of `agent_path`, the binary, the skill, a dev venv) is
-  refused (`harness_refused`), and `maity-runner check` says so
-  beforehand, for this machine and for each ssh host, with the Claude
-  Code binary it found among what it compares (a `..` segment folded; on
-  this machine each path also as resolved). A session started earlier runs with the read rules it was
-  started with; restart its placement to give it the current ones. The
-  runner's log names those placements. It is
-  a property of Claude Code's and Codex's sandboxes only. agy, opencode
-  and a Claude Code session without its sandbox can read whatever the
-  agents' OS user can, other clones included. Only separate OS accounts
-  keep such placements apart. These read rules were checked on Linux
-  with Claude Code 2.1.336; on macOS they have not been
-  checked. The probe counts a permission rule's refusal of a command
-  as the rule's answer, never as the sandbox's; its script steps (6a.5,
-  7.13, 4.11) ask the sandbox itself, each run with a control read and
-  a control write of its own in the probe's clone, without which the
-  step is INCONCLUSIVE; on Linux with Claude Code 2.1.336 the script
-  steps passed live with those controls holding. `git` is granted by subcommand (`config` not among them), and
+  agents' home (below). A sandboxed Claude Code session keeps to its own
+  clone and its own scratch: it reads no other agent's clone. A start
+  that cannot be kept so is refused (`harness_refused`, the cause in the
+  runner's log), and `maity-runner check` reports it beforehand, for this
+  machine and for each ssh host. A session started earlier runs with the
+  rules it was started with; restart its placement to give it the
+  current ones (the runner's log names those placements; on a runner
+  that serves more than one project or owner, also rejoin them, see
+  "Upgrading maity on a runner" in docs/runners.md). `git` is granted by subcommand (`config` not among them), and
   `-c`, `--no-index` and paths under `.git/maity` are denied, as are
   `maity runner` and `maity-runner`.
 
@@ -605,7 +603,10 @@ points git at another directory's configuration. It can also register a
 nested repository of its own as a submodule, whose configuration git
 reads for a plain `status`. Every agent session therefore gets
 `GIT_COMMON_DIR=<clone>/.git` and, through `GIT_CONFIG_COUNT`,
-`core.fsmonitor=false` and `diff.ignoreSubmodules=all`. With those, the
+`core.fsmonitor=false`, `diff.ignoreSubmodules=all` and `gc.auto=0`
+(no background gc that the session's end would kill mid-run, leaving
+`.git/gc.pid` and an empty lock; the runner removes such leftovers at
+the placement's next start, see docs/runners.md). With those, the
 harness's own git calls, which run outside its sandbox, use the clone's
 real `.git` and do not run a program from a planted directory or
 submodule. `maity` runs its own git (`report`, `checkpoint`) with the
@@ -700,8 +701,7 @@ Only the listed paths in the agents' home are hidden: `~/.ssh`,
 `~/.git-credentials`, `~/.netrc`, `~/.aws`, `~/.azure`,
 `~/.config/gcloud`, `~/.kube`, `~/.docker`, opencode's login and
 configuration, `~/.gemini` (for agy itself only its sign-in), and the
-runner's own configuration and state; from Claude Code's sandbox also
-`~/.local/state/maity`, which only `maity` itself reads there. Any other
+runner's own configuration and state. Any other
 secret there, such as an `.env` file of your own, stays readable. On
 macOS the list does not cover the Keychain, where Claude Code and, by
 default, `gh` keep their logins: a sandboxed command may reach it
@@ -712,9 +712,9 @@ needs it.
 
 | Layout | What an agent can read or act as | What you must not do |
 |---|---|---|
-| `single` | everything the runner's user can, minus the hidden paths above (under Codex's and Claude Code's sandboxes also every other clone: the workspaces root is hidden but for the placement's own clone and scratch); the operator's forge login | run git as yourself in an agent's clone; put an unlisted secret in your home and expect it hidden |
-| `agent_user` | the agents' user's files: an agy, opencode or unsandboxed agent of that user reads the others' clones (a sandboxed Claude Code or Codex agent reads only its own under the workspaces root), minus the same denies, which here are that user's home secrets, its `~/.maity-runner` (every agent's tmux socket, log and settings) and the other clones' credentials it can list; never the runner's state or your home | add `safe.directory = *` for the agents' clones to your git configuration |
-| `ssh` | the remote user's files on that host, minus that user's home secrets, its `~/.maity-runner` and the other clones' credentials listed on the host (under Claude Code's and Codex's sandboxes, the whole workspaces root but for the placement's own clone and scratch); never the runner host | run git as the remote user in an agent's clone |
+| `single` | everything the runner's user can, minus the hidden paths above (a sandboxed Claude Code or Codex agent also reads no other agent's clone); the operator's forge login | run git as yourself in an agent's clone; put an unlisted secret in your home and expect it hidden |
+| `agent_user` | the agents' user's files (a sandboxed Claude Code or Codex agent reads no other agent's clone), minus the same denies, which here are that user's home secrets, its `~/.maity-runner` (every agent's tmux socket, log and settings) and the other clones' credentials it can list; never the runner's state or your home | add `safe.directory = *` for the agents' clones to your git configuration |
+| `ssh` | the remote user's files on that host, minus that user's home secrets, its `~/.maity-runner` and the other clones' credentials listed on the host (a sandboxed Claude Code or Codex agent also reads no other agent's clone); never the runner host | run git as the remote user in an agent's clone |
 
 **Claude Code's sandbox and injected text.** maity runs outside Claude
 Code's sandbox, as a plain `maity …` call. The runner's hook keeps a

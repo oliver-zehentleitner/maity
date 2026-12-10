@@ -18,6 +18,7 @@ from sqlalchemy import Connection, case, select
 
 from maity_hub import agent_owners, cards, policy, scopes
 from maity_hub import tables as t
+from maity_hub.db import indexed_by
 from maity_hub.errors import ApiError
 
 REASON = "own_approvals"
@@ -43,9 +44,7 @@ def outside_agent(conn: Connection, project: Any, agent_id: str) -> bool:
     The membership is the active row, else the most recent (a reporter who has left). Trust
     and mark belong to their row: §2.3's one way out of `outside` is removal and a member's
     fresh join, which makes a new row without either (the lead's ruling of 2026-11-23)."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, agent_id)
     if owner is None:
         return True
     row = conn.execute(
@@ -93,10 +92,7 @@ def _excluded_owners(conn: Connection, card: Any) -> set[str]:
     agents = _workers(conn, card)
     if not agents:
         return set()
-    rows = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id.in_(agents))
-    ).scalars()
-    return {str(owner) for owner in rows if owner is not None}
+    return set(agent_owners.owners_of(conn, agents).values())
 
 
 def _live_account(conn: Connection, human_id: str) -> bool:
@@ -135,9 +131,7 @@ def signer_when_posted(conn: Connection, project: Any, row: Any, bridged: bool) 
         return _live_account(conn, str(row.human_id))
     if row.trust == scopes.OUTSIDE or row.joined_outside:
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, row.agent_id)
     return (
         owner is not None
         and agent_owners.owner_is_member(conn, project.id, str(owner))
@@ -171,10 +165,8 @@ def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]
     picked by the setting."""
     if outside_agent(conn, project, agent_id):
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    if owner is None or str(owner) in excluded:
+    owner = agent_owners.owner_of(conn, agent_id)
+    if owner is None or owner in excluded:
         return False
     standing = conn.execute(
         select(t.membership.c.trust, t.membership.c.role_base).where(
@@ -256,16 +248,30 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
     )
     # Two reads, each on its own index, merged by seq: tied to the card (`ix_event_subject`,
     # its type named so the index is sought) and named by its pull request alone
-    # (`ix_event_review_pr`). One `OR` would leave neither index usable.
+    # (`ix_event_review_pr`). One `OR` would leave neither index usable. The second does not
+    # name `subject_id IS NULL`: with SQLite's statistics that term let the planner skip-scan
+    # `ix_event_subject` through every message of the project, since `review_pr` is null on
+    # nearly all rows and its average looks large. The rows tied to a card are left out below.
+    # For the same reason SQLite is told to read it through `ix_event_review_pr` (`indexed_by`):
+    # with few distinct pull requests that average also made the planner prefer every message
+    # of the project by kind. The rows are the same on every engine.
     rows = list(
         conn.execute(
             select(*columns).where(*results, e.subject_type == "task", e.subject_id == card.id)
         ).all()
     )
     if pr is not None:
-        rows += conn.execute(
-            select(*columns).where(*results, e.review_pr == pr, e.subject_id.is_(None))
-        ).all()
+        rows += [
+            row
+            for row in conn.execute(
+                indexed_by(
+                    select(*columns).where(*results, e.review_pr == pr),
+                    t.event,
+                    "ix_event_review_pr",
+                )
+            ).all()
+            if row.subject_id is None
+        ]
     rows.sort(key=lambda row: int(row.seq))
     # Every row named by its pull request alone names `pr` (the second read): whether `#pr` is
     # this card's is one answer for all of them, asked only when there is such a row. The

@@ -32,7 +32,7 @@ from sqlalchemy import Connection, insert, select, update
 from maity_hub import agent_owners, clock, events, namespace
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, humans_only, invalid, not_found
-from maity_hub.member_agents import agents_held
+from maity_hub.member_agents import agents_held, open_joins
 from maity_hub.scopes import OUTSIDE
 
 # On by the owner's decision of 2026-11-25, by this one-line change of its own; it shipped off
@@ -146,7 +146,7 @@ def listing(conn: Connection, project: Any) -> list[dict[str, Any]]:
     has an agent, an open first join or a pending claim request in the project, or whom its
     admins blocked, by handle; `blocked` `{since, by}` while the block stands, `agents_max`
     `null` until the outsider's own quota is built."""
-    from maity_hub import avatars, clock
+    from maity_hub import avatars
     from maity_hub.views import principal_ids
 
     m, p, j, c = t.membership.c, t.agent_profile.c, t.join_link.c, t.claim_request.c
@@ -159,10 +159,7 @@ def listing(conn: Connection, project: Any) -> list[dict[str, Any]]:
         select(j.id, j.created_by).where(
             j.project_id == project.id,
             j.placement_id.is_(None),
-            j.used_at.is_(None),
-            j.burned_at.is_(None),
-            j.revoked_at.is_(None),
-            j.expires_at > clock.now(),
+            *open_joins(),
         )
     ).all()
     waiting = conn.execute(
@@ -350,9 +347,7 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
         return "outsider: the project is not open to outsiders' agents now"
     if blocked(conn, row.project_id, row.created_by) is not None:
         return "outsider: its creator is blocked in the project"
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, row.agent_id)
     if owner != row.created_by:
         return "outsider: its creator no longer owns the profile"
     if member is not None:

@@ -171,6 +171,9 @@ def test_until_is_rfc_3339_with_an_offset_within_seven_days(
     assert refused(soon.strftime("%Y-%m-%d")) == "format"
     assert refused(z(now[0] - timedelta(minutes=1))) == "past"
     assert refused(z(now[0] + timedelta(days=7, seconds=1))) == "too_far"
+    # In range as written, outside it once in UTC: refused, never a 500 (§1.1).
+    assert refused("0001-01-01T00:00:00+02:00") == "out_of_range"
+    assert refused("9999-12-31T23:59:59-02:00") == "out_of_range"
     # Another offset is converted and stored in UTC.
     plus_two = (soon + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S+02:00")
     response = agent.post("/me/limit", {"until": plus_two})
@@ -286,6 +289,28 @@ def test_a_humans_reason_shows_only_where_they_choose(
     owner.post("/me/limit", {"until": None})
     assert member(agent, owner.id)["availability"]["state"] == "available"
     assert owner.get("/me").json()["member"]["limit"] is None
+
+
+@pytest.mark.parametrize(
+    ("until", "why"),
+    [
+        # In range as written, before the year 1 once in UTC (§1.1, §6.1): never a 500.
+        ("0001-01-01T00:00:00+02:00", "out_of_range"),
+        # After the year 9999 once in UTC: more than 90 days ahead first, as before.
+        ("9999-12-31T23:59:59-02:00", "too_far"),
+        # No offset: never read as some local time.
+        ("2026-12-20T00:00:00", "needs_a_zone"),
+    ],
+)
+def test_an_absence_until_needs_a_zone_and_the_years_1_to_9999(
+    owner: flow.Human, now: list[datetime], until: str, why: str
+) -> None:
+    refused = owner.patch("/projects/maintainer/maity", {"absence": {"until": until, "scope": "x"}})
+    assert (refused.status_code, refused.json()["error"]["details"]["fields"]) == (
+        400,
+        {"absence": why},
+    )
+    assert owner.get("/projects/maintainer/maity").json()["absence"] is None
 
 
 def test_the_owners_absence_makes_the_owner_limited_and_ends_within_90_days(

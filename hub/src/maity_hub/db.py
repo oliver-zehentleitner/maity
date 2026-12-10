@@ -40,9 +40,12 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.dialects import postgresql, sqlite
-from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.pool import NullPool
+from sqlalchemy.sql.expression import Alias
+from sqlalchemy.sql.util import ClauseAdapter
 from sqlalchemy.util import await_only
 
 from maity_hub.errors import connection_cause
@@ -408,6 +411,50 @@ def insert_ignoring_duplicates(conn: Connection, table: Table) -> Insert:
     return insert(table).prefix_with("IGNORE")
 
 
+def ensure_row(
+    conn: Connection,
+    table: Table,
+    key: dict[str, Any],
+    defaults: dict[str, Any] | None = None,
+    *,
+    read_first: bool = False,
+    lock: bool = True,
+) -> Any:
+    """The row of `table` at `key`, made from `key` and `defaults` when there is none, and
+    locked `FOR UPDATE` until commit when `lock` (SQLite's write transaction already holds the
+    database). The one place for "insert the row if absent, then lock it"
+    (hub/context/persistence.md "One ensure_row").
+
+    The insert runs in a savepoint, and a duplicate key means another transaction made the row
+    first: the read after it waits for that transaction and finds its row. `read_first` reads
+    (and locks) before the insert, for rows that almost always exist; without it the insert
+    comes first. Each caller keeps the order it had. A row deleted between the insert and the
+    read (a lock row a sweep forgets) is made once more; a second empty read raises rather than
+    going on unlocked.
+
+    An empty `key` raises `ValueError` before any statement: the read would have no condition and
+    take the table's first row, locked, as "the" row."""
+    if not key:
+        raise ValueError(f"ensure_row needs a non-empty key for {table.name}")
+    query = select(table).where(*(table.c[name] == value for name, value in key.items()))
+    if lock:
+        query = query.with_for_update()
+    for _attempt in range(2):
+        if read_first:
+            found = conn.execute(query).first()
+            if found is not None:
+                return found
+        try:
+            with conn.begin_nested():
+                conn.execute(insert(table).values(**key, **(defaults or {})))
+        except IntegrityError:
+            pass  # it exists, or another transaction made it at the same moment: read it below
+        found = conn.execute(query).first()
+        if found is not None:
+            return found
+    raise RuntimeError(f"the row in {table.name} vanished twice")
+
+
 # The execution option that marks a transaction as one that only reads (`read_transaction`).
 READ_ONLY = "maity_read_only"
 # `info` of the pooled connection: whether SQLite's `query_only` is on for it now.
@@ -493,6 +540,87 @@ MIGRATE_PAUSE = 1.0
 MIGRATE_AGAIN = {"40P01", "55P03"}
 
 
+class _IndexedTable(Alias):
+    """A table as the one FROM of a statement, with the index SQLite must use for it (`INDEXED BY`);
+    on every other engine it renders as the plain table. Built by `indexed_by`."""
+
+    inherit_cache = False  # the index is no part of the cache key: such a statement is not cached
+    index: str
+
+    @classmethod
+    def of(cls, table: Table, index: str) -> _IndexedTable:
+        built = cls.__new__(cls)
+        built._init(table, name=table.name)
+        built.index = index
+        return built
+
+
+@compiles(_IndexedTable)
+def _plain_table(element: _IndexedTable, compiler: Any, **kw: Any) -> Any:
+    return compiler.process(element.element, **kw)
+
+
+@compiles(_IndexedTable, "sqlite")
+def _sqlite_indexed_table(element: _IndexedTable, compiler: Any, **kw: Any) -> Any:
+    return (
+        compiler.process(element.element, **kw)
+        + " INDEXED BY "
+        + compiler.preparer.quote(element.index)
+    )
+
+
+def indexed_by(statement: Any, table: Table, index: str) -> Any:
+    """`statement` with SQLite told to read `table` through `index` (`FROM table INDEXED BY index`),
+    and the same statement on every other engine, which keeps choosing for itself.
+
+    For a read whose rows the index bounds by a column that is null on most rows: from SQLite's
+    statistics such an index looks as wide as the table's average, and a plan that scans the
+    project's rows by kind then looks cheaper than the few rows the key names
+    (hub/context/persistence.md). The index must exist, or SQLite refuses the statement; the
+    result is the same rows."""
+    return ClauseAdapter(_IndexedTable.of(table, index)).traverse(statement)
+
+
+def collect_statistics(engine: Engine) -> None:
+    """On SQLite, the planner's statistics (`ANALYZE`, read in full), taken after the schema is at
+    its revision.
+
+    Without them SQLite rates an index by its leading equality columns alone, so a wider index
+    added later wins reads that the narrower one served better. With them the choice follows
+    how many rows an equality matches. A failure only costs the planner its statistics and is
+    logged, whatever SQLAlchemy raises; the schema is migrated either way. Other engines keep
+    their own statistics.
+
+    The analysis is not sampled: a sample takes the first entries of each project in an index,
+    and in `ix_event_subject` those are the messages that have no subject, so a project with a
+    thousand of them was rated by them alone (hub/context/persistence.md). The connection's own
+    `analysis_limit` is read first, set to 0 (no limit) for the analysis, and put back as it was."""
+    if engine.dialect.name != "sqlite":
+        return
+    try:
+        with engine.begin() as conn:
+            before = conn.exec_driver_sql("PRAGMA analysis_limit").scalar()
+            conn.exec_driver_sql("PRAGMA analysis_limit=0")
+            try:
+                conn.exec_driver_sql("ANALYZE")
+            finally:
+                if before is not None:  # a SQLite before 3.32 has no such pragma and says nothing
+                    _restore_analysis_limit(conn, int(before))
+    except SQLAlchemyError as error:
+        log.warning("analyze after migrate failed: %s", error)
+
+
+def _restore_analysis_limit(conn: Connection, limit: int) -> None:
+    """The connection's `analysis_limit` as it was: the pooled connection goes back to its next
+    user with it. A failure is logged; the connection is then dropped from the pool, so no
+    later checkout meets the limit this analysis set."""
+    try:
+        conn.exec_driver_sql(f"PRAGMA analysis_limit={limit}")
+    except SQLAlchemyError as error:
+        log.warning("analysis_limit not restored, the connection is dropped: %s", error)
+        conn.invalidate()
+
+
 def migrate(
     engine: Engine,
     revision: str = "head",
@@ -512,6 +640,7 @@ def migrate(
     for attempt in range(attempts):
         try:
             command.upgrade(config, revision)
+            collect_statistics(engine)
             return
         except DBAPIError as error:
             again = engine.dialect.name == "postgresql" and driver_code(error) in MIGRATE_AGAIN

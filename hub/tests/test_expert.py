@@ -80,7 +80,8 @@ def test_no_card_is_assigned_to_an_expert(owner: flow.Human, expert: flow.Agent)
 def test_area_routing_skips_an_expert(owner: flow.Human, expert: flow.Agent) -> None:
     created = _card(owner, area="docs/api.md")
     assert created.status_code == 201, created.text
-    assert created.json()["assigned_to"] == owner.id  # "/" is the owner's, not the expert's
+    # Not the expert's; "/" is the owner's, a human, whom routing does not assign (§6.2).
+    assert created.json()["assigned_to"] is None
 
 
 def test_a_holder_becomes_an_expert_only_after_its_cards_go_back(

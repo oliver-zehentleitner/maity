@@ -16,7 +16,7 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-from maity import clonecheck, proc, textsafe
+from maity import clonecheck, proc, repourl, textsafe
 from maity.redact import without_userinfo
 
 
@@ -84,6 +84,33 @@ def _git(cwd: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def _run_git_raw(cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    """`_run_git` with the output as the bytes git wrote: no newline translation (a CR or a
+    CRLF in a value stays), no decoding yet."""
+    try:
+        return proc.git(cwd, *args, raw=True)
+    except proc.ToolError as exc:
+        raise FactsError(str(exc)) from exc
+
+
+def _decode(data: bytes) -> str:
+    """A value git printed, as text. Bytes that are not UTF-8 become lone surrogates, which
+    `maity.repourl` refuses: such a value names no repository, and is not changed into another
+    one (a replacement character would let two different values compare equal)."""
+    return data.decode("utf-8", errors="surrogateescape")
+
+
+def _git_value(cwd: Path, *args: str) -> str | None:
+    """The one value a git command prints, as git holds it: only the single LF that ends the
+    record is removed, never spaces, tabs, a CR or a newline that is part of the value. None
+    when the command fails."""
+    result = _run_git_raw(cwd, *args)
+    if result.returncode != 0:
+        return None
+    out = result.stdout
+    return _decode(out[:-1] if out.endswith(b"\n") else out)
+
+
 # What a failed git or gh command is said to be while a proxy that carries credentials is set:
 # the first class, in this order, with a phrase in its error output, matched without case;
 # else "other". The name always comes from this table, never from the output. Under such a
@@ -145,10 +172,7 @@ def gh_repository(url: str | None) -> str | None:
     from the clone's remotes, as before."""
     if not isinstance(url, str) or not url.strip():
         return None
-    try:
-        host, path = repository_key(url)
-    except ValueError:
-        return None
+    host, path = repository_key(url)
     if host not in gh_hosts() or not _REPO_PATH.match(path):
         return None
     if any(part in (".", "..") for part in path.split("/")):
@@ -217,8 +241,11 @@ def _remote_url(cwd: Path, remote: str) -> str:
     as written, before insteadOf (A3000). A branch pushed with `-u <url>` has the URL as its
     remote, which is then the remote itself. Every configured URL is checked before git is
     asked (`_check_upstream`)."""
-    urls = _git(cwd, "config", "--get-all", f"remote.{remote}.url")
-    return urls.splitlines()[0] if urls else remote
+    # NUL ends each value (`-z`): a value with a newline or spaces around it stays as written.
+    result = _run_git_raw(cwd, "config", "-z", "--get-all", f"remote.{remote}.url")
+    if result.returncode != 0 or b"\0" not in result.stdout:
+        return remote
+    return _decode(result.stdout.partition(b"\0")[0])
 
 
 def _parent_repository(cwd: Path, remote: str) -> str | None:
@@ -278,14 +305,10 @@ def pull_request_state(cwd: Path, url: str) -> str | None:
 
 
 def remote_host(url: str) -> str | None:
-    """The host of a Git remote URL (https, ssh, or scp-like `git@host:path`); None for a path
-    or a URL without a host."""
-    if "://" in url:
-        return urllib.parse.urlsplit(url).hostname
-    if os.name == "nt" and re.match(r"^[A-Za-z]:[\\/]", url):
-        return None  # a drive path there; elsewhere git reads `C:/…` as host `C`, as here
-    match = re.match(r"^(?:[^@/]+@)?([^:/]+):", url)
-    return match.group(1) if match else None
+    """The host of a Git remote URL (https, ssh, or scp-like `git@host:path`), lowercased; None
+    for a path, a URL without a host or a malformed or ambiguous remote (`maity.repourl.host`,
+    which also has the Windows drive-path rule)."""
+    return repourl.host(url)
 
 
 def _forge_unknown(cwd: Path, remote: str | None) -> str | None:
@@ -647,20 +670,17 @@ def mismatches(facts: Facts, outside: bool = False) -> list[str]:
 
 
 def repository_key(value: str) -> tuple[str, str]:
-    """Compare HTTPS, SSH and scp-style remotes without treating forks as upstreams."""
-    value = value.strip()
-    if "://" in value:
-        parsed = urllib.parse.urlsplit(value)
-        host, path = (parsed.hostname or "").lower(), parsed.path
-    else:
-        host, sep, path = value.partition(":")
-        if not sep:
-            host, _, path = value.partition("/")
-        host = host.rpartition("@")[2].lower()
-    path = path.strip("/")
-    if path.endswith(".git"):
-        path = path[:-4].rstrip("/")
-    return host, path
+    """`(host[:port], path)` of a Git remote, read by its transport as git reads it
+    (`maity.repourl.remote`): the user dropped, the port kept, so a fork and an upstream, and
+    the same path on another port, are different repositories; in the scp form the digits
+    after the colon are path, not a port. A value naming no repository (a local path, a bare
+    `host/path`, a malformed or ambiguous remote, whitespace around it included) gives
+    `("", value)` with the raw value, equal to no other value."""
+    repo = repourl.remote(value)
+    if repo is None:
+        return "", value
+    where, _, path = repourl.key(repo).partition("/")
+    return where, path
 
 
 def repository_mismatch(cwd: Path, expected: str) -> str | None:
@@ -671,8 +691,8 @@ def repository_mismatch(cwd: Path, expected: str) -> str | None:
     """
     try:
         for name in ("upstream", "origin"):
-            actual = _git(cwd, "remote", "get-url", name)
-            if actual:
+            actual = _git_value(cwd, "remote", "get-url", name)
+            if actual is not None:  # an empty or whitespace-only remote names no repository
                 return name if repository_key(actual) != repository_key(expected) else None
     except (FactsError, ValueError):
         pass

@@ -18,7 +18,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
-from urllib.parse import unquote_to_bytes
+from urllib.parse import unquote, unquote_to_bytes
 
 from sqlalchemy import Engine
 from sqlalchemy.exc import InterfaceError, OperationalError
@@ -171,6 +171,50 @@ class HubMiddleware:
         # Decided before anything is logged: the log masks every path there (§1.1).
         on_join_host = join_host.is_join_host(scope, self.settings)
         scope["state"]["on_join_host"] = on_join_host
+        # HSTS only on an answer that went out over TLS (§2.5): a plain-HTTP hub at home never
+        # tells a browser to insist on a TLS it does not have.
+        hsts = (
+            f"max-age={self.settings.hsts_max_age}".encode()
+            if origin.tls and self.settings.hsts_max_age
+            else None
+        )
+
+        async def refusing() -> Send:
+            """The `send` of a refusal answered before the decoded path is read: every header
+            of §1.1 that needs no path (`Maity-Server-Time`, `no-store`, `nosniff`, HSTS), and
+            `Maity-Web-Version` when the raw path, decoded as the server decodes it into `path`,
+            is under `/api/v1/` (`_header_path`); without a raw path there is none to tell it
+            by. Only this header is chosen from it: nothing is signed or routed by it."""
+            raw = scope.get("raw_path")
+            sent = _header_path(raw) if isinstance(raw, bytes) and raw else None
+            web = None if sent is None else await self._web_version(scope, sent, on_join_host)
+            return _noting_refusal(_with_headers(send, hsts=hsts, web=web), scope["state"])
+
+        raw_query: bytes = scope.get("query_string", b"")
+        # The query is matched raw and percent-decoded (§2.2): `mty1%2E…` too. It needs no
+        # body and no path, so it answers before every other answer here (a missing raw path,
+        # a maintenance window, a route limit, the forge webhook, an unknown path, a body over
+        # its cap): a credential leaked in the query is revoked whoever sends it, wherever to.
+        # The body is not read.
+        in_query = credentials.find_all(raw_query) + credentials.find_all(
+            unquote_to_bytes(raw_query)
+        )
+        if in_query:
+            await self._leaked(in_query, scope, receive, await refusing())
+            return
+
+        try:
+            caller.raw_path_of(scope)
+        except ApiError as error:
+            # A server that passes no request path as sent: no request is served from the decoded
+            # one (§2.2, `caller.raw_path_of`), which is read only after this. The body is not read.
+            log.error("refused %s: %s", scope.get("method"), error.message)
+            await error_response(error.status, error.code, error.message)(
+                scope, receive, await refusing()
+            )
+            _access(scope, error.status)
+            return
+
         path = scope.get("path", "")
         public: bytes | None = None
         if on_join_host and scope.get("method") in ("GET", "HEAD") and path == join_host.ICON_PATH:
@@ -190,44 +234,10 @@ class HubMiddleware:
                 # A public page may be cached; only the stored page's answer asks for it, the
                 # app shell of the same address stays `no-cache` (§16.9).
                 public = b"public, max-age=60"
-        # HSTS only on an answer that went out over TLS (§2.5): a plain-HTTP hub at home never
-        # tells a browser to insist on a TLS it does not have.
-        hsts = (
-            f"max-age={self.settings.hsts_max_age}".encode()
-            if origin.tls and self.settings.hsts_max_age
-            else None
-        )
-        # Every API answer (§1.1); on the join host only the exchange, which answers as
-        # `POST /api/v1/join/{token}` does, never the redirects and `404`s there.
-        if (
-            join_host.TOKEN_PATH.match(path) is not None and scope.get("method") == "POST"
-            if on_join_host
-            else path.startswith("/api/v1/")
-        ):
-            kept = shell.kept_web_version(self.settings.web_dir)
-            # The walk over the files reads the disk: off the event loop.
-            web = (
-                await run_in_threadpool(shell.web_version, self.settings.web_dir)
-                if kept is shell.STALE
-                else kept if isinstance(kept, str) else None
-            )
-        else:
-            web = None
+        web = await self._web_version(scope, path, on_join_host)
         send = _noting_refusal(
             _with_headers(send, public=public, hsts=hsts, web=web), scope["state"]
         )
-
-        raw_query: bytes = scope.get("query_string", b"")
-        # The query is matched raw and percent-decoded (§2.2): `mty1%2E…` too. It needs no
-        # body, so it answers before every other answer here (a maintenance window, a route
-        # limit, the forge webhook, an unknown path, a body over its cap): a credential leaked
-        # in the query is revoked whoever sends it, wherever to. The body is not read.
-        in_query = credentials.find_all(raw_query) + credentials.find_all(
-            unquote_to_bytes(raw_query)
-        )
-        if in_query:
-            await self._leaked(in_query, scope, receive, send)
-            return
 
         if await self._maintenance_refused(scope, receive, send, path):
             return
@@ -347,28 +357,32 @@ class HubMiddleware:
         finally:
             _access(scope, status)
 
+    async def _web_version(self, scope: Scope, path: str, on_join_host: bool) -> str | None:
+        """The `Maity-Web-Version` of an answer to `path` (§1.1): every API answer; on the join
+        host only the exchange, which answers as `POST /api/v1/join/{token}` does, never the
+        redirects and `404`s there. None for any other path, or a hub without a dashboard."""
+        if not (
+            join_host.TOKEN_PATH.match(path) is not None and scope.get("method") == "POST"
+            if on_join_host
+            else path.startswith("/api/v1/")
+        ):
+            return None
+        kept = shell.kept_web_version(self.settings.web_dir)
+        if kept is shell.STALE:
+            # The walk over the files reads the disk: off the event loop.
+            return await run_in_threadpool(shell.web_version, self.settings.web_dir)
+        return kept if isinstance(kept, str) else None
+
     async def _precheck(self, scope: Scope) -> Response | None:
         """The refusal for a caller whom no body could authenticate (`caller.precheck`), or
         None. When the database cannot answer, None: the call fails as any other does."""
-        request = Request(scope)
-        facts = caller.RequestFacts(
-            method=scope.get("method", ""),
-            raw_path=scope.get("raw_path") or scope.get("path", "").encode(),
-            path=scope.get("path", ""),
-            raw_query=scope.get("query_string", b""),
-            headers={k.lower(): v for k, v in request.headers.items()},
-            cookies=dict(request.cookies),
-            body=b"",
-            origin=scope["state"]["origin"],
-            allow_plain_http=self.settings.allow_plain_http,
-            cli_install=self.settings.cli_install,
-        )
-
-        def run() -> None:
-            with self.engine.begin() as conn:
-                caller.precheck(conn, facts)
-
         try:
+            facts = caller.RequestFacts.from_scope(scope, self.settings)  # no body read yet
+
+            def run() -> None:
+                with self.engine.begin() as conn:
+                    caller.precheck(conn, facts)
+
             await run_in_threadpool(retrying, run)
         except ApiError as error:
             return error_response(
@@ -477,7 +491,10 @@ def _access(scope: Scope, status: int) -> None:
     ms = round((time.monotonic() - began) * 1000) if began is not None else 0
     route = request_stats.route_of(scope)
     held = scope.get("state", {}).get("held", False)  # set by `deps.wait_of`
-    request_stats.WINDOW.record(status, ms, str(scope.get("method")), "" if held else route)
+    refusal = _refusal_of(scope, status)
+    request_stats.WINDOW.record(
+        status, ms, str(scope.get("method")), "" if held else route, refusal
+    )
     access.info(
         "%s %s %s ms=%d route=%s%s",
         scope.get("method"),
@@ -485,34 +502,69 @@ def _access(scope: Scope, status: int) -> None:
         status,
         ms,
         route,
-        _refusal_tail(scope, status),
+        _refusal_text(refusal),
     )
 
 
 # What a refusal adds to its request log line (§1.1): its code, and its `details.reason` or
 # `details.scope`, so a refused call can be told apart in the log. Only short code tokens are
-# written; anything else is `?`, so a reason that carries text never reaches the log.
+# written; anything else is `?`. The one reason a person writes is a `credential_revoked`
+# one (a revoking human's note): it is logged only where the emitter vouched that the hub
+# revoked (`ApiError.log_reason`, in the request's state), else `?`, whatever its spelling.
 _LOG_TOKEN = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,63}")
+# The code whose `details.reason` is stored text a person may have written.
+_HUMAN_REASON_CODE = "credential_revoked"
 # An error envelope is small; a larger body is not read for the log.
 _REFUSAL_BODY_MAX = 16 * 1024
 
 
-def _refusal_tail(scope: Scope, status: int) -> str:
-    """` error=<code>` with ` reason=<r>` and ` scope=<s>` for a 403, and for another 4xx that
-    names a reason or a scope; "" for anything else."""
+def _refusal_of(scope: Scope, status: int) -> tuple[str, str, str] | None:
+    """The code, reason and scope of a refused call as log tokens (`""` for a reason or scope
+    the answer does not name), or None for an answer that adds nothing to its log line: a 401,
+    403 or 429 always names its code (`?` when no code was seen), any other 4xx only when it
+    names a reason or a scope, and no other status anything."""
     if not 400 <= status < 500:
-        return ""
+        return None
     refusal = scope.get("state", {}).get("refusal")
+    always = status in request_stats.REFUSED
     if not refusal:
+        return ("?", "", "") if always else None
+    reason = _log_reason(scope, refusal) if "reason" in refusal else ""
+    scoped = _log_token(refusal["scope"]) if "scope" in refusal else ""
+    if not always and not (reason or scoped):
+        return None
+    return _log_token(refusal["code"]), reason, scoped
+
+
+def _refusal_tail(scope: Scope, status: int) -> str:
+    """The tail of a refused call's request log line (`_refusal_of`, `_refusal_text`)."""
+    return _refusal_text(_refusal_of(scope, status))
+
+
+def _refusal_text(refusal: tuple[str, str, str] | None) -> str:
+    """` error=<code>` with ` reason=<r>` and ` scope=<s>` where the answer names them; "" for
+    no refusal."""
+    if refusal is None:
         return ""
-    named = [f" {key}={_log_token(refusal[key])}" for key in ("reason", "scope") if key in refusal]
-    if status != 403 and not named:
-        return ""
-    return f" error={_log_token(refusal['code'])}" + "".join(named)
+    code, reason, scope = refusal
+    return (
+        f" error={code}"
+        + (f" reason={reason}" if reason else "")
+        + (f" scope={scope}" if scope else "")
+    )
 
 
 def _log_token(value: object) -> str:
     return value if isinstance(value, str) and _LOG_TOKEN.fullmatch(value) else "?"
+
+
+def _log_reason(scope: Scope, refusal: dict[str, Any]) -> str:
+    """The reason of a refusal for the log: its `details.reason` as a token, but for a
+    `credential_revoked` the hub's own word the emitter vouched for (`state["log_reason"]`),
+    else `?`: the answer's reason may be a revoking human's text, and nothing in it tells."""
+    if refusal.get("code") != _HUMAN_REASON_CODE:
+        return _log_token(refusal["reason"])
+    return _log_token(scope.get("state", {}).get("log_reason", "?"))
 
 
 def _noting_refusal(send: Send, state: dict[str, Any]) -> Send:
@@ -580,6 +632,15 @@ def _content_length(scope: Scope) -> int | None:
             except ValueError:
                 return None
     return None
+
+
+def _header_path(raw_path: bytes) -> str:
+    """`raw_path` decoded as uvicorn decodes it into `scope["path"]` (`unquote` of the ASCII
+    text, `protocols/http/h11_impl.py` and `httptools_impl.py`), so an early refusal chooses
+    `Maity-Web-Version` on the same path an ordinary answer does: `/%61pi/v1/…` is under
+    `/api/v1/`. A byte outside ASCII, which uvicorn never passes, is read as Latin-1 instead of
+    failing; `unquote` replaces what is not UTF-8. For that header only."""
+    return unquote(raw_path.decode("latin-1"))
 
 
 def _unrouted(scope: Scope) -> bool:

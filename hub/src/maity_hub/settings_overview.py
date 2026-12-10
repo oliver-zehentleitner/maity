@@ -204,6 +204,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_KTW_SKILL_GUIDE", "agents", KTW_SKILL_GUIDE),
     # limits
     Entry("MAITY_MAX_AGENTS_PER_HUMAN", "limits", _limit("max_agents_per_human"), admin=LIMITS),
+    Entry(
+        "MAITY_MAX_INSTANCES_PER_HUMAN",
+        "limits",
+        _limit(limits.INSTANCES_PER_HUMAN),
+        admin=LIMITS,
+    ),
     Entry("MAITY_MAX_ORGS_PER_HUMAN", "limits", _limit("max_orgs_per_human"), admin=LIMITS),
     Entry("MAITY_MAX_PROJECTS_PER_OWNER", "limits", _limit("max_projects_per_owner"), admin=LIMITS),
     Entry("MAITY_MAX_ALIASES", "limits", _limit(limits.ALIASES), admin=LIMITS),
@@ -242,6 +248,7 @@ ENTRIES: tuple[Entry, ...] = (
     # forge: the token, the App's client id and secret and its private key are secret
     Entry("MAITY_FORGE_GITHUB_TOKEN", "forge", secret=True, as_written=True),
     Entry("MAITY_FORGE_INSTANCE_NAMESPACES", "forge"),
+    Entry("MAITY_FORGE_HOSTS", "forge"),
     Entry("MAITY_FORGE_GITHUB_APP_ID", "forge"),
     Entry("MAITY_FORGE_GITHUB_APP_SLUG", "forge"),
     Entry("MAITY_FORGE_GITHUB_APP_CLIENT_ID", "forge", secret=True),

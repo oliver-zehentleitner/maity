@@ -65,16 +65,10 @@ window.Maity = window.Maity || {};
     return href ? h("a", { href, rel: "noopener noreferrer", target: "_blank", "data-key": key }, text) : text;
   }
 
-  // A file's page on the forge at the default branch: GitHub and GitLab
-  // only, whose path shapes are known; anything else gets no link.
+  // A file's page on the forge at the default branch (§6.11, js/app.js M.forgePages): GitHub,
+  // GitLab, Gitea and Bitbucket in its two forms; `other` gets no link.
   function contractUrl(repo, path) {
-    const base = repo && safeUrl(repo.url) ? String(repo.url).replace(/\.git$/, "").replace(/\/+$/, "") : null;
-    if (!base || !repo.default_branch) return null;
-    const branch = encodeURIComponent(repo.default_branch);
-    const file = path.split("/").map(encodeURIComponent).join("/");
-    if (repo.forge === "github") return base + "/blob/" + branch + "/" + file;
-    if (repo.forge === "gitlab") return base + "/-/blob/" + branch + "/" + file;
-    return null;
+    return repo && M.forgePages ? M.forgePages.file(repo, repo.default_branch, path) : null;
   }
 
   // A panel's head (the designer's handover, #6484): the heading, quiet

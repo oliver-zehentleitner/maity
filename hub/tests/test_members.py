@@ -97,6 +97,7 @@ def test_the_member_view_has_the_contract_shape(
         "subagents_by",
         "team",  # the team's rulebook and its instances (§6.17, §6.18)
         "instances",
+        "last_delivered",  # agents only, null while none is on record (§6.2)
         "keep_the_why_unconfirmed",  # §6.1: set while the commitment is open
     }
     assert (view["cross_owner"], view["line_consent"]) == (False, False)
@@ -109,6 +110,7 @@ def test_the_member_view_has_the_contract_shape(
     assert set(view["session"]) == {"id", "harness", "model", "client", "started_at", "listening"}
     human = owner.get(f"/projects/maintainer/maity/members/{owner.id}").json()
     assert "owner_id" not in human and "session" not in human and "harness" not in human
+    assert "last_delivered" not in human  # a human's view carries none (§6.2)
 
 
 def test_members_are_listed_humans_first_then_by_handle(
@@ -127,8 +129,12 @@ def test_presence_is_computed_from_the_last_call(
     assert (
         owner.get(f"/projects/maintainer/maity/members/{agent.id}").json()["presence"] == "offline"
     )  # no session
-    agent.resume()
+    # The clock stands still from before the resume, so the last use it stores is `start`
+    # itself: read after it on the real clock, a slow machine's second between the two
+    # turned 179 s into 180 s and more (tsk-y3jwc49858hj).
     start = clock.now()
+    clock.set_source(lambda: start)
+    agent.resume()
     # An instance's last use is written at most once a minute, so its presence counts from
     # the latest call the stored time may stand for, 60 s after it (§2.4, §5.3).
     steps = ((60, "online"), (179, "online"), (181, "away"), (2 * 3600 + 61, "offline"))

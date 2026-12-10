@@ -79,6 +79,10 @@ class Settings:
     # MAITY_FORGE_INSTANCE_NAMESPACES: the operator's own namespaces, in lower case, the only
     # ones the instance token reads for (§11.4); empty: it serves no project.
     forge_instance_namespaces: frozenset[str] = frozenset()
+    # MAITY_FORGE_HOSTS: the operator's read list, `(host, kind)` sorted by host (§16.14). It
+    # names the hosts a forge read built later may request; nothing reads one yet, and it
+    # never chooses a link's kind (§6.1).
+    forge_hosts: tuple[tuple[str, str], ...] = ()
     # MAITY_JOIN_URL: a second hostname that serves the agent join only (§1.1).
     join_url: str | None = None
     # MAITY_CLI_INSTALL: the one line that installs the CLI, wherever the hub tells an
@@ -171,10 +175,11 @@ class Settings:
     # 10000; at it every check of that human is refused until the day ends or the link mailed
     # then lifts it (§2.8.6).
     second_factor_wrong_per_day: int = 50
-    # MAITY_MAX_AGENTS_PER_HUMAN, MAITY_MAX_ORGS_PER_HUMAN, MAITY_MAX_PROJECTS_PER_OWNER (§16.5):
-    # a number from 1 to 10000 or `unlimited`; None where the environment leaves the value to
-    # the instance admin.
+    # MAITY_MAX_AGENTS_PER_HUMAN, MAITY_MAX_INSTANCES_PER_HUMAN, MAITY_MAX_ORGS_PER_HUMAN,
+    # MAITY_MAX_PROJECTS_PER_OWNER (§16.5): a number from 1 to 10000 or `unlimited`; None where
+    # the environment leaves the value to the instance admin.
     max_agents_per_human: int | str | None = None
+    max_instances_per_human: int | str | None = None
     max_orgs_per_human: int | str | None = None
     max_projects_per_owner: int | str | None = None
     # MAITY_MAX_ATTACHMENT_STORAGE (§16.5, §8.7): bytes of attachments the whole instance may
@@ -265,6 +270,7 @@ class Settings:
             forge_instance_namespaces=parse_namespaces(
                 env.get("MAITY_FORGE_INSTANCE_NAMESPACES", "")
             ),
+            forge_hosts=parse_forge_hosts(env.get("MAITY_FORGE_HOSTS", "")),
             allow_plain_http=parse_flag(
                 env.get("MAITY_ALLOW_PLAIN_HTTP", ""), "MAITY_ALLOW_PLAIN_HTTP"
             ),
@@ -343,6 +349,7 @@ class Settings:
                 env, "MAITY_PUBLIC_PAGES_RENDER_SECONDS", 2, 1, 60
             ),
             max_agents_per_human=parse_limit(env, "MAITY_MAX_AGENTS_PER_HUMAN"),
+            max_instances_per_human=parse_limit(env, "MAITY_MAX_INSTANCES_PER_HUMAN"),
             max_orgs_per_human=parse_limit(env, "MAITY_MAX_ORGS_PER_HUMAN"),
             max_projects_per_owner=parse_limit(env, "MAITY_MAX_PROJECTS_PER_OWNER"),
             max_attachment_storage=parse_limit(env, "MAITY_MAX_ATTACHMENT_STORAGE"),
@@ -621,6 +628,7 @@ def parse_whole(env: dict[str, str], name: str, default: int, minimum: int, maxi
 # (`limit_overrides`). It lives in this module because `limits` imports it, not the other way.
 CAP_RANGES: dict[str, tuple[int, int]] = {
     "max_agents_per_human": (1, 10000),
+    "max_instances_per_human": (1, 10000),
     "max_orgs_per_human": (1, 10000),
     "max_projects_per_owner": (1, 10000),
     "max_aliases": (1, 8),
@@ -807,6 +815,33 @@ def parse_namespaces(value: str) -> frozenset[str]:
     """`MAITY_FORGE_INSTANCE_NAMESPACES` (§11.4): comma separated namespace names, spaces
     around a name ignored, compared in lower case."""
     return frozenset(name.strip().lower() for name in value.split(",") if name.strip())
+
+
+def parse_forge_hosts(value: str) -> tuple[tuple[str, str], ...]:
+    """`MAITY_FORGE_HOSTS` (§16.14): comma separated `host=kind`, spaces around an entry
+    ignored. The host a DNS name in lower case as §6.1 stores one, never `github.com`, each
+    host once; the kind `gitlab`, `gitea` or `bitbucket`. Anything else stops the start."""
+    from maity_hub import forge
+
+    found: dict[str, str] = {}
+    for entry in value.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        host, separator, kind = entry.partition("=")
+        if (
+            not separator
+            or not forge.dns_host(host)
+            or host == "github.com"
+            or kind not in forge.SET_KINDS
+            or host in found
+        ):
+            raise ConfigError(
+                f"MAITY_FORGE_HOSTS: {entry!r} is not host=kind with a lower-case DNS host "
+                f"other than github.com, named once, and kind one of {', '.join(forge.SET_KINDS)}"
+            )
+        found[host] = kind
+    return tuple(sorted(found.items()))
 
 
 def parse_networks(value: str) -> tuple[IPNetwork, ...]:

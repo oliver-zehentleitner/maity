@@ -28,8 +28,8 @@ from maity_hub.auth import (
 from maity_hub.auth import email_links as links
 from maity_hub.auth.caller import (
     SESSION_COOKIE,
+    presented_hash,
     session_alive,
-    session_id_hash,
 )
 from maity_hub.config import Settings
 from maity_hub.deps import engine_of, origin_of, settings_of
@@ -67,11 +67,12 @@ def _enabled(conn: Connection, hub: Settings) -> None:
 def _anonymous(request: Request) -> None:
     anonymous.entry(request)
     presented = request.cookies.get(SESSION_COOKIE)
-    if not presented or not presented.isascii():  # a non-ASCII value names no session
+    id_hash = presented_hash(presented)
+    if id_hash is None:  # absent, empty or non-ASCII: names no session, and no connection
         return
     with engine_of(request).connect() as conn:
         row = conn.execute(
-            select(t.human_session).where(t.human_session.c.id_hash == session_id_hash(presented))
+            select(t.human_session).where(t.human_session.c.id_hash == id_hash)
         ).first()
     if row is not None and row.ended_at is None and session_alive(row, clock.now()):
         given = request.headers.get("x-csrf-token", "")
@@ -130,7 +131,7 @@ def _eligible(conn: Connection, hub: Settings, human_id: str, epoch: int | None 
     ).first()
     if (
         human is None
-        or human.account_status != "active"
+        or human.account_status not in ("active", "pending")  # a pending account too (§2.7.5)
         or human.suspended_at is not None  # no way in for a suspended account (§16.8)
         or row is None
         or row.address_status != "verified"

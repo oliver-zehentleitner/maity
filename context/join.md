@@ -123,6 +123,7 @@ public host only.
 **Revisit when:** the join host should be served by a separate edge or service, or an invitation should be accepted without a session on the public host
 **See:** join.md#an-optional-join-host-answers-only-the-agent-join-everything-else-on-it-goes-to-the-start-page — a749f1eb-f54f-4549-8113-2abee4e2d666 — as of 2026-10-30
 **See:** https://github.com/oliver-zehentleitner/maity — 439a36e9-c05c-4c87-a3d3-1cd2ff5061d7 — as of 2026-12-06
+**See:** https://github.com/oliver-zehentleitner/maity — 84c651b6-afb0-41e2-a852-adbd38386bd9 — as of 2026-11-29
 
 Everything a749f1eb says about the join host still holds for the agent
 join: the join at the root, never a redirect, no cookie, no `/help`,
@@ -133,11 +134,17 @@ does not look the invitation up; the page on the public host answers it.
 An invitation's `url` is built on the join host by default when one is
 configured, with a per-invitation `via` as for join links, and the mail
 carries the same `url`.
+`HEAD` on a path that a `GET` would redirect answers as that `GET` does
+(the same status and `Location`, no body). That covers a project's
+`/<owner>/<slug>…` and every other start-page redirect. A token path
+still answers only `GET` and `POST`; `/i/{token}` still answers only
+`GET`. `HEAD` on either, and any other method on any path, is
+`not_found`.
 
 Since #1118 (9770d666, 2026-11-02) a second address is handed on, so
 a749f1eb's "any other `GET` goes to the start page" no longer holds as
-written: a `GET` of two or more segments whose first is neither a
-reserved word (§16.11) nor `i` or `r`, a project's `/<owner>/<slug>…`,
+written: a `GET` or `HEAD` of two or more segments whose first is
+neither a reserved word (§16.11) nor `i` or `r`, a project's `/<owner>/<slug>…`,
 is a `302` to the same path on the public host, without the query
 (§1.1), but only when the whole path is plain (`PLAIN_PATH` in
 `join_host.py`: letters, digits, `/`, `.`, `_`, `~` and `-`); a path
@@ -147,9 +154,9 @@ public page's address keeps working on the join host; the reason is in
 those redirects: `GET` or `HEAD` on Maity's tab icon
 (`/assets/landing/brand/favicon.svg`, which the join page links) is
 answered from the hub's package bytes as on the public host, and a `GET`
-of the crawler files (`/robots.txt`, `/sitemap.xml`, `/sitemap-<n>.xml`)
-is a `404 not_found`. Every other `GET` is a `302` to the public start
-page, and any other method (`HEAD` elsewhere included) `not_found`.
+or `HEAD` of the crawler files (`/robots.txt`, `/sitemap.xml`,
+`/sitemap-<n>.xml`) is a `404 not_found`. Every other `GET` or `HEAD` is
+a `302` to the public start page.
 
 **Reason:**
 - The maintainer wants one short address for every way into a project,
@@ -356,6 +363,7 @@ rights over the project and its agents (`trust.md`).
 **Revisit when:** the join host is served by an edge other than the chart's Ingress, or the production cluster stops using Traefik
 **See:** join.md#an-optional-join-host-answers-only-the-agent-join-everything-else-on-it-goes-to-the-start-page — a749f1eb-f54f-4549-8113-2abee4e2d666 — as of 2026-10-29
 **See:** https://github.com/oliver-zehentleitner/maity — 439a36e9-c05c-4c87-a3d3-1cd2ff5061d7 — as of 2026-12-06
+**See:** https://github.com/oliver-zehentleitner/maity — 84c651b6-afb0-41e2-a852-adbd38386bd9 — as of 2026-11-29
 
 Until now production answered `join.maity.team` through two Ingresses
 and a Traefik redirect Middleware made with `kubectl`, outside the
@@ -366,8 +374,8 @@ stopgap from before the hub routed the join host itself. Now
 `MAITY_JOIN_URL`, and the hub answers the whole host (the token path is
 the join; an invitation path `/i/{token}` is a 302 to the public
 invitation page; a project path `/<owner>/<slug>…` is a 302 to the same
-path on the public host; the crawler files return 404; any other `GET`
-is a 302 to the public start page; any other method `not_found`). The hand-made objects are deleted first, then the
+path on the public host; the crawler files return 404; any other `GET` or `HEAD`
+is a 302 to the public start page (`HEAD` with no body); any other method `not_found`). The hand-made objects are deleted first, then the
 chart is upgraded with the same image, so a host never has two owners;
 `cert.yaml` carries `join.` in its names for new installs.
 

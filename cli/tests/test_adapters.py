@@ -729,12 +729,12 @@ def test_the_sandboxed_session_prompt_and_git_settings(tmp_path: Path) -> None:
     launch = adapters.launch(ctx)
     spec = json.loads(Path(launch.argv[-1]).read_text())
     assert spec["first"][-1] == adapters.SUPERVISED_PROMPT + SANDBOXED
-    assert spec["env"]["GIT_CONFIG_COUNT"] == "5"
+    assert spec["env"]["GIT_CONFIG_COUNT"] == "6"
     keys = {spec["env"][f"GIT_CONFIG_KEY_{i}"]: spec["env"][f"GIT_CONFIG_VALUE_{i}"]
-            for i in range(5)}  # fmt: skip
+            for i in range(6)}  # fmt: skip
     assert keys == {"core.fsmonitor": "false", "diff.ignoreSubmodules": "all",
-                    "branch.autoSetupMerge": "false", "push.default": "current",
-                    "fetch.recurseSubmodules": "false"}  # fmt: skip
+                    "gc.auto": "0", "branch.autoSetupMerge": "false",
+                    "push.default": "current", "fetch.recurseSubmodules": "false"}  # fmt: skip
     codex = context(tmp_path / "c", harness_id="codex", binary="/usr/bin/codex", sandbox=True)
     assert adapters.launch(codex).argv[-1] == adapters.START_PROMPT + adapters.GIT_PROMPT
 
@@ -753,6 +753,25 @@ def test_without_a_sandbox_the_clone_git_configuration_stands(tmp_path: Path) ->
         got = subprocess.run(["git", "-C", str(clone), "config", "--get", key], env=env,
                              capture_output=True, text=True, check=True)  # fmt: skip
         assert got.stdout.strip() == value
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+def test_the_session_git_runs_no_background_gc(tmp_path: Path, sandbox: bool) -> None:
+    """`gc.auto=0` reaches the session's git through its environment, sandboxed or not, so a
+    commit starts no background gc that the session's end would kill mid-run (gitleftovers,
+    tsk-t21af5gdhsnz). The clone's `.git/config` is left as it was: nothing is written there."""
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", str(clone)], check=True, capture_output=True)
+    before = (clone / ".git" / "config").read_bytes()
+    launched = adapters.launch(context(tmp_path, clone=clone, sandbox=sandbox))
+    env = {**os.environ, **launched.env}
+    got = subprocess.run(["git", "-C", str(clone), "config", "--get", "gc.auto"], env=env,
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    assert got.stdout.strip() == "0"
+    assert (clone / ".git" / "config").read_bytes() == before
+    plain = subprocess.run(["git", "-C", str(clone), "config", "--get", "gc.auto"],
+                           capture_output=True, text=True)  # fmt: skip
+    assert plain.stdout.strip() != "0"  # the control: without the session's env, no such value
 
 
 def test_the_session_git_needs_no_configuration_write(tmp_path: Path) -> None:

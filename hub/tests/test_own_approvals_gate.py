@@ -544,7 +544,10 @@ def test_the_count_reads_the_cards_results_through_their_two_indexes(
 ) -> None:
     """The read is bounded by the card's own results: each query on `event` seeks
     `ix_event_subject` or `ix_event_review_pr`, never scans the project's messages (checked
-    with SQLite's planner on the statements the count runs)."""
+    with SQLite's planner on the statements the count runs). The overview's merges index,
+    which matches this read's `project_id`, `kind` and `subject_type` as well, must not take
+    it: through that one the read walked every task message of the project (hub/context/
+    overview.md)."""
     from sqlalchemy import event as sa_event
 
     card_id = _outsiders_card(owner, make_client, migrated)
@@ -942,6 +945,45 @@ def test_review_result_by_number_counts_only_for_the_card_the_pull_request_names
     _subject_only(flow.agent(make_client, owner, role="reviewer"))
     assert _count(migrated, named) == 1
     assert _count(migrated, other) == 0
+
+
+def test_a_result_tied_to_one_card_does_not_count_for_another_that_names_the_same_pull_request(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A result tied by `task_id` to one card is stored with the pull request it names too
+    (`review_pr`). The read of the results named by their pull request alone takes every row of
+    that pull request and leaves those tied to a card out afterwards, in `_review_approvers`:
+    two cards that both report #7, the result tied to the first, count for the first only,
+    whether or not the forge shows #7 as the second's."""
+    _policy(owner, done_authority="admin")
+    first = _card(owner)
+    _reported(_outside(make_client, migrated, owner), first)
+    second = _card(owner)
+    _reported(_outside(make_client, migrated, owner), second)
+    _review(flow.agent(make_client, owner, role="reviewer"), first)
+    assert _count(migrated, first) == 1
+    assert _count(migrated, second) == 0  # no forge read of #7 yet
+    _forge_names(migrated, 7, second)
+    assert _count(migrated, second) == 0  # the forge names the second: still not its result
+    assert _count(migrated, first) == 1
+
+
+def test_results_tied_to_a_card_and_named_by_the_pull_request_alone_count_each_for_its_own(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The mixed case on #7: a result tied to the first card and one that names #7 alone, the
+    forge showing #7 as the second card's. The second counts the pull request's own result and
+    not the first's; the first counts its own result and not the one by number."""
+    _policy(owner, done_authority="admin")
+    first = _card(owner)
+    _reported(_outside(make_client, migrated, owner), first)
+    second = _card(owner)
+    _reported(_outside(make_client, migrated, owner), second)
+    _forge_names(migrated, 7, second)
+    _review(flow.agent(make_client, owner, role="reviewer"), first)
+    _subject_only(flow.agent(make_client, owner, role="reviewer"))
+    assert _count(migrated, second) == 1
+    assert _count(migrated, first) == 1
 
 
 def test_review_result_by_number_counts_nothing_without_the_forges_tie(

@@ -604,6 +604,7 @@ def _decline(conn: Connection, request: Any, reason: str) -> None:
                 group_chats.remove(conn, chat, membership, request.to_human, reason, None)
 
 
+@chat_access_history.flushes
 def settle(conn: Connection, s: proposals.Settlement) -> None:
     """The owner's answer (§9.6): an allow reply writes one entry per ticked agent, `no` lets
     the waiting agents leave, `block` writes a deny entry. Then each chat of the owner's agents

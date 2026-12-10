@@ -144,6 +144,26 @@ def test_the_fields_are_checked(admin: flow.Human, now: Clock) -> None:
     assert gone.json()["error"]["code"] == "maintenance_running"
 
 
+def test_a_window_outside_the_years_1_to_9999_in_utc_is_out_of_range(
+    admin: flow.Human, now: Clock
+) -> None:
+    """Only the range is checked here (§1.1): what the route took as text before, it still takes."""
+    for body, field in (
+        ({"from": rfc(FROM), "until": "9999-12-31T23:59:59-02:00"}, "until"),
+        ({"from": "0001-01-01T00:00:00+02:00", "until": rfc(UNTIL)}, "from"),
+    ):
+        refused = admin.client.put(
+            "/api/v1/admin/maintenance",
+            json={**body, "text": "DB"},
+            headers={"X-CSRF-Token": admin.csrf},
+        )
+        assert (refused.status_code, refused.json()["error"]["details"]["fields"]) == (
+            400,
+            {field: "out_of_range"},
+        )
+    assert admin.get("/maintenance").json() == {"window": None}
+
+
 def test_a_window_that_does_not_run_yet_starts_at_most_five_minutes_ago(
     admin: flow.Human, now: Clock
 ) -> None:

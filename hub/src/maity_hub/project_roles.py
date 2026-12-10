@@ -14,6 +14,7 @@ from sqlalchemy import Connection, case, select, update
 
 from maity_hub import policy as policy_module
 from maity_hub import tables as t
+from maity_hub.member_agents import open_joins
 from maity_hub.scopes import BASES, ROLES
 
 LIMIT = 12
@@ -152,10 +153,7 @@ def uses(conn: Connection, project: Any, name: str) -> list[str]:
         select(t.join_link.c.id).where(
             t.join_link.c.project_id == project.id,
             t.join_link.c.role == name,
-            t.join_link.c.used_at.is_(None),
-            t.join_link.c.burned_at.is_(None),
-            t.join_link.c.revoked_at.is_(None),
-            t.join_link.c.expires_at > now,
+            *open_joins(now),
         )
     ).first():
         found.append("join")

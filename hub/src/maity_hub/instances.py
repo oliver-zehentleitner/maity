@@ -9,14 +9,24 @@ the instance; a member id alone addresses the team.
 from __future__ import annotations
 
 import re
-from collections.abc import Container, Iterable, Mapping, Sequence
+from collections.abc import Collection, Container, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import Field
-from sqlalchemy import ColumnElement, Connection, Join, Select, and_, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    Join,
+    Select,
+    and_,
+    case,
+    func,
+    select,
+    update,
+)
 
-from maity_hub import cards, clock, commitment, namespace
+from maity_hub import cards, clock, commitment, delivered, namespace
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row, membership
 from maity_hub.auth.caller import Caller
@@ -31,8 +41,9 @@ INSTANCE_PATTERN = re.compile(r"[2-9a-hjkmnp-z]{4,5}")
 BOUND = 1000  # the hub's bound of `max_instances`; its ceiling is in ceilings.py (§6.31)
 
 # What an instance has per project, on its `instance_attachment` row (§6.17): the
-# membership, its dormancy, the handover numbers, its Keep the Why commitment and its pause;
-# and `detached_at`, so a reader of a row can tell an attachment that ended.
+# membership, its dormancy, the handover numbers, its Keep the Why commitment, its pause and
+# its last delivery (§6.2); and `detached_at`, so a reader of a row can tell an attachment that
+# ended.
 ATTACHMENT_COLUMNS = (
     "membership_id",
     "detached_at",
@@ -51,6 +62,8 @@ ATTACHMENT_COLUMNS = (
     "paused_since",
     "paused_by",
     "paused_line",
+    "last_delivered_at",
+    "last_delivered_kind",
 )
 
 
@@ -434,7 +447,7 @@ def views(
         .order_by(t.credential.c.created_at, t.credential.c.id)
     ).all()
     sessions, episodes = _live_sessions_and_episodes(conn, [c.id for c in credentials], list(rows))
-    latest = _latest_sessions(conn, [c.id for c in credentials if c.id not in sessions])
+    latest = latest_sessions(conn, [c.id for c in credentials if c.id not in sessions])
     claims = _claim_counts(conn, list(rows))
     heard = listening.which((s.id for s in sessions.values()), conn)  # one read for all
     found: dict[int, list[dict[str, Any]]] = {m: [] for m in rows}
@@ -476,6 +489,8 @@ def views(
                     else presence(c.last_used_at, session is not None, is_listening)
                 ),
                 "last_seen_at": clock.rfc3339_or_none(c.last_used_at),
+                # This instance's own, in this project: on its attachment (§6.2, §6.17).
+                "last_delivered": delivered.view(c.last_delivered_at, c.last_delivered_kind),
                 "paused": paused_view(c),
                 "dormant": dormant_view(c),
                 "lead": member.lead_instance == c.instance,
@@ -609,17 +624,51 @@ def _claim_counts(conn: Connection, membership_ids: list[int]) -> dict[tuple[int
     return claims
 
 
-def _latest_sessions(conn: Connection, credential_ids: list[str]) -> dict[str, Any]:
-    """Per credential its newest session, for the harness and model of one not open."""
+def latest_sessions_select(credential_ids: Collection[str], *columns: Any) -> Select[Any]:
+    """The sessions of `credential_ids` that started at their credential's latest start, ended
+    or not, with `columns` beside each, ordered so that the *last* row of each credential is
+    its latest session: the one read of "a credential's latest session" (§5.3, §6.17).
+
+    The history of ended sessions grows without bound, so the latest start is found once per
+    credential along `ix_agent_session_credential_started` and joined back; the rows read do
+    not grow with it. Two sessions can start at the same moment (a resume ends the old one and
+    starts the new in one tick); then the live one wins, then the later `last_seen_at`, then
+    the id, so the choice never depends on the random ids alone. A caller may add an outer
+    join for its `columns` (the digest's episodes); `latest_sessions` keeps the last row."""
+    s = t.agent_session
+    latest = (
+        select(s.c.credential_id, func.max(s.c.started_at).label("started_at"))
+        .where(s.c.credential_id.in_(credential_ids))
+        .group_by(s.c.credential_id)
+        .subquery()
+    )
+    return (
+        select(s, *columns)
+        .join(
+            latest,
+            and_(
+                s.c.credential_id == latest.c.credential_id,
+                s.c.started_at == latest.c.started_at,
+            ),
+        )
+        .order_by(
+            s.c.credential_id,
+            case((s.c.live.is_(True), 1), else_=0),
+            s.c.last_seen_at,
+            s.c.id,
+        )
+    )
+
+
+def latest_sessions(conn: Connection, credential_ids: Collection[str]) -> dict[str, Any]:
+    """Per credential its latest session (`latest_sessions_select`), in one read; a credential
+    without a session is absent. The instance view shows the harness and model of one not
+    open from it."""
     if not credential_ids:
         return {}
     latest: dict[str, Any] = {}
-    for s in conn.execute(
-        select(t.agent_session)
-        .where(t.agent_session.c.credential_id.in_(credential_ids))
-        .order_by(t.agent_session.c.started_at.desc(), t.agent_session.c.id.desc())
-    ):
-        latest.setdefault(s.credential_id, s)
+    for row in conn.execute(latest_sessions_select(credential_ids)):
+        latest[row.credential_id] = row  # the last of a tie is the one to keep
     return latest
 
 

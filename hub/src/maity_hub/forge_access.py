@@ -489,18 +489,6 @@ def grants_of(project: Any) -> str:
     return grants
 
 
-def is_confirmer(caller: Any, project: Any) -> bool:
-    """Whether the caller is the human named in the project's `confirmed_by` (§11.4), who gets
-    the specific reason of a link on a forge organisation that serves nothing: that human
-    themselves, never one of their agents, a bridge or a proxy acting for them."""
-    return (
-        getattr(caller, "kind", None) == "human"
-        and bool(project.repository_owner_confirmed)
-        and project.repository_confirmed_by is not None
-        and getattr(caller, "principal_id", None) == project.repository_confirmed_by
-    )
-
-
 def org_link_serves_nothing(conn: Connection, project: Any) -> bool:
     """Whether the grants that count for the project (§11.4: the confirming owner's, the
     namespace owner's for a project of a human) hold a link on a forge organisation that serves

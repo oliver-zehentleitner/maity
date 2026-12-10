@@ -530,6 +530,31 @@ round named owner and supervisor changes, and a removal ends an address too, and
 wake too few. `reports_to` moves through `members.apply_patch` and a removal today, and tests hold
 both. Nothing changes an agent's owner yet, so `owner_id` holds the rule for when something does.
 
+## A member event's view loses `last_delivered` in `events.emit`, not at each writer
+
+**Id:** eac5360a-915a-4589-a2c0-835e2b198cb2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-y4dvapb4yte2 (the build of docs/api.md §6.2, "Last delivered"); the contract review of PR #2577 (`member_view` builds both the HTTP reads and the event payloads); `maity_hub.delivered.without`, `hub/tests/test_last_delivered.py`
+**Revisit when:** the member events get a view builder of their own, separate from the HTTP reads
+**See:** events.md#member_updated-is-read-by-everyone-and-wakes-the-member-and-the-coordinators — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-10
+**See:** https://github.com/oliver-zehentleitner/maity — 3b9d5cda-fd2f-4ff2-aca5-fe3b73b3bc0a — as of 2026-12-10
+
+`views.member_views` puts `last_delivered` in every agent's member view and in each entry of its
+`instances`. For `member_joined` and `member_updated`, `events.emit` removes the key from a copy of
+the payload, at both levels, before the row is written. The caller's view keeps it, so a member
+`PATCH` still answers as `GET` does (76f27814).
+
+**Reason:** the same view feeds the HTTP reads and about twenty writers of the two kinds. `emit` is
+the one place they all pass, as for the wake tokens above. A writer added later cannot forget it.
+
+**Rejected alternatives:**
+- A flag on `member_views` that only the HTTP readers set: every reader would have to pass it, and
+  a reader that forgot it would lose the field without failing a test.
+- A flag that each event writer sets to leave it out: a new writer that forgot it would write a
+  stale copy into the log.
+
 ## A holder that stops is reported from the three places that stop it and a minute pass, and nothing is released
 
 **Id:** 483be046-dbf5-4c2f-a9d4-cc18dfb09469
@@ -894,6 +919,39 @@ human and message: a redacted latest event has no `value` left, and reading the 
 it would show an older verdict than the one that stands. Keeping the sentence in the row and
 hiding it only on read: a redaction exists to take the text out, and that would leave it in
 the database.
+
+## A redacted event wakes nobody through its payload; the holder of a forwarded request is woken by its `event_redacted` notice
+
+**Id:** 2bce051c-1553-4f65-b081-8beccce17df2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §7 (a forward to a member wakes it), §8.2 (the `request_forwarded` payload), §8.5 (the tombstone and `event_redacted`), §20.8; card tsk-esbgktb5q6v2 and the lead's go for its case 2, 2026-12-07; the test `hub/tests/test_redacted_forward_wake.py`
+**Revisit when:** a redaction comes to keep the payload fields a wake rule reads, an `event_redacted` comes to wake nobody, or the holder of a request is to be woken from the request row rather than from the event
+
+A redaction replaces an event's whole payload with §8.5's tombstone and leaves its kind,
+audience and subject. A wake rule that reads the payload therefore no longer matches the
+redacted event: the `chat_verdict` branch finds no author, and the `request_forwarded`
+branch finds no holder and no `step.action` of `forwarded`. The redaction announces itself
+with an `event_redacted` to the redacted event's own audience, and that notice is read by
+the generic audience rule, which does not look at the payload.
+
+For a forward of a decision request to a member this was settled by a test, with the
+holder (an admin agent) not having read past the forward, and for both redaction paths: the
+event's own redaction (§8.5) and the redaction of the jour fixe proposal that filed the
+request (§20.8). The holder's wait does not deliver the tombstoned forward, and it
+delivers the forward's `event_redacted` notice, so the holder is woken. Its resume from the
+same place lists the tombstoned forward and the notice, and the request is in the resume's
+`requests.to_answer` and in the inbox (`GET …/requests?to=me`). An unredacted forward to
+the same holder is in its wait as `request_forwarded`. The test
+`hub/tests/test_redacted_forward_wake.py` pins this; the hub is unchanged.
+
+**Reason:** the holder is woken and finds the request where it answers requests, so
+nothing is lost by the tombstone.
+
+**Rejected alternative:** waking the holder from the request row when the forward is
+redacted (case 1 of the card, had the test shown that the holder is not woken at all). Not
+needed: the test shows the holder is woken by the `event_redacted` notice.
 
 ## A long-poll ends with its credential or session: at once in the process that ended it, at the next pass elsewhere, the check inside the look
 

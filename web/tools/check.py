@@ -61,6 +61,7 @@ What is checked:
 - all text files: no tabs, no trailing whitespace, final newline.
 """
 
+import ast
 import fnmatch
 import glob
 import hashlib
@@ -1021,7 +1022,7 @@ def load_catalog(path):
 # directive, product names, the brand in a page title, keys as a browser names them.
 NOT_PROSE = {"use strict", " · Maity", "Codex", "Antigravity", "Hermes", "Kimi Code", "Cline", "Claude Code", "OpenCode",
              "⌘+Enter", "Ctrl+Enter", "Strg+Enter", "Control+Enter Meta+Enter",
-             "Maity", "GitHub", "GitLab", "Gitea", "HTTP ", "SHA-256 ", "[U+", "?c=", "XXXX-XXXX-XXXX", "de", "staging",
+             "Maity", "GitHub", "GitLab", "Gitea", "Bitbucket", "HTTP ", "SHA-256 ", "[U+", "?c=", "XXXX-XXXX-XXXX", "de", "staging",
              "badge ok", "reply primary", "nofollow ugc",
              # The maintainer's name in the product line, never translated (docs/api.md §16.13).
              "Oliver Zehentleitner",
@@ -1942,6 +1943,351 @@ def check_step_up():
                         "%s %s asks for the second factor: send it through M.stepUp.run" % (verb, hits[0][0]))
 
 
+HUB_SRC_FILES = {
+    "paths": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "paths.py"),
+    "namespace": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "namespace.py"),
+    "scopes": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "scopes.py"),
+    "admin_agents": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "admin_agents.py"),
+    "middleware": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "middleware.py"),
+    "projects": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "routes", "projects.py"),
+}
+
+
+def _hub_assignments(path):
+    """The module-level `NAME = ...` (or `NAME: type = ...`) of a hub source file, by name, as
+    syntax trees."""
+    tree = ast.parse(read(path), filename=path)
+    found = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            found[node.targets[0].id] = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            found[node.target.id] = node.value
+    return found
+
+
+def _hub_value(node, names):
+    """A literal of strings the hub writes its lists in: a str, a tuple, a set or
+    `frozenset({...})` of them, `*NAME` of another such list (a declaration in `names`, or a list
+    already read and handed in there), and a dict of them; None for anything else, so a list
+    written another way is a finding, never a silent pass."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "frozenset" and len(node.args) == 1:
+        return _hub_value(node.args[0], names)
+    if isinstance(node, ast.Name) and node.id in names:
+        known = names[node.id]
+        return list(known) if isinstance(known, list) else _hub_value(known, names)
+    if isinstance(node, (ast.Tuple, ast.Set, ast.List)):
+        out = []
+        for element in node.elts:
+            if isinstance(element, ast.Starred):
+                inner = _hub_value(element.value, names)
+                if not isinstance(inner, list):
+                    return None
+                out.extend(inner)
+            else:
+                value = _hub_value(element, names)
+                if not isinstance(value, str):
+                    return None
+                out.append(value)
+        return out
+    if isinstance(node, ast.Dict):
+        out = {}
+        for key, value in zip(node.keys, node.values):
+            k, v = _hub_value(key, names), _hub_value(value, names)
+            if not isinstance(k, str) or not isinstance(v, list):
+                return None
+            out[k] = v
+        return out
+    return None
+
+
+def _excluded_roles(node):
+    """The roles `tuple(role for role in ROLES if role not in (...))` leaves out, read from its
+    syntax tree, so a line break or a space anywhere in it changes nothing; None for any other
+    form of WORK_ROLES."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "tuple"
+            and len(node.args) == 1 and isinstance(node.args[0], ast.GeneratorExp)):
+        return None
+    gen = node.args[0]
+    if len(gen.generators) != 1:
+        return None
+    comp = gen.generators[0]
+    if not (isinstance(gen.elt, ast.Name) and isinstance(comp.target, ast.Name) and gen.elt.id == comp.target.id
+            and isinstance(comp.iter, ast.Name) and comp.iter.id == "ROLES" and len(comp.ifs) == 1):
+        return None
+    test = comp.ifs[0]
+    if not (isinstance(test, ast.Compare) and isinstance(test.left, ast.Name) and test.left.id == comp.target.id
+            and len(test.ops) == 1 and isinstance(test.ops[0], ast.NotIn) and len(test.comparators) == 1):
+        return None
+    out = _hub_value(test.comparators[0], {})
+    return out if isinstance(out, list) else None
+
+
+LIST_WORD = r"[a-z0-9][a-z0-9-]*"  # a word list's entry: a first segment, a slug word, a role
+SCOPE_WORD = r"[a-z0-9][a-z0-9:-]*"  # a scope, `tasks:write`
+POLICY_WORD = r"[a-z][a-z0-9_]*"  # a policy field, `spawn_requests`
+
+
+def _line_at(src, offset):
+    return src.count("\n", 0, offset) + 1
+
+
+def _words(src, start, end, word):
+    """The entries of the list body `src[start:end]` in its canonical form: double-quoted words of
+    `word`, no escape, separated by commas, with free whitespace; no empty slot, no trailing comma,
+    no comment, no other element. (words, None), or (None, (line, sentence)) for the first entry
+    that is not so: the list is then not compared at all."""
+    body = src[start:end]
+    if not body.strip():
+        return [], None
+    found, at = [], start
+    for part in body.split(","):
+        entry = part.strip()
+        where = _line_at(src, at + len(part) - len(part.lstrip()))
+        if not entry:
+            return None, (where, "an empty slot (two commas, or one before the end)")
+        if not re.fullmatch('"' + word + '"', entry):
+            return None, (where, "`%s` is not a double-quoted word of %s" % (" ".join(entry.split())[:60], word))
+        found.append(entry[1:-1])
+        at += len(part) + 1
+    return found, None
+
+
+def _js_declaration(src, name, rest):
+    """The one declaration `  const NAME = <rest>` of a script: a line that starts with it, at
+    the scripts' indentation inside their wrapping function. (match, None); (None, None) when
+    the name is declared nowhere; (None, (line, sentence)) when `const NAME` stands more than once,
+    anywhere (a commented-out copy, a second declaration), or once but not as such a line, so
+    the copy compared is always the one the page runs."""
+    found = list(re.finditer(r"\bconst\s+" + re.escape(name) + r"\b", src))
+    if not found:
+        return None, None
+    if len(found) > 1:
+        return None, (_line_at(src, found[1].start()), "`const %s` stands %d times (a commented-out copy "
+                      "counts): keep the one declaration" % (name, len(found)))
+    m = re.compile(r"^  const " + re.escape(name) + r" = " + rest, re.M).match(src, found[0].start() - 2) \
+        if found[0].start() >= 2 else None
+    if not m:
+        return None, (_line_at(src, found[0].start()), "`const %s` is not a line `  const %s = ...` of its own "
+                      "in the form tools/check.py check_hub_lists reads" % (name, name))
+    return m, None
+
+
+def _js_list(src, name, word=LIST_WORD):
+    """`const NAME = [ ... ];` of a script in the canonical form of `_words` (literal canonical
+    lists only, no parser): (words, line, None), or (None, line, (line, sentence)) when it is not
+    canonical, not closed or not the one declaration (`_js_declaration`); (None, 1, None) when the
+    script has no such list."""
+    m, problem = _js_declaration(src, name, r"\[")
+    if problem:
+        return None, problem[0], problem
+    if not m:
+        return None, 1, None
+    line = _line_at(src, m.start())
+    end = src.find("];", m.end())
+    if end < 0 or "[" in src[m.end():end]:
+        return None, line, (line, "the list is not closed by `];` before another list opens")
+    words, problem = _words(src, m.end(), end, word)
+    return words, line, problem
+
+
+# A built-in role in api.js's BUILTIN_ROLES, line by line: `{`, `name: "<word>",` first, any
+# `description: "<text>",` or `guide: "<text>",` (not compared), `scopes: [...],` last, `},`.
+_ROLE_OPEN, _ROLE_CLOSE, _ROLES_END = "    {", "    },", "  ];"
+_ROLE_NAME = re.compile(r'      name: "(' + LIST_WORD + ')",')
+_ROLE_TEXT = re.compile(r'      (?:description|guide): "(?:[^"\\]|\\.)*",')
+_ROLE_SCOPES_LINE = re.compile(r"      scopes: \[(.*)\],")
+
+
+def _js_builtin_roles(src):
+    """`const BUILTIN_ROLES = [...]` in its canonical layout (`_ROLE_*`), one role per object and
+    one key per line: {role: scopes}, the line, and the problems as (line, sentence), a role
+    listed twice among them. Any other line (a spread, a call, a key missing or out of place,
+    the list left open) is a problem, never skipped; with a problem nothing is compared."""
+    m, problem = _js_declaration(src, "BUILTIN_ROLES", r"\[\n")
+    if problem:
+        return None, problem[0], [problem]
+    if not m:
+        return None, 1, []
+    line = _line_at(src, m.start())
+    roles, problems, role, have_scopes = {}, [], None, False
+    at = m.end()
+    while True:
+        end = src.find("\n", at)
+        if end < 0:
+            problems.append((_line_at(src, at), "the list is not closed by `  ];`"))
+            break
+        text, here = src[at:end], _line_at(src, at)
+        at = end + 1
+        if text == _ROLES_END and role is None:
+            break
+        if text == _ROLE_OPEN and role is None:
+            role, have_scopes = "", False
+            continue
+        if role is None:
+            problems.append((here, "`%s` is not `    {` or the list's `  ];`" % text.strip()[:60]))
+            continue
+        name = _ROLE_NAME.fullmatch(text)
+        scopes = _ROLE_SCOPES_LINE.fullmatch(text)
+        if role == "" and name:
+            role = name.group(1)
+            if role in roles:
+                problems.append((here, "role %s listed twice" % role))
+        elif role == "":
+            problems.append((here, "a role's first line is not `name: \"<word>\",`"))
+            role = "?"
+        elif name:
+            # A second `name:` in one object: the page reads the last, this check the first.
+            problems.append((here, "role %s has a second `name:` (%s)" % (role, name.group(1))))
+        elif scopes and not have_scopes:
+            words, problem = _words(src, at - len(text) - 1 + text.index("[") + 1, at - 3, SCOPE_WORD)
+            if problem:
+                problems.append(problem)
+            elif role not in roles and role != "?":
+                roles[role] = set(words)
+            have_scopes = True
+        elif text == _ROLE_CLOSE:
+            if not have_scopes:
+                problems.append((here, "role %s has no `scopes: [...],` as its last line" % role))
+            role = None
+        elif have_scopes or not _ROLE_TEXT.fullmatch(text):
+            problems.append((here, "`%s` is not a role's `description:` or `guide: \"<text>\",` before its scopes"
+                             % text.strip()[:60]))
+    return roles, line, problems
+
+
+def check_hub_lists():
+    """The word lists js/api.js (the fixture hub) and js/app.js copy from the hub are the hub's
+    (tsk-808exssdj9wt): the reserved first segments (paths.RESERVED_FIRST), the slug words
+    (namespace.ROUTE_WORDS and paths.PROJECT_VIEWS), the built-in roles and their scopes
+    (scopes._ROLE_SCOPES), the scopes trust owner and admin add and those only a human holds
+    (scopes.GOVERNANCE, scopes.HUMAN_ONLY), the roles an admin agent gives (admin_agents.AGENT_ROLES), the policy
+    fields no agent changes in a project PATCH (routes/projects.HUMANS_ONLY_POLICY) and the paths
+    a maintenance window lets through (middleware.MAINTENANCE_OPEN). Read as text from hub/src,
+    so this stays on the standard library; compared as sets, so the order is the copy's own.
+
+    Literal canonical lists only: the JavaScript copies are read in one written form
+    (`_js_list`, `_js_builtin_roles`), and anything else in them is a finding, never parsed; the
+    hub's lists are read from their syntax trees as literals (`_hub_value`), and
+    MAINTENANCE_OPEN as `re.compile` of one string, compared as text."""
+    api = os.path.join(ROOT, "js", "api.js")
+    app = os.path.join(ROOT, "js", "app.js")
+    api_src, app_src = read(api), read(app)
+    hub = {name: _hub_assignments(path) for name, path in HUB_SRC_FILES.items()}
+
+    def hub_list(module, name, names=None):
+        """The hub's list `name`, or None after a finding at its declaration's line (line 1 of
+        the file when there is no such declaration)."""
+        node = hub[module].get(name)
+        if node is None:
+            finding(HUB_SRC_FILES[module], 1, "no module-level `%s = ...` in this file for tools/check.py "
+                    "check_hub_lists to read" % name)
+            return None
+        value = _hub_value(node, dict(hub[module], **(names or {})))
+        if not isinstance(value, (list, dict)):
+            finding(HUB_SRC_FILES[module], node.lineno, "%s is not a literal list of strings tools/check.py "
+                    "check_hub_lists reads (strings, tuples, sets, frozenset({...}), *NAME, a dict of them)" % name)
+            return None
+        return value
+
+    def compare(path, src, name, want, source, word=LIST_WORD):
+        have, line, problem = _js_list(src, name, word)
+        if problem:
+            finding(path, problem[0], "%s is not in the canonical form tools/check.py check_hub_lists reads: %s"
+                    % (name, problem[1]))
+            return
+        if have is None:
+            finding(path, 1, "no `const %s = [...]` to compare with %s" % (name, source))
+            return
+        extra, missing = set(have) - set(want), set(want) - set(have)
+        if extra or missing:
+            finding(path, line, "%s differs from %s: has %s the hub does not, lacks %s"
+                    % (name, source, sorted(extra) or "nothing", sorted(missing) or "nothing"))
+
+    reserved = hub_list("paths", "RESERVED_FIRST")
+    if reserved is not None:
+        compare(app, app_src, "OWN_WORDS", reserved, "hub/src/maity_hub/paths.py RESERVED_FIRST")
+        compare(api, api_src, "ORG_RESERVED", reserved, "hub/src/maity_hub/paths.py RESERVED_FIRST")
+    floor, views = hub_list("namespace", "ROUTE_WORDS"), hub_list("paths", "PROJECT_VIEWS")
+    if floor is not None and views is not None:
+        compare(api, api_src, "ROUTE_WORDS", set(floor) | set(views),
+                "hub/src/maity_hub/namespace.py ROUTE_WORDS | paths.py PROJECT_VIEWS")
+    role_scopes = hub_list("scopes", "_ROLE_SCOPES")
+    if role_scopes is not None:
+        compare(api, api_src, "HUB_ROLES", list(role_scopes), "hub/src/maity_hub/scopes.py _ROLE_SCOPES")
+        # admin_agents.AGENT_ROLES = (*WORK_ROLES, "ops"); WORK_ROLES = the roles but the ones
+        # scopes.py leaves out. Both read from the files' syntax trees, never restated here.
+        work_node = hub["scopes"].get("WORK_ROLES")
+        excluded = _excluded_roles(work_node) if work_node is not None else None
+        if excluded is None:
+            finding(HUB_SRC_FILES["scopes"], work_node.lineno if work_node is not None else 1,
+                    "WORK_ROLES is not `tuple(role for role in ROLES if role not in (...))`, the form tools/check.py "
+                    "check_hub_lists reads")
+        else:
+            work = [r for r in role_scopes if r not in excluded]
+            agent_roles = hub_list("admin_agents", "AGENT_ROLES", {"WORK_ROLES": work})
+            if agent_roles is not None:
+                compare(api, api_src, "AGENT_ROLES", agent_roles, "hub/src/maity_hub/admin_agents.py AGENT_ROLES")
+        listed, line, problems = _js_builtin_roles(api_src)
+        for at, text in problems:
+            finding(api, at, "BUILTIN_ROLES is not in the canonical form tools/check.py check_hub_lists reads: %s" % text)
+        if listed is None and not problems:  # a declaration that is not canonical is said above, once
+            finding(api, 1, "no `const BUILTIN_ROLES = [...]` to compare with hub/src/maity_hub/scopes.py _ROLE_SCOPES")
+        elif not problems:
+            if set(listed) != set(role_scopes):
+                finding(api, line, "BUILTIN_ROLES names %s, the hub's _ROLE_SCOPES %s" % (sorted(listed), sorted(role_scopes)))
+            for role in sorted(set(listed) & set(role_scopes)):
+                if listed[role] != set(role_scopes[role]):
+                    finding(api, line, "BUILTIN_ROLES %s has the scopes %s, the hub's _ROLE_SCOPES %s"
+                            % (role, sorted(listed[role]), sorted(role_scopes[role])))
+    # What trust owner and admin add, and what only a human holds: the fixture's scopeIn grants by them.
+    for name in ("GOVERNANCE", "HUMAN_ONLY"):
+        scopes = hub_list("scopes", name)
+        if scopes is not None:
+            compare(api, api_src, name, scopes, "hub/src/maity_hub/scopes.py " + name, SCOPE_WORD)
+    # The policy fields no agent changes in a project PATCH: the fixture's _refuse_for_agents reads its copy.
+    policy = hub_list("projects", "HUMANS_ONLY_POLICY")
+    if policy is not None:
+        compare(api, api_src, "PATCH_HUMANS_ONLY_POLICY", policy,
+                "hub/src/maity_hub/routes/projects.py HUMANS_ONLY_POLICY", POLICY_WORD)
+    # The paths a running window lets through, compared as text. The hub's regex is
+    # `re.compile` of one string and nothing else, holding the two named exceptions at fixed
+    # places: `bootstrap|` right after `health|maintenance|` (the fixture answers GET /bootstrap
+    # before its window check) and the mail page's branch as its whole end (no API route the
+    # fixture serves). Both are taken off there, and the rest is the fixture's text exactly,
+    # whose only escape is `\/`.
+    head, open_, tail = "/api/v1/(", "health|maintenance|", ")|/mail/sign-in/[^/]+"
+    opened = hub["middleware"].get("MAINTENANCE_OPEN")
+    at = opened.lineno if opened is not None else 1
+    compiled = (isinstance(opened, ast.Call) and isinstance(opened.func, ast.Attribute) and opened.func.attr == "compile"
+                and isinstance(opened.func.value, ast.Name) and opened.func.value.id == "re"
+                and len(opened.args) == 1 and not opened.keywords
+                and isinstance(opened.args[0], ast.Constant) and isinstance(opened.args[0].value, str))
+    hub_regex = opened.args[0].value if compiled else None
+    fixture, declared = _js_declaration(api_src, "MAINTENANCE_OPEN", r"/\^\\/\((.*)\)\$/;$")
+    have = fixture.group(1).replace("\\/", "/") if fixture else None
+    if declared:
+        finding(api, declared[0], "MAINTENANCE_OPEN: %s" % declared[1])
+    elif hub_regex is None:
+        finding(HUB_SRC_FILES["middleware"], at, "MAINTENANCE_OPEN is not `re.compile(<one string>)` without flags, "
+                "the form tools/check.py check_hub_lists compares")
+    elif not (hub_regex.startswith(head + open_ + "bootstrap|") and hub_regex.endswith(tail)):
+        finding(HUB_SRC_FILES["middleware"], at, "MAINTENANCE_OPEN is not %s...%s with `bootstrap|` after `%s`: the "
+                "two exceptions tools/check.py check_hub_lists takes off are not where it takes them"
+                % (head, tail, open_))
+    elif have is None or "\\" in have or not have.startswith(open_):
+        finding(api, 1 if not fixture else _line_at(api_src, fixture.start()),
+                "MAINTENANCE_OPEN is not `/^\\/(%s...)$/` with no escape but `\\/`, the form tools/check.py "
+                "check_hub_lists compares" % open_)
+    else:
+        want = open_ + hub_regex[len(head + open_ + "bootstrap|"):-len(tail)]
+        if have != want:
+            finding(api, _line_at(api_src, fixture.start()),
+                    "MAINTENANCE_OPEN is (%s), the hub's middleware.py lets (%s) through (less bootstrap)" % (have, want))
+
+
 def main(argv):
     if "--family" in argv:
         modes = [flag for flag in ("--release", "--write", "--missing") if flag in argv]
@@ -1977,6 +2323,7 @@ def main(argv):
     check_vendor()
     check_whitespace()
     check_step_up()
+    check_hub_lists()
     for f in findings:
         print(f)
     if not node:

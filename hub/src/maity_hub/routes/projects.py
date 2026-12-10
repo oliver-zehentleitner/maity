@@ -62,7 +62,7 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, setting
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
-from maity_hub.models import SLUG_PATTERN, Name, Strict, markdown, title
+from maity_hub.models import OUT_OF_RANGE, SLUG_PATTERN, Name, Strict, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.onboarding import OnboardingIn
 from maity_hub.scopes import OUTSIDE, in_admin_team
@@ -385,6 +385,30 @@ def _restricted_refusal(conn: Connection, project_id: str, member_id: str, mode:
     return None
 
 
+class RepositoryForgeIn(Strict):
+    """`settings.repository_forge` (§6.1): the forge kind of the project's own host, for its
+    links only. `host` as §6.1 stores one, in lower case, never `github.com`."""
+
+    host: str
+    kind: str
+
+    @field_validator("host", mode="before")
+    @classmethod
+    def a_host(cls, value: Any) -> Any:
+        if not isinstance(value, str) or not forge.dns_host(value):
+            raise PydanticCustomError("not_a_host", "a lower-case DNS name, no port, no scheme")
+        if value == "github.com":
+            raise PydanticCustomError("github_not_remapped", "github.com is always github")
+        return value
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def a_kind(cls, value: Any) -> Any:
+        if value not in forge.SET_KINDS:
+            raise PydanticCustomError("unknown_forge", "gitlab, gitea or bitbucket")
+        return value
+
+
 class SettingsIn(Strict):
     """Top-level keys (§6.1): a key named replaces its whole value, `null` removes it."""
 
@@ -400,6 +424,8 @@ class SettingsIn(Strict):
     # Whether the Why view shows the whole Keep the Why family in one view (§6.1, §11.5);
     # `null` restores the default `true`.
     why_merge_children: bool | None = None
+    # The forge kind of the project's own host, for the dashboard's links (§6.1).
+    repository_forge: RepositoryForgeIn | None = None
 
     @field_validator("language", mode="before")
     @classmethod
@@ -538,11 +564,14 @@ def _repository_columns(repository: RepositoryIn | None, current: Any = None) ->
         }
     try:
         url = forge.stored_repository_url(repository.url)
-    except forge.RepositoryURLError:
-        raise invalid(
-            {"repository.url": "not_a_repository_url"},
-            "the repository must be an https URL on a DNS host",
-        ) from None
+    except forge.RepositoryURLError as error:
+        fields = {"repository.url": "not_a_repository_url"}
+        if error.hint is not None:
+            # What to send instead, beside the field (§6.1, "A hint").
+            raise ApiError(
+                400, "invalid", forge.HINTS[error.hint], {"fields": fields, "hint": error.hint}
+            ) from None
+        raise invalid(fields, "the repository must be an https URL on a DNS host") from None
     required = repository.required_check
     if (
         "required_check" not in repository.model_fields_set
@@ -1594,8 +1623,16 @@ def patch_project(
             )
             bumped = True
         if "absence" in given:
-            if body.absence is not None and body.absence.until > clock.now() + ABSENCE_AHEAD:
-                raise invalid({"absence": "too_far"}, "an absence ends within 90 days")
+            if body.absence is not None:
+                # No offset is never read as some local time, as `closed_after`; comparing it
+                # with the hub's clock would raise. Out of range only after `too_far`, which
+                # keeps its code for the year 9999 end (§1.1, §6.1).
+                if body.absence.until.tzinfo is None:
+                    raise invalid({"absence": "needs_a_zone"}, "until needs an offset")
+                if body.absence.until > clock.now() + ABSENCE_AHEAD:
+                    raise invalid({"absence": "too_far"}, "an absence ends within 90 days")
+                if in_utc(body.absence.until) is None:
+                    raise invalid({"absence": "out_of_range"}, OUT_OF_RANGE)
             new_absence = (
                 {"until": clock.rfc3339(body.absence.until), "scope": body.absence.scope}
                 if body.absence
@@ -1865,6 +1902,9 @@ def _refuse_for_agents(mine: Membership, body: Any, given: set[str]) -> None:
     if body.settings is not None and "why_merge_children" in body.settings.model_fields_set:
         # Set by a human with `project:admin`, as the language is (§6.1).
         raise humans_only("whether the Why view merges the children is set by a human")
+    if body.settings is not None and "repository_forge" in body.settings.model_fields_set:
+        # Set by a human with `project:admin`, as the language is (§6.1).
+        raise humans_only("the forge kind of the project's host is set by a human")
     if body.settings is not None and "role_rules" in body.settings.model_fields_set:
         # An agent does not write the rules it works under (§6.1 "Role rules").
         raise humans_only("the role rules are set by a human")

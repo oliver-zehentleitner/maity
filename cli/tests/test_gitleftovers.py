@@ -1,0 +1,229 @@
+"""What a killed git leaves in a placement's `.git`, removed on placement start
+(gitleftovers, tsk-t21af5gdhsnz): gc.pid and empty locks of the listed names only, the way to
+`.git` anchored at the workspaces root."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from maity.runner import gitleftovers
+
+pytestmark = pytest.mark.skipif(not gitleftovers.supported(), reason="POSIX dir_fd ops")
+
+NOTHING: dict[str, Any] = {"removed": [], "kept": [], "skipped": None}
+
+
+def clone(under: Path, *path: str) -> Path:
+    repo = under.joinpath(*(path or ("proj", "clone")))
+    repo.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    return repo
+
+
+def test_gc_pid_and_each_empty_lock_are_removed(tmp_path: Path) -> None:
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "gc.pid").write_text("12 agents03")  # a pid from the sandbox's namespace
+    for name in gitleftovers.EMPTY_LOCKS:
+        (git / name).write_bytes(b"")
+    os.utime(git / "gc.pid", (1_700_000_000, 1_700_000_000))
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    removed = {item["path"]: item for item in answer["removed"]}
+    assert set(removed) == {f".git/{name}" for name in gitleftovers.NAMES}
+    assert removed[".git/gc.pid"] == {"path": ".git/gc.pid", "size": 11, "mtime": 1_700_000_000}
+    assert all(removed[f".git/{n}"]["size"] == 0 for n in gitleftovers.EMPTY_LOCKS)
+    assert answer["kept"] == [] and answer["skipped"] is None
+    for name in gitleftovers.NAMES:
+        assert not (git / name).exists()
+    assert (git / "HEAD").is_file() and (git / "config").is_file()  # the clone itself is intact
+
+
+def test_a_lock_with_content_a_link_and_config_lock_are_kept(tmp_path: Path) -> None:
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "HEAD.lock").write_text("ref: refs/heads/main\n")  # a lock a git is writing
+    target = tmp_path / "elsewhere"
+    target.write_bytes(b"")
+    (git / "index.lock").symlink_to(target)  # a link, even to an empty file
+    (git / "packed-refs.lock").mkdir()  # not a regular file
+    (git / "config.lock").write_bytes(b"")  # the sandbox's own placeholder: never touched
+    (git / "gc.log").write_text("x")  # not a listed name
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer["removed"] == []
+    kept = {item["path"]: (item["why"], item["size"]) for item in answer["kept"]}
+    assert kept == {
+        ".git/HEAD.lock": ("not_empty", 21),
+        ".git/index.lock": ("symlink", None),
+        ".git/packed-refs.lock": ("not_regular", None),
+    }
+    assert (git / "HEAD.lock").read_text() == "ref: refs/heads/main\n"
+    assert (git / "index.lock").is_symlink() and target.exists()  # the link's target untouched
+    assert (git / "packed-refs.lock").is_dir()
+    assert (git / "config.lock").exists() and (git / "gc.log").exists()
+
+
+def test_a_gc_pid_that_is_a_link_is_kept(tmp_path: Path) -> None:
+    repo = clone(tmp_path)
+    target = tmp_path / "pid"
+    target.write_text("1 host")
+    (repo / ".git" / "gc.pid").symlink_to(target)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer == {**NOTHING, "kept": [{"path": ".git/gc.pid", "why": "symlink", "size": None}]}
+    assert target.exists()
+
+
+@pytest.mark.parametrize(
+    ("layout", "why"),
+    [
+        ("git_link", "link_on_the_way"),
+        ("repo_link", "link_on_the_way"),
+        ("project_link", "link_on_the_way"),
+        ("no_git", "missing"),
+        ("missing", "missing"),
+    ],
+)
+def test_a_link_or_gap_anywhere_on_the_way_skips_the_cleanup(
+    tmp_path: Path, layout: str, why: str
+) -> None:
+    """Each directory from the workspaces root down to `.git` is opened through its parent
+    without following a link: a link at any level (the project, the clone, `.git`) or a gap
+    skips the cleanup with the reason, and nothing is touched there or behind the link."""
+    under = tmp_path / "ws"
+    real = clone(tmp_path / "real", "repo")
+    (real / ".git" / "gc.pid").write_text("1 host")
+    under.mkdir()
+    if layout == "git_link":
+        (under / "proj" / "clone").mkdir(parents=True)
+        (under / "proj" / "clone" / ".git").symlink_to(real / ".git")
+    elif layout == "repo_link":
+        (under / "proj").mkdir()
+        (under / "proj" / "clone").symlink_to(real)
+    elif layout == "project_link":
+        (tmp_path / "otherproj").mkdir()
+        (tmp_path / "otherproj" / "clone").symlink_to(real)
+        (under / "proj").symlink_to(tmp_path / "otherproj")
+    elif layout == "no_git":
+        (under / "proj" / "clone").mkdir(parents=True)
+    answer = gitleftovers.clear(str(under), str(under / "proj" / "clone"))
+    assert answer == {**NOTHING, "skipped": why}
+    assert (real / ".git" / "gc.pid").exists()
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        "/elsewhere/clone",
+        "{under}",
+        "{under}/../ws/proj/clone",
+        "{under}/./proj/clone",  # a single dot, which PurePosixPath would drop
+        "{under}/proj/./clone",
+        "{under}/proj//clone",
+        "{under}/proj/clone/",
+        "{under}2/proj/clone",  # a sibling whose name only starts like the root
+    ],
+)
+def test_a_path_outside_the_root_or_with_dots_is_skipped(tmp_path: Path, repo: str) -> None:
+    under = tmp_path / "ws"
+    clone(under)
+    answer = gitleftovers.clear(str(under), repo.format(under=under))
+    assert answer == {**NOTHING, "skipped": "outside_root"}
+
+
+def test_a_trailing_slash_does_not_follow_a_link(tmp_path: Path) -> None:
+    """A trailing slash would make the kernel resolve a final link before O_NOFOLLOW applies;
+    the path is split as spelled, so its empty last component skips the cleanup."""
+    under = tmp_path / "ws"
+    real = clone(tmp_path / "real", "repo")
+    (real / ".git" / "gc.pid").write_text("1 host")
+    (under / "proj").mkdir(parents=True)
+    (under / "proj" / "clone").symlink_to(real)
+    answer = gitleftovers.clear(str(under), str(under / "proj" / "clone") + "/")
+    assert answer["skipped"] == "outside_root"
+    assert (real / ".git" / "gc.pid").exists()
+
+
+def test_an_entry_changed_between_the_two_reads_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The entry is read again just before it is unlinked: an empty lock that gained content,
+    or was swapped for another file, between the two reads is kept as `changed`."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "HEAD.lock").write_bytes(b"")
+    (git / "index.lock").write_bytes(b"")
+    real = gitleftovers._lstat
+    seen: dict[str, int] = {}
+
+    def swapping(name: str, *, dir_fd: int) -> Any:
+        seen[name] = seen.get(name, 0) + 1
+        first = real(name, dir_fd=dir_fd)
+        if seen[name] == 1 and name == "HEAD.lock":
+            (git / "HEAD.lock").write_text("written meanwhile")  # same file, new content
+        if seen[name] == 1 and name == "index.lock":
+            (git / "index.lock").unlink()
+            (git / "index.lock").write_bytes(b"")  # another, empty file in its place
+        return first
+
+    monkeypatch.setattr(gitleftovers, "_lstat", swapping)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    kept = {item["path"]: item["why"] for item in answer["kept"]}
+    assert kept == {".git/HEAD.lock": "changed", ".git/index.lock": "changed"}
+    assert answer["removed"] == []
+    assert (git / "HEAD.lock").read_text() == "written meanwhile"
+    assert (git / "index.lock").exists()
+
+
+def test_a_clean_clone_answers_nothing(tmp_path: Path) -> None:
+    assert gitleftovers.clear(str(tmp_path), str(clone(tmp_path))) == NOTHING
+
+
+# --- the supervisor's internal CLI surface (no agent-callable op) ------------------------------
+
+
+@pytest.mark.parametrize("value", ["", "plc-0003", "../plc-0003"])
+def test_the_cli_op_is_refused_for_a_placed_agent(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    value: str,
+) -> None:
+    """`maity runner git-leftovers` is the runner's placement-start step, not a placed agent's:
+    cli.main refuses it for any MAITY_PLACEMENT (it is not in IN_SESSION), before it runs."""
+    from maity import cli, clonecheck
+    from maity import session as session_module
+    from maity.runner import internal
+
+    assert "git-leftovers" not in internal.IN_SESSION
+    repo = clone(tmp_path)
+    (repo / ".git" / "gc.pid").write_text("1 host")
+    monkeypatch.setenv(clonecheck.PLACEMENT_ENV, value)
+    code = cli.main(["runner", "git-leftovers", "--under", str(tmp_path), "--repo", str(repo)])
+    assert code == session_module.EXIT_REFUSED
+    assert "does not run for a placed agent" in capsys.readouterr().err
+    assert (repo / ".git" / "gc.pid").exists()
+
+
+def test_the_cli_op_prints_its_answer_and_needs_both_paths(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    import argparse
+    import json
+
+    from maity import clonecheck
+    from maity.runner import internal
+
+    monkeypatch.delenv(clonecheck.PLACEMENT_ENV, raising=False)
+    repo = clone(tmp_path)
+    for under, given in ((None, str(repo)), (str(tmp_path), None)):
+        with pytest.raises(internal.Refused):
+            internal.cmd_git_leftovers(argparse.Namespace(under=under, repo=given))
+    (repo / ".git" / "HEAD.lock").write_bytes(b"")
+    namespace = argparse.Namespace(under=str(tmp_path), repo=str(repo))
+    assert internal.cmd_git_leftovers(namespace) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert [item["path"] for item in answer["removed"]] == [".git/HEAD.lock"]

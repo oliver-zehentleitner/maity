@@ -506,13 +506,20 @@ def build_parser() -> argparse.ArgumentParser:
         "forward",
         help="forward a decision request you hold",
         description="Forward an open decision request (POST …/requests/{id}/forward) to an "
-        "admin, its original addressee or trust:admin. The hub checks the holder and target.",
+        "admin, its original addressee or trust:admin. The hub checks the holder and target. "
+        "A proxy decides nothing: it relays its owner's forward with --on-behalf-of.",
         epilog=OUTPUT_DISCIPLINE,
         formatter_class=fmt,
     )
     r.add_argument("request", type=_id, help="the request id")
     r.add_argument("--to", required=True, help="a member id or handle, or trust:admin")
     r.add_argument("--reason", help="why the request is forwarded")
+    r.add_argument(
+        "--on-behalf-of",
+        dest="on_behalf_of",
+        metavar="MEMBER",
+        help="a proxy: record the forward of this owner (id or handle), relayed by you",
+    )
     _json_flag(r)
     r.set_defaults(handler=cmd_request_forward)
     r = rsub.add_parser(
@@ -695,8 +702,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("conversation", type=_id, help="its id, as `maity chats` prints it")
     when = p.add_mutually_exclusive_group()
-    when.add_argument("--after", type=int, metavar="SEQ", help="the messages after this seq")
-    when.add_argument("--before", type=int, metavar="SEQ", help="the messages before this seq")
+    when.add_argument("--after", type=_seq_arg, metavar="SEQ", help="the messages after this seq")
+    when.add_argument("--before", type=_seq_arg, metavar="SEQ", help="the messages before this seq")
     p.add_argument("--limit", type=_chat_limit, metavar="N", help="at most N messages (1-200)")
     _json_flag(p)
     p.set_defaults(handler=cmd_chat)

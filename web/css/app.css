@@ -2149,6 +2149,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .card-note-form button { justify-self: start; }
 /* A note's Edit and Remove under its text; the edit in place as the post form. */
 .card-note-actions, .card-note-edit-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.history-actions, .history-removed { margin: 4px 0 0; }
 .card-note-edit-form { display: grid; gap: 6px; margin-top: 6px; }
 .card-note-edited { font-size: 0.875em; }
 .card a.card-open { color: inherit; text-decoration: none; }
@@ -2247,6 +2248,8 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .mail-modes-form { display: grid; gap: 6px; }
 .mail-kinds, .mail-quiet { display: grid; gap: 6px; }
 .mail-modes-form .mail-kind { display: grid; gap: 4px; }
+/* The password for a mail path turned back on: its label above the field, as in the address change. */
+.mail-modes-form .mail-paths-password:not([hidden]) { display: grid; gap: 6px; }
 .mail-modes-form button[type=submit] { justify-self: start; margin-top: 6px; }
 /* My settings: each choice a row of at least 28 px, so the radios are targets of their own. */
 .my-nl { display: grid; gap: 6px; }

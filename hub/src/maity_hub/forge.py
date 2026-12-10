@@ -62,7 +62,36 @@ _SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
 
 
 class RepositoryURLError(Exception):
-    """`url` is not a repository URL of the shape in docs/api.md §6.1."""
+    """`url` is not a repository URL of the shape in docs/api.md §6.1. `hint` says what to
+    send instead, for the two refusals a person most often meets: `ssh_address` (the clone
+    address over SSH, send the https one) and `page_address` (a page under a repository, send
+    the repository's own address); None for any other."""
+
+    def __init__(self, hint: str | None = None) -> None:
+        super().__init__(HINTS.get(hint or "", "not a repository URL"))
+        self.hint = hint
+
+
+# The error's `message` for each hint (§6.1); `details.hint` names the key.
+HINTS = {
+    "ssh_address": "this is an SSH address; send the repository's https address",
+    "page_address": "this is a page under a repository; send the repository's own address",
+}
+# The longest value read at all: the stored maximum plus the `.git/` steps 2 and 3 drop. A
+# longer one could never be stored, so it is refused before any pattern runs.
+INPUT_URL_MAX = STORED_URL_MAX + len(".git/")
+# `ssh://…`, `git+ssh://…` and `ssh+git://…`, the scheme in any case.
+_SSH_SCHEMES = ("ssh://", "git+ssh://", "ssh+git://")
+# Hosts whose repository is always exactly `owner/name` (§6.1): a longer path is a page.
+TWO_SEGMENTS = frozenset({"github.com", "bitbucket.org"})
+# The kinds a host may be given, by the project's setting or the operator's read list.
+SET_KINDS = ("gitlab", "gitea", "bitbucket")
+
+
+def dns_host(host: str) -> bool:
+    """A host as §6.1 takes it, already in lower case: a DNS name of two labels or more,
+    not `localhost` or under it, not an address literal."""
+    return _dns_host(host) and host != "localhost" and not host.endswith(".localhost")
 
 
 def _dns_host(host: str) -> bool:
@@ -74,6 +103,23 @@ def _dns_host(host: str) -> bool:
     )
 
 
+def _scp_part(part: str) -> bool:
+    """A user or host in `user@host:path`: not empty, no whitespace, `/`, `@` or `:`."""
+    return bool(part) and not any(char.isspace() or char in "/@:" for char in part)
+
+
+def _ssh_address(url: str) -> bool:
+    """What a clone over SSH is given: `ssh://…` (also `git+ssh://`, `ssh+git://`) or
+    `user@host:path`. Plain string tests, linear in the length."""
+    if "\n" in url:
+        return False
+    if url.lower().startswith(_SSH_SCHEMES):
+        return True
+    user, at, rest = url.partition("@")
+    host, colon, _ = rest.partition(":")
+    return bool(at) and bool(colon) and _scp_part(user) and _scp_part(host)
+
+
 def stored_repository_url(url: str) -> str:
     """The repository URL as stored (§6.1), or `RepositoryURLError`.
 
@@ -82,9 +128,12 @@ def stored_repository_url(url: str) -> str:
     and store `https://` plus the lower-case host plus that path. The path's own
     case is kept. Nothing here looks up a name or connects to the host.
     """
+    if not isinstance(url, str) or len(url) > INPUT_URL_MAX:
+        raise RepositoryURLError()
+    if _ssh_address(url):
+        raise RepositoryURLError("ssh_address")
     if (
-        not isinstance(url, str)
-        or not url
+        not url
         or "%" in url
         or any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in url)
     ):
@@ -103,7 +152,7 @@ def stored_repository_url(url: str) -> str:
     if not host_raw.isascii():
         raise RepositoryURLError()
     host = host_raw.lower()
-    if not _dns_host(host) or host == "localhost" or host.endswith(".localhost"):
+    if not dns_host(host):
         raise RepositoryURLError()
     # One trailing slash only: a second slash is an empty segment and fails below.
     if path.endswith("/") and not path.endswith("//"):
@@ -126,7 +175,15 @@ def stored_repository_url(url: str) -> str:
             or folded.endswith(".atom")
         ):
             raise RepositoryURLError()
-    if host == "github.com":
+    if "-" in segments:
+        # GitLab puts every page of a project under `/-/` (`…/proj/-/tree/main`); no forge
+        # names a group or repository `-`, so the address is a page, not the project.
+        raise RepositoryURLError("page_address")
+    if host in TWO_SEGMENTS:
+        # The repository is always `owner/name`; a longer path is one of its pages
+        # (`…/tree/main`, `…/src/main`, `…/pull-requests/3`).
+        if len(segments) > 2:
+            raise RepositoryURLError("page_address")
         if len(segments) != 2:
             raise RepositoryURLError()
     elif not 2 <= len(segments) <= 22:
@@ -167,6 +224,19 @@ def kind_of(url: str | None) -> str | None:
     if not host or ":" in host:
         return None
     return _kind(host.lower())
+
+
+def link_kind(url: str | None, setting: Any) -> str | None:
+    """`repository.forge` (§6.1): the project's `settings.repository_forge` when it names the
+    URL's own host, else `kind_of`. `github.com` is never remapped. Only the dashboard's links
+    follow this; every read still asks `kind_of`, so the setting never aims a request."""
+    kind = kind_of(url)
+    if kind is None or kind == "github" or not isinstance(setting, dict):
+        return kind
+    host = url.split("://", 1)[-1].split("/", 1)[0].lower() if url else ""
+    if setting.get("host") == host and setting.get("kind") in SET_KINDS:
+        return str(setting["kind"])
+    return kind
 
 
 class ForgeUnavailableError(Exception):

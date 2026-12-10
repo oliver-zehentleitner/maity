@@ -19,15 +19,17 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
 
 from maity_hub import clock, deps, invitations, registration, registration_mail
 from maity_hub import tables as t
-from maity_hub.auth import passwords, second_factor, sessions
+from maity_hub.auth import mail_factor, passwords, second_factor, sessions
 from maity_hub.auth.caller import SESSION_COOKIE, Caller, account_status_of, session_id_hash
 from maity_hub.errors import ApiError
 from maity_hub.routes import registration as registration_routes
-from tests import flow
+from tests import factory, flow
+from tests import test_mail_factor as mail_factor_tests
 from tests.conftest import ClientFactory
 from tests.test_bell_confirm import _address_change, plant
 from tests.test_registration import PASSWORD
@@ -317,7 +319,10 @@ def _decide(scene: Scene, verb: str) -> str | None:
 
 
 def _mail_path_on(scene: Scene) -> str | None:
-    answer = scene.owner.patch(SETTINGS, {"email": {"sign_in_link": True}})
+    # The owner has no second factor: the current password goes with it (§18.4).
+    answer = scene.owner.patch(
+        SETTINGS, {"email": {"sign_in_link": True}, "current_password": factory.PASSWORD}
+    )
     assert answer.status_code in (200, 403), answer.text
     return None if answer.status_code == 200 else reason(answer)
 
@@ -527,6 +532,113 @@ def test_a_pending_account_changes_its_password_which_ends_its_other_sessions(
     assert younger.get("/auth/session").status_code == 200
     again = by_password(make_client, human_id, new)
     assert again.get("/me").json()["member"]["account_status"] == "pending"
+
+
+# Where the mail is the second factor (§2.8.8) every new session of every human owes that
+# step, a pending account's too, and §2.7.5 lets a pending session finish it.
+
+
+def mail_browser(make_client: ClientFactory) -> TestClient:
+    """A browser of a hub whose second factor is the mail."""
+    mail_factor.BY_HUMAN.reset()
+    client: TestClient = mail_factor_tests.browser(make_client)
+    return client
+
+
+def owing_the_mail(make_client: ClientFactory, engine: Engine) -> TestClient:
+    """A pending account's sign-in by password on such a hub, the mail sent and the second
+    step still owed: the session reaches neither its account nor anything else."""
+    pending_account(make_client, engine)
+    client = mail_browser(make_client)
+    answer = client.post("/api/v1/auth/login", json={"email": ADDRESS, "password": PASSWORD})
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"second_factor": "required", "via": "email", "expires_in": 900}
+    owed = client.get("/api/v1/me")
+    assert (owed.status_code, reason(owed)) == (403, "second_factor_required")
+    return client
+
+
+def restricted_pending_session(client: TestClient) -> None:
+    """The session the verify made is the one the password alone makes elsewhere (§2.8.2):
+    it reads its own pending state and is refused everything else as before."""
+    me = client.get("/api/v1/me")
+    assert me.status_code == 200, me.text
+    assert (me.json()["member"]["account_status"], me.json()["projects"]) == ("pending", [])
+    refused = client.get("/api/v1/projects")
+    assert (refused.status_code, reason(refused)) == (403, "account_pending")
+    [mine] = [s for s in client.get("/api/v1/auth/sessions").json()["items"] if s["current"]]
+    assert (mine["method"], mine["second_factor"], mine["good_standing"]) == (
+        "password",
+        True,
+        False,
+    )
+
+
+def test_a_pending_account_finishes_its_sign_in_with_the_mailed_code(
+    admin: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    client = owing_the_mail(make_client, migrated)
+    _, code, _ = mail_factor_tests.last_mail(migrated)
+    done = mail_factor_tests.verify(client, email_code=code)
+    assert done.status_code == 200, done.text
+    restricted_pending_session(client)
+
+
+def test_a_pending_account_finishes_its_sign_in_with_the_mailed_link(
+    admin: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    client = owing_the_mail(make_client, migrated)
+    token, _, _ = mail_factor_tests.last_mail(migrated)
+    assert token is not None
+    done = mail_factor_tests.verify(client, email_token=token)
+    assert done.status_code == 200, done.text
+    restricted_pending_session(client)
+
+
+def test_a_pending_account_has_the_mail_sent_again_and_finishes_with_the_new_code(
+    admin: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    client = owing_the_mail(make_client, migrated)
+    _, first, _ = mail_factor_tests.last_mail(migrated)
+    again = mail_factor_tests.resend(client)
+    assert again.status_code == 200, again.text
+    assert len(mail_factor_tests.mails(migrated)) == 2
+    _, code, _ = mail_factor_tests.last_mail(migrated)
+    if first != code:  # the earlier code is void (§2.8.8)
+        void = mail_factor_tests.verify(client, email_code=first)
+        assert (void.status_code, void.json()["error"]["code"]) == (403, "code_invalid")
+    done = mail_factor_tests.verify(client, email_code=code)
+    assert done.status_code == 200, done.text
+    restricted_pending_session(client)
+
+
+def test_a_pending_account_changes_its_password_after_the_step_up_by_mail(
+    admin: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`POST /auth/password` is a step-up call (§2.8.4), and with the mail as second factor
+    every human is asked: the session the registration started, which never gave a second
+    factor, has the code mailed, gives it, and changes the password."""
+    done, _ = pending_account(make_client, migrated)
+    client = mail_browser(make_client)
+    client.cookies.set(SESSION_COOKIE, done.session_id)
+    client.cookies.set("maity_csrf", done.csrf)
+    new = "another good long passphrase"
+    change = {"current": PASSWORD, "new": new}
+    headers = {"X-CSRF-Token": done.csrf}
+    asked = client.post("/api/v1/auth/password", json=change, headers=headers)
+    assert (asked.status_code, reason(asked)) == (403, "step_up_required")
+    sent = mail_factor_tests.resend(client)
+    assert sent.status_code == 200, sent.text
+    token, code, _ = mail_factor_tests.last_mail(migrated)
+    assert token is None  # a step-up's mail carries a code only
+    stepped = mail_factor_tests.verify(client, email_code=code)
+    assert stepped.status_code == 200 and "valid_until" in stepped.json(), stepped.text
+    changed = client.post("/api/v1/auth/password", json=change, headers=headers)
+    assert changed.status_code == 200, changed.text
+    assert client.get("/api/v1/me").json()["member"]["account_status"] == "pending"
+    old = make_client().post("/api/v1/auth/login", json={"email": ADDRESS, "password": PASSWORD})
+    assert old.status_code == 401, old.text
+    assert by_password(make_client, done.human_id, new).get("/me").status_code == 200
 
 
 # --- (4) the same account once it is approved ------------------------------------------------

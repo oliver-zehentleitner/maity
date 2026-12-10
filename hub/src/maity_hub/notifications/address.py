@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import Connection, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import admin, catalog, clock
+from maity_hub import admin, catalog, clock, db
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, passwords, sessions
 from maity_hub.auth.single_use import recipient_over
@@ -73,27 +73,26 @@ NO_PENDING_ORIGIN: dict[str, Any] = {
 def row_of(conn: Connection, human_id: str, *, lock: bool = False) -> Any:
     """The human's settings row. A read of a human who never changed anything finds none
     and sees the defaults; the row is made by the first write (`lock=True`)."""
-    query = select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
-    found = conn.execute(query.with_for_update() if lock else query).first()
-    if found is not None:
-        return found
     if not lock:
-        return _NONE
-    try:
-        with conn.begin_nested():
-            conn.execute(
-                insert(t.notification_settings).values(
-                    human_id=human_id,
-                    preferences={},
-                    address_status="none",
-                    epoch=0,
-                    hard_failures=0,
-                    updated_at=clock.now(),
-                )
-            )
-    except IntegrityError:  # a first write of the same human committed between our read and insert
-        pass
-    return conn.execute(query.with_for_update()).one()
+        found = conn.execute(
+            select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
+        ).first()
+        return _NONE if found is None else found
+    # Read and locked first, the insert only when missing: the row almost always exists
+    # (hub/context/notifications.md 7caa2c14).
+    return db.ensure_row(
+        conn,
+        t.notification_settings,
+        {"human_id": human_id},
+        {
+            "preferences": {},
+            "address_status": "none",
+            "epoch": 0,
+            "hard_failures": 0,
+            "updated_at": clock.now(),
+        },
+        read_first=True,
+    )
 
 
 def verified_row(conn: Connection, human_id: str) -> Any:
@@ -160,19 +159,13 @@ def change_address(
         if wanted is None and row.address_status == "verified":
             keeps_factor()  # under `email` it may be the account's second factor (§2.8.8)
         if human.password_hash is not None:
-            if not isinstance(given_password, str) or not given_password:
-                raise invalid({"current_password": "required"})
-            # Wrong passwords count here too, in a bucket of their own, before the compare (§2.1).
-            with password_attempt() as attempt:
-                if not passwords.verify_password(given_password, human.password_hash):
-                    attempt.wrong()
-                    raise invalid({"current_password": "mismatch"})
+            require_current_password(human, given_password, password_attempt)
         else:
             pending = held(row)
             standing = sessions.good_standing(session, account_status=human.account_status)
             if not standing and pending is not None:
                 raise session_forbidden("not_in_good_standing")
-            if not standing or clock.now() - session.created_at < APPROVER_AGE:
+            if not standing or not old_enough(session):
                 change = {
                     "id": f"adc-{secrets.token_hex(6)}",
                     "address": wanted,
@@ -190,6 +183,37 @@ def change_address(
         public_url=public_url, session=session,
     )  # fmt: skip
     return 200
+
+
+def require_current_password(
+    human: Any, given_password: Any, password_attempt: Callable[[], Attempt]
+) -> None:
+    """The human's current password, given as `current_password` in the same request: a
+    change of the verified address asks for it, and so does turning a mail path back on for a
+    human without a second factor (§18.4). Missing is `invalid` `current_password: required`,
+    wrong is `mismatch`; `human` has a password."""
+    if not isinstance(given_password, str) or not given_password:
+        raise invalid({"current_password": "required"})
+    # Wrong passwords count here too, in a bucket of their own, before the compare (§2.1).
+    with password_attempt() as attempt:
+        if not passwords.verify_password(given_password, human.password_hash):
+            attempt.wrong()
+            raise invalid({"current_password": "mismatch"})
+
+
+def old_enough(session: Any) -> bool:
+    """Whether the session is at least 24 hours old (`APPROVER_AGE`), the age that confirms
+    for a human without a password (§18.4)."""
+    age: timedelta = clock.now() - session.created_at
+    return age >= APPROVER_AGE
+
+
+def require_old_enough(session: Any) -> None:
+    """A session at least 24 hours old, else `forbidden` with `session_too_new`: approving a
+    held address change asks for it, and so does turning a mail path back on for a human with
+    neither a password nor a second factor (§18.4). Nothing is held."""
+    if not old_enough(session):
+        raise session_forbidden("session_too_new")
 
 
 def apply_address(
@@ -472,8 +496,7 @@ def decide_held(
     step_up()
     if pending["address"] is None and row.address_status == "verified":
         keeps_factor()  # the policy may have come to `email` since it was held (§2.8.8)
-    if clock.now() - session.created_at < APPROVER_AGE:
-        raise session_forbidden("session_too_new")
+    require_old_enough(session)
     apply_address(
         conn, row=row, human_id=human.id, wanted=pending["address"], signing_key=signing_key,
         public_url=public_url, session=session,

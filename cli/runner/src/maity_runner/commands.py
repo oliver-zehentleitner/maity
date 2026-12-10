@@ -256,8 +256,10 @@ DEFAULTS = (
 
 EXPLAIN = (
     "Required: hub.url, limits.projects, limits.repositories, one [harness.<id>].\n"
-    'limits.repositories: "host/owner/name" or "host/owner/*"; a scheme, a trailing / and\n'
-    ".git are dropped and the host lowercased, the same as for the project's repository.\n"
+    'limits.repositories: "host/owner/name" or "host/owner/*", also as an https or ssh URL or\n'
+    "git@host:owner/name; scheme, user, a trailing / and .git are dropped, the host lowercased\n"
+    "and a port kept (host:2222/owner/name), the same as for the project's repository. A local\n"
+    "path, an empty path segment and a value with a space, ?, #, \\ or % are refused.\n"
     "Unknown keys are refused. Defaults:\n"
 )
 
@@ -902,7 +904,7 @@ def _check_agy_settings(report: Report, as_user: AsUser, where: str) -> None:
 def _check_agy_workspaces(report: Report, root: Path, as_user: AsUser, where: str = "") -> None:
     """The runner refuses an antigravity start in a workspace folder inside a git work tree
     (§15.3): a `.git` in the workspaces root or above it refuses every one of them."""
-    start = root.resolve() if as_user.here else root
+    start = workspace.agents_root(root, not as_user.here)
     for directory in (start, *start.parents):
         git = directory / ".git"
         try:
@@ -935,7 +937,7 @@ def _check_codex_home(report: Report, cfg: config.Config, as_user: AsUser = RUNN
             "under the hidden state directory and Codex could run no command"
         )
         return
-    workspaces = cfg.local.workspaces.resolve() if as_user.here else cfg.local.workspaces
+    workspaces = workspace.agents_root(cfg.local.workspaces, not as_user.here)
     state_dir = cfg.state_dir.resolve() if as_user.here else cfg.state_dir
     if workspaces == state_dir or state_dir in workspaces.parents:
         report.error(
@@ -968,7 +970,7 @@ def _check_claude_root(
     if "claude-code" not in cfg.harnesses or cfg.local is None:
         return
     here = as_user.here
-    root = cfg.local.workspaces.resolve() if here else cfg.local.workspaces
+    root = workspace.agents_root(cfg.local.workspaces, not here)
     try:
         home: Path | None = config.home_of(as_user.user) if as_user.user else Path.home()
     except (OSError, KeyError):

@@ -26,6 +26,7 @@ from maity_hub import (
     clock,
     contract_text,
     cover,
+    delivered,
     events,
     idempotency,
     instances,
@@ -56,7 +57,7 @@ from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_foun
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
-from maity_hub.models import Strict, Written, markdown, title
+from maity_hub.models import OUT_OF_RANGE, Strict, Written, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES, REASON_STATES, keep_the_why_effective
 from maity_hub.routes.members import AREA
@@ -847,6 +848,8 @@ def list_tasks(
         if closed_after is not None:
             if closed_after.tzinfo is None:
                 raise invalid({"closed_after": "needs_a_zone"})
+            if in_utc(closed_after) is None:  # the column's bind would overflow (§1.1)
+                raise invalid({"closed_after": "out_of_range"}, OUT_OF_RANGE)
             query = query.where(
                 or_(t.card.c.closed_at.is_(None), t.card.c.closed_at > closed_after)
             )
@@ -1278,10 +1281,10 @@ def create_card(
             conn.execute(select(t.membership).where(t.membership.c.id == assigned)).one(),
         )
     else:
-        # Findings and hand-outs go to the owner of the narrowest area (§6.2), and while
-        # that owner is covered to its substitute (§6.12): the hub's routing, not an
-        # agent's assignment, so the coordinator gate does not apply.
-        assigned = cards.area_owner(conn, mine.project.id, body.area)
+        # Findings and hand-outs go to the owner of the narrowest area when that owner is
+        # an agent (§6.2), and while that owner is covered to its substitute (§6.12): the
+        # hub's routing, not an agent's assignment, so the coordinator gate does not apply.
+        assigned = cards.routed_owner(conn, mine.project.id, body.area)
         # The card does not exist yet. Its status is what `may_take_card` needs; a new
         # card is not under a takeover.
         assigned, routed_cover = cover.routed(
@@ -2785,11 +2788,16 @@ def checkpoint(
             "instance": mine.instance,
             "updated_at": clock.rfc3339(now),
         }
+        # A head other than the card's last non-null one is new commits, the agent's word for
+        # a push (§6.2, "Last delivered"); a checkpoint without one keeps that head as it is.
+        if delivered.new_head(card.checkpoint_head, body.head):
+            delivered.record(conn, mine, caller.credential_id, delivered.CHECKPOINT, now)
         conn.execute(
             update(t.card)
             .where(t.card.c.id == card.id)
             .values(
                 checkpoint=point,
+                **({"checkpoint_head": body.head} if body.head is not None else {}),
                 updated_at=now,
                 changed_by_credential=caller.credential_id,
                 changed_via=caller.via,
@@ -2877,6 +2885,9 @@ def report(
                 signatures = cards.sign(conn, mine, empty, None, revision)
         found = mentions.resolve(conn, mine.project.id, body.summary, "summary", reader=mine)
         now = clock.now()
+        # Accepted from here on: every refusal is above. A refresh and `code: false` count too
+        # (§6.2, "Last delivered"); written before the card, in authentication's row order.
+        delivered.record(conn, mine, caller.credential_id, delivered.REPORT, now)
         stored = {
             "summary": body.summary,
             "mentions": found,

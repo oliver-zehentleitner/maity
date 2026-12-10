@@ -127,8 +127,8 @@ design:
    kind and key that started earlier ends it with `superseded`; a wait that started later, or the
    announcing wait itself when its own notice comes back, stays. The rule of §8.3, "the wait that
    took over owns what came in", holds again across pods. The bell's and the device codes' own
-   "newer wait supersedes" maps (`routes/notifications._holding`, `routes/device_codes._holding`)
-   use the same channel, each as a kind of its own (`bell`, `device`, `events` for agents and
+   "newer wait supersedes" rule (`wakeups.held`, the registry's; the former `_holding` maps are gone)
+   uses the same channel, each as a kind of its own (`bell`, `device`, `events` for agents and
    runners). A closing wait removes only what it owns: its own `wait_id` (point 4), never the row
    or the holder entry of the wait that superseded it, as `longpoll.Registry` already checks in
    the one process. Built with two departures from the first wording, `key || ':' || token`:
@@ -471,6 +471,22 @@ Two things stay per pod on purpose: the concurrency caps that protect the pod it
 `passwords._SLOTS`, the bell's `AT_ONCE`), and the statistics line (`request_stats`), which reports
 the pod.
 
+**2026-12-07, the estimate is compared exactly (card tsk-a62a06pakm2m, the lead's decision on
+#2513):** one rule, `shared_counts.fits`, used by `Limiter`, `blocked`, the registration breaker
+and the reads per credential (`read_limits`). It compares in whole clock ticks (µs), with no
+float: current × D + previous × (D − e) ≤ limit × D, D the window's length and e the time into
+it; limits are whole numbers. An exact fit passes and every excess is refused. The float
+compare got both wrong: 60 in one minute and 20 at 20 s into the next came out at
+60.00000000000001 of 60, since 1 − 20/60 is a hair over 2/3 in binary (an exact-fraction scan
+of 35942 edge cases found 7 such refusals on the shared limiters). `read_limits` alone had a band
+of 1e-9 against that. The window's start, its elapsed time and its length are whole ticks too
+(`shared_counts.ticks`), so no float rounds a moment across a window's edge. `Retry-After`
+still follows the float estimate (`ratelimit.estimate_wait`), as before. Rejected: a fixed band
+of 1e-9 on every limit, first built in #2513. It lets a real excess through, not only float
+noise: with a limit of 1 on a day (`single_use`), 1 now, 1 before and one tick left, the estimate
+is (D + 1)/D, over by about 1.2e-11, inside the band (the review of #2513). Also rejected: the
+band in `read_limits` alone, the rule written two ways.
+
 **Reason:** with N pods every limit is N times its value, and the guessing bounds (second factor,
 device codes, registration) are security properties, not courtesy. Keeping the interface means no
 caller changes. An exact sliding log per request would cost a row per hit; the two-window estimate
@@ -547,6 +563,49 @@ full hour a pass that began at 10:00:30 would refuse the pod that looks at 11:00
 within the interval the probe's first sweep is refused like any other. The digest's lock before
 `latest()` was already in place when this was built (`reconcile` takes it); only the presence
 insert changed.
+
+## One SweepWorker for the claimed background loops; each module keeps its step and two flags
+
+**Id:** 74de280c-1bca-49d1-9727-69d1bfa0432c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the clean-up card tsk-dzpzpn5xrm5j (from the audit tsk-hgnbapyw7hnh), item 1; the seventeen copied `Worker` loops on `main` at `faf9dbf1`
+**See:** replicas.md#each-workers-pass-is-claimed-once-per-interval-in-a-shared-row-whichever-pod-is-first — 24489a9c-6035-41d0-9236-9eb0e04fc902 — as of 2026-12-08
+**Revisit when:** a worker needs a loop shape the base cannot express with `every`, `tick` or `step`, or every sweep is decided to wait out a maintenance window (or to get the stop event)
+
+Seventeen modules had the same thread loop around `worker_runs.claim`: thread name, `Event`,
+`join`, `while not stop.wait(interval)`, the claim, `log.exception`. They now subclass
+`worker_runs.SweepWorker` and keep only their claim name, thread name, failure line, logger and
+`step`. Two choices that had drifted between the copies are class flags, set per worker to what
+its copy did, not unified: `skip_in_window` (nine wait out a maintenance window) and `pass_stop`
+(seven hand the stop event to the claim, so a long pass can stop and renew its lease). The join
+timeout stays per worker (25 s mail, 10 s notification mail, 5 s the rest). A test table in
+`test_worker_runs.py` pins every worker's names, flags and logger.
+
+Workers whose loop does more than one claimed pass override a hook instead of the loop: the
+attachments sweep reads its module constant at every tick (`every`); the public pages and the
+public snapshot start no thread without public pages (`start`), and the public pages prepare once
+before the loop (`_run`); the jour fixe runs the redactions after the pass and the mail outbox
+the hourly prune (`tick`, after `super().tick()`; the jour fixe skips its redactions when a window
+skipped the pass, as its `continue` did); the digest keeps its own `tick`, since its hour check
+comes before the window check and its claim is for half an hour, not its tick. `probe.Worker` stays
+as it is: a job queue plus named passes, not one claimed step.
+
+**Reason:** the copies had already drifted on the two flags without a recorded reason; one loop
+makes each choice a visible line per worker and a later change (every sweep with the stop event,
+or every sweep waiting out a window) one edit. Keeping each worker's flags as they were keeps the
+change behaviour-neutral, so the decision on unifying them stays separate.
+
+**Rejected alternatives:**
+- **A function `SweepWorker(engine, name, interval, step, *, thread_name, skip_in_window,
+  pass_stop)` that each module builds:** the card's first sketch; it would change every
+  module's `Worker` from a class to a factory, and app.py, the tests that build `Worker(...)`
+  with their own arguments and the hooks above (prepare, prune, redactions) fit a subclass better.
+- **Unify the flags now (every sweep waits out a window and gets the stop event):** a behaviour
+  change per worker that the card asks to decide per worker; left to a card of its own.
+- **Move probe onto it too:** its loop is a job queue with several named passes and `stopping`
+  rather than one step per tick; forcing it in would need more hooks than it saves.
 
 ## The forge budget is shared; forge caches stay per pod
 
@@ -1032,6 +1091,57 @@ SQLite, the later arrival still takes over.
 **Rejected alternatives:**
 - Entering before the announcement, so that arrival and start share an order: the start comes from the database, and the wait
   would have to hold a key it has no start for.
+
+## One waiter per key: the registry decides for the bell and the device codes too
+
+**Id:** 1f6ab2ea-6c94-4585-a4a9-638a9b4d03dd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-javm686g22kx (item A2-5 of the clean-up audit tsk-hgnbapyw7hnh); `test_longpoll_waiter_rule.py` failed on PostgreSQL before the change, both waits answering `superseded`
+**See:** replicas.md#the-newer-start-decides-which-wait-of-a-key-stays-inside-a-process-too — 7c2e91d4-5b0f-4a63-8e17-2f6ad0c4b915 — as of 2026-12-09
+
+The bell's and the device codes' long-polls kept a map of their own (`_holding`, the last arrival wins) next to
+`longpoll.Registry` (the newer start on the database clock wins), and their waiter entered the registry before it was
+announced, so its start stayed 0. On PostgreSQL the two rules could disagree: when the older wait's announcement read the
+clock after the newer one's (a slow pooled connection), the newer wait's notice ended it, while the older one had already lost
+the map to the newer arrival. Both answered `superseded` and no wait was left. `wakeups.held` now announces the wait first
+(`opened`, with `on_start`) and only then enters it in the registry, as the events routes do, and `Held.superseded` says
+whether it was replaced; the maps are gone. The rule is the one of the entry 7c2e91d4: the newer start wins, at the same start
+or without a clock (SQLite, MariaDB) the later arrival.
+
+**Reason:** one rule for every long-poll, so that exactly one of two waits of a key ends as superseded wherever they run.
+
+**Rejected alternatives:**
+- **Keeping the maps and passing `on_start`:** the two rules would still be two, and the map would still decide by arrival.
+- **Entering the registry before the announcement and re-deciding at the start:** the entry 7c2e91d4 rejected holding a key before its start is known.
+
+**A superseded wait does not pause** (review of #2581, P2): `Registry.enter` marks a wait superseded without waking it when
+it arrives after a newer one of its key. The device-code loop paused before it looked at `Held.superseded`, so such a wait
+slept the 2 s fallback on PostgreSQL (the poll elsewhere) before it answered `superseded`. It now looks first, as the events
+and bell loops do. A look at the top of the loop was not enough on its own: the budget starts before the registration, and when
+the registration uses up the whole budget the loop does not run, so that look was skipped and the wait answered the opening
+body as an ordinary timeout (Codex review of #2581, P2). The decision therefore moved to the one exit after the loop (next
+paragraph). A superseded wait answers superseded whether or not its time is up.
+The tests `test_a_device_code_wait_superseded_before_its_first_pause_answers_at_once` and
+`test_a_device_code_wait_superseded_during_its_registration_answers_superseded` hold both, for the creator's and the pending
+cookie's key.
+
+**One exit decides `superseded`** (Codex closure of #2581, P2): checks placed along the loop kept missing a path. A replacement
+can register while the wait reads the status (`run_in_threadpool(read)`); when that read found the status unchanged after the
+deadline, the loop ended and the answer went out without the flag. `_hold` now checks `hold.superseded` once, after the loop
+and before its final return, which every way out of the loop passes (deadline, stopping, a status change, a break before a
+pause). The check before each pause stays, so a superseded wait does not sleep. A second check sits right after the pause and
+before the read (Codex closure of #2581, P2, seq 303309): a displaced pending wait whose sign-in completed meanwhile no longer
+finds its row, because completing clears the pending hash, so the read would answer 404 before the exit decision. It breaks
+out of the loop there. The exit after the loop still decides for a replacement that arrives during a successful read. The HTTP
+test `test_a_displaced_pending_wait_whose_sign_in_completed_answers_superseded_not_404` holds the pending case. A superseded wait answers `superseded: true`
+even when its last read found the status changed: the wait that took over owns what came in (§8.3), as the events waits do
+(`routes/events.py` answers `superseded` before it looks at its items). The test
+`test_a_device_code_wait_superseded_during_its_last_read_answers_superseded` holds it for both keys.
+
+**Left as it was:** a wait that is replaced while its announcement is still running ends as superseded at its first look,
+as before; nothing is read for it.
 
 ## Several workers per pod: uvicorn's supervisor, each process a replica of its own
 

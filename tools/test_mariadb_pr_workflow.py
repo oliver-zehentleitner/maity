@@ -25,7 +25,9 @@ hub-mariadb.yml's own rule (its checkouts are commits of main) is tools/test_mar
 this workflow is a file of its own and leaves that one untouched. The rules for the path list:
 
 - locks: every .py file under hub/src/maity_hub/ (the migrations aside, listed as a whole) that
-  calls `.with_for_update(` or `xact_lock(`;
+  calls `.with_for_update(`, `xact_lock(` or `ensure_row(` (the insert-then-lock helper, which
+  takes the row lock for its callers), also as `db.ensure_row(` and not as a name that ends in
+  `_ensure_row` (`second_factor._ensure_row`, which does not lock);
 - race tests: hub/tests/concurrency.py, every hub/tests/test_*.py that imports it, and every one
   whose name holds race, concurren, lock or deadlock;
 - FIXED below, one reason each.
@@ -70,7 +72,7 @@ FIXED = {
 }
 
 SRC = "hub/src/maity_hub"
-LOCK_CALL = re.compile(r"\.with_for_update\(|\bxact_lock\(")
+LOCK_CALL = re.compile(r"\.with_for_update\(|\bxact_lock\(|(?<!\w)(?:db\.)?ensure_row\(")
 RACE_IMPORT = re.compile(
     r"^[ \t]*(?:from[ \t]+tests\.concurrency[ \t]+import\b|from[ \t]+tests[ \t]+import[ \t][^\n]*\bconcurrency\b|import[ \t]+tests\.concurrency\b)",
     re.M,
@@ -175,7 +177,7 @@ MAIN_ONLY = {"needs": "decide", "if": "needs.decide.outputs.run == 'true'"}
 MAIN_CHECKOUT_ONLY = {"ref": "${{ needs.decide.outputs.sha }}"}
 # - SHARDED, the one named exception beyond those three (lotse's decision of 2026-12-01, context/process.md, the
 #   entry on this run): the 11.4 suite in one hosted job was cancelled at main's 90 minutes (run 46733946835), so here
-#   it runs in shards like hub-postgresql, each leg with the 90 on its own. Only the test selection differs: the job's
+#   it runs in shards like hub-postgresql, each leg with main's limit on its own (150 since 2026-12-09). Only the test selection differs: the job's
 #   `strategy` (the matrix of legs) and its `MAITY_TEST_SHARD` variable, which conftest.py reads; the steps, the other
 #   variables, the services and the timeout stay main's. shard_problems holds that the legs cover the suite.
 SHARDED = "hub-mariadb"
@@ -346,6 +348,8 @@ class MariadbOnPullRequests(unittest.TestCase):
             ("q = select(t).with_for_update(read=True)\n", True),
             ("db.xact_lock(conn, name)\n", True),
             ("def xact_lock(conn, name):\n", True),
+            ("from maity_hub.db import ensure_row\n\nrow = ensure_row(conn, table, key)\n", True),
+            ("second_factor._ensure_row(conn, human_id)\n", False),
             ("# with_for_update is not used here\n", False),
         ):
             with self.subTest(source=source):

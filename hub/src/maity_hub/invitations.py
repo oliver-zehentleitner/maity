@@ -19,14 +19,13 @@ from __future__ import annotations
 
 import logging
 import math
-import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import ColumnElement, Connection, Engine, and_, insert, select, update
 
-from maity_hub import clock, maintenance, proposals, worker_runs
+from maity_hub import clock, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.auth.caller import account_status_of
@@ -685,31 +684,16 @@ def sweep(engine: Engine) -> None:
         expire(conn)
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Withdraws the requests of expired invitations by handle, every minute (§3.4)."""
 
+    claim_name, thread_name, logger = "invitations", "maity-invitations", log
+    failed = "the sweep of expired invitations by handle failed"
+    skip_in_window = True
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-invitations", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # nobody can answer during a window; it decides after (§16.12)
-                with worker_runs.claim(self.engine, "invitations", self.interval) as held:
-                    if held is not None:
-                        sweep(self.engine)
-            except Exception:
-                log.exception("the sweep of expired invitations by handle failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        sweep(self.engine)

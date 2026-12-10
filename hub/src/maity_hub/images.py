@@ -391,24 +391,17 @@ def stale(conn: Connection) -> list[tuple[str, str]]:
     return found
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Refreshes stale forge images in the background, one at a time."""
 
+    claim_name, thread_name, logger = "images", "maity-images", log
+    failed = "the image sweep failed"
+    pass_stop = True
+
     def __init__(self, engine: Engine, reader: forge.Forge, interval: float = INTERVAL) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.reader = reader
         self.interval = interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-images", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
 
     def sweep(self, stop: worker_runs.Stopping | None = None) -> None:
         with self.engine.begin() as conn:
@@ -421,11 +414,5 @@ class Worker:
             except Exception:  # one project's failure must not stop the others
                 log.exception("refreshing the %s of %s failed", kind, project_id)
 
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(self.engine, "images", self.interval, self._stop) as held:
-                    if held is not None:
-                        self.sweep(held)
-            except Exception:
-                log.exception("the image sweep failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        self.sweep(held)

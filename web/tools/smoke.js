@@ -2841,7 +2841,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const uFocus = uProto.focus;
   uProto.focus = function () { document.activeElement = this; };
   btn(main, "Load more").click(); await tick(); await tick();
-  expect(userRows().length === 2 && uPaths[uPaths.length - 1].includes("cursor=1"), "users: Load more reads the next page by its cursor");
+  // The hub's cursor is the last handle shown (admin.py:44-47), not an offset.
+  expect(userRows().length === 2 && /[?&]cursor=[a-z]/.test(uPaths[uPaths.length - 1]), "users: Load more reads the next page by its cursor " + uPaths[uPaths.length - 1]);
   expect(document.activeElement === userRows()[1].querySelector("th"), "users: after Load more the focus is on the first new row");
   uProto.focus = uFocus; document.activeElement = undefined;
   // A cursor belongs to its filter: typing ends the old paging at once, and the
@@ -6358,27 +6359,71 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // Pull Requests per forge (tsk-hf70q6maf8cv) and Actions (tsk-kdkdy864q11r): none for a forge the table does not
   // know; Actions only where the forge calls its workflows so (GitHub, Gitea), between Repository and Pull Requests.
   const hlPulls = win.Maity.api.get;
-  for (const [forge, url, want, wantActions] of [
-    ["github", "https://github.com/o/r.git/", "https://github.com/o/r/pulls", "https://github.com/o/r/actions"],
-    ["gitlab", "https://gitlab.com/o/r.git", "https://gitlab.com/o/r/-/merge_requests", null],
-    ["gitea", "https://git.example.org/o/r/", "https://git.example.org/o/r/pulls", "https://git.example.org/o/r/actions"],
-    ["bitbucket", "https://bitbucket.org/o/r", "https://bitbucket.org/o/r/pull-requests", null],
-    ["constructor", "https://git.example.org/o/r", null, null],
-    ["other", "https://git.example.org/o/r", null, null],
-    [null, "https://git.example.org/o/r", null, null],
+  // Pipelines (§6.11, tsk-sqpcbndm0tvd) in Actions' place on GitLab and Bitbucket Cloud; Bitbucket only in its two
+  // forms (bitbucket.org/{workspace}/{repo}, a Data Center path projects/{KEY}/repos/{slug}), any other path the repository alone.
+  const hlNames = { github: "GitHub", gitlab: "GitLab", gitea: "Gitea", bitbucket: "Bitbucket" };
+  for (const [forge, url, want, wantActions, wantPipelines] of [
+    ["github", "https://github.com/o/r.git/", "https://github.com/o/r/pulls", "https://github.com/o/r/actions", null],
+    ["gitlab", "https://gitlab.com/o/r.git", "https://gitlab.com/o/r/-/merge_requests", null, "https://gitlab.com/o/r/-/pipelines"],
+    ["gitlab", "https://git.corp.example/g/sub/r", "https://git.corp.example/g/sub/r/-/merge_requests", null, "https://git.corp.example/g/sub/r/-/pipelines"],
+    ["gitea", "https://git.example.org/o/r/", "https://git.example.org/o/r/pulls", "https://git.example.org/o/r/actions", null],
+    ["bitbucket", "https://bitbucket.org/o/r", "https://bitbucket.org/o/r/pull-requests", null, "https://bitbucket.org/o/r/pipelines"],
+    ["bitbucket", "https://bitbucket.corp.example/projects/KEY/repos/r", "https://bitbucket.corp.example/projects/KEY/repos/r/pull-requests", null, null],
+    ["bitbucket", "https://bitbucket.corp.example/scm/key/r", null, null, null],
+    ["bitbucket", "https://bitbucket.corp.example/team/r", null, null, null],
+    ["constructor", "https://git.example.org/o/r", null, null, null],
+    ["bitbucket_dc", "https://git.example.org/o/r", null, null, null],
+    ["foo", "https://git.example.org/o/r", null, null, null],
+    ["other", "https://git.example.org/o/r", null, null, null],
+    [null, "https://git.example.org/o/r", null, null, null],
   ]) {
     win.Maity.api.get = (p) => (p === "/projects/maintainer/maity" ? hlPulls(p).then((x) => Object.assign({}, x, { repository: Object.assign({}, x.repository, { url, forge }) })) : hlPulls(p));
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
     const found = hlLinks().filter((a) => text(a) === "Pull Requests");
-    const at = wantActions ? 2 : 1;
-    expect(want ? found.length === 1 && found[0].getAttribute("href") === want && text(hlLinks()[at]) === "Pull Requests" : found.length === 0, "header: Pull Requests on " + forge + ": " + want);
+    const at = wantActions || wantPipelines ? 2 : 1;
+    expect(want ? found.length === 1 && found[0].getAttribute("href") === want && text(hlLinks()[at]) === "Pull Requests" : found.length === 0, "header: Pull Requests on " + forge + " " + url + ": " + want);
     const acts = hlLinks().filter((a) => text(a) === "Actions");
     expect(wantActions ? acts.length === 1 && acts[0].getAttribute("href") === wantActions && text(hlLinks()[1]) === "Actions"
-      && acts[0].getAttribute("aria-label") === "Actions on " + { github: "GitHub", gitea: "Gitea" }[forge] + " (opens in a new tab)" : acts.length === 0,
+      && acts[0].getAttribute("aria-label") === "Actions on " + hlNames[forge] + " (opens in a new tab)" : acts.length === 0,
       "header: Actions on " + forge + ": " + wantActions);
+    const pipes = hlLinks().filter((a) => text(a) === "Pipelines");
+    expect(wantPipelines ? pipes.length === 1 && pipes[0].getAttribute("href") === wantPipelines && text(hlLinks()[1]) === "Pipelines"
+      && pipes[0].getAttribute("aria-label") === "Pipelines on " + hlNames[forge] + " (opens in a new tab)" : pipes.length === 0,
+      "header: Pipelines on " + forge + " " + url + ": " + wantPipelines);
+    expect(text(hlLinks()[0]) === "Repository" && hlLinks()[0].getAttribute("href") === url
+      && hlLinks()[0].getAttribute("aria-label") === (Object.hasOwn(hlNames, forge) ? "Repository on " + hlNames[forge] : "Repository") + " (opens in a new tab)",
+      "header: the repository link on every forge and shape, named by its forge: " + forge + " " + url);
     await go("#/maintainer/sample/inbox"); for (let k = 0; k < 4; k++) await tick();
   }
   win.Maity.api.get = hlPulls;
+  // The commit and file pages from the same table (§6.11): the overview's contract file at the default branch
+  // (js/overview.js), a review's commit (js/messages.js) and a report's why at its head (js/board.js).
+  {
+    const fp = win.Maity.forgePages;
+    const sha = "7039a4b6fd8b988d71a63338711da188fcd95fba";
+    const row = (forge, url) => { const repo = { url, forge }; return [fp.commit(repo, sha), fp.file(repo, "feature/x", "docs/api v2.md"), fp.fileAt(repo, sha, "context/a.md")]; };
+    const want = [
+      ["github", "https://github.com/o/r.git", ["https://github.com/o/r/commit/" + sha, "https://github.com/o/r/blob/feature%2Fx/docs/api%20v2.md", "https://github.com/o/r/blob/" + sha + "/context/a.md"]],
+      ["gitlab", "https://gitlab.com/g/sub/p/", ["https://gitlab.com/g/sub/p/-/commit/" + sha, "https://gitlab.com/g/sub/p/-/blob/feature%2Fx/docs/api%20v2.md", "https://gitlab.com/g/sub/p/-/blob/" + sha + "/context/a.md"]],
+      ["gitea", "https://codeberg.org/o/r", ["https://codeberg.org/o/r/commit/" + sha, "https://codeberg.org/o/r/src/branch/feature%2Fx/docs/api%20v2.md", "https://codeberg.org/o/r/src/commit/" + sha + "/context/a.md"]],
+      ["bitbucket", "https://bitbucket.org/w/r", ["https://bitbucket.org/w/r/commits/" + sha, "https://bitbucket.org/w/r/src/feature%2Fx/docs/api%20v2.md", "https://bitbucket.org/w/r/src/" + sha + "/context/a.md"]],
+      ["bitbucket", "https://bitbucket.corp.example/projects/KEY/repos/r", ["https://bitbucket.corp.example/projects/KEY/repos/r/commits/" + sha,
+        "https://bitbucket.corp.example/projects/KEY/repos/r/browse/docs/api%20v2.md?at=feature%2Fx", "https://bitbucket.corp.example/projects/KEY/repos/r/browse/context/a.md?at=" + sha]],
+      ["bitbucket", "https://bitbucket.corp.example/scm/key/r", [null, null, null]],
+      ["other", "https://git.corp.example/o/r", [null, null, null]],
+      ["constructor", "https://git.corp.example/o/r", [null, null, null]],
+      // Only a forge of §6.1 chooses a row (round 1): the table's own Data Center row is no value, nor an unknown one.
+      ["bitbucket_dc", "https://git.corp.example/o/r", [null, null, null]],
+      ["bitbucket_dc", "https://bitbucket.corp.example/projects/KEY/repos/r", [null, null, null]],
+      ["foo", "https://git.corp.example/o/r", [null, null, null]],
+      ["github", "http://github.com/o/r", [null, null, null]],
+    ];
+    want.forEach(([forge, url, pages]) => {
+      expect(JSON.stringify(row(forge, url)) === JSON.stringify(pages), "forge pages on " + forge + " " + url + ": " + JSON.stringify(row(forge, url)));
+    });
+    expect(fp.commit({ url: "https://github.com/o/r", forge: "github" }, "abc") === null && fp.fileAt({ url: "https://github.com/o/r", forge: "github" }, "main", "a.md") === null,
+      "forge pages: a commit's page and a file at a commit take 40 hex digits only");
+  }
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 4; k++) await tick();
   expect(hlLinks().length === 3 && text(hlLinks()[0]) === "Repository" && text(hlLinks()[1]) === "Actions" && text(hlLinks()[2]) === "Pull Requests",
     "header: a project without a Keep the Why dashboard or links shows the repository alone, with what its forge derives");
@@ -7734,6 +7779,637 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(ocOutside) === JSON.stringify(['forbidden:{"reason":"outside_trust"}', 'forbidden:{"reason":"outside_trust"}'])
     && (await win.Maity.api.get("/projects/maintainer/maity/tasks/" + ocCard.id)).title === ocTitle,
     "fixture hub: trust outside naming open_to_outsiders is refused on POST and PATCH, whatever the value, and nothing changes " + JSON.stringify(ocOutside));
+  // The fixture hub's paging (tsk-808exssdj9wt): each list's limit and cursor as its hub route reads them. A
+  // FastAPI Query(ge=, le=) answers pydantic's reason, every bad argument at once; events, ticker and project
+  // messages their own out_of_range and not_a_seq; a chat's arguments before the chat is looked up.
+  {
+    const A = win.Maity.api;
+    const P = "/projects/maintainer/maity";
+    const pgSay = (p) => A.get(p).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details && e.details.fields));
+    const pgBad = [[P + "/memory?limit=0", { limit: "greater_than_equal" }], [P + "/memory?limit=x", { limit: "int_parsing" }],
+      [P + "/memory?cursor=x", { cursor: "invalid" }], ["/me/notifications?limit=51", { limit: "less_than_equal" }],
+      ["/me/notifications?limit=-1", { limit: "greater_than_equal" }], ["/me/notifications?cursor=-1", { cursor: "invalid" }],
+      ["/me/preferences/versions?limit=201", { limit: "less_than_equal" }], ["/me/preferences/versions?cursor=v2", { cursor: "invalid" }],
+      ["/me/chat-access/history?limit=ten", { limit: "int_parsing" }], ["/admin/users?limit=0", { limit: "greater_than_equal" }],
+      ["/admin/users?cursor=", { cursor: "invalid" }], [P + "/overview?limit=51", { limit: "less_than_equal" }],
+      [P + "/claim-requests?limit=0", { limit: "greater_than_equal" }], [P + "/events?limit=0", { limit: "out_of_range" }],
+      [P + "/events?after=x&limit=0", { after: "not_a_seq" }], [P + "/ticker?limit=x", { limit: "out_of_range" }],
+      [P + "/messages?limit=201&after=x", { limit: "out_of_range" }], [P + "/messages?after=1&before=9", { before: "with_after" }],
+      [P + "/conversations/cnv-0007/messages?limit=0&after=-1", { after: "greater_than_equal", limit: "greater_than_equal" }],
+      [P + "/conversations/cnv-0007/messages?after=1&before=9", { before: "with_after" }],
+      [P + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }],
+      ["/me/cross-chats/xch-0001/messages?limit=x", { limit: "int_parsing" }],
+      ["/me/cross-chats/xch-nope/messages?after=1&before=9", { before: "with_after" }],
+      // Round 1: a route's query constraints in one answer; disabled=false still reads the empty cursor;
+      // the ticker's since only after type, for, limit and after; an empty chat-access cursor.
+      ["/admin/users?limit=0&cursor=" + "x".repeat(65), { limit: "greater_than_equal", cursor: "string_too_long" }],
+      ["/admin/users?disabled=false&cursor=", { cursor: "invalid" }],
+      ["/me/notifications?limit=51&cursor=" + "x".repeat(513), { limit: "less_than_equal", cursor: "string_too_long" }],
+      [P + "/ticker?since=bad&type=nope&limit=x", { type: "invalid", limit: "out_of_range" }], [P + "/ticker?since=2026-01-01", { since: "invalid" }],
+      ["/me/chat-access/history?cursor=", { cursor: "invalid" }]];
+    const pgWrong = [];
+    for (const [p, fields] of pgBad) {
+      const got = await pgSay(p);
+      if (got !== "invalid:" + JSON.stringify(fields)) pgWrong.push(p + " " + got);
+    }
+    expect(!pgWrong.length, "fixture hub paging: each list refuses a bad limit, cursor or seq as its hub route does " + JSON.stringify(pgWrong));
+    // An unknown project (tsk-ysc3eq8rm7ta): a list reads its query before the membership, as the hub's query
+    // constraints and parsers do, so a bad query is its 400 and a good one 404; a cursor read after the
+    // membership, a route without such arguments, a write and an old one-segment address answer as before.
+    const U = "/projects/nobody/nowhere";
+    const ukSay = (p) => A.get(p).then(() => "ok", (e) => e.status + ":" + e.code + ":" + JSON.stringify(e.details && e.details.fields));
+    const ukBad = [[U + "/memory?limit=0", { limit: "greater_than_equal" }], [U + "/overview?limit=51", { limit: "less_than_equal" }],
+      [U + "/tasks?limit=0", { limit: "greater_than_equal" }], [U + "/tasks?status=done&limit=201", { limit: "less_than_equal" }],
+      [U + "/claim-requests?limit=x", { limit: "int_parsing" }], [U + "/events?after=x", { after: "not_a_seq" }],
+      [U + "/events?limit=0", { limit: "out_of_range" }], [U + "/ticker?type=nope&limit=x", { type: "invalid", limit: "out_of_range" }],
+      [U + "/ticker?since=2026-01-01", { since: "invalid" }], [U + "/messages?limit=201", { limit: "out_of_range" }],
+      [U + "/messages?after=1&before=9", { before: "with_after" }],
+      [U + "/conversations/cnv-0007/messages?limit=0", { limit: "greater_than_equal" }],
+      [U + "/conversations/agt-a/messages?before=0", { before: "greater_than_equal" }],
+      // Round 1: every declared field of a list in one answer, in the route's order; the conversations, the
+      // requests, the events' wait and the ticker's cursor before the membership.
+      [U + "/tasks?q=", { q: "string_too_short" }],
+      [U + "/tasks?limit=0&q=&order=nope&closed_after=x", { closed_after: "datetime_from_date_parsing", order: "literal_error", q: "string_too_short", limit: "greater_than_equal" }],
+      [U + "/memory?store=x&role=" + "r".repeat(25) + "&q=&deleted=maybe&limit=0",
+        { store: "literal_error", role: "string_too_long", q: "string_too_short", deleted: "bool_parsing", limit: "greater_than_equal" }],
+      [U + "/events?wait=x&after=x", { wait: "not_a_number" }], [U + "/ticker?cursor=x", { cursor: "invalid" }],
+      [U + "/conversations?observed=maybe&limit=0", { observed: "bool_parsing", limit: "greater_than_equal" }],
+      [U + "/conversations?renew=yes", { renew: "not_a_boolean" }],
+      [U + "/requests?limit=0&sort=x", { limit: "greater_than_equal" }], [U + "/requests?sort=x", { sort: "unknown" }]];
+    const ukGood = [U + "/memory?limit=1", U + "/memory?cursor=x", U + "/overview?limit=5", U + "/tasks?limit=1", U + "/tasks?status=done&limit=20",
+      U + "/claim-requests?limit=1", U + "/events?after=0&limit=5", U + "/ticker?type=merge&limit=5", U + "/messages?limit=5",
+      U + "/conversations/cnv-0007/messages?after=1", U + "/conversations/agt-a/messages?limit=5", U + "/members?limit=0", U + "/roles?limit=0",
+      U + "/tasks?closed_after=2026-01-01T00:00:00Z&order=updated&q=a", U + "/memory?store=team&deleted=TRUE", U + "/events?wait=0&after=latest",
+      U + "/conversations?observed=true&renew=false", U + "/conversations?cursor=x", U + "/requests?sort=date&status=x",
+      // A cursor the hub reads after the membership.
+      U + "/messages?cursor=x"];
+    const ukWrong = [];
+    for (const [p, fields] of ukBad) {
+      const got = await ukSay(p);
+      if (got !== "400:invalid:" + JSON.stringify(fields)) ukWrong.push(p + " " + got);
+    }
+    for (const p of ukGood) {
+      const got = await ukSay(p);
+      if (got !== "404:not_found:undefined") ukWrong.push(p + " " + got);
+    }
+    const ukWrite = await A.post(U + "/messages?limit=0", { type: "notice", to: "all", body: "x" }).then(() => "ok", (e) => e.status + ":" + e.code);
+    const ukOld = await ukSay("/projects/maity/ticker?limit=x");
+    // An agent: its authentication resolves the project first (deps.py:93-101), 404 before any query.
+    const ukMe = win.Maity.api.fixturesLive()["me.json"].member;
+    ukMe.kind = "agent";
+    const ukAgent = [];
+    for (const [p] of ukBad.slice(0, 3)) ukAgent.push(await ukSay(p));
+    ukMe.kind = "human";
+    const ukKeys = Object.keys(win.Maity.api.fixturesLive()).filter((k) => /nobody|nowhere|unresolved|\u0000/.test(k));
+    expect(!ukWrong.length && ukWrite === "404:not_found" && ukOld.startsWith("410:project_path_outdated:") && !ukKeys.length
+      && ukAgent.every((x) => x === "404:not_found:undefined"),
+      "fixture hub: an unknown project's list answers a human's bad query with 400 before its 404, an agent 404 first, every other route 404 as before, nothing stored for it "
+      + JSON.stringify([ukWrong, ukWrite, ukOld, ukKeys, ukAgent]));
+    // A known project: the declared query in one answer for every caller, before the project's files.
+    const knSay = [await pgSay(P + "/tasks?closed_after=x&order=nope&q=&limit=0"), await pgSay(P + "/memory?store=x&deleted=maybe"),
+      await pgSay(P + "/events?wait=-1"), await pgSay(P + "/conversations?observed=x&limit=201"), await pgSay(P + "/requests?sort=x"),
+      await pgSay(P + "/tasks?status=done&closed_after=2026-01-01T00:00:00Z&order=board&q=x&limit=5")];
+    expect(JSON.stringify(knSay) === JSON.stringify(['invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}',
+      'invalid:{"store":"literal_error","deleted":"bool_parsing"}', 'invalid:{"wait":"not_a_number"}', 'invalid:{"observed":"bool_parsing","limit":"less_than_equal"}',
+      'invalid:{"sort":"unknown"}', "ok"]),
+    "fixture hub: a known project's lists refuse their declared query together, each field with pydantic's reason " + JSON.stringify(knSay));
+    // Rounds 2 to 4: closed_after is a whole datetime, its year from 1, its date in the calendar and its time on
+    // the clock, with the hub's reasons (its runs): Feb 31 and 25:61 datetime_from_date_parsing, year 0
+    // datetime_parsing, still one answer with every bad field, on a known and an unknown project; a leap day and
+    // year 1 stand.
+    const Y0 = "closed_after=0000-01-01T00:00:00Z";
+    const Y0ALL = '{"closed_after":"datetime_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}';
+    const dtSay = [await pgSay(P + "/tasks?closed_after=2026-02-31T00:00:00Z"), await pgSay(P + "/tasks?closed_after=2026-01-01T25:61:00Z&order=nope"),
+      await pgSay(P + "/tasks?status=done&closed_after=2028-02-29T23:59:59Z"), await pgSay(P + "/tasks?" + Y0),
+      await pgSay(P + "/tasks?" + Y0 + "&order=nope&q=&limit=0"), await pgSay(P + "/tasks?status=done&closed_after=0001-01-01T00:00:00Z"),
+      await ukSay(U + "/tasks?" + Y0), await ukSay(U + "/tasks?" + Y0 + "&order=nope&q=&limit=0"), await ukSay(U + "/tasks?closed_after=0001-01-01T00:00:00Z")];
+    expect(JSON.stringify(dtSay) === JSON.stringify(['invalid:{"closed_after":"datetime_from_date_parsing"}',
+      'invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error"}', "ok", 'invalid:{"closed_after":"datetime_parsing"}',
+      "invalid:" + Y0ALL, "ok", '400:invalid:{"closed_after":"datetime_parsing"}', "400:invalid:" + Y0ALL, "404:not_found:undefined"]),
+    "fixture hub: an impossible date or clock in closed_after is datetime_from_date_parsing, year 0 datetime_parsing, beside every other bad field in one answer; year 1 stands " + JSON.stringify(dtSay));
+    // observed is the bool the hub types: TRUE and yes are true, in the page and in its cursor's scope.
+    const obPage = async (v) => { const r = await A.get(P + "/conversations?limit=1&observed=" + v); return r.items.map((c) => c.id).join(",") + "|" + r.next_cursor; };
+    const obSay = [await obPage("true"), await obPage("TRUE"), await obPage("yes")];
+    expect(obSay[0] === obSay[1] && obSay[0] === obSay[2] && !obSay[0].endsWith("|null"),
+      "fixture hub: observed=TRUE and observed=yes read as true, the page and its cursor as for true " + JSON.stringify(obSay));
+    // A page and the next by its cursor: memory by an offset the list gave out, the users by the last handle (admin.py:44-47).
+    const memOne = await A.get(P + "/memory?limit=1");
+    const memTwo = await A.get(P + "/memory?limit=1&cursor=" + memOne.next_cursor);
+    const usOne = await A.get("/admin/users?limit=1");
+    const usTwo = await A.get("/admin/users?limit=1&cursor=" + encodeURIComponent(usOne.next_cursor));
+    // disabled=true is the hub's empty page before the cursor is read (admin.py:40-41).
+    const usOff = await A.get("/admin/users?disabled=true&cursor=");
+    expect(JSON.stringify(usOff) === JSON.stringify({ items: [], next_cursor: null }), "fixture hub paging: the users with disabled=true are an empty page, an empty cursor not read " + JSON.stringify(usOff));
+    expect(memOne.items.length === 1 && memOne.next_cursor === "1" && memTwo.items.length === 1 && memTwo.items[0].id !== memOne.items[0].id
+      && usOne.next_cursor === usOne.items[0].handle && usTwo.items.length === 1 && usTwo.items[0].handle > usOne.next_cursor,
+    "fixture hub paging: memory and the users read their next page by the cursor the list gave " + JSON.stringify([memOne.next_cursor, usOne.next_cursor]));
+    // A chat's cursor (conversations.py:960-1000, cross_chats.py:758-788): 0 after a before page; an empty after
+    // page the start it read from; earlier null on an empty page; a direct chat's page 50 without a limit.
+    const far = 9000000;
+    const pgChats = [P + "/conversations/cnv-0007/messages", P + "/conversations/agt-a/messages", "/me/cross-chats/xch-0001/messages"];
+    const pgCursors = [];
+    for (const c of pgChats) {
+      const back = await A.get(c + "?before=" + far + "&limit=2");
+      const ahead = await A.get(c + "?after=" + far);
+      pgCursors.push([back.cursor, back.items.length, ahead.cursor, ahead.earlier].join("|"));
+    }
+    const direct = win.Maity.api.fixturesLive()["maity/conversations.json"]["agt-a"].items;
+    const directWas = direct.length;
+    const directTop = direct[directWas - 1];
+    let directPage = null;
+    try {
+      for (let k = 1; k <= 51; k++) direct.push(Object.assign({}, directTop, { id: "evt-pg" + k, seq: far + k }));
+      directPage = await A.get(P + "/conversations/agt-a/messages?after=" + far);
+    } finally { direct.length = directWas; }
+    expect(JSON.stringify(pgCursors) === JSON.stringify(pgChats.map(() => "0|2|" + far + "|"))
+      && directPage.items.length === 50 && directPage.cursor === far + 50 && directPage.earlier === far + 1,
+    "fixture hub paging: a chat's cursor is 0 after a before page and the start after an empty after page, a direct page 50 by default "
+      + JSON.stringify([pgCursors, directPage && [directPage.items.length, directPage.cursor]]));
+  }
+  // The fixture hub's scopes as the hub's scopes._granted gives them (scopeIn, tsk-808exssdj9wt): a proxy
+  // holds its role's scopes and requests:answer, never a governance scope, whatever its trust; members:admin,
+  // project:admin and events:admin stay a human's (HUMAN_ONLY); the ops role posts to the ticker at any trust
+  // but guest. Each probe is refused before anything is written, or allowed and then refused at a field, so the
+  // fixture is left as it was; the caller's trust, role and kind are set in me.json and put back.
+  {
+    const sf = win.Maity.api.fixturesLive();
+    const A = win.Maity.api;
+    const P = "/projects/maintainer/maity";
+    const sMe = sf["me.json"].projects.find((x) => x.slug === "maity");
+    const sWas = { trust: sMe.trust, role: sMe.role, kind: sf["me.json"].member.kind };
+    const meId = sf["me.json"].member.id;
+    const prj = sf["maity/project.json"];
+    const members = sf["maity/members.json"].items;
+    const said = (call) => Promise.resolve().then(call).then(() => "ok",
+      (e) => e.code + (e.details && (e.details.scope || e.details.reason) ? ":" + (e.details.scope || e.details.reason) : ""));
+    const WHO = { owner: ["owner", "coder", "human"], proxy: ["admin", "proxy", "human"], adminAgent: ["admin", "coder", "agent"],
+      opsAgent: ["member", "ops", "agent"], opsOutside: ["outside", "ops", "agent"], guestOps: ["guest", "ops", "agent"], guest: ["guest", "coder", "human"], auditor: ["member", "auditor", "human"] };
+    const as = async (who, call) => {
+      [sMe.trust, sMe.role, sf["me.json"].member.kind] = WHO[who];
+      try { return await said(call); } finally { sMe.trust = sWas.trust; sMe.role = sWas.role; sf["me.json"].member.kind = sWas.kind; }
+    };
+    const probe = async (what, who, call, want) => {
+      const got = await as(who, call);
+      expect(got === want, "fixture hub scopes: " + what + " as " + who + " answers " + want + " " + got);
+    };
+    // ticker:post (routes/ticker.post_item): never a proxy; the ops role at any trust but guest.
+    const merge = () => A.post(P + "/ticker", { type: "merge", text: "x" });
+    await probe("a ticker post", "proxy", merge, "forbidden:ticker:post");
+    await probe("a ticker post (refused at its type, past the scope)", "opsAgent", merge, "invalid");
+    await probe("a ticker post (refused at its type, past the scope)", "opsOutside", merge, "invalid");
+    await probe("a ticker post (refused at its type, past the scope)", "owner", merge, "invalid");
+    await probe("a ticker post (a guest reads only, scopes._granted)", "guestOps", merge, "forbidden:ticker:post");
+    // The forge webhook (routes/forge_webhook.py): HumanCaller, then project:admin.
+    const hook = () => A.get(P + "/forge/webhook");
+    await probe("the forge webhook", "proxy", hook, "forbidden:project:admin");
+    await probe("the forge webhook", "adminAgent", hook, "forbidden");
+    await probe("the forge webhook", "owner", hook, "ok");
+    await probe("removing the forge webhook secret", "proxy", () => A.del(P + "/forge/webhook/secret"), "forbidden:project:admin");
+    // project:admin on the project's PATCH (projects._authorise_patch), a human's.
+    await probe("PATCH links", "proxy", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
+    await probe("PATCH links", "adminAgent", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
+    await probe("PATCH links (refused at the field)", "owner", () => A.patch(P, { links: 5 }), "invalid");
+    await probe("PATCH repository", "proxy", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
+    await probe("PATCH repository", "adminAgent", () => A.patch(P, { repository: { url: "nope" } }), "forbidden:project:admin");
+    // Schema-valid values (SettingsIn: ticker an object, language a known one, projects.py:404-409); an unknown
+    // language is invalid before any authorisation.
+    await probe("PATCH settings.ticker", "proxy", () => A.patch(P, { settings: { ticker: { enabled: false } } }), "forbidden:project:admin");
+    await probe("PATCH settings.language", "proxy", () => A.patch(P, { settings: { language: "de" } }), "forbidden:project:admin");
+    await probe("PATCH settings.language unknown", "proxy", () => A.patch(P, { settings: { language: "xx" } }), "invalid");
+    await probe("PATCH settings.restricted_access", "proxy", () => A.patch(P, { settings: { restricted_access: { mode: "bad" } } }), "forbidden:project:admin");
+    const longBriefing = { settings: { onboarding: { briefing: "x".repeat(200000) } } };
+    await probe("PATCH settings.onboarding", "proxy", () => A.patch(P, longBriefing), "forbidden:project:admin");
+    await probe("PATCH settings.onboarding (refused at the briefing)", "owner", () => A.patch(P, longBriefing), "invalid");
+    await probe("PATCH settings.onboarding beside another field", "adminAgent",
+      () => A.patch(P, { settings: { onboarding: { check_in_with: "coordinator" } }, links: 5 }), "forbidden:project:admin");
+    // The whole body is authorised before anything is written (projects._authorise_patch): a state and an
+    // absence the fixture writes before the onboarding stay as they were. The absence, the human owner's,
+    // is refused first, with no scope named (:1906-1907).
+    const prjWas = JSON.stringify(prj);
+    await probe("PATCH settings.onboarding beside a state and an absence", "adminAgent", () => A.patch(P, { state: prj.state === "review" ? "build" : "review",
+      reason: "scope probe", absence: { until: "2027-01-04T00:00:00Z", scope: "all" }, settings: { onboarding: { check_in_with: "coordinator" } } }), "forbidden");
+    expect(JSON.stringify(prj) === prjWas, "fixture hub scopes: a refused mixed PATCH leaves the project as it was");
+    // The restricted-access set as served (restricted.reads_members): its members to a human with project:admin.
+    const raHad = prj.settings && "restricted_access" in prj.settings;
+    const raWas = raHad ? prj.settings.restricted_access : undefined;
+    prj.settings = Object.assign({}, prj.settings, { restricted_access: { mode: "nobody_except", members: [] } });
+    try {
+      const seesSet = async (who) => as(who, () => A.get(P).then((x) => { if (!("members" in x.settings.restricted_access)) throw { code: "no_members" }; }));
+      expect(await seesSet("owner") === "ok" && await seesSet("proxy") === "no_members",
+        "fixture hub scopes: the restricted-access set's members go to an owner, not to a proxy with trust admin");
+    } finally {
+      if (raHad) prj.settings.restricted_access = raWas; else delete prj.settings.restricted_access;
+    }
+    // members:admin (invitations, placements, runners, joins, attachments, briefings, bridges), a human's. The
+    // invitations, a runner enrollment and a join line take HumanCaller: an agent gets deps.human_caller's
+    // generic refusal, no scope, before any scope is checked.
+    await probe("the invitations", "proxy", () => A.get(P + "/invitations"), "forbidden:members:admin");
+    await probe("the invitations", "adminAgent", () => A.get(P + "/invitations"), "forbidden");
+    await probe("revoking an invitation", "adminAgent", () => A.del(P + "/invitations/inv-scope-none"), "forbidden");
+    await probe("the invitations", "owner", () => A.get(P + "/invitations"), "ok");
+    await probe("an invitation", "proxy", () => A.post(P + "/invitations", { trust: "bogus" }), "forbidden:members:admin");
+    await probe("an invitation (refused at its trust)", "owner", () => A.post(P + "/invitations", { trust: "bogus" }), "invalid");
+    await probe("revoking an invitation", "proxy", () => A.del(P + "/invitations/inv-scope-none"), "forbidden:members:admin");
+    await probe("revoking an invitation", "owner", () => A.del(P + "/invitations/inv-scope-none"), "not_found");
+    // A schema-valid body reaches the route (PlacementCreate, placements.py:82-106); a malformed one is invalid for anyone.
+    const placeNone = () => A.post(P + "/placements", { agent: { id: "agt-c" }, runner: "rnr-scope-none", harness: "claude-code" });
+    await probe("a placement", "proxy", placeNone, "forbidden:members:admin");
+    await probe("a placement (refused at the runner)", "owner", placeNone, "runner_not_attached");
+    await probe("a placement without agent and harness", "proxy", () => A.post(P + "/placements", { runner: "rnr-scope-none" }), "invalid");
+    const enroll = () => A.post("/runners/enrollments", { name: "scope-probe", attach: ["maintainer/maity"] });
+    await probe("a runner enrollment attached here", "proxy", enroll, "forbidden:members:admin");
+    await probe("a runner enrollment attached here", "adminAgent", enroll, "forbidden");
+    await probe("a join line", "proxy", () => A.post(P + "/joins", {}), "forbidden:members:admin");
+    await probe("a join line", "adminAgent", () => A.post(P + "/joins", {}), "forbidden");
+    const policyWas = prj.policy.member_agents;
+    prj.policy.member_agents = "on";
+    try {
+      await probe("a join line under member_agents on (joins.may_bring: trust member)", "guest", () => A.post(P + "/joins", {}), "forbidden:members:admin");
+    } finally {
+      prj.policy.member_agents = policyWas;
+    }
+    // Another member's pending upload: listed and deleted by a human with members:admin only (attachments._admin_human).
+    const atts = sf["maity/attachments.json"].items;
+    atts.push({ id: "att-scope", name: "scope.log", size: 1, type: "text/plain", kind: "file", sha256: "fixture", width: null, height: null,
+      uploaded_by: "agt-b", uploaded_at: "2026-10-22T10:30:00Z", expires_at: null, message_seq: null, deleted_at: null, deleted_by: null, deleted_reason: null });
+    try {
+      const pending = async (who) => as(who, () => A.get(P + "/attachments").then((x) => { throw { code: String(x.items.length) }; }));
+      const byOwner = Number(await pending("owner"));
+      const byProxy = Number(await pending("proxy"));
+      expect(byOwner === byProxy + 1, "fixture hub scopes: another member's pending upload is listed to an owner, not to a proxy " + byOwner + " " + byProxy);
+      // Narrowed to that uploader (list_pending): refused, an admin agent humans_only, not an empty page.
+      const narrowed = () => A.get(P + "/attachments?status=pending&uploaded_by=agt-b");
+      await probe("pending uploads narrowed to another uploader", "proxy", narrowed, "forbidden:members:admin");
+      await probe("pending uploads narrowed to another uploader", "adminAgent", narrowed, "forbidden:humans_only");
+      const byOwnerNarrowed = await as("owner", () => narrowed().then((x) => { throw { code: x.items.map((a) => a.id).join(",") }; }));
+      expect(byOwnerNarrowed.split(",").includes("att-scope"), "fixture hub scopes: an owner lists another uploader's pending uploads narrowed to them " + byOwnerNarrowed);
+      // An empty uploaded_by is a filter too, no uploader's id (list_pending, attachments.py:389, :400): refused
+      // without the right, an empty page to an owner, not the unfiltered listing.
+      const emptyBy = () => A.get(P + "/attachments?status=pending&uploaded_by=");
+      await probe("pending uploads narrowed to an empty uploader", "proxy", emptyBy, "forbidden:members:admin");
+      await probe("pending uploads narrowed to an empty uploader (an empty page)", "owner", () => emptyBy().then((x) => { throw { code: "items:" + x.items.length }; }), "items:0");
+      // Deleting it (delete_attachment): not_found to a member without the right, humans_only to an admin agent.
+      await probe("deleting another member's pending upload", "proxy", () => A.del(P + "/attachments/att-scope"), "not_found");
+      await probe("deleting another member's pending upload", "adminAgent", () => A.del(P + "/attachments/att-scope"), "forbidden:humans_only");
+    } finally {
+      sf["maity/attachments.json"].items = atts.filter((x) => x.id !== "att-scope");
+    }
+    // An agent of another owner: its briefings and its bridges (members:admin, a human's).
+    const agtB = members.find((x) => x.id === "agt-b");
+    const agtC = members.find((x) => x.id === "agt-c");
+    const owners = [agtB.owner_id, agtC.owner_id];
+    const bridgesWas = [agtB.bridges, agtC.bridging_for];
+    agtB.owner_id = "hum-scope"; agtC.owner_id = "hum-scope";
+    agtB.bridges = (agtB.bridges || []).concat([{ id: "brg-scope", member_id: "agt-c", handle: agtC.handle, purpose: "scope", cross_owner: false }]);
+    try {
+      // members.list_briefings: another owner's agent is forbidden members:admin; a member who is no agent not_found.
+      await probe("another owner's agent's briefings", "proxy", () => A.get(P + "/members/agt-b/briefings"), "forbidden:members:admin");
+      await probe("the briefings of a member who is no agent", "proxy", () => A.get(P + "/members/" + meId + "/briefings"), "not_found");
+      await probe("another owner's agent's briefings", "owner", () => A.get(P + "/members/agt-b/briefings"), "ok");
+      await probe("ending another owner's bridge", "proxy", () => A.del(P + "/members/agt-b/bridges/brg-scope"), "forbidden:members:admin");
+      // A placement of that agent on the caller's own runner (plc-0001 on rnr-0002): members:admin and the
+      // runner (placements._has_right), no longer the agent's owner.
+      // A start is the right's (PlacementPatch validates desired first, :94: an unknown one is invalid for anyone).
+      const steer = () => A.patch(P + "/placements/plc-0001", { desired: "bogus" });
+      await probe("starting a placement on one's own runner", "proxy", () => A.patch(P + "/placements/plc-0001", { desired: "running" }), "forbidden:members:admin");
+      await probe("steering a placement to an unknown desired", "proxy", steer, "invalid");
+      await probe("steering a placement on one's own runner (refused at desired)", "owner", steer, "invalid");
+    } finally {
+      [agtB.owner_id, agtC.owner_id] = owners;
+      agtB.bridges = bridgesWas[0]; agtC.bridging_for = bridgesWas[1];
+      if (agtB.bridges === undefined) delete agtB.bridges;
+      if (agtC.bridging_for === undefined) delete agtC.bridging_for;
+    }
+    // A group chat the caller is in but did not create (cnv-0007, its creator set to agt-a for the probe):
+    // managed by a human participant with members:admin (conversations._manager).
+    const chat = sf["maity/group-chats.json"]["cnv-0007"];
+    const creatorWas = chat.view.created_by;
+    const closedWas = chat.view.closed_at;
+    chat.view.created_by = "agt-a";
+    try {
+      const addNobody = () => A.post(P + "/conversations/cnv-0007/participants", { member_id: "hum-scope-none" });
+      await probe("managing a group chat one did not create", "proxy", addNobody, "forbidden");
+      await probe("managing a group chat one did not create (refused at the member)", "owner", addNobody, "invalid");
+      // A closed chat: the authority first (_manager), then refuse_closed (group_chats.py:578).
+      chat.view.closed_at = "2026-10-22T13:00:00Z";
+      await probe("managing a closed group chat one did not create", "proxy", addNobody, "forbidden");
+      await probe("managing a closed group chat", "owner", addNobody, "conversation_closed");
+      chat.view.closed_at = closedWas;
+      // An agent manages no group chat, one it created included (conversations._manager: mine.kind != "human").
+      chat.view.created_by = meId;
+      await probe("renaming a group chat one created, as an agent", "adminAgent", () => A.patch(P + "/conversations/cnv-0007", { title: "x" }), "forbidden");
+    } finally {
+      chat.view.created_by = creatorWas;
+      chat.view.closed_at = closedWas;
+    }
+    // events:admin, a human's: a history entry, a note and a project message.
+    const history = sf["maity/task-history.json"] || {};
+    const hCard = Object.keys(history).find((k) => (history[k] || []).some((x) => !x.redacted));
+    const hEntry = hCard && history[hCard].find((x) => !x.redacted);
+    expect(!!hEntry, "fixture hub scopes: the fixture has a history entry to try");
+    if (hEntry) {
+      const redactH = () => A.post(P + "/tasks/" + hCard + "/history/" + hEntry.id + "/redact", {});
+      await probe("redacting a history entry", "proxy", redactH, "forbidden:events:admin");
+      await probe("redacting a history entry (refused at the reason)", "owner", redactH, "invalid");
+    }
+    const notes = sf["maity/task-notes.json"] || {};
+    const nCard = Object.keys(notes).find((k) => (notes[k] || []).some((n) => typeof n.body === "string" && !(n.author && n.author.member_id === meId)));
+    const nNote = nCard && notes[nCard].find((n) => typeof n.body === "string" && !(n.author && n.author.member_id === meId));
+    expect(!!nNote, "fixture hub scopes: the fixture has another member's note to try");
+    if (nNote) {
+      const noteAt = P + "/tasks/" + nCard + "/notes/" + nNote.id;
+      // board.edit_note: an agent not_your_note; a human without events:admin the scope.
+      // With a body (NoteEditIn, board.py:73, validates it first: without one invalid for anyone).
+      const editNote = () => A.patch(noteAt, { body: "a scope probe" });
+      await probe("editing another member's note", "proxy", editNote, "forbidden:events:admin");
+      await probe("editing another member's note", "adminAgent", editNote, "forbidden:not_your_note");
+      await probe("editing another member's note (refused at the reason, board.py:659-660)", "owner", editNote, "invalid");
+      await probe("editing another member's note without a body", "proxy", () => A.patch(noteAt, {}), "invalid");
+      await probe("removing a note", "proxy", () => A.post(noteAt + "/redact", {}), "forbidden:events:admin");
+      await probe("removing a note (refused at the reason)", "owner", () => A.post(noteAt + "/redact", {}), "invalid");
+      // An archived project is looked at after the right, the version and the body (board.py:650-666):
+      // the same refusals as above first, then project_closed, and the note stays as it was.
+      const nWas = [prj.state, nNote.body, nNote.version];
+      const edit = (base) => () => A.patch(noteAt, { body: "an archived probe", reason: "probe", base_version: base });
+      prj.state = "archived";
+      try {
+        await probe("editing another member's note in an archived project", "adminAgent", editNote, "forbidden:not_your_note");
+        await probe("editing another member's note in an archived project", "proxy", editNote, "forbidden:events:admin");
+        await probe("editing another member's note on an old version in an archived project", "owner", edit(nWas[2] - 1), "conflict");
+        await probe("editing another member's note in an archived project", "owner", edit(nWas[2]), "project_closed");
+      } finally { prj.state = nWas[0]; }
+      expect(nNote.body === nWas[1] && nNote.version === nWas[2], "fixture hub scopes: a note edit refused in an archived project changes nothing");
+    }
+    const chatSeqs = new Set();
+    [sf["maity/group-chats.json"], sf["maity/conversations.json"]].forEach((f) => Object.values(f || {}).forEach((c) => ((c && c.items) || []).forEach((x) => chatSeqs.add(x.seq))));
+    const logged = (sf["maity/events.json"] || { items: [] }).items.find((e) => !e.redacted && !chatSeqs.has(e.seq));
+    expect(!!logged, "fixture hub scopes: the fixture has a project event to try");
+    if (logged) {
+      const redactE = () => A.post(P + "/events/" + logged.seq + "/redact", {});
+      await probe("redacting a project message", "proxy", redactE, "forbidden:events:admin");
+      await probe("redacting a project message", "adminAgent", redactE, "forbidden:events:admin");
+      await probe("redacting a project message (refused at the reason)", "owner", redactE, "invalid");
+    }
+    // The jour fixe: the answers to the admin team's humans, never a proxy (answers.answer_reader); deciding to the
+    // admin team, agent or human, never a proxy (triage.may_decide); a humans_only proposal by nobody (submit_report,
+    // before the decider); in an owner's series an agent of that owner only. Rounds of no series and of one owner's
+    // series (hum-scope, the caller its moderator), taken out again. The caller's profile names hum-scope as its
+    // owner for the agent's basis (hub/tests/test_jour_fixe_triage.py decided()).
+    const jfx = sf["maity/jour-fixe.json"];
+    const rounds = jfx.rounds;
+    const seriesWas = jfx.series;
+    jfx.series = seriesWas.concat([{ id: "jfs-scope", circle: "owner", circle_owner: "hum-scope", moderators: [{ member_id: meId }], pending_moderators: [] }]);
+    rounds.push({ id: "jfr-scope-read", series_id: null, status: "done", moderator: { member_id: "hum-scope" }, answers: [] },
+      { id: "jfr-scope-decide", series_id: null, status: "reporting", moderator: { member_id: meId }, answers: [], steps: [] },
+      { id: "jfr-scope-circle", series_id: "jfs-scope", status: "reporting", moderator: { member_id: meId }, answers: [], steps: [],
+        config: { circle: "owner", circle_owner: "hum-scope" } });
+    const meProfile = members.find((x) => x.id === meId);
+    const profileOwner = meProfile.owner_id;
+    meProfile.owner_id = "hum-scope";
+    // Reset between probes: an allowed report moves the round to reported.
+    const reporting = () => rounds.filter((r) => /^jfr-scope-(decide|circle|circle-mine)$/.test(r.id)).forEach((r) => { r.status = "reporting"; delete r.report; });
+    try {
+      const read = () => A.get(P + "/jour-fixe/rounds/jfr-scope-read/answers");
+      await probe("a round's answers", "proxy", read, "not_found");
+      await probe("a round's answers", "owner", read, "ok");
+      const proposal = (more) => Object.assign({ title: "x", triage: "decided",
+        decision: { outcome: "reject", reason: "The rules let the admin agent decide this.", basis: { rules_version: 1, human_id: "hum-scope", preferences_version: 0 } } }, more);
+      const report = (round, more) => () => { reporting(); return A.post(P + "/jour-fixe/rounds/" + round + "/report", { summary: "x", findings: [], proposals: [proposal(more)] }); };
+      const decide = report("jfr-scope-decide");
+      await probe("deciding in the report", "proxy", decide, "forbidden:may_not_decide");
+      await probe("deciding in the report", "adminAgent", decide, "ok");
+      await probe("deciding in the report without the decision's reason and basis", "adminAgent",
+        report("jfr-scope-decide", { decision: { outcome: "reject" } }), "invalid");
+      await probe("deciding a humans_only proposal", "adminAgent", report("jfr-scope-decide", { humans_only: true }), "forbidden:humans_only");
+      await probe("deciding a humans_only proposal (before the decider)", "proxy", report("jfr-scope-decide", { humans_only: true }), "forbidden:humans_only");
+      await probe("deciding in an owner's series as an agent of that owner", "adminAgent", report("jfr-scope-circle"), "ok");
+      meProfile.owner_id = "hum-scope-other";
+      await probe("deciding in an owner's series as another owner's agent", "adminAgent", report("jfr-scope-circle"), "forbidden:may_not_decide");
+      // The human side of an owner's series: its circle owner alone reads the answers (answers.answer_reader,
+      // answers.py:128-130) and decides (triage.may_decide, triage.py:74-75), whatever their trust; an owner
+      // of the project who is not the circle owner does neither.
+      // Each round reads its circle from its own config (circle.owner_of), not from the series as it is now.
+      const ownerCfg = (owner) => ({ circle: "owner", circle_owner: owner });
+      rounds.push({ id: "jfr-scope-circle-read", series_id: "jfs-scope", status: "done", moderator: { member_id: "hum-scope" }, answers: [], config: ownerCfg("hum-scope") },
+        { id: "jfr-scope-circle-read-mine", series_id: "jfs-scope", status: "done", moderator: { member_id: "hum-scope" }, answers: [], config: ownerCfg(meId) },
+        { id: "jfr-scope-circle-mine", series_id: "jfs-scope", status: "reporting", moderator: { member_id: meId }, answers: [], steps: [], config: ownerCfg(meId) },
+        { id: "jfr-scope-circle-gone", series_id: "jfs-scope-gone", status: "done", moderator: { member_id: "hum-scope" }, answers: [], config: ownerCfg("hum-scope") });
+      const circleRead = (id) => () => A.get(P + "/jour-fixe/rounds/" + id + "/answers");
+      await probe("an owner's series round's answers, not its circle owner", "owner", circleRead("jfr-scope-circle-read"), "not_found");
+      await probe("an owner's series round's answers after its series is gone, not its circle owner", "owner", circleRead("jfr-scope-circle-gone"), "not_found");
+      await probe("deciding in an owner's series as a human who is not its circle owner", "owner", report("jfr-scope-circle"), "forbidden:may_not_decide");
+      await probe("an owner's series round's answers, as its circle owner with trust member", "auditor", circleRead("jfr-scope-circle-read-mine"), "ok");
+      // A human decides on their own preferences (triage._basis_errors, :86-87): basis.human_id is the decider.
+      const ownBasis = { decision: { outcome: "reject", reason: "My own preferences decide this.", basis: { rules_version: 1, human_id: meId, preferences_version: 0 } } };
+      await probe("deciding in an owner's series as its circle owner with trust member", "auditor", report("jfr-scope-circle-mine", ownBasis), "ok");
+      await probe("deciding in an owner's series as its circle owner on another human's preferences", "auditor", report("jfr-scope-circle-mine"), "invalid");
+    } finally {
+      jfx.rounds = rounds.filter((r) => !String(r.id).startsWith("jfr-scope-"));
+      jfx.series = seriesWas;
+      if (profileOwner === undefined) delete meProfile.owner_id; else meProfile.owner_id = profileOwner;
+    }
+    // tasks:review by a project role on the base reviewer (role_base): the signature it may not give is refused for
+    // its scope, past the editor rule that refuses a member with no done authority.
+    const card = sf["maity/tasks.json"].items.find((t) => t.status === "review" && !t.parent && t.created_by !== meId
+      && !(t.claim && t.claim.holder === meId));
+    expect(!!card, "fixture hub scopes: the fixture has another member's card in review to try");
+    if (card) {
+      const rolesWas = prj.roles;
+      const authorityWas = prj.policy.done_authority;
+      prj.roles = (prj.roles || []).concat([{ name: "auditor", base: "reviewer", description: "x" }]);
+      prj.policy.done_authority = "reviewer_and_tester";
+      try {
+        await probe("the test signature on a card in review", "auditor",
+          () => A.patch(P + "/tasks/" + card.id, { status: "done", approve: "test" }), "forbidden:tasks:test");
+      } finally {
+        if (rolesWas === undefined) delete prj.roles; else prj.roles = rolesWas;
+        prj.policy.done_authority = authorityWas;
+      }
+    }
+    // Project PATCH (projects._refuse_for_agents, _authorise_patch): every field but absence and reason needs
+    // project:admin, a human's; the absence is the human owner's; what no agent changes is humans_only first.
+    await probe("PATCH policy", "auditor", () => A.patch(P, { policy: { badge: "off" }, reason: "x" }), "forbidden:project:admin");
+    await probe("PATCH memory", "auditor", () => A.patch(P, { memory: { provider: "bogus" } }), "forbidden:project:admin");
+    await probe("PATCH public_page", "auditor", () => A.patch(P, { public_page: "on" }), "forbidden:project:admin");
+    // ProjectPatch refuses an unknown public_page and any setup (projects.py:467, :1279) before authorisation.
+    await probe("PATCH public_page (refused at the value)", "auditor", () => A.patch(P, { public_page: "bogus" }), "invalid");
+    await probe("PATCH setup (read only)", "auditor", () => A.patch(P, { setup: { maity_badge: true } }), "invalid");
+    await probe("PATCH absence", "proxy", () => A.patch(P, { absence: { until: "2027-01-04T00:00:00Z", scope: "all" } }), "forbidden");
+    await probe("PATCH policy.spawn_requests", "adminAgent", () => A.patch(P, { policy: { spawn_requests: "off" }, reason: "x" }), "forbidden:humans_only");
+    await probe("PATCH settings.language", "adminAgent", () => A.patch(P, { settings: { language: "de" } }), "forbidden:humans_only");
+    // A runner enrollment attached here (runners._attach_right): without members:admin, a human with trust
+    // member under policy.member_agents on (joins.require_member_rule), else forbidden members:admin.
+    const enrollsWas = sf["runner-enrollments.json"].items.length;
+    const agentsWas = prj.policy.member_agents;
+    try {
+      prj.policy.member_agents = "on";
+      await probe("a runner enrollment attached here under member_agents on", "auditor", enroll, "ok");
+      prj.policy.member_agents = "off";
+      await probe("a runner enrollment attached here under member_agents off", "auditor", enroll, "forbidden:members:admin");
+    } finally {
+      prj.policy.member_agents = agentsWas;
+      sf["runner-enrollments.json"].items.length = enrollsWas;
+    }
+    // Placements an agent with agents:propose proposes (placements.create_placement, :452-530): on a runner of
+    // its own human (the caller's profile names its owner for the probe), with a reason, under spawn_requests;
+    // under consent it waits on a personal request to the runner's owner. Then the owner's
+    // max_instances_per_human (:502-507), and the proposer on an existing placement (_visible, restart).
+    WHO.coderAgent = ["member", "coder", "agent"];
+    const placementsFx = sf["maity/placements.json"];
+    const placedWas = placementsFx.items.length;
+    const personalHad = "personal-requests.json" in sf;
+    const personalWas = personalHad ? sf["personal-requests.json"].items.length : 0;
+    const spawnHad = "spawn_requests" in prj.policy;
+    const spawnWas = prj.policy.spawn_requests;
+    const plProfile = members.find((x) => x.id === meId);
+    const plOwnerWas = plProfile.owner_id;
+    const limitsAdminWas = sf["me.json"].member.instance_admin;
+    // home-laptop (rnr-0002) is removed by the runners cases above, so the probes place on a runner of the
+    // caller's own that the block attaches here for them and takes away again: the hub checks the
+    // attachment (runner_not_attached, :453-455) before the right, spawn_requests and the reason.
+    const rnFx = sf["runners.json"];
+    const repoWas = prj.repository;
+    if (!prj.repository) prj.repository = { url: "https://github.com/oliver-zehentleitner/maity", default_branch: "main" };
+    rnFx.items.push({ id: "rnr-scope", name: "scope-box", owner_id: meId, credential_state: "active", removed_at: null,
+      capabilities: { harnesses: [{ id: "claude-code", available: true, modes: ["interactive"], default_mode: "interactive", models: [], targets: [] }],
+        targets: [], repositories: ["*"] } });
+    rnFx.attachments.push({ id: "ratt-scope", runner_id: "rnr-scope", project: "maintainer/maity", attached_by: meId, attached_at: "2026-10-22T13:31:05Z", detached_at: null });
+    const propose = (more) => () => A.post(P + "/placements", Object.assign({ agent: { id: "agt-c" }, runner: "rnr-scope", harness: "claude-code", reason: "a proposal probe" }, more));
+    try {
+      await probe("a placement proposal", "coderAgent", propose(), "forbidden:agents:propose");
+      plProfile.owner_id = "hum-scope-other";
+      await probe("a placement proposal on another human's runner", "opsAgent", propose(), "forbidden:runner_owner_only");
+      plProfile.owner_id = meId;
+      prj.policy.spawn_requests = "off";
+      await probe("a placement proposal under spawn_requests off", "opsAgent", propose(), "forbidden");
+      prj.policy.spawn_requests = "consent";
+      await probe("a placement proposal without a reason", "opsAgent", propose({ reason: null }), "invalid");
+      const fieldOf = (call) => () => call().catch((e) => { throw { code: e.code + ":" + Object.values((e.details || {}).fields || {}).join() }; });
+      await probe("a placement proposal of a new profile", "opsAgent", fieldOf(propose({ agent: { handle: "scope-new", display_name: "Scope" } })), "invalid:id_required");
+      const proposal = await as("opsAgent", () => propose()().then((x) => {
+        const req = (sf["personal-requests.json"] || { items: [] }).items.find((r) => r.id === x.approval.request_id);
+        throw { code: [x.approval.status, req ? req.to + " " + req.class : "no request", x.proposed_by === meId, x.created_by === meId].join("|") };
+      }));
+      expect(proposal === "pending|human:" + meId + " consent|true|true",
+        "fixture hub scopes: an agent's proposal under consent waits on a consent request to the runner's owner, proposed by the agent in its owner's name " + proposal);
+      placementsFx.items.length = placedWas;
+      prj.policy.spawn_requests = "direct";
+      const direct = await as("opsAgent", () => propose()().then((x) => { throw { code: x.approval.status + "|" + x.approval.request_id }; }));
+      expect(direct === "approved|null", "fixture hub scopes: an agent's proposal under spawn_requests direct is placed without a request " + direct);
+      placementsFx.items.length = placedWas;
+      prj.policy.spawn_requests = "consent";
+      // _agent (:785-803): an id beside a handle, join fields beside an id, a member who is no agent.
+      await probe("a placement proposal naming an id and a handle", "opsAgent", fieldOf(propose({ agent: { id: "agt-c", handle: "scope-x" } })), "invalid:id_or_handle");
+      await probe("a placement proposal with join fields beside an id", "opsAgent", fieldOf(propose({ role: "coder" })), "invalid:not_with_agent_id");
+      const humanMember = members.find((x) => x.kind === "human" && !x.removed_at);
+      if (humanMember) await probe("a placement proposal naming a human member", "opsAgent", fieldOf(propose({ agent: { id: humanMember.id } })), "invalid:not_an_agent");
+      // The proposer and the profile's owner told apart: created in the owner's name, proposed by the agent,
+      // the consent asked of the runner's owner (:521-522), with the hub's summary lines (pl.consent_summary).
+      const rnScope = rnFx.items.find((x) => x.id === "rnr-scope");
+      const agtCp = members.find((x) => x.id === "agt-c");
+      const agtCOwnerWas = agtCp.owner_id;
+      rnScope.owner_id = agtCp.owner_id = plProfile.owner_id = "hum-scope-plowner";
+      const twoPeople = await as("opsAgent", () => propose()().then((x) => {
+        const req = (sf["personal-requests.json"] || { items: [] }).items.find((r) => r.id === x.approval.request_id) || { summary: "" };
+        throw { code: [x.created_by, x.proposed_by, req.to, req.summary.split("\n").join(";")].join("|") };
+      }));
+      rnScope.owner_id = plProfile.owner_id = meId;
+      agtCp.owner_id = agtCOwnerWas;
+      placementsFx.items.length = placedWas;
+      expect(twoPeople === ["hum-scope-plowner", meId, "human:hum-scope-plowner", "agent: " + agtCp.handle + ";runner: scope-box;target: -;tool: claude-code;model: -;effort: -;mode: interactive;isolation: -;reason: a proposal probe"].join("|"),
+        "fixture hub scopes: a proposal is created in its owner's name, proposed by the agent, asked of the runner's owner with the consent summary " + twoPeople);
+      // The consent settles with its request (placements.settle via requests.py:3551, :3623), and a deletion or
+      // the runner owner's stop withdraws the request (:1240, :924-935): both objects end in their final state.
+      const settled = async (act) => {
+        placementsFx.items.length = placedWas;
+        const made = await as("opsAgent", () => propose()().then((x) => { throw { code: x.id }; }));
+        const pl = placementsFx.items.find((x) => x.id === made);
+        if (!pl) return "no proposal: " + made;
+        const reqId = pl.approval.request_id;
+        const got = await as("owner", () => act(made, reqId));
+        const req = (sf["personal-requests.json"] || { items: [] }).items.find((r) => r.id === reqId) || {};
+        return [got, pl.approval.status, pl.active ? "active" : pl.closed_reason, req.status].join("|");
+      };
+      const answer = (reply) => (id, req) => A.post("/requests/" + req + "/answer", { reply_id: reply });
+      const outcomes = [await settled(answer("go")), await settled(answer("no")),
+        await settled((id, req) => A.post("/requests/" + req + "/withdraw", {})),
+        await settled((id) => A.del(P + "/placements/" + id)),
+        await settled((id) => A.patch(P + "/placements/" + id, { desired: "stopped" }))];
+      outcomes.push(await settled((id, req) => { rnScope.credential_state = "revoked"; return answer("go")(id, req); }));
+      rnScope.credential_state = "active";
+      placementsFx.items.length = placedWas;
+      expect(JSON.stringify(outcomes) === JSON.stringify(["ok|approved|active|answered", "ok|refused|refused|answered", "ok|pending|withdrawn|withdrawn",
+        "ok|pending|removed|withdrawn", "ok|pending|withdrawn|withdrawn", "runner_revoked|pending|active|open"]),
+        "fixture hub scopes: a proposal's consent settles the placement on go, no and withdrawal, a deletion and the owner's stop withdraw it, a go on a revoked runner leaves both open " + JSON.stringify(outcomes));
+      // On an existing placement: an agent without agents:propose sees only its own, in the list too (_visible on
+      // every row, :366); a proposer restarting a proposal still open is approval_pending, after the rejoin
+      // check (:1153-1158). The proposal is one of the block's own on scope-box, its consent request open:
+      // the seeded plc-0004's req-0012 is answered by the inbox cases at the start, and home-laptop is gone.
+      await probe("stopping another's placement", "coderAgent", () => A.patch(P + "/placements/plc-0002", { desired: "stopped" }), "not_found");
+      const listed = (who) => as(who, () => A.get(P + "/placements").then((x) => { throw { code: x.items.some((p) => p.id === "plc-0002") ? "listed" : "unlisted" }; }));
+      const listedTo = [await listed("coderAgent"), await listed("opsAgent")].join("|");
+      expect(listedTo === "unlisted|listed", "fixture hub scopes: another's placement is listed to a proposer, not to an agent without agents:propose " + listedTo);
+      placementsFx.items.length = placedWas;
+      const pendingPl = await as("opsAgent", () => propose()().then((x) => { throw { code: x.id }; }));
+      await probe("restarting a placement whose proposal is open", "opsAgent", () => A.post(P + "/placements/" + pendingPl + "/restart", {}), "approval_pending");
+      await probe("restarting a placement whose proposal is open with a rejoin and no revocation", "opsAgent", () => A.post(P + "/placements/" + pendingPl + "/restart", { rejoin: true }), "invalid");
+      placementsFx.items.length = placedWas;
+      // A start needs an open project, then a live runner (_require_open, _require_live, :1077-1078, :1159-1160),
+      // checked before anything is written.
+      const plc1 = placementsFx.items.find((x) => x.id === "plc-0001");
+      const box2 = rnFx.items.find((x) => x.id === "rnr-0002");
+      const plc1Was = [plc1.generation, plc1.desired];
+      const box2Was = [box2.credential_state, box2.removed_at];
+      const stateWas = prj.state;
+      prj.state = "archived";
+      await probe("restarting a placement in an archived project", "owner", () => A.post(P + "/placements/plc-0001/restart", {}), "project_closed");
+      prj.state = stateWas;
+      box2.credential_state = "revoked";
+      await probe("restarting a placement on a revoked runner", "owner", () => A.post(P + "/placements/plc-0001/restart", {}), "runner_revoked");
+      await probe("starting a placement on a revoked runner", "owner", () => A.patch(P + "/placements/plc-0001", { desired: "running" }), "runner_revoked");
+      [box2.credential_state, box2.removed_at] = box2Was;
+      expect(plc1.generation === plc1Was[0] && plc1.desired === plc1Was[1], "fixture hub scopes: a refused start or restart leaves the placement as it was " + plc1.generation + " " + plc1.desired);
+      // A closed placement (_placement finds it): a repeated removal or stop answers it as it is, a restart is
+      // invalid_transition (_remove :1240, :1031-1033, _transition :299-306).
+      placementsFx.items.length = placedWas;
+      const gone = await as("opsAgent", () => propose()().then((x) => { throw { code: x.id }; }));
+      await as("owner", () => A.del(P + "/placements/" + gone));
+      const goneFx = placementsFx.items.find((x) => x.id === gone);
+      const goneAt = goneFx && goneFx.closed_at;
+      await probe("removing a closed placement again", "owner", () => A.del(P + "/placements/" + gone), "ok");
+      await probe("stopping a closed placement", "owner", () => A.patch(P + "/placements/" + gone, { desired: "stopped" }), "ok");
+      await probe("restarting a closed placement", "owner", () => A.post(P + "/placements/" + gone + "/restart", {}), "invalid_transition");
+      expect(!!goneFx && !goneFx.active && goneFx.closed_at === goneAt && goneFx.closed_reason === "removed",
+        "fixture hub scopes: a closed placement stays as it closed through a repeated removal and stop " + JSON.stringify(goneFx && [goneFx.active, goneFx.closed_reason]));
+      placementsFx.items.length = placedWas;
+      // max_instances_per_human at 1: the owner's count holds plc-0004, which waits for its first pickup.
+      sf["me.json"].member.instance_admin = true;
+      await A.patch("/admin/settings/limits", { max_instances_per_human: 1 });
+      await probe("a placement over the owner's max_instances_per_human", "owner", propose(), "instance_quota:human");
+      await probe("a placement proposal over the owner's max_instances_per_human", "opsAgent", propose(), "instance_quota:human");
+      // A placement whose credential is no live one still waits (owner_instances._waiting, :57-72): the count holds it.
+      const countOf = () => as("owner", () => propose()().catch((e) => { throw { code: "count:" + (e.details || {}).count }; }));
+      const plc4 = placementsFx.items.find((x) => x.id === "plc-0004");
+      const credWas = plc4.credential_id;
+      const counted = [await countOf()];
+      plc4.credential_id = "crd-scope-unknown";
+      counted.push(await countOf());
+      plc4.credential_id = credWas;
+      expect(counted[0] === counted[1] && /^count:\d+$/.test(counted[0]),
+        "fixture hub scopes: a placement whose credential is no live one counts toward max_instances_per_human " + counted.join(" "));
+    } finally {
+      sf["me.json"].member.instance_admin = true;
+      await A.patch("/admin/settings/limits", { max_instances_per_human: null });
+      if (limitsAdminWas === undefined) delete sf["me.json"].member.instance_admin; else sf["me.json"].member.instance_admin = limitsAdminWas;
+      placementsFx.items.length = placedWas;
+      rnFx.items = rnFx.items.filter((x) => x.id !== "rnr-scope");
+      rnFx.attachments = rnFx.attachments.filter((x) => x.id !== "ratt-scope");
+      prj.repository = repoWas;
+      if (personalHad) sf["personal-requests.json"].items.length = personalWas; else delete sf["personal-requests.json"];
+      if (spawnHad) prj.policy.spawn_requests = spawnWas; else delete prj.policy.spawn_requests;
+      if (plOwnerWas === undefined) delete plProfile.owner_id; else plProfile.owner_id = plOwnerWas;
+    }
+  }
   win.Maity.onWrite("/projects/maintainer/maity");
   await projectSettings();
   const ownersGet = win.Maity.api.get;
@@ -8690,6 +9366,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(plPatches.length === 1 && plPatches[0][0] === "/projects/maintainer/maity/placements/plc-0001" && JSON.stringify(plPatches[0][1]) === JSON.stringify({ desired: "stopped" })
     && plFacts("plc-0001").includes("Wantedstopped") && btn(plRow("plc-0001"), "Start"),
     "placements: Stop is one PATCH of desired, unconfirmed; the row reads again");
+  // home-laptop was removed by the runners cases above; a restart needs a live runner (_require_live), so it
+  // is live again for the restarts here and removed again after them.
+  const plBoxFx = win.Maity.api.fixturesLive()["runners.json"].items.find((x) => x.id === "rnr-0002");
+  const plBoxWas = [plBoxFx.credential_state, plBoxFx.removed_at];
+  plBoxFx.credential_state = "active"; plBoxFx.removed_at = null;
   btn(plRow("plc-0001"), "Restart").click(); await tick();
   expect(!plPosts.length && text(plRow("plc-0001")).includes("Restart Agent B? Its session ends and starts again.") && btn(plRow("plc-0001"), "Yes, restart"),
     "placements: Restart asks once more first");
@@ -8715,6 +9396,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(plPosts.length === 3 && plPosts[2][0] === "/projects/maintainer/maity/placements/plc-0001/restart" && JSON.stringify(plPosts[2][1]) === JSON.stringify({ fresh_session: true })
     && plFacts("plc-0001").includes("Waiting for the runner to act on generation 6") && plFacts("plc-0001").includes("generation 6 · a fresh session"),
     "placements: a confirmed reset is one restart with fresh_session; the row says its generation starts fresh");
+  [plBoxFx.credential_state, plBoxFx.removed_at] = plBoxWas;
   win.Maity.api.patch = (p, b) => (p.includes("/placements/") ? Promise.reject(new win.Maity.api.ApiError("the project is closed", 409, p, "project_closed")) : plPatch(p, b));
   btn(plRow("plc-0001"), "Stop").click(); for (let k = 0; k < 4; k++) await tick();
   expect(text(plBox().querySelector(".send-status")) === "Not stopped: the project is closed (project_closed)", "placements: a refusal is the hub's message and code");
@@ -11211,6 +11893,68 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(cpButtons(cpClosed, "nte-a")) === JSON.stringify(["Remove"]) && JSON.stringify(cpButtons(cpClosed, "nte-b")) === JSON.stringify(["Remove"]),
     "note edit: a closed project takes no edit, a removal still");
   win.Maity.api.getAll = cpOthersAll;
+  // A history entry removed (§6.15, §8.5; tsk-jcbgpje9fzc5): Remove under every entry not removed yet,
+  // for a human with events:admin alone; a reason asked for (again when empty), the tombstone in place
+  // and focused, no button under it; a failure said, the entry left as it was.
+  const hrPath = "/projects/maintainer/maity/tasks/tsk-0001/history/";
+  const hrRows = () => cpPanel().querySelectorAll(".card-history-list li");
+  const hrRow = (id) => hrRows().find((li) => li.getAttribute("data-history") === id);
+  const hrPosts = [], hrPostWas = win.Maity.api.post;
+  win.Maity.api.post = (p, b) => { if (p.includes("/history/")) hrPosts.push([p, b]); return hrPostWas(p, b); };
+  expect(hrRows().length === 3 && hrRows().every((li) => li.querySelectorAll("button.history-remove").length === 1 && text(li.querySelector("button.history-remove")) === "Remove")
+    && /^Remove the change of the label by @maintainer from .+ for everyone$/.test(hrRow("hst-0212").querySelector("button").getAttribute("aria-label"))
+    && /^Remove the entry of the card's creation by @agent-a from .+ for everyone$/.test(hrRows()[2].querySelector("button").getAttribute("aria-label")),
+    "history remove: an admin sees Remove under every entry, each named by who and when " + JSON.stringify(hrRows().map((li) => text(li))));
+  const hrPrompt = win.prompt, hrAsks = [];
+  win.prompt = () => null;
+  hrRow("hst-0212").querySelector("button.history-remove").click(); for (let k = 0; k < 4; k++) await tick();
+  expect(!hrPosts.length && !hrRow("hst-0212").querySelector(".history-removed"), "history remove: cancelled, nothing sent");
+  win.prompt = (q) => { hrAsks.push(q); return hrAsks.length === 1 ? "  " : "pasted a token"; };
+  hrRow("hst-0212").querySelector("button.history-remove").focus(); hrRow("hst-0212").querySelector("button.history-remove").click(); for (let k = 0; k < 8; k++) await tick();
+  expect(hrAsks.length === 2 && hrAsks[1].startsWith("A reason is needed to remove an entry")
+    && JSON.stringify(hrPosts) === JSON.stringify([[hrPath + "hst-0212/redact", { reason: "pasted a token" }]])
+    && text(hrRow("hst-0212")).includes("changed the label (removed)") && text(hrRow("hst-0212")).includes("Removed by Maintainer: pasted a token")
+    && !text(hrRow("hst-0212")).includes("fix") && !hrRow("hst-0212").querySelector("button, details, pre")
+    && document.activeElement === hrRow("hst-0212").querySelector(".history-removed")
+    && hrRows().filter((li) => li.querySelector("button.history-remove")).length === 2 && !text(hrRow("hst-0212")).includes("[object"),
+    "history remove: asked for a reason, the tombstone in place with who and why, no button under it, the focus on it " + text(hrRow("hst-0212")));
+  // The creation entry too (its fields are the values the event carries).
+  const hrCreated = hrRows().find((li) => text(li).includes("created the card")).getAttribute("data-history");
+  win.prompt = () => "customer data";
+  hrRow(hrCreated).querySelector("button.history-remove").click(); for (let k = 0; k < 8; k++) await tick();
+  expect(text(hrRow(hrCreated)).includes("created the card") && text(hrRow(hrCreated)).includes("Removed by Maintainer: customer data") && !hrRow(hrCreated).querySelector("button"),
+    "history remove: the creation entry is removed the same way " + text(hrRow(hrCreated)));
+  // A refusal says why and leaves the entry with its button.
+  const hrLeft = hrRows().find((li) => li.querySelector("button.history-remove"));
+  win.Maity.api.post = (p, b) => (p.includes("/history/") ? Promise.reject(Object.assign(new Error("events:admin needed"), { code: "forbidden" })) : hrPostWas(p, b));
+  win.prompt = () => "no right";
+  hrLeft.querySelector("button.history-remove").click(); for (let k = 0; k < 6; k++) await tick();
+  expect(text(cpPanel().querySelector(".card-history")).includes("Not removed: events:admin needed") && hrRows().find((li) => li.querySelector("button.history-remove"))
+    && !hrRows().find((li) => text(li).includes("no right")), "history remove: a refusal is said with its reason, the entry stays");
+  win.Maity.api.post = hrPostWas; win.prompt = hrPrompt;
+  // Who sees Remove: a member without events:admin, an agent (the hub answers humans_only) and an
+  // outsider see none; a closed project's admin still does (a removal is never refused for it). The
+  // tombstone reads without a reason for a reader the hub gives none.
+  const hrMark = { redacted: true, reason: null, by: "hum-maintainer", at: "2026-10-21T12:00:00Z" };
+  const hrList = [
+    { id: "hst-1", at: "2026-10-21T13:00:00Z", actor: { member_id: "hum-x", handle: "x", kind: "human" }, field: "title", before: "a", after: "b", diff: null },
+    { id: "hst-2", at: "2026-10-21T12:00:00Z", actor: { member_id: "hum-x", handle: "x", kind: "human" }, field: "body", before: hrMark, after: hrMark, diff: hrMark, redacted: true }];
+  const hrGetWas = win.Maity.api.get;
+  win.Maity.api.get = (p, ...r) => (p.endsWith("/history") ? Promise.resolve({ items: hrList, next_cursor: null }) : hrGetWas(p, ...r));
+  const hrReader = async (state, canAdmin, kind, outsider) => {
+    const panel = win.Maity.cardPanel.render({ base: "/projects/maintainer/maity", slug: "maity", project: { state }, link: () => "#", canAdmin, outsider,
+      me: { id: "hum-x", kind }, members: [], memberById: {} }, { id: "tsk-0001", title: "Notes", links: [] }, win.Maity.dom.h("article"), () => {});
+    for (let k = 0; k < 4; k++) await tick();
+    return panel.el.querySelectorAll(".card-history-list li");
+  };
+  const hrMember = await hrReader("build", false, "human"), hrAgent = await hrReader("build", true, "agent"), hrClosed = await hrReader("archived", true, "human"), hrOutside = await hrReader("build", true, "human", true);
+  expect(hrMember.length === 2 && !hrMember[0].querySelector("button") && !hrMember[1].querySelector("button")
+    && text(hrMember[1]).includes("changed the description (removed)") && text(hrMember[1]).includes("Removed by hum-maintainer. · ") && !text(hrMember[1]).includes("null"),
+    "history remove: a member without events:admin sees no button, the tombstone without a reason " + text(hrMember[1]));
+  expect(!hrAgent[0].querySelector("button") && !hrAgent[1].querySelector("button"), "history remove: an agent is not offered Remove");
+  expect(!hrOutside[0].querySelector("button") && !hrOutside[1].querySelector("button"), "history remove: an outsider is not offered Remove");
+  expect(hrClosed[0].querySelectorAll("button.history-remove").length === 1 && !hrClosed[1].querySelector("button"), "history remove: a closed project's admin still removes, a tombstone has no button");
+  win.Maity.api.get = hrGetWas;
   // Escape closes, as Close does: the board again, the card marked, its title focused.
   cpPanel().dispatch("keydown", { key: "Escape" }); for (let k = 0; k < 4; k++) await tick(); await new Promise((r) => setTimeout(r, 5));
   expect(win.location.hash === "#/maintainer/maity/board" && !cpPanel() && cpCard().classList.contains("wanted") && document.activeElement === cpCard().querySelector("a.card-open"),
@@ -12723,27 +13467,45 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const repoIn = () => byId("repo-url");
   const repoSave = async () => { main.querySelector("form.repository-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick(); };
   expect(repoIn() && repoIn().value === "https://github.com/oliver-zehentleitner/maity", "repository: Project settings shows the project's repository");
+  // The hub alone judges the address (round 2, web/context/settings.md): the field sends it and says the answer.
   repoIn().value = "http://github.com/a/b"; await repoSave();
-  expect(!repoPatches.length && text(byId("repo-url-error")).startsWith("Must be https://") && repoIn().getAttribute("aria-invalid") === "true",
-    "repository: anything but an https forge URL is refused at its field, nothing sent");
+  expect(repoPatches.length === 1 && JSON.stringify(repoPatches[0]) === JSON.stringify({ repository: { url: "http://github.com/a/b" } })
+    && text(byId("repo-url-error")).startsWith("Must be https://") && repoIn().getAttribute("aria-invalid") === "true",
+    "repository: anything but an https forge URL is sent, and the hub's refusal is said at its field");
   repoIn().value = "https://localhost/a/b"; await repoSave();
-  expect(repoPatches.length === 1 && text(byId("repo-url-error")).startsWith("Must be https://"), "repository: the hub's not_a_repository_url is said at the field");
+  expect(repoPatches.length === 2 && text(byId("repo-url-error")).startsWith("Must be https://"), "repository: the hub's not_a_repository_url is said at the field");
   let repoAsked = null;
   win.confirm = (q) => { repoAsked = q; return true; };
   repoIn().value = "https://github.com/acme/widget/"; await repoSave();
   const repoNow = (await win.Maity.api.get("/projects/maintainer/maity")).repository;
-  expect(JSON.stringify(repoPatches[1]) === JSON.stringify({ repository: { url: "https://github.com/acme/widget" } }) && repoNow.url === "https://github.com/acme/widget"
-    && /^Change the repository to https:\/\/github\.com\/acme\/widget\?/.test(repoAsked), "repository: a change asks first, then is sent without the trailing slash");
+  expect(JSON.stringify(repoPatches[2]) === JSON.stringify({ repository: { url: "https://github.com/acme/widget/" } }) && repoNow.url === "https://github.com/acme/widget"
+    && /^Change the repository to https:\/\/github\.com\/acme\/widget\/\?/.test(repoAsked),
+    "repository: a change asks first, then is sent as typed (round 3); the hub stores it without the trailing slash");
+  // The stored URL typed again with a trailing slash, or with spaces around it, is no change: nothing sent.
+  await projectSettings();
+  repoIn().value = "  https://github.com/acme/widget/ "; await repoSave();
+  expect(repoPatches.length === 3 && text(main).includes("Nothing changed."), "repository: the stored URL with a trailing slash or spaces around it is unchanged, nothing sent");
+  // Only an empty field removes the repository (round 4): spaces are sent as typed, the hub refuses them, nothing is removed.
+  for (const blank of ["   ", "\u00a0"]) {
+    const before = repoPatches.length;
+    repoAsked = null;
+    await projectSettings();
+    repoIn().value = blank; await repoSave();
+    expect(repoPatches.length === before + 1 && JSON.stringify(repoPatches[before]) === JSON.stringify({ repository: { url: blank } })
+      && !(repoAsked || "").startsWith("Remove the repository?") && text(byId("repo-url-error")).startsWith("Must be https://")
+      && (await win.Maity.api.get("/projects/maintainer/maity")).repository.url === "https://github.com/acme/widget",
+      "repository: a field of spaces is sent as typed, no removal asked, the hub's refusal said, the repository kept: " + JSON.stringify(blank));
+  }
   await projectSettings();
   repoIn().value = ""; await repoSave();
-  expect(JSON.stringify(repoPatches[2]) === JSON.stringify({ repository: null }) && (await win.Maity.api.get("/projects/maintainer/maity")).repository === null
+  expect(JSON.stringify(repoPatches[5]) === JSON.stringify({ repository: null }) && (await win.Maity.api.get("/projects/maintainer/maity")).repository === null
     && repoAsked.startsWith("Remove the repository?"), "repository: emptied, it is removed after asking");
   // Any forge host, a GitLab group path too (tsk-rzhydxnsav4m): stored without the clone suffix, its
   // kind from the host, linked only; the header links the forge's merge requests.
   await projectSettings();
   repoIn().value = "https://GitLab.Example.com/Group/sub/api.git/"; await repoSave();
   const repoLab = (await win.Maity.api.get("/projects/maintainer/maity")).repository;
-  expect(JSON.stringify(repoPatches[3]) === JSON.stringify({ repository: { url: "https://GitLab.Example.com/Group/sub/api.git" } })
+  expect(JSON.stringify(repoPatches[6]) === JSON.stringify({ repository: { url: "https://GitLab.Example.com/Group/sub/api.git/" } })
     && repoLab.url === "https://gitlab.example.com/Group/sub/api" && repoLab.forge === "gitlab" && repoLab.probe_configured === false,
     "repository: a self-hosted GitLab with a group path is taken, stored as the hub stores it, forge gitlab, no probe");
   await go("#/maintainer/maity/inbox"); await tick();
@@ -12760,8 +13522,157 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const repoBefore = repoPatches.length;
   await projectSettings();
   repoIn().value = "https://github.com/acme/widget//"; await repoSave();
-  expect(repoPatches.length === repoBefore && text(byId("repo-url-error")).startsWith("Must be https://"),
-    "repository: only one trailing slash comes off at the field; with a second it is refused there, nothing sent");
+  expect(repoPatches.length === repoBefore + 1 && JSON.stringify(repoPatches[repoBefore]) === JSON.stringify({ repository: { url: "https://github.com/acme/widget//" } })
+    && text(byId("repo-url-error")).startsWith("Must be https://"),
+    "repository: only one trailing slash comes off at the field; with a second it is sent and the hub's refusal said");
+  // The hub's hint (§6.1, "A hint", tsk-sqpcbndm0tvd): the field sends the address and says the hub's details.hint,
+  // as the fixture hub answers it, at the field.
+  for (const ssh of ["git@gitlab.com:g/p", "git@gitlab.com:group/name.git", "ssh://git@bitbucket.org/w/r.git", "GIT+SSH://git@host.example/a/b"]) {
+    const before = repoPatches.length;
+    await projectSettings();
+    repoIn().value = ssh; await repoSave();
+    expect(repoPatches.length === before + 1 && text(byId("repo-url-error")).startsWith("This is an SSH address; enter the repository's https address")
+      && repoIn().getAttribute("aria-invalid") === "true", "repository: an SSH address is sent and the hub's ssh_address said at the field: " + ssh);
+  }
+  // The edges where a client copy of the hub's rules disagreed with the hub (rounds 1 and 2): the length is the hub's
+  // INPUT_URL_MAX, 2053, in code points of the raw value, before the SSH test. The fixture hub answers as the hub; the
+  // field says what it answers to what the field sent.
+  {
+    const answer = async (url) => {
+      const e = await repoRealPatch("/projects/maintainer/maity", { repository: { url } }).catch((x) => x);
+      return e && e.status === 400 ? ("hint" in e.details ? e.details.hint : "none") : "taken";
+    };
+    const wider = "a@bc:/" + "\u{1D538}".repeat(1024);  // 1,030 code points, 2,054 UTF-16 units: under the hub's cap
+    const ascii2053 = "git@gitlab.com:" + "a".repeat(2053 - 15);
+    const ascii2054slash = "git@gitlab.com:" + "a".repeat(2054 - 16) + "/";
+    expect([...wider].length === 1030 && wider.length === 2054 && ascii2053.length === 2053 && ascii2054slash.length === 2054
+      && await answer(wider) === "ssh_address" && await answer(ascii2053) === "ssh_address"
+      && await answer(ascii2054slash) === "none" && await answer(ascii2053 + "a") === "none",
+      "repository: the fixture hub counts code points of the raw value against 2053 before the SSH test, as the hub does");
+    // Sent exactly as typed (round 3), the trailing slash included: the 2,054 characters with it get the plain rule.
+    for (const [url, want] of [[wider, "ssh_address"], [ascii2054slash, "none"], [ascii2053 + "a", "none"], [ascii2053, "ssh_address"]]) {
+      const before = repoPatches.length;
+      await projectSettings();
+      repoIn().value = url; await repoSave();
+      const said = await answer(url);
+      expect(said === want && repoPatches.length === before + 1 && JSON.stringify(repoPatches[before]) === JSON.stringify({ repository: { url } })
+        && repoPatches[before].repository.url.length === url.length
+        && text(byId("repo-url-error")).startsWith(want === "ssh_address" ? "This is an SSH address" : "Must be https://"),
+        "repository: the field sends the value as typed and says the hub's answer (" + said + ") at the edge of " + url.length + " units");
+    }
+  }
+  for (const page of ["https://github.com/acme/widget/tree/main", "https://gitlab.com/g/p/-/tree/main", "https://bitbucket.org/w/r/src/main"]) {
+    const before = repoPatches.length;
+    await projectSettings();
+    repoIn().value = page; await repoSave();
+    expect(repoPatches.length === before + 1 && text(byId("repo-url-error")).startsWith("This is a page under a repository; enter the repository's own address"),
+      "repository: the hub's page_address is said at the field: " + page);
+  }
+  {
+    const hintOf = async (url) => {
+      const e = await repoRealPatch("/projects/maintainer/maity", { repository: { url } }).catch((x) => x);
+      return e && e.status === 400 && e.code === "invalid" && JSON.stringify(e.details.fields) === JSON.stringify({ "repository.url": "not_a_repository_url" })
+        ? ("hint" in e.details ? e.details.hint : "none") + "|" + e.message : "taken";
+    };
+    // routes/projects.py _repository_columns: with a hint its message and details.hint; without one its own sentence, no hint key.
+    const plain = "none|the repository must be an https URL on a DNS host";
+    expect(await hintOf("git@gitlab.com:g/p.git") === "ssh_address|this is an SSH address; send the repository's https address"
+      && await hintOf("https://gitlab.com/g/p/-/merge_requests") === "page_address|this is a page under a repository; send the repository's own address"
+      && (await hintOf("https://bitbucket.org/w/r/x")).startsWith("page_address|") && (await hintOf("https://github.com/a/b/c")).startsWith("page_address|")
+      && await hintOf("http://gitlab.com/g/p") === plain && await hintOf("https://gitlab.com/p") === plain
+      && await hintOf("git@gitlab.com:" + "a".repeat(2100)) === plain && await hintOf("https://bitbucket.org/w/r") === "taken",
+      "repository: the fixture hub refuses as the hub does, with details.hint for an SSH address and a page, the hub's own sentence and no hint for the rest, an over-long SSH address included");
+    {
+      // On create too, the same answer when the repository is the only refusal.
+      const e = await win.Maity.api.post("/projects", { slug: "fresh-repo", name: "Fresh", repository: { url: "http://gitlab.com/g/p" } }).catch((x) => x);
+      const s = await win.Maity.api.post("/projects", { slug: "fresh-repo", name: "Fresh", repository: { url: "ssh://git@gitlab.com/g/p.git" } }).catch((x) => x);
+      expect(e.status === 400 && e.message === "the repository must be an https URL on a DNS host" && !("hint" in e.details)
+        && JSON.stringify(e.details.fields) === JSON.stringify({ "repository.url": "not_a_repository_url" })
+        && s.message === "this is an SSH address; send the repository's https address" && s.details.hint === "ssh_address",
+        "repository: the fixture hub answers a create's refused repository as the hub does " + JSON.stringify([e.message, s.message]));
+    }
+    // A PATCH is whole or nothing (round 1): a valid forge kind beside a refused repository changes neither.
+    {
+      const before = await win.Maity.api.get("/projects/maintainer/maity");
+      const e = await repoRealPatch("/projects/maintainer/maity", { settings: { repository_forge: { host: "git.corp.example", kind: "gitlab" } },
+        links: { wiki: "https://wiki.example/x" }, repository: { url: "git@gitlab.com:g/p.git" } }).catch((x) => x);
+      const now = await win.Maity.api.get("/projects/maintainer/maity");
+      expect(e.status === 400 && e.details.hint === "ssh_address"
+        && JSON.stringify(now.settings.repository_forge) === JSON.stringify(before.settings.repository_forge) && now.repository.url === before.repository.url
+        && now.repository.forge === before.repository.forge && JSON.stringify(now.links) === JSON.stringify(before.links),
+        "repository: a refused PATCH keeps the forge kind, the links and the repository as they were " + JSON.stringify([now.settings.repository_forge, now.repository.forge]));
+    }
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://git.corp.example/team/tool" } });
+  }
+  // The forge kind of the repository's host (§6.1 settings.repository_forge): a human admin's, host and kind or
+  // From the address (null); the hub's refusals at their fields; repository.forge follows at once.
+  {
+    const fkPatches = [];
+    win.Maity.api.patch = (p, b) => { if (b && b.settings && "repository_forge" in b.settings) fkPatches.push(JSON.parse(JSON.stringify(b))); return repoRealPatch(p, b); };
+    await go("#/maintainer/maity/inbox"); await projectSettings();
+    const fkForm = () => main.querySelector("form.repository-forge-form");
+    const fkSave = async () => { fkForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick(); };
+    expect(fkForm() && byId("forge-kind-host").value === "git.corp.example" && byId("forge-kind-kind").value === ""
+      && byId("forge-kind-kind").querySelectorAll("option").map((o) => o.getAttribute("value") + "|" + text(o)).join()
+        === "|From the address,gitlab|GitLab,gitea|Gitea, Forgejo or Codeberg,bitbucket|Bitbucket",
+      "forge kind: a human admin sees the form, the repository's host filled in, From the address chosen");
+    byId("forge-kind-kind").value = "gitea"; await fkSave();
+    const fkNow = await win.Maity.api.get("/projects/maintainer/maity");
+    expect(JSON.stringify(fkPatches[0]) === JSON.stringify({ settings: { repository_forge: { host: "git.corp.example", kind: "gitea" } } })
+      && JSON.stringify(fkNow.settings.repository_forge) === JSON.stringify({ host: "git.corp.example", kind: "gitea" }) && fkNow.repository.forge === "gitea"
+      && text(main).includes("Forge kind saved."), "forge kind: saved as the hub takes it, the repository's forge follows at once");
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+    expect(header.querySelectorAll("a.header-link").some((a) => a.getAttribute("href") === "https://git.corp.example/team/tool/pulls")
+      && header.querySelectorAll("a.header-link").some((a) => a.getAttribute("href") === "https://git.corp.example/team/tool/actions"),
+      "forge kind: the header links the self-hosted Gitea's pull requests and Actions");
+    await projectSettings();
+    byId("forge-kind-host").value = "github.com"; byId("forge-kind-kind").value = "gitlab"; await fkSave();
+    expect(fkPatches.length === 2 && text(byId("forge-kind-host-error")) === "github.com is always GitHub; it cannot be given another kind."
+      && byId("forge-kind-host").getAttribute("aria-invalid") === "true", "forge kind: github.com is refused at the host field (github_not_remapped)");
+    byId("forge-kind-host").value = "git.corp.example:8443"; await fkSave();
+    expect(fkPatches.length === 3 && text(byId("forge-kind-host-error")).startsWith("Enter a host such as git.example.com"),
+      "forge kind: a host with a port is refused at the host field (not_a_host)");
+    byId("forge-kind-host").value = " "; await fkSave();
+    expect(fkPatches.length === 3 && text(byId("forge-kind-host-error")).startsWith("Enter a host such as git.example.com"), "forge kind: no host with a kind is said, nothing sent");
+    // unknown_forge at the kind field, as the hub would answer a kind the select did not offer.
+    const fkSelect = byId("forge-kind-kind");
+    fkSelect.value = "gitlab"; byId("forge-kind-host").value = "git.corp.example";
+    win.Maity.api.patch = (p, b) => (b && b.settings && "repository_forge" in b.settings
+      ? Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, p, "invalid", { fields: { "settings.repository_forge.kind": "unknown_forge" } }))
+      : repoRealPatch(p, b));
+    await fkSave();
+    expect(text(byId("forge-kind-kind-error")) === "Choose GitLab, Gitea or Bitbucket." && fkSelect.getAttribute("aria-invalid") === "true",
+      "forge kind: unknown_forge is said at the kind field");
+    win.Maity.api.patch = (p, b) => { if (b && b.settings && "repository_forge" in b.settings) fkPatches.push(JSON.parse(JSON.stringify(b))); return repoRealPatch(p, b); };
+    // A setting kept for another host does nothing and says so; From the address sends null.
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://git.other.example/team/tool" } });
+    await projectSettings();
+    expect(byId("forge-kind-elsewhere") && text(byId("forge-kind-elsewhere")).includes("git.corp.example")
+      && (await win.Maity.api.get("/projects/maintainer/maity")).repository.forge === "other",
+      "forge kind: a setting for another host is kept, does nothing, and the form says so");
+    byId("forge-kind-kind").value = ""; await fkSave();
+    expect(JSON.stringify(fkPatches[fkPatches.length - 1]) === JSON.stringify({ settings: { repository_forge: null } })
+      && (await win.Maity.api.get("/projects/maintainer/maity")).settings.repository_forge === null, "forge kind: From the address sends null");
+    // The fixture hub's checks, per field (RepositoryForgeIn), and github.com never remapped.
+    const fkFields = async (v) => { const e = await repoRealPatch("/projects/maintainer/maity", { settings: { repository_forge: v } }).catch((x) => x); return e && e.details ? JSON.stringify(e.details.fields) : "ok"; };
+    expect(await fkFields({ host: "Git.Corp.example", kind: "gitlab" }) === JSON.stringify({ "settings.repository_forge.host": "not_a_host" })
+      && await fkFields({ host: "github.com", kind: "gitea" }) === JSON.stringify({ "settings.repository_forge.host": "github_not_remapped" })
+      && await fkFields({ host: "git.corp.example", kind: "github" }) === JSON.stringify({ "settings.repository_forge.kind": "unknown_forge" })
+      && await fkFields({ host: "localhost", kind: "other" }) === JSON.stringify({ "settings.repository_forge.host": "not_a_host", "settings.repository_forge.kind": "unknown_forge" })
+      && await fkFields({ host: "git.corp.example" }) === JSON.stringify({ "settings.repository_forge.kind": "missing" })
+      && await fkFields("gitlab") === JSON.stringify({ "settings.repository_forge": "model_type" }),
+      "forge kind: the fixture hub refuses as RepositoryForgeIn does, each field at its key");
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://github.com/a/b" }, settings: { repository_forge: { host: "github.com.example", kind: "gitlab" } } });
+    expect((await win.Maity.api.get("/projects/maintainer/maity")).repository.forge === "github", "forge kind: github.com stays github whatever the setting names");
+    await repoRealPatch("/projects/maintainer/maity", { settings: { repository_forge: null } });
+    // An admin agent is offered no form (a human's setting, §2.3 ʰ).
+    const fkMe = win.Maity.api.get;
+    win.Maity.api.get = (p, o) => (p === "/me" ? fkMe(p, o).then((x) => ({ ...x, member: { ...x.member, kind: "agent" } })) : fkMe(p, o));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox"); await projectSettings();
+    expect(!fkForm(), "forge kind: an agent is offered no form");
+    win.Maity.api.get = fkMe;
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox");
+  }
   win.confirm = () => true;
   await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://github.com/oliver-zehentleitner/maity" } });
   win.Maity.api.patch = repoRealPatch;
@@ -16009,6 +16920,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   main.querySelector("form").dispatch("submit"); await tick(); await tick();
   expect(fieldError("project-slug").includes("already") && fieldError("project-repository").startsWith("Must be https://<host>/<owner>/<name>"),
     "the hub's invalid fields shown next to slug and repository");
+  // The hub's details.hint beside not_a_repository_url (§6.1, tsk-sqpcbndm0tvd): what to send instead.
+  byId("project-repository").value = "git@gitlab.example:a/b.git";
+  main.querySelector("form").dispatch("submit"); await tick(); await tick();
+  expect(fieldError("project-repository").startsWith("This is an SSH address; enter the repository's https address"), "create: an SSH address is said as such at the field");
+  byId("project-repository").value = "https://github.com/example/dogfood/tree/main";
+  main.querySelector("form").dispatch("submit"); await tick(); await tick();
+  expect(fieldError("project-repository").startsWith("This is a page under a repository; enter the repository's own address"), "create: a page address is said as such at the field");
   byId("project-slug").value = "dogfood"; byId("project-repository").value = "https://github.com/example/dogfood";
   // Project memory (§6.1, §6.21): Keep the Why preselected, its five setup options ticked beneath it, the dashboard's Path under it.
   const setupRow = (key) => byId("setup-" + key).parentNode;
@@ -18412,6 +19330,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(humansOnly(aCaps) && humansOnly(aProxy) && humansOnly(aHuman) && humansOnly(aSelf),
     "mock as an admin agent: capabilities, proxy, a human's and its own membership are a human's");
   expect(aLaunch && aLaunch.status === 403 && aLaunch.code === "forbidden", "mock as an admin agent: moving to launch is the owner's go (403)");
+  // §6.1 settings.repository_forge: a human's; an agent's value is checked first (RepositoryForgeIn), then refused humans_only.
+  const aForge = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { repository_forge: { host: "git.corp.example", kind: "gitlab" } } }));
+  const aForgeNull = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { repository_forge: null } }));
+  const aForgeBad = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { repository_forge: { host: "github.com", kind: "gitlab" } } }));
+  expect(humansOnly(aForge) && humansOnly(aForgeNull) && aForgeBad && aForgeBad.code === "invalid"
+    && aForgeBad.details.fields["settings.repository_forge.host"] === "github_not_remapped",
+    "mock as an admin agent: the forge kind is a human's (humans_only), after the value's own check");
   // An expert's fields from an admin agent (§6.2, §2.3 ᵃ, admin_agents.check_target): another expert with trust
   // member or guest, never its own membership, an admin's or a human's; the role expert is one it may give.
   const exAgFixtures = win.MAITY_FIXTURES;
@@ -18435,11 +19360,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && exAgRole.id === "agt-d" && exAgRole.role === "expert",
     "mock as an admin agent: a member or guest expert's fields apply; an admin expert's and its own are forbidden, a human's is a human's; it may give the role expert "
     + JSON.stringify([exAgAdmin.details, exAgSelf.details, exAgHuman.details, exAgRole.role || exAgRole.details]));
+  // The mock read ?as= when it was loaded: the admin-agent cases end loaded again without it, so the cases
+  // below run as the signed-in owner unless they set ?as= themselves, and each that does ends the same way.
+  win.location.search = "";
+  vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  // A change to a human's membership tells the two apart and writes nothing: the admin agent's is
+  // humans_only (admin_agents.check_patch, hub routes/members.py:1130), the owner's reaches the field
+  // check (validate_assignment, members.py:524-526).
+  {
+    const asGone = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/hum-maintainer", { areas: ["../x"] }));
+    expect(win.location.search === "" && asGone && asGone.status === 400 && asGone.details && asGone.details.fields && asGone.details.fields.areas === "invalid_path",
+      "mock: after the admin-agent cases ?as= is gone, a change is checked as the signed-in owner's "
+      + JSON.stringify(asGone && (asGone.details || asGone.id)));
+  }
   // The mock as the hub answers a project role that kept the name marketing (§2.3 "Marketing"), on its own
   // routes, not a mocked patch: the name in a PATCH means the built-in role, a move of a member on reviewer
   // waits for the owner's go, and a base no outsider may hold is refused while an outsider holds the kept role.
   {
-    const mkFixtures = win.MAITY_FIXTURES, mkSearch = win.location.search;
+    const mkFixtures = win.MAITY_FIXTURES;
     const mkFixture = (base, outsider) => {
       const f = JSON.parse(JSON.stringify(mkFixtures));
       f["maity/project.json"].roles = [{ name: "marketing", base, description: "", guide: "", guide_by: null }];
@@ -18503,12 +19441,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(mkLegal && mkLegal.version === 2 && mkLegal.custom[0].base === "ops",
       "mock: a built-in marketing outsider without a base does not block a base change of the kept role "
       + JSON.stringify(mkLegal && (mkLegal.details || mkLegal.custom)));
-    win.MAITY_FIXTURES = mkFixtures; win.location.search = mkSearch;
+    win.MAITY_FIXTURES = mkFixtures; win.location.search = "";
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   }
   // The mock as the hub answers an owner with trust member who changes their agent's role (§3.1 "The owner changes the role"):
   // a project role counts by its base, stored with it; ops and a project role on ops are beyond the limits.
-  const owFixtures = win.MAITY_FIXTURES, owSearch = win.location.search;
+  const owFixtures = win.MAITY_FIXTURES;
   const owF = JSON.parse(JSON.stringify(owFixtures));
   owF["maity/members.json"].items.push({ ...owF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-friend", handle: "friend", display_name: "Friend", trust: "member", role: "coder", role_base: "coder" });
   owF["maity/members.json"].items.forEach((x) => { if (x.id === "agt-b") x.owner_id = "hum-friend"; });
@@ -18519,18 +19457,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const owReviewer = await owTry("reviewer"), owDocs = await owTry("docs"), owOps = await owTry("ops"), owDeployer = await owTry("deployer"), owNone = await owTry("nonesuch");
   const owAreas = await win.Maity.api.patch("/projects/maintainer/maity/members/agt-b", { areas: ["web/"] }).catch((err) => err);
   const owNotOwn = await win.Maity.api.patch("/projects/maintainer/maity/members/agt-c", { role: "reviewer" }).catch((err) => err);
-  win.MAITY_FIXTURES = owFixtures; win.location.search = owSearch;
+  win.MAITY_FIXTURES = owFixtures; win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   // The fixture as the hub answers a member with trust member (the mock of #1472): a message to everyone 200,
   // one to the owners and another's direct chat 404, a malformed seq 400.
-  const evFixtures = win.MAITY_FIXTURES, evSearch = win.location.search;
+  const evFixtures = win.MAITY_FIXTURES;
   const evF = JSON.parse(JSON.stringify(evFixtures));
   evF["maity/members.json"].items.push({ ...evF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-friend", handle: "friend", display_name: "Friend", trust: "member", role: "coder", role_base: "coder" });
   win.MAITY_FIXTURES = evF; win.location.search = "?as=hum-friend";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   const evTry = (seq) => win.Maity.api.get("/projects/maintainer/maity/events/" + seq).then((e) => e.seq + ":" + e.conversation_id, (err) => err.status + " " + err.code);
   const evMember = [await evTry(6001), await evTry(6009), await evTry(4202), await evTry(5015), await evTry("068216")];
-  win.MAITY_FIXTURES = evFixtures; win.location.search = evSearch;
+  win.MAITY_FIXTURES = evFixtures; win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   expect(JSON.stringify(evMember) === JSON.stringify(["6001:null", "404 not_found", "404 not_found", "404 not_found", "400 invalid"]),
     "event: as a member with trust member the fixture serves what GET /events would, nothing else " + JSON.stringify(evMember));
@@ -18540,7 +19478,6 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && owAreas.status === 403 && owAreas.details.scope === "members:admin" && owNotOwn.status === 403 && owNotOwn.details.scope === "members:admin",
     "mock as an owner with trust member: their agent's role within the limits, a project role by its base; ops, one on ops, areas and another's agent refused "
     + JSON.stringify([owDocs.role_base, owDeployer.details, owNone.details]));
-  win.location.search = "";
 
   // The Keep the Why commitment (docs/api.md §6.23): the policy in Settings, the Members mark, the why on a report,
   // the notification's way to the agent. Quiet where the commitment is optional.
@@ -18781,6 +19718,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ktHidden && !ktHidden.querySelector("a") && ktHidden.querySelector("code") && text(ktHidden.querySelector("code")) === "context/cards.md"
     && text(ktHidden).endsWith("#2280ced7-c51f-48f5-aab7-3bdacc7de21e") && !!ktCard("tsk-0006"),
     "board: a why under a repository URL with a hidden character is its path as text, the board still drawn " + (ktHidden ? text(ktHidden) : "no card"));
+  // Per forge (§6.23, §6.11, tsk-sqpcbndm0tvd): the file at the report's head from the same table as every forge
+  // page; Gitea by its commit address; a Bitbucket path of neither form and `other` keep the path as text.
+  for (const [forge, url, want] of [
+    ["gitlab", "https://gitlab.example.com/g/sub/api", "https://gitlab.example.com/g/sub/api/-/blob/" + ktHead + "/context/cards.md"],
+    ["gitea", "https://codeberg.org/o/r", "https://codeberg.org/o/r/src/commit/" + ktHead + "/context/cards.md"],
+    ["bitbucket", "https://bitbucket.org/w/r", "https://bitbucket.org/w/r/src/" + ktHead + "/context/cards.md"],
+    ["bitbucket", "https://bitbucket.corp.example/projects/KEY/repos/r", "https://bitbucket.corp.example/projects/KEY/repos/r/browse/context/cards.md?at=" + ktHead],
+    ["bitbucket", "https://bitbucket.corp.example/scm/key/r", null],
+    ["other", "https://git.corp.example/o/r", null],
+  ]) {
+    win.Maity.api.get = (p) => (p === "/projects/maintainer/maity"
+      ? ktGet(p).then((x) => ({ ...x, repository: { ...x.repository, url, forge } }))
+      : p.includes("/tasks?") ? ktGet(p).then(ktDress) : ktGet(p));
+    await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
+    await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+    const ktWhy = ktCard("tsk-0005") ? ktCard("tsk-0005").querySelector(".report-why") : null;
+    const ktA = ktWhy ? ktWhy.querySelector("a") : null;
+    expect(ktWhy && (want ? ktA && ktA.getAttribute("href") === want : !ktA && text(ktWhy.querySelector("code")) === "context/cards.md"),
+      "board: a report's why on " + forge + " " + url + ": " + want + " (" + (ktA ? ktA.getAttribute("href") : "text") + ")");
+  }
   win.Maity.api.getAll = ktGetAll; win.Maity.api.get = ktGet;
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
   await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
@@ -18999,14 +19956,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(stMemberBodies) === JSON.stringify([{ title: "As a member", kind: "task", status: "proposed", parent: "tsk-0010" }]),
     "subtasks: such a member's subtask is sent as proposed under its parent, whatever the select says");
   // And the mock answers such a member (?as=agt-c, no tasks:admin) as the hub does: an explicit open is refused, the form's body is taken.
-  const stSearch = win.location.search;
   win.location.search = "?as=agt-c";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   const stOpenTry = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "As a member, open", parent: "tsk-0010", status: "open" }).catch((err) => err);
   const stAsForm = await win.Maity.api.post("/projects/maintainer/maity/tasks", stMemberBodies[0]).catch((err) => err);
   const stNoStatus = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "As a member, no status", parent: "tsk-0010" }).catch((err) => err);
   const stUnknown = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "Under nothing", parent: "tsk-zzzz", status: "proposed" }).catch((err) => err);
-  win.location.search = stSearch;
+  win.location.search = "";
   vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   expect(stOpenTry.code === "forbidden" && stOpenTry.details.reason === "subtasks_proposed" && stAsForm.status === "proposed" && stAsForm.parent === "tsk-0010"
     && stNoStatus.status === "proposed" && stUnknown.status === 400 && stUnknown.code === "invalid" && stUnknown.details.fields.parent === "unknown_task",
@@ -20790,7 +21746,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     const msOn = (title, label) => JSON.stringify(msWhere[title]) === JSON.stringify([label]);
     expect(Object.keys(msWhere).length > 15 && Object.values(msWhere).every((tabs) => tabs.length === 1)
-      && ["Project state", "Project language", "Logo and banner", "Links", "README badge", "Repository"].every((t) => msOn(t, "General"))
+      && ["Project state", "Project language", "Logo and banner", "Links", "README badge", "Repository", "Forge kind"].every((t) => msOn(t, "General"))
       && ["Members' own agents", "Agents of owners who are not members", "Onboarding", "Agent signing", "Restricted access"].every((t) => msOn(t, "Members and agents"))
       && ["Who closes a card", "Keep the Why commitment", "Keep the Why personal settings", "Memory", "Jour fixe series"].every((t) => msOn(t, "Way of working"))
       && ["Remove a reported message"].every((t) => msOn(t, "Moderation")) && msOn("Your absence", "Mine"),
@@ -21050,6 +22006,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("memory-deleted").checked = true; byId("memory-deleted").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
     expect(mmText().includes("because: out of date") && !mmText().includes("The probe needs"), "memory: its row says who and why, the text is gone");
     byId("memory-deleted").checked = false; byId("memory-deleted").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    // deleted is the bool the hub types (memory.py:243): yes and TRUE list the deleted entry as true does, no as false.
+    const mmIds = async (v) => (await mmGet("/projects/maintainer/maity/memory?deleted=" + v)).items.map((e) => e.id).join(",");
+    const mmBool = [await mmIds("yes"), await mmIds("TRUE"), await mmIds("true"), await mmIds("no"), await mmIds("false")];
+    expect(mmBool[0] === mmBool[2] && mmBool[1] === mmBool[2] && mmBool[3] === mmBool[4] && mmBool[2] !== mmBool[4] && mmBool[2].includes("mem-1"),
+      "memory: deleted=yes and deleted=TRUE read as true, deleted=no as false " + JSON.stringify(mmBool));
     // A failed read after a change leaves no old entries under the new filter (c47w on #1026).
     win.Maity.api.get = (p, o) => (/\/memory\?/.test(p) ? Promise.reject(new win.Maity.api.ApiError("nope", 500, p, "x", {})) : mmGet(p, o));
     byId("memory-store").value = "community"; byId("memory-store").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
@@ -21275,6 +22236,169 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && !mpSection().querySelector("form.step-up")
       && text(mpSection()).includes("Saved."),
       "mail modes: turning the reset off asks for no factor");
+    // §18.4: a human without a second factor turns a mail path back on with the current password,
+    // beside `email` as for the address; required and wrong are said at the field, off asks for nothing.
+    {
+      const npGet = win.Maity.api.get, npPatch = win.Maity.api.patch;
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: false, required: false, via: null }) : npGet(p, ...r));
+      win.Maity.api.patch = (p, b) => {
+        maPatches.push([p, JSON.parse(JSON.stringify(b))]);
+        if (b.email && (b.email.password_reset === true || b.email.sign_in_link === true)) {
+          if (!b.current_password) return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { current_password: "required" } }));
+          if (b.current_password !== "pw") return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { current_password: "mismatch" } }));
+        }
+        return nlPatch(p, b);
+      };
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      const npBox = () => main.querySelector(".mail-paths-password");
+      expect(byId("mail-paths-password") && npBox().hidden && !byId("mail-password-reset").checked,
+        "mail paths: no password is asked while no switch is turned back on");
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(!npBox().hidden && text(byId("mail-paths-password-hint")) === "Turning a sign-in link or a password reset by mail back on takes your password, if you have one.",
+        "mail paths: turning the reset back on shows the password field");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && text(byId("mail-paths-password-error")) === "Enter your password to turn a sign-in link or a password reset by mail back on."
+        && byId("mail-paths-password").getAttribute("aria-invalid") === "true"
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths: without the password the hub's refusal is said at the field, the reset stays off");
+      byId("mail-paths-password").value = "nope";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "nope" })
+        && text(byId("mail-paths-password-error")) === "The password is wrong.",
+        "mail paths: a wrong password is said at the field");
+      byId("mail-paths-password").value = "pw";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "pw" })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved.")
+        && !byId("mail-paths-password").value && npBox().hidden
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === true,
+        "mail paths: with the password the reset is back on, the field emptied and hidden");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && text(mpSection()).includes("Saved."),
+        "mail paths: turning the reset off sends no password");
+      // §18.4: with neither a password nor a second factor, a session younger than 24 hours is
+      // refused with session_too_new; the form says so and the reset stays off.
+      const npRecording = win.Maity.api.patch;
+      win.Maity.api.patch = (p, b) => {
+        maPatches.push([p, JSON.parse(JSON.stringify(b))]);
+        return Promise.reject(new win.Maity.api.ApiError("this session is too new", 403, p, "forbidden", { reason: "session_too_new" }));
+      };
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && text(mpSection()).includes("Not saved: this session is less than a day old, so it cannot turn a sign-in link or a password reset by mail back on. Turn it back on from a session at least a day old.")
+        && !byId("mail-paths-password-error").textContent
+        && !mmForm().querySelector('button[type="submit"]').disabled
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths: a session too new is told why the reset stays off " + JSON.stringify(text(mpSection()).slice(-260)));
+      win.Maity.api.patch = npRecording;
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      // The effective factor decides, not a stored enrollment (§2.8.8, §18.4): TOTP enrolled but
+      // turned off on the instance (instance_off, via null) asks no factor, so the hub takes the
+      // password; the reset's hint is the mailbox's. A field hidden again is emptied.
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, instance_off: true, required: false, via: null }) : npGet(p, ...r));
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(!npBox().hidden && text(byId("mail-password-reset-hint")).startsWith("Turn this off if an agent or anyone else can read this mailbox"),
+        "mail paths: a TOTP enrollment the instance turned off shows the password field and the mailbox's hint");
+      byId("mail-paths-password").value = "pw";
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      expect(npBox().hidden && !byId("mail-paths-password").value, "mail paths: the field hidden again is emptied");
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      byId("mail-paths-password").value = "pw";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "pw" })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved.") && npBox().hidden && !byId("mail-paths-password").value,
+        "mail paths: with TOTP turned off on the instance the password is sent and the reset is back on");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      // A factor the page read but the hub no longer asks (reset since): its refusal shows the field,
+      // and the next submit sends the password typed there.
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, instance_off: false, required: false, via: "totp" }) : npGet(p, ...r));
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(npBox().hidden && text(byId("mail-password-reset-hint")).startsWith("A reset by mail also needs a code from your authenticator app"),
+        "mail paths: with TOTP in force no password is asked, the reset's hint is the app's");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } }) && !npBox().hidden
+        && text(byId("mail-paths-password-error")) === "Enter your password to turn a sign-in link or a password reset by mail back on.",
+        "mail paths: the hub asking for the password shows the field");
+      byId("mail-paths-password").value = "pw";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "pw" })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved."),
+        "mail paths: the retry after the hub asked sends the password and the reset is back on");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      // The instance's mail factor in force (via "email"): no field, no password sent, the mail code asked.
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: false, instance_off: false, required: false, via: "email" }) : npGet(p, ...r));
+      win.Maity.api.patch = (p, b) => {
+        maPatches.push([p, JSON.parse(JSON.stringify(b))]);
+        if ("current_password" in b) return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { current_password: "unexpected" } }));
+        return nlPatch(p, b);
+      };
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      const npMailFrom = maPatches.length;
+      win.MAITY_FIXTURE_STEP_UP = Date.now();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(npBox().hidden, "mail paths: under the mail factor no password is asked");
+      byId("mail-paths-password").value = "pw";
+      mmForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+      expect(mpSection().querySelector("form.step-up") && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths: under the mail factor the factor is asked, nothing saved yet");
+      const npCode = mpSection().querySelector("form.step-up input");
+      npCode.value = npCode.id === "step-up-step_up_mail" ? "654321" : "123456";
+      mpSection().querySelector("form.step-up").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+      win.MAITY_FIXTURE_STEP_UP = false;
+      expect(maPatches.length > npMailFrom && maPatches.slice(npMailFrom).every(([, b]) => !("current_password" in b))
+        && JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved."),
+        "mail paths: under the mail factor no password is sent, the code given turns the reset back on " + JSON.stringify(maPatches.slice(npMailFrom)));
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      win.Maity.api.get = npGet; win.Maity.api.patch = npPatch;
+      // The fixture hub's own routes, nothing stubbed: the instance's policy off and a TOTP enrollment
+      // kept, GET /auth/second-factor and PATCH /me/notification-settings read the same effective
+      // factor (none), so the field is shown and the password is required, a wrong one refused.
+      const nfPw = "a long mail-path password";
+      const nfSet = await win.Maity.api.post("/auth/password", { current: "pw", new: nfPw }).then(() => true, (err) => err.code);
+      const nfWas = await win.Maity.api.get("/auth/second-factor");
+      if (!nfWas.enrolled) {
+        await win.Maity.api.post("/auth/second-factor/totp", {});
+        await win.Maity.api.post("/auth/second-factor/totp/confirm", { code: "123456" });
+      }
+      await nlPatch("/admin/settings/sign-in", { second_factor: "off" });
+      const nfOff = await win.Maity.api.get("/auth/second-factor");
+      expect(nfSet === true && nfOff.enrolled === true && nfOff.instance_off === true && nfOff.via === null,
+        "mail paths (fixture routes): a TOTP enrollment under the instance's policy off answers instance_off and via null " + JSON.stringify([nfSet, nfOff]));
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(!npBox().hidden && text(byId("mail-password-reset-hint")).startsWith("Turn this off if an agent or anyone else can read this mailbox"),
+        "mail paths (fixture routes): with the policy off and TOTP stored the password field is shown");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && text(byId("mail-paths-password-error")) === "Enter your password to turn a sign-in link or a password reset by mail back on."
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths (fixture routes): without the password the mock answers required at the field, the reset stays off");
+      byId("mail-paths-password").value = "nope";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "nope" })
+        && text(byId("mail-paths-password-error")) === "The password is wrong."
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths (fixture routes): a wrong password is answered mismatch, said at the field");
+      byId("mail-paths-password").value = nfPw;
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: nfPw })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved.")
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === true,
+        "mail paths (fixture routes): the right password turns the reset back on");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      await nlPatch("/admin/settings/sign-in", { second_factor: null });
+      if (!nfWas.enrolled) await win.Maity.api.del("/auth/second-factor");
+    }
     // The tab's presence (§18.4), driven here with its own clock, timers and listeners: fixture mode
     // never starts it (js/app.js), so the dashboard drawn above did not.
     expect(!win.Maity.presence.running(), "presence: fixture mode sends no presence");
@@ -22513,6 +23637,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const held = await M_.api.get("/projects/stranger/tool/tasks/tsk-t005").then(() => "read", (err) => err.code);
       expect(JSON.stringify(t2.related) === "[]" && held === "not_found",
         "fixture hub: a held card is not_found to an outsider and no card they read names it " + JSON.stringify([t2.related, held]));
+      // The outsider's task list reads its query as a member's does (tasks.py:795-798, tsk-ysc3eq8rm7ta).
+      const otQuery = await M_.api.get("/projects/stranger/tool/tasks?closed_after=x&order=nope&q=&limit=0").then(() => "ok", (err) => err.code + ":" + JSON.stringify(err.details.fields));
+      expect(otQuery === 'invalid:{"closed_after":"datetime_from_date_parsing","order":"literal_error","q":"string_too_short","limit":"greater_than_equal"}',
+        "fixture hub: an outsider's task list refuses closed_after, order, q and limit together, each with pydantic's reason " + otQuery);
     }
     // The outsider's Join an agent is the Team page's head's, as a member's (tsk-62ymtm5q4evk): the
     // tab's own head holds no slot or button of its own for it, on any view.
@@ -26604,6 +27732,71 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await jsLoad();
     expect(byId("lp-footer-operator").value === "Maintainer, Austria" && byId("lp-pages-en-title").value === "V3" && text(main).includes("checked by the hub"),
       "landing JSON: a body without a footer keeps the editor's footer and is checked as accepted");
+    // An enabled that is neither true nor false (tsk-6yr82sew83fg) refuses the file before the question and before any call;
+    // the draft, off here, stays as it was.
+    {
+      const ekPosts = pvPosts.length, ekPatches = lePatches.length;
+      const ekFile = (enabled) => JSON.stringify({ enabled, default_language: "en", pages: { en: { title: "From the file", description: "No footer here", sections: [] } } });
+      for (const enabled of ["false", "no", 0, 1, null]) {
+        jsAsked = null;
+        win.confirm = (q) => { jsAsked = q; return true; };
+        byId("lp-json").value = ekFile(enabled);
+        await jsLoad();
+        expect(text(js()).includes("Not loaded: enabled must be true or false") && jsAsked === null && pvPosts.length === ekPosts && lePatches.length === ekPatches
+          && byId("lp-pages-en-title").value === "V3" && !byId("lp-enabled").checked,
+          "landing JSON: an enabled that is not true or false refuses the file, nothing asked, checked or loaded " + JSON.stringify(enabled));
+      }
+      // true and false load as they are, and a body without the key keeps the editor's value, on or off.
+      const ekKeep = JSON.stringify({ default_language: "en", pages: jsNoFooter.pages });
+      for (const [file, on, what] of [[JSON.stringify(Object.assign({}, jsNoFooter, { enabled: true })), true, "true switches the page on"], [ekKeep, true, "no enabled keeps it on"],
+        [JSON.stringify(jsNoFooter), false, "false switches the page off"], [ekKeep, false, "no enabled keeps it off"]]) {
+        jsAsked = null;
+        byId("lp-json").value = file;
+        await jsLoad();
+        expect(jsAsked && jsAsked.startsWith("Replace the whole draft in the editor") && byId("lp-enabled").checked === on && byId("lp-pages-en-title").value === "V3"
+          && text(main).includes("checked by the hub") && lePatches.length === ekPatches, "landing JSON: " + what + ", nothing saved");
+      }
+      win.confirm = () => true;
+    }
+    // A default_language the file leaves out or gives as something other than a non-empty text (tsk-w0xt30etrwjq): a missing one
+    // keeps the editor's, as a missing footer does; a wrong kind refuses the import, as a footer of the wrong kind does.
+    {
+      const dlPatches = lePatches.length;
+      const dlTab = (t) => leBox().querySelector(".lp-tabs").querySelectorAll("button").find((b) => b.textContent === t).click();
+      const dlDefault = () => (byId("lp-default-language") || {}).value;
+      // What Export writes is the draft: put back at the end, so the cases after this block find the draft they had.
+      btn(js(), "Export the draft").click(); await tick();
+      const dlBefore = byId("lp-json").value;
+      const dlPage = (title) => ({ title, description: "x", sections: [] });
+      // The editor's default language is de, the first page in the files below is en.
+      byId("lp-json").value = JSON.stringify({ default_language: "de", pages: { en: dlPage("Kept"), de: dlPage("Kept") } });
+      await jsLoad();
+      dlTab("en"); await tick();
+      expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Kept", "landing JSON: the editor's default language set to de for the cases below " + dlDefault());
+      const dlMissing = JSON.stringify({ pages: { en: dlPage("Missing field"), de: dlPage("Missing field") } });
+      const dlPosts = pvPosts.length;
+      byId("lp-json").value = dlMissing;
+      await jsLoad();
+      dlTab("en"); await tick();
+      expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Missing field" && pvPosts.length === dlPosts + 1
+        && pvPosts[pvPosts.length - 1][1].default_language === "de" && text(main).includes("checked by the hub") && lePatches.length === dlPatches,
+        "landing JSON: a body without default_language keeps the editor's default language and is checked with it " + dlDefault() + " " + JSON.stringify(pvPosts[pvPosts.length - 1][1].default_language));
+      for (const dl of ["", 5, null, ["de"], {}]) {
+        byId("lp-json").value = JSON.stringify({ default_language: dl, pages: { en: dlPage("Wrong kind"), de: dlPage("Wrong kind") } });
+        await jsLoad();
+        expect(dlDefault() === "de" && byId("lp-pages-en-title").value === "Missing field" && text(main).includes("Not loaded: the footer and variants must be objects and campaigns a list")
+          && lePatches.length === dlPatches,
+          "landing JSON: a default_language that is not a non-empty text refuses the import, and says so " + JSON.stringify(dl) + " " + dlDefault());
+      }
+      // A default_language that is a non-empty text loads as it is.
+      byId("lp-json").value = JSON.stringify({ default_language: "en", pages: { en: dlPage("Given"), de: dlPage("Given") } });
+      await jsLoad();
+      expect(dlDefault() === "en" && byId("lp-pages-en-title").value === "Given" && lePatches.length === dlPatches,
+        "landing JSON: a default_language that is a non-empty text is taken from the file " + dlDefault());
+      byId("lp-json").value = dlBefore;
+      await jsLoad();
+      dlTab("en"); await tick();
+    }
     // A part of the wrong kind (sections no list): the hub names it, the draft stays, nothing breaks.
     byId("lp-json").value = JSON.stringify({ default_language: "en", pages: { en: { title: "Broken", description: "x", sections: 5 } } });
     await jsLoad();
@@ -26804,6 +27997,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       SI.check({ format: "maity-site/1", landing: Object.assign({}, siNow.landing, bad) }, siNow)));
     expect(siKinds.every((r) => r.parts && r.parts.landing.state === "refused"),
       "site: a landing footer, enabled, default language, variants or campaigns of the wrong kind (or an empty language) refuses the part " + JSON.stringify(siKinds.map((r) => r.parts && r.parts.landing.state)));
+    // The fixture hub checks default_language as the hub does (hub/src/maity_hub/landing.py check, tsk-808exssdj9wt):
+    // a string tag of the page languages, else `default_language: invalid`, in a save and in a preview; and an enabled
+    // page without a page in its default language is `pages.<tag>: required`, never default_language_missing.
+    const dlFields = (call) => call.then(() => null, (e) => e.details && e.details.fields);
+    const dlBad = await Promise.all([7, "", "xx", "EN", null].map((tag) => dlFields(win.Maity.api.patch("/admin/settings/landing", { default_language: tag }))));
+    expect(dlBad.every((f) => f && f.default_language === "invalid"),
+      "landing: a default language of another kind, empty or no page language is invalid at its field " + JSON.stringify(dlBad));
+    const dlPrevBad = await dlFields(win.Maity.api.post("/admin/settings/landing/preview", { default_language: "xx" }));
+    expect(dlPrevBad && dlPrevBad.default_language === "invalid", "landing: a preview checks the default language the same way " + JSON.stringify(dlPrevBad));
+    // The pages sent replace the saved ones (one page, in its language), so the default language, a page language of the
+    // ten, has none whatever earlier cases saved.
+    const dlNow = await win.Maity.api.get("/admin/settings/landing");
+    const dlTag = Object.keys(dlNow.pages || {})[0];
+    const dlPages = { [dlTag]: dlNow.pages[dlTag] };
+    const dlFree = ["ko", "nl", "it", "pt", "es", "fr", "ja", "zh-Hans", "en", "de"].find((t) => t !== dlTag);
+    const dlMissing = await dlFields(win.Maity.api.patch("/admin/settings/landing", { enabled: true, default_language: dlFree, pages: dlPages }));
+    expect(dlMissing && dlMissing["pages." + dlFree] === "required" && !("default_language" in dlMissing),
+      "landing: an enabled page whose default language has no page is refused at pages.<tag>: required, as the hub " + JSON.stringify([dlFree, dlMissing]));
+    const dlPrevMissing = await dlFields(win.Maity.api.post("/admin/settings/landing/preview", { default_language: dlFree, pages: dlPages }));
+    expect(dlPrevMissing && dlPrevMissing["pages." + dlFree] === "required",
+      "landing: a preview without a page in its default language is refused the same way, checked as an enabled page " + JSON.stringify(dlPrevMissing));
+    const dlAfter = await win.Maity.api.get("/admin/settings/landing");
+    expect(JSON.stringify(dlAfter) === JSON.stringify(dlNow), "landing: the refused saves and previews changed nothing");
     // Registration all from the environment: the export leaves the part out, and imports again.
     const siNoReg = SI.bundleOf(Object.assign({}, siNow, { registration: {} }));
     const siNoRegCheck = await SI.check(JSON.parse(JSON.stringify(siNoReg)), siNow);
@@ -27143,6 +28359,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(lmPatches.slice(1)) === JSON.stringify([{ max_agents_per_human: "unlimited" }, { max_agents_per_human: null }])
     && byId("limits-max_agents_per_human-mode").value === "default",
     "limits: no limit is sent as unlimited, the default as null " + JSON.stringify(lmPatches));
+  // The live instances of all the agents one person owns (§16.5, tsk-a75h06dtnsfr): a field of its own beside the profiles.
+  expect(byId("limits-max_instances_per_human-mode").value === "default" && byId("limits-max_instances_per_human").hidden
+    && text(lmSection()).includes("Agent instances per person"), "limits: the instances per person, at the default");
+  byId("limits-max_instances_per_human-mode").value = "number"; byId("limits-max_instances_per_human-mode").dispatch("change");
+  byId("limits-max_instances_per_human").value = "300";
+  await lmSubmit();
+  expect(JSON.stringify(lmPatches[lmPatches.length - 1]) === JSON.stringify({ max_instances_per_human: 300 }) && text(lmSection()).includes("Saved."),
+    "limits: the instances per person are sent alone " + JSON.stringify(lmPatches));
+  byId("limits-max_instances_per_human-mode").value = "default"; byId("limits-max_instances_per_human-mode").dispatch("change");
+  await lmSubmit();
+  expect(JSON.stringify(lmPatches[lmPatches.length - 1]) === JSON.stringify({ max_instances_per_human: null }),
+    "limits: the instances per person back to the default as null");
+  lmPatches.splice(lmPatches.length - 2, 2); // the checks below count the patches of the other fields
   // The attachment storage of the whole hub (§16.5, tsk-qa9r26kb2teq): in GiB here, bytes for the hub, what is stored now said.
   expect(byId("limits-max_attachment_storage-mode").value === "default" && text(lmSection()).includes("Stored now: 700 MiB.")
     && text(lmSection()).includes("Attachment storage of the hub"), "limits: the hub's attachment storage, unlimited by default, with what is stored now (below 1 GiB in MiB)");
@@ -27513,6 +28742,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "profile: a failed read after the deletion shows under its words");
   win.Maity.api.getAll = pdGetAll;
   win.Maity.api.del = pdDel;
+
+  // The fixture hub's reserved words are the hub's (tsk-808exssdj9wt): a handle is never one of paths.py RESERVED_FIRST,
+  // a slug never one of namespace.py ROUTE_WORDS or paths.py PROJECT_VIEWS (namespace.app_words), each refused at its
+  // field as `reserved` (orgs.py, projects.py create_project). The other fields are refused on purpose, so nothing is made.
+  const rwFields = (call) => call.then(() => null, (e) => e.details && e.details.fields);
+  const rwHandles = await Promise.all(["api", "assets", "badge", "explore", "for", "health", "impressum", "imprint", "inbox", "mail", "privacy", "terms"]
+    .map((handle) => rwFields(win.Maity.api.post("/orgs", { handle, display_name: "" }))));
+  expect(rwHandles.every((f) => f && f.handle === "reserved" && f.display_name === "length"),
+    "reserved words: the hub's first segments are reserved organisation handles " + JSON.stringify(rwHandles));
+  const rwShort = await Promise.all(["p", "s"].map((handle) => rwFields(win.Maity.api.post("/orgs", { handle, display_name: "" }))));
+  expect(rwShort.every((f) => f && f.handle === "format"), "reserved words: p and s are no reserved words; one letter is a format refusal " + JSON.stringify(rwShort));
+  const rwSlugs = await Promise.all(["board", "briefings", "chat", "contract", "contribution", "inbox", "limits", "me", "message", "organisation",
+    "outsiders", "overview", "repository", "roles", "settings", "team", "why"].map((slug) => rwFields(win.Maity.api.post("/projects", { slug, name: "" }))));
+  expect(rwSlugs.every((f) => f && f.slug === "reserved" && f.name === "string_too_short"),
+    "reserved words: the hub's route words and project views are reserved slugs " + JSON.stringify(rwSlugs));
+  const rwFree = await Promise.all(["contracts", "group-chats", "releases"].map((slug) => rwFields(win.Maity.api.post("/projects", { slug, name: "" }))));
+  expect(rwFree.every((f) => f && !("slug" in f) && f.name === "string_too_short"),
+    "reserved words: contracts, group-chats and releases are no route words of the hub and free as slugs " + JSON.stringify(rwFree));
 
   // §6.26 at the end of fixture mode (it adds a project): out of an organisation into one's own namespace, at once.
   await win.Maity.api.post("/orgs", { handle: "selfco", display_name: "Self Co" });
