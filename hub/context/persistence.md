@@ -1631,9 +1631,10 @@ head shown in no view.
 The migration's fill does not follow 319da070's "set-based statements". It reads the unredacted `task_reported`,
 `task_checkpoint` and `message` events once, in `seq` order, a batch at a time. The messages are cut first by a
 `LIKE '%review_result%'` on the payload's text, and the payload's `type` decides. It computes the values in Python
-and writes them in three executemany `UPDATE`s by key (membership, attachment, card). The statements are a fixed
-number, whatever the number of humans, agents or cards. The work grows with those events, read once, and with the rows
-written, each found by its key. A card's seeded head is the `head` of its stored `checkpoint` where that has one: it is
+and writes them in at most three executemany calls by key (membership, attachment, card), each one keyed `UPDATE`
+per result row. Streaming bounds the fetch size, but the maps and parameter lists grow with the distinct members,
+instances and cards. The work grows with those events, read once, and with the rows written, each found by its key.
+The migration test counts the batched calls; it does not measure deploy time or peak memory. A card's seeded head is the `head` of its stored `checkpoint` where that has one: it is
 the card's own last checkpoint, which no redaction or retention touched. Otherwise it is the last non-null head among
 its kept checkpoint events.
 
