@@ -5,7 +5,7 @@ here makes the hub request a host other than GitHub's (tsk-sqpcbndm0tvd)."""
 
 from __future__ import annotations
 
-import time
+import re
 from typing import Any
 
 import pytest
@@ -90,28 +90,83 @@ def test_an_ssh_address_is_refused_with_the_https_hint(url: str) -> None:
 LONG_RUNS = ["!" * 50_000, "a" + "!" * 50_000 + "@", "a@" + "!" * 50_000, "ssh://" + "!" * 50_000]
 
 
+class _Counted:
+    """A compiled pattern whose every use is counted, then done as the original does it."""
+
+    def __init__(self, pattern: re.Pattern[str], uses: dict[str, int], name: str) -> None:
+        self._pattern = pattern
+        self._uses = uses
+        self._name = name
+
+    def __getattr__(self, attribute: str) -> Any:
+        self._uses[self._name] += 1
+        return getattr(self._pattern, attribute)
+
+
+@pytest.fixture
+def checks_run(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    """How often the URL check reached a pattern or a scan: the SSH tests, the host's and the
+    segments' patterns. A value past `forge.INPUT_URL_MAX` must be refused before all of them
+    (§6.1), so its cost is the length check alone; counted, not timed, so a loaded CI runner
+    cannot fail it (a 0.5 s bound did, under xdist)."""
+    uses = {"_ssh_address": 0, "_scp_part": 0, "_DNS_HOST": 0, "_SEGMENT": 0}
+    for name in ("_ssh_address", "_scp_part"):
+        original = getattr(forge, name)
+
+        def counted(*args: Any, _name: str = name, _original: Any = original) -> Any:
+            uses[_name] += 1
+            return _original(*args)
+
+        monkeypatch.setattr(forge, name, counted)
+    for name in ("_DNS_HOST", "_SEGMENT"):
+        monkeypatch.setattr(forge, name, _Counted(getattr(forge, name), uses, name))
+    return uses
+
+
+def test_the_counters_see_an_ordinary_check(checks_run: dict[str, int]) -> None:
+    """The guard below means something only if the counters see the work of a value that is
+    not cut by its length."""
+    assert forge.stored_repository_url("https://gitlab.com/group/proj") == (
+        "https://gitlab.com/group/proj"
+    )
+    assert checks_run["_ssh_address"] == 1 and checks_run["_DNS_HOST"] >= 1, checks_run
+    assert checks_run["_SEGMENT"] >= 2, checks_run
+    assert (
+        forge.stored_repository_url("https://gitlab.com/group/proj")
+        and checks_run["_ssh_address"] == 2
+    )
+    with pytest.raises(forge.RepositoryURLError):
+        forge.stored_repository_url("git@gitlab.com:group/proj.git")
+    assert checks_run["_scp_part"] >= 1, checks_run
+
+
 @pytest.mark.parametrize("url", LONG_RUNS, ids=["bangs", "user-bangs-at", "at-bangs", "ssh-bangs"])
-def test_a_long_value_is_refused_at_once(url: str) -> None:
-    started = time.perf_counter()
+def test_a_long_value_is_refused_at_once(url: str, checks_run: dict[str, int]) -> None:
+    assert len(url) > forge.INPUT_URL_MAX
     assert _refusal(url).hint is None
-    assert time.perf_counter() - started < 0.5
+    assert checks_run == {"_ssh_address": 0, "_scp_part": 0, "_DNS_HOST": 0, "_SEGMENT": 0}
 
 
 def test_a_long_value_is_refused_at_once_through_the_api(
-    make_client: ClientFactory, migrated: Engine
+    make_client: ClientFactory, migrated: Engine, checks_run: dict[str, int]
 ) -> None:
     owner = flow.human(make_client, migrated)
     for url in LONG_RUNS[:2]:
-        started = time.perf_counter()
+        checks_run.update(dict.fromkeys(checks_run, 0))
         response = owner.post(
             "/projects",
             {"slug": "lab", "name": "Lab", "repository": {"url": url}, "public_page": "off"},
         )
-        assert time.perf_counter() - started < 0.5, url[:8]
         assert response.status_code == 400
         assert response.json()["error"]["details"] == {
             "fields": {"repository.url": "not_a_repository_url"}
         }
+        assert checks_run == {
+            "_ssh_address": 0,
+            "_scp_part": 0,
+            "_DNS_HOST": 0,
+            "_SEGMENT": 0,
+        }, url[:8]
 
 
 @pytest.mark.parametrize(
