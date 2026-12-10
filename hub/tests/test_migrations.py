@@ -2319,7 +2319,7 @@ def test_the_merges_index_is_built_over_existing_events_and_dropped_again(
         migrate(migrated)
         assert current_revision(migrated) == head_revision(migrated)
         [index] = [i for i in inspect(migrated).get_indexes("event") if i["name"] == name]
-        assert index["column_names"] == ["project_id", "kind", "subject_type", "seq"]
+        assert index["column_names"] == ["project_id", "kind", "subject_type", "seq", "subject_id"]
         with migrated.connect() as conn:
             assert conn.execute(select(t.event.c.subject_id)).scalars().all() == ["7"]
         downgrade(migrated, _before(migrated, revision))
