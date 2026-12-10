@@ -48,7 +48,7 @@ down_revision: str | None = "20261208150000_plc_flapping_req"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-BATCH = 1000  # events fetched at a time; the result is one statement either way
+BATCH = 1000  # events fetched at a time; the writes stay at most three executemany calls
 
 _event = sa.table(
     "event",
