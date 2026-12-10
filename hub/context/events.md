@@ -530,6 +530,31 @@ round named owner and supervisor changes, and a removal ends an address too, and
 wake too few. `reports_to` moves through `members.apply_patch` and a removal today, and tests hold
 both. Nothing changes an agent's owner yet, so `owner_id` holds the rule for when something does.
 
+## A member event's view loses `last_delivered` in `events.emit`, not at each writer
+
+**Id:** eac5360a-915a-4589-a2c0-835e2b198cb2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-y4dvapb4yte2 (the build of docs/api.md §6.2, "Last delivered"); the contract review of PR #2577 (`member_view` builds both the HTTP reads and the event payloads); `maity_hub.delivered.without`, `hub/tests/test_last_delivered.py`
+**Revisit when:** the member events get a view builder of their own, separate from the HTTP reads
+**See:** events.md#member_updated-is-read-by-everyone-and-wakes-the-member-and-the-coordinators — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-10
+**See:** https://github.com/oliver-zehentleitner/maity — 3b9d5cda-fd2f-4ff2-aca5-fe3b73b3bc0a — as of 2026-12-10
+
+`views.member_views` puts `last_delivered` in every agent's member view and in each entry of its
+`instances`. For `member_joined` and `member_updated`, `events.emit` removes the key from a copy of
+the payload, at both levels, before the row is written. The caller's view keeps it, so a member
+`PATCH` still answers as `GET` does (76f27814).
+
+**Reason:** the same view feeds the HTTP reads and about twenty writers of the two kinds. `emit` is
+the one place they all pass, as for the wake tokens above. A writer added later cannot forget it.
+
+**Rejected alternatives:**
+- A flag on `member_views` that only the HTTP readers set: every reader would have to pass it, and
+  a reader that forgot it would lose the field without failing a test.
+- A flag that each event writer sets to leave it out: a new writer that forgot it would write a
+  stale copy into the log.
+
 ## A holder that stops is reported from the three places that stop it and a minute pass, and nothing is released
 
 **Id:** 483be046-dbf5-4c2f-a9d4-cc18dfb09469

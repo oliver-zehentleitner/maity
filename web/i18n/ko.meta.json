@@ -11187,6 +11187,30 @@
     "en": "8358ea9864f509b6",
     "text": "e9739cd5ebb3b2ad"
   },
+  "members.delivered": {
+    "en": "6f1eba1b92b2a321",
+    "text": "fa1fb6509c0455c9"
+  },
+  "members.delivered.kind.checkpoint": {
+    "en": "59b774a5253e2bc8",
+    "text": "1f61ef326fe42b71"
+  },
+  "members.delivered.kind.report": {
+    "en": "8d0ccb734a265b63",
+    "text": "150dc1bbeba09c34"
+  },
+  "members.delivered.kind.review_result": {
+    "en": "fdc20ec72bac05e1",
+    "text": "eea3418cf4fcdca3"
+  },
+  "members.delivered.none": {
+    "en": "8696b28f7d935992",
+    "text": "40c275717ff6c7b0"
+  },
+  "members.delivered.unnamed": {
+    "en": "41b73d414f8549e7",
+    "text": "bbbe359794000523"
+  },
   "members.edit.areas": {
     "en": "cdd249bb7259375f",
     "text": "8852b58e06b9d9d1"
