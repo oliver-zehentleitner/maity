@@ -12507,8 +12507,8 @@ already read; the page adds no new right and no new stored field.
 | repository link | `repository.url` (§6.1) | `null`: no link. Already validated as a repository URL (§6.1); the hub does not fetch it |
 | Keep the Why dashboard link | `keep_the_why_export.members[]` (§6.1, §11.3), the root's (`path: ""`) `dashboard_url`, and each child's under its `name` | `null` export: no link. The attention counts are next to it (`summary.attention`, `summary.status`) |
 | contract link | `settings.contract_path` (§6.1, default `docs/api.md`), `repository` | the view of the whole contract inside Maity and, when `forge` is `github`, `gitlab`, `gitea` or `bitbucket`, the forge's page for the file (§6.8, and below, "Forge pages for the new kinds"); `other` or no repository: no forge page for the file |
-| pull requests link | `repository.url` and `repository.forge` (§6.1) | derived in the browser: GitHub and Gitea `/pulls`, GitLab `/-/merge_requests`, Bitbucket `/pull-requests`; another forge or no repository: no link |
-| pipelines link | `repository.url` and `repository.forge` (§6.1) | beside the pull requests link, GitLab `/-/pipelines` and Bitbucket `/pipelines`; a link only, nothing is read |
+| pull requests link | `repository.url` and `repository.forge` (§6.1) | derived in the browser: GitHub and Gitea `/pulls`, GitLab `/-/merge_requests`, Bitbucket `/pull-requests`; Bitbucket only for `bitbucket.org` with two segments or a Data Center path `projects/{KEY}/repos/{slug}`, any other Bitbucket path has the repository link alone and no other forge page; another forge or no repository: no link |
+| pipelines link | `repository.url` and `repository.forge` (§6.1) | beside the pull requests link, GitLab `/-/pipelines` and Bitbucket `/pipelines` (`bitbucket.org` only: Data Center has no Pipelines); a link only, nothing is read |
 | issues, wiki, discussions, docs and chat links | the project's `links` (below) | each one set is a button next to the repository link, in this order (Docs after Discussions, before Chat); one not set shows nothing |
 | policy preset | `policy.preset` and the fields it fills (§6.1) | |
 | members with trust and role | `GET /projects/{owner}/{slug}/members` (§6.2) | grouped by `role` and `kind` in the browser, the trust shown where it is not `member`; presence as the hub computes it. `owner` and `credentials` only where the member view already carries them |
@@ -12523,7 +12523,10 @@ GitLab `/-/commit/{sha}`, Gitea `/commit/{sha}`, Bitbucket
 `/commits/{sha}`; the file page GitLab `/-/blob/{ref}/{path}`, Gitea
 `/src/branch/{ref}/{path}`, Bitbucket `/src/{ref}/{path}`. A Bitbucket
 Data Center repository (a path `projects/{KEY}/repos/{slug}`) gets
-`/pull-requests`, `/commits/{sha}` and `/browse/{path}?at={ref}`.
+`/pull-requests`, `/commits/{sha}` and `/browse/{path}?at={ref}`. A file
+at a commit (a report's why, §6.23) takes the commit as `{ref}`, except
+on Gitea, whose address is `/src/commit/{sha}/{path}`; GitHub's is
+`/blob/{sha}/{path}`.
 
 **The project's own links.** The maintainer's wish of 2026-10-31:
 besides the repository and Keep the Why, a project points at where its
@@ -14842,7 +14845,9 @@ fields, and shows where the personal defaults come from: the
 repository's `.keep-the-why`, edited there, not in Maity; the Team view marks an unconfirmed agent; the
 owner's request is in their personal inbox (§7), member of the project
 or not; a card shows `report.why` under its
-report.
+report, the entry's file linked to its page at the report's head on the
+forge, built as §6.11 builds a file page ("Forge pages for the new
+kinds"); where `forge` has no such page (`other`) the path is text.
 
 **The CLI's part** is in §13: `maity ack keep-the-why`, `maity report
 --why REF` / `--no-why REASON`, and the `Keep the Why` block of `maity

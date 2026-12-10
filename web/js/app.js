@@ -533,7 +533,9 @@ window.Maity = window.Maity || {};
   const FORGE_PAGES = {
     github: { pulls: "/pulls", actions: "/actions", commit: (sha) => "/commit/" + sha, file: (ref, path) => "/blob/" + ref + "/" + seg(path) },
     gitlab: { pulls: "/-/merge_requests", pipelines: "/-/pipelines", commit: (sha) => "/-/commit/" + sha, file: (ref, path) => "/-/blob/" + ref + "/" + seg(path) },
-    gitea: { pulls: "/pulls", actions: "/actions", commit: (sha) => "/commit/" + sha, file: (ref, path) => "/src/branch/" + ref + "/" + seg(path) },
+    // Gitea names a branch and a commit apart in a file's address; every other forge takes either as the ref.
+    gitea: { pulls: "/pulls", actions: "/actions", commit: (sha) => "/commit/" + sha, file: (ref, path) => "/src/branch/" + ref + "/" + seg(path),
+      fileAt: (sha, path) => "/src/commit/" + sha + "/" + seg(path) },
     bitbucket: { pulls: "/pull-requests", pipelines: "/pipelines", commit: (sha) => "/commits/" + sha, file: (ref, path) => "/src/" + ref + "/" + seg(path) },
     // Bitbucket Data Center: no Pipelines of its own, a file by its browse page at a ref.
     bitbucket_dc: { pulls: "/pull-requests", commit: (sha) => "/commits/" + sha, file: (ref, path) => "/browse/" + seg(path) + "?at=" + ref },
@@ -560,9 +562,14 @@ window.Maity = window.Maity || {};
     const f = forgeOf(url, forge);
     return f && typeof f.pages[page] === "string" ? f.base + f.pages[page] : null;
   };
-  // A commit's page (40 hex digits only) and a file's page at a ref (a branch, a tag or a commit),
-  // for js/messages.js and js/overview.js: null where the forge has none.
+  // A commit's page (40 hex digits only), a file's page at a branch, and a file's page at a commit
+  // (40 hex digits only), for js/messages.js, js/overview.js and js/board.js: null where the forge has none.
   M.forgePages = {
+    fileAt(repo, sha, path) {
+      const f = repo ? forgeOf(repo.url, repo.forge) : null;
+      if (!f || !/^[0-9a-f]{40}$/.test(String(sha)) || !path) return null;
+      return f.base + (f.pages.fileAt || f.pages.file)(sha, path);
+    },
     commit(repo, sha) {
       const f = repo ? forgeOf(repo.url, repo.forge) : null;
       return f && /^[0-9a-f]{40}$/.test(String(sha)) ? f.base + f.pages.commit(sha) : null;

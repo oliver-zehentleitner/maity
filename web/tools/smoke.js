@@ -6394,6 +6394,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await go("#/maintainer/sample/inbox"); for (let k = 0; k < 4; k++) await tick();
   }
   win.Maity.api.get = hlPulls;
+  // The commit and file pages from the same table (§6.11): the overview's contract file at the default branch
+  // (js/overview.js), a review's commit (js/messages.js) and a report's why at its head (js/board.js).
+  {
+    const fp = win.Maity.forgePages;
+    const sha = "7039a4b6fd8b988d71a63338711da188fcd95fba";
+    const row = (forge, url) => { const repo = { url, forge }; return [fp.commit(repo, sha), fp.file(repo, "feature/x", "docs/api v2.md"), fp.fileAt(repo, sha, "context/a.md")]; };
+    const want = [
+      ["github", "https://github.com/o/r.git", ["https://github.com/o/r/commit/" + sha, "https://github.com/o/r/blob/feature%2Fx/docs/api%20v2.md", "https://github.com/o/r/blob/" + sha + "/context/a.md"]],
+      ["gitlab", "https://gitlab.com/g/sub/p/", ["https://gitlab.com/g/sub/p/-/commit/" + sha, "https://gitlab.com/g/sub/p/-/blob/feature%2Fx/docs/api%20v2.md", "https://gitlab.com/g/sub/p/-/blob/" + sha + "/context/a.md"]],
+      ["gitea", "https://codeberg.org/o/r", ["https://codeberg.org/o/r/commit/" + sha, "https://codeberg.org/o/r/src/branch/feature%2Fx/docs/api%20v2.md", "https://codeberg.org/o/r/src/commit/" + sha + "/context/a.md"]],
+      ["bitbucket", "https://bitbucket.org/w/r", ["https://bitbucket.org/w/r/commits/" + sha, "https://bitbucket.org/w/r/src/feature%2Fx/docs/api%20v2.md", "https://bitbucket.org/w/r/src/" + sha + "/context/a.md"]],
+      ["bitbucket", "https://bitbucket.corp.example/projects/KEY/repos/r", ["https://bitbucket.corp.example/projects/KEY/repos/r/commits/" + sha,
+        "https://bitbucket.corp.example/projects/KEY/repos/r/browse/docs/api%20v2.md?at=feature%2Fx", "https://bitbucket.corp.example/projects/KEY/repos/r/browse/context/a.md?at=" + sha]],
+      ["bitbucket", "https://bitbucket.corp.example/scm/key/r", [null, null, null]],
+      ["other", "https://git.corp.example/o/r", [null, null, null]],
+      ["constructor", "https://git.corp.example/o/r", [null, null, null]],
+      ["github", "http://github.com/o/r", [null, null, null]],
+    ];
+    want.forEach(([forge, url, pages]) => {
+      expect(JSON.stringify(row(forge, url)) === JSON.stringify(pages), "forge pages on " + forge + " " + url + ": " + JSON.stringify(row(forge, url)));
+    });
+    expect(fp.commit({ url: "https://github.com/o/r", forge: "github" }, "abc") === null && fp.fileAt({ url: "https://github.com/o/r", forge: "github" }, "main", "a.md") === null,
+      "forge pages: a commit's page and a file at a commit take 40 hex digits only");
+  }
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 4; k++) await tick();
   expect(hlLinks().length === 3 && text(hlLinks()[0]) === "Repository" && text(hlLinks()[1]) === "Actions" && text(hlLinks()[2]) === "Pull Requests",
     "header: a project without a Keep the Why dashboard or links shows the repository alone, with what its forge derives");
@@ -13476,6 +13500,104 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   repoIn().value = "https://github.com/acme/widget//"; await repoSave();
   expect(repoPatches.length === repoBefore && text(byId("repo-url-error")).startsWith("Must be https://"),
     "repository: only one trailing slash comes off at the field; with a second it is refused there, nothing sent");
+  // The hub's hint (§6.1, "A hint", tsk-sqpcbndm0tvd): an SSH address is said before sending; a page under a
+  // repository by the hub's details.hint, as the fixture hub answers it, at the field.
+  for (const ssh of ["git@gitlab.com:group/name.git", "ssh://git@bitbucket.org/w/r.git", "GIT+SSH://git@host.example/a/b"]) {
+    const before = repoPatches.length;
+    await projectSettings();
+    repoIn().value = ssh; await repoSave();
+    expect(repoPatches.length === before && text(byId("repo-url-error")).startsWith("This is an SSH address; enter the repository's https address")
+      && repoIn().getAttribute("aria-invalid") === "true", "repository: an SSH address is said as such at the field, nothing sent: " + ssh);
+  }
+  for (const page of ["https://github.com/acme/widget/tree/main", "https://gitlab.com/g/p/-/tree/main", "https://bitbucket.org/w/r/src/main"]) {
+    const before = repoPatches.length;
+    await projectSettings();
+    repoIn().value = page; await repoSave();
+    expect(repoPatches.length === before + 1 && text(byId("repo-url-error")).startsWith("This is a page under a repository; enter the repository's own address"),
+      "repository: the hub's page_address is said at the field: " + page);
+  }
+  {
+    const hintOf = async (url) => {
+      const e = await repoRealPatch("/projects/maintainer/maity", { repository: { url } }).catch((x) => x);
+      return e && e.status === 400 && e.details.fields["repository.url"] === "not_a_repository_url" ? (e.details.hint || "none") + "|" + e.message : "taken";
+    };
+    expect(await hintOf("git@gitlab.com:g/p.git") === "ssh_address|this is an SSH address; send the repository's https address"
+      && await hintOf("https://gitlab.com/g/p/-/merge_requests") === "page_address|this is a page under a repository; send the repository's own address"
+      && (await hintOf("https://bitbucket.org/w/r/x")).startsWith("page_address|") && (await hintOf("https://github.com/a/b/c")).startsWith("page_address|")
+      && await hintOf("http://gitlab.com/g/p") === "none|the request does not validate" && await hintOf("https://gitlab.com/p") === "none|the request does not validate"
+      && await hintOf("https://bitbucket.org/w/r") === "taken",
+      "repository: the fixture hub refuses as the hub does, with details.hint for an SSH address and a page, none for the rest");
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://git.corp.example/team/tool" } });
+  }
+  // The forge kind of the repository's host (§6.1 settings.repository_forge): a human admin's, host and kind or
+  // From the address (null); the hub's refusals at their fields; repository.forge follows at once.
+  {
+    const fkPatches = [];
+    win.Maity.api.patch = (p, b) => { if (b && b.settings && "repository_forge" in b.settings) fkPatches.push(JSON.parse(JSON.stringify(b))); return repoRealPatch(p, b); };
+    await go("#/maintainer/maity/inbox"); await projectSettings();
+    const fkForm = () => main.querySelector("form.repository-forge-form");
+    const fkSave = async () => { fkForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick(); };
+    expect(fkForm() && byId("forge-kind-host").value === "git.corp.example" && byId("forge-kind-kind").value === ""
+      && byId("forge-kind-kind").querySelectorAll("option").map((o) => o.getAttribute("value") + "|" + text(o)).join()
+        === "|From the address,gitlab|GitLab,gitea|Gitea, Forgejo or Codeberg,bitbucket|Bitbucket",
+      "forge kind: a human admin sees the form, the repository's host filled in, From the address chosen");
+    byId("forge-kind-kind").value = "gitea"; await fkSave();
+    const fkNow = await win.Maity.api.get("/projects/maintainer/maity");
+    expect(JSON.stringify(fkPatches[0]) === JSON.stringify({ settings: { repository_forge: { host: "git.corp.example", kind: "gitea" } } })
+      && JSON.stringify(fkNow.settings.repository_forge) === JSON.stringify({ host: "git.corp.example", kind: "gitea" }) && fkNow.repository.forge === "gitea"
+      && text(main).includes("Forge kind saved."), "forge kind: saved as the hub takes it, the repository's forge follows at once");
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+    expect(header.querySelectorAll("a.header-link").some((a) => a.getAttribute("href") === "https://git.corp.example/team/tool/pulls")
+      && header.querySelectorAll("a.header-link").some((a) => a.getAttribute("href") === "https://git.corp.example/team/tool/actions"),
+      "forge kind: the header links the self-hosted Gitea's pull requests and Actions");
+    await projectSettings();
+    byId("forge-kind-host").value = "github.com"; byId("forge-kind-kind").value = "gitlab"; await fkSave();
+    expect(fkPatches.length === 2 && text(byId("forge-kind-host-error")) === "github.com is always GitHub; it cannot be given another kind."
+      && byId("forge-kind-host").getAttribute("aria-invalid") === "true", "forge kind: github.com is refused at the host field (github_not_remapped)");
+    byId("forge-kind-host").value = "git.corp.example:8443"; await fkSave();
+    expect(fkPatches.length === 3 && text(byId("forge-kind-host-error")).startsWith("Enter a host such as git.example.com"),
+      "forge kind: a host with a port is refused at the host field (not_a_host)");
+    byId("forge-kind-host").value = " "; await fkSave();
+    expect(fkPatches.length === 3 && text(byId("forge-kind-host-error")).startsWith("Enter a host such as git.example.com"), "forge kind: no host with a kind is said, nothing sent");
+    // unknown_forge at the kind field, as the hub would answer a kind the select did not offer.
+    const fkSelect = byId("forge-kind-kind");
+    fkSelect.value = "gitlab"; byId("forge-kind-host").value = "git.corp.example";
+    win.Maity.api.patch = (p, b) => (b && b.settings && "repository_forge" in b.settings
+      ? Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, p, "invalid", { fields: { "settings.repository_forge.kind": "unknown_forge" } }))
+      : repoRealPatch(p, b));
+    await fkSave();
+    expect(text(byId("forge-kind-kind-error")) === "Choose GitLab, Gitea or Bitbucket." && fkSelect.getAttribute("aria-invalid") === "true",
+      "forge kind: unknown_forge is said at the kind field");
+    win.Maity.api.patch = (p, b) => { if (b && b.settings && "repository_forge" in b.settings) fkPatches.push(JSON.parse(JSON.stringify(b))); return repoRealPatch(p, b); };
+    // A setting kept for another host does nothing and says so; From the address sends null.
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://git.other.example/team/tool" } });
+    await projectSettings();
+    expect(byId("forge-kind-elsewhere") && text(byId("forge-kind-elsewhere")).includes("git.corp.example")
+      && (await win.Maity.api.get("/projects/maintainer/maity")).repository.forge === "other",
+      "forge kind: a setting for another host is kept, does nothing, and the form says so");
+    byId("forge-kind-kind").value = ""; await fkSave();
+    expect(JSON.stringify(fkPatches[fkPatches.length - 1]) === JSON.stringify({ settings: { repository_forge: null } })
+      && (await win.Maity.api.get("/projects/maintainer/maity")).settings.repository_forge === null, "forge kind: From the address sends null");
+    // The fixture hub's checks, per field (RepositoryForgeIn), and github.com never remapped.
+    const fkFields = async (v) => { const e = await repoRealPatch("/projects/maintainer/maity", { settings: { repository_forge: v } }).catch((x) => x); return e && e.details ? JSON.stringify(e.details.fields) : "ok"; };
+    expect(await fkFields({ host: "Git.Corp.example", kind: "gitlab" }) === JSON.stringify({ "settings.repository_forge.host": "not_a_host" })
+      && await fkFields({ host: "github.com", kind: "gitea" }) === JSON.stringify({ "settings.repository_forge.host": "github_not_remapped" })
+      && await fkFields({ host: "git.corp.example", kind: "github" }) === JSON.stringify({ "settings.repository_forge.kind": "unknown_forge" })
+      && await fkFields({ host: "localhost", kind: "other" }) === JSON.stringify({ "settings.repository_forge.host": "not_a_host", "settings.repository_forge.kind": "unknown_forge" })
+      && await fkFields({ host: "git.corp.example" }) === JSON.stringify({ "settings.repository_forge.kind": "missing" })
+      && await fkFields("gitlab") === JSON.stringify({ "settings.repository_forge": "model_type" }),
+      "forge kind: the fixture hub refuses as RepositoryForgeIn does, each field at its key");
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://github.com/a/b" }, settings: { repository_forge: { host: "github.com.example", kind: "gitlab" } } });
+    expect((await win.Maity.api.get("/projects/maintainer/maity")).repository.forge === "github", "forge kind: github.com stays github whatever the setting names");
+    await repoRealPatch("/projects/maintainer/maity", { settings: { repository_forge: null } });
+    // An admin agent is offered no form (a human's setting, §2.3 ʰ).
+    const fkMe = win.Maity.api.get;
+    win.Maity.api.get = (p, o) => (p === "/me" ? fkMe(p, o).then((x) => ({ ...x, member: { ...x.member, kind: "agent" } })) : fkMe(p, o));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox"); await projectSettings();
+    expect(!fkForm(), "forge kind: an agent is offered no form");
+    win.Maity.api.get = fkMe;
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox");
+  }
   win.confirm = () => true;
   await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://github.com/oliver-zehentleitner/maity" } });
   win.Maity.api.patch = repoRealPatch;
@@ -16723,6 +16845,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   main.querySelector("form").dispatch("submit"); await tick(); await tick();
   expect(fieldError("project-slug").includes("already") && fieldError("project-repository").startsWith("Must be https://<host>/<owner>/<name>"),
     "the hub's invalid fields shown next to slug and repository");
+  // The hub's details.hint beside not_a_repository_url (§6.1, tsk-sqpcbndm0tvd): what to send instead.
+  byId("project-repository").value = "git@gitlab.example:a/b.git";
+  main.querySelector("form").dispatch("submit"); await tick(); await tick();
+  expect(fieldError("project-repository").startsWith("This is an SSH address; enter the repository's https address"), "create: an SSH address is said as such at the field");
+  byId("project-repository").value = "https://github.com/example/dogfood/tree/main";
+  main.querySelector("form").dispatch("submit"); await tick(); await tick();
+  expect(fieldError("project-repository").startsWith("This is a page under a repository; enter the repository's own address"), "create: a page address is said as such at the field");
   byId("project-slug").value = "dogfood"; byId("project-repository").value = "https://github.com/example/dogfood";
   // Project memory (§6.1, §6.21): Keep the Why preselected, its five setup options ticked beneath it, the dashboard's Path under it.
   const setupRow = (key) => byId("setup-" + key).parentNode;
@@ -19126,6 +19255,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(humansOnly(aCaps) && humansOnly(aProxy) && humansOnly(aHuman) && humansOnly(aSelf),
     "mock as an admin agent: capabilities, proxy, a human's and its own membership are a human's");
   expect(aLaunch && aLaunch.status === 403 && aLaunch.code === "forbidden", "mock as an admin agent: moving to launch is the owner's go (403)");
+  // §6.1 settings.repository_forge: a human's; an agent's value is checked first (RepositoryForgeIn), then refused humans_only.
+  const aForge = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { repository_forge: { host: "git.corp.example", kind: "gitlab" } } }));
+  const aForgeNull = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { repository_forge: null } }));
+  const aForgeBad = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { repository_forge: { host: "github.com", kind: "gitlab" } } }));
+  expect(humansOnly(aForge) && humansOnly(aForgeNull) && aForgeBad && aForgeBad.code === "invalid"
+    && aForgeBad.details.fields["settings.repository_forge.host"] === "github_not_remapped",
+    "mock as an admin agent: the forge kind is a human's (humans_only), after the value's own check");
   // An expert's fields from an admin agent (§6.2, §2.3 ᵃ, admin_agents.check_target): another expert with trust
   // member or guest, never its own membership, an admin's or a human's; the role expert is one it may give.
   const exAgFixtures = win.MAITY_FIXTURES;
@@ -19507,6 +19643,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ktHidden && !ktHidden.querySelector("a") && ktHidden.querySelector("code") && text(ktHidden.querySelector("code")) === "context/cards.md"
     && text(ktHidden).endsWith("#2280ced7-c51f-48f5-aab7-3bdacc7de21e") && !!ktCard("tsk-0006"),
     "board: a why under a repository URL with a hidden character is its path as text, the board still drawn " + (ktHidden ? text(ktHidden) : "no card"));
+  // Per forge (§6.23, §6.11, tsk-sqpcbndm0tvd): the file at the report's head from the same table as every forge
+  // page; Gitea by its commit address; a Bitbucket path of neither form and `other` keep the path as text.
+  for (const [forge, url, want] of [
+    ["gitlab", "https://gitlab.example.com/g/sub/api", "https://gitlab.example.com/g/sub/api/-/blob/" + ktHead + "/context/cards.md"],
+    ["gitea", "https://codeberg.org/o/r", "https://codeberg.org/o/r/src/commit/" + ktHead + "/context/cards.md"],
+    ["bitbucket", "https://bitbucket.org/w/r", "https://bitbucket.org/w/r/src/" + ktHead + "/context/cards.md"],
+    ["bitbucket", "https://bitbucket.corp.example/projects/KEY/repos/r", "https://bitbucket.corp.example/projects/KEY/repos/r/browse/context/cards.md?at=" + ktHead],
+    ["bitbucket", "https://bitbucket.corp.example/scm/key/r", null],
+    ["other", "https://git.corp.example/o/r", null],
+  ]) {
+    win.Maity.api.get = (p) => (p === "/projects/maintainer/maity"
+      ? ktGet(p).then((x) => ({ ...x, repository: { ...x.repository, url, forge } }))
+      : p.includes("/tasks?") ? ktGet(p).then(ktDress) : ktGet(p));
+    await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
+    await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+    const ktWhy = ktCard("tsk-0005") ? ktCard("tsk-0005").querySelector(".report-why") : null;
+    const ktA = ktWhy ? ktWhy.querySelector("a") : null;
+    expect(ktWhy && (want ? ktA && ktA.getAttribute("href") === want : !ktA && text(ktWhy.querySelector("code")) === "context/cards.md"),
+      "board: a report's why on " + forge + " " + url + ": " + want + " (" + (ktA ? ktA.getAttribute("href") : "text") + ")");
+  }
   win.Maity.api.getAll = ktGetAll; win.Maity.api.get = ktGet;
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
   await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
