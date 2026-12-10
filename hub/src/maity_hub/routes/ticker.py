@@ -165,10 +165,9 @@ def post_item(slug: str, body: PostIn, request: Request, caller: AnyCaller) -> J
         if kind == "note":
             facts["areas"] = list(body.areas or [])
         if kind == "release":
-            version = (card.release_data or {}).get("version") or card.release_version or ""
-            key = f"release:{version}"
-            facts["release"] = {"task_id": card.id, "version": version}
-            facts["tasks"] = [card.id]
+            release = ticker.release_facts(card)
+            key = release.key
+            facts.update(release.facts)
         if kind == "deploy":
             d = body.deploy
             key = f"deploy:{d['environment']}:{d.get('sha') or d.get('version')}"
