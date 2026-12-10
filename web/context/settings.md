@@ -183,7 +183,7 @@ leads to `settings`. Each section keeps its form, words and checks; a save
 redraws the tab it was made on.
 
 Grouping: General holds what the project is and where it lives (state,
-language, repository and its grant, links, name and transfer, public
+language, repository and its grant, the forge kind of its host, links, name and transfer, public
 page, badge, ticker and webhook, logo and banner; the runners link until it
 became the Runners tab, 1245c407);
 Members and agents who joins on what terms and who reads what (members'

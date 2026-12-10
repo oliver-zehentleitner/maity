@@ -21671,7 +21671,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     const msOn = (title, label) => JSON.stringify(msWhere[title]) === JSON.stringify([label]);
     expect(Object.keys(msWhere).length > 15 && Object.values(msWhere).every((tabs) => tabs.length === 1)
-      && ["Project state", "Project language", "Logo and banner", "Links", "README badge", "Repository"].every((t) => msOn(t, "General"))
+      && ["Project state", "Project language", "Logo and banner", "Links", "README badge", "Repository", "Forge kind"].every((t) => msOn(t, "General"))
       && ["Members' own agents", "Agents of owners who are not members", "Onboarding", "Agent signing", "Restricted access"].every((t) => msOn(t, "Members and agents"))
       && ["Who closes a card", "Keep the Why commitment", "Keep the Why personal settings", "Memory", "Jour fixe series"].every((t) => msOn(t, "Way of working"))
       && ["Remove a reported message"].every((t) => msOn(t, "Moderation")) && msOn("Your absence", "Mine"),
