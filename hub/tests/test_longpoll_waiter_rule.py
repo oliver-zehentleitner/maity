@@ -167,3 +167,49 @@ def test_a_device_code_wait_superseded_before_its_first_pause_answers_at_once(
     _superseded_while_it_announces(monkeypatch)
     took = asyncio.run(_device_hold(migrated))
     assert took < 0.15, f"the superseded wait took {took:.3f} s"
+
+
+class _RouteClock:
+    """`routes.device_codes.time` with an offset a test adds: the registration of a wait can
+    take longer than its budget. Only the route's module sees it."""
+
+    def __init__(self) -> None:
+        self.offset = 0.0
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.offset
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
+@pytest.mark.parametrize("key", ["code:s", "pending:p"])
+@pytest.mark.parametrize("registration_seconds", [0.0, 10.0])
+def test_a_device_code_wait_superseded_during_its_registration_answers_superseded(
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    registration_seconds: float,
+) -> None:
+    """Superseded while it registered, also when the registration used up the whole budget of
+    6 s: the answer is `superseded`, not the opening body of an ordinary timeout. The creator's
+    wait (`code:`) and the pending cookie's (`pending:`) share the helper."""
+    from maity_hub.routes import device_codes
+
+    clock = _RouteClock()
+    monkeypatch.setattr(device_codes, "time", clock)
+    original = wakeups.held
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        hold = await original(*args, **kwargs)
+        hold.waiter.superseded = True
+        clock.offset += registration_seconds
+        return hold
+
+    monkeypatch.setattr(wakeups, "held", held)
+
+    async def run() -> dict[str, Any]:
+        return await device_codes._hold(migrated, lambda: {"status": "waiting"}, 6, key)
+
+    answer = asyncio.run(run())
+    assert answer.get("superseded") is True, answer

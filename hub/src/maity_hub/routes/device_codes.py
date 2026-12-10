@@ -98,10 +98,15 @@ async def _hold(
     hold = await wakeups.held(engine, "device", wait_key=key, ring_key=key, poll=POLL)
     current = first
     try:
+        # Checked before the loop: the registration above takes a pooled connection, and when it
+        # uses up the budget the loop does not run. A superseded wait answers superseded whether
+        # or not its time is up, and is not woken to end a pause.
+        if hold.superseded:
+            return {**current, "superseded": True}
         # A stopping hub answers with what it has; the client simply waits again (§8.3).
         while time.monotonic() < deadline and not longpoll.stopping.is_set():
-            # A wait that `Registry.enter` superseded is not woken: pausing first would stall it
-            # for the fallback (or the poll).
+            # Before every pause, not only the first: a wait superseded while it read is not
+            # woken either.
             if hold.superseded:
                 return {**current, "superseded": True}
             await hold.pause(deadline - time.monotonic())

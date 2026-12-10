@@ -1119,7 +1119,12 @@ or without a clock (SQLite, MariaDB) the later arrival.
 **A superseded wait does not pause** (review of #2581, P2): `Registry.enter` marks a wait superseded without waking it when
 it arrives after a newer one of its key. The device-code loop paused before it looked at `Held.superseded`, so such a wait
 slept the 2 s fallback on PostgreSQL (the poll elsewhere) before it answered `superseded`. It now looks first, as the events
-and bell loops do. The test `test_a_device_code_wait_superseded_before_its_first_pause_answers_at_once` holds it.
+and bell loops do. The look is before the loop, not at its top: the budget starts before the registration, and when the
+registration uses up the whole budget the loop does not run, so a look inside it was skipped and the wait answered the opening
+body as an ordinary timeout (Codex review of #2581, P2). A superseded wait answers superseded whether or not its time is up.
+The tests `test_a_device_code_wait_superseded_before_its_first_pause_answers_at_once` and
+`test_a_device_code_wait_superseded_during_its_registration_answers_superseded` hold both, for the creator's and the pending
+cookie's key.
 
 **Left as it was:** a wait that is replaced while its announcement is still running ends as superseded at its first look,
 as before; nothing is read for it.
