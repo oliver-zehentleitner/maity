@@ -519,6 +519,7 @@
      "release_checklist": {
       "array": "string"
      },
+     "repository_forge": "null",
      "restricted_access": "null",
      "ticker": {
       "object": {

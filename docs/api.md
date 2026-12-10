@@ -7490,7 +7490,8 @@ server time back.
                 "onboarding": { "check_in_with": "coordinator", "version": 3,
                                 "by": { "kind": "agent", "id": "agt-a", "handle": "agent-a" },
                                 "updated_at": "2026-10-23T10:00:00Z" },
-                "why_merge_children": true },
+                "why_merge_children": true,
+                "repository_forge": null },
   "attachments": { "used": 48213, "quota": 1073741824 },
   "rules_version": 7,
   "created_at": "2026-10-21T07:50:00Z"
@@ -7623,7 +7624,8 @@ below, on any DNS host; anything else is `invalid`
 (`details.fields["repository.url"]: "not_a_repository_url"`). This
 replaces `not_a_configured_forge`, which named a forge list the
 operator was said to configure and the hub does not have. `forge` is
-derived from the host, below. `probe_configured` is `true` only when
+derived from the host and the project's `settings.repository_forge`,
+below. `probe_configured` is `true` only when
 `forge` is `github` and §11.4 has a grant that covers the repository;
 otherwise it is `false` and `probe_via` is `null`. When `forge` is
 `github`, `probe_via` names that grant (`app`, `owner_token`,
@@ -7679,10 +7681,15 @@ at any step is `not_a_repository_url`.
    characters from `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`, and not
    `.` or `..`. No empty segment. No segment may end in `.git` or
    `.atom`, compared ignoring case, so `proj.GIT` fails here.
-   `github.com` takes exactly two segments. Any other host takes from
-   two to twenty-two, so a GitLab path of twenty-one group segments
-   plus the project fits. The value step 5 stores is at most 2048
-   characters.
+   No segment is exactly `-`: that is a page under a GitLab project
+   (`…/proj/-/tree/main`), not the project, and no forge names a group
+   or a repository `-`.
+   `github.com` and `bitbucket.org` take exactly two segments. Any other
+   host takes from two to twenty-two, so a GitLab path of twenty-one
+   group segments plus the project fits. The value step 5 stores is at
+   most 2048 characters; a value sent longer than 2053 (2048 plus the
+   `.git/` steps 2 and 3 drop) is refused before any other check, with
+   no `details.hint`.
 5. **What is stored**, and it does not keep the suffix. `https://` plus
    the lower-case host plus the path left after the slash and the clone
    suffix were removed. `https://GitLab.com/group/proj`,
@@ -7695,19 +7702,88 @@ at any step is `not_a_repository_url`.
 `github.com` is exactly two segments because the probe reads
 `owner/name` from the first two (§11), and a longer path would name a
 different repository than the one it read. Nested groups exist on
-GitLab, not on GitHub.
+GitLab, not on GitHub. `bitbucket.org` is exactly two because a
+Bitbucket Cloud repository is always `{workspace}/{repo}`; a longer
+path there is a page (`…/repo/src/main`), whose links would be wrong.
 
-**`forge`**, from the stored host alone. No DNS lookup and no
-connection. The leftmost label is the part of the host before the
-first dot.
+**The forms per forge**, each accepted with or without the clone suffix
+and one trailing slash (steps 2 and 3), and stored without both:
+
+| Forge | Form |
+|---|---|
+| GitHub | `https://github.com/{owner}/{repo}` |
+| GitLab, `gitlab.com` or self-managed | `https://{host}/{group}[/{subgroup}…]/{project}`, 2 to 22 segments |
+| Gitea, Forgejo, Codeberg (`gitea.com`, `codeberg.org`, any host) | `https://{host}/{owner}/{repo}` |
+| Bitbucket Cloud | `https://bitbucket.org/{workspace}/{repo}` |
+| Bitbucket Data Center | the browse form `https://{host}/projects/{KEY}/repos/{slug}`; links only, no read is planned for it |
+
+**A hint**, for the two refusals a person meets most. Both are
+`invalid` with `details.fields["repository.url"]:
+"not_a_repository_url"` as every refusal of the shape, and add
+`details.hint` and a `message` that says what to send instead:
+
+| Sent | `details.hint` | `message` |
+|---|---|---|
+| an SSH address: `git@host:path` (any user before `@`), `ssh://…`, `git+ssh://…`, `ssh+git://…`, the scheme in any case | `ssh_address` | this is an SSH address; send the repository's https address |
+| a path with a segment exactly `-` (a GitLab page), or a path longer than `owner/name` on `github.com` or `bitbucket.org` (`…/tree/main`, `…/src/main`, `…/pull-requests/3`) | `page_address` | this is a page under a repository; send the repository's own address |
+
+The SSH address is not rewritten into an https one, and a page address
+is not cut back to its first two segments: an SSH host and port often
+differ from the web host's (`altssh.bitbucket.org:443`), and either
+rewrite would guess. A longer path on `github.com` gets the hint as
+on `bitbucket.org`; it was a plain refusal before. Any other refusal —
+`http://`, a port, a single segment, more than twenty-two segments on
+another host — has no `details.hint`. A client that does not know the key
+still reads `not_a_repository_url`.
+
+**`forge`**, from the stored host and the project's
+`settings.repository_forge`. No DNS lookup and no connection. The
+leftmost label is the part of the host before the first dot. The first
+row that matches wins:
 
 | Host | `forge` |
 |---|---|
 | `github.com`, the whole host | `github` |
+| the project's own host, named in its `settings.repository_forge` | the kind set there: `gitlab`, `gitea` or `bitbucket` |
 | leftmost label `gitlab` (`gitlab.com` included) | `gitlab` |
 | leftmost label `bitbucket` (`bitbucket.org` included) | `bitbucket` |
 | `codeberg.org`, or leftmost label `gitea` or `forgejo` | `gitea` |
 | any other host | `other` |
+
+`gitea` covers Gitea, Forgejo and Codeberg, which share their web
+paths. `forge` is derived when the project is read, never stored, so a
+change of the setting applies at once. The operator's read list
+`MAITY_FORGE_HOSTS` (§16.14) is no row of this table: it says which
+hosts the hub may read, not what kind a link is.
+
+**The forge kind of the own host** (`settings.repository_forge`). The
+owner's decision of 2026-12-09 (req-7j47z7022ck0, card
+tsk-sqpcbndm0tvd, `context/integrations.md`): a self-hosted forge whose
+host does not name its product (`git.firma.at`) is given its kind by
+the project admin, at once, with no step of the operator. `{"host":
+"git.firma.at", "kind": "gitlab"}`, or `null` (default). `host` is a
+DNS name as step 4 takes it, already in lower case, with no scheme and
+no port, else `invalid` (`details.fields["settings.repository_forge.host"]:
+"not_a_host"`); `github.com` is `invalid` with `"github_not_remapped"`:
+GitHub is only ever that exact host. `kind` is `gitlab`, `gitea` or
+`bitbucket`, else `invalid` (`details.fields["settings.repository_forge.kind"]:
+"unknown_forge"`). It applies only while `host` is the host of the
+project's `repository.url`: a setting that names another host is kept
+and does nothing, so a new URL on another host reads by the label rule
+again, and no other project on the same host is changed. Set with
+`PATCH /projects/{owner}/{slug}` by a human with `project:admin`, as
+`language` is; an agent gets `humans_only`. Every member reads it with
+the project (`project:read`); a change emits `project_updated` with
+`fields: {"settings.repository_forge": {host, kind}}` (or `null`), and
+bumps no `rules_version`. It yields only what a browser opens: the
+dashboard's links (§6.11). It is never a request target: every read
+of the hub still goes by the host alone (§11), so a project whose
+`forge` the setting made `gitlab` is read exactly as one that is
+`other`. The reason, from the decision: a link is only an address the
+user's browser opens, so it is safe to self-declare; a server-side
+read with a token must not be aimable at arbitrary or internal hosts.
+*Hub implementation:* the settings key with its validation
+(`RepositoryForgeIn`), `forge.link_kind` for `repository.forge`.
 
 A leftmost label `github` does not make the kind `github`. Only the exact host
 `github.com` selects `github`, the only supported forge kind and the only
@@ -7718,7 +7794,8 @@ exchange with `github.com` itself stays the one §11.4 describes, and it
 does not use `repository.url`. `github.example.com` is
 `other`. A self-hosted GitLab whose host is named `gitlab.…` is
 `gitlab` for the link only; one whose host does not say so
-(`git.corp.example`) is `other` and still has the repository link.
+(`git.corp.example`) is `other`, with the repository link, until the
+project admin sets its kind (above), again for the links only.
 Deriving the kind never requests the host.
 
 `required_check` names the one check that says a commit is good to
@@ -7795,7 +7872,8 @@ A change of `memory.provider` by `PATCH` bumps `rules_version` and emits
 file the overview links and shows as the project's contract, default
 `docs/api.md` (§6.8); `restricted_access` (below, §6.4); `sponsor_url`
 (below, "Sponsor link");
-`why_merge_children` (below, §11.5). `PATCH` merges
+`why_merge_children` (below, §11.5); `repository_forge` (below,
+"The forge kind of the own host"). `PATCH` merges
 `settings` by top-level key: a key it does not name is unchanged; a key it
 names gets the given value as a whole, nested objects included (`ticker`
 is sent whole: a `PATCH` of `{"ticker": {"enabled": true}}` leaves no
@@ -12429,6 +12507,20 @@ already read; the page adds no new right and no new stored field.
 | Keep the Why dashboard link | `keep_the_why_export.members[]` (§6.1, §11.3), the root's (`path: ""`) `dashboard_url`, and each child's under its `name` | `null` export: no link. The attention counts are next to it (`summary.attention`, `summary.status`) |
 | contract link | `settings.contract_path` (§6.1, default `docs/api.md`), `repository` | the view of the whole contract inside Maity and, when `forge` is `github` or `gitlab` only, the forge's page for the file (§6.8); `gitea`, `bitbucket`, `other` or no repository: no forge page for the file |
 | pull requests link | `repository.url` and `repository.forge` (§6.1) | derived in the browser: GitHub and Gitea `/pulls`, GitLab `/-/merge_requests`, Bitbucket `/pull-requests`; another forge or no repository: no link |
+| pipelines link | `repository.url` and `repository.forge` (§6.1) | beside the pull requests link, GitLab `/-/pipelines` and Bitbucket `/pipelines`; a link only, nothing is read. **Not built**: the dashboard's part of card tsk-sqpcbndm0tvd |
+
+**Forge pages for the new kinds** (the owner's decision of 2026-12-09,
+§6.1 "The forge kind of the own host"). The dashboard builds every forge
+page from `repository.url` and `repository.forge` alone, in the browser,
+and the hub reads none of them. Besides the rows above: the commit page
+GitLab `/-/commit/{sha}`, Gitea `/commit/{sha}`, Bitbucket
+`/commits/{sha}`; the file page GitLab `/-/blob/{ref}/{path}`, Gitea
+`/src/branch/{ref}/{path}`, Bitbucket `/src/{ref}/{path}`. A Bitbucket
+Data Center repository (a path `projects/{KEY}/repos/{slug}`) gets
+`/pull-requests`, `/commits/{sha}` and `/browse/{path}?at={ref}`. The
+pages for Gitea and Bitbucket and the pipelines link are **not built**
+yet (the dashboard's part of card tsk-sqpcbndm0tvd); until then the
+contract link's row above holds.
 | issues, wiki, discussions, docs and chat links | the project's `links` (below) | each one set is a button next to the repository link, in this order (Docs after Discussions, before Chat); one not set shows nothing |
 | policy preset | `policy.preset` and the fields it fills (§6.1) | |
 | members with trust and role | `GET /projects/{owner}/{slug}/members` (§6.2) | grouped by `role` and `kind` in the browser, the trust shown where it is not `member`; presence as the hub computes it. `owner` and `credentials` only where the member view already carries them |
@@ -21662,6 +21754,17 @@ what the project can observe. The hub caches an observation for
 `max_age` seconds (default 60, `0` forces a fresh read) and never writes
 to the forge. Probes, CI status and merge-request reads for a reachable
 GitLab are not this section.
+
+The probe, the first look, the logo and banner, the Keep the Why reads,
+card forge links (§6.13), the import (§6.14) and the webhook (§17.4)
+stay GitHub-only. A `forge` of `gitlab`, `gitea` or `bitbucket`,
+whether from the host's name or from the project's
+`settings.repository_forge` (§6.1), gives a project links and nothing
+read: `probe_configured: false`, `details.reason: forge_not_github`, as
+for `other`. A host on the operator's read list `MAITY_FORGE_HOSTS`
+(§16.14) is not read either until that forge's reads are built; each
+forge's reads, grants and webhook are specified in their own section
+when they are.
 
 ```json
 {
@@ -31544,6 +31647,38 @@ Scope `instance:admin`, human only (§16.1).
 - Nothing else of the deployment is listed: what is not a `MAITY_*`
   variable (the chart's ingress, resources, the database server's own
   settings) the hub cannot see.
+
+**The operator's read list** (`MAITY_FORGE_HOSTS`, group `forge`). The
+owner's decision of 2026-12-09 (req-7j47z7022ck0, card
+tsk-sqpcbndm0tvd, `context/integrations.md`): a read of the hub on a
+forge other than GitHub — a probe, a webhook's follow-up read, anything
+a later card builds — goes only to a host on this list, which only the
+operator sets. A host a project member chose never makes the hub call
+out; the project admin's `settings.repository_forge` (§6.1) gives links
+only. The reason: a server-side read with a token must not be aimable
+at arbitrary or internal hosts.
+
+- The value is a comma-separated list of `host=kind`, spaces around an
+  entry ignored, default empty. `kind` is `gitlab`, `gitea` or
+  `bitbucket`. `host` is a DNS name as §6.1 step 4 takes it, written in
+  lower case: no scheme, no port, no address literal, no `localhost`.
+  `github.com` cannot be listed and `github` is no kind here: GitHub
+  stays the exact host `github.com` with its fixed API host (§11). Each
+  host once.
+- A value the hub cannot parse stops its start, naming
+  `MAITY_FORGE_HOSTS`. It is not secret: `GET /admin/instance` lists it
+  as written (`secret: false`, `admin: null`); it is set only in the
+  environment.
+- **Nothing reads a listed host yet.** Until a forge's own reads are
+  built (each in its own card and section), the list changes no
+  behaviour beyond being parsed, checked and listed here. It never
+  chooses a link's kind: `repository.forge` comes from §6.1's table
+  alone.
+- **Open point:** whether `gitlab.com` is on the list by default, so
+  that a GitLab reader reads it without the operator naming it, is not
+  decided. It is brought to the owner with the GitLab reader's card;
+  until then the default is empty and `gitlab.com` is read only when
+  listed, which today means not at all.
 
 ## 17. The change ticker
 

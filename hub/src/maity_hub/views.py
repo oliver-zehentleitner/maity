@@ -235,16 +235,14 @@ def repository(
         "url": project.repository_url,
         "default_branch": project.repository_default_branch,
         "required_check": project.repository_required_check,
-        "forge": forge_of(project.repository_url),
+        "forge": forge.link_kind(
+            project.repository_url, (project.settings or {}).get("repository_forge")
+        ),
         "probe_configured": via is not None,
         "probe_via": via,
         "owner_confirmed": bool(project.repository_owner_confirmed),
         "confirmed_by": confirmed_by,
     }
-
-
-def forge_of(url: str) -> str | None:
-    return forge.kind_of(url)
 
 
 def absence(project: Any) -> dict[str, Any] | None:
@@ -318,6 +316,8 @@ def project_view(
             "language": project_language(project),
             "onboarding": onboarding.settings(project),
             "why_merge_children": why_merge_children(project),
+            # The forge kind of the project's own host, `{host, kind}` or null (§6.1).
+            "repository_forge": (project.settings or {}).get("repository_forge"),
         },
         "rules_version": project.rules_version,
         "created_at": ts(project.created_at),
