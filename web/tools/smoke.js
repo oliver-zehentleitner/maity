@@ -13485,16 +13485,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await projectSettings();
   repoIn().value = "  https://github.com/acme/widget/ "; await repoSave();
   expect(repoPatches.length === 3 && text(main).includes("Nothing changed."), "repository: the stored URL with a trailing slash or spaces around it is unchanged, nothing sent");
+  // Only an empty field removes the repository (round 4): spaces are sent as typed, the hub refuses them, nothing is removed.
+  for (const blank of ["   ", " "]) {
+    const before = repoPatches.length;
+    repoAsked = null;
+    await projectSettings();
+    repoIn().value = blank; await repoSave();
+    expect(repoPatches.length === before + 1 && JSON.stringify(repoPatches[before]) === JSON.stringify({ repository: { url: blank } })
+      && !(repoAsked || "").startsWith("Remove the repository?") && text(byId("repo-url-error")).startsWith("Must be https://")
+      && (await win.Maity.api.get("/projects/maintainer/maity")).repository.url === "https://github.com/acme/widget",
+      "repository: a field of spaces is sent as typed, no removal asked, the hub's refusal said, the repository kept: " + JSON.stringify(blank));
+  }
   await projectSettings();
   repoIn().value = ""; await repoSave();
-  expect(JSON.stringify(repoPatches[3]) === JSON.stringify({ repository: null }) && (await win.Maity.api.get("/projects/maintainer/maity")).repository === null
+  expect(JSON.stringify(repoPatches[5]) === JSON.stringify({ repository: null }) && (await win.Maity.api.get("/projects/maintainer/maity")).repository === null
     && repoAsked.startsWith("Remove the repository?"), "repository: emptied, it is removed after asking");
   // Any forge host, a GitLab group path too (tsk-rzhydxnsav4m): stored without the clone suffix, its
   // kind from the host, linked only; the header links the forge's merge requests.
   await projectSettings();
   repoIn().value = "https://GitLab.Example.com/Group/sub/api.git/"; await repoSave();
   const repoLab = (await win.Maity.api.get("/projects/maintainer/maity")).repository;
-  expect(JSON.stringify(repoPatches[4]) === JSON.stringify({ repository: { url: "https://GitLab.Example.com/Group/sub/api.git/" } })
+  expect(JSON.stringify(repoPatches[6]) === JSON.stringify({ repository: { url: "https://GitLab.Example.com/Group/sub/api.git/" } })
     && repoLab.url === "https://gitlab.example.com/Group/sub/api" && repoLab.forge === "gitlab" && repoLab.probe_configured === false,
     "repository: a self-hosted GitLab with a group path is taken, stored as the hub stores it, forge gitlab, no probe");
   await go("#/maintainer/maity/inbox"); await tick();

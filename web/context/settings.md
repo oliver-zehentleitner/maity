@@ -293,7 +293,8 @@ The repository field in Project settings sends a changed value exactly as
 typed: no trim, no slash taken off, as the hub trims nothing before its
 checks either. Only the decision that nothing changed compares a trimmed
 value without one trailing slash with the stored URL, as the hub stores it,
-and then sends nothing; an empty field removes the repository.
+and then sends nothing. Only an empty field removes the repository; a
+field of spaces is sent as typed, and the hub refuses it.
 It does not test the shape, the length or the SSH forms itself. The hub
 judges the address as typed (§6.1), and the field says its answer: the words for
 `details.hint` (`ssh_address`, `page_address`), otherwise the rule's
