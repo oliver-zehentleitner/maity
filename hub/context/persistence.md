@@ -1596,6 +1596,53 @@ grows with the instance's history, where nobody measures it before the deploy.
 - An index on `created_by` / `subagents_by` for the loop: it makes the loop cheaper, not bounded, and keeps an index only
   this migration needs.
 
+## "Last delivered" lives in two pairs of columns and a card's last head in a column of its own; its fill reads the events once in Python
+
+**Id:** 8917fab9-b6d2-46ba-ac37-0b7da7bdb587
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-y4dvapb4yte2 (the build of docs/api.md §6.2, "Last delivered"); the contract review's note nte-atjd20rkaer8 on tsk-8m07zp90vpp5 (the fill seeds each card's head); `maity_hub.delivered`, migration `20261210113135_last_delivered`, `hub/tests/test_last_delivered.py`
+**Revisit when:** a backfill helper that carries a running value across rows on every supported engine exists; the events of the three kinds grow to where one ordered read of them is measured as too slow for a deploy; or the card's checkpoint becomes a table of its own rows
+**See:** https://github.com/oliver-zehentleitner/maity — 3b9d5cda-fd2f-4ff2-aca5-fe3b73b3bc0a — as of 2026-12-10
+**See:** persistence.md#a-migrations-backfill-is-a-fixed-number-of-set-based-statements-never-a-loop-over-humans — 319da070-d55d-4e2f-a59e-2b74e94423df — as of 2026-12-10
+
+The contract stores the value per (instance, membership) and per membership. So `instance_attachment` and `membership`
+each get `last_delivered_at` and `last_delivered_kind`. `delivered.record` writes both by key in the accepting write's
+transaction, the attachment first and then the membership, the order authentication writes them (308ec265). A bridge's
+call writes the membership only. A write never moves a stored value back, since two replicas' clocks may differ. The
+member's value is read from its own row and never taken as a maximum over the attachments at read time: a bridge's
+delivery has no attachment, and ended attachments would have to be read too.
+
+The card's last non-null checkpoint `head` is `card.checkpoint_head`, a column of its own. The `checkpoint` JSON is not
+the place: a checkpoint without a head overwrites it whole, and the card read serves it, while the contract wants the
+head shown in no view.
+
+The migration's fill does not follow 319da070's "set-based statements". It reads the unredacted `task_reported`,
+`task_checkpoint` and `message` events once, in `seq` order, a batch at a time. The messages are cut first by a
+`LIKE '%review_result%'` on the payload's text, and the payload's `type` decides. It computes the values in Python
+and writes them in three executemany `UPDATE`s by key (membership, attachment, card). The statements are a fixed
+number, whatever the number of humans, agents or cards. The work grows with those events, read once, and with the rows
+written, each found by its key. A card's seeded head is the `head` of its stored `checkpoint` where that has one: it is
+the card's own last checkpoint, which no redaction or retention touched. Otherwise it is the last non-null head among
+its kept checkpoint events.
+
+**Reason:** whether a checkpoint counts depends on a running value, the card's last non-null head before it. In SQL
+that is a window over a card's checkpoints that skips nulls (`LAG … IGNORE NULLS`), which SQLite and MariaDB do not
+have. The head also sits on a JSON path that every engine spells differently. 319da070's concern was work that grows
+with humans × rows. One ordered pass over the events and keyed writes do not grow that way.
+
+**Rejected alternatives:**
+- A set-based fill per engine (a recursive CTE, or a correlated subquery for the previous non-null head per event):
+  three dialects to keep and test, and the correlated form is quadratic in a card's checkpoints.
+- Seeding a card's head from the events alone: a redacted or no-longer-kept last checkpoint would leave an older head,
+  and the next checkpoint with the card's current head would count as new.
+- A `last_head` key inside `card.checkpoint`: it would be served with the card and lost to the next checkpoint
+  without a head.
+- The member's value as the maximum over its attachments at read time: a bridge's deliveries have no attachment.
+
+The evidence is the implementer's reading (inferred): the lead asked for the build, not for these choices.
+
 ## On PostgreSQL a migration run stays one transaction and is run again after a deadlock or a lock timeout
 
 **Id:** 3320d30f-9516-495a-8abb-11da2a93c0b0

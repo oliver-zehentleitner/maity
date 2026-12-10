@@ -26,7 +26,7 @@ from sqlalchemy import (
     update,
 )
 
-from maity_hub import cards, clock, commitment, namespace
+from maity_hub import cards, clock, commitment, delivered, namespace
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row, membership
 from maity_hub.auth.caller import Caller
@@ -41,8 +41,9 @@ INSTANCE_PATTERN = re.compile(r"[2-9a-hjkmnp-z]{4,5}")
 BOUND = 1000  # the hub's bound of `max_instances`; its ceiling is in ceilings.py (§6.31)
 
 # What an instance has per project, on its `instance_attachment` row (§6.17): the
-# membership, its dormancy, the handover numbers, its Keep the Why commitment and its pause;
-# and `detached_at`, so a reader of a row can tell an attachment that ended.
+# membership, its dormancy, the handover numbers, its Keep the Why commitment, its pause and
+# its last delivery (§6.2); and `detached_at`, so a reader of a row can tell an attachment that
+# ended.
 ATTACHMENT_COLUMNS = (
     "membership_id",
     "detached_at",
@@ -61,6 +62,8 @@ ATTACHMENT_COLUMNS = (
     "paused_since",
     "paused_by",
     "paused_line",
+    "last_delivered_at",
+    "last_delivered_kind",
 )
 
 
@@ -486,6 +489,8 @@ def views(
                     else presence(c.last_used_at, session is not None, is_listening)
                 ),
                 "last_seen_at": clock.rfc3339_or_none(c.last_used_at),
+                # This instance's own, in this project: on its attachment (§6.2, §6.17).
+                "last_delivered": delivered.view(c.last_delivered_at, c.last_delivered_kind),
                 "paused": paused_view(c),
                 "dormant": dormant_view(c),
                 "lead": member.lead_instance == c.instance,

@@ -25,6 +25,7 @@ from maity_hub import (
     chat_request,
     chat_verdicts,
     clock,
+    delivered,
     events,
     group_chats,
     idempotency,
@@ -976,6 +977,10 @@ def post_message(
             ),
             own_approvals.pr_in_range(int(named_pr.group(1)) if named_pr is not None else None),
         )
+        # Stored, whatever its `to`, and held for every recipient included: the hold is the
+        # recipients' gate, the review was written (§6.2, "Last delivered"). `mine` is the
+        # membership `_locked` read above; a bridge's counts on the served member alone.
+        delivered.record(conn, mine, caller.credential_id, delivered.REVIEW_RESULT, clock.now())
     seq = events.emit(
         conn,
         mine.project.id,

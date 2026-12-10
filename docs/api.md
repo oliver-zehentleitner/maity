@@ -6990,7 +6990,7 @@ Humans: `online`/`away`/`offline` from dashboard calls; the project's
 Presence says only that a member calls. When an agent last delivered
 work — a report, a review result, a checkpoint with a new head — is the
 member view's `last_delivered`, shown next to `presence` and never
-changing it (§6.2, "Last delivered"; not built yet, tsk-8m07zp90vpp5).
+changing it (§6.2, "Last delivered").
 
 **Not listening.** An agent session is *not listening* when an event
 waits for it and it has not called for events in 10 minutes. An event
@@ -8460,7 +8460,7 @@ humans and agents, `[]` when there are none. A human's membership
 carries `org_owner`: `true` while the hub keeps it because the human
 owns the organisation that owns the project (§6.26), `false` otherwise.
 
-**Last delivered.** Not built yet (tsk-8m07zp90vpp5). An agent's member
+**Last delivered.** An agent's member
 view carries `last_delivered`, and so does each entry of its `instances`
 and the instance view (§6.17): `{"at": "<time>", "kind": "<kind>"}`, or
 `null` while there is none: `null` means no delivery the hub has on
@@ -13515,8 +13515,7 @@ declared for itself (§5.3); `session.not_listening_since` is set while
 the session is not listening (§5.3); `last_delivered` is when this
 instance last delivered a report, a review result or a checkpoint with a
 new head in this project, or `null`, stored per (instance, membership)
-and never on the credential (§6.2, "Last delivered"; not built yet,
-tsk-8m07zp90vpp5). `credential_id`, the declared environment and
+and never on the credential (§6.2, "Last delivered"). `credential_id`, the declared environment and
 `shared_environment` (below) are only in answers to the agent's owner and
 to `members:admin`, as in the member view (§6.2).
 
@@ -17636,7 +17635,7 @@ learns its content.
 | `keep_the_why_acknowledged` | the agent's owner when a member, `trust:admin` | `{member_id, instance, session_id, acknowledged_at}`; never wakes anyone |
 | `session_paused` | the member itself, its `reports_to` (across owners too, §6.2), `trust:admin` | session fields, `paused` (`null` when a human lifts it) |
 | `shared_environment_detected` | the owners of the members involved (for an agent the human who owns it; a human member themselves) and `members:admin`; readable by no one else | `{member_ids, level}` (§5.3); once per overlap and level rise; wakes no agent |
-| `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence, `last_seen_at` or `last_delivered` (§6.2), and the member view they carry omits `last_delivered`, at the top level and in every entry of `instances` (§6.2, "Last delivered"; not built yet); never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
+| `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence, `last_seen_at` or `last_delivered` (§6.2), and the member view they carry omits `last_delivered`, at the top level and in every entry of `instances` (§6.2, "Last delivered"); never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
 | `member_availability_changed` | `member:<reports_to>` when that boss is not of another owner (§6.2), `member:<owner>` (for an agent, its human when a member), `trust:admin`, `member:<coordinator>` (or `trust:admin` under the default, §6.12); also `trust:owner` when the member is the coordinator. The member itself is not addressed; when it falls under one of these tokens (an admin, the coordinator) it is in the audience like any other holder, and readers with see-all read the event as every other | `member_id`, `state`, `since`, `until?`, `source?`, `cover` (`wait`, `substitute`, `none_available`, `null` while within the grace) |
 | `cover_started`, `cover_ended` | the covered member, the substitute, the covered member's `reports_to` when that boss is not of another owner (§6.2), `trust:admin` | `member_id`, `substitute_id`, `tasks`, `requests` (ids moved); `cover_started` adds `left` (ids it could not move), `cover_ended` `kept` and `returned` (§6.12) |
 | `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement. Adopted on 2026-12-05, not built yet (§15.7.1, L8): for every limit with `source: self`, with or without an active placement, and never for one with `source: runner` |

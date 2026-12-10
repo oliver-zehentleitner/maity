@@ -13,6 +13,7 @@ from maity_hub import (
     avatars,
     clock,
     commitment,
+    delivered,
     forge,
     forge_access,
     mentions,
@@ -801,6 +802,10 @@ def member_views(
             view["handover"] = row.handover
             view["team"] = instances.team(conn, row, people)
             view["instances"] = team_of.get(row.id, [])
+            # The latest of all its instances', ended ones and a bridge's for it included,
+            # kept on the membership (§6.2, "Last delivered"); a human's view has none, and
+            # `events.emit` leaves it out of every member event.
+            view["last_delivered"] = delivered.view(row.last_delivered_at, row.last_delivered_kind)
             unconfirmed = commitment.unconfirmed(projects[row.project_id], view["instances"])
             if unconfirmed is not None:
                 view["keep_the_why_unconfirmed"] = unconfirmed

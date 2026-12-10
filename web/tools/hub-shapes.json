@@ -823,6 +823,7 @@
          "keep_the_why_acknowledge_by": "null",
          "keep_the_why_acknowledged_at": "null",
          "label": "string",
+         "last_delivered": "null",
          "last_seen_at": "string",
          "lead": "boolean",
          "model": "string",
@@ -853,6 +854,7 @@
       "keep_the_why_unconfirmed": "boolean",
       "kind": "string",
       "language": "string",
+      "last_delivered": "null",
       "last_seen_at": "string",
       "line_consent": "boolean",
       "manages": {
@@ -1920,6 +1922,7 @@
       "keep_the_why_acknowledge_by": "null",
       "keep_the_why_acknowledged_at": "null",
       "label": "string",
+      "last_delivered": "null",
       "last_seen_at": "string",
       "lead": "boolean",
       "model": "null",
@@ -1942,6 +1945,7 @@
    "joined_at": "string",
    "keep_the_why_unconfirmed": "boolean",
    "kind": "string",
+   "last_delivered": "null",
    "last_seen_at": "string",
    "line_consent": "boolean",
    "manages": {
