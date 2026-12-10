@@ -18,35 +18,10 @@ from typing import Any
 import pytest
 
 from maity_hub import forge
+from tests.forge_fakes import FakeOpener, install
 
 TOKEN = "ghp_test_token_value_never_printed"
 SHA = "d91e294c" + "0" * 32
-
-
-class FakeOpener:
-    """Answers by URL path (with query); records each request it was given."""
-
-    def __init__(self) -> None:
-        self.answers: dict[str, Any] = {}
-        self.raw: dict[str, bytes] = {}  # a file's bytes, for a request in the raw media type
-        self.requests: list[urllib.request.Request] = []
-
-    def open(self, request: urllib.request.Request, timeout: float) -> Any:
-        self.requests.append(request)
-        path = request.full_url.removeprefix(f"https://{forge.API_HOST}")
-        if request.get_header("Accept") == "application/vnd.github.raw" and path in self.raw:
-            return io.BytesIO(self.raw[path])
-        answer = self.answers.get(path, self.answers.get(path.split("?")[0]))
-        if isinstance(answer, BaseException):
-            raise answer
-        if isinstance(answer, tuple):  # (status, headers)
-            status, headers = answer
-            raise urllib.error.HTTPError(request.full_url, status, "error", headers, None)
-        if isinstance(answer, int):
-            raise urllib.error.HTTPError(request.full_url, answer, "error", {}, None)  # type: ignore[arg-type]
-        if answer is None:
-            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
-        return io.BytesIO(json.dumps(answer).encode())
 
 
 READER = forge.Forge(TOKEN)
@@ -56,8 +31,7 @@ READER = forge.Forge(TOKEN)
 def opener(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
     """The reads below are about `a/b`, which the forge reported public a moment ago: the
     visibility check itself has its own tests (`seen`)."""
-    fake = FakeOpener()
-    monkeypatch.setattr(forge, "_opener", fake)
+    fake = install(monkeypatch)
     monkeypatch.setattr(forge, "_public", {(_digest(TOKEN), "a/b"): (time.monotonic(), None)})
     return fake
 
@@ -65,8 +39,7 @@ def opener(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
 @pytest.fixture
 def seen(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
     """A fake forge with no visibility known yet."""
-    fake = FakeOpener()
-    monkeypatch.setattr(forge, "_opener", fake)
+    fake = install(monkeypatch)
     monkeypatch.setattr(forge, "_public", {})
     return fake
 
