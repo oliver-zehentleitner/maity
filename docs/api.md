@@ -31554,7 +31554,7 @@ narrowest read grant GitLab has. No instance token reads GitLab
 | Endpoint | Scope | Notes |
 |---|---|---|
 | `GET /projects/{owner}/{slug}/forge/token` | `project:admin`, human only | `{configured, set_at, set_by, expires_at, scopes, last_result}`; `set_by` `{id, handle}`; `scopes` and `expires_at` as GitLab named them at the last check; `last_result` `ok`, `rejected` or `null`; never the token |
-| `PUT /projects/{owner}/{slug}/forge/token` | the namespace owner (an owner of the organisation for an organisation's project), as a human acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{"token": "…"}`; the hub checks it with one read of the project and one of the token itself (`/api/v4/personal_access_tokens/self`) before it stores anything; `200` with the `GET` shape. Emits `forge_token_changed` |
+| `PUT /projects/{owner}/{slug}/forge/token` | the namespace owner (an owner of the organisation for an organisation's project), as a human acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{"token": "…"}`; the hub checks it with one read of the project, one of the token itself (`/api/v4/personal_access_tokens/self`) and one of its user (`/api/v4/user`) before it stores anything; `200` with the `GET` shape. Emits `forge_token_changed` |
 | `DELETE /projects/{owner}/{slug}/forge/token` | as `PUT`, or any human with `project:admin` | removes it; reads answer `no_grant` from then on. Emits `forge_token_changed` |
 
 - The token is refused, and nothing is stored, when the read of the
@@ -31579,11 +31579,20 @@ narrowest read grant GitLab has. No instance token reads GitLab
   days by default), and newer versions require an expiry date. The `GET`
   answer carries `expires_at` for this reason, and the dashboard shows it
   and warns from 14 days before it.
+- Only a project access token of this project is taken **[G14]**. The
+  hub tells one by its user: `GET /api/v4/user` answers a bot whose
+  username names this project's id (GitLab names a project access
+  token's bot `project_{id}_bot…`). A group access token, a personal
+  access token or another project's token is refused before anything is
+  stored: `invalid`, `details.fields.token: "not_a_project_token"`.
 - A GitLab admin can turn project access tokens off for the instance.
-  The hub then takes a group access token, or last a personal access
-  token, under the same checks: `read_api` and no write scope. Such a
-  token reads more than the one project, and the dashboard's form says
-  so before it is saved.
+  Such a site's projects are not read: no token can be set, and every
+  probe read answers `probe_not_configured` with `details.reason:
+  no_grant`, as for any project without a grant (§11.4). The dashboard's
+  token form says so. The alternative under **[G14]** needs no change of
+  shape: the hub would also take a group access token or a personal
+  access token under the same checks (`read_api`, no write scope), with
+  the form noting that such a token reads more than one project.
 
 **What the probe reads** (§11, the same shape, `forge: "gitlab"`,
 `repository` the full path). `?pr=<n>` reads the merge request with
@@ -31763,7 +31772,8 @@ human's forge avatar (§6.10). For those a GitLab project answers as today:
 probe_not_configured` with `host_not_listed`, `no_grant`,
 `unconfirmed`, `token_rejected` or `repository_moved`;
 `probe_unavailable` for a read that fails, never with GitLab's own body
-or error text (§11.1); `invalid` (`token`: `rejected`, `too_broad`) and
+or error text (§11.1); `invalid` (`token`: `rejected`, `too_broad`,
+`not_a_project_token`) and
 `409 secret_key_missing` on `PUT …/forge/token`; `400 invalid` for a
 verified body that is not a JSON object; `payload_too_large`,
 `rate_limited` and `request_timeout` as §17.4.
@@ -32170,7 +32180,7 @@ written so that the other answer fits without a change of shape.
 | Others' `reasons` and subscriptions | visible to human owners and admins only; never to an agent, admin agents included |
 | A human's notification for a ticker item | none: decided 2026-10-26 (§17.10, §18.1) |
 | A cross-project ticker for humans (`GET /ticker`) | not specified |
-| Merges and deploys from GitLab | drafted in §17.4.1 (draft, not adopted, not built): the same items from a GitLab host the operator lists, open points G1 to G13 |
+| Merges and deploys from GitLab | drafted in §17.4.1 (draft, not adopted, not built): the same items from a GitLab host the operator lists, open points G1 to G14 |
 
 ### 17.12 Events and audit
 

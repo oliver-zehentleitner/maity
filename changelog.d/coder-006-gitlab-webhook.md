@@ -10,5 +10,5 @@
   `Merge Request Hook` (merge, close, update with new commits) and `Deployment Hook`
   (success) as triggers for a read. A verified delivery for a host the operator does not
   list is refused with `host_not_listed`. Registering the webhook names the GitLab admin
-  step that allows webhooks to a hub on a private address. The open points are marked G1
-  to G13 for the owner's decision.
+  step that allows webhooks to a hub on a private address. Only a project access token is
+  taken. The open points are marked G1 to G14 for the owner's decision.
