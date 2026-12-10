@@ -10407,6 +10407,18 @@
     "en": "372f4052151ac420",
     "text": "eb09930fe7888e65"
   },
+  "mail.paths.forbidden.session_too_new": {
+    "en": "3814d8595bdf91a4",
+    "text": "1c79b74ee2dec3ee"
+  },
+  "mail.paths.password_hint": {
+    "en": "91d8e7ca033e845c",
+    "text": "1d7a873ad234e2f3"
+  },
+  "mail.paths.password_required": {
+    "en": "680e1c300822eb48",
+    "text": "810a64238db128c7"
+  },
   "mail.paths.step_up": {
     "en": "f42f66fa5c8870dc",
     "text": "aaed11ba7f4ff591"

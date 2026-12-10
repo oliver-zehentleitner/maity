@@ -2569,9 +2569,11 @@ limit the hub states, not one it closes. What it does instead:
 - **Off is free, back on is a sensitive call.** Either switch is turned
   off by any session of the human. Turning one back on needs a session
   in good standing (§2.6.5) and the second factor within the last 10
-  minutes (§2.8.4), as a change of the verified address does, and the
-  account records it: a `security` item in the dashboard's bell, with
-  no mail of its own (§18.4).
+  minutes (§2.8.4), as a change of the verified address does, or for a
+  human without a second factor the current password in the same
+  request, or without a password either a session at least 24 hours
+  old (§18.4), and the account records it: a `security` item in
+  the dashboard's bell, with no mail of its own (§18.4).
 - **Every mail sign-in is shown where the agent cannot hide it.** Every
   other session of the human shows it in the dashboard at once, with
   the session and a one-click "End this session" (§2.6.5) — not only by
@@ -4123,7 +4125,9 @@ The sensitive calls:
   approving a held change;
 - turning sign-in by mail or the password reset by mail back on for the
   account (`email.sign_in_link`, `email.password_reset` from `false` to
-  `true`, §18.4); turning one off needs none;
+  `true`, §18.4), where a human who is not asked for a factor gives the
+  current password instead, or without a password a session at least
+  24 hours old; turning one off needs none;
 - `POST /auth/password`;
 - every change of the second factor itself (§2.8.1) and an admin reset
   (§2.8.3);
@@ -4803,7 +4807,9 @@ settings (§18.4), `true` by default, `PATCH /me/notification-settings`
 reset mail to that human; `POST /auth/password-reset` still answers
 `202`, and `GET /auth/methods` is unchanged, since it never speaks
 about an account. Turning it off voids an open reset link. Turning it
-back on is a sensitive call and is recorded (§18.4, `password_reset`). The
+back on is a sensitive call, needs the current password from a human
+without a second factor (without a password either, a session at least
+24 hours old), and is recorded (§18.4, `password_reset`). The
 dashboard shows the switch beside "Allow sign-in links by mail" with a
 sentence that fits the human's factor (§2.3): without TOTP, "Turn this
 off if an agent or anyone else can read this mailbox: whoever reads it
@@ -32750,8 +32756,19 @@ device; the browser's own permission is per browser and is not stored.
   session that is not in good standing (§2.6.5) it is `forbidden` with
   `details.reason: not_in_good_standing`, and from one that owes the
   second factor `forbidden` with `details.reason: step_up_required`
-  (§2.8.4); either refusal changes nothing, also none of the other
-  fields of the same body. Once applied, the hub writes one account
+  (§2.8.4). A human who has no second factor to be asked for and has a
+  password puts it in the same request instead, as for a change of the
+  verified address (above): `current_password` beside `email` (missing:
+  `invalid` with `details.fields.current_password: "required"`; wrong:
+  `"mismatch"`, counted in the address change's bucket, §2.1). A human
+  with a second factor is asked for the factor, not the password. A
+  human with neither a password nor a second factor needs a session of
+  theirs in good standing (#169 §2.6.5) and at least 24 hours old, as for
+  approving a held address change (above); from a younger one it is
+  `forbidden` with `details.reason: session_too_new`. Unlike an address
+  change, nothing is held: the human turns the switch back on from a
+  session that is old enough. Every refusal changes nothing, also none of the other fields of the same
+  body. Once applied, the hub writes one account
   record `mail_path_enabled` `{path, ip, browser, os}` per switch
   turned on, `path` being `sign_in_link` or `password_reset` and the
   rest the calling session's. It is a `security` item in the bell
@@ -32813,8 +32830,9 @@ device; the browser's own permission is per browser and is not stored.
 - `PATCH` takes any subset of `not_listening` (`mode`, `minutes`), `browser` and `email` (`address`,
   `language`, `timezone`, `kinds`, `daily_at`, `weekly_on`, `quiet_hours`,
   `sign_in_link`, `password_reset`, `hold_while_online`), and `current_password` beside `email` when the
-  address changes (above; never stored, never echoed, ignored
-  otherwise); the
+  address changes or a human without a second factor turns
+  `sign_in_link` or `password_reset` back on (above; never stored,
+  never echoed, ignored otherwise); the
   read-only fields (`address_status`, `verified_at`, `pending_address`,
   `hard_failures`, `disabled_at`, `mail_available`, `kinds` at the top)
   in a body are `invalid` with `read_only`. Answers the `GET` shape.
