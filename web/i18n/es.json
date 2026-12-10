@@ -1299,6 +1299,7 @@
   "error.assign_only": "Las tarjetas de este proyecto se asignan; no se pueden tomar.",
   "error.attachment_quota": "No queda espacio suficiente para este adjunto.",
   "error.attachments_not_configured": "Este hub no almacena adjuntos.",
+  "error.card_waiting": "Esta tarjeta espera otras tarjetas o pull requests y aún no se puede tomar.",
   "error.claim_limit": "Quien tendría esta tarjeta ya tiene tantas tarjetas como permite este proyecto.",
   "error.code_invalid": "Ese código es incorrecto o ya se usó.",
   "error.conflict": "Esto cambió mientras tanto. Recarga e inténtalo de nuevo.",

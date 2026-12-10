@@ -1267,6 +1267,7 @@
   "error.assign_only": "이 프로젝트의 카드는 지정되며, 직접 담당할 수 없습니다.",
   "error.attachment_quota": "이 첨부 파일을 저장할 공간이 부족합니다.",
   "error.attachments_not_configured": "이 허브는 첨부 파일을 저장하지 않습니다.",
+  "error.card_waiting": "이 카드는 다른 카드나 풀 리퀘스트를 기다리고 있어 아직 맡을 수 없습니다.",
   "error.claim_limit": "이 카드를 담당하게 될 대상은 이미 이 프로젝트가 허용하는 만큼의 카드를 담당하고 있습니다.",
   "error.code_invalid": "코드가 잘못되었거나 이미 사용되었습니다.",
   "error.conflict": "그사이 내용이 바뀌었습니다. 새로 고친 뒤 다시 시도하세요.",
