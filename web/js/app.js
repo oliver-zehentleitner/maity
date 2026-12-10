@@ -854,10 +854,13 @@ window.Maity = window.Maity || {};
       onsubmit: async (e) => {
         e.preventDefault();
         repo.clear();
-        // One trailing slash comes off, as the hub takes it off (§6.1 step 2), so a URL typed with
-        // it reads as unchanged; a second stays. What is left goes to the hub, which judges it.
-        const url = input.value.trim().replace(/([^/])\/$/, "$1");
-        if (url === (current || "")) { status.ok(M.t("settings.repo.unchanged")); return; }
+        // Unchanged is decided on a trimmed value without one trailing slash, as the hub stores it
+        // (§6.1 step 2); a changed one goes to the hub exactly as typed, which judges it (the hub
+        // trims nothing either). An empty field removes the repository.
+        const typed = input.value;
+        const same = typed.trim().replace(/([^/])\/$/, "$1");
+        if (same === (current || "")) { status.ok(M.t("settings.repo.unchanged")); return; }
+        const url = same ? typed : "";
         if (current && !window.confirm(url
           ? M.t("settings.repo.confirm_change", { url })
           : M.t("settings.repo.confirm_remove"))) return;

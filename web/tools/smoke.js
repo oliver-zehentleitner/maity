@@ -13478,8 +13478,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.confirm = (q) => { repoAsked = q; return true; };
   repoIn().value = "https://github.com/acme/widget/"; await repoSave();
   const repoNow = (await win.Maity.api.get("/projects/maintainer/maity")).repository;
-  expect(JSON.stringify(repoPatches[2]) === JSON.stringify({ repository: { url: "https://github.com/acme/widget" } }) && repoNow.url === "https://github.com/acme/widget"
-    && /^Change the repository to https:\/\/github\.com\/acme\/widget\?/.test(repoAsked), "repository: a change asks first, then is sent without the trailing slash");
+  expect(JSON.stringify(repoPatches[2]) === JSON.stringify({ repository: { url: "https://github.com/acme/widget/" } }) && repoNow.url === "https://github.com/acme/widget"
+    && /^Change the repository to https:\/\/github\.com\/acme\/widget\/\?/.test(repoAsked),
+    "repository: a change asks first, then is sent as typed (round 3); the hub stores it without the trailing slash");
+  // The stored URL typed again with a trailing slash, or with spaces around it, is no change: nothing sent.
+  await projectSettings();
+  repoIn().value = "  https://github.com/acme/widget/ "; await repoSave();
+  expect(repoPatches.length === 3 && text(main).includes("Nothing changed."), "repository: the stored URL with a trailing slash or spaces around it is unchanged, nothing sent");
   await projectSettings();
   repoIn().value = ""; await repoSave();
   expect(JSON.stringify(repoPatches[3]) === JSON.stringify({ repository: null }) && (await win.Maity.api.get("/projects/maintainer/maity")).repository === null
@@ -13489,7 +13494,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await projectSettings();
   repoIn().value = "https://GitLab.Example.com/Group/sub/api.git/"; await repoSave();
   const repoLab = (await win.Maity.api.get("/projects/maintainer/maity")).repository;
-  expect(JSON.stringify(repoPatches[4]) === JSON.stringify({ repository: { url: "https://GitLab.Example.com/Group/sub/api.git" } })
+  expect(JSON.stringify(repoPatches[4]) === JSON.stringify({ repository: { url: "https://GitLab.Example.com/Group/sub/api.git/" } })
     && repoLab.url === "https://gitlab.example.com/Group/sub/api" && repoLab.forge === "gitlab" && repoLab.probe_configured === false,
     "repository: a self-hosted GitLab with a group path is taken, stored as the hub stores it, forge gitlab, no probe");
   await go("#/maintainer/maity/inbox"); await tick();
@@ -13533,14 +13538,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && await answer(wider) === "ssh_address" && await answer(ascii2053) === "ssh_address"
       && await answer(ascii2054slash) === "none" && await answer(ascii2053 + "a") === "none",
       "repository: the fixture hub counts code points of the raw value against 2053 before the SSH test, as the hub does");
-    for (const [url, sent] of [[wider, wider], [ascii2054slash, ascii2054slash.slice(0, -1)], [ascii2053 + "a", ascii2053 + "a"]]) {
+    // Sent exactly as typed (round 3), the trailing slash included: the 2,054 characters with it get the plain rule.
+    for (const [url, want] of [[wider, "ssh_address"], [ascii2054slash, "none"], [ascii2053 + "a", "none"], [ascii2053, "ssh_address"]]) {
       const before = repoPatches.length;
       await projectSettings();
       repoIn().value = url; await repoSave();
-      const said = await answer(sent);
-      expect(repoPatches.length === before + 1 && JSON.stringify(repoPatches[before]) === JSON.stringify({ repository: { url: sent } })
-        && text(byId("repo-url-error")).startsWith(said === "ssh_address" ? "This is an SSH address" : "Must be https://"),
-        "repository: the field sends the value and says the hub's answer (" + said + ") at the edge of " + url.length + " units");
+      const said = await answer(url);
+      expect(said === want && repoPatches.length === before + 1 && JSON.stringify(repoPatches[before]) === JSON.stringify({ repository: { url } })
+        && repoPatches[before].repository.url.length === url.length
+        && text(byId("repo-url-error")).startsWith(want === "ssh_address" ? "This is an SSH address" : "Must be https://"),
+        "repository: the field sends the value as typed and says the hub's answer (" + said + ") at the edge of " + url.length + " units");
     }
   }
   for (const page of ["https://github.com/acme/widget/tree/main", "https://gitlab.com/g/p/-/tree/main", "https://bitbucket.org/w/r/src/main"]) {
