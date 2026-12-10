@@ -537,6 +537,32 @@ MIGRATE_PAUSE = 1.0
 MIGRATE_AGAIN = {"40P01", "55P03"}
 
 
+# How many entries of an index ANALYZE reads on SQLite: it samples, so a log of millions of
+# rows is not read whole under the write lock; the planner needs the shape of an index, not an
+# exact count (hub/context/persistence.md).
+ANALYSIS_LIMIT = 1000
+
+
+def collect_statistics(engine: Engine) -> None:
+    """On SQLite, the planner's statistics (`ANALYZE`), taken after the schema is at its revision.
+
+    Without them SQLite rates an index by its leading equality columns alone, so a wider index
+    added later wins reads that the narrower one served better. With them the choice follows
+    how many rows an equality matches. A failure only costs the planner its statistics and is
+    logged; the schema is migrated either way. Other engines keep their own statistics."""
+    if engine.dialect.name != "sqlite":
+        return
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"PRAGMA analysis_limit={ANALYSIS_LIMIT}")
+            try:
+                conn.exec_driver_sql("ANALYZE")
+            finally:
+                conn.exec_driver_sql("PRAGMA analysis_limit=0")  # the pooled connection's own
+    except OperationalError as error:
+        log.warning("analyze after migrate failed: %s", error)
+
+
 def migrate(
     engine: Engine,
     revision: str = "head",
@@ -556,6 +582,7 @@ def migrate(
     for attempt in range(attempts):
         try:
             command.upgrade(config, revision)
+            collect_statistics(engine)
             return
         except DBAPIError as error:
             again = engine.dialect.name == "postgresql" and driver_code(error) in MIGRATE_AGAIN

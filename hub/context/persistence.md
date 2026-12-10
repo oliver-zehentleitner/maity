@@ -413,6 +413,46 @@ between writers into a short wait instead of a 500.
 application — more code in every write path for what SQLite offers as
 one pragma.
 
+## SQLite takes the planner's statistics after every migrate, so an index's width does not decide a read
+
+**Id:** 155e8aec-d393-4cc7-bad9-50eae05ae164
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** review of #2580 (card tsk-f5fw4f4y3pqj), measured in VM steps on SQLite 3.46; card tsk-0y9zaq7ezqye
+**Revisit when:** a SQLite hub's `maity-hub migrate` takes noticeably longer on its log, a SQLite read picks an index that statistics do not explain, or a hub runs from a database that is never migrated after it has grown
+
+`db.migrate` ends, on SQLite, with `PRAGMA analysis_limit=1000` and `ANALYZE`
+(`db.collect_statistics`), also when the database was at its revision already. A failure is
+logged and does not fail the migrate. PostgreSQL and MariaDB are left to their own statistics.
+
+**Reason:** without a `sqlite_stat1` row SQLite rates an index by its leading equality columns
+alone. A later, wider index on `event` (`ix_event_project_kind_subject_seq`: project, kind,
+subject type, seq, subject id) has more of them than `ix_event_subject` (project, subject type,
+subject id, seq), so three reads that name a kind and `subject_id IN (...)` went to it and walked
+every event of the kind: `swarm._durations` 147-659 → 14,092-22,350 steps at 500 closed cards,
+`export._withdrawn_by` 100 → 3,042 at 300 withdrawn requests, the jour fixe's `_redaction_line`
+23 → 817. With statistics the planner counts rows per equality and takes the subject index again.
+Every release runs `maity-hub migrate`, so the statistics are renewed when the schema changes,
+which is when a new index is likely to tip a plan. The limit samples the first 1000 entries of an
+index: the choice needs its shape, not exact counts, and a log of two million rows takes 0.07 s
+to analyse that way, 1.2 s in full, under the write lock. No query changed.
+
+- **A running hub keeps its old plans.** A connection that has the schema loaded does not see
+  statistics taken by another; they apply to connections opened after `migrate`. The hub is
+  restarted after an upgrade, and the pool recycles its connections after 30 minutes.
+- **A database that starts empty has none** until its next migrate: `ANALYZE` writes no row for
+  an empty table. The plans only differ once a log has grown, and a release comes by then.
+
+**Rejected alternatives:**
+- `PRAGMA optimize` at hub start: it analyses what the connection's own queries used, so what it
+  does depends on the statements run before it, and it needs the same restart to apply. The
+  migrate is one fixed moment that the operator already runs.
+- Hints in the three statements (`INDEXED BY`, `+` on a column): SQLite-only syntax in code that
+  serves three engines, repeated at every read that will meet the next wide index.
+- Dropping the wide index on SQLite: it serves the reads that name a kind and a subject type, and
+  the other engines need it.
+
 ## Concurrent writes touch rows in one order, and a deadlock is run again a few times
 
 **Id:** 308ec265-2ca6-463a-9006-6d149c5b0b79
