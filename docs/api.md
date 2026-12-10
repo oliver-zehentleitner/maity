@@ -7872,7 +7872,7 @@ A change of `memory.provider` by `PATCH` bumps `rules_version` and emits
 file the overview links and shows as the project's contract, default
 `docs/api.md` (§6.8); `restricted_access` (below, §6.4); `sponsor_url`
 (below, "Sponsor link");
-`why_merge_children` (below, §11.5); `repository_forge` (below,
+`why_merge_children` (below, §11.5); `repository_forge` (above,
 "The forge kind of the own host"). `PATCH` merges
 `settings` by top-level key: a key it does not name is unchanged; a key it
 names gets the given value as a whole, nested objects included (`ticker`
@@ -12009,9 +12009,10 @@ web owner's:
 - The overview's project facts (§6.11) have a **Contract** row: a link
   to the view below and, beside it, the forge's page for the file at the
   default branch, derived as now from `repository` and the setting. That
-  page exists only when `forge` is `github` (`/blob/<branch>/<file>`) or
-  `gitlab` (`/-/blob/<branch>/<file>`); `gitea`, `bitbucket` and `other`
-  have the view and no forge page for the file. No
+  page exists when `forge` is `github` (`/blob/<branch>/<file>`),
+  `gitlab` (`/-/blob/<branch>/<file>`), `gitea` or `bitbucket` (§6.11,
+  "Forge pages for the new kinds"); `other` has the view and no forge
+  page for the file. No
   repository: no row.
 - Route `/<owner>/<slug>/contract` (§16.11): the table of contents from
   `toc` beside the rendered `text`, every heading carrying its
@@ -12505,9 +12506,14 @@ already read; the page adds no new right and no new stored field.
 | name, state, `state_note`, absence, logo | `GET /projects/{owner}/{slug}` (§6.1) | as in the header |
 | repository link | `repository.url` (§6.1) | `null`: no link. Already validated as a repository URL (§6.1); the hub does not fetch it |
 | Keep the Why dashboard link | `keep_the_why_export.members[]` (§6.1, §11.3), the root's (`path: ""`) `dashboard_url`, and each child's under its `name` | `null` export: no link. The attention counts are next to it (`summary.attention`, `summary.status`) |
-| contract link | `settings.contract_path` (§6.1, default `docs/api.md`), `repository` | the view of the whole contract inside Maity and, when `forge` is `github` or `gitlab` only, the forge's page for the file (§6.8); `gitea`, `bitbucket`, `other` or no repository: no forge page for the file |
-| pull requests link | `repository.url` and `repository.forge` (§6.1) | derived in the browser: GitHub and Gitea `/pulls`, GitLab `/-/merge_requests`, Bitbucket `/pull-requests`; another forge or no repository: no link |
-| pipelines link | `repository.url` and `repository.forge` (§6.1) | beside the pull requests link, GitLab `/-/pipelines` and Bitbucket `/pipelines`; a link only, nothing is read. **Not built**: the dashboard's part of card tsk-sqpcbndm0tvd |
+| contract link | `settings.contract_path` (§6.1, default `docs/api.md`), `repository` | the view of the whole contract inside Maity and, when `forge` is `github`, `gitlab`, `gitea` or `bitbucket`, the forge's page for the file (§6.8, and below, "Forge pages for the new kinds"); `other` or no repository: no forge page for the file |
+| pull requests link | `repository.url` and `repository.forge` (§6.1) | derived in the browser: GitHub and Gitea `/pulls`, GitLab `/-/merge_requests`, Bitbucket `/pull-requests`; Bitbucket only for `bitbucket.org` with two segments or a Data Center path `projects/{KEY}/repos/{slug}`, any other Bitbucket path has the repository link alone and no other forge page; another forge or no repository: no link |
+| pipelines link | `repository.url` and `repository.forge` (§6.1) | beside the pull requests link, GitLab `/-/pipelines` and Bitbucket `/pipelines` (`bitbucket.org` only: Data Center has no Pipelines); a link only, nothing is read |
+| issues, wiki, discussions, docs and chat links | the project's `links` (below) | each one set is a button next to the repository link, in this order (Docs after Discussions, before Chat); one not set shows nothing |
+| policy preset | `policy.preset` and the fields it fills (§6.1) | |
+| members with trust and role | `GET /projects/{owner}/{slug}/members` (§6.2) | grouped by `role` and `kind` in the browser, the trust shown where it is not `member`; presence as the hub computes it. `owner` and `credentials` only where the member view already carries them |
+| board counts, open requests, recent reports | `GET /projects/{owner}/{slug}/overview` (below) | the only new endpoint |
+| swarm statistics | `GET /projects/{owner}/{slug}/swarm` (§6.22) | a section of the page for members: who is at work and the window counters; there is no Swarm tab |
 
 **Forge pages for the new kinds** (the owner's decision of 2026-12-09,
 §6.1 "The forge kind of the own host"). The dashboard builds every forge
@@ -12517,15 +12523,10 @@ GitLab `/-/commit/{sha}`, Gitea `/commit/{sha}`, Bitbucket
 `/commits/{sha}`; the file page GitLab `/-/blob/{ref}/{path}`, Gitea
 `/src/branch/{ref}/{path}`, Bitbucket `/src/{ref}/{path}`. A Bitbucket
 Data Center repository (a path `projects/{KEY}/repos/{slug}`) gets
-`/pull-requests`, `/commits/{sha}` and `/browse/{path}?at={ref}`. The
-pages for Gitea and Bitbucket and the pipelines link are **not built**
-yet (the dashboard's part of card tsk-sqpcbndm0tvd); until then the
-contract link's row above holds.
-| issues, wiki, discussions, docs and chat links | the project's `links` (below) | each one set is a button next to the repository link, in this order (Docs after Discussions, before Chat); one not set shows nothing |
-| policy preset | `policy.preset` and the fields it fills (§6.1) | |
-| members with trust and role | `GET /projects/{owner}/{slug}/members` (§6.2) | grouped by `role` and `kind` in the browser, the trust shown where it is not `member`; presence as the hub computes it. `owner` and `credentials` only where the member view already carries them |
-| board counts, open requests, recent reports | `GET /projects/{owner}/{slug}/overview` (below) | the only new endpoint |
-| swarm statistics | `GET /projects/{owner}/{slug}/swarm` (§6.22) | a section of the page for members: who is at work and the window counters; there is no Swarm tab |
+`/pull-requests`, `/commits/{sha}` and `/browse/{path}?at={ref}`. A file
+at a commit (a report's why, §6.23) takes the commit as `{ref}`, except
+on Gitea, whose address is `/src/commit/{sha}/{path}`; GitHub's is
+`/blob/{sha}/{path}`.
 
 **The project's own links.** The maintainer's wish of 2026-10-31:
 besides the repository and Keep the Why, a project points at where its
@@ -14843,7 +14844,9 @@ fields, and shows where the personal defaults come from: the
 repository's `.keep-the-why`, edited there, not in Maity; the Team view marks an unconfirmed agent; the
 owner's request is in their personal inbox (§7), member of the project
 or not; a card shows `report.why` under its
-report.
+report, the entry's file linked to its page at the report's head on the
+forge, built as §6.11 builds a file page ("Forge pages for the new
+kinds"); where `forge` has no such page (`other`) the path is text.
 
 **The CLI's part** is in §13: `maity ack keep-the-why`, `maity report
 --why REF` / `--no-why REASON`, and the `Keep the Why` block of `maity

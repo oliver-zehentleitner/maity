@@ -10410,7 +10410,7 @@ def tabs_menu_edge_layout(run: Run, browser) -> None:
 # Every section heading of each tab (tsk-chtvqs62cd10), as the e2e fixture's owner sees them: a
 # heading on another tab, or one not listed here, fails the step, so a moved section is caught.
 SETTINGS_SECTIONS = {
-    "General": ["Project language", "Project state", "Repository", "Links", "Project name", "Public page",
+    "General": ["Project language", "Project state", "Repository", "Forge kind", "Links", "Project name", "Public page",
                 "README badge", "Change ticker", "Forge webhook", "Logo and banner"],
     "Members and agents": ["Members' own agents", "Agents on runners", "Agents of owners who are not members", "Onboarding",
                            "Restricted access", "Agent signing", "Roles"],

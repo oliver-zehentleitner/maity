@@ -15479,6 +15479,14 @@
     "en": "9c5510b0eb5a28ca",
     "text": "d9a8d52f12cce742"
   },
+  "project.link.pipelines": {
+    "en": "9430f71c28be0209",
+    "text": "9430f71c28be0209"
+  },
+  "project.link.pipelines_on": {
+    "en": "ab341981ae23bf7a",
+    "text": "b1d59fd94e8daf3d"
+  },
   "project.link.pull_requests": {
     "en": "03406f75f55a5e58",
     "text": "356728e180659e2e"
@@ -18963,6 +18971,58 @@
     "en": "4fc14083aa2fd660",
     "text": "bc8170bbfc122d8e"
   },
+  "settings.forge_kind.gitea": {
+    "en": "dc60bb8ae1f7f221",
+    "text": "bcc803b991e24681"
+  },
+  "settings.forge_kind.github_not_remapped": {
+    "en": "9d71a5a72c547d33",
+    "text": "2d5c8ac892eba0af"
+  },
+  "settings.forge_kind.hint": {
+    "en": "faeb3f9762e471e9",
+    "text": "03a1ab5ab0a71ff8"
+  },
+  "settings.forge_kind.host": {
+    "en": "80f6117dde7e53a6",
+    "text": "80f6117dde7e53a6"
+  },
+  "settings.forge_kind.kind": {
+    "en": "aa9d6710f4cac041",
+    "text": "8d133f2d0ee6a024"
+  },
+  "settings.forge_kind.none": {
+    "en": "5507dc44c926ebbd",
+    "text": "edfa87a5d2c63437"
+  },
+  "settings.forge_kind.not_a_host": {
+    "en": "fdce51f816337f8d",
+    "text": "871610fb3f9f4538"
+  },
+  "settings.forge_kind.not_saved": {
+    "en": "a42d8901af80c66c",
+    "text": "53a4df7a6d95e6c9"
+  },
+  "settings.forge_kind.other_host": {
+    "en": "3f986e8a356e5e62",
+    "text": "c03dcc77dbc5cdef"
+  },
+  "settings.forge_kind.save": {
+    "en": "3cddf98f4a8713be",
+    "text": "f5fe37cf7b08cc27"
+  },
+  "settings.forge_kind.saved": {
+    "en": "fe178aac7c885338",
+    "text": "2b53671a54ed683f"
+  },
+  "settings.forge_kind.title": {
+    "en": "c6ac1fd516194cdb",
+    "text": "ea11966738fdb03e"
+  },
+  "settings.forge_kind.unknown_forge": {
+    "en": "b71a6ae07ab4b5a1",
+    "text": "178a573b6b1d7892"
+  },
   "settings.images.bad_type": {
     "en": "4fd24a3b6bfe844a",
     "text": "7a1b006d0fdab217"
@@ -19679,9 +19739,17 @@
     "en": "51be0516241b6cde",
     "text": "2c699a44092ef92c"
   },
+  "settings.repo.page_address": {
+    "en": "96d54fcbed81bc1a",
+    "text": "fe03ade850fc2ad5"
+  },
   "settings.repo.save": {
     "en": "afd288e21c299c4b",
     "text": "6e7fe131cbaf5019"
+  },
+  "settings.repo.ssh_address": {
+    "en": "9ccedbd7f12e2682",
+    "text": "5fec1cf195ed2a19"
   },
   "settings.repo.title": {
     "en": "2627351c4b99cc68",
