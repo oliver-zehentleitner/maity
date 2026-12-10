@@ -16,13 +16,13 @@ A value with no event behind it stays null. Each card's `checkpoint_head` is the
 stored `checkpoint` where that has one (the card's own last checkpoint, which no redaction or
 retention touched), else the last non-null head among its kept checkpoint events.
 
-The events are read once, in `seq` order, a batch at a time, and the result is written by key
-in three executemany statements: the checkpoint comparison is a running value across a card's
-events that SQL cannot carry on every supported engine (hub/context/persistence.md, the entry
-on this backfill). There are at most three executemany calls, each one keyed UPDATE per
-result row. Streaming bounds the fetch size, but the maps and parameter lists grow with the
-distinct members, instances and cards; the work grows with the kept events of three kinds,
-read once. The migration test counts the batched calls, not deploy time or peak memory.
+The events are read once, in `seq` order, a batch at a time, and the result is written by key:
+the checkpoint comparison is a running value across a card's events that SQL cannot carry on
+every supported engine (hub/context/persistence.md, the entry on this backfill). There are at
+most three executemany calls, each one keyed UPDATE per result row. Streaming bounds the fetch
+size, but the maps and parameter lists grow with the distinct members, instances and cards;
+the work grows with the kept events of three kinds, read once. The migration test counts the
+batched calls, not deploy time or peak memory.
 
 The chain is not fixed by this file: it follows whatever head `main` has when it lands.
 
