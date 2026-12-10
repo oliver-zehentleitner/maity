@@ -102,6 +102,9 @@ class ForgeAccess:
         self._chosen: OrderedDict[
             str, tuple[float, tuple[Any, ...], forge.Forge, datetime | None]
         ] = OrderedDict()
+        # repository -> (when found, the App's installation that covers it): the stand-in for
+        # the lookup while the App's own budget is spent (`_installation_of`).
+        self._installations: OrderedDict[str, tuple[float, int]] = OrderedDict()
 
     def reader(
         self, project_id: str, base: forge.Forge, *, spend: Callable[[], None] | None = None
@@ -285,7 +288,7 @@ class ForgeAccess:
             return None, None, None, None
         if spend is not None:
             spend()  # the App's first question to the forge
-        installation_id = self.app.installation_of(repository)
+        installation_id = self._installation_of(repository)
         mine = [link for link in facts.links if link.installation_id == installation_id]
         if installation_id is None or not mine:
             return None, None, None, None  # any other installation of the App is never tried
@@ -309,6 +312,34 @@ class ForgeAccess:
             with events.transaction(self.engine) as conn:
                 forge_links.set_status(conn, link.id, "active")
         return token, None, None, None
+
+    def _installation_of(self, repository: str) -> int | None:
+        """The App's installation that covers `repository` (`GitHubApp.installation_of`). While
+        the App's own budget is spent (§11.4) the lookup cannot be made: the installation this
+        process last found for the repository, at most `INSTALLATION_KEPT` ago, stands in for it,
+        so a spent JWT budget does not stop a project whose installation token is held from
+        reading. Everything after it is as for a fresh answer: the link must name that
+        installation, its status and owner check apply, and the forge refuses the installation
+        token for a repository the installation no longer covers (the choice is then made again
+        on the next read). Any other failure, and a spent budget with nothing known, is the
+        lookup's own error, as it was."""
+        assert self.app is not None
+        try:
+            found = self.app.installation_of(repository)
+        except forge.ForgeUnavailableError as error:
+            if not error.rate_limited:
+                raise
+            with self._lock:
+                known = self._installations.get(repository)
+            if known is None or time.monotonic() - known[0] >= INSTALLATION_KEPT:
+                raise
+            return known[1]
+        with self._lock:
+            if found is None:
+                self._installations.pop(repository, None)
+            else:
+                bounded.put(self._installations, repository, (time.monotonic(), found), CHOSEN_KEPT)
+        return found
 
     def _by_org_link(
         self, link: forge_links.Link
@@ -471,6 +502,7 @@ _via_lock = threading.Lock()
 # Projects whose source is known. One dropped shows the default below until its next
 # read chooses again, which the probe does within its interval.
 VIA_KEPT = 4096
+INSTALLATION_KEPT = 3600.0  # how long a found installation stands in for a spent App budget
 CHOSEN_KEPT = 1024  # the readers kept per project; an older one is chosen anew
 
 

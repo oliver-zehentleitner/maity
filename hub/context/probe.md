@@ -870,10 +870,12 @@ caller:
   `org_membership`, `repositories`), and `GET /user` with a user's OAuth
   token or an owner's fine-grained token before it is stored
   (`GitHubApp.user`);
-- one source per App for its JWT calls (`GitHubApp.source`, the digest of
-  `app:<id>`): installation, `installation_of` and the token mint. A JWT is
-  signed anew for every call, so its own digest would name a new budget each
-  time; the forge keeps one limit for an App's JWT calls;
+- one source per App for its JWT calls (`GitHubApp.source`,
+  the digest of a text with NUL characters around the id,
+  `forge.app_source_of`, which no credential's `source_of` can equal):
+  installation, `installation_of` and the token mint. A JWT is signed anew
+  for every call, so its own digest would name a new budget each time; the
+  forge keeps one limit for an App's JWT calls;
 - none (`source=None`) for the OAuth code exchange on `github.com`.
 
 Callers outside `forge.py` use public reads instead of the private ones:
@@ -882,18 +884,47 @@ token's check in `forge_access` makes), `Forge.visibility` (the one
 uncached "is it public" check, which `ktw_reads._visibility` and
 `Forge.repository_public` call), `GitHubApp.user` (`forge_tokens`).
 
-**Why the probe cannot be starved.** Counting adds no request: GitHub
+**What the budget can and cannot hold back from the probe.** Counting adds no request: GitHub
 counts the App's calls against the same limits whether the hub counts them or
 not, so before this the hub thought more was left than was, and a probe read
 could run into a spent limit unannounced. A call with an installation token
 now shares that token's budget with the probe's reads through the same
 grant, which is the forge's own limit; it is held only when the forge says it
 is spent or under 5 %, as every probe read already is. The App's JWT calls
-have a source no token's digest equals, so a spent JWT budget holds no probe
-read, and a spent installation budget holds no JWT call. A held source makes
-an App call fail as `ForgeUnavailableError` with `retry_at`, which the owner
-check, the link and `GET /me/forge` already take as "no answer", never as a
-"no".
+have a source no token's digest equals, so a spent JWT budget holds no read of
+a reader that is chosen already (an installation token in hand), and a spent
+installation budget holds no JWT call. A held source makes an App call fail as
+`ForgeUnavailableError` with `retry_at`, which the owner check, the link and
+`GET /me/forge` already take as "no answer", never as a "no".
+
+The limit: choosing a project's reader needs two JWT calls the reader does not
+repeat, the installation lookup (`installation_of`) and, when the installation
+token has expired, the mint. While the App's budget is spent and a choice is
+not kept, the lookup stands in with the installation this process last found
+for the repository, at most an hour old (`ForgeAccess._installation_of`,
+only for a rate limit, never for another failure): the link must name it,
+its status and owner check apply, and the forge refuses the installation token
+for a repository the installation no longer covers, so the grant is validated
+as for a fresh answer. With nothing known (a process that never found it), or
+with the token expired and the mint held, the choice fails as before and the
+project reads without a token until the budget is back: no owner token or
+operator token takes its place. A due owner check of a link on a forge
+organisation (a JWT mint of its own) waits for the budget the same way.
+
+**What the hub stores of a forge's rate limit headers.** Only what it can
+use: a limit or a count of reads left as a finite number up to 2^31, a reset as
+an epoch second at most a day ahead, a `Retry-After` in seconds up to a day.
+Anything else (`inf`, `nan`, a negative, a number no datetime holds) counts as
+if the header were not there, and a spent source is then held for
+`WAIT_UNKNOWN`. A hold already stored that no datetime holds, from another
+replica or an older version, is read as the same interval, so no read fails for
+what a forge once sent.
+
+**What a failing shared budget logs.** The kind of the failure (`RuntimeError`,
+`OperationalError`) and no traceback. The write runs while a forge answer is
+being handled (`forge.request`'s `except`), so a traceback carries that
+answer's chained exception and with it the upstream's reason text, and the
+database's own message may quote a statement.
 
 **Why the OAuth exchange has no budget.** It is no read of the API: it goes
 to `github.com/login/oauth/access_token`, carries the client secret, not a
@@ -908,7 +939,11 @@ fewer errors than `Forge._send` until tsk-qtr9myhtysbs, and the App's calls
 skipped the budget. Other modules called `_send` and `_get` directly and so
 depended on how the visibility check and the budget are layered.
 
-**Rejected alternatives:** budgeting the JWT calls by the JWT's digest (a new
+**Rejected alternatives:** falling back to the owner's or the operator's token
+while the JWT budget is spent, to keep the choice alive: the project's source
+would change on a rate limit, and the operator's token reads only what is public
+(§11.4), so a private repository would read as not covered instead of
+unavailable. Budgeting the JWT calls by the JWT's digest (a new
 budget per call: nothing ever held). Putting the JWT calls on the installation
 token's budget: the forge limits them apart, and a spent installation would
 then stop the mint that renews it. Leaving the App's calls outside the budget

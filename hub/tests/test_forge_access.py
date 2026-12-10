@@ -637,3 +637,138 @@ def test_fully_local_reads_are_not_charged(
         assert _read(owner, card).status_code == 200
     assert len(contracts.sent) == sent
     assert owner.get("/projects/maintainer/maity/contract").status_code == 429  # a cold read
+
+
+# --- the App's own budget is spent (§11.4, `forge.request`) ------------------------------------
+#
+# A choice that is not kept looks the installation up with the App's JWT, which has a budget of
+# its own (`GitHubApp.source`). While that is spent the lookup raises a rate-limited
+# `ForgeUnavailableError`; the installation this process found for the repository last stands in
+# for it. The transport side, a held JWT budget holding no probe read of a bound reader, is
+# `test_forge_transport.py::test_a_spent_jwt_budget_holds_no_probe_read`.
+
+
+def _spent_lookup(fake: FakeForge, monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
+    """`installation_of` answers as `fake` says until `state["spent"]`, then raises as the
+    transport does for a source whose budget is spent."""
+    state = {"spent": False}
+
+    def installation_of(_app: Any, repo: str) -> int | None:
+        if state["spent"]:
+            raise forge.ForgeUnavailableError("spent", rate_limited=True)
+        return fake.installation
+
+    monkeypatch.setattr(github_app.GitHubApp, "installation_of", installation_of)
+    return state
+
+
+def _access(engine: Engine) -> forge_access.ForgeAccess:
+    return forge_access.ForgeAccess(engine, APP, KEY, OWN)
+
+
+def _cold(access: forge_access.ForgeAccess, engine: Engine) -> forge.Forge:
+    """The reader of a project whose choice is not kept."""
+    access._chosen.clear()
+    return forge.Forge(OPERATOR, access=access).for_project(_project_id(engine))
+
+
+def test_a_spent_app_budget_does_not_stop_a_known_installation(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"  # found, and remembered
+    state["spent"] = True
+    reader = _cold(access, migrated)  # a cold choice, the lookup refused
+    assert (reader.granted, reader.via) == ("app", "app")
+    assert reader.branch(REPO, "main")["found"] is True
+    assert fake.sent[-1] == ("ghs_installation_7", f"/repos/{REPO}/branches/main")
+
+
+def test_a_spent_app_budget_with_no_installation_known_reads_without_a_token(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit: a process that never found the installation cannot name it while the App's
+    budget is spent. The choice is not kept; no token of the owner's or the operator's is
+    tried in its place, and the next read chooses again."""
+    state = _spent_lookup(fake, monkeypatch)
+    state["spent"] = True
+    _link(migrated, owner.id)
+    _token(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    reader = _cold(access, migrated)
+    assert (reader.token, reader.granted) == (None, None)
+    assert access._chosen == {}
+    state["spent"] = False
+    assert _cold(access, migrated).via == "app"
+
+
+def test_a_known_installation_stands_in_for_an_hour_at_most(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"
+    state["spent"] = True
+    when, found = access._installations[REPO]
+    access._installations[REPO] = (when - forge_access.INSTALLATION_KEPT - 1, found)
+    assert _cold(access, migrated).token is None
+
+
+def test_a_stand_in_installation_is_checked_like_a_fresh_one(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link must name it, and its status counts: grant validation is the same."""
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"
+    state["spent"] = True
+    with migrated.begin() as conn:  # the link is for another installation now
+        conn.execute(update(t.forge_link).values(installation_id=8))
+    reader = _cold(access, migrated)
+    assert reader.granted is None and reader.via == "instance"
+    with migrated.begin() as conn:  # and removed
+        conn.execute(update(t.forge_link).values(installation_id=7, status="removed"))
+    reader = _cold(access, migrated)
+    assert reader.granted is None
+    assert reader.owner_reason == "installation_removed"
+
+
+def test_a_lookup_that_found_no_installation_forgets_the_known_one(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"
+    fake.installation = None  # the repository left the installation
+    assert _cold(access, migrated).granted is None
+    assert REPO not in access._installations
+    state["spent"] = True
+    assert _cold(access, migrated).token is None
+
+
+def test_only_a_spent_budget_lets_a_known_installation_stand_in(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A forge that did not answer for any other reason is no budget: the old behaviour."""
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"
+
+    def down(_app: Any, repo: str) -> int | None:
+        raise forge.ForgeUnavailableError("the forge answered 502", 502)
+
+    monkeypatch.setattr(github_app.GitHubApp, "installation_of", down)
+    assert state["spent"] is False
+    assert _cold(access, migrated).token is None

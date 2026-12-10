@@ -34,6 +34,15 @@ def configure(engine: Engine | None) -> None:
     _engine[0] = engine if engine is not None and engine.dialect.name == "postgresql" else None
 
 
+def _failed(what: str, failure: Exception) -> None:
+    """Logs that the budget could not be `what`, by the kind of failure alone. The call runs
+    while a forge answer is being handled (`forge.request`'s `except`), so a traceback
+    would carry that answer's chained exception, the upstream's reason text with it, into
+    the log; the database's own message may quote a statement. Neither is needed to see that
+    the shared budget is down."""
+    log.warning("the shared forge budget could not be %s (%s)", what, type(failure).__name__)
+
+
 def read(source: str) -> Any | None:
     """The source's row, or None: nothing shared yet, or the database did not answer."""
     engine = _engine[0]
@@ -45,8 +54,8 @@ def read(source: str) -> Any | None:
             return conn.execute(
                 select(t.forge_budget).where(t.forge_budget.c.source == source)
             ).first()
-    except Exception:
-        log.warning("the shared forge budget could not be read", exc_info=True)
+    except Exception as failure:
+        _failed("read", failure)
         return None
 
 
@@ -96,5 +105,5 @@ def write(
                         b.seen_at < func.timezone("UTC", func.now()) - KEPT
                     )
                 )
-    except Exception:
-        log.warning("the shared forge budget could not be written", exc_info=True)
+    except Exception as failure:
+        _failed("written", failure)

@@ -22,6 +22,7 @@ import base64
 import hashlib
 import http.client
 import json
+import math
 import re
 import socket
 import threading
@@ -575,12 +576,41 @@ def source_of(token: str | None) -> str:
     return hashlib.sha256(token.encode()).hexdigest() if token is not None else ""
 
 
-def _number(headers: Any, name: str) -> float | None:
+HOLD_MAX = 86400.0  # no answer of the forge holds a source longer than a day
+COUNT_MAX = 2**31  # a limit or a count of reads left, as an integer column holds it
+
+
+def app_source_of(app_id: str) -> str:
+    """The budget source of a GitHub App's own calls with its JWT (§11.4): the digest of the
+    App's id inside a text no credential can be: it holds NUL characters, which a header
+    value, where every token travels, may not. So no `source_of` of a token, an installation
+    token or an owner's token, `app:<id>` and the like included, is ever this source. Still
+    64 hex characters, as `forge_budget.source` holds."""
+    return hashlib.sha256(f"\0maity-app-jwt\0{app_id}".encode()).hexdigest()
+
+
+def _number(headers: Any, name: str, high: float = COUNT_MAX) -> float | None:
+    """A rate limit header as a finite number from 0 to `high`, else None: the forge's
+    answer is no authority over what the hub stores, so a value that is not a number, not
+    finite (`inf`, `nan`), negative or beyond `high` is treated as if the header were
+    not there, and a hold then falls back to `WAIT_UNKNOWN`."""
     try:
         value = headers.get(name) if headers is not None else None
-        return float(value) if value is not None else None
+        number = float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+    if number is None or not math.isfinite(number) or not 0 <= number <= high:
+        return None
+    return number
+
+
+def _moment_of(epoch: float, now: float) -> datetime:
+    """`epoch` as a time; a value no datetime holds (or not finite) is `now + WAIT_UNKNOWN`,
+    so no stored value can make a read fail later."""
+    try:
+        return datetime.fromtimestamp(epoch, UTC)
+    except (OverflowError, OSError, ValueError):
+        return datetime.fromtimestamp(now + WAIT_UNKNOWN, UTC)
 
 
 def _hold_until(budget: _Budget, now: float) -> float:
@@ -628,7 +658,7 @@ def _take(source: str) -> datetime | None:
             if left - 1 < budget.limit * LOW:
                 budget.until = _hold_until(budget, now)
         if budget.until > now:
-            return datetime.fromtimestamp(budget.until, UTC)
+            return _moment_of(budget.until, now)
         budget.in_flight += 1
         return None
 
@@ -649,8 +679,11 @@ def _note_here(source: str, headers: Any, spent: bool) -> _Budget:
         _number(headers, "X-RateLimit-Limit"),
         _number(headers, "X-RateLimit-Remaining"),
     )
-    reset, after = _number(headers, "X-RateLimit-Reset"), _number(headers, "Retry-After")
     now = time.time()
+    # A reset is an epoch second within a day of now (an old one is a stale answer, kept as
+    # an older window); a Retry-After is seconds up to a day. Anything else counts as absent.
+    reset = _number(headers, "X-RateLimit-Reset", now + HOLD_MAX)
+    after = _number(headers, "Retry-After", HOLD_MAX)
     with _budgets_lock:
         budget = _budgets.setdefault(source, _Budget())
         budget.in_flight = max(0, budget.in_flight - 1)
@@ -700,7 +733,8 @@ def source_retry_at(source: str) -> datetime | None:
         until = max(
             budget.until if budget is not None else 0.0, shared.until if shared is not None else 0.0
         )
-    return datetime.fromtimestamp(until, UTC) if until > time.time() else None
+    now = time.time()
+    return _moment_of(until, now) if until > now else None
 
 
 # --- the one transport (§11.1, §11.4) --------------------------------------------------------

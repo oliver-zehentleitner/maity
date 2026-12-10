@@ -5,7 +5,9 @@ against none; the public reads built on it (`Forge.read_repository`, `Forge.visi
 from __future__ import annotations
 
 import http.client
+import logging
 import time
+import urllib.error
 from collections.abc import Callable
 from typing import Any
 
@@ -13,7 +15,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from maity_hub import forge, github_app
+from maity_hub import forge, github_app, shared_budget
 from tests.forge_fakes import FakeOpener, install
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -122,7 +124,11 @@ def test_the_installations_repositories_count_against_the_installation_token(
 
 
 def test_the_jwt_budget_is_one_per_app_and_no_tokens() -> None:
-    assert APP.source == forge.source_of("app:123")
+    assert APP.source == forge.app_source_of("123") and len(APP.source) == 64
+    # domain separation: no credential's source, `app:123` itself included, is the App's
+    assert APP.source != forge.source_of("app:123")
+    assert APP.source != forge.source_of("maity-app-jwt:123")
+    assert APP.source != forge.source_of("123") and APP.source != forge.source_of("")
     assert APP.source == github_app.GitHubApp("123", "other-slug", PEM.strip()).source
     assert APP.source != github_app.GitHubApp("124", "maity-test", PEM.strip()).source
     assert APP.source not in (forge.source_of(INSTALLATION), forge.source_of(None))
@@ -255,3 +261,131 @@ def test_a_refused_reader_reads_no_repository(opener: FakeOpener) -> None:
         reader.read_repository("acme/widget")
     assert reader.visibility("acme/widget") == "not_public"
     assert opener.requests == []
+
+
+# --- a rate limit header is no authority over what the hub stores -----------------------------
+
+
+def _limited(opener: FakeOpener, **headers: str) -> forge.ForgeUnavailableError:
+    opener.answers[f"{API}/app/installations/7"] = (429, headers)
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        APP.installation(7)
+    return raised.value
+
+
+BAD = ["inf", "-inf", "nan", "-5", "1e400", "1e300", "99999999999999999999", "x", ""]
+
+
+@pytest.mark.parametrize("bad", BAD)
+def test_an_unusable_retry_after_holds_for_the_fallback_interval(
+    opener: FakeOpener, bad: str
+) -> None:
+    error = _limited(opener, **{"Retry-After": bad})
+    assert error.rate_limited and error.retry_at is not None
+    left = error.retry_at.timestamp() - time.time()
+    assert forge.WAIT_UNKNOWN - 5 <= left <= forge.WAIT_UNKNOWN + 5
+    assert forge.source_retry_at(APP.source) is not None  # and it can be read back, again
+    with pytest.raises(forge.ForgeUnavailableError) as again:
+        APP.installation(7)
+    assert again.value.retry_at is not None and len(opener.requests) == 1
+
+
+@pytest.mark.parametrize("bad", BAD)
+def test_an_unusable_reset_is_taken_as_none(opener: FakeOpener, bad: str) -> None:
+    error = _limited(opener, **{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": bad})
+    assert error.retry_at is not None
+    left = error.retry_at.timestamp() - time.time()
+    assert forge.WAIT_UNKNOWN - 5 <= left <= forge.WAIT_UNKNOWN + 5
+    assert forge._budgets[APP.source].reset is None
+
+
+@pytest.mark.parametrize("bad", ["inf", "nan", "-1", "1e400", "99999999999999999999"])
+def test_an_unusable_limit_or_remaining_stores_nothing_and_raises_nothing(
+    opener: FakeOpener, bad: str
+) -> None:
+    error = _limited(
+        opener, **{"X-RateLimit-Limit": bad, "X-RateLimit-Remaining": bad, "Retry-After": "30"}
+    )
+    assert error.retry_at is not None
+    budget = forge._budgets[APP.source]
+    assert budget.limit is None and budget.remaining is None
+
+
+def test_a_usable_reset_and_retry_after_are_kept(opener: FakeOpener) -> None:
+    reset = int(time.time()) + 1200
+    error = _limited(opener, **{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset)})
+    assert error.retry_at is not None and int(error.retry_at.timestamp()) == reset
+    forge._budgets.clear()
+    error = _limited(opener, **{"Retry-After": "300"})
+    assert error.retry_at is not None
+    assert 295 <= error.retry_at.timestamp() - time.time() <= 305
+
+
+@pytest.mark.parametrize("stored", [1e18, float("inf"), 1e300])
+def test_a_stored_hold_no_datetime_holds_never_fails_a_read(stored: float) -> None:
+    """What another replica stored, or an older version: still no read fails for it, and the
+    source is held for the fallback interval."""
+    forge._budgets[APP.source] = forge._Budget(until=stored)
+    held = forge._take(APP.source)
+    assert held is not None
+    assert forge.WAIT_UNKNOWN - 5 <= held.timestamp() - time.time() <= forge.WAIT_UNKNOWN + 5
+    assert forge.source_retry_at(APP.source) is not None
+
+
+def test_a_stored_hold_that_is_nan_holds_nothing_and_fails_nothing() -> None:
+    forge._budgets[APP.source] = forge._Budget(until=float("nan"))
+    assert forge._take(APP.source) is None
+    assert forge.source_retry_at(APP.source) is None
+
+
+def test_a_hold_beyond_a_datetime_is_the_fallback_interval() -> None:
+    forge._budgets[APP.source] = forge._Budget(until=1e18)
+    held = forge._take(APP.source)
+    assert held is not None
+    assert forge.WAIT_UNKNOWN - 5 <= held.timestamp() - time.time() <= forge.WAIT_UNKNOWN + 5
+    retry = forge.source_retry_at(APP.source)
+    assert retry is not None and retry.timestamp() - time.time() >= forge.WAIT_UNKNOWN - 5
+
+
+# --- a budget write that fails logs no upstream text -------------------------------------------
+
+REASON = "UPSTREAM-REASON-TEXT-q7"
+
+
+class _DownEngine:
+    """A shared budget database that is down; its own message quotes a statement."""
+
+    def begin(self) -> Any:
+        raise RuntimeError("could not run INSERT INTO forge_budget password=hunter2")
+
+
+@pytest.mark.parametrize("status", [429, 403, 500])
+def test_a_failing_budget_write_logs_no_reason_of_the_forge(
+    opener: FakeOpener,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+) -> None:
+    monkeypatch.setattr(shared_budget, "_engine", [_DownEngine()])
+    opener.answers[f"{API}/app/installations/7"] = urllib.error.HTTPError(
+        f"{API}/app/installations/7", status, REASON, {"Retry-After": "30"}, None  # type: ignore[arg-type]
+    )
+    with caplog.at_level(logging.DEBUG), pytest.raises(forge.ForgeUnavailableError) as raised:
+        APP.installation(7)
+    assert REASON not in str(raised.value)
+    assert caplog.records, "the failure is still logged"
+    for record in caplog.records:
+        assert record.exc_info is None and record.exc_text is None
+    assert REASON not in caplog.text and "hunter2" not in caplog.text
+    assert "RuntimeError" in caplog.text
+
+
+def test_a_failing_budget_read_logs_its_kind_alone(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(shared_budget, "_engine", [_DownEngine()])
+    with caplog.at_level(logging.DEBUG):
+        assert shared_budget.read("a-source") is None
+        shared_budget.write("a-source", 5000, 10, None, 0.0)
+    assert caplog.text.count("RuntimeError") == 2
+    assert "hunter2" not in caplog.text and all(r.exc_info is None for r in caplog.records)

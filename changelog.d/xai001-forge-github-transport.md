@@ -9,6 +9,15 @@
   with an installation token, a user's OAuth token or an owner's token against that token's
   own budget (the one the probe's reads with it use), the App's JWT calls against one budget
   per App. A spent budget sends nothing and answers `forge_unavailable` with `retry_at` where
-  the call answers at all. A spent JWT budget holds no probe read. The OAuth code exchange on
-  github.com counts against no budget: it is no read of the API and carries none of its
-  rate limit headers.
+  the call answers at all. A spent JWT budget holds no read of a project whose installation
+  token is in hand. Choosing a project's reader (the installation lookup, an expired token's
+  mint) needs the JWT: while that budget is spent the installation this process last found
+  for the repository (at most an hour old, checked against the link as a fresh one) stands in
+  for the lookup, and a project nothing is known for reads without a token until the budget is
+  back. The OAuth code exchange on github.com counts against no budget: it is no read of the
+  API and carries none of its rate limit headers.
+- hub: a forge's rate limit headers are stored only when usable (a finite count, a reset at
+  most a day ahead, a `Retry-After` of at most a day); anything else holds a spent source for
+  the usual interval instead of storing a time no datetime holds that would fail every later
+  read. A shared forge budget that cannot be written or read logs the kind of the failure
+  alone, never the chained forge answer.

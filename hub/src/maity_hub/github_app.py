@@ -83,10 +83,11 @@ class GitHubApp:
     def source(self) -> str:
         """The budget of the App's own calls with its JWT (§11.4): one per App, as the forge
         keeps one limit per App for them. A JWT is signed anew for every call, so its digest
-        would name a new budget each time; this one is the digest of `app:<id>`, which no
-        token's digest equals. It is not the budget of any installation token, so a spent
-        JWT budget holds no probe read."""
-        return forge.source_of(f"app:{self.app_id}")
+        would name a new budget each time; this one is the digest of the App's id under a
+        prefix (`forge.app_source_of`), which `source_of` of no credential can equal, whatever
+        string it is given. It is not the budget of any installation token, so a spent JWT
+        budget holds no probe read."""
+        return forge.app_source_of(self.app_id)
 
     @staticmethod
     def user(token: str) -> Any | None:
