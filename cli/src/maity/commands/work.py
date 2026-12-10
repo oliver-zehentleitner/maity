@@ -30,6 +30,8 @@ from maity.session import (
     _address,
     _err,
     _member_id,
+    _members,
+    resolve_member,
 )
 
 MAX_OPTIONS = 8
@@ -132,7 +134,14 @@ def cmd_request_withdraw(args: argparse.Namespace) -> int:
 def cmd_request_forward(args: argparse.Namespace) -> int:
     body = {} if args.reason is None else {"reason": _text(args.reason, "--reason")}
     session = Session(args.options)
-    body["to"] = _address(session, args.to)
+    if args.on_behalf_of is None:
+        body["to"] = _address(session, args.to)
+    else:
+        # A proxy forwards for its owner (§2.3, §7); the hub refuses it from anyone else.
+        # One read of the member list resolves both names.
+        members = _members(session)
+        body["to"] = _address(session, args.to, members)
+        body["on_behalf_of"] = resolve_member(members, args.on_behalf_of)
     path = session.project_path("requests", args.request, "forward")
     request = session.client.call("POST", path, body=body)
     return _done(args, request, f"forwarded {textsafe.inline(args.request)}")
