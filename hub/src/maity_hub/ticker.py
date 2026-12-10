@@ -21,7 +21,7 @@ from sqlalchemy import Connection, insert, select, update
 from maity_hub import cards, clock, events
 from maity_hub import tables as t
 from maity_hub.scopes import OUTSIDE, tokens_of
-from maity_hub.ticker_read import may_read_request, reason_of
+from maity_hub.ticker_read import RequestReader, reason_of
 from maity_hub.views import event_views
 
 log = logging.getLogger(__name__)
@@ -417,7 +417,13 @@ def on_request_answered(
     if inbox.owners_alone(conn, [request]):  # no item of an owner's round (§20.7, §20.9)
         return
     people = members(conn, project.id)
-    readable = [m for m in people if may_read_request(request, m)]
+    # Exactly who reads the request on the project route (§7, §17.5); not of an owner's round,
+    # as above, so `alone` is empty and no member costs a statement.
+    readable = [
+        m
+        for m in people
+        if inbox.may_read_in_project(conn, request, RequestReader.of_member(m), set())
+    ]
     may = {m.principal for m in readable}
     audience = Audience()
     asker = _principal_of(conn, request.asked_by)

@@ -136,7 +136,15 @@ not a title, not a placeholder. Only the computed audience (asker,
 followers of `decision` are listed, and the request's other readers can
 read the item without being woken.
 
-The decision is the contract owner's ruling (confirmed); the reasons are the review findings it answered, and why each alternative lost is inferred from them.
+Since tsk-k915x41s9c59 the read rule is one function,
+`inbox.may_read_in_project`: who reads the request on the project route
+(§7, `GET …/requests/{id}`). The ticker asks it when the item is written
+(`ticker.on_request_answered`) and at every read (`ticker_read.withheld`,
+through `ticker_read.RequestReader`), so the member a forwarded request is
+held by now and the substitute covering its addressee get the item, and
+every other reader follows the route.
+
+The decision is the contract owner's ruling (confirmed); the reasons are the review findings it answered, and why each alternative lost is inferred from them. The one function is the lead's ruling on the plan of tsk-k915x41s9c59 (confirmed), 2026-12-10.
 
 **Reason:** the request's read rule is the inbox's privacy boundary;
 that a request was decided, on which card, is itself content behind it
@@ -155,6 +163,11 @@ run per answer, the broadcast the ticker exists to avoid.
   that a request they cannot see exists and was answered.
 - Keeping the readers as `role:` tokens in the audience: §8.2 makes them
   wake-relevant, so every decision woke every admin and proxy.
+- A copy of the request's read rule in `ticker_read`
+  (`may_read_request`, until tsk-k915x41s9c59): it drifted from the
+  inbox's, with no forwarded holder and no substitute among its readers,
+  and the route's rules for personal requests, hub notices and bridged
+  calls missing.
 
 ## Merges are announced only by the hub; a manual merge post is refused
 
