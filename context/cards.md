@@ -876,8 +876,11 @@ After the first review of the pull request:
   a child through `waiting`, and an agent could give back a card under
   an objection hold through `in_progress→waiting`.
 - **A reader from outside sees `waits_for` as §2.3 lets it see cards**:
-  a hidden card's entry is left out, a pull request's state is `null`
-  while the repository is not known to be public, and an agent with
+  a hidden card's entry is left out; while the repository is not known
+  to be public, a pull request entry's state, its `resolved` and its
+  outcome are `null` and it stays in a `card_waiting` refusal while the
+  card waits (the second review found that the entry's `resolved`
+  alone still told a merge); and an agent with
   trust `outside` gets `not_found` for a card it does not read. The
   card's own return to `open` stays visible; it shows when a hidden
   card is done only where a member chose to make a card wait on it, as
