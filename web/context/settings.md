@@ -183,7 +183,7 @@ leads to `settings`. Each section keeps its form, words and checks; a save
 redraws the tab it was made on.
 
 Grouping: General holds what the project is and where it lives (state,
-language, repository and its grant, links, name and transfer, public
+language, repository and its grant, the forge kind of its host, links, name and transfer, public
 page, badge, ticker and webhook, logo and banner; the runners link until it
 became the Runners tab, 1245c407);
 Members and agents who joins on what terms and who reads what (members'
@@ -226,7 +226,7 @@ proposed: see the reason.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-ayaav7naskbe, taken over from #846 with its review; the maintainer's decision recorded with 11b7e786, relayed by the coordinator (the repository button reads "Repository"), 2026-10-31; docs/api.md §6.11; the maintainer's request for an Actions button between Repository and Pull Requests, card tsk-kdkdy864q11r, 2026-11-10; the maintainer's request for a Docs link after Discussions, card tsk-qeftb8bg0yt6, 2026-11-19
+**Source:** the card tsk-ayaav7naskbe, taken over from #846 with its review; the maintainer's decision recorded with 11b7e786, relayed by the coordinator (the repository button reads "Repository"), 2026-10-31; docs/api.md §6.11; the maintainer's request for an Actions button between Repository and Pull Requests, card tsk-kdkdy864q11r, 2026-11-10; the maintainer's request for a Docs link after Discussions, card tsk-qeftb8bg0yt6, 2026-11-19; the owner's decision of 2026-12-09 for the forge pages per kind and Pipelines, card tsk-sqpcbndm0tvd, docs/api.md §6.11
 **See:** https://github.com/oliver-zehentleitner/maity — 11b7e786-ecf7-4971-ae04-48760fd1fd41 — as of 2026-10-31
 **See:** https://github.com/oliver-zehentleitner/maity — 6fea85a1-c677-469c-84a5-c2bc2c6438f5 — as of 2026-11-20
 **Revisit when:** a sixth kind of link is added, or the header row has no room for the buttons on a phone
@@ -239,12 +239,15 @@ Keep the Why dashboard, and after them, at the right end, the state: the
 maintainer asked for the state on that side and for the Pull Requests
 button (tsk-hf70q6maf8cv, 2026-11-01; no reason was recorded). Unlike the
 own links, Pull Requests is derived in the browser from the repository's
-URL and forge, and a forge outside the table gets no button; the hub knows
-only GitHub today, so the other three targets wait for it (tsk-sqpcbndm0tvd).
+URL and forge, and a forge outside the table gets no button; Bitbucket gets
+it only in its two forms, `bitbucket.org/{workspace}/{repo}` and a Data
+Center path `projects/{KEY}/repos/{slug}` (tsk-sqpcbndm0tvd).
 Actions, which the maintainer asked for (tsk-kdkdy864q11r, 2026-11-10), is
 derived the same way, but only for the forges that call their workflows
 Actions (GitHub, Gitea): GitLab and Bitbucket call theirs Pipelines, a word
-of its own that no card has asked for yet. Its screen-reader name says the
+of its own, which the owner's decision of 2026-12-09 added in Actions' place
+(tsk-sqpcbndm0tvd, docs/api.md §6.11; Bitbucket Cloud only, as Data Center
+has no Pipelines). Its screen-reader name says the
 forge ("Actions on GitHub"), as the repository's does. A second derived
 button is not a new kind of link in the sense of the Revisit condition above
 (an own link of §6.11, which the hub stores): it follows the forge table,
@@ -275,6 +278,47 @@ overwrite another admin's change to a link it did not touch.
   it said twice what the mark says.
 - Sending every link on every save (#846, four links then): it loses another admin's
   change made meanwhile.
+
+
+## The repository field sends the address and says the hub's answer; it keeps no copy of the hub's rules
+
+**Id:** 5ec4c71b-f018-46e6-b161-503735067f05
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on the card tsk-sqpcbndm0tvd, 2026-12-10, after two review rounds of PR 2586; docs/api.md §6.1 ("The shape of `url`", "A hint")
+**Revisit when:** the hub publishes its address rules in a form the dashboard can run unchanged (one implementation for both), or a round trip per refused address becomes a cost someone reports
+
+The repository field in Project settings sends a changed value exactly as
+typed: no trim, no slash taken off, as the hub trims nothing before its
+checks either. Only the decision that nothing changed compares a trimmed
+value without one trailing slash with the stored URL, as the hub stores it,
+and then sends nothing. Only an empty field removes the repository; a
+field of spaces is sent as typed, and the hub refuses it.
+It does not test the shape, the length or the SSH forms itself. The hub
+judges the address as typed (§6.1), and the field says its answer: the words for
+`details.hint` (`ssh_address`, `page_address`), otherwise the rule's
+words for `not_a_repository_url`, as the create form does with the same
+helper (`M.repositoryRefusal`). The fixture hub (`js/api.js`) answers as
+the hub does, its length counted in code points of the raw value.
+
+**Reason:** a client copy of the hub's rules disagreed with the hub at
+the edges in two review rounds: the length counted in UTF-16 units where
+the hub counts code points, and counted after the field had taken off a
+trailing slash where the hub counts the raw value, so the field said the
+SSH hint where the hub refused plainly, and the reverse. A third round found
+the slash still taken off before sending, which made the hub judge another
+value than the one typed. The hub is the only judge, of the value as typed;
+one implementation cannot drift from itself.
+
+**Rejected alternatives:**
+- A client pre-check that mirrors the hub (the length first, then the SSH
+  forms, then the shape): it saves one round trip for a mistyped address,
+  but it is a second implementation of the rules to keep in step with
+  `forge.stored_repository_url`, and it was the one that drifted.
+- Normalising what is sent (a trim, one trailing slash off, as before this
+  card): the hub then judges a shorter value than the one typed, and at the
+  length limit says the SSH hint for an address it would refuse as typed.
 
 
 ## The settings form says what an unset agent_owners reads now, from the page's public_page and state

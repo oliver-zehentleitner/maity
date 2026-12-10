@@ -1041,6 +1041,31 @@ window.Maity = window.Maity || {};
       : { mode: value.mode, included };
     return Object.assign({}, p, { settings: Object.assign({}, p.settings, { restricted_access: served }) });
   }
+  // A PATCH of a project is whole or nothing, as the hub validates the body before its first
+  // write: when a later check refuses, the project, its /me entry, the rename's count, the earlier
+  // repositories, the setup cards and the Keep the Why mark are what they were before the call.
+  function wholePatch(slug, p, apply) {
+    const kept = JSON.parse(JSON.stringify(p));
+    const mine = me().projects.map((x) => [x, Object.assign({}, x)]);
+    const renames = (nameChanges[p.id] || []).length;
+    const repos = Object.assign({}, earlierRepos);
+    const tasks = fixtures()[slug + "/tasks.json"];
+    const cards = tasks ? tasks.items.length : 0;
+    const ktw = ktwSet.has(p) ? [ktwSet.get(p)] : null;
+    try {
+      return apply();
+    } catch (err) {
+      Object.keys(p).forEach((k) => { delete p[k]; });
+      Object.assign(p, kept);
+      mine.forEach(([x, before]) => { Object.keys(x).forEach((k) => { delete x[k]; }); Object.assign(x, before); });
+      if (nameChanges[p.id]) nameChanges[p.id].length = renames;
+      Object.keys(earlierRepos).forEach((k) => { delete earlierRepos[k]; });
+      Object.assign(earlierRepos, repos);
+      if (tasks) tasks.items.length = cards;
+      if (ktw) ktwSet.set(p, ktw[0]); else ktwSet.delete(p);
+      throw err;
+    }
+  }
   // A card's restricted text, after the card is found and the set checked: the same answer
   // whether the card has one or not (§6.4 "Access").
   function restrictedCard(slug, id, path) {
@@ -2835,26 +2860,57 @@ window.Maity = window.Maity || {};
   }
 
   const SLUG = /^[a-z0-9][a-z0-9-]{1,62}$/;
-  // A repository URL as the hub stores it, or null (hub/src/maity_hub/forge.py repository_url,
-  // §6.1 "The shape of `url`"), and its forge kind from the host alone (kind_of).
-  function repositoryUrl(raw) {
+  // A repository URL as the hub stores it (hub/src/maity_hub/forge.py stored_repository_url, §6.1
+  // "The shape of `url`"): `{url}`, or `{hint}` for a refusal, the hint `ssh_address`, `page_address`
+  // or null as the hub's `details.hint` names it ("A hint"); and its forge kind from the host alone (kind_of).
+  const dnsHost = (host) => {
+    const labels = host.split(".");
+    return host.length <= 253 && labels.length >= 2 && host !== "localhost" && !host.endsWith(".localhost")
+      && labels.every((l) => /^(?:[a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])$/.test(l)) && !/^[0-9]+$/.test(labels[labels.length - 1]);
+  };
+  const REPOSITORY_HINTS = {
+    ssh_address: "this is an SSH address; send the repository's https address",
+    page_address: "this is a page under a repository; send the repository's own address",
+  };
+  function repositoryCheck(raw) {
+    const no = (hint) => ({ url: null, hint: hint || null });
+    // forge.INPUT_URL_MAX on the raw value, before anything else, in code points as Python's len counts.
+    if ([...raw].length > 2048 + 5) return no();
+    // The SSH forms first, by plain string tests (forge._ssh_address).
+    if (!raw.includes("\n")) {
+      if (/^(?:ssh|git\+ssh|ssh\+git):\/\//i.test(raw)) return no("ssh_address");
+      if (/^[^\s/@:]+@[^\s/@:]+:/.test(raw)) return no("ssh_address");
+    }
     const m = /^([^:/]*):\/\/([^/]*)\/(.*)$/s.exec(raw);
-    if (!m || m[1].toLowerCase() !== "https") return null;
+    if (!m || m[1].toLowerCase() !== "https") return no();
     // ASCII before case-folding, as the hub (a Unicode host is refused, never folded into ASCII).
-    if (!/^[\x00-\x7f]*$/.test(m[2])) return null;
+    if (!/^[\x00-\x7f]*$/.test(m[2])) return no();
     const host = m[2].toLowerCase();
-    if (host === "localhost" || host.endsWith(".localhost")) return null;
+    if (!dnsHost(host)) return no();
     let path = m[3];
     if (path.endsWith("/") && !path.endsWith("//")) path = path.slice(0, -1);
     const segments = path.split("/");
     if (segments[segments.length - 1].endsWith(".git")) segments[segments.length - 1] = segments[segments.length - 1].slice(0, -4);
-    const labels = host.split(".");
-    if (host.length > 253 || labels.length < 2
-      || !labels.every((l) => /^(?:[a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])$/.test(l)) || /^[0-9]+$/.test(labels[labels.length - 1])) return null;
-    if (segments.some((x) => !/^[A-Za-z0-9._-]{1,255}$/.test(x) || x === "." || x === ".." || /\.(git|atom)$/i.test(x))) return null;
-    if (segments.length < 2 || segments.length > (host === "github.com" ? 2 : 22)) return null;
+    if (segments.some((x) => !/^[A-Za-z0-9._-]{1,255}$/.test(x) || x === "." || x === ".." || /\.(git|atom)$/i.test(x))) return no();
+    // A segment `-` is a GitLab page; on github.com and bitbucket.org a path past owner/name is a page.
+    if (segments.includes("-")) return no("page_address");
+    const two = host === "github.com" || host === "bitbucket.org";
+    if (two && segments.length > 2) return no("page_address");
+    if (segments.length < 2 || segments.length > (two ? 2 : 22)) return no();
     const stored = "https://" + host + "/" + segments.join("/");
-    return stored.length <= 2048 ? stored : null;
+    return stored.length <= 2048 ? { url: stored, hint: null } : no();
+  }
+  const repositoryUrl = (raw) => repositoryCheck(raw).url;
+  // The hub's refusal of a repository URL (routes/projects.py _repository_columns): with a hint its
+  // message and `details.hint`, without one its own sentence and no `hint` key. `more`: the other
+  // fields this fixture refuses in the same body, said beside it as the request's whole refusal.
+  const REPOSITORY_REFUSED = "the repository must be an https URL on a DNS host";
+  function repositoryRefused(path, raw, more) {
+    const hint = repositoryCheck(raw).hint;
+    const others = Object.keys(more || {}).some((k) => k !== "repository.url");
+    const fields = Object.assign({}, more, { "repository.url": "not_a_repository_url" });
+    const message = hint ? REPOSITORY_HINTS[hint] : others ? "the request does not validate" : REPOSITORY_REFUSED;
+    fail(400, "invalid", message, path, hint ? { fields, hint } : { fields });
   }
   function forgeKind(url) {
     const host = url.split("://")[1].split("/")[0];
@@ -2862,6 +2918,28 @@ window.Maity = window.Maity || {};
     if (host === "github.com") return "github";
     if (first === "gitlab" || first === "bitbucket") return first;
     return host === "codeberg.org" || first === "gitea" || first === "forgejo" ? "gitea" : "other";
+  }
+  // `repository.forge` (forge.link_kind, §6.1): github.com first, then the project's
+  // `settings.repository_forge` where it names the URL's own host, then the host's label.
+  function linkKind(url, setting) {
+    const kind = forgeKind(url);
+    if (kind === "github" || !setting || typeof setting !== "object") return kind;
+    const host = url.split("://")[1].split("/")[0];
+    return setting.host === host && ["gitlab", "gitea", "bitbucket"].includes(setting.kind) ? setting.kind : kind;
+  }
+  // `settings.repository_forge` as RepositoryForgeIn validates it: per field, before the route.
+  function repositoryForgeFields(value) {
+    const K = "settings.repository_forge";
+    if (value === null) return {};
+    if (!value || typeof value !== "object" || Array.isArray(value)) return { [K]: "model_type" };
+    const fields = {};
+    Object.keys(value).filter((k) => k !== "host" && k !== "kind").forEach((k) => { fields[K + "." + k] = "extra_forbidden"; });
+    if (!("host" in value)) fields[K + ".host"] = "missing";
+    else if (typeof value.host !== "string" || !dnsHost(value.host)) fields[K + ".host"] = "not_a_host";
+    else if (value.host === "github.com") fields[K + ".host"] = "github_not_remapped";
+    if (!("kind" in value)) fields[K + ".kind"] = "missing";
+    else if (!["gitlab", "gitea", "bitbucket"].includes(value.kind)) fields[K + ".kind"] = "unknown_forge";
+    return fields;
   }
 
   // The policy fields each preset fills (docs/api.md §6.1); a missing
@@ -4891,6 +4969,8 @@ window.Maity = window.Maity || {};
         else if (!SETUP_CARDS.some(([key]) => key === k)) fields["setup." + k] = "unknown_field";
         else if (typeof given[k] !== "boolean") fields["setup." + k] = "not_a_boolean";
       });
+      // A refused repository URL carries the hub's hint, beside the other fields.
+      if (fields["repository.url"]) repositoryRefused(path, String(body.repository.url || ""), fields);
       if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
       const ktw = provider === "keep-the-why";
       // The four Keep the Why options true unless unticked, under Keep the Why only;
@@ -4965,7 +5045,7 @@ window.Maity = window.Maity || {};
       p[m[2]] = forge ? Object.assign({}, forge) : { available: false, source: null };
       return { [m[2]]: p[m[2]] };
     }],
-    ["PATCH", /^\/projects\/([^/]+)$/, (m, body, path) => {
+    ["PATCH", /^\/projects\/([^/]+)$/, (m, body, path) => wholePatch(m[1], project(m[1], path), () => {
       const p = project(m[1], path);
       // The old boolean alias of memory.provider is no field of the hub (#606).
       if ("keep_the_why" in body) fail(400, "invalid", "the request does not validate", path, { fields: { keep_the_why: "extra_forbidden" } });
@@ -4980,6 +5060,11 @@ window.Maity = window.Maity || {};
       if (sets.language != null && !FIXTURE_LANGUAGES.some((l) => l.tag === sets.language)) {
         fail(400, "invalid", "the request does not validate", path, { fields: { "settings.language": "unknown_language" } });
       }
+      // RepositoryForgeIn (projects.py): each field's refusal, before the route and its humans_only.
+      if ("repository_forge" in sets) {
+        const fields = repositoryForgeFields(sets.repository_forge);
+        if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      }
       const pol = body.policy && typeof body.policy === "object" ? body.policy : {};
       // One caller for every check below: the ?as= member when set, else the signed-in member.
       const who = fixtureAs ? caller(m[1], path).member : Object.assign({ kind: me().member.kind, id: me().member.id }, mineIn(m[1]));
@@ -4989,7 +5074,7 @@ window.Maity = window.Maity || {};
       // projects._refuse_for_agents (routes/projects.py:1857-1876): humans_only for what no agent
       // changes, whatever its role, before any other check.
       if (whoKind !== "human" && ("slug" in body || "rules_markdown" in body || body.state === "archived"
-        || ["language", "why_merge_children", "role_rules", "restricted_access"].some((k) => k in sets)
+        || ["language", "why_merge_children", "repository_forge", "role_rules", "restricted_access"].some((k) => k in sets)
         || PATCH_HUMANS_ONLY_POLICY.some((k) => k in pol))) {
         fail(403, "forbidden", "no agent changes this, whatever its role", path, { reason: "humans_only" });
       }
@@ -5045,6 +5130,11 @@ window.Maity = window.Maity || {};
       if (body.settings && "language" in body.settings) {
         if (!FIXTURE_LANGUAGES.some((l) => l.tag === body.settings.language)) fail(400, "invalid", "unknown language", path);
         p.settings = Object.assign({}, p.settings, { language: body.settings.language });
+      }
+      // §6.1 the forge kind of the own host, checked above; null is the default.
+      if (body.settings && "repository_forge" in body.settings) {
+        const v = body.settings.repository_forge;
+        p.settings = Object.assign({}, p.settings, { repository_forge: v ? { host: v.host, kind: v.kind } : null });
       }
 
       // §6.1, §17.3: the ticker setting, sent whole, by a human with project:admin.
@@ -5119,9 +5209,7 @@ window.Maity = window.Maity || {};
       }
       if ("repository" in body) {
         const url = body.repository ? repositoryUrl(String(body.repository.url || "")) : null;
-        if (body.repository && url === null) {
-          fail(400, "invalid", "the request does not validate", path, { fields: { "repository.url": "not_a_repository_url" } });
-        }
+        if (body.repository && url === null) repositoryRefused(path, String(body.repository.url || ""));
         const same = p.repository && p.repository.url === url;
         // What the repository had, kept by its URL, comes back with it: the
         // export follows the repository, and a new one has not been read yet.
@@ -5243,8 +5331,12 @@ window.Maity = window.Maity || {};
         p.policy = Object.assign({}, p.policy, body.policy);
         if ("keep_the_why" in body.policy) ktwSet.set(p, body.policy.keep_the_why);
       }
+      // `repository.forge` follows the URL and the setting at once (forge.link_kind, §6.1).
+      if (p.repository && p.repository.url && ("repository" in body || "repository_forge" in sets)) {
+        p.repository = Object.assign({}, p.repository, { forge: linkKind(p.repository.url, (p.settings || {}).repository_forge) });
+      }
       return servedProject(m[1], p);
-    }],
+    })],
     // §20.9 the jour fixe: the series with their next slot and rounds, the rounds; members only.
     ["GET", /^\/projects\/([^/]+)\/jour-fixe$/, (m, body, path) => {
       project(m[1], path);

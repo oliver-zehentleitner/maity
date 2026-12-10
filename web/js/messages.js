@@ -43,14 +43,10 @@ window.Maity = window.Maity || {};
     comment: () => M.t("messages.verdict.comment"),
   };
   const CITES_SHOWN = 5;
-  // A commit's page on the project's forge, GitHub and GitLab, whose path
-  // shapes are known; anything else gets no link.
+  // A commit's page on the project's forge (§6.11, js/app.js M.forgePages): GitHub, GitLab,
+  // Gitea and Bitbucket in its two forms; `other` gets no link.
   function commitUrl(repo, head) {
-    const base = repo && M.dom.safeUrl(repo.url) ? String(repo.url).replace(/\.git$/, "").replace(/\/+$/, "") : null;
-    if (!base || !/^[0-9a-f]{40}$/.test(head)) return null;
-    if (repo.forge === "github") return base + "/commit/" + head;
-    if (repo.forge === "gitlab") return base + "/-/commit/" + head;
-    return null;
+    return repo && M.forgePages ? M.forgePages.commit(repo, head) : null;
   }
   function reviewBlock(ctx, r) {
     const head = String(r.head || "");

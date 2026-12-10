@@ -292,7 +292,8 @@ def test_the_migration_fills_the_value_once_from_the_kept_unredacted_events(
     a head new against the card's earlier checkpoint events count, by the instance that made
     them; a redacted event, another message, a human's event and a repeated head count
     nothing; a bridge's counts on the served membership alone. Each card's last non-null head
-    is seeded, its own stored checkpoint's first. Three UPDATE statements whatever the rows."""
+    is seeded, its own stored checkpoint's first. One UPDATE cursor execution per populated
+    table, where one execution can carry many keyed updates."""
     before = _before(engine)
     migrate(engine, before)
     base = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)

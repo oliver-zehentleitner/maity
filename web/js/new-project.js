@@ -183,7 +183,8 @@ window.Maity = window.Maity || {};
     const all = [owner, name, slug, repository, memory, preset];
     const status = M.statusLine();
 
-    const showErrors = (fields) => {
+    // err: the hub's refusal, whose `details.hint` says what to send instead of a repository URL (§6.1).
+    const showErrors = (fields, err) => {
       all.forEach((f) => { f.error.textContent = ""; f.input.removeAttribute("aria-invalid"); });
       setupError.textContent = "";
       pathError.textContent = "";
@@ -191,7 +192,8 @@ window.Maity = window.Maity || {};
       const rest = [];
       Object.keys(fields).forEach((key) => {
         const reason = String(fields[key]);
-        const text = (key === "owner" && reasonWords("owner_" + reason)) || reasonWords(reason) || reason;
+        const text = (key === "owner" && reasonWords("owner_" + reason))
+          || (reason === "not_a_repository_url" && M.repositoryRefusal ? M.repositoryRefusal(err) : null) || reasonWords(reason) || reason;
         if (key === "setup.dashboard_path") {
           pathError.textContent = text;
           pathInput.setAttribute("aria-invalid", "true");
@@ -252,7 +254,7 @@ window.Maity = window.Maity || {};
           submit.disabled = false;
           const fields = M.dom.invalidFields(err);
           if (fields) {
-            const rest = showErrors(fields);
+            const rest = showErrors(fields, err);
             if (rest.length) status.fail(M.t("new_project.not_created"), { message: rest.join("; ") });
             else status.done();
           } else if (err.code === "forbidden" && err.details && err.details.reason === "org_role") {

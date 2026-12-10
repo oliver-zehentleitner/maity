@@ -544,7 +544,10 @@ def test_the_count_reads_the_cards_results_through_their_two_indexes(
 ) -> None:
     """The read is bounded by the card's own results: each query on `event` seeks
     `ix_event_subject` or `ix_event_review_pr`, never scans the project's messages (checked
-    with SQLite's planner on the statements the count runs)."""
+    with SQLite's planner on the statements the count runs). The overview's merges index,
+    which matches this read's `project_id`, `kind` and `subject_type` as well, must not take
+    it: through that one the read walked every task message of the project (hub/context/
+    overview.md)."""
     from sqlalchemy import event as sa_event
 
     card_id = _outsiders_card(owner, make_client, migrated)

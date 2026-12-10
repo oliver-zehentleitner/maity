@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, forge, inbox
+from maity_hub import clock, events, forge, inbox, probe, ticker
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.board import importing
+from maity_hub.config import Settings
 from maity_hub.ids import new_id
 from maity_hub.routes.requests import _filtered
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import count_answer
+from tests.test_probe import READER, REPO, TOKEN, FakeGitHub
 from tests.test_tasks import task
+from tests.test_ticker_merges import enable, merged, project_id
+from tests.test_ticker_merges import github as github  # noqa: F401  (fixture)
 
 REPOSITORY = "https://github.com/oliver-zehentleitner/maity"
 ISSUE = f"{REPOSITORY}/issues/41"
@@ -30,6 +35,7 @@ NO_SETUP = {
     "maity_badge": False,
 }
 ZWSP = "​"
+OVERVIEW = "/projects/maintainer/maity/overview"
 
 
 @pytest.fixture
@@ -177,6 +183,331 @@ def test_the_overview_lists_the_latest_reports_newest_first(
     owner.delete(f"/projects/maintainer/maity/members/{agent.id}")
     again = owner.get("/projects/maintainer/maity/overview").json()["reports"]
     assert again[0]["reported_by"]["handle"] == shown["reported_by"]["handle"]
+
+
+# --- the ticker's merges beside the reports (tsk-f5fw4f4y3pqj) --------------------------------
+
+
+@pytest.fixture
+def settings(settings: Settings, request: pytest.FixtureRequest) -> Settings:
+    """The operator's forge token for the tests that let the probe observe merges."""
+    if "github" in request.fixturenames:
+        return replace(
+            settings, forge_github_token=TOKEN, forge_instance_namespaces=frozenset({"maintainer"})
+        )
+    return settings
+
+
+@pytest.fixture
+def merging(make_client: ClientFactory, migrated: Engine, github: FakeGitHub) -> flow.Human:
+    """A project on the probe's repository with the ticker switched on (§17.4)."""
+    human = flow.human(make_client, migrated)
+    flow.project(human, "maity", repository=REPO, setup=NO_SETUP)
+    enable(human)
+    return human
+
+
+def _announce(github: FakeGitHub, engine: Engine, number: int) -> None:
+    merged(github, number, [{"filename": "hub/a.py", "patch": ""}])
+    assert probe.announce_merges(engine, READER, project_id(engine)) == 1
+
+
+def _report_names(engine: Engine, owner: flow.Human, number: int) -> str:
+    """A card whose latest report names pull request `number`, found by the forge."""
+    card = task(owner)
+    report = {
+        "reported_by": owner.id,
+        "reported_at": clock.rfc3339(clock.now()),
+        "code": True,
+        "pr_status": "found",
+        "pr": {"number": number, "url": f"https://github.com/acme/maity/pull/{number}"},
+    }
+    with engine.begin() as conn:
+        conn.execute(update(t.card).where(t.card.c.id == card["id"]).values(report=report))
+    return str(card["id"])
+
+
+def test_the_overview_lists_the_merges_no_card_report_names(
+    merging: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """One merge the probe observed that no card reports, one a card report names: the first
+    is in `merges`, the second only in `reports` (the owner's ruling of 2026-12-09)."""
+    _announce(github, migrated, 7)
+    card = _report_names(migrated, merging, 8)
+    _announce(github, migrated, 8)
+    body = merging.get("/projects/maintainer/maity/overview").json()
+    assert [r["task"]["id"] for r in body["reports"]] == [card]
+    assert body["reports"][0]["pr"]["number"] == 8
+    [merge] = body["merges"]
+    listed = merging.get("/projects/maintainer/maity/ticker?type=merge").json()["items"]
+    assert [i["subject"]["id"] for i in listed] == ["8", "7"]
+    assert merge == listed[1]  # the listing's form, as the ticker serves it (§17.9)
+    assert merge["subject"] == {"type": "pull_request", "id": "7"}
+    assert merge["url"] == "https://github.com/acme/maity/pull/7"
+
+
+def test_the_merges_are_newest_first_under_the_reports_limit(
+    merging: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    for number in (11, 12, 13):
+        _announce(github, migrated, number)
+    _report_names(migrated, merging, 12)
+    merges = merging.get("/projects/maintainer/maity/overview").json()["merges"]
+    assert [m["subject"]["id"] for m in merges] == ["13", "11"]
+    # The limit counts what is listed, after the reported one is left out.
+    one = merging.get("/projects/maintainer/maity/overview?limit=1").json()
+    assert [m["subject"]["id"] for m in one["merges"]] == ["13"]
+    assert len(one["reports"]) == 1
+    # Only the reports listed count: one pushed out of `reports` by the limit leaves its
+    # merge in `merges`.
+    _report_names(migrated, merging, 98)
+    _report_names(migrated, merging, 99)
+    shown = merging.get("/projects/maintainer/maity/overview?limit=2").json()
+    assert [r["pr"]["number"] for r in shown["reports"]] == [99, 98]
+    assert [m["subject"]["id"] for m in shown["merges"]] == ["13", "12"]
+    three = merging.get("/projects/maintainer/maity/overview?limit=3").json()
+    assert [r["pr"]["number"] for r in three["reports"]] == [99, 98, 12]
+    assert [m["subject"]["id"] for m in three["merges"]] == ["13", "11"]
+
+
+def test_a_reader_who_may_not_read_a_merge_item_does_not_get_it_in_merges(
+    merging: flow.Human,
+    github: FakeGitHub,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """Who reads which item is the ticker's rule (§17.5, §8.2): an agent released from
+    isolation reads no event of its hidden window (§6.2), so its overview lists no merge
+    written then; a member beside it does."""
+    member = flow.agent(make_client, merging)
+    released = flow.agent(make_client, merging)
+    _announce(github, migrated, 21)
+    [item] = member.get("/projects/maintainer/maity/ticker").json()["items"]
+    window = [{"from_seq": item["seq"], "to_seq": item["seq"]}]
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == released.id)
+            .values(isolation_windows=window)
+        )
+    assert [m["subject"]["id"] for m in member.get(OVERVIEW).json()["merges"]] == ["21"]
+    assert released.get("/projects/maintainer/maity/ticker").json()["items"] == []
+    answer = released.get(OVERVIEW)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["merges"] == []
+
+
+def test_without_the_ticker_the_merges_are_empty(owner: flow.Human) -> None:
+    """The ticker is off by default (§17.11): no merge item, `merges` is there and empty."""
+    assert owner.get(OVERVIEW).json()["merges"] == []
+
+
+def _merge_ids(answer: Any) -> list[str]:
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    return [m["subject"]["id"] for m in body.get("merges", body.get("items"))]
+
+
+def test_a_merge_stays_listed_after_the_ticker_is_switched_off(
+    merging: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """§6.11: an item written while the ticker was enabled stays listed after it is switched
+    off, as in the listing."""
+    _announce(github, migrated, 31)
+    off = merging.patch("/projects/maintainer/maity", {"settings": {"ticker": {"enabled": False}}})
+    assert off.status_code == 200, off.text
+    listed = merging.get("/projects/maintainer/maity/ticker?type=merge")
+    assert _merge_ids(merging.get(OVERVIEW)) == _merge_ids(listed) == ["31"]
+
+
+def test_a_redacted_merge_is_not_in_merges(
+    merging: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """A redacted merge item is a tombstone, no merge: `…/ticker?type=merge` does not list it,
+    and neither does the overview (§17.5, §8.5)."""
+    _announce(github, migrated, 41)
+    _announce(github, migrated, 42)
+    [newest, _] = merging.get("/projects/maintainer/maity/ticker?type=merge").json()["items"]
+    redacted = merging.post(
+        f"/projects/maintainer/maity/events/{newest['seq']}/redact", {"reason": "x"}
+    )
+    assert redacted.status_code == 200, redacted.text
+    listed = merging.get("/projects/maintainer/maity/ticker?type=merge")
+    assert _merge_ids(merging.get(OVERVIEW)) == _merge_ids(listed) == ["41"]
+
+
+def test_a_bridges_read_for_an_agent_hides_the_bridges_own_window(
+    merging: flow.Human, github: FakeGitHub, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A bridge reading for an agent (`Maity-For`, §2.3) is held to its own hidden windows
+    beside the agent's (§6.2): a merge in the bridge's window is not in the overview it reads
+    for the agent, as the ticker's listing does not list it; the agent itself reads it."""
+    project = project_id(migrated)
+    served = factory.agent(migrated, project, merging.id, "coder", instance="wk2e")
+    bridge = factory.agent(migrated, project, merging.id, "coder", instance="brg1")
+    made = merging.post(
+        f"/projects/maintainer/maity/members/{served.agent_id}/bridges",
+        {"bridge": bridge.agent_id, "purpose": "git for the designer"},
+    )
+    assert made.status_code == 201, made.text
+    _announce(github, migrated, 51)
+    [item] = merging.get("/projects/maintainer/maity/ticker?type=merge").json()["items"]
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == bridge.agent_id)
+            .values(isolation_windows=[{"from_seq": item["seq"], "to_seq": item["seq"]}])
+        )
+    client = make_client()
+
+    def get(who: factory.Agent, path: str, served_id: str | None = None) -> Any:
+        headers = {"Authorization": f"Bearer {who.value}"}
+        if served_id is not None:
+            headers["Maity-For"] = served_id
+        return client.get(f"/api/v1{path}", headers=headers)
+
+    listing = "/projects/maintainer/maity/ticker?type=merge"
+    assert _merge_ids(get(served, OVERVIEW)) == _merge_ids(get(served, listing)) == ["51"]
+    carried = get(bridge, OVERVIEW, served.agent_id)
+    assert _merge_ids(carried) == _merge_ids(get(bridge, listing, served.agent_id)) == []
+
+
+def _seed_ticker(engine: Engine, request_ids: list[str], count: int) -> None:
+    """`count` ticker items that are no merge, newer than every merge: two in three are
+    decisions on `request_ids` (whose reader rule reads the requests), the rest notes."""
+    project = project_id(engine)
+    with events.transaction(engine) as conn:
+        for i in range(count):
+            request_id = request_ids[i % len(request_ids)]
+            decision = i % 3 != 2
+            ticker.write(
+                conn,
+                project,
+                kind="decision" if decision else "note",
+                text=f"item {i}",
+                url=None,
+                audience=ticker.Audience(),
+                origin="hub",
+                subject=("request", request_id) if decision else None,
+                broadcast=not decision,
+                facts=(
+                    {"request": {"id": request_id, "class": "decision", "task_id": None}}
+                    if decision
+                    else None
+                ),
+            )
+
+
+MERGES_INDEX = "ix_event_project_kind_subject_seq"
+
+
+def _merges_read(engine: Engine, call: Any) -> tuple[str, Any]:
+    """The statement and parameters of the overview's merges read while `call` runs."""
+    from sqlalchemy import event as sa_event
+
+    seen: list[tuple[str, Any]] = []
+
+    def capture(_conn: Any, _cursor: Any, statement: str, params: Any, *_: Any) -> None:
+        if "FROM event" in statement and "event.subject_type =" in statement:
+            seen.append((statement, params))
+
+    sa_event.listen(engine, "before_cursor_execute", capture)
+    try:
+        call()
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", capture)
+    [read] = seen
+    return read
+
+
+def _steps(engine: Engine, statement: str, params: Any) -> int:
+    """The SQLite VM steps the statement takes to its last row (a progress handler called on
+    every instruction): the work inside the query, which a statement count does not see. A
+    first run on a pooled connection can take one-time steps of its own (about 50 here), so
+    the run counted is the second."""
+    steps = 0
+
+    def step() -> int:
+        nonlocal steps
+        steps += 1
+        return 0
+
+    with engine.connect() as conn:
+        raw: Any = conn.connection.dbapi_connection
+        raw.execute(statement, params).fetchall()
+        raw.set_progress_handler(step, 1)
+        try:
+            raw.execute(statement, params).fetchall()
+        finally:
+            raw.set_progress_handler(None, 1)
+    return steps
+
+
+def test_a_long_ticker_without_merges_changes_neither_the_merges_nor_the_work(
+    merging: flow.Human, github: FakeGitHub, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The merges are read with a merge-only query (§6.11 "never every row in full"): more
+    than two of the listing's 200-row batches of other items, decisions on requests among
+    them, newer than the only two merges, change neither the answer nor its statements, for
+    the owner and for an agent, within the load test's bound. Nor the work inside the query:
+    it seeks `ix_event_project_kind_subject_seq` to the pull request items in seq order, so
+    SQLite's VM steps stay flat (they grew about 25-fold when it walked
+    `ix_event_project_kind_seq`); PostgreSQL and MariaDB check that the index is there."""
+    from sqlalchemy import inspect
+
+    from tests.test_load_overview import STATEMENTS_MAX
+
+    if migrated.dialect.name != "sqlite":
+        assert MERGES_INDEX in {i["name"] for i in inspect(migrated).get_indexes("event")}
+
+    agent = flow.agent(make_client, merging)
+    asked = []
+    for i in range(3):
+        made = agent.post(
+            "/projects/maintainer/maity/requests",
+            {"class": "decision", "title": f"Which {i}?", "to": "owner"},
+        )
+        assert made.status_code == 201, made.text
+        asked.append(made.json()["id"])
+    _announce(github, migrated, 61)
+    _announce(github, migrated, 62)
+
+    def read(who: Any) -> tuple[int, list[str]]:
+        seen, answer = count_answer(migrated, lambda: who.get(OVERVIEW), False)
+        return seen, _merge_ids(answer)
+
+    callers: dict[str, Any] = {"owner": merging, "agent": agent}
+    for who in callers.values():
+        assert who.get(OVERVIEW).status_code == 200  # a first read's one-time writes
+    sqlite = migrated.dialect.name == "sqlite"
+
+    def work(who: Any) -> tuple[str, int]:
+        """The merges read's statement and, on SQLite, its VM steps."""
+        statement, params = _merges_read(migrated, lambda: who.get(OVERVIEW))
+        return statement, _steps(migrated, statement, params) if sqlite else 0
+
+    before = {name: read(who) for name, who in callers.items()}
+    worked = {name: work(who) for name, who in callers.items()}
+    _seed_ticker(migrated, asked, 450)
+    after = {name: read(who) for name, who in callers.items()}
+    assert after == before
+    assert all(merges == ["62", "61"] for _, merges in after.values()), after
+    assert all(seen <= STATEMENTS_MAX for seen, _ in after.values()), after
+    if not sqlite:
+        return  # the plan and the steps are asked of SQLite; the index is checked above
+    for name, who in callers.items():
+        statement, params = _merges_read(migrated, lambda w=who: w.get(OVERVIEW))
+        assert statement == worked[name][0]
+        with migrated.connect() as conn:
+            plan = [
+                str(r[-1]) for r in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", params)
+            ]
+        assert any(
+            f"{MERGES_INDEX} (project_id=? AND kind=? AND subject_type=?)" in line for line in plan
+        ), plan
+        assert not any("TEMP B-TREE" in line for line in plan), plan
+        steps = (worked[name][1], _steps(migrated, statement, params))
+        assert steps[1] <= steps[0] + 20, (name, steps)
 
 
 # --- the overview against the listing's own rule (tsk-ybc2ma72dzvq) ---------------------------
