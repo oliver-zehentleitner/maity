@@ -478,13 +478,32 @@ def on_request_answered(
     )
 
 
+@dataclass(frozen=True)
+class ReleaseFacts:
+    version: str
+    key: str
+    facts: dict[str, Any]
+
+
+def release_facts(card: Any) -> ReleaseFacts:
+    """A release item's version, dedupe key and facts, from its card: the one place both the
+    manual post and `on_release_done` take them from, so the two keep deduplicating each
+    other (§17.7). `release_data`'s version first, then `release_version`, else empty."""
+    version = (card.release_data or {}).get("version") or card.release_version or ""
+    return ReleaseFacts(
+        version=version,
+        key=f"release:{version}",
+        facts={"release": {"task_id": card.id, "version": version}, "tasks": [card.id]},
+    )
+
+
 def on_release_done(
     conn: Connection, project: Any, card: Any, actor: events.Actor | None, by: str | None
 ) -> None:
     """A release card moved to `done` (§17.2): every active member; nothing while off."""
     if not settings(project)["enabled"] or card.kind != "release":
         return
-    version = (card.release_data or {}).get("version") or card.release_version or ""
+    release = release_facts(card)
     people = members(conn, project.id)
     audience = Audience()
     for m in people:
@@ -494,15 +513,15 @@ def on_release_done(
         conn,
         project.id,
         kind="release",
-        text=f"Released {version}: {card.title}",
+        text=f"Released {release.version}: {card.title}",
         url=None,
         audience=audience,
         origin="hub",
         actor=actor,
         actor_principal=by,
         subject=("task", card.id),
-        dedupe_key=f"release:{version}",
-        facts={"release": {"task_id": card.id, "version": version}, "tasks": [card.id]},
+        dedupe_key=release.key,
+        facts=release.facts,
         people=people,
     )
 
