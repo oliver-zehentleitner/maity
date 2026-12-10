@@ -925,6 +925,12 @@ membership = Table(
     # with the row (`events.newest_seq`), so no read looks for it in the event log.
     Column("joined_seq", BIG_ID, nullable=False),
     Column("last_seen_at", UtcDateTime),
+    # The agent's last delivery in this project (§6.2, "Last delivered"): the latest of all
+    # its instances', a bridge's for it included, when and which `kind`; both null while the
+    # hub has none on record. Written in place by `delivered.record`, never read back from
+    # the events but by the migration that added it.
+    Column("last_delivered_at", UtcDateTime),
+    Column("last_delivered_kind", String(16)),
     Column("removed_at", UtcDateTime),
     # True while the membership exists, NULL once removed: a removed member
     # keeps its row (§6.2) and can join the project again.
@@ -1256,6 +1262,10 @@ instance_attachment = Table(
     Column("paused_since", UtcDateTime),
     Column("paused_by", String(ID)),
     Column("paused_line", Boolean, nullable=False, server_default=false()),
+    # This instance's last delivery in this project (§6.2, "Last delivered"), as the
+    # membership's is stored; never on the credential, which every project shares.
+    Column("last_delivered_at", UtcDateTime),
+    Column("last_delivered_kind", String(16)),
     # The database form of `instance_id_taken` within a membership (§6.17).
     UniqueConstraint(
         "membership_id", "instance", name="uq_instance_attachment_membership_instance"
@@ -1734,6 +1744,10 @@ card = Table(
     # and a renewed lease, a new value, counts again.
     Column("lease_expiry_reported", UtcDateTime),
     Column("checkpoint", JSON_VALUE),
+    # The `head` of the card's last checkpoint that had one (§6.2, "Last delivered"): a
+    # checkpoint counts as a delivery only with a head other than this. `checkpoint` above
+    # is overwritten by a checkpoint without a head, so it cannot hold it; shown in no view.
+    Column("checkpoint_head", String(64)),
     # No foreign key: request.task_id points back here.
     Column("blocked_by_request", String(ID)),
     # The hub opened it for an adopted jour fixe proposal: `{round_id, proposal_id}` (§20.6).
