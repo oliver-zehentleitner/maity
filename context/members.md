@@ -1913,7 +1913,7 @@ explicit choice (Q27), which this interim does not offer.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); contract draft `docs/api.md` §6.34, with §6.1 (the five `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`)
+**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); contract draft `docs/api.md` §6.35, with §6.1 (the five `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`)
 **Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, or the requirement is built and declared models turn out to differ from the profiles' vendors often
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
@@ -1959,7 +1959,7 @@ minimum from the project's own members and a maximum from outside
 agents, and outside agents may review by an opt-in that is off by
 default. On 2026-12-09 the owner added the self-declared model and
 adopted as proposed the lead's proposals in its go and the draft's own
-choices, all seventeen listed in §6.34 under "Decided (2026-12-09)",
+choices, all seventeen listed in §6.35 under "Decided (2026-12-09)",
 among them: that it gates no card either; per project and not per base
 branch; a human's approval with the vendor `human`; the author as the
 card's holder at the report and the author's vendor excluded; a
