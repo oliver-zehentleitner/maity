@@ -247,16 +247,21 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
     )
     # Two reads, each on its own index, merged by seq: tied to the card (`ix_event_subject`,
     # its type named so the index is sought) and named by its pull request alone
-    # (`ix_event_review_pr`). One `OR` would leave neither index usable.
+    # (`ix_event_review_pr`). One `OR` would leave neither index usable. The second does not
+    # name `subject_id IS NULL`: with SQLite's statistics that term let the planner skip-scan
+    # `ix_event_subject` through every message of the project, since `review_pr` is null on
+    # nearly all rows and its average looks large. The rows tied to a card are left out below.
     rows = list(
         conn.execute(
             select(*columns).where(*results, e.subject_type == "task", e.subject_id == card.id)
         ).all()
     )
     if pr is not None:
-        rows += conn.execute(
-            select(*columns).where(*results, e.review_pr == pr, e.subject_id.is_(None))
-        ).all()
+        rows += [
+            row
+            for row in conn.execute(select(*columns).where(*results, e.review_pr == pr)).all()
+            if row.subject_id is None
+        ]
     rows.sort(key=lambda row: int(row.seq))
     # Every row named by its pull request alone names `pr` (the second read): whether `#pr` is
     # this card's is one answer for all of them, asked only when there is such a row. The

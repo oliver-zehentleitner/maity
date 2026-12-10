@@ -419,37 +419,59 @@ one pragma.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** review of #2580 (card tsk-f5fw4f4y3pqj), measured in VM steps on SQLite 3.46; card tsk-0y9zaq7ezqye
+**Source:** review of #2580 (card tsk-f5fw4f4y3pqj), measured in VM steps on SQLite 3.46; card tsk-0y9zaq7ezqye; review of #2589 (the sample's skew and the skip-scan of the pull request read)
 **Revisit when:** a SQLite hub's `maity-hub migrate` takes noticeably longer on its log, a SQLite read picks an index that statistics do not explain, or a hub runs from a database that is never migrated after it has grown
 
-`db.migrate` ends, on SQLite, with `PRAGMA analysis_limit=1000` and `ANALYZE`
-(`db.collect_statistics`), also when the database was at its revision already. A failure is
-logged and does not fail the migrate. PostgreSQL and MariaDB are left to their own statistics.
+`db.migrate` ends, on SQLite, with `ANALYZE`, read in full (`db.collect_statistics`), also when the
+database was at its revision already. The connection's own `analysis_limit` is read first, set to
+0 for the analysis and put back as it was in a `finally` (a connection that cannot put it back is
+dropped from the pool); a limit another part of the process set therefore neither samples this
+analysis nor is lost to the next user. A failure of any kind that SQLAlchemy raises, a
+`DatabaseError` included, is logged and does not fail the migrate. PostgreSQL and MariaDB are left
+to their own statistics.
 
 **Reason:** without a `sqlite_stat1` row SQLite rates an index by its leading equality columns
 alone. A later, wider index on `event` (`ix_event_project_kind_subject_seq`: project, kind,
 subject type, seq, subject id) has more of them than `ix_event_subject` (project, subject type,
-subject id, seq), so three reads that name a kind and `subject_id IN (...)` went to it and walked
+subject id, seq), so reads that name a kind and `subject_id IN (...)` went to it and walked
 every event of the kind: `swarm._durations` 147-659 → 14,092-22,350 steps at 500 closed cards,
 `export._withdrawn_by` 100 → 3,042 at 300 withdrawn requests, the jour fixe's `_redaction_line`
 23 → 817. With statistics the planner counts rows per equality and takes the subject index again.
 Every release runs `maity-hub migrate`, so the statistics are renewed when the schema changes,
-which is when a new index is likely to tip a plan. The limit samples the first 1000 entries of an
-index: the choice needs its shape, not exact counts, and a log of two million rows takes 0.07 s
-to analyse that way, 1.2 s in full, under the write lock. No query changed.
+which is when a new index is likely to tip a plan.
 
+- **The analysis is not sampled.** `PRAGMA analysis_limit=1000` reads the first thousand entries
+  of each project in an index, and in `ix_event_subject` those are the messages with no subject
+  (null sorts first): any project with a thousand of them was rated by them alone, and the reads
+  stayed on the wide index, or moved to it from `ix_event_subject` where they had been right
+  without statistics (card results 129 → 306 steps, `probe._last_observed` 155 → 22,629,
+  the redaction's creation lookup 74 → 4,325, on 23,000 events with 2,000 such messages). Read in
+  full, the same reads take 4,346 (durations), 985 (withdrawn), 96, 95, 167 and 185 steps. A full
+  analysis of 2 million events (512 MB, four projects, half of them messages) took 1.3 s under the
+  write lock, against 0.12 s sampled.
+- **A statistic of `review_pr` is skewed the same way.** The column is null on nearly every row,
+  so with statistics the average rows per pull request looks large, and the read of the results
+  named by their pull request alone (`own_approvals._review_approvers`) was skip-scanned through
+  `ix_event_subject` for its `subject_id IS NULL` (74 → 18,374 steps at 2,000 messages without a
+  subject). It no longer names that term in SQL and drops the rows tied to a card in Python
+  (75 steps); the rows that match `review_pr` are few.
 - **A running hub keeps its old plans.** A connection that has the schema loaded does not see
-  statistics taken by another; they apply to connections opened after `migrate`. The hub is
-  restarted after an upgrade, and the pool recycles its connections after 30 minutes.
+  statistics taken by another. A SQLite engine does not recycle its connections (`pool_recycle`
+  is set for the other engines only), so the hub is restarted after an upgrade, as it is for the
+  new schema; a hub not restarted keeps its plans until it is.
 - **A database that starts empty has none** until its next migrate: `ANALYZE` writes no row for
   an empty table. The plans only differ once a log has grown, and a release comes by then.
 
 **Rejected alternatives:**
-- `PRAGMA optimize` at hub start: it analyses what the connection's own queries used, so what it
-  does depends on the statements run before it, and it needs the same restart to apply. The
-  migrate is one fixed moment that the operator already runs.
-- Hints in the three statements (`INDEXED BY`, `+` on a column): SQLite-only syntax in code that
+- `PRAGMA analysis_limit`: see the first point. A larger limit only moves the cliff.
+- `PRAGMA optimize` (at hub start or after migrate): on a database without statistics it analyses
+  the same tables in full and gave the same rows as `ANALYZE` here, with the same skip-scan; later it
+  skips what it judges unchanged, so what it does depends on the statements run before it.
+  The migrate is one fixed moment that the operator already runs.
+- Hints in the statements (`INDEXED BY`, `+` on a column): SQLite-only syntax in code that
   serves three engines, repeated at every read that will meet the next wide index.
+- A partial index on `review_pr IS NOT NULL`, to make its statistics honest: a migration and an
+  index MariaDB cannot have, for one read the statement above settles.
 - Dropping the wide index on SQLite: it serves the reads that name a kind and a subject type, and
   the other engines need it.
 

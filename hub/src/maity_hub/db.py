@@ -40,7 +40,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.dialects import postgresql, sqlite
-from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlalchemy.util import await_only
@@ -537,30 +537,44 @@ MIGRATE_PAUSE = 1.0
 MIGRATE_AGAIN = {"40P01", "55P03"}
 
 
-# How many entries of an index ANALYZE reads on SQLite: it samples, so a log of millions of
-# rows is not read whole under the write lock; the planner needs the shape of an index, not an
-# exact count (hub/context/persistence.md).
-ANALYSIS_LIMIT = 1000
-
-
 def collect_statistics(engine: Engine) -> None:
-    """On SQLite, the planner's statistics (`ANALYZE`), taken after the schema is at its revision.
+    """On SQLite, the planner's statistics (`ANALYZE`, read in full), taken after the schema is at
+    its revision.
 
     Without them SQLite rates an index by its leading equality columns alone, so a wider index
     added later wins reads that the narrower one served better. With them the choice follows
     how many rows an equality matches. A failure only costs the planner its statistics and is
-    logged; the schema is migrated either way. Other engines keep their own statistics."""
+    logged, whatever SQLAlchemy raises; the schema is migrated either way. Other engines keep
+    their own statistics.
+
+    The analysis is not sampled: a sample takes the first entries of each project in an index,
+    and in `ix_event_subject` those are the messages that have no subject, so a project with a
+    thousand of them was rated by them alone (hub/context/persistence.md). The connection's own
+    `analysis_limit` is read first, set to 0 (no limit) for the analysis, and put back as it was."""
     if engine.dialect.name != "sqlite":
         return
     try:
         with engine.begin() as conn:
-            conn.exec_driver_sql(f"PRAGMA analysis_limit={ANALYSIS_LIMIT}")
+            before = conn.exec_driver_sql("PRAGMA analysis_limit").scalar()
+            conn.exec_driver_sql("PRAGMA analysis_limit=0")
             try:
                 conn.exec_driver_sql("ANALYZE")
             finally:
-                conn.exec_driver_sql("PRAGMA analysis_limit=0")  # the pooled connection's own
-    except OperationalError as error:
+                if before is not None:  # a SQLite before 3.32 has no such pragma and says nothing
+                    _restore_analysis_limit(conn, int(before))
+    except SQLAlchemyError as error:
         log.warning("analyze after migrate failed: %s", error)
+
+
+def _restore_analysis_limit(conn: Connection, limit: int) -> None:
+    """The connection's `analysis_limit` as it was: the pooled connection goes back to its next
+    user with it. A failure is logged; the connection is then dropped from the pool, so no
+    later checkout meets the limit this analysis set."""
+    try:
+        conn.exec_driver_sql(f"PRAGMA analysis_limit={limit}")
+    except SQLAlchemyError as error:
+        log.warning("analysis_limit not restored, the connection is dropped: %s", error)
+        conn.invalidate()
 
 
 def migrate(
