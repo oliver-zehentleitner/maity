@@ -42,7 +42,10 @@ from sqlalchemy import (
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.pool import NullPool
+from sqlalchemy.sql.expression import Alias
+from sqlalchemy.sql.util import ClauseAdapter
 from sqlalchemy.util import await_only
 
 from maity_hub.errors import connection_cause
@@ -535,6 +538,47 @@ MIGRATE_LOCK_TIMEOUT = 5.0
 MIGRATE_ATTEMPTS = 5
 MIGRATE_PAUSE = 1.0
 MIGRATE_AGAIN = {"40P01", "55P03"}
+
+
+class _IndexedTable(Alias):
+    """A table as the one FROM of a statement, with the index SQLite must use for it (`INDEXED BY`);
+    on every other engine it renders as the plain table. Built by `indexed_by`."""
+
+    inherit_cache = False  # the index is no part of the cache key: such a statement is not cached
+    index: str
+
+    @classmethod
+    def of(cls, table: Table, index: str) -> _IndexedTable:
+        built = cls.__new__(cls)
+        built._init(table, name=table.name)
+        built.index = index
+        return built
+
+
+@compiles(_IndexedTable)
+def _plain_table(element: _IndexedTable, compiler: Any, **kw: Any) -> Any:
+    return compiler.process(element.element, **kw)
+
+
+@compiles(_IndexedTable, "sqlite")
+def _sqlite_indexed_table(element: _IndexedTable, compiler: Any, **kw: Any) -> Any:
+    return (
+        compiler.process(element.element, **kw)
+        + " INDEXED BY "
+        + compiler.preparer.quote(element.index)
+    )
+
+
+def indexed_by(statement: Any, table: Table, index: str) -> Any:
+    """`statement` with SQLite told to read `table` through `index` (`FROM table INDEXED BY index`),
+    and the same statement on every other engine, which keeps choosing for itself.
+
+    For a read whose rows the index bounds by a column that is null on most rows: from SQLite's
+    statistics such an index looks as wide as the table's average, and a plan that scans the
+    project's rows by kind then looks cheaper than the few rows the key names
+    (hub/context/persistence.md). The index must exist, or SQLite refuses the statement; the
+    result is the same rows."""
+    return ClauseAdapter(_IndexedTable.of(table, index)).traverse(statement)
 
 
 def collect_statistics(engine: Engine) -> None:

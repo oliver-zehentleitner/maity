@@ -449,12 +449,21 @@ which is when a new index is likely to tip a plan.
   full, the same reads take 4,346 (durations), 985 (withdrawn), 96, 95, 167 and 185 steps. A full
   analysis of 2 million events (512 MB, four projects, half of them messages) took 1.3 s under the
   write lock, against 0.12 s sampled.
-- **A statistic of `review_pr` is skewed the same way.** The column is null on nearly every row,
-  so with statistics the average rows per pull request looks large, and the read of the results
-  named by their pull request alone (`own_approvals._review_approvers`) was skip-scanned through
-  `ix_event_subject` for its `subject_id IS NULL` (74 → 18,374 steps at 2,000 messages without a
-  subject). It no longer names that term in SQL and drops the rows tied to a card in Python
-  (75 steps); the rows that match `review_pr` are few.
+- **A statistic of `review_pr` is skewed the same way, and the read by it is told its index.**
+  The column is null on nearly every row, so with statistics the average rows per pull request is
+  the table's rows over the number of distinct pull requests plus one, and looks large. The read
+  of the results named by their pull request alone (`own_approvals._review_approvers`) was
+  skip-scanned through `ix_event_subject` for its `subject_id IS NULL` (74 → 18,374 steps at
+  2,000 messages without a subject); it no longer names that term in SQL and drops the rows
+  tied to a card in Python. That alone was not enough while the project had few distinct pull
+  requests: the planner then rated the project's messages by kind (`ix_event_project_kind_seq`)
+  cheaper than the pull request's own rows, 10,608 steps at seven pull requests and 50,632 at
+  two with 10,000 more messages, against 52 and 149 on `ix_event_review_pr`. The read is
+  built with `db.indexed_by`: on SQLite it renders `FROM event INDEXED BY ix_event_review_pr`, on
+  the other engines the plain table, the same statement and rows. `INDEXED BY` makes SQLite fail
+  when the index is missing; it exists from the revision that added `review_pr`, which the read
+  needs anyway. The plan test runs it with 20, 7 and 2 distinct pull requests and up to 11,500
+  messages without a subject, and the other reads of the test keep their index in each.
 - **A running hub keeps its old plans.** A connection that has the schema loaded does not see
   statistics taken by another. A SQLite engine does not recycle its connections (`pool_recycle`
   is set for the other engines only), so the hub is restarted after an upgrade, as it is for the
@@ -464,12 +473,18 @@ which is when a new index is likely to tip a plan.
 
 **Rejected alternatives:**
 - `PRAGMA analysis_limit`: see the first point. A larger limit only moves the cliff.
-- `PRAGMA optimize` (at hub start or after migrate): on a database without statistics it analyses
-  the same tables in full and gave the same rows as `ANALYZE` here, with the same skip-scan; later it
-  skips what it judges unchanged, so what it does depends on the statements run before it.
-  The migrate is one fixed moment that the operator already runs.
-- Hints in the statements (`INDEXED BY`, `+` on a column): SQLite-only syntax in code that
-  serves three engines, repeated at every read that will meet the next wide index.
+- `PRAGMA optimize` (at hub start or after migrate): on the seeded log of this entry's
+  measurements, without statistics, it wrote the same rows as `ANALYZE` and had the same
+  skip-scan; on another table it may write other values, and it skips what it judges unchanged
+  later, so what it does depends on the statements run before it. The migrate is one fixed
+  moment that the operator already runs.
+- Hints in the three reads by subject (`INDEXED BY`, `+` on a column): SQLite-only syntax,
+  repeated at every read that will meet the next wide index; statistics settle those. The one
+  read whose statistic cannot be right, since `review_pr` is null on most rows, has the hint.
+- Editing `sqlite_stat1` by hand for `ix_event_review_pr` after the analysis: undone by the next
+  `ANALYZE` anyone runs, and invisible in the read that depends on it.
+- Dropping `project_id` and `kind` from the read, to leave the pull request's index the only
+  one with a usable term: moves the project's boundary of the approval path into Python.
 - A partial index on `review_pr IS NOT NULL`, to make its statistics honest: a migration and an
   index MariaDB cannot have, for one read the statement above settles.
 - Dropping the wide index on SQLite: it serves the reads that name a kind and a subject type, and

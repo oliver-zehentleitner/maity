@@ -18,6 +18,7 @@ from sqlalchemy import Connection, case, select
 
 from maity_hub import agent_owners, cards, policy, scopes
 from maity_hub import tables as t
+from maity_hub.db import indexed_by
 from maity_hub.errors import ApiError
 
 REASON = "own_approvals"
@@ -251,6 +252,9 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
     # name `subject_id IS NULL`: with SQLite's statistics that term let the planner skip-scan
     # `ix_event_subject` through every message of the project, since `review_pr` is null on
     # nearly all rows and its average looks large. The rows tied to a card are left out below.
+    # For the same reason SQLite is told to read it through `ix_event_review_pr` (`indexed_by`):
+    # with few distinct pull requests that average also made the planner prefer every message
+    # of the project by kind. The rows are the same on every engine.
     rows = list(
         conn.execute(
             select(*columns).where(*results, e.subject_type == "task", e.subject_id == card.id)
@@ -259,7 +263,13 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
     if pr is not None:
         rows += [
             row
-            for row in conn.execute(select(*columns).where(*results, e.review_pr == pr)).all()
+            for row in conn.execute(
+                indexed_by(
+                    select(*columns).where(*results, e.review_pr == pr),
+                    t.event,
+                    "ix_event_review_pr",
+                )
+            ).all()
             if row.subject_id is None
         ]
     rows.sort(key=lambda row: int(row.seq))
