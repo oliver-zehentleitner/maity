@@ -10,3 +10,6 @@
   first sleeping the 2 s fallback on PostgreSQL or the poll elsewhere, and also when its
   registration used up its whole budget, where it answered the opening body as an ordinary
   timeout (reviews of #2581).
+- hub: a device-code long-poll decides `superseded` once, after its loop: a wait that a newer
+  one of its key replaced while it read the status answers `superseded` even when that read found
+  the status unchanged after its budget was up (Codex closure of #2581).

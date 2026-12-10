@@ -98,23 +98,23 @@ async def _hold(
     hold = await wakeups.held(engine, "device", wait_key=key, ring_key=key, poll=POLL)
     current = first
     try:
-        # Checked before the loop: the registration above takes a pooled connection, and when it
-        # uses up the budget the loop does not run. A superseded wait answers superseded whether
-        # or not its time is up, and is not woken to end a pause.
-        if hold.superseded:
-            return {**current, "superseded": True}
         # A stopping hub answers with what it has; the client simply waits again (§8.3).
         while time.monotonic() < deadline and not longpoll.stopping.is_set():
-            # Before every pause, not only the first: a wait superseded while it read is not
-            # woken either.
+            # Before every pause: a wait that was superseded is not woken to end a pause, and a
+            # superseded wait does not sleep (the fallback, 2 s on PostgreSQL, or the poll).
             if hold.superseded:
-                return {**current, "superseded": True}
+                break
             await hold.pause(deadline - time.monotonic())
-            if hold.superseded:
-                return {**current, "superseded": True}
             current = await run_in_threadpool(read)
             if current["status"] != first["status"]:
                 break
+        # The one place a held wait answers superseded, however the loop ended: after the
+        # registration (which can use up the budget, so the loop does not run), after a pause,
+        # after the read (a replacement can register during it), at the deadline, when the hub
+        # stops. A superseded wait answers superseded even when its read found the status
+        # changed: the wait that took over owns what came in (§8.3), as the events waits do.
+        if hold.superseded:
+            return {**current, "superseded": True}
         return current
     finally:
         hold.close()

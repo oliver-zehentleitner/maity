@@ -213,3 +213,41 @@ def test_a_device_code_wait_superseded_during_its_registration_answers_supersede
 
     answer = asyncio.run(run())
     assert answer.get("superseded") is True, answer
+
+
+@pytest.mark.parametrize("key", ["code:s", "pending:p"])
+def test_a_device_code_wait_superseded_during_its_last_read_answers_superseded(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    """A newer wait of the key registers while this one reads the status, and the read finds the
+    status unchanged after the budget of 6 s is up: the loop ends, and the answer is still
+    `superseded`, not the opening body of an ordinary timeout. The creator's wait (`code:`) and
+    the pending cookie's (`pending:`) share the helper."""
+    from maity_hub.routes import device_codes
+
+    clock = _RouteClock()
+    monkeypatch.setattr(device_codes, "time", clock)
+    holds: list[Any] = []
+    original = wakeups.held
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        hold = await original(*args, **kwargs)
+        holds.append(hold)
+        return hold
+
+    monkeypatch.setattr(wakeups, "held", held)
+    reads = [0]
+
+    def read() -> dict[str, Any]:
+        reads[0] += 1
+        if reads[0] > 1:  # the read inside the loop: a replacement registers during it
+            holds[0].waiter.superseded = True
+            clock.offset += 10.0
+        return {"status": "waiting"}
+
+    async def run() -> dict[str, Any]:
+        return await device_codes._hold(migrated, read, 6, key)
+
+    answer = asyncio.run(run())
+    assert reads[0] >= 2
+    assert answer.get("superseded") is True, answer
