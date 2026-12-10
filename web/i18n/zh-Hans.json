@@ -1267,6 +1267,7 @@
   "error.assign_only": "此项目中的卡片只能指派；不能认领。",
   "error.attachment_quota": "剩余空间不足以容纳此附件。",
   "error.attachments_not_configured": "此 hub 不存储附件。",
+  "error.card_waiting": "此卡片正在等待其他卡片或拉取请求，暂时无法领取。",
   "error.claim_limit": "将要持有此卡片的成员所持有的卡片数量已达此项目允许的上限。",
   "error.code_invalid": "该验证码错误或已被使用。",
   "error.conflict": "这期间已发生更改。请重新加载后再试。",

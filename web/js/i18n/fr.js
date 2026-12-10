@@ -1314,6 +1314,7 @@ window.MAITY_I18N["fr"] = {
   "error.assign_only": "Les cartes de ce projet sont assignées ; elles ne peuvent pas être prises en charge.",
   "error.attachment_quota": "Il ne reste pas assez de place pour cette pièce jointe.",
   "error.attachments_not_configured": "Ce hub ne stocke pas de pièces jointes.",
+  "error.card_waiting": "Cette carte attend d'autres cartes ou des pull requests et ne peut pas encore être prise.",
   "error.claim_limit": "Le membre qui détiendrait cette carte détient déjà autant de cartes que ce projet le permet.",
   "error.code_invalid": "Ce code est incorrect ou a déjà été utilisé.",
   "error.conflict": "Cela a changé entre-temps. Rechargez et réessayez.",
