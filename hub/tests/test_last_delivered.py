@@ -20,6 +20,7 @@ from tests.test_bridge_calls import Calls, _pair
 from tests.test_review_result import post as post_review
 from tests.test_review_result import review
 from tests.test_tasks import _report, task
+from tests.test_work_gate import human as work_gate_human
 
 PROJECT = "/projects/maintainer/maity"
 HEAD_A = "a" * 40
@@ -110,6 +111,25 @@ def test_a_review_result_counts(
     view = _member(owner, reviewer.id)
     assert _delivered(view) == (at, "review_result")
     assert [_delivered(i) for i in view["instances"]] == [(at, "review_result")]
+
+
+def test_a_review_result_the_firewall_holds_for_every_recipient_counts(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, start: datetime
+) -> None:
+    """§6.2: the hold (§9.6) is the recipients' gate; the review was written. The tests' hub
+    runs with the firewall on (tests/test_work_gate.py), so another owner's agent named in
+    `to` with no card behind the result, no allow entry and no lead is held."""
+    other = work_gate_human(make_client, migrated, "other", "admin")
+    theirs = flow.agent(make_client, other)
+    reviewer = flow.agent(make_client, owner, role="reviewer")
+    at = _at(start, 4)
+    sent = post_review(reviewer, review(), to=theirs.id)
+    assert sent.status_code == 201, sent.text
+    assert sent.json()["payload"]["held"] == [theirs.id]  # held for its one recipient
+    view = _member(owner, reviewer.id)
+    assert _delivered(view) == (at, "review_result")
+    assert [_delivered(i) for i in view["instances"]] == [(at, "review_result")]
+    assert _member(owner, theirs.id)["last_delivered"] is None  # a recipient delivered nothing
 
 
 def test_a_checkpoint_counts_only_with_a_head_new_against_the_last_non_null_one(
