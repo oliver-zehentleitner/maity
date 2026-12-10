@@ -743,6 +743,8 @@ def merges(conn: Connection, mine: Any, *, named: set[int], limit: int) -> list[
     Only merge items are read: `write_merge` alone writes one, always with the subject
     `pull_request`, and a redacted one (its payload a tombstone) or one in the reader's hidden
     windows is never listed, so SQL leaves those out before the reader rules judge the rest.
+    The query seeks `ix_event_project_kind_subject_seq` to the pull request items in seq
+    order, so the project's other ticker items add no work to it (hub/context/overview.md).
     A batch is `limit` plus the named PRs, all that is needed when every merge is readable;
     the read pages on only past merges the caller may not read, never past other items."""
     if events.is_isolated(mine.row):

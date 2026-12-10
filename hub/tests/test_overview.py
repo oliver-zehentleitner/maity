@@ -398,14 +398,67 @@ def _seed_ticker(engine: Engine, request_ids: list[str], count: int) -> None:
             )
 
 
-def test_a_long_ticker_without_merges_changes_neither_the_merges_nor_the_statements(
+MERGES_INDEX = "ix_event_project_kind_subject_seq"
+
+
+def _merges_read(engine: Engine, call: Any) -> tuple[str, Any]:
+    """The statement and parameters of the overview's merges read while `call` runs."""
+    from sqlalchemy import event as sa_event
+
+    seen: list[tuple[str, Any]] = []
+
+    def capture(_conn: Any, _cursor: Any, statement: str, params: Any, *_: Any) -> None:
+        if "FROM event" in statement and "event.subject_type =" in statement:
+            seen.append((statement, params))
+
+    sa_event.listen(engine, "before_cursor_execute", capture)
+    try:
+        call()
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", capture)
+    [read] = seen
+    return read
+
+
+def _steps(engine: Engine, statement: str, params: Any) -> int:
+    """The SQLite VM steps the statement takes to its last row (a progress handler called on
+    every instruction): the work inside the query, which a statement count does not see. A
+    first run on a pooled connection can take one-time steps of its own (about 50 here), so
+    the run counted is the second."""
+    steps = 0
+
+    def step() -> int:
+        nonlocal steps
+        steps += 1
+        return 0
+
+    with engine.connect() as conn:
+        raw: Any = conn.connection.dbapi_connection
+        raw.execute(statement, params).fetchall()
+        raw.set_progress_handler(step, 1)
+        try:
+            raw.execute(statement, params).fetchall()
+        finally:
+            raw.set_progress_handler(None, 1)
+    return steps
+
+
+def test_a_long_ticker_without_merges_changes_neither_the_merges_nor_the_work(
     merging: flow.Human, github: FakeGitHub, make_client: ClientFactory, migrated: Engine
 ) -> None:
     """The merges are read with a merge-only query (§6.11 "never every row in full"): more
     than two of the listing's 200-row batches of other items, decisions on requests among
     them, newer than the only two merges, change neither the answer nor its statements, for
-    the owner and for an agent, within the load test's bound."""
+    the owner and for an agent, within the load test's bound. Nor the work inside the query:
+    it seeks `ix_event_project_kind_subject_seq` to the pull request items in seq order, so
+    SQLite's VM steps stay flat (they grew about 25-fold when it walked
+    `ix_event_project_kind_seq`); PostgreSQL and MariaDB check that the index is there."""
+    from sqlalchemy import inspect
+
     from tests.test_load_overview import STATEMENTS_MAX
+
+    if migrated.dialect.name != "sqlite":
+        assert MERGES_INDEX in {i["name"] for i in inspect(migrated).get_indexes("event")}
 
     agent = flow.agent(make_client, merging)
     asked = []
@@ -426,12 +479,35 @@ def test_a_long_ticker_without_merges_changes_neither_the_merges_nor_the_stateme
     callers: dict[str, Any] = {"owner": merging, "agent": agent}
     for who in callers.values():
         assert who.get(OVERVIEW).status_code == 200  # a first read's one-time writes
+    sqlite = migrated.dialect.name == "sqlite"
+
+    def work(who: Any) -> tuple[str, int]:
+        """The merges read's statement and, on SQLite, its VM steps."""
+        statement, params = _merges_read(migrated, lambda: who.get(OVERVIEW))
+        return statement, _steps(migrated, statement, params) if sqlite else 0
+
     before = {name: read(who) for name, who in callers.items()}
+    worked = {name: work(who) for name, who in callers.items()}
     _seed_ticker(migrated, asked, 450)
     after = {name: read(who) for name, who in callers.items()}
     assert after == before
     assert all(merges == ["62", "61"] for _, merges in after.values()), after
     assert all(seen <= STATEMENTS_MAX for seen, _ in after.values()), after
+    if not sqlite:
+        return  # the plan and the steps are asked of SQLite; the index is checked above
+    for name, who in callers.items():
+        statement, params = _merges_read(migrated, lambda w=who: w.get(OVERVIEW))
+        assert statement == worked[name][0]
+        with migrated.connect() as conn:
+            plan = [
+                str(r[-1]) for r in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", params)
+            ]
+        assert any(
+            f"{MERGES_INDEX} (project_id=? AND kind=? AND subject_type=?)" in line for line in plan
+        ), plan
+        assert not any("TEMP B-TREE" in line for line in plan), plan
+        steps = (worked[name][1], _steps(migrated, statement, params))
+        assert steps[1] <= steps[0] + 20, (name, steps)
 
 
 # --- the overview against the listing's own rule (tsk-ybc2ma72dzvq) ---------------------------

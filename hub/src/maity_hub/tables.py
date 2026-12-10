@@ -2277,6 +2277,9 @@ event = Table(
     Index("ix_event_conversation", "project_id", "conversation_id", "seq"),
     # A placement's reports, newest first (§15.6).
     Index("ix_event_subject", "project_id", "subject_type", "subject_id", "seq"),
+    # The overview's merges (§6.11): a project's ticker items about pull requests, newest
+    # first, seeked in seq order however many other ticker items the project has.
+    Index("ix_event_project_kind_subject_seq", "project_id", "kind", "subject_type", "seq"),
     # SQLite would reuse the highest rowid after a delete; seq never repeats.
     sqlite_autoincrement=True,
     **MYSQL_TABLE,

@@ -2286,6 +2286,47 @@ def test_the_flapping_request_downgrade_drops_the_column_and_the_upgrade_keeps_t
     assert [tuple(r) for r in rows] == [(body["id"], None)]
 
 
+def test_the_merges_index_is_built_over_existing_events_and_dropped_again(
+    migrated: Engine,
+) -> None:
+    """20261210125948 (§6.11 the overview's merges): the upgrade builds
+    `ix_event_project_kind_subject_seq` over the events already there and rewrites none; the
+    downgrade drops the index alone and keeps the events."""
+    from sqlalchemy import insert, inspect, select
+
+    from maity_hub import tables as t
+    from tests import factory
+
+    revision = "20261210125948_event_merges_inde"
+    name = "ix_event_project_kind_subject_seq"
+    project_id = factory.project(migrated, "alpha")
+    downgrade(migrated, _before(migrated, revision))
+    assert name not in {i["name"] for i in inspect(migrated).get_indexes("event")}
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.event).values(
+                project_id=project_id,
+                kind="ticker",
+                at=factory.at("2026-12-10T10:00:00Z"),
+                audience=[],
+                payload={"type": "merge"},
+                subject_type="pull_request",
+                subject_id="7",
+                redacted=False,
+            )
+        )
+    for _ in range(2):  # up, down, up
+        migrate(migrated)
+        assert current_revision(migrated) == head_revision(migrated)
+        [index] = [i for i in inspect(migrated).get_indexes("event") if i["name"] == name]
+        assert index["column_names"] == ["project_id", "kind", "subject_type", "seq"]
+        with migrated.connect() as conn:
+            assert conn.execute(select(t.event.c.subject_id)).scalars().all() == ["7"]
+        downgrade(migrated, _before(migrated, revision))
+        assert name not in {i["name"] for i in inspect(migrated).get_indexes("event")}
+    migrate(migrated)
+
+
 # What 20261121120000_inst_attach moves from `credential` to `instance_attachment` and from
 # `agent_session` to `agent_session_project` (§6.17, §5.3).
 _ATTACHMENT_MOVED = (

@@ -9,8 +9,8 @@ Why `GET /projects/{owner}/{slug}/overview` (`docs/api.md` §6.11,
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the contract PR #189 (2026-10-22), `docs/api.md` §6.11 ("Why one endpoint, and only for these parts", approved by the maintainer); the implementation of the card (#590) and its review (seq 11091, the deleted reporter); `merges` from the owner's decision of 2026-12-09 (`context/projects.md`, f55d74ac-1758-4318-8d81-e28dee965939) and the review of its pull request (PR 2580, the merge-only read; the index plan and its timings are a review measurement on SQLite 3.46.1, before and after `ANALYZE`)
-**Revisit when:** the overview needs a part that has a cheap source elsewhere, the request list's visibility rule moves out of `listed_to_all`, `relayed` and their SQL twins in `request_sql` (`plain`, `listed_to_all`, `addressed`), a project holds so many reported cards that `latest_reports`, where the database sorts and limits the ids and only those cards are read, gets slow, a ticker item other than a merge gets the subject `pull_request`, or the overview's merges read shows up in latency with a long ticker
+**Source:** the contract PR #189 (2026-10-22), `docs/api.md` §6.11 ("Why one endpoint, and only for these parts", approved by the maintainer); the implementation of the card (#590) and its review (seq 11091, the deleted reporter); `merges` from the owner's decision of 2026-12-09 (`context/projects.md`, f55d74ac-1758-4318-8d81-e28dee965939) and the review of its pull request (PR 2580, the merge-only read; the index plan and its timings are a review measurement on SQLite 3.46.1, before and after `ANALYZE`), and the lead's ruling on its second review (2026-12-10): the index of its own, without `redacted`
+**Revisit when:** the overview needs a part that has a cheap source elsewhere, the request list's visibility rule moves out of `listed_to_all`, `relayed` and their SQL twins in `request_sql` (`plain`, `listed_to_all`, `addressed`), a project holds so many reported cards that `latest_reports`, where the database sorts and limits the ids and only those cards are read, gets slow, a ticker item other than a merge gets the subject `pull_request`, redacted merges become common, or the write cost of the event indexes shows up
 
 The endpoint returns the board's column counts, the open requests as
 counts (never a title), the latest report per card, and the ticker's
@@ -23,15 +23,19 @@ read and shaped as `GET …/ticker?type=merge` serves them to the caller
 the subject `pull_request` (which only `ticker.write_merge` writes), no
 redacted item and nothing in the reader's hidden windows, in batches of
 `limit` plus the PRs the reports name, and the ticker's reader rules
-judge what comes back. A long history of other ticker items changes
-neither the statements nor the rows read, but not the time: the planner
-reads the merges through `ix_event_project_kind_seq (project_id, kind,
-seq)` and walks the project's ticker entries there, so the time grows
-mildly with that history (a review measured about 3 ms at 10,000 and
-15 ms at 50,000 non-merge items on SQLite; a measurement, not a bound).
-`ix_event_subject (project_id, subject_type, subject_id, seq)` is not
-chosen, because `subject_id` precedes `seq` and `ORDER BY seq DESC
-LIMIT` would need a sort. It repeats no
+judge what comes back. The read seeks its own index,
+`ix_event_project_kind_subject_seq (project_id, kind, subject_type,
+seq)`, to the project's pull request items in seq order (migration
+`20261210125948_event_merges_inde`), so a long history of other ticker
+items changes neither the statements, nor the rows read, nor the work
+inside the query: on SQLite the plan names that index with no sort, and
+the query's VM steps stayed at 88 with 450 more non-merge items (a test
+asserts both; on PostgreSQL and MariaDB it checks only that the index
+exists). `redacted` is not in the index: a redacted merge is rare and is
+left out among the few rows the seek returns, and without it the index
+serves any later per-subject-type ticker read too. The index costs a
+build over every row of `event`, the largest table, at the upgrade that
+adds it, and a little write cost on every event. It repeats no
 member view: a reporter is
 `{member_id, handle, display_name, avatar_url}`, and a deleted account is
 shown as `Deleted account` (§2.9). The request counts cover exactly
@@ -58,10 +62,15 @@ come from the card because the earlier ones exist only as
   in batches of 200 with its reader lookups and the type filtered in
   Python: with few merges and a long history of other items it walked
   the whole ticker on every overview (the review of PR 2580).
-- An index for the merge-only read, `(project_id, kind, subject_type,
-  seq)` or a partial one on merge items: it would make the time flat
-  (about 0.1 ms with the `ix_event_subject` plan forced, as measured by
-  the review on SQLite), but `event` is the largest table, so it is a
-  schema migration with MariaDB jobs, an upgrade-page entry and an index
-  build on every upgrade, for a gain of milliseconds. It is the step to
-  take if that time ever matters.
+- The merge-only read without an index of its own, statements and rows
+  bounded only: the planner read it through `ix_event_project_kind_seq
+  (project_id, kind, seq)` and filtered the subject after the index, so
+  it walked every newer ticker entry of the project. A review measured
+  the query on SQLite at 91 VM steps with two merges and 2,341 after 450
+  newer non-merge items (and about 3 ms at 10,000 and 15 ms at 50,000
+  such items). `ix_event_subject (project_id, subject_type, subject_id,
+  seq)` is not chosen for it: `subject_id` precedes `seq`, so `ORDER BY
+  seq DESC LIMIT` would need a sort.
+- `redacted` as a fifth column before `seq`: it lets the seek skip
+  redacted merges too, but those are rare, and the column ties the index
+  to this one read.
