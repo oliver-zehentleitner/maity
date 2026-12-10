@@ -308,7 +308,7 @@ def test_another_replicas_marked_notice_leaves_a_held_bell_asleep_and_an_unmarke
     stop = events.notifier.subscribe(lambda p, s: heard.append((p, s)))
 
     async def hold_and_wait() -> tuple[bool, float]:
-        hold = wakeups.held(
+        hold = await wakeups.held(
             migrated,
             "bell",
             wait_key="s-quiet",
@@ -323,7 +323,6 @@ def test_another_replicas_marked_notice_leaves_a_held_bell_asleep_and_an_unmarke
                 await asyncio.sleep(0.02)
             assert ("prj-quiet", 9) in heard  # the listener delivered it to the notifier
             await asyncio.sleep(0.2)
-            assert hold.waiter is not None
             slept = not hold.waiter.event.is_set()
             began = time.monotonic()
             threading.Timer(0.1, _notify, args=(migrated, "prj-quiet:10")).start()
