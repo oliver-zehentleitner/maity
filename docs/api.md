@@ -3785,11 +3785,14 @@ own pending status.
 - **Getting one.** The session the completion starts (§2.7.1); later,
   `POST /auth/login` with the verified address and the password (§2.1); and, where
   the instance offers it, a sign-in link by mail (§2.6.3). Each gives
-  the same restricted session. Device codes cannot be used: creating or
-  approving one needs a session in good standing, and a pending session
-  is never in good standing, however it was made (an exception to
-  §2.6.5's password rule) — `POST /auth/device-codes` and its approval
-  are `forbidden` with `details.reason: account_pending`.
+  the same restricted session. Device codes cannot be used while the
+  account is not approved yet: `POST /auth/device-codes` and its
+  approval are `forbidden` with `details.reason: account_pending`. Good
+  standing is not what a device code asks for: an approved account
+  whose session is not in good standing, one signed in by a mail link,
+  may still create and approve a device code (§2.6.2, §2.6.5). A
+  pending session is never in good standing, however it was made (an
+  exception to §2.6.5's password rule).
 - **What it may do.** `GET /me` answers `member` with `account_status:
   "pending"` and `projects: []`; `GET /auth/session`; `GET /bootstrap`
   (§5.4), whose parts answer as these routes do; `POST
