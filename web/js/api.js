@@ -507,7 +507,7 @@ window.Maity = window.Maity || {};
       repository_public: false, public_page: "on", public_about: "A tool for tools.",
       links: { issues: "https://github.com/stranger/tool/issues", wiki: null, discussions: null, chat: "https://chat.example/tool" },
       memory: { provider: "keep-the-why" }, policy: { preset: "solo", done_authority: "reviewer", badge: "off" }, absence: null,
-      settings: { language: "en", restricted_access: null, release_checklist: ["a member's checklist"] },
+      settings: { language: "en", restricted_access: null, release_checklist: ["a member's checklist"], repository_forge: null },
       rules_version: 3, created_at: "2026-10-01T09:00:00Z",
       logo: { available: false, source: null, etag: null }, banner: { available: false, source: null, etag: null },
     },
@@ -4920,7 +4920,7 @@ window.Maity = window.Maity || {};
         }),
         // As the hub: the namespace owner's choice, default on; anyone else's starts off (§6.1).
         public_page: org && orgRole(org) !== "owner" ? "off" : (body.public_page || "on"),
-        absence: null, settings: { release_checklist: [] }, rules_version: 1, created_at: nowIso(),
+        absence: null, settings: { release_checklist: [], repository_forge: null }, rules_version: 1, created_at: nowIso(),
       };
       const data = fixtures();
       const empty = { items: [], next_cursor: null };

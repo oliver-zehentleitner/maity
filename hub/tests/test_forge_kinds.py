@@ -1,0 +1,352 @@
+"""docs/api.md §6.1 and §16.14: GitLab, Gitea and Bitbucket repository addresses, the project
+setting `repository_forge` for the kind of the project's own host, and `MAITY_FORGE_HOSTS`, the
+operator's list of hosts a later card may read. A link is an address the browser opens; nothing
+here makes the hub request a host other than GitHub's (tsk-sqpcbndm0tvd)."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, select
+
+from maity_hub import config, forge, settings_overview
+from maity_hub import tables as t
+from maity_hub.config import ConfigError, Settings
+from tests import factory, flow
+from tests.conftest import ClientFactory
+
+PATH = "/projects/maintainer/maity"
+DEEP = "/".join(f"g{n}" for n in range(21)) + "/proj"
+
+
+def _refusal(url: str) -> forge.RepositoryURLError:
+    with pytest.raises(forge.RepositoryURLError) as caught:
+        forge.stored_repository_url(url)
+    return caught.value
+
+
+# --- the URL forms, per forge ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("base", "kind"),
+    [
+        ("https://gitlab.com/group/proj", "gitlab"),
+        ("https://gitlab.com/" + DEEP, "gitlab"),
+        ("https://gitlab.corp.example/platform/team/api", "gitlab"),
+        ("https://gitea.com/owner/repo", "gitea"),
+        ("https://codeberg.org/owner/repo", "gitea"),
+        ("https://forgejo.corp.example/owner/repo", "gitea"),
+        ("https://bitbucket.org/workspace/repo", "bitbucket"),
+        ("https://bitbucket.corp.example/projects/KEY/repos/slug", "bitbucket"),
+    ],
+)
+@pytest.mark.parametrize("suffix", ["", "/", ".git", ".git/"])
+def test_each_forges_address_is_stored_without_its_suffix(
+    base: str, kind: str, suffix: str
+) -> None:
+    assert len(DEEP.split("/")) == 22
+    stored = forge.stored_repository_url(base + suffix)
+    assert stored == base
+    assert forge.kind_of(stored) == kind
+
+
+def test_a_page_under_a_project_is_refused_with_the_project_hint() -> None:
+    for url in (
+        "https://gitlab.com/group/proj/-/tree/main",
+        "https://gitlab.com/group/proj/-/merge_requests/3",
+        "https://gitlab.corp.example/group/proj/-",
+        "https://git.corp.example/group/-/proj",
+        # github.com and bitbucket.org: a repository is always `owner/name`, so a longer path
+        # is a page under it.
+        "https://bitbucket.org/ws/repo/src/main",
+        "https://bitbucket.org/ws/repo/pull-requests/3",
+        "https://github.com/o/r/tree/main",
+        "https://github.com/o/r/c",
+    ):
+        assert _refusal(url).hint == "page_address", url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@gitlab.com:group/proj.git",
+        "git@bitbucket.org:workspace/repo.git",
+        "gitea@codeberg.org:owner/repo",
+        "ssh://git@gitlab.com/group/proj.git",
+        "SSH://git@gitlab.corp.example:2222/group/proj.git",
+        "git+ssh://git@gitea.com/owner/repo.git",
+        "Ssh+Git://git@gitea.com/owner/repo.git",
+        "a@b:",
+        "a@b://c",
+    ],
+)
+def test_an_ssh_address_is_refused_with_the_https_hint(url: str) -> None:
+    assert _refusal(url).hint == "ssh_address"
+
+
+LONG_RUNS = ["!" * 50_000, "a" + "!" * 50_000 + "@", "a@" + "!" * 50_000, "ssh://" + "!" * 50_000]
+
+
+@pytest.mark.parametrize("url", LONG_RUNS, ids=["bangs", "user-bangs-at", "at-bangs", "ssh-bangs"])
+def test_a_long_value_is_refused_at_once(url: str) -> None:
+    started = time.perf_counter()
+    assert _refusal(url).hint is None
+    assert time.perf_counter() - started < 0.5
+
+
+def test_a_long_value_is_refused_at_once_through_the_api(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    owner = flow.human(make_client, migrated)
+    for url in LONG_RUNS[:2]:
+        started = time.perf_counter()
+        response = owner.post(
+            "/projects",
+            {"slug": "lab", "name": "Lab", "repository": {"url": url}, "public_page": "off"},
+        )
+        assert time.perf_counter() - started < 0.5, url[:8]
+        assert response.status_code == 400
+        assert response.json()["error"]["details"] == {
+            "fields": {"repository.url": "not_a_repository_url"}
+        }
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://gitlab.com/group/proj",
+        "https://gitlab.com:443/group/proj",
+        "https://gitea.com:3000/owner/repo",
+        "https://bitbucket.org/workspace",
+        "https://github.com/owner",
+        "git://gitlab.com/group/proj.git",
+        # Not the SSH form: an empty or spaced user or host, no `:` after the host, a newline.
+        "@gitlab.com:group/proj",
+        "git@:group/proj",
+        "git@gitlab.com",
+        "git@gitlab.com/group:proj",
+        "g it@gitlab.com:group/proj",
+        "git@git lab.com:group/proj",
+        "git@gitlab.com:group/proj\n",
+        "ssh://git@gitlab.com/group/proj\n",
+        "https://git@gitlab.com:group/proj",
+    ],
+)
+def test_a_plain_refusal_has_no_hint(url: str) -> None:
+    assert _refusal(url).hint is None
+
+
+def test_the_api_names_the_hint_beside_the_field(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    owner = flow.human(make_client, migrated)
+    for url, hint in (
+        ("git@gitlab.com:group/proj.git", "ssh_address"),
+        ("https://gitlab.com/group/proj/-/tree/main", "page_address"),
+        ("https://bitbucket.org/ws/repo/src/main", "page_address"),
+        ("https://github.com/o/r/tree/main", "page_address"),
+    ):
+        response = owner.post(
+            "/projects",
+            {"slug": "lab", "name": "Lab", "repository": {"url": url}, "public_page": "off"},
+        )
+        assert response.status_code == 400, url
+        error = response.json()["error"]
+        assert error["details"] == {
+            "fields": {"repository.url": "not_a_repository_url"},
+            "hint": hint,
+        }
+        assert error["message"] == forge.HINTS[hint]
+    assert "repository's own address" in forge.HINTS["page_address"]
+    for url in ("http://gitlab.com/a/b", "https://bitbucket.org/ws"):
+        plain = owner.post(
+            "/projects",
+            {"slug": "lab", "name": "Lab", "repository": {"url": url}},
+        )
+        assert plain.status_code == 400, url
+        assert plain.json()["error"]["details"] == {
+            "fields": {"repository.url": "not_a_repository_url"}
+        }, url
+
+
+# --- the project setting -----------------------------------------------------------------
+
+
+@pytest.fixture
+def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
+    human = flow.human(make_client, migrated)
+    flow.project(human, repository={"url": "https://git.firma.at/team/app"})
+    return human
+
+
+def _forge(client: Any, path: str = PATH) -> Any:
+    return client.get(path).json()["repository"]["forge"]
+
+
+def test_the_admin_sets_the_kind_of_the_own_host_and_it_applies_at_once(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    assert _forge(owner) == "other"
+    assert owner.get(PATH).json()["settings"]["repository_forge"] is None
+    value = {"host": "git.firma.at", "kind": "gitlab"}
+    response = owner.patch(PATH, {"settings": {"repository_forge": value}})
+    assert response.status_code == 200, response.text
+    assert response.json()["repository"]["forge"] == "gitlab"
+    assert response.json()["settings"]["repository_forge"] == value
+    assert _forge(owner) == "gitlab"
+    with migrated.connect() as conn:
+        events = conn.execute(
+            select(t.event.c.payload).where(t.event.c.kind == "project_updated")
+        ).all()
+    assert {"fields": {"settings.repository_forge": value}} in [e.payload for e in events]
+    # The probe stays GitHub-only: the kind is a link, never a read target (§11).
+    probe = owner.get(PATH + "/probe?pr=1").json()["error"]
+    assert probe["details"] == {"reason": "forge_not_github"}
+    cleared = owner.patch(PATH, {"settings": {"repository_forge": None}})
+    assert cleared.json()["repository"]["forge"] == "other"
+
+
+def test_it_applies_to_the_own_host_only(owner: flow.Human) -> None:
+    flow.project(owner, "second", repository={"url": "https://git.firma.at/team/other"})
+    flow.project(owner, "third", repository={"url": "https://gitea.corp.example/a/b"})
+    other_host = {"host": "git.elsewhere.example", "kind": "gitea"}
+    assert owner.patch(PATH, {"settings": {"repository_forge": other_host}}).status_code == 200
+    assert _forge(owner) == "other"
+    own = {"host": "git.firma.at", "kind": "bitbucket"}
+    assert owner.patch(PATH, {"settings": {"repository_forge": own}}).status_code == 200
+    assert _forge(owner) == "bitbucket"
+    # Another project on the same host keeps its own kind, and a label rule stays a label rule.
+    assert _forge(owner, "/projects/maintainer/second") == "other"
+    assert _forge(owner, "/projects/maintainer/third") == "gitea"
+    # A new address on another host: the stored setting no longer names the project's host.
+    moved = owner.patch(PATH, {"repository": {"url": "https://code.example.org/team/app"}})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["repository"]["forge"] == "other"
+
+
+def test_github_com_is_never_remapped(owner: flow.Human) -> None:
+    refused = owner.patch(
+        PATH, {"settings": {"repository_forge": {"host": "github.com", "kind": "gitlab"}}}
+    )
+    assert refused.status_code == 400
+    assert refused.json()["error"]["details"]["fields"] == {
+        "settings.repository_forge.host": "github_not_remapped"
+    }
+    stored = {"host": "git.firma.at", "kind": "gitlab"}
+    owner.patch(PATH, {"settings": {"repository_forge": stored}})
+    moved = owner.patch(PATH, {"repository": {"url": "https://github.com/team/app"}})
+    assert moved.json()["repository"]["forge"] == "github"
+
+
+@pytest.mark.parametrize(
+    ("value", "field", "code"),
+    [
+        ({"host": "git.firma.at", "kind": "github"}, "kind", "unknown_forge"),
+        ({"host": "git.firma.at", "kind": "other"}, "kind", "unknown_forge"),
+        ({"host": "git.firma.at", "kind": "GitLab"}, "kind", "unknown_forge"),
+        ({"host": "Git.Firma.at", "kind": "gitlab"}, "host", "not_a_host"),
+        ({"host": "git.firma.at:8443", "kind": "gitlab"}, "host", "not_a_host"),
+        ({"host": "https://git.firma.at", "kind": "gitlab"}, "host", "not_a_host"),
+        ({"host": "10.0.0.1", "kind": "gitlab"}, "host", "not_a_host"),
+        ({"host": "localhost", "kind": "gitlab"}, "host", "not_a_host"),
+        ({"host": "gitlab", "kind": "gitlab"}, "host", "not_a_host"),
+    ],
+)
+def test_a_malformed_setting_is_invalid(
+    owner: flow.Human, value: dict[str, str], field: str, code: str
+) -> None:
+    response = owner.patch(PATH, {"settings": {"repository_forge": value}})
+    assert response.status_code == 400
+    assert response.json()["error"]["details"]["fields"] == {
+        f"settings.repository_forge.{field}": code
+    }
+    assert _forge(owner) == "other"
+
+
+@pytest.mark.parametrize("role", ["admin", "member"])
+def test_agents_may_not_set_it(owner: flow.Human, make_client: ClientFactory, role: str) -> None:
+    agent = flow.agent(make_client, owner, role=role)
+    value = {"host": "git.firma.at", "kind": "gitlab"}
+    response = agent.patch(PATH, {"settings": {"repository_forge": value}})
+    assert response.status_code == 403
+    assert response.json()["error"]["details"]["reason"] == "humans_only"
+    assert _forge(agent) == "other"
+
+
+@pytest.mark.parametrize(("role", "status"), [("admin", 200), ("member", 403)])
+def test_only_a_human_project_admin_sets_it(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, role: str, status: int
+) -> None:
+    human = flow.human(make_client, migrated, "other")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    factory.membership(migrated, project_id, role, human_id=human.id)
+    value = {"host": "git.firma.at", "kind": "gitea"}
+    response = human.patch(PATH, {"settings": {"repository_forge": value}})
+    assert response.status_code == status
+    assert _forge(human) == ("gitea" if status == 200 else "other")
+
+
+# --- MAITY_FORGE_HOSTS, the read list ------------------------------------------------------
+
+
+def test_the_read_list_is_parsed() -> None:
+    hosts = config.parse_forge_hosts(" git.corp.example=gitea, code.example.org=gitlab ,")
+    assert hosts == (("code.example.org", "gitlab"), ("git.corp.example", "gitea"))
+    assert config.parse_forge_hosts("") == ()
+    env = {"MAITY_FORGE_HOSTS": "bitbucket.corp.example=bitbucket"}
+    assert Settings.from_env(env).forge_hosts == (("bitbucket.corp.example", "bitbucket"),)
+    assert Settings.from_env({}).forge_hosts == ()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "git.corp.example",
+        "git.corp.example=",
+        "=gitlab",
+        "git.corp.example=github",
+        "git.corp.example=other",
+        "git.corp.example=GitLab",
+        "github.com=gitlab",
+        "Git.Corp.example=gitlab",
+        "git.corp.example:8443=gitlab",
+        "https://git.corp.example=gitlab",
+        "10.0.0.1=gitlab",
+        "localhost=gitlab",
+        "gitlab=gitlab",
+        "git.corp.example=gitlab,git.corp.example=gitea",
+        "git.corp.example=gitlab=gitea",
+    ],
+)
+def test_a_malformed_read_list_stops_the_start(value: str) -> None:
+    with pytest.raises(ConfigError, match="MAITY_FORGE_HOSTS"):
+        Settings.from_env({"MAITY_FORGE_HOSTS": value})
+
+
+def test_the_read_list_is_shown_to_the_instance_admin_and_is_not_secret() -> None:
+    value = "git.corp.example=gitea"
+    rows = settings_overview.settings_list(Settings.from_env({"MAITY_FORGE_HOSTS": value}))
+    row = next(r for r in rows if r["name"] == "MAITY_FORGE_HOSTS")
+    assert row == {
+        "name": "MAITY_FORGE_HOSTS",
+        "group": "forge",
+        "source": "environment",
+        "value": value,
+        "secret": False,
+        "admin": None,
+    }
+
+
+def test_a_listed_host_does_not_choose_the_link_kind(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The list gates reads for later cards; the kind of a link is the project's setting or the
+    host's name (the owner's decision of 2026-12-09)."""
+    listed = (("git.firma.at", "gitlab"),)
+    owner = flow.human(lambda **kw: make_client(forge_hosts=listed, **kw), migrated)
+    flow.project(owner, repository={"url": "https://git.firma.at/team/app"})
+    assert _forge(owner) == "other"
