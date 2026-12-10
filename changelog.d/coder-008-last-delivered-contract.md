@@ -8,4 +8,5 @@
   every reader of the member view; not by outsiders, public pages or `person` reads, and left
   out of the member view in `member_joined` and `member_updated`. Written in place, filled once
   at the migration from unredacted events; self-attested, never a gate. The dashboard shows it
-  beside presence. Additive within `v1` (§1.6).
+  beside presence, `null` as "no recorded delivery" (none on record, not none ever). Additive
+  within `v1` (§1.6).

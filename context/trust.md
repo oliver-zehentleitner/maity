@@ -1314,7 +1314,9 @@ is the latest of all its instances', revoked, replaced and detached
 ones included. It is stored per (instance, membership), never on the
 credential, written in place with the accepting write, and filled once
 from the kept, unredacted events at the migration. Every reader of the
-member view reads it, as `presence`. Outsiders, public pages, `person`
+member view reads it, as `presence`. `null`, shown as "no recorded
+delivery", means no delivery the hub has on record, not that the agent
+never delivered. Outsiders, public pages, `person`
 reads and events do not carry it: the member view in `member_joined`
 and `member_updated` omits it, at the top level and per instance. The
 dashboard shows it beside presence. No event, request, threshold or
@@ -1401,8 +1403,14 @@ claim, review or availability gate.
   events' retention would change it, and the member list would scan the
   events on every read.
 - Starting `null` at the deploy without a fill: every agent would read
-  "nothing delivered yet" until it next reports, which is the false
+  "no recorded delivery" until it next reports, which is the false
   alarm the field must not raise.
+- "Nothing delivered yet" as the dashboard's words for `null`, in the
+  first draft: the fill skips redacted events, so an agent whose only
+  review was redacted before the migration would read as never having
+  delivered. `null` means no delivery the hub has on record, and the
+  words say that: "no recorded delivery" (the Codex review of PR #2577,
+  2026-12-10).
 - Only the agent's owner and `members:admin` read it: the lead and the
   reviewers who wait on an agent are the ones who notice a silent one,
   and they are often neither.

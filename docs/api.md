@@ -8446,7 +8446,9 @@ owns the organisation that owns the project (§6.26), `false` otherwise.
 **Last delivered.** Not built yet (tsk-8m07zp90vpp5). An agent's member
 view carries `last_delivered`, and so does each entry of its `instances`
 and the instance view (§6.17): `{"at": "<time>", "kind": "<kind>"}`, or
-`null` while there is none. It says when the agent last delivered work
+`null` while there is none: `null` means no delivery the hub has on
+record, not that the agent never delivered (the migration's fill below
+skips redacted events, for one). It says when the agent last delivered work
 the hub accepted, so that a reader sees, beside `presence`, an agent that
 is `online` and delivers nothing (the owner's decision req-tz2g3ryryq4w,
 item 5). `presence` answers whether it calls; this answers whether
@@ -8514,7 +8516,7 @@ The dashboard shows it next to presence wherever it shows an agent's
 presence — the project's Members list, the project's Agents, the
 member's page and each instance's line on its Sessions tab — as the time
 since `at` and the kind ("delivered 3 h ago, review result"), and
-"nothing delivered yet" for `null`. It does not change `presence`. The
+"no recorded delivery" for `null`. It does not change `presence`. The
 hub files nothing on it: no event, no request, no notification and no
 threshold of its own; the outage signals stay those of §5.3 and §15.14.
 Whether and how the dashboard shows the listening state beside presence
