@@ -685,7 +685,8 @@ through `unknown` needs a stored value the observation does not have today.
 **Revisit when:** a real answer (a check-runs page, a large repository's metadata) comes near 16 MiB, or reads that time out at 10 seconds show up in the probe's log
 
 Every request the hub makes to the forge's API, the probe's (`forge.Forge._send`)
-and the GitHub App's (`github_app._open`), runs inside `forge.bounded`: a timer
+and the GitHub App's (`github_app._call`), both through the one transport
+`forge.request` (ca19bd24), runs inside `forge.bounded`: a timer
 shuts the sockets the request opened (`_Registering`) `READ_SECONDS` (10 s)
 after it starts, so the connection, the headers and the body all end there.
 The connection attempts themselves (`_connect`, in place of
@@ -845,3 +846,72 @@ outside readers what members see.
   later report, and mixed live statuses into a past view (round 2). Each
   fix left another divergence between the view and the cards it names, so
   the lead closed the release card to outside readers instead.
+
+## One transport to GitHub, and every call of the API counts against its source's budget
+
+**Id:** ca19bd24-dbe1-410e-a90b-84eb94afc4e2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-e77g3nhqqnex (clean-up audit tsk-hgnbapyw7hnh, findings A3-1, A3-2, A3-3); the lead's go on the plan (2026-12-10), which asked to say which budget source the App's calls use, why that cannot starve the probe (§11.4 **Rate limits**), and why the OAuth exchange bypasses the budget; the source keys are the coder's choice, not stated on the card or in the contract
+**Revisit when:** a second forge kind (GitLab) gets a client of its own, the forge changes how it limits an App's JWT calls, or the OAuth exchange starts to carry the API's rate limit headers
+
+Every request the hub sends to GitHub goes through `forge.request`: the
+probe's reads (`Forge._send`), the App's calls (`github_app._call`) and the
+OAuth code exchange. It sets the headers, runs inside `bounded` through
+`_opener` (no redirect followed), maps a 404 to None and anything else that
+is no answer to `ForgeUnavailableError`, and counts the request against a
+budget source (`_take`, `_note`, `_settled`). The source is named by the
+caller:
+
+- a token's own digest (`source_of`) for every call with a token: the
+  probe's reads with the operator's, an owner's or an installation token,
+  the App's owner check with an installation token (`user_login`,
+  `org_membership`, `repositories`), and `GET /user` with a user's OAuth
+  token or an owner's fine-grained token before it is stored
+  (`GitHubApp.user`);
+- one source per App for its JWT calls (`GitHubApp.source`, the digest of
+  `app:<id>`): installation, `installation_of` and the token mint. A JWT is
+  signed anew for every call, so its own digest would name a new budget each
+  time; the forge keeps one limit for an App's JWT calls;
+- none (`source=None`) for the OAuth code exchange on `github.com`.
+
+Callers outside `forge.py` use public reads instead of the private ones:
+`Forge.read_repository` (the uncached `GET /repos/{r}`, which the owner
+token's check in `forge_access` makes), `Forge.visibility` (the one
+uncached "is it public" check, which `ktw_reads._visibility` and
+`Forge.repository_public` call), `GitHubApp.user` (`forge_tokens`).
+
+**Why the probe cannot be starved.** Counting adds no request: GitHub
+counts the App's calls against the same limits whether the hub counts them or
+not, so before this the hub thought more was left than was, and a probe read
+could run into a spent limit unannounced. A call with an installation token
+now shares that token's budget with the probe's reads through the same
+grant, which is the forge's own limit; it is held only when the forge says it
+is spent or under 5 %, as every probe read already is. The App's JWT calls
+have a source no token's digest equals, so a spent JWT budget holds no probe
+read, and a spent installation budget holds no JWT call. A held source makes
+an App call fail as `ForgeUnavailableError` with `retry_at`, which the owner
+check, the link and `GET /me/forge` already take as "no answer", never as a
+"no".
+
+**Why the OAuth exchange has no budget.** It is no read of the API: it goes
+to `github.com/login/oauth/access_token`, carries the client secret, not a
+token, and answers without the API's rate limit headers, so there is nothing
+to count it against and nothing to learn from its answer. Counting it against
+the anonymous source (`""`, the probe's reads without a token) would let
+spent anonymous reads stop an owner's link, and its answer would never move
+that budget. It runs once per link, by a person.
+
+**Reason:** the two transports had drifted: `github_app._open` caught
+fewer errors than `Forge._send` until tsk-qtr9myhtysbs, and the App's calls
+skipped the budget. Other modules called `_send` and `_get` directly and so
+depended on how the visibility check and the budget are layered.
+
+**Rejected alternatives:** budgeting the JWT calls by the JWT's digest (a new
+budget per call: nothing ever held). Putting the JWT calls on the installation
+token's budget: the forge limits them apart, and a spent installation would
+then stop the mint that renews it. Leaving the App's calls outside the budget
+as before: the hub's count of what is left stays wrong. A typed reader
+interface (`Protocol`) for the GitLab client now: left to the card that
+builds that client.
