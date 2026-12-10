@@ -261,9 +261,9 @@ def test_the_bell_sleeps_the_bell_safety(
     given: list[dict[str, Any]] = []
     real = wakeups.held
 
-    def held(*args: Any, **kwargs: Any) -> wakeups.Held:
+    async def held(*args: Any, **kwargs: Any) -> wakeups.Held:
         given.append(kwargs)
-        return real(*args, **kwargs)
+        return await real(*args, **kwargs)
 
     monkeypatch.setattr(wakeups, "held", held)
     start = bell(owner, limit=0)["next_after"]
