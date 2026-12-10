@@ -10,7 +10,7 @@
   gate of any kind (docs/api.md §6.2, "Last delivered", tsk-y4dvapb4yte2).
 - web: Members, Agents, a member's page and each instance on its Sessions tab say when the
   agent last delivered beside its presence ("delivered 3 h ago, review result"), and "no
-  recorded delivery" where the hub has none (tsk-y4dvapb4yte2).
+  recorded delivery" where the hub has none, in all ten dashboard languages (tsk-y4dvapb4yte2).
 - hub, on upgrading: migration `20261210113135_last_delivered` adds the columns and fills
   them once from the events the hub keeps: every unredacted `task_reported`, `review_result`
   message and `task_checkpoint` with a new head, read once in order. A redacted event, and
