@@ -6359,24 +6359,38 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // Pull Requests per forge (tsk-hf70q6maf8cv) and Actions (tsk-kdkdy864q11r): none for a forge the table does not
   // know; Actions only where the forge calls its workflows so (GitHub, Gitea), between Repository and Pull Requests.
   const hlPulls = win.Maity.api.get;
-  for (const [forge, url, want, wantActions] of [
-    ["github", "https://github.com/o/r.git/", "https://github.com/o/r/pulls", "https://github.com/o/r/actions"],
-    ["gitlab", "https://gitlab.com/o/r.git", "https://gitlab.com/o/r/-/merge_requests", null],
-    ["gitea", "https://git.example.org/o/r/", "https://git.example.org/o/r/pulls", "https://git.example.org/o/r/actions"],
-    ["bitbucket", "https://bitbucket.org/o/r", "https://bitbucket.org/o/r/pull-requests", null],
-    ["constructor", "https://git.example.org/o/r", null, null],
-    ["other", "https://git.example.org/o/r", null, null],
-    [null, "https://git.example.org/o/r", null, null],
+  // Pipelines (§6.11, tsk-sqpcbndm0tvd) in Actions' place on GitLab and Bitbucket Cloud; Bitbucket only in its two
+  // forms (bitbucket.org/{workspace}/{repo}, a Data Center path projects/{KEY}/repos/{slug}), any other path the repository alone.
+  const hlNames = { github: "GitHub", gitlab: "GitLab", gitea: "Gitea", bitbucket: "Bitbucket" };
+  for (const [forge, url, want, wantActions, wantPipelines] of [
+    ["github", "https://github.com/o/r.git/", "https://github.com/o/r/pulls", "https://github.com/o/r/actions", null],
+    ["gitlab", "https://gitlab.com/o/r.git", "https://gitlab.com/o/r/-/merge_requests", null, "https://gitlab.com/o/r/-/pipelines"],
+    ["gitlab", "https://git.corp.example/g/sub/r", "https://git.corp.example/g/sub/r/-/merge_requests", null, "https://git.corp.example/g/sub/r/-/pipelines"],
+    ["gitea", "https://git.example.org/o/r/", "https://git.example.org/o/r/pulls", "https://git.example.org/o/r/actions", null],
+    ["bitbucket", "https://bitbucket.org/o/r", "https://bitbucket.org/o/r/pull-requests", null, "https://bitbucket.org/o/r/pipelines"],
+    ["bitbucket", "https://bitbucket.corp.example/projects/KEY/repos/r", "https://bitbucket.corp.example/projects/KEY/repos/r/pull-requests", null, null],
+    ["bitbucket", "https://bitbucket.corp.example/scm/key/r", null, null, null],
+    ["bitbucket", "https://bitbucket.corp.example/team/r", null, null, null],
+    ["constructor", "https://git.example.org/o/r", null, null, null],
+    ["other", "https://git.example.org/o/r", null, null, null],
+    [null, "https://git.example.org/o/r", null, null, null],
   ]) {
     win.Maity.api.get = (p) => (p === "/projects/maintainer/maity" ? hlPulls(p).then((x) => Object.assign({}, x, { repository: Object.assign({}, x.repository, { url, forge }) })) : hlPulls(p));
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
     const found = hlLinks().filter((a) => text(a) === "Pull Requests");
-    const at = wantActions ? 2 : 1;
-    expect(want ? found.length === 1 && found[0].getAttribute("href") === want && text(hlLinks()[at]) === "Pull Requests" : found.length === 0, "header: Pull Requests on " + forge + ": " + want);
+    const at = wantActions || wantPipelines ? 2 : 1;
+    expect(want ? found.length === 1 && found[0].getAttribute("href") === want && text(hlLinks()[at]) === "Pull Requests" : found.length === 0, "header: Pull Requests on " + forge + " " + url + ": " + want);
     const acts = hlLinks().filter((a) => text(a) === "Actions");
     expect(wantActions ? acts.length === 1 && acts[0].getAttribute("href") === wantActions && text(hlLinks()[1]) === "Actions"
-      && acts[0].getAttribute("aria-label") === "Actions on " + { github: "GitHub", gitea: "Gitea" }[forge] + " (opens in a new tab)" : acts.length === 0,
+      && acts[0].getAttribute("aria-label") === "Actions on " + hlNames[forge] + " (opens in a new tab)" : acts.length === 0,
       "header: Actions on " + forge + ": " + wantActions);
+    const pipes = hlLinks().filter((a) => text(a) === "Pipelines");
+    expect(wantPipelines ? pipes.length === 1 && pipes[0].getAttribute("href") === wantPipelines && text(hlLinks()[1]) === "Pipelines"
+      && pipes[0].getAttribute("aria-label") === "Pipelines on " + hlNames[forge] + " (opens in a new tab)" : pipes.length === 0,
+      "header: Pipelines on " + forge + " " + url + ": " + wantPipelines);
+    expect(text(hlLinks()[0]) === "Repository" && hlLinks()[0].getAttribute("href") === url
+      && hlLinks()[0].getAttribute("aria-label") === (Object.hasOwn(hlNames, forge) ? "Repository on " + hlNames[forge] : "Repository") + " (opens in a new tab)",
+      "header: the repository link on every forge and shape, named by its forge: " + forge + " " + url);
     await go("#/maintainer/sample/inbox"); for (let k = 0; k < 4; k++) await tick();
   }
   win.Maity.api.get = hlPulls;

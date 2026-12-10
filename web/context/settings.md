@@ -226,7 +226,7 @@ proposed: see the reason.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-ayaav7naskbe, taken over from #846 with its review; the maintainer's decision recorded with 11b7e786, relayed by the coordinator (the repository button reads "Repository"), 2026-10-31; docs/api.md §6.11; the maintainer's request for an Actions button between Repository and Pull Requests, card tsk-kdkdy864q11r, 2026-11-10; the maintainer's request for a Docs link after Discussions, card tsk-qeftb8bg0yt6, 2026-11-19
+**Source:** the card tsk-ayaav7naskbe, taken over from #846 with its review; the maintainer's decision recorded with 11b7e786, relayed by the coordinator (the repository button reads "Repository"), 2026-10-31; docs/api.md §6.11; the maintainer's request for an Actions button between Repository and Pull Requests, card tsk-kdkdy864q11r, 2026-11-10; the maintainer's request for a Docs link after Discussions, card tsk-qeftb8bg0yt6, 2026-11-19; the owner's decision of 2026-12-09 for the forge pages per kind and Pipelines, card tsk-sqpcbndm0tvd, docs/api.md §6.11
 **See:** https://github.com/oliver-zehentleitner/maity — 11b7e786-ecf7-4971-ae04-48760fd1fd41 — as of 2026-10-31
 **See:** https://github.com/oliver-zehentleitner/maity — 6fea85a1-c677-469c-84a5-c2bc2c6438f5 — as of 2026-11-20
 **Revisit when:** a sixth kind of link is added, or the header row has no room for the buttons on a phone
@@ -239,12 +239,15 @@ Keep the Why dashboard, and after them, at the right end, the state: the
 maintainer asked for the state on that side and for the Pull Requests
 button (tsk-hf70q6maf8cv, 2026-11-01; no reason was recorded). Unlike the
 own links, Pull Requests is derived in the browser from the repository's
-URL and forge, and a forge outside the table gets no button; the hub knows
-only GitHub today, so the other three targets wait for it (tsk-sqpcbndm0tvd).
+URL and forge, and a forge outside the table gets no button; Bitbucket gets
+it only in its two forms, `bitbucket.org/{workspace}/{repo}` and a Data
+Center path `projects/{KEY}/repos/{slug}` (tsk-sqpcbndm0tvd).
 Actions, which the maintainer asked for (tsk-kdkdy864q11r, 2026-11-10), is
 derived the same way, but only for the forges that call their workflows
 Actions (GitHub, Gitea): GitLab and Bitbucket call theirs Pipelines, a word
-of its own that no card has asked for yet. Its screen-reader name says the
+of its own, which the owner's decision of 2026-12-09 added in Actions' place
+(tsk-sqpcbndm0tvd, docs/api.md §6.11; Bitbucket Cloud only, as Data Center
+has no Pipelines). Its screen-reader name says the
 forge ("Actions on GitHub"), as the repository's does. A second derived
 button is not a new kind of link in the sense of the Revisit condition above
 (an own link of §6.11, which the hub stores): it follows the forge table,
