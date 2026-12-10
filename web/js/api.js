@@ -1041,6 +1041,31 @@ window.Maity = window.Maity || {};
       : { mode: value.mode, included };
     return Object.assign({}, p, { settings: Object.assign({}, p.settings, { restricted_access: served }) });
   }
+  // A PATCH of a project is whole or nothing, as the hub validates the body before its first
+  // write: when a later check refuses, the project, its /me entry, the rename's count, the earlier
+  // repositories, the setup cards and the Keep the Why mark are what they were before the call.
+  function wholePatch(slug, p, apply) {
+    const kept = JSON.parse(JSON.stringify(p));
+    const mine = me().projects.map((x) => [x, Object.assign({}, x)]);
+    const renames = (nameChanges[p.id] || []).length;
+    const repos = Object.assign({}, earlierRepos);
+    const tasks = fixtures()[slug + "/tasks.json"];
+    const cards = tasks ? tasks.items.length : 0;
+    const ktw = ktwSet.has(p) ? [ktwSet.get(p)] : null;
+    try {
+      return apply();
+    } catch (err) {
+      Object.keys(p).forEach((k) => { delete p[k]; });
+      Object.assign(p, kept);
+      mine.forEach(([x, before]) => { Object.keys(x).forEach((k) => { delete x[k]; }); Object.assign(x, before); });
+      if (nameChanges[p.id]) nameChanges[p.id].length = renames;
+      Object.keys(earlierRepos).forEach((k) => { delete earlierRepos[k]; });
+      Object.assign(earlierRepos, repos);
+      if (tasks) tasks.items.length = cards;
+      if (ktw) ktwSet.set(p, ktw[0]); else ktwSet.delete(p);
+      throw err;
+    }
+  }
   // A card's restricted text, after the card is found and the set checked: the same answer
   // whether the card has one or not (§6.4 "Access").
   function restrictedCard(slug, id, path) {
@@ -2875,11 +2900,16 @@ window.Maity = window.Maity || {};
     return stored.length <= 2048 ? { url: stored, hint: null } : no();
   }
   const repositoryUrl = (raw) => repositoryCheck(raw).url;
-  // The hub's refusal of a repository URL: its message and `details.hint` where it has one.
+  // The hub's refusal of a repository URL (routes/projects.py _repository_columns): with a hint its
+  // message and `details.hint`, without one its own sentence and no `hint` key. `more`: the other
+  // fields this fixture refuses in the same body, said beside it as the request's whole refusal.
+  const REPOSITORY_REFUSED = "the repository must be an https URL on a DNS host";
   function repositoryRefused(path, raw, more) {
     const hint = repositoryCheck(raw).hint;
+    const others = Object.keys(more || {}).some((k) => k !== "repository.url");
     const fields = Object.assign({}, more, { "repository.url": "not_a_repository_url" });
-    fail(400, "invalid", hint ? REPOSITORY_HINTS[hint] : "the request does not validate", path, hint ? { fields, hint } : { fields });
+    const message = hint ? REPOSITORY_HINTS[hint] : others ? "the request does not validate" : REPOSITORY_REFUSED;
+    fail(400, "invalid", message, path, hint ? { fields, hint } : { fields });
   }
   function forgeKind(url) {
     const host = url.split("://")[1].split("/")[0];
@@ -5014,7 +5044,7 @@ window.Maity = window.Maity || {};
       p[m[2]] = forge ? Object.assign({}, forge) : { available: false, source: null };
       return { [m[2]]: p[m[2]] };
     }],
-    ["PATCH", /^\/projects\/([^/]+)$/, (m, body, path) => {
+    ["PATCH", /^\/projects\/([^/]+)$/, (m, body, path) => wholePatch(m[1], project(m[1], path), () => {
       const p = project(m[1], path);
       // The old boolean alias of memory.provider is no field of the hub (#606).
       if ("keep_the_why" in body) fail(400, "invalid", "the request does not validate", path, { fields: { keep_the_why: "extra_forbidden" } });
@@ -5305,7 +5335,7 @@ window.Maity = window.Maity || {};
         p.repository = Object.assign({}, p.repository, { forge: linkKind(p.repository.url, (p.settings || {}).repository_forge) });
       }
       return servedProject(m[1], p);
-    }],
+    })],
     // §20.9 the jour fixe: the series with their next slot and rounds, the rounds; members only.
     ["GET", /^\/projects\/([^/]+)\/jour-fixe$/, (m, body, path) => {
       project(m[1], path);

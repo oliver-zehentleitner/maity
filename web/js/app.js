@@ -540,12 +540,15 @@ window.Maity = window.Maity || {};
     // Bitbucket Data Center: no Pipelines of its own, a file by its browse page at a ref.
     bitbucket_dc: { pulls: "/pull-requests", commit: (sha) => "/commits/" + sha, file: (ref, path) => "/browse/" + seg(path) + "?at=" + ref },
   };
+  // The values of `repository.forge` (§6.1) that have forge pages; `other` and anything else have none.
+  const FORGE_KINDS_LINKED = ["github", "gitlab", "gitea", "bitbucket"];
   // The repository's URL without a trailing slash or `.git`, and the row of FORGE_PAGES it takes.
   // Bitbucket only in its two forms (§6.1): `bitbucket.org/{workspace}/{repo}` and a path
   // `projects/{KEY}/repos/{slug}` (Data Center); any other Bitbucket path keeps the repository link alone.
   function forgeOf(url, forge) {
     const safe = url && M.dom.safeUrl(url);
-    if (!safe || typeof forge !== "string") return null;
+    // Only a `forge` of §6.1 chooses a row; the table's own rows (Data Center's) are never a value.
+    if (!safe || !FORGE_KINDS_LINKED.includes(forge)) return null;
     const base = String(safe).replace(/\/+$/, "").replace(/\.git$/, "");
     const m = /^https:\/\/([^/]+)\/(.+)$/i.exec(base);
     if (!m) return null;
@@ -835,6 +838,9 @@ window.Maity = window.Maity || {};
   M.repositoryRefusal = (err) => repositoryWords(err && err.details && err.details.hint);
   // An SSH address as the hub tells one (`ssh://`, `git+ssh://`, `ssh+git://` in any case, or
   // `user@host:path`), so the field says so before anything is sent.
+  // The longest value the hub reads at all (forge.INPUT_URL_MAX: 2048 stored plus `.git/`); a longer
+  // one is refused before any other check, with no hint (§6.1, step 4).
+  const REPOSITORY_INPUT_MAX = 2048 + 5;
   const sshAddress = (url) => /^(?:ssh|git\+ssh|ssh\+git):\/\//i.test(url) || /^[^\s/@:]+@[^\s/@:]+:/.test(url);
 
   // The repository (§6.1, project:admin, humans only): where the probe, the
@@ -858,6 +864,8 @@ window.Maity = window.Maity || {};
         const url = input.value.trim().replace(/([^/])\/$/, "$1");
         if (url === (current || "")) { status.ok(M.t("settings.repo.unchanged")); return; }
         // The shape alone, a GitLab group path included; the hub checks the rest (§6.1).
+        // In the hub's order (forge.stored_repository_url): the length first, then the SSH forms.
+        if (url.length > REPOSITORY_INPUT_MAX) { fail(forgeRule()); return; }
         if (url && sshAddress(url)) { fail(repositoryWords("ssh_address")); return; }
         if (url && !/^https:\/\/[^\s/]+(?:\/[^\s/]+){2,22}$/i.test(url)) { fail(forgeRule()); return; }
         if (current && !window.confirm(url

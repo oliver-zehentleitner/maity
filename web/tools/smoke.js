@@ -6372,6 +6372,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     ["bitbucket", "https://bitbucket.corp.example/scm/key/r", null, null, null],
     ["bitbucket", "https://bitbucket.corp.example/team/r", null, null, null],
     ["constructor", "https://git.example.org/o/r", null, null, null],
+    ["bitbucket_dc", "https://git.example.org/o/r", null, null, null],
+    ["foo", "https://git.example.org/o/r", null, null, null],
     ["other", "https://git.example.org/o/r", null, null, null],
     [null, "https://git.example.org/o/r", null, null, null],
   ]) {
@@ -6410,6 +6412,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ["bitbucket", "https://bitbucket.corp.example/scm/key/r", [null, null, null]],
       ["other", "https://git.corp.example/o/r", [null, null, null]],
       ["constructor", "https://git.corp.example/o/r", [null, null, null]],
+      // Only a forge of §6.1 chooses a row (round 1): the table's own Data Center row is no value, nor an unknown one.
+      ["bitbucket_dc", "https://git.corp.example/o/r", [null, null, null]],
+      ["bitbucket_dc", "https://bitbucket.corp.example/projects/KEY/repos/r", [null, null, null]],
+      ["foo", "https://git.corp.example/o/r", [null, null, null]],
       ["github", "http://github.com/o/r", [null, null, null]],
     ];
     want.forEach(([forge, url, pages]) => {
@@ -13509,6 +13515,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(repoPatches.length === before && text(byId("repo-url-error")).startsWith("This is an SSH address; enter the repository's https address")
       && repoIn().getAttribute("aria-invalid") === "true", "repository: an SSH address is said as such at the field, nothing sent: " + ssh);
   }
+  {
+    // The hub's order (round 1): a value past its 2053 characters is refused before the SSH test, with the plain rule.
+    const before = repoPatches.length;
+    await projectSettings();
+    repoIn().value = "git@gitlab.com:" + "a".repeat(2100); await repoSave();
+    expect(repoPatches.length === before && text(byId("repo-url-error")).startsWith("Must be https://"),
+      "repository: an over-long SSH-looking address gets the plain rule, as the hub answers it, nothing sent");
+  }
   for (const page of ["https://github.com/acme/widget/tree/main", "https://gitlab.com/g/p/-/tree/main", "https://bitbucket.org/w/r/src/main"]) {
     const before = repoPatches.length;
     await projectSettings();
@@ -13519,14 +13533,37 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   {
     const hintOf = async (url) => {
       const e = await repoRealPatch("/projects/maintainer/maity", { repository: { url } }).catch((x) => x);
-      return e && e.status === 400 && e.details.fields["repository.url"] === "not_a_repository_url" ? (e.details.hint || "none") + "|" + e.message : "taken";
+      return e && e.status === 400 && e.code === "invalid" && JSON.stringify(e.details.fields) === JSON.stringify({ "repository.url": "not_a_repository_url" })
+        ? ("hint" in e.details ? e.details.hint : "none") + "|" + e.message : "taken";
     };
+    // routes/projects.py _repository_columns: with a hint its message and details.hint; without one its own sentence, no hint key.
+    const plain = "none|the repository must be an https URL on a DNS host";
     expect(await hintOf("git@gitlab.com:g/p.git") === "ssh_address|this is an SSH address; send the repository's https address"
       && await hintOf("https://gitlab.com/g/p/-/merge_requests") === "page_address|this is a page under a repository; send the repository's own address"
       && (await hintOf("https://bitbucket.org/w/r/x")).startsWith("page_address|") && (await hintOf("https://github.com/a/b/c")).startsWith("page_address|")
-      && await hintOf("http://gitlab.com/g/p") === "none|the request does not validate" && await hintOf("https://gitlab.com/p") === "none|the request does not validate"
-      && await hintOf("https://bitbucket.org/w/r") === "taken",
-      "repository: the fixture hub refuses as the hub does, with details.hint for an SSH address and a page, none for the rest");
+      && await hintOf("http://gitlab.com/g/p") === plain && await hintOf("https://gitlab.com/p") === plain
+      && await hintOf("git@gitlab.com:" + "a".repeat(2100)) === plain && await hintOf("https://bitbucket.org/w/r") === "taken",
+      "repository: the fixture hub refuses as the hub does, with details.hint for an SSH address and a page, the hub's own sentence and no hint for the rest, an over-long SSH address included");
+    {
+      // On create too, the same answer when the repository is the only refusal.
+      const e = await win.Maity.api.post("/projects", { slug: "fresh-repo", name: "Fresh", repository: { url: "http://gitlab.com/g/p" } }).catch((x) => x);
+      const s = await win.Maity.api.post("/projects", { slug: "fresh-repo", name: "Fresh", repository: { url: "ssh://git@gitlab.com/g/p.git" } }).catch((x) => x);
+      expect(e.status === 400 && e.message === "the repository must be an https URL on a DNS host" && !("hint" in e.details)
+        && JSON.stringify(e.details.fields) === JSON.stringify({ "repository.url": "not_a_repository_url" })
+        && s.message === "this is an SSH address; send the repository's https address" && s.details.hint === "ssh_address",
+        "repository: the fixture hub answers a create's refused repository as the hub does " + JSON.stringify([e.message, s.message]));
+    }
+    // A PATCH is whole or nothing (round 1): a valid forge kind beside a refused repository changes neither.
+    {
+      const before = await win.Maity.api.get("/projects/maintainer/maity");
+      const e = await repoRealPatch("/projects/maintainer/maity", { settings: { repository_forge: { host: "git.corp.example", kind: "gitlab" } },
+        links: { wiki: "https://wiki.example/x" }, repository: { url: "git@gitlab.com:g/p.git" } }).catch((x) => x);
+      const now = await win.Maity.api.get("/projects/maintainer/maity");
+      expect(e.status === 400 && e.details.hint === "ssh_address"
+        && JSON.stringify(now.settings.repository_forge) === JSON.stringify(before.settings.repository_forge) && now.repository.url === before.repository.url
+        && now.repository.forge === before.repository.forge && JSON.stringify(now.links) === JSON.stringify(before.links),
+        "repository: a refused PATCH keeps the forge kind, the links and the repository as they were " + JSON.stringify([now.settings.repository_forge, now.repository.forge]));
+    }
     await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://git.corp.example/team/tool" } });
   }
   // The forge kind of the repository's host (§6.1 settings.repository_forge): a human admin's, host and kind or
