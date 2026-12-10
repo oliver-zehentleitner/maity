@@ -12657,7 +12657,7 @@ GET /api/v1/projects/oliver/maity/overview?closed_after=2026-10-08T00:00:00Z
   `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1) or
   `.limit`.
 
-**Why one endpoint, and only for these three.** Project, members and the
+**Why one endpoint, and only for these parts.** Project, members and the
 Keep the Why export already come in one call each, and the dashboard
 already holds the first two for the header. The rest has no cheap source:
 
@@ -12665,10 +12665,13 @@ already holds the first two for the header. The rest has no cheap source:
   cards without bound);
 - an open-request count would page through the request list;
 - "the latest reports" would mean reading cards by `updated_at` and
-  sorting in the browser.
+  sorting in the browser;
+- the merges no listed report names would mean paging through
+  `…/ticker?type=merge` and matching it against the reports.
 
 For the hub each one is a grouped or keys-first read, never every row in
-full. The endpoint repeats no
+full; the merges are read from the merge items alone, never from the
+ticker's other items. The endpoint repeats no
 shape that has a home elsewhere. In particular it does not repeat the
 member view: that view's admin-only fields would then have a second
 place to get wrong.

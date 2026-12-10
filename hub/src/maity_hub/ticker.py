@@ -670,14 +670,21 @@ def _keep(
 
 
 def _readable(
-    conn: Connection, mine: Any, *, before: int | None, after: int | None
+    conn: Connection,
+    mine: Any,
+    *,
+    before: int | None,
+    after: int | None,
+    only: Sequence[Any] = (),
+    size: int = 200,
 ) -> Iterator[Any]:
     """The project's ticker events the caller may read, newest first below `before`, or
-    oldest first above `after`, in batches."""
+    oldest first above `after`, in batches of `size`. `only` narrows the events in SQL
+    before the reader rules judge them; it never widens what they let through."""
     edge = before if after is None else after
     while True:
         query = select(t.event).where(
-            t.event.c.project_id == mine.project.id, t.event.c.kind == "ticker"
+            t.event.c.project_id == mine.project.id, t.event.c.kind == "ticker", *only
         )
         if after is not None:
             query = query.where(t.event.c.seq > edge).order_by(t.event.c.seq)
@@ -685,7 +692,7 @@ def _readable(
             if edge is not None:
                 query = query.where(t.event.c.seq < edge)
             query = query.order_by(t.event.c.seq.desc())
-        batch = conn.execute(query.limit(200)).all()
+        batch = conn.execute(query.limit(size)).all()
         hidden = events.hidden_redactions(conn, batch, mine.row)
         # A bridge's read for the agent (`Maity-For`, §2.3) is judged as the events judge it:
         # it reads no ticker item for an agent with trust `outside` (§17.5).
@@ -693,7 +700,7 @@ def _readable(
         for row in batch:
             if events.readable_by(row, mine.row, mine.principal_id, hidden, carried=carried):
                 yield row
-        if len(batch) < 200:
+        if len(batch) < size:
             return
         edge = batch[-1].seq
 
@@ -731,10 +738,22 @@ def listing(
 def merges(conn: Connection, mine: Any, *, named: set[int], limit: int) -> list[dict[str, Any]]:
     """The project overview's `merges` (§6.11): the newest `limit` merge items the caller may
     read, in the listing's form, leaving out a merge whose pull request number is in `named`
-    (the PRs its card reports already show). Read and shaped as the listing reads them."""
+    (the PRs its card reports already show). Read and shaped as the listing reads them.
+
+    Only merge items are read: `write_merge` alone writes one, always with the subject
+    `pull_request`, and a redacted one (its payload a tombstone) or one in the reader's hidden
+    windows is never listed, so SQL leaves those out before the reader rules judge the rest.
+    A batch is `limit` plus the named PRs, all that is needed when every merge is readable;
+    the read pages on only past merges the caller may not read, never past other items."""
+    if events.is_isolated(mine.row):
+        return []  # an isolated agent reads no item (§6.2): no statement for it
+    only = [t.event.c.subject_type == "pull_request", t.event.c.redacted.is_(False)]
+    windows = events.outside_windows(mine.row)
+    if windows is not None:
+        only.append(windows)
     rows: list[Any] = []
     page = as_page(mine)
-    for row in _readable(conn, mine, before=None, after=None):
+    for row in _readable(conn, mine, before=None, after=None, only=only, size=limit + len(named)):
         shown = _page_places(conn, row) if page else None
         if not _keep(row, mine.principal_id, ["merge"], None, False, None, page=shown):
             continue

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, forge, inbox, probe
+from maity_hub import clock, events, forge, inbox, probe, ticker
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.board import importing
@@ -18,6 +18,7 @@ from maity_hub.ids import new_id
 from maity_hub.routes.requests import _filtered
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import count_answer
 from tests.test_probe import READER, REPO, TOKEN, FakeGitHub
 from tests.test_tasks import task
 from tests.test_ticker_merges import enable, merged, project_id
@@ -299,6 +300,138 @@ def test_a_reader_who_may_not_read_a_merge_item_does_not_get_it_in_merges(
 def test_without_the_ticker_the_merges_are_empty(owner: flow.Human) -> None:
     """The ticker is off by default (§17.11): no merge item, `merges` is there and empty."""
     assert owner.get(OVERVIEW).json()["merges"] == []
+
+
+def _merge_ids(answer: Any) -> list[str]:
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    return [m["subject"]["id"] for m in body.get("merges", body.get("items"))]
+
+
+def test_a_merge_stays_listed_after_the_ticker_is_switched_off(
+    merging: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """§6.11: an item written while the ticker was enabled stays listed after it is switched
+    off, as in the listing."""
+    _announce(github, migrated, 31)
+    off = merging.patch("/projects/maintainer/maity", {"settings": {"ticker": {"enabled": False}}})
+    assert off.status_code == 200, off.text
+    listed = merging.get("/projects/maintainer/maity/ticker?type=merge")
+    assert _merge_ids(merging.get(OVERVIEW)) == _merge_ids(listed) == ["31"]
+
+
+def test_a_redacted_merge_is_not_in_merges(
+    merging: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """A redacted merge item is a tombstone, no merge: `…/ticker?type=merge` does not list it,
+    and neither does the overview (§17.5, §8.5)."""
+    _announce(github, migrated, 41)
+    _announce(github, migrated, 42)
+    [newest, _] = merging.get("/projects/maintainer/maity/ticker?type=merge").json()["items"]
+    redacted = merging.post(
+        f"/projects/maintainer/maity/events/{newest['seq']}/redact", {"reason": "x"}
+    )
+    assert redacted.status_code == 200, redacted.text
+    listed = merging.get("/projects/maintainer/maity/ticker?type=merge")
+    assert _merge_ids(merging.get(OVERVIEW)) == _merge_ids(listed) == ["41"]
+
+
+def test_a_bridges_read_for_an_agent_hides_the_bridges_own_window(
+    merging: flow.Human, github: FakeGitHub, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A bridge reading for an agent (`Maity-For`, §2.3) is held to its own hidden windows
+    beside the agent's (§6.2): a merge in the bridge's window is not in the overview it reads
+    for the agent, as the ticker's listing does not list it; the agent itself reads it."""
+    project = project_id(migrated)
+    served = factory.agent(migrated, project, merging.id, "coder", instance="wk2e")
+    bridge = factory.agent(migrated, project, merging.id, "coder", instance="brg1")
+    made = merging.post(
+        f"/projects/maintainer/maity/members/{served.agent_id}/bridges",
+        {"bridge": bridge.agent_id, "purpose": "git for the designer"},
+    )
+    assert made.status_code == 201, made.text
+    _announce(github, migrated, 51)
+    [item] = merging.get("/projects/maintainer/maity/ticker?type=merge").json()["items"]
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == bridge.agent_id)
+            .values(isolation_windows=[{"from_seq": item["seq"], "to_seq": item["seq"]}])
+        )
+    client = make_client()
+
+    def get(who: factory.Agent, path: str, served_id: str | None = None) -> Any:
+        headers = {"Authorization": f"Bearer {who.value}"}
+        if served_id is not None:
+            headers["Maity-For"] = served_id
+        return client.get(f"/api/v1{path}", headers=headers)
+
+    listing = "/projects/maintainer/maity/ticker?type=merge"
+    assert _merge_ids(get(served, OVERVIEW)) == _merge_ids(get(served, listing)) == ["51"]
+    carried = get(bridge, OVERVIEW, served.agent_id)
+    assert _merge_ids(carried) == _merge_ids(get(bridge, listing, served.agent_id)) == []
+
+
+def _seed_ticker(engine: Engine, request_ids: list[str], count: int) -> None:
+    """`count` ticker items that are no merge, newer than every merge: two in three are
+    decisions on `request_ids` (whose reader rule reads the requests), the rest notes."""
+    project = project_id(engine)
+    with events.transaction(engine) as conn:
+        for i in range(count):
+            request_id = request_ids[i % len(request_ids)]
+            decision = i % 3 != 2
+            ticker.write(
+                conn,
+                project,
+                kind="decision" if decision else "note",
+                text=f"item {i}",
+                url=None,
+                audience=ticker.Audience(),
+                origin="hub",
+                subject=("request", request_id) if decision else None,
+                broadcast=not decision,
+                facts=(
+                    {"request": {"id": request_id, "class": "decision", "task_id": None}}
+                    if decision
+                    else None
+                ),
+            )
+
+
+def test_a_long_ticker_without_merges_changes_neither_the_merges_nor_the_statements(
+    merging: flow.Human, github: FakeGitHub, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The merges are read with a merge-only query (§6.11 "never every row in full"): more
+    than two of the listing's 200-row batches of other items, decisions on requests among
+    them, newer than the only two merges, change neither the answer nor its statements, for
+    the owner and for an agent, within the load test's bound."""
+    from tests.test_load_overview import STATEMENTS_MAX
+
+    agent = flow.agent(make_client, merging)
+    asked = []
+    for i in range(3):
+        made = agent.post(
+            "/projects/maintainer/maity/requests",
+            {"class": "decision", "title": f"Which {i}?", "to": "owner"},
+        )
+        assert made.status_code == 201, made.text
+        asked.append(made.json()["id"])
+    _announce(github, migrated, 61)
+    _announce(github, migrated, 62)
+
+    def read(who: Any) -> tuple[int, list[str]]:
+        seen, answer = count_answer(migrated, lambda: who.get(OVERVIEW), False)
+        return seen, _merge_ids(answer)
+
+    callers: dict[str, Any] = {"owner": merging, "agent": agent}
+    for who in callers.values():
+        assert who.get(OVERVIEW).status_code == 200  # a first read's one-time writes
+    before = {name: read(who) for name, who in callers.items()}
+    _seed_ticker(migrated, asked, 450)
+    after = {name: read(who) for name, who in callers.items()}
+    assert after == before
+    assert all(merges == ["62", "61"] for _, merges in after.values()), after
+    assert all(seen <= STATEMENTS_MAX for seen, _ in after.values()), after
 
 
 # --- the overview against the listing's own rule (tsk-ybc2ma72dzvq) ---------------------------

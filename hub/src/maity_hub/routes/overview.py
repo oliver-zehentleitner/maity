@@ -1,7 +1,8 @@
 """`GET /projects/{owner}/{slug}/overview` (docs/api.md §6.11): what the project overview cannot
 get cheaply from the reads that exist — the board's column counts, the open requests
-the caller may see, and the latest reports. Counts and facts only, read at call time in
-one transaction; no title of a request, no member view repeated."""
+the caller may see, the latest reports, and the ticker's recent merges no listed report
+names (`ticker.merges`). Counts and facts only, read at call time in one transaction; no
+title of a request, no member view repeated."""
 
 from __future__ import annotations
 
