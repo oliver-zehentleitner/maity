@@ -1614,6 +1614,15 @@ call writes the membership only. A write never moves a stored value back, since 
 member's value is read from its own row and never taken as a maximum over the attachments at read time: a bridge's
 delivery has no attachment, and ended attachments would have to be read too.
 
+**Known limit:** on a substitute's first touch of a card it was handed (§6.12), `cover.touch` writes
+the card before `delivered.record` writes the attachment and the membership, in both the checkpoint
+and the report. That is the opposite of authentication's order (membership, then cards). Both
+routes hold the project lock, and a deadlock between them and a concurrent call's side effects is
+run again by `db.retrying` (308ec265). The order was left as it is after the review of #2585
+(maity-review-agy-004, P3), rather than moving the write. In the report, `cover.touch` stands before
+six refusals: the delivery would have to be written before those refusals and rely on the rollback
+to undo it. That is not a one-line move, and the case is rare.
+
 The card's last non-null checkpoint `head` is `card.checkpoint_head`, a column of its own. The `checkpoint` JSON is not
 the place: a checkpoint without a head overwrites it whole, and the card read serves it, while the contract wants the
 head shown in no view.

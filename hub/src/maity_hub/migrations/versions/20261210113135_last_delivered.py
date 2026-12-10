@@ -51,7 +51,6 @@ BATCH = 1000  # events fetched at a time; the result is one statement either way
 _event = sa.table(
     "event",
     sa.column("seq", sa.BigInteger()),
-    sa.column("project_id", sa.String()),
     sa.column("kind", sa.String()),
     sa.column("at", UtcDateTime()),
     sa.column("actor_membership", sa.Integer()),
@@ -129,7 +128,11 @@ def fill(conn: sa.Connection) -> None:
             sa.or_(
                 e.kind.in_(("task_reported", "task_checkpoint")),
                 # A cheap first cut over the messages; the payload's `type` decides below.
-                sa.and_(e.kind == "message", sa.cast(e.payload, sa.Text).like("%review_result%")),
+                # Escaped, as the hub's other JSON-text filters are: `_` is a LIKE wildcard.
+                sa.and_(
+                    e.kind == "message",
+                    sa.cast(e.payload, sa.String).contains("review_result", autoescape=True),
+                ),
             ),
         )
         .order_by(e.seq)
@@ -155,12 +158,19 @@ def fill(conn: sa.Connection) -> None:
         member = row.actor_membership
         if member is None or member not in agents:
             continue
-        members[member] = (row.at, kind)
-        if _json(row.actor_bridge) is None and row.actor_credential_id is not None:
-            instances[(row.actor_credential_id, member)] = (row.at, kind)
+        # As `delivered.record`: a later event never moves a value back, should the stored
+        # times of one project not follow `seq` (a clock stepped back before the floor in emit).
+        if member not in members or members[member][0] <= row.at:
+            members[member] = (row.at, kind)
+        key = (row.actor_credential_id, member)
+        own = _json(row.actor_bridge) is None and row.actor_credential_id is not None
+        if own and (key not in instances or instances[key][0] <= row.at):
+            instances[key] = (row.at, kind)
     # A card's own stored checkpoint is its last one: where it has a head, that is the head.
     for card_id, checkpoint in conn.execute(
-        sa.select(_card.c.id, _card.c.checkpoint).where(_card.c.checkpoint.is_not(None))
+        sa.select(_card.c.id, _card.c.checkpoint)
+        .where(_card.c.checkpoint.is_not(None))
+        .execution_options(yield_per=BATCH)
     ):
         head = (_json(checkpoint) or {}).get("head")
         if isinstance(head, str):

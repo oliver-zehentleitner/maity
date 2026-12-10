@@ -121,7 +121,7 @@ window.Maity = window.Maity || {};
   };
   const shown = (v) => Boolean(v) && Object.hasOwn(v, "last_delivered");
   function delivered(value) {
-    if (!value) return M.t("members.delivered.none");
+    if (!value || !value.at) return M.t("members.delivered.none"); // a value without a time says nothing
     const ago = M.dom.formatAgo(value.at);
     return Object.hasOwn(DELIVERED, value.kind)
       ? M.t("members.delivered", { ago, kind: DELIVERED[value.kind]() })

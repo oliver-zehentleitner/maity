@@ -209,6 +209,25 @@ def test_a_bridges_delivery_counts_on_the_served_member_and_on_no_instance(
     assert [i["last_delivered"] for i in bridge_view["instances"]] == [None]
 
 
+def test_a_bridges_review_result_counts_on_the_served_member_and_on_no_instance(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, start: datetime
+) -> None:
+    """§6.2: a `review_result` a bridge posts with `Maity-For` is the served agent's."""
+    served, bridge, _ = _pair(migrated, owner)
+    calls = Calls(make_client(), bridge)
+    at = _at(start, 3)
+    body = {"kind": "message", "type": "review_result", "to": "all", "body": "Approved."}
+    sent = calls.post(f"{PROJECT}/events", {**body, "review": review()}, served.agent_id)
+    assert sent.status_code == 201, sent.text
+    assert sent.json()["actor"]["member_id"] == served.agent_id  # written as the served agent
+    view = _member(owner, served.agent_id)
+    assert _delivered(view) == (at, "review_result")
+    assert [i["last_delivered"] for i in view["instances"]] == [None]
+    bridge_view = _member(owner, bridge.agent_id)
+    assert bridge_view["last_delivered"] is None
+    assert [i["last_delivered"] for i in bridge_view["instances"]] == [None]
+
+
 def test_the_value_is_per_project_for_an_instance_in_two(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, start: datetime
 ) -> None:
@@ -332,6 +351,8 @@ def test_the_migration_fills_the_value_once_from_the_kept_unredacted_events(
             **on(never),
         ),
         row(9, "task_reported", human, payload={"summary": "a human's"}),
+        # A later seq stamped earlier (a clock stepped back): it moves nothing back.
+        row(2, "task_reported", b, payload={"summary": "skewed"}),
     ]
     with engine.begin() as conn:
         conn.execute(insert(t.event), rows)
