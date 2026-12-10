@@ -154,7 +154,11 @@ def test_the_humans_switch_is_on_by_default_and_off_voids_their_open_link(
     assert off.status_code == 200, off.text
     assert off.json()["email"]["password_reset"] is False
     assert not is_open(migrated) and is_open(migrated, "b" * 64)
-    on = client.patch(SETTINGS, json={"email": {"password_reset": True}}, headers=headers)
+    on = client.patch(
+        SETTINGS,
+        json={"email": {"password_reset": True}, "current_password": factory.PASSWORD},
+        headers=headers,
+    )
     assert on.json()["email"]["password_reset"] is True
     assert not is_open(migrated)
 
