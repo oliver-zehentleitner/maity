@@ -864,20 +864,34 @@ is no answer to `ForgeUnavailableError`, and counts the request against a
 budget source (`_take`, `_note`, `_settled`). The source is named by the
 caller:
 
-- a token's own digest (`source_of`) for every call with a token: the
+- a token's own digest (`source_of`: the SHA-256 of `token:` and the token) for every call
+  with a token: the
   probe's reads with the operator's, an owner's or an installation token,
   the App's owner check with an installation token (`user_login`,
   `org_membership`, `repositories`), and `GET /user` with a user's OAuth
   token or an owner's fine-grained token before it is stored
   (`GitHubApp.user`);
 - one source per App for its JWT calls (`GitHubApp.source`,
-  the digest of a text with NUL characters around the id,
-  `forge.app_source_of`, which no credential's `source_of` can equal):
-  installation, `installation_of` and the token mint. A JWT is signed anew
+  the SHA-256 of `app:` and the id, `forge.app_source_of`): installation, `installation_of` and the token mint. A JWT is signed anew
   for every call, so its own digest would name a new budget each time; the
   forge keeps one limit for an App's JWT calls;
 - none (`source=None`) for the OAuth code exchange on `github.com`.
 
+The two kinds of key are disjoint by construction: each hashes a text that starts with its
+own domain (`token:`, `app:`), so no string either input can be, whatever characters it
+holds, makes the other's key. Nothing relies on what a header value or a stored token can
+contain.
+
+**Budget rows stored under the earlier keys are not migrated; they age out.** The keys
+before this change were the bare SHA-256 of a token and a NUL-delimited hash for an App. A
+token's old key cannot be turned into its new one without the token, so no migration can
+re-key the rows, and one that tried would have to open every sealed token. The rows stay in
+`forge_budget` unread (PostgreSQL only; no other database stores them) until the sweep
+that deletes sources not seen for `shared_budget.KEPT` (two hours). The effect of the
+deploy: every source starts without the count and the hold the replicas knew, once; the
+first answer of the forge teaches them again, with its own rate limit headers, and a hold
+the forge still wants is sent again by the forge. No row is read under a new key that was
+written under an old one.
 Callers outside `forge.py` use public reads instead of the private ones:
 `Forge.read_repository` (the uncached `GET /repos/{r}`, which the owner
 token's check in `forge_access` makes), `Forge.visibility` (the one
@@ -909,16 +923,32 @@ as for a fresh answer. With nothing known (a process that never found it), or
 with the token expired and the mint held, the choice fails as before and the
 project reads without a token until the budget is back: no owner token or
 operator token takes its place. A due owner check of a link on a forge
-organisation (a JWT mint of its own) waits for the budget the same way.
+organisation (it starts with the App's own calls) waits for the budget the same way:
+`ForgeAccess._by_org_link` does not claim the check, which would use up the ten minutes
+of its cadence for every replica, while the App's budget is held, and the reader is left
+without a token as for any choice the forge did not answer.
+
+A choice made with a stand-in installation is kept no longer than the stand-in lasts, and
+what it read is answered no longer than that either (`serves_until`, with the reader cache's
+deadline): the deadline is carried out of `_installation_of` through `_by_app`, for a link
+on a user account (which has none of its own) as for a link on an organisation (whose own
+deadline, ten minutes after its last owner check, is the earlier one when it is).
 
 **What the hub stores of a forge's rate limit headers.** Only what it can
-use: a limit or a count of reads left as a finite number up to 2^31, a reset as
+use: a limit or a count of reads left as a finite number up to 2^31 - 1 (the largest value of
+the 32-bit INTEGER columns of `forge_budget`; a count above it is not stored, so the shared
+row is not lost), a reset as
 an epoch second at most a day ahead, a `Retry-After` in seconds up to a day.
 Anything else (`inf`, `nan`, a negative, a number no datetime holds) counts as
 if the header were not there, and a spent source is then held for
-`WAIT_UNKNOWN`. A hold already stored that no datetime holds, from another
-replica or an older version, is read as the same interval, so no read fails for
-what a forge once sent.
+`WAIT_UNKNOWN`; `Retry-After: 0` names no time to wait and is treated so too. A value
+already stored that cannot be a time, from another replica or an older version, is
+healed when it is read (`forge._shared`, `_sane_until`, `_sane_reset`): a hold beyond a
+day is one hold of `WAIT_UNKNOWN` from now, written back to the shared row once
+(`shared_budget.repair`) so that every process reads the same time and it lapses, a nan
+hold is none, a window end that is no time is no window and the count of reads left in
+it goes with it. Reading such a hold anew as a fresh interval at every read would
+have renewed it for as long as the row was stored.
 
 **What a failing shared budget logs.** The kind of the failure (`RuntimeError`,
 `OperationalError`) and no traceback. The write runs while a forge answer is

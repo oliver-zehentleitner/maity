@@ -34,6 +34,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from maity_hub import shared_budget
@@ -571,24 +572,25 @@ def _says_nothing(budget: _Budget, now: float) -> bool:
 
 
 def source_of(token: str | None) -> str:
-    """The budget source of a credential (§11.4): its digest, never the token; "" for reads
-    without one. Every read with the same token counts against one budget, whichever module
-    sends it: the probe's, the App's owner check with an installation token, an owner token's
-    check before it is stored."""
-    return hashlib.sha256(token.encode()).hexdigest() if token is not None else ""
+    """The budget source of a credential (§11.4): its digest inside the text `token:`, never
+    the token; "" for reads without one. Every read with the same token counts against one
+    budget, whichever module sends it: the probe's, the App's owner check with an
+    installation token, an owner token's check before it is stored. It hashes a text that
+    starts `token:`, `app_source_of` one that starts `app:`: no credential, whatever it
+    holds, is the source of an App."""
+    return hashlib.sha256(b"token:" + token.encode()).hexdigest() if token is not None else ""
 
 
 HOLD_MAX = 86400.0  # no answer of the forge holds a source longer than a day
-COUNT_MAX = 2**31  # a limit or a count of reads left, as an integer column holds it
+COUNT_MAX = 2**31 - 1  # a limit or a count of reads left: the largest a 32-bit INTEGER holds
 
 
 def app_source_of(app_id: str) -> str:
     """The budget source of a GitHub App's own calls with its JWT (§11.4): the digest of the
-    App's id inside a text no credential can be: it holds NUL characters, which a header
-    value, where every token travels, may not. So no `source_of` of a token, an installation
-    token or an owner's token, `app:<id>` and the like included, is ever this source. Still
-    64 hex characters, as `forge_budget.source` holds."""
-    return hashlib.sha256(f"\0maity-app-jwt\0{app_id}".encode()).hexdigest()
+    App's id inside the text `app:`. A token's source (`source_of`) hashes a text that starts
+    `token:`, so the two never meet, whatever either input holds. Still 64 hex characters,
+    as `forge_budget.source` holds."""
+    return hashlib.sha256(b"app:" + app_id.encode()).hexdigest()
 
 
 def _number(headers: Any, name: str, high: float = COUNT_MAX) -> float | None:
@@ -606,6 +608,49 @@ def _number(headers: Any, name: str, high: float = COUNT_MAX) -> float | None:
     return number
 
 
+def _poisoned(value: float | None, now: float) -> bool:
+    """A stored time no answer of the forge could have made: not a number, or beyond
+    `HOLD_MAX` from now (infinity included)."""
+    return value is not None and (value != value or value > now + HOLD_MAX)
+
+
+def _sane_until(value: float, now: float) -> float:
+    """A stored hold as the hub may keep it. A nan, or one not after 0, is no hold. One beyond
+    `HOLD_MAX` (infinity included) is a hold of `WAIT_UNKNOWN` from now, once: what is kept is
+    then a time like any other, and lapses (`_shared` rewrites the shared row to it, so
+    no read renews it). `max` with a nan would keep the nan, and a hold of 1e18 would never
+    lapse."""
+    if value != value or value <= 0:
+        return 0.0
+    return now + WAIT_UNKNOWN if value > now + HOLD_MAX else value
+
+
+def _sane_reset(value: float | None, now: float) -> float | None:
+    """A stored window end as the hub may keep it: None when it is poisoned or negative, so a
+    window that never ends cannot make every later answer an "older window" to be ignored.
+    A reset in the past is a window that is over, and stays."""
+    return None if value is None or _poisoned(value, now) or value < 0 else value
+
+
+def _shared(source: str, now: float) -> Any | None:
+    """The shared row of `source`, as the hub may keep it. A poisoned `until` or `reset` (what
+    an older version or a replica stored) is rewritten in the row to what `_sane_until` and
+    `_sane_reset` make of it, and read so: a hold of `WAIT_UNKNOWN` from now, stored once,
+    which every process then reads as the same time and lets lapse, and no window."""
+    shared = shared_budget.read(source)
+    if shared is None or not (_poisoned(shared.until, now) or _poisoned(shared.reset, now)):
+        return shared
+    until = _sane_until(shared.until, now)
+    reset_gone = _poisoned(shared.reset, now)
+    shared_budget.repair(source, now + HOLD_MAX, until)
+    return SimpleNamespace(
+        until=until,
+        limit=shared.limit,
+        remaining=None if reset_gone else shared.remaining,
+        reset=None if reset_gone else shared.reset,
+    )
+
+
 def _moment_of(epoch: float, now: float) -> datetime:
     """`epoch` as a time; a value no datetime holds (or not finite) is `now + WAIT_UNKNOWN`,
     so no stored value can make a read fail later."""
@@ -620,22 +665,29 @@ def _hold_until(budget: _Budget, now: float) -> float:
     return budget.reset if budget.reset is not None and budget.reset > now else now + WAIT_UNKNOWN
 
 
-def _merge(budget: _Budget, shared: Any) -> None:
-    """What the other replicas learned, by the rules of `_note`. Call with the lock held."""
-    budget.until = max(budget.until, shared.until)
-    if shared.reset is not None and budget.reset is not None and shared.reset < budget.reset:
+def _merge(budget: _Budget, shared: Any, now: float | None = None) -> None:
+    """What the other replicas learned, by the rules of `_note`; their `until` and `reset` are
+    read as `_sane_until` and `_sane_reset` say. Call with the lock held."""
+    now = time.time() if now is None else now
+    budget.until = max(_sane_until(budget.until, now), _sane_until(shared.until, now))
+    shared_reset = _sane_reset(shared.reset, now)
+    # what a window that is no window left says nothing
+    shared_remaining = (
+        None if shared.reset is not None and shared_reset is None else shared.remaining
+    )
+    if shared_reset is not None and budget.reset is not None and shared_reset < budget.reset:
         return
     if shared.limit is not None:
         budget.limit = shared.limit
-    newer = shared.reset is not None and (budget.reset is None or shared.reset > budget.reset)
+    newer = shared_reset is not None and (budget.reset is None or shared_reset > budget.reset)
     if newer:
-        budget.reset = shared.reset
-        budget.remaining = shared.remaining  # a new window: what the old one left says nothing
-    elif shared.remaining is not None:
+        budget.reset = shared_reset
+        budget.remaining = shared_remaining  # a new window: what the old one left says nothing
+    elif shared_remaining is not None:
         budget.remaining = (
-            shared.remaining
+            shared_remaining
             if budget.remaining is None
-            else min(budget.remaining, shared.remaining)
+            else min(budget.remaining, shared_remaining)
         )
 
 
@@ -643,15 +695,17 @@ def _take(source: str) -> datetime | None:
     """Count one read against the source before it is sent, atomically with the check:
     readers in parallel may not spend together what the last answer said was left.
     Returns when the source may be read again, or None with the read counted."""
-    shared = shared_budget.read(source)  # outside the lock: it waits for a database
     now = time.time()
+    shared = _shared(source, now)  # outside the lock: it waits for a database
     with _budgets_lock:
         if len(_budgets) > BUDGETS_KEPT:
             for idle in [s for s, b in _budgets.items() if s != source and _says_nothing(b, now)]:
                 del _budgets[idle]
         budget = _budgets.setdefault(source, _Budget())
+        budget.until = _sane_until(budget.until, now)
+        budget.reset = _sane_reset(budget.reset, now)
         if shared is not None:
-            _merge(budget, shared)
+            _merge(budget, shared, now)
         if budget.reset is not None and budget.reset <= now:
             # The window is over: what was left in it says nothing about the new one.
             budget.remaining, budget.reset = None, None
@@ -686,8 +740,12 @@ def _note_here(source: str, headers: Any, spent: bool) -> _Budget:
     # an older window); a Retry-After is seconds up to a day. Anything else counts as absent.
     reset = _number(headers, "X-RateLimit-Reset", now + HOLD_MAX)
     after = _number(headers, "Retry-After", HOLD_MAX)
+    if after is not None and after <= 0:
+        after = None  # "now" says nothing to wait for: the hold is the usual interval
     with _budgets_lock:
         budget = _budgets.setdefault(source, _Budget())
+        budget.until = _sane_until(budget.until, now)
+        budget.reset = _sane_reset(budget.reset, now)
         budget.in_flight = max(0, budget.in_flight - 1)
         if spent and after is not None:
             budget.until = max(budget.until, now + after)
@@ -729,13 +787,14 @@ def retry_at(token: str | None) -> datetime | None:
 
 def source_retry_at(source: str) -> datetime | None:
     """When `source` may be read again; None while it may now."""
-    shared = shared_budget.read(source)
+    now = time.time()
+    shared = _shared(source, now)
     with _budgets_lock:
         budget = _budgets.get(source)
         until = max(
-            budget.until if budget is not None else 0.0, shared.until if shared is not None else 0.0
+            _sane_until(budget.until, now) if budget is not None else 0.0,
+            _sane_until(shared.until, now) if shared is not None else 0.0,
         )
-    now = time.time()
     return _moment_of(until, now) if until > now else None
 
 

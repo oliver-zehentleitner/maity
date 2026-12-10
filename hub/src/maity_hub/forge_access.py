@@ -28,7 +28,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, Engine, select, update
@@ -288,11 +288,23 @@ class ForgeAccess:
             return None, None, None, None
         if spend is not None:
             spend()  # the App's first question to the forge
-        installation_id = self._installation_of(repository)
+        installation_id, stand_in = self._installation_of(repository)
         mine = [link for link in facts.links if link.installation_id == installation_id]
         if installation_id is None or not mine:
             return None, None, None, None  # any other installation of the App is never tried
-        link = mine[0]
+        token, reason, until, served = self._by_link(mine[0])
+        if stand_in is not None:
+            # An installation that stands in for the lookup ends it: whatever rests on it is
+            # kept, and what it read answered, no longer than that.
+            until = stand_in if until is None else min(until, stand_in)
+        return token, reason, until, served
+
+    def _by_link(
+        self, link: forge_links.Link
+    ) -> tuple[str | None, str | None, datetime | None, forge_links.Link | None]:
+        """What `_by_app` answers for the link that names the repository's installation."""
+        assert self.app is not None
+        installation_id = link.installation_id
         if link.organisation:
             return self._by_org_link(link)
         if link.status == "removed":
@@ -313,7 +325,7 @@ class ForgeAccess:
                 forge_links.set_status(conn, link.id, "active")
         return token, None, None, None
 
-    def _installation_of(self, repository: str) -> int | None:
+    def _installation_of(self, repository: str) -> tuple[int | None, datetime | None]:
         """The App's installation that covers `repository` (`GitHubApp.installation_of`). While
         the App's own budget is spent (§11.4) the lookup cannot be made: the installation this
         process last found for the repository, at most `INSTALLATION_KEPT` ago, stands in for it,
@@ -322,7 +334,8 @@ class ForgeAccess:
         installation, its status and owner check apply, and the forge refuses the installation
         token for a repository the installation no longer covers (the choice is then made again
         on the next read). Any other failure, and a spent budget with nothing known, is the
-        lookup's own error, as it was."""
+        lookup's own error, as it was. With the installation, until when it stands in (None for
+        a fresh answer): what is chosen by it is kept no longer."""
         assert self.app is not None
         try:
             found = self.app.installation_of(repository)
@@ -333,13 +346,14 @@ class ForgeAccess:
                 known = self._installations.get(repository)
             if known is None or time.monotonic() - known[0] >= INSTALLATION_KEPT:
                 raise
-            return known[1]
+            left = INSTALLATION_KEPT - (time.monotonic() - known[0])
+            return known[1], clock.now() + timedelta(seconds=left)
         with self._lock:
             if found is None:
                 self._installations.pop(repository, None)
             else:
                 bounded.put(self._installations, repository, (time.monotonic(), found), CHOSEN_KEPT)
-        return found
+        return found, None
 
     def _by_org_link(
         self, link: forge_links.Link
@@ -350,6 +364,18 @@ class ForgeAccess:
         until its next check is due. The row is read anew here, whatever the choice read
         before it, so a link unlinked or replaced meanwhile serves nothing (A2585 P2-1)."""
         assert self.app is not None
+        if forge_links.due(link) and (held := forge.source_retry_at(self.app.source)) is not None:
+            # The check starts with the App's own calls (`installation`, a mint), which a spent
+            # budget refuses: claiming it first would burn the 10 minutes of its cadence for
+            # every replica on a check that cannot be made, and its "no answer" would send
+            # the choice on to the owner's or the operator's token. Nothing is claimed, no
+            # source changes: the reader is left without a token, kept for nothing, and the
+            # check is made when the budget is back.
+            raise forge.ForgeUnavailableError(
+                "the App's rate limit is spent until " + held.isoformat(),
+                rate_limited=True,
+                retry_at=held,
+            )
         row = forge_links.refresh(self.engine, self.app, link)
         if row is None:
             return None, errors.ORG_REMOVED, None, None

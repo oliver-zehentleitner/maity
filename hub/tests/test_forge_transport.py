@@ -4,11 +4,13 @@ against none; the public reads built on it (`Forge.read_repository`, `Forge.visi
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import logging
 import time
 import urllib.error
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -128,6 +130,7 @@ def test_the_jwt_budget_is_one_per_app_and_no_tokens() -> None:
     # domain separation: no credential's source, `app:123` itself included, is the App's
     assert APP.source != forge.source_of("app:123")
     assert APP.source != forge.source_of("maity-app-jwt:123")
+    assert APP.source != forge.source_of("\\0maity-app-jwt\\0123")
     assert APP.source != forge.source_of("123") and APP.source != forge.source_of("")
     assert APP.source == github_app.GitHubApp("123", "other-slug", PEM.strip()).source
     assert APP.source != github_app.GitHubApp("124", "maity-test", PEM.strip()).source
@@ -389,3 +392,191 @@ def test_a_failing_budget_read_logs_its_kind_alone(
         shared_budget.write("a-source", 5000, 10, None, 0.0)
     assert caplog.text.count("RuntimeError") == 2
     assert "hunter2" not in caplog.text and all(r.exc_info is None for r in caplog.records)
+
+
+# --- the key domains of a token and of an App are disjoint ------------------------------------
+
+
+def test_a_token_and_an_app_hash_texts_that_start_differently() -> None:
+    """Each source is the digest of its own domain's text, so the two sets of keys never meet
+    whatever string either input is: a token is no App, and an App id is no token."""
+    assert forge.source_of("x") == hashlib.sha256(b"token:x").hexdigest()
+    assert forge.app_source_of("x") == hashlib.sha256(b"app:x").hexdigest()
+    assert forge.source_of(None) == ""
+    inputs = ["", "x", "123", "app:123", "token:123", "token:", "app:", "\0app:\0", "a" * 70]
+    tokens = {forge.source_of(text) for text in inputs}
+    apps = {forge.app_source_of(text) for text in inputs}
+    assert tokens.isdisjoint(apps) and len(tokens) == len(apps) == len(inputs)
+    # the text a token of one domain would need to be in the other's is not one it can make
+    assert forge.source_of("app:123") != forge.app_source_of("123")
+    assert forge.app_source_of("token:123") != forge.source_of("123")
+    # the digest of the bare token, as sources were keyed before, is no source any more
+    assert forge.source_of("x") != hashlib.sha256(b"x").hexdigest()
+
+
+# --- a count is what a 32-bit INTEGER column holds ---------------------------------------------
+
+
+def test_the_largest_count_is_what_an_integer_column_holds() -> None:
+    assert forge.COUNT_MAX == 2**31 - 1
+
+
+@pytest.mark.parametrize("name", ["X-RateLimit-Limit", "X-RateLimit-Remaining"])
+def test_both_count_headers_take_the_largest_integer_and_no_more(
+    opener: FakeOpener, name: str
+) -> None:
+    assert forge._number({name: str(2**31 - 1)}, name) == 2**31 - 1
+    assert forge._number({name: str(2**31)}, name) is None
+    _limited(opener, **{name: str(2**31 - 1), "Retry-After": "30"})
+    stored = forge._budgets[APP.source]
+    assert (stored.limit if name.endswith("Limit") else stored.remaining) == 2**31 - 1
+    forge._budgets.clear()
+    _limited(opener, **{name: str(2**31), "Retry-After": "30"})
+    stored = forge._budgets[APP.source]
+    assert stored.limit is None and stored.remaining is None
+
+
+# --- a stored value that is no time is healed, and a hold that is no time ends -------------------
+
+
+@pytest.fixture
+def later(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Move the clock the budget reads forward."""
+    real = time.time
+
+    def move(seconds: float) -> None:
+        monkeypatch.setattr(time, "time", lambda: real() + seconds)
+
+    return move
+
+
+@pytest.mark.parametrize("stored", [1e18, float("inf"), 1e300])
+def test_a_poisoned_hold_in_the_process_is_one_interval_and_then_none(
+    stored: float, later: Callable[[float], None]
+) -> None:
+    forge._budgets[APP.source] = forge._Budget(until=stored)
+    held = forge._take(APP.source)
+    assert held is not None
+    assert forge._budgets[APP.source].until < time.time() + forge.WAIT_UNKNOWN + 5
+    assert forge._take(APP.source) is not None  # still inside that interval, not renewed
+    until = forge._budgets[APP.source].until
+    assert forge._take(APP.source) is not None and forge._budgets[APP.source].until == until
+    later(forge.WAIT_UNKNOWN + 10)
+    assert forge._take(APP.source) is None, "a retry is possible after one interval"
+    assert forge.source_retry_at(APP.source) is None
+
+
+@pytest.mark.parametrize("poison", [1e18, float("inf"), float("nan")])
+def test_an_answer_noted_over_a_poisoned_budget_holds_by_what_it_says(poison: float) -> None:
+    """The note is made apart from the take: it reads the budget as it is."""
+    forge._budgets[APP.source] = forge._Budget(until=poison, reset=poison, in_flight=1)
+    reset = int(time.time()) + 900
+    budget = forge._note_here(
+        APP.source,
+        {"Retry-After": "30", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset)},
+        spent=True,
+    )
+    # a hold of the interval for a value that is no time, or the header's, not nan; not a day
+    assert 25 <= budget.until - time.time() <= forge.WAIT_UNKNOWN + 5
+    assert budget.reset == reset
+
+
+def test_a_nan_hold_does_not_hide_a_real_hold(opener: FakeOpener) -> None:
+    forge._budgets[APP.source] = forge._Budget(until=float("nan"))
+    error = _limited(opener, **{"Retry-After": "300"})
+    assert error.retry_at is not None
+    assert 295 <= error.retry_at.timestamp() - time.time() <= 305
+    held = forge._take(APP.source)
+    assert held is not None and 295 <= held.timestamp() - time.time() <= 305
+
+
+@pytest.mark.parametrize("stored", [1e18, float("inf"), float("nan"), -1.0])
+def test_a_poisoned_window_end_does_not_make_every_answer_older(
+    opener: FakeOpener, stored: float
+) -> None:
+    forge._budgets[APP.source] = forge._Budget(reset=stored, limit=5000)
+    reset = int(time.time()) + 1200
+    error = _limited(opener, **{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset)})
+    assert error.retry_at is not None and int(error.retry_at.timestamp()) == reset
+    assert forge._budgets[APP.source].reset == reset
+
+
+@pytest.mark.parametrize("poison", [1e18, float("inf"), float("nan")])
+def test_a_poisoned_shared_row_is_healed_for_everyone_once(
+    monkeypatch: pytest.MonkeyPatch, poison: float, later: Callable[[float], None]
+) -> None:
+    """What another replica or an older version stored: this process reads it as one hold of
+    the fallback interval (nan: none) and has the row rewritten to that, so no process renews
+    it at each read."""
+    row = {"value": SimpleNamespace(until=poison, limit=5000, remaining=7, reset=1e18)}
+    repaired: list[tuple[str, float, float]] = []
+    monkeypatch.setattr(shared_budget, "read", lambda source: row["value"])
+    monkeypatch.setattr(
+        shared_budget,
+        "repair",
+        lambda source, latest, until: repaired.append((source, latest, until)),
+    )
+    held = forge._take(APP.source)
+    now = time.time()
+    if poison != poison:
+        assert held is None and repaired[0][2] == 0.0
+    else:
+        assert held is not None and abs(held.timestamp() - (now + forge.WAIT_UNKNOWN)) < 5
+        assert abs(repaired[0][2] - (now + forge.WAIT_UNKNOWN)) < 5
+    assert repaired[0][0] == APP.source and abs(repaired[0][1] - (now + forge.HOLD_MAX)) < 5
+    budget = forge._budgets[APP.source]
+    assert budget.reset is None and budget.remaining is None, "its window is no window"
+    # the row as it is rewritten: a plain hold, read again and again as the same time
+    row["value"] = SimpleNamespace(until=repaired[0][2], limit=5000, remaining=None, reset=None)
+    repaired.clear()
+    forge._budgets.clear()
+    again = forge._take(APP.source)
+    assert repaired == []
+    if poison == poison:
+        assert again is not None and again == held
+    later(forge.WAIT_UNKNOWN + 10)
+    forge._budgets.clear()
+    assert forge._take(APP.source) is None
+
+
+def test_a_shared_row_that_holds_nothing_poisoned_is_not_rewritten(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = SimpleNamespace(
+        until=time.time() + 30, limit=5000, remaining=4000, reset=time.time() + 600
+    )
+    monkeypatch.setattr(shared_budget, "read", lambda source: row)
+
+    def fail(*args: Any) -> None:
+        raise AssertionError("repaired a healthy row")
+
+    monkeypatch.setattr(shared_budget, "repair", fail)
+    assert forge._take(APP.source) is not None
+    assert forge.source_retry_at(APP.source) is not None
+
+
+def test_a_poisoned_shared_window_end_does_not_win_the_merge() -> None:
+    budget = forge._Budget(remaining=7, reset=time.time() + 600, limit=5000)
+    forge._merge(budget, SimpleNamespace(until=0.0, limit=None, remaining=1, reset=1e18))
+    assert budget.remaining == 7  # the 1e18 window is no later window: what it says is not used
+
+
+# --- Retry-After: 0 is a rate limit that names no time to wait ----------------------------------
+
+
+def test_a_retry_after_of_zero_holds_for_the_fallback_interval(opener: FakeOpener) -> None:
+    error = _limited(opener, **{"Retry-After": "0"})
+    assert error.rate_limited and error.retry_at is not None
+    assert (
+        forge.WAIT_UNKNOWN - 5 <= error.retry_at.timestamp() - time.time() <= forge.WAIT_UNKNOWN + 5
+    )
+
+
+def test_a_rate_limited_visibility_check_is_unavailable_not_not_public(
+    opener: FakeOpener,
+) -> None:
+    """ "Not public" is an answer about the repository; a spent budget is not."""
+    opener.answers[f"{API}/repos/acme/widget"] = (429, {"Retry-After": "0"})
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        forge.Forge(None).visibility("acme/widget")
+    assert raised.value.retry_at is not None

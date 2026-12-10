@@ -13,7 +13,7 @@ import threading
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Engine, case, delete, func, select
+from sqlalchemy import Engine, case, delete, func, select, update
 from sqlalchemy.dialects import postgresql
 
 from maity_hub import tables as t
@@ -57,6 +57,32 @@ def read(source: str) -> Any | None:
     except Exception as failure:
         _failed("read", failure)
         return None
+
+
+def repair(source: str, latest: float, until: float) -> None:
+    """Rewrite what the row of `source` holds that cannot be a time of the forge's: an `until`
+    beyond `latest` (or not a number, which PostgreSQL orders above every number) becomes
+    `until`; a `reset` beyond it is no window, and its count goes with it. A row a replica or
+    an older version poisoned would otherwise be read as a hold by every process for as
+    long as it is kept, and each would make it a new one."""
+    engine = _engine[0]
+    if engine is None:
+        return
+    b = t.forge_budget.c
+    try:
+        with engine.begin() as conn:
+            write_guard.exempt(conn)
+            conn.execute(
+                update(t.forge_budget)
+                .where(b.source == source, (b.until > latest) | (b.reset > latest))
+                .values(
+                    until=case((b.until > latest, until), else_=b.until),
+                    remaining=case((b.reset > latest, None), else_=b.remaining),
+                    reset=case((b.reset > latest, None), else_=b.reset),
+                )
+            )
+    except Exception as failure:
+        _failed("repaired", failure)
 
 
 def write(

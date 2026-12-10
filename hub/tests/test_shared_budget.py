@@ -139,3 +139,67 @@ def test_a_later_window_without_a_remaining_takes_it_as_the_row_does() -> None:
     budget = forge._Budget(remaining=7, reset=100.0)
     forge._merge(budget, SimpleNamespace(until=0.0, limit=None, remaining=None, reset=200.0))
     assert (budget.remaining, budget.reset) == (None, 200.0)
+
+
+# --- a count is what the column holds, and a poisoned row is healed (`forge._shared`) -----------
+
+
+def test_the_largest_integer_is_stored_and_the_next_is_not_stored(shared: Engine) -> None:
+    reset = time.time() + HOUR
+    forge._note(SOURCE, headers(2**31 - 1, reset, limit=2**31 - 1), spent=False)
+    row = _row(shared)
+    assert (row.limit, row.remaining) == (2**31 - 1, 2**31 - 1)
+    other = "o" * 64
+    forge._note(other, headers(2**31, reset, limit=2**31), spent=True)  # no count: but the hold
+    with shared.connect() as conn:
+        stored = conn.execute(select(t.forge_budget).where(t.forge_budget.c.source == other)).one()
+    assert (stored.limit, stored.remaining) == (None, None) and stored.until > time.time()
+
+
+@pytest.mark.parametrize("poison", [1e18, float("inf"), float("nan")])
+def test_a_poisoned_row_is_rewritten_once_and_its_hold_lapses(
+    shared: Engine, poison: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forge._note(SOURCE, headers(4000, time.time() + HOUR), spent=False)
+    with shared.begin() as conn:
+        conn.execute(update(t.forge_budget).values(until=poison, reset=1e18, remaining=7))
+    _other_pod_starts()
+    held = forge._take(SOURCE)
+    now = time.time()
+    row = _row(shared)
+    if poison != poison:
+        assert held is None and row.until == 0.0  # not a time: no hold
+    else:
+        assert held is not None and abs(held.timestamp() - (now + forge.WAIT_UNKNOWN)) < 5
+        assert abs(row.until - (now + forge.WAIT_UNKNOWN)) < 5
+    assert row.reset is None and row.remaining is None and row.limit == 5000
+    until = row.until
+    for _ in range(3):  # every pod reads the same time: nothing renews it
+        _other_pod_starts()
+        again = forge._take(SOURCE)
+        assert (again is None) == (held is None)
+        assert _row(shared).until == until
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + forge.WAIT_UNKNOWN + 10)
+    _other_pod_starts()
+    assert forge._take(SOURCE) is None, "a retry is possible after one interval"
+    assert forge.source_retry_at(SOURCE) is None
+
+
+def test_a_poisoned_row_that_is_only_read_by_retry_at_is_healed_too(shared: Engine) -> None:
+    forge._note(SOURCE, headers(4000, time.time() + HOUR), spent=False)
+    with shared.begin() as conn:
+        conn.execute(update(t.forge_budget).values(until=1e18))
+    _other_pod_starts()
+    retry = forge.source_retry_at(SOURCE)
+    assert retry is not None and retry.timestamp() - time.time() < forge.WAIT_UNKNOWN + 5
+    assert _row(shared).until < time.time() + forge.WAIT_UNKNOWN + 5
+
+
+def test_a_healthy_row_is_not_touched_by_a_read(shared: Engine) -> None:
+    reset = time.time() + HOUR
+    forge._note(SOURCE, headers(4000, reset), spent=False)
+    before = _row(shared)
+    _other_pod_starts()
+    assert forge._take(SOURCE) is None
+    assert _row(shared) == before

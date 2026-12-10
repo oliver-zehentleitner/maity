@@ -19,7 +19,17 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, forge, forge_access, github_app, namespace, probe, secretbox
+from maity_hub import (
+    clock,
+    errors,
+    forge,
+    forge_access,
+    forge_links,
+    github_app,
+    namespace,
+    probe,
+    secretbox,
+)
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from tests import factory, flow
@@ -772,3 +782,178 @@ def test_only_a_spent_budget_lets_a_known_installation_stand_in(
     monkeypatch.setattr(github_app.GitHubApp, "installation_of", down)
     assert state["spent"] is False
     assert _cold(access, migrated).token is None
+
+
+def _org_link(engine: Engine, human_id: str, *, checked: timedelta, ok: timedelta) -> str:
+    """A link on the forge organisation `acme`, last checked `checked` ago, its last
+    successful owner check `ok` ago."""
+    now = clock.now()
+    link_id = f"fgl-{human_id[-6:]}org"
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.forge_link).values(
+                id=link_id,
+                human_id=human_id,
+                forge="github",
+                installation_id=7,
+                account_id=9,
+                account_login="acme",
+                account_type="Organization",
+                repository_selection="all",
+                status="active",
+                linked_at=now - max(checked, ok),
+                checked_at=now - checked,
+                forge_user_id=42,
+                owner_ok_at=now - ok,
+            )
+        )
+    return link_id
+
+
+def _checked_at(engine: Engine) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(select(t.forge_link.c.checked_at)).scalar_one()
+
+
+def _hold_app_budget() -> None:
+    forge._budgets[APP.source] = forge._Budget(until=time.time() + 600)
+
+
+@pytest.fixture
+def refreshed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The owner checks that are due and run (`forge_links.refresh`); each finds the link
+    removed. One that is not due is the real one."""
+    ran: list[str] = []
+    real = forge_links.refresh
+
+    def refresh(engine: Engine, app: Any, link: Any) -> Any:
+        if not forge_links.due(link):
+            return real(engine, app, link)
+        ran.append(link.id)
+        return None
+
+    monkeypatch.setattr(forge_links, "refresh", refresh)
+    return ran
+
+
+def test_a_due_owner_check_is_not_claimed_while_the_app_budget_is_spent(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    refreshed: list[str],
+) -> None:
+    """The check starts with the App's own calls, which a spent budget refuses: claiming it
+    would burn the cadence of every replica for a check that cannot be made, and its "no
+    answer" must not send the choice on to the owner's token."""
+    _org_link(migrated, owner.id, checked=timedelta(minutes=30), ok=timedelta(minutes=30))
+    _token(migrated, owner.id)
+    _confirm(owner)
+    before = _checked_at(migrated)
+    _hold_app_budget()  # the lookup was answered meanwhile: the budget turned spent after it
+    access = _access(migrated)
+    reader = _cold(access, migrated)
+    assert (reader.token, reader.granted) == (None, None)
+    assert reader.owner_reason == errors.ORG_UNANSWERED
+    assert refreshed == [] and _checked_at(migrated) == before, "nothing was claimed"
+    assert OWNER_TOKEN not in [token for token, _ in fake.sent], "no other grant was tried"
+    assert access._chosen == {}, "kept for nothing"
+    forge._budgets.clear()  # the budget is back: the check is made, once
+    _cold(access, migrated)
+    assert refreshed == [f"fgl-{owner.id[-6:]}org"]
+
+
+def test_a_stand_in_installation_does_not_burn_the_cadence_of_a_due_owner_check(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    monkeypatch: pytest.MonkeyPatch,
+    refreshed: list[str],
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    link_id = _org_link(migrated, owner.id, checked=timedelta(minutes=1), ok=timedelta(minutes=1))
+    _token(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"  # found and remembered; the link serves
+    with migrated.begin() as conn:  # ten minutes later its check is due
+        conn.execute(
+            update(t.forge_link).values(
+                checked_at=clock.now() - timedelta(minutes=30),
+                owner_ok_at=clock.now() - timedelta(minutes=30),
+            )
+        )
+    before = _checked_at(migrated)
+    state["spent"] = True
+    _hold_app_budget()
+    reader = _cold(access, migrated)  # the installation stands in; the check cannot be made
+    assert (reader.token, reader.granted) == (None, None)
+    assert reader.owner_reason == errors.ORG_UNANSWERED
+    assert refreshed == [] and _checked_at(migrated) == before
+    assert OWNER_TOKEN not in [token for token, _ in fake.sent]
+    state["spent"] = False
+    forge._budgets.clear()
+    _cold(access, migrated)
+    assert refreshed == [link_id], "made when the budget is back"
+
+
+def test_a_fresh_owner_check_serves_while_the_app_budget_is_spent(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, refreshed: list[str]
+) -> None:
+    """Nothing is due: no check is made, so the spent budget is no reason to refuse it."""
+    _org_link(migrated, owner.id, checked=timedelta(minutes=1), ok=timedelta(minutes=1))
+    _confirm(owner)
+    _hold_app_budget()
+    reader = _cold(_access(migrated), migrated)
+    assert (reader.granted, reader.via) == ("app", "app")
+    assert refreshed == []
+
+
+def test_a_stand_in_deadline_is_kept_by_the_reader_cache(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a stand-in installation chose is kept, and what it read answered, no longer than
+    it stands in: a personal link, which has no deadline of its own, included."""
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    project_id = _project_id(migrated)
+    base = forge.Forge(OPERATOR, access=access)
+    fresh = access.reader(project_id, base)
+    assert fresh.via == "app" and fresh.serves_until is None
+    assert access._chosen[project_id][3] is None, "a fresh answer has no deadline but the cache's"
+    access._chosen.clear()
+    state["spent"] = True
+    when, found = access._installations[REPO]
+    access._installations[REPO] = (when - (forge_access.INSTALLATION_KEPT - 30), found)
+    standing = access.reader(project_id, base)
+    assert standing.via == "app"
+    deadline = access._chosen[project_id][3]
+    assert deadline is not None and standing.serves_until == deadline
+    assert 25 <= (deadline - clock.now()).total_seconds() <= 35
+    assert access.reader(project_id, base) is standing  # kept while it stands in
+    real = clock.now
+    monkeypatch.setattr(clock, "now", lambda: real() + timedelta(seconds=40))
+    access._installations[REPO] = (when - forge_access.INSTALLATION_KEPT - 1, found)  # and aged
+    after = access.reader(project_id, base)
+    assert after is not standing and after.token is None, "not served from the cache past it"
+
+
+def test_a_stand_in_deadline_bounds_an_organisation_links_deadline_too(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    _org_link(migrated, owner.id, checked=timedelta(minutes=1), ok=timedelta(minutes=1))
+    _confirm(owner)
+    access = _access(migrated)
+    project_id = _project_id(migrated)
+    base = forge.Forge(OPERATOR, access=access)
+    own = access.reader(project_id, base).serves_until
+    assert own is not None  # its owner check's: 10 minutes from the last success
+    access._chosen.clear()
+    state["spent"] = True
+    when, found = access._installations[REPO]
+    access._installations[REPO] = (when - (forge_access.INSTALLATION_KEPT - 30), found)
+    reader = access.reader(project_id, base)
+    assert reader.serves_until is not None and reader.serves_until < own
+    assert 25 <= (reader.serves_until - clock.now()).total_seconds() <= 35
