@@ -880,7 +880,13 @@ After the first review of the pull request:
   to be public, a pull request entry's state, its `resolved` and its
   outcome are `null` and it stays in a `card_waiting` refusal while the
   card waits (the second review found that the entry's `resolved`
-  alone still told a merge); and an agent with
+  alone still told a merge); an agent with trust `outside` sets
+  `waits_for` only in the write that moves a card into `waiting` and
+  never edits the list of a card that waits already (the full review
+  found that keeping its hidden entries made the cap and the
+  one-open-entry rule answer by what it cannot see; rejected: editing
+  the visible part, since any check over the whole list would then
+  tell); and an agent with
   trust `outside` gets `not_found` for a card it does not read. The
   card's own return to `open` stays visible; it shows when a hidden
   card is done only where a member chose to make a card wait on it, as
