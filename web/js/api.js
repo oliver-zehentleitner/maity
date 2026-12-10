@@ -2874,7 +2874,8 @@ window.Maity = window.Maity || {};
   };
   function repositoryCheck(raw) {
     const no = (hint) => ({ url: null, hint: hint || null });
-    if (raw.length > 2048 + 5) return no();
+    // forge.INPUT_URL_MAX on the raw value, before anything else, in code points as Python's len counts.
+    if ([...raw].length > 2048 + 5) return no();
     // The SSH forms first, by plain string tests (forge._ssh_address).
     if (!raw.includes("\n")) {
       if (/^(?:ssh|git\+ssh|ssh\+git):\/\//i.test(raw)) return no("ssh_address");

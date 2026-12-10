@@ -834,18 +834,13 @@ window.Maity = window.Maity || {};
     page_address: () => M.t("settings.repo.page_address"),
   };
   const repositoryWords = (hint) => (typeof hint === "string" && Object.hasOwn(REPOSITORY_HINTS, hint) ? REPOSITORY_HINTS[hint]() : forgeRule());
-  // For js/new-project.js: the words for the hub's refusal of a repository URL.
+  // The words for the hub's refusal of a repository URL, here and in js/new-project.js. The hub
+  // alone judges the address (web/context/settings.md): no field keeps a copy of its rules.
   M.repositoryRefusal = (err) => repositoryWords(err && err.details && err.details.hint);
-  // An SSH address as the hub tells one (`ssh://`, `git+ssh://`, `ssh+git://` in any case, or
-  // `user@host:path`), so the field says so before anything is sent.
-  // The longest value the hub reads at all (forge.INPUT_URL_MAX: 2048 stored plus `.git/`); a longer
-  // one is refused before any other check, with no hint (§6.1, step 4).
-  const REPOSITORY_INPUT_MAX = 2048 + 5;
-  const sshAddress = (url) => /^(?:ssh|git\+ssh|ssh\+git):\/\//i.test(url) || /^[^\s/@:]+@[^\s/@:]+:/.test(url);
 
   // The repository (§6.1, project:admin, humans only): where the probe, the
-  // Keep the Why dashboard and the runners' clones look. https only here;
-  // the hub checks the rest of the shape. Changing or removing it asks first.
+  // Keep the Why dashboard and the runners' clones look. The hub judges the
+  // address and the field says its answer. Changing or removing it asks first.
   function repositoryForm(ctx) {
     const current = ctx.project.repository && ctx.project.repository.url;
     const status = statusLine();
@@ -859,15 +854,10 @@ window.Maity = window.Maity || {};
       onsubmit: async (e) => {
         e.preventDefault();
         repo.clear();
-        // One trailing slash comes off, as the hub takes it off (§6.1 step 2); a second stays,
-        // so the shape check below refuses it, as the hub would for its empty segment.
+        // One trailing slash comes off, as the hub takes it off (§6.1 step 2), so a URL typed with
+        // it reads as unchanged; a second stays. What is left goes to the hub, which judges it.
         const url = input.value.trim().replace(/([^/])\/$/, "$1");
         if (url === (current || "")) { status.ok(M.t("settings.repo.unchanged")); return; }
-        // The shape alone, a GitLab group path included; the hub checks the rest (§6.1).
-        // In the hub's order (forge.stored_repository_url): the length first, then the SSH forms.
-        if (url.length > REPOSITORY_INPUT_MAX) { fail(forgeRule()); return; }
-        if (url && sshAddress(url)) { fail(repositoryWords("ssh_address")); return; }
-        if (url && !/^https:\/\/[^\s/]+(?:\/[^\s/]+){2,22}$/i.test(url)) { fail(forgeRule()); return; }
         if (current && !window.confirm(url
           ? M.t("settings.repo.confirm_change", { url })
           : M.t("settings.repo.confirm_remove"))) return;

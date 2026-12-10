@@ -280,6 +280,38 @@ overwrite another admin's change to a link it did not touch.
   change made meanwhile.
 
 
+## The repository field sends the address and says the hub's answer; it keeps no copy of the hub's rules
+
+**Id:** 5ec4c71b-f018-46e6-b161-503735067f05
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on the card tsk-sqpcbndm0tvd, 2026-12-10, after two review rounds of PR 2586; docs/api.md §6.1 ("The shape of `url`", "A hint")
+**Revisit when:** the hub publishes its address rules in a form the dashboard can run unchanged (one implementation for both), or a round trip per refused address becomes a cost someone reports
+
+The repository field in Project settings trims the value and takes off one
+trailing slash (so a URL typed with it reads as unchanged), and sends it.
+It does not test the shape, the length or the SSH forms itself. The hub
+judges the address (§6.1), and the field says its answer: the words for
+`details.hint` (`ssh_address`, `page_address`), otherwise the rule's
+words for `not_a_repository_url`, as the create form does with the same
+helper (`M.repositoryRefusal`). The fixture hub (`js/api.js`) answers as
+the hub does, its length counted in code points of the raw value.
+
+**Reason:** a client copy of the hub's rules disagreed with the hub at
+the edges in two review rounds: the length counted in UTF-16 units where
+the hub counts code points, and counted after the field had taken off a
+trailing slash where the hub counts the raw value, so the field said the
+SSH hint where the hub refused plainly, and the reverse. The hub is the
+only judge; one implementation cannot drift from itself.
+
+**Rejected alternatives:**
+- A client pre-check that mirrors the hub (the length first, then the SSH
+  forms, then the shape): it saves one round trip for a mistyped address,
+  but it is a second implementation of the rules to keep in step with
+  `forge.stored_repository_url`, and it was the one that drifted.
+
+
 ## The settings form says what an unset agent_owners reads now, from the page's public_page and state
 
 **Id:** deb3b4e8-266a-42c8-ab30-6cdeeb0da50c
