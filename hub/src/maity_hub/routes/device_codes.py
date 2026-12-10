@@ -53,9 +53,6 @@ WRONG_CODES = Limiter(60, 60, name="routes.device_codes.WRONG_CODES")
 BREAKER_SECONDS = 60
 _breaker = {"until": 0.0}  # monotonic time until which every redemption is refused
 
-# The one long-poll per session or pending cookie; a newer one supersedes it.
-_holding: dict[str, object] = {}
-
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -94,37 +91,38 @@ async def _hold(
     first = await run_in_threadpool(read)
     if wait == 0 or first["status"] in ("used", "denied", "expired"):
         return first
-    token = object()
-    _holding[key] = token  # held before the announcement, which may supersede it at once
+    # One long-poll per session or pending cookie: a newer one supersedes it (`wakeups.held`).
     # The code's writers ring the key (`ring_code`); expiry, which nothing writes, is the
     # fallback's to see.
-    hold = wakeups.held(engine, "device", wait_key=key, ring_key=key, poll=POLL)
-
-    def taken_over() -> None:  # a newer wait of the key on another replica (`wakeups`)
-        if _holding.get(key) is token:
-            del _holding[key]
-        hold.wake()
-
-    closed: Callable[[], None] | None = None
     deadline = time.monotonic() + wait
+    hold = await wakeups.held(engine, "device", wait_key=key, ring_key=key, poll=POLL)
     current = first
     try:
-        closed = await wakeups.opened(engine, "device", key, taken_over)
         # A stopping hub answers with what it has; the client simply waits again (§8.3).
         while time.monotonic() < deadline and not longpoll.stopping.is_set():
+            # Before every pause: a wait that was superseded is not woken to end a pause, and a
+            # superseded wait does not sleep (the fallback, 2 s on PostgreSQL, or the poll).
+            if hold.superseded:
+                break
             await hold.pause(deadline - time.monotonic())
-            if _holding.get(key) is not token:
-                return {**current, "superseded": True}
+            # Right after the pause, before the read: a displaced pending wait whose sign-in
+            # completed meanwhile no longer finds its row (the pending hash is cleared), and the
+            # read would answer 404 before the decision below.
+            if hold.superseded:
+                break
             current = await run_in_threadpool(read)
             if current["status"] != first["status"]:
                 break
+        # The one place a held wait answers superseded, however the loop ended: after the
+        # registration (which can use up the budget, so the loop does not run), after a pause,
+        # after the read (a replacement can register during it), at the deadline, when the hub
+        # stops. A superseded wait answers superseded even when its read found the status
+        # changed: the wait that took over owns what came in (§8.3), as the events waits do.
+        if hold.superseded:
+            return {**current, "superseded": True}
         return current
     finally:
         hold.close()
-        if closed is not None:
-            closed()
-        if _holding.get(key) is token:
-            del _holding[key]
 
 
 # --- the signed-in device (A) --------------------------------------------------------

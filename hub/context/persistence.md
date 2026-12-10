@@ -591,9 +591,10 @@ a pull request would not see, a key built from nothing) and change no behaviour 
   That error is not lost: the read then finds no row, the second attempt meets it again, and
   "vanished twice" raises. It is not a regression of #2543 (the seven copies caught it the same
   way) and it fails closed, so narrowing the catch was judged not worth changing.
-- **The landing lock reads the settings row twice:** `landing.lock` now reads through
-  `db.ensure_row`, which inserts and then reads, where the lock it calls next reads again. One more
-  read of a one-row settings table, not a regression, so it stays.
+- **The landing lock reads the settings row twice:** `landing.lock` takes the row with a locked
+  read (through `db.ensure_row`, which inserts and then reads it locked), and the route then reads
+  the settings again through `landing.stored` after the lock. One more read of a one-row settings
+  table, not a regression, so it stays.
 
 ## A transaction that only reads takes no write lock on SQLite
 

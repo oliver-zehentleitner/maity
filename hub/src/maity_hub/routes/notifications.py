@@ -39,9 +39,6 @@ POLL = 0.5  # seconds between looks while a long-poll holds
 # every other call. A held long-poll looks at `listing.look` between them instead.
 AT_ONCE = 4
 
-# One notifications long-poll per cookie session; a newer one supersedes it (§18.2).
-_holding: dict[str, object] = {}
-
 
 def _limit(request: Request) -> anyio.Semaphore:
     """The app's semaphore for full answers, made in its event loop at first use."""
@@ -235,16 +232,15 @@ async def list_notifications(
         if shared
         else (frozenset[str](), False)
     )
-    token = object()
-    _holding[session] = token  # held before the announcement, which may supersede it at once
-    # Woken by an event in the human's projects and by the human's own records and read
-    # marks; every event there that wakes bells does (`notifications.bell_wake`: not one of
-    # a kind on `listing.QUIET_KINDS`, nor a message that names no human), and the stamp
-    # tells whether the answer moved. With
+    # One notifications long-poll per cookie session: a newer one supersedes it (§18.2,
+    # `wakeups.held`, which announces it and enters it). Woken by an event in the human's
+    # projects and by the human's own records and read marks; every event there that wakes
+    # bells does (`notifications.bell_wake`: not one of a kind on `listing.QUIET_KINDS`, nor a
+    # message that names no human), and the stamp tells whether the answer moved. With
     # nothing woken it looks again only at the bell's slow safety re-check while this process
     # listens (`wakeups.BELL_SAFETY_SECONDS`, longer than a wait: only the deadline's look),
     # unless a seat of the human follows the clock.
-    hold = wakeups.held(
+    hold = await wakeups.held(
         engine,
         "bell",
         wait_key=session,
@@ -264,14 +260,7 @@ async def list_notifications(
     # (tsk-pekzwky49pa8, tsk-qwvz5t1ghkh1, main CI on caf79e0c).
     hold.wake()
 
-    def taken_over() -> None:  # a newer wait of the session on another replica (`wakeups`)
-        if _holding.get(session) is token:
-            del _holding[session]
-        hold.wake()
-
-    closed: Callable[[], None] | None = None
     try:
-        closed = await wakeups.opened(engine, "bell", session, taken_over)
         # The wait's time runs from its registration, and the loop looks at least once after
         # it: on PostgreSQL the announcement takes a pooled connection in a worker, and a
         # registration that outlasted `wait` left no pass of the loop, so the deadline answered
@@ -282,9 +271,9 @@ async def list_notifications(
         # A stopping hub answers with what it has, a fresh derivation below, which checks the
         # session; the dashboard simply waits again.
         while not longpoll.stopping.is_set() and (not looked or time.monotonic() < deadline):
-            if _holding.get(session) is token:
+            if not hold.superseded:
                 await hold.pause(deadline - time.monotonic())
-            if _holding.get(session) is not token:
+            if hold.superseded:
                 await run_in_threadpool(still_live)
                 return JSONResponse({**first, "superseded": True})
             same, seen = await run_in_threadpool(unchanged, seen)
@@ -311,10 +300,6 @@ async def list_notifications(
         return JSONResponse({**first, "server_time": clock.rfc3339(clock.now())})
     finally:
         hold.close()
-        if closed is not None:
-            closed()
-        if _holding.get(session) is token:
-            del _holding[session]
 
 
 def held_projects(engine: Engine, human_id: str) -> tuple[frozenset[str], bool]:
