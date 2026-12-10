@@ -83,8 +83,8 @@ def withheld(conn: Connection, rows: Sequence[Any], membership: Any) -> frozense
     `membership` may not read now on the project route (`inbox.may_read_in_project`): no item
     and no placeholder for it (§17.5). A bridge's read for an agent passes the agent's row as
     the bridge reads it (`events.CarriedRow`), whose trust holds nothing `owner` and `admin`
-    add and which calls under no governance scope (§2.3). Two statements at most: the
-    requests, and the rounds of those filed from one (`inbox.owners_alone`)."""
+    add and which calls under no governance scope (§2.3). One statement, whatever the batch
+    holds: the requests with their rounds' `config` (`inbox.owners_round`)."""
     if membership is None:
         return frozenset()
     wanted = {r.seq: _decision_request(r) for r in rows}
@@ -93,10 +93,20 @@ def withheld(conn: Connection, rows: Sequence[Any], membership: Any) -> frozense
         return frozenset()
     from maity_hub import inbox  # it reads `events` through `proposals`
 
-    requests = {
-        r.id: r for r in conn.execute(select(t.request).where(t.request.c.id.in_(ids))).all()
-    }
-    alone = inbox.owners_alone(conn, requests.values())  # once for the batch, if any
+    # The requests with the `config` of the round each was filed from, in one statement: what
+    # `inbox.owners_alone` would read from the rounds afterwards.
+    rounds = t.jour_fixe_round
+    found = conn.execute(
+        select(t.request, rounds.c.config.label("round_config"))
+        .select_from(
+            t.request.outerjoin(
+                rounds, rounds.c.id == t.request.c.jour_fixe["round_id"].as_string()
+            )
+        )
+        .where(t.request.c.id.in_(ids))
+    ).all()
+    requests = {r.id: r for r in found}
+    alone = {r.id for r in found if r.jour_fixe and inbox.owners_round(r.round_config)}
     reader = RequestReader.of_row(membership)
     hidden = set()
     for seq, request_id in wanted.items():

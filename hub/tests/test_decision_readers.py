@@ -10,10 +10,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, insert, select, update
 
 from maity_hub import clock, events, inbox, ticker, ticker_read
 from maity_hub import tables as t
+from maity_hub.ids import new_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.statements import count_statements
@@ -78,6 +79,8 @@ def _mid(engine: Engine, principal: str) -> int:
 def _shape(name: str, engine: Engine, p: dict[str, Any]) -> dict[str, Any]:
     """The columns that make a request of the case `name`, on one asked by `asker` to the
     owner: the table of the plan, one row each."""
+    if name == "round_team":  # filed from a round of the team's circle (§20.6)
+        return {"jour_fixe": {"round_id": _rounds(engine, "team")[0]}}
     since = clock.rfc3339(clock.now())
     covered: dict[str, Any] = {
         "to_kind": "member",
@@ -180,6 +183,7 @@ READERS = {
     "covered_held": {"owner", "admin", "proxy", "asker"},
     "held": {"owner", "admin", "proxy", "asker", "holder", "covered", "sub", "guest"},
     "to_guest": {"owner", "admin", "proxy", "asker", "guest"},
+    "round_team": {"owner", "admin", "proxy", "asker"},
     "personal": {"asker"},  # now follows the route: only its asker
     "personal_hub_notice": set(),  # now follows the route: nobody on a project route
 }
@@ -344,27 +348,110 @@ def test_a_forward_or_a_cover_opens_no_decision_item_to_an_outside_agent(
 # --- the cost and the adapter -----------------------------------------------------------
 
 
-def test_withheld_costs_one_statement_for_any_number_of_decision_items(
-    people: dict[str, Any], migrated: Engine
-) -> None:
-    """One read of the requests per batch, whatever it holds; the rounds only for a request
-    filed from one (`inbox.owners_alone`)."""
-    seqs = [_decided(migrated, people, case)[1] for case in ("forwarded", "covered", "plain")]
-    with migrated.connect() as conn:
+def _rounds(engine: Engine, *circles: str) -> list[str]:
+    """Rounds of these circles, as a round's row holds its `config` (§20.6, §20.7)."""
+    ids = [new_id("jour_fixe") for _ in circles]
+    with engine.begin() as conn:
+        for round_id, circle in zip(ids, circles, strict=True):
+            conn.execute(
+                insert(t.jour_fixe_round).values(
+                    id=round_id,
+                    project_id=_project_id_in(conn),
+                    status="reported",
+                    trigger="manual",
+                    scheduled_for=clock.now(),
+                    steps=[],
+                    invited=[],
+                    absent=[],
+                    answers_received=0,
+                    posts=[],
+                    config={"circle": circle},
+                    created_at=clock.now(),
+                )
+            )
+    return ids
+
+
+def _project_id_in(conn: Any) -> str:
+    found: str = conn.execute(select(t.project.c.id)).scalar_one()
+    return found
+
+
+def _to_owners_circle(engine: Engine, round_id: str) -> None:
+    """The round's `config` as an owner's: an item written before §20.7 kept the decision
+    items of such a round out (`ticker.on_request_answered`)."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.jour_fixe_round)
+            .where(t.jour_fixe_round.c.id == round_id)
+            .values(config={"circle": "owner"})
+        )
+
+
+def _batch_cost(engine: Engine, seqs: list[int], principal: str) -> tuple[int, frozenset[int]]:
+    """The statements `withheld` sends for the decision items `seqs` read by `principal`, and
+    the seqs it withholds. `count_statements` counts every statement on the engine but a
+    `PRAGMA`; `withheld` sends nothing but its one `SELECT` of the requests."""
+    with engine.connect() as conn:
         rows = conn.execute(select(t.event).where(t.event.c.seq.in_(seqs))).all()
         member = conn.execute(
-            select(t.membership).where(t.membership.c.agent_id == people["sub"].id)
+            select(t.membership).where(
+                (t.membership.c.agent_id == principal) | (t.membership.c.human_id == principal)
+            )
         ).one()
-        one = count_statements(
-            migrated, lambda: ticker_read.withheld(conn, rows[:1], member), async_engines=False
-        )
-        three = count_statements(
-            migrated, lambda: ticker_read.withheld(conn, rows, member), async_engines=False
+        cost = count_statements(
+            engine, lambda: ticker_read.withheld(conn, rows, member), async_engines=False
         )
         hidden = ticker_read.withheld(conn, rows, member)
-    assert one == three == 1
-    by_seq = {r.seq: r.subject_id for r in rows}
-    assert {by_seq[s] for s in hidden} == {by_seq[seqs[0]], by_seq[seqs[2]]}
+    return cost, hidden
+
+
+def test_withheld_reads_a_batch_in_exactly_one_statement_whatever_it_holds(
+    people: dict[str, Any], migrated: Engine
+) -> None:
+    """The requests and the `config` of the rounds they were filed from, in one `SELECT`: a
+    batch without a round's request, one round-linked decision, a mixed batch and five round
+    decisions from three rounds cost the same."""
+    first, second, third = _rounds(migrated, "team", "team", "team")
+    plain = [_decided(migrated, people, case)[1] for case in ("forwarded", "covered", "plain")]
+    linked = [
+        _decided(migrated, people, "plain", jour_fixe={"round_id": round_id})[1]
+        for round_id in (first, first, second, third, third)
+    ]
+    reader = people["admin"].id
+    batches = {
+        "no round": plain,
+        "one round-linked": linked[:1],
+        "mixed": [*plain, linked[0]],
+        "five from three rounds": linked,
+    }
+    costs = {name: _batch_cost(migrated, seqs, reader)[0] for name, seqs in batches.items()}
+    assert costs == dict.fromkeys(batches, 1)
+    assert _batch_cost(migrated, [*plain, *linked], reader)[1] == frozenset()
+
+
+def test_an_owners_round_opens_no_decision_item_to_requests_answer(
+    people: dict[str, Any], migrated: Engine
+) -> None:
+    """§20.7 at the read: a decision of a round that is the owner's circle reaches its asker and
+    its addressee, never a holder of `requests:answer` through the scope; the route agrees, and
+    the batch still costs one statement. The writer leaves such a decision out at once
+    (tests/test_jour_fixe_circle.py
+    `test_the_answer_writes_no_ticker_item_and_the_request_goes_to_one_human_at_most`)."""
+    owners, team = _rounds(migrated, "team", "team")
+    request_id, seq = _decided(migrated, people, "plain", jour_fixe={"round_id": owners})
+    _other, kept = _decided(migrated, people, "plain", jour_fixe={"round_id": team})
+    _to_owners_circle(migrated, owners)
+    for name in ("admin", "proxy"):
+        who = people[name]
+        assert not _reads_request(who, request_id), name
+        assert not _has_item(who, seq), name
+        assert _has_item(who, kept), name
+        cost, hidden = _batch_cost(migrated, [seq, kept], who.id)
+        assert (cost, hidden) == (1, frozenset({seq})), name
+    for name in ("owner", "asker"):  # the addressee and the asker
+        assert _reads_request(people[name], request_id), name
+        assert _has_item(people[name], seq), name
 
 
 def test_writing_a_decision_costs_no_statement_per_member(

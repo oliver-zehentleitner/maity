@@ -249,9 +249,15 @@ def owners_alone(conn: Connection, requests: Iterable[Any]) -> set[str]:
             t.jour_fixe_round.c.id.in_(rounds)
         )
     ):
-        if (config or {}).get("circle") == "owner":
+        if owners_round(config):
             found.update(rounds[round_id])
     return found
+
+
+def owners_round(config: Any) -> bool:
+    """A round's `config` as it opened: an owner's round (§20.7). `owners_alone` asks it of the
+    rounds it reads; `ticker_read.withheld` of the `config` it reads with the requests."""
+    return bool((config or {}).get("circle") == "owner")
 
 
 def may_read(conn: Connection, request: Any, mine: Reader, alone: set[str] | None = None) -> bool:
