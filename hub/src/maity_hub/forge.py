@@ -58,9 +58,13 @@ CHUNK = 64 * 1024
 # An empty or longer value fails here as `not_a_repository_url`; the request
 # body cap is the outer bound, not a field length.
 STORED_URL_MAX = 2048
-_HOST_MAX = 253  # a DNS name, as for a person's website (person_links._dns, §16.9)
+# A DNS name (`dns_name`), here and for a person's website and network hosts (person_links,
+# §16.9): the pattern as text, which person_links' name forms embed, and compiled.
+_HOST_MAX = 253
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-_DNS_HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})+")
+DNS_NAME = rf"{_LABEL}(?:\.{_LABEL})+"
+_DNS_HOST = re.compile(DNS_NAME)
+# One segment of a repository's path (§6.1): letters, digits, `.`, `_` and `-` (`valid_segment`).
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
 
 
@@ -94,15 +98,27 @@ SET_KINDS = ("gitlab", "gitea", "bitbucket")
 def dns_host(host: str) -> bool:
     """A host as §6.1 takes it, already in lower case: a DNS name of two labels or more,
     not `localhost` or under it, not an address literal."""
-    return _dns_host(host) and host != "localhost" and not host.endswith(".localhost")
+    return dns_name(host) and host != "localhost" and not host.endswith(".localhost")
 
 
-def _dns_host(host: str) -> bool:
-    """A DNS name: at least two labels, ASCII, the last label not all digits."""
+def dns_name(host: str) -> bool:
+    """A DNS name: at least two labels, ASCII, the last label not all digits (so no IPv4
+    literal). Also the host check of a person's links (person_links, §16.9)."""
     return (
         len(host) <= _HOST_MAX
         and _DNS_HOST.fullmatch(host) is not None
         and not host.rsplit(".", 1)[1].isdigit()
+    )
+
+
+def valid_segment(segment: str) -> bool:
+    """One segment of a repository's path (§6.1): `_SEGMENT`'s shape, never `.` or `..`, and
+    not ending in `.git` or `.atom` in any case. `stored_repository_url` checks each segment
+    of a URL with it, `valid_repository` each of `owner/name`."""
+    return (
+        _SEGMENT.fullmatch(segment) is not None
+        and segment not in (".", "..")
+        and not segment.lower().endswith((".git", ".atom"))
     )
 
 
@@ -169,15 +185,8 @@ def stored_repository_url(url: str) -> str:
         segments[-1] = segments[-1][:-4]
         if not segments[-1]:
             raise RepositoryURLError()
-    for segment in segments:
-        folded = segment.lower()
-        if (
-            _SEGMENT.fullmatch(segment) is None
-            or segment in (".", "..")
-            or folded.endswith(".git")
-            or folded.endswith(".atom")
-        ):
-            raise RepositoryURLError()
+    if not all(valid_segment(segment) for segment in segments):
+        raise RepositoryURLError()
     if "-" in segments:
         # GitLab puts every page of a project under `/-/` (`…/proj/-/tree/main`); no forge
         # names a group or repository `-`, so the address is a page, not the project.
@@ -284,19 +293,12 @@ class InvalidRepositoryError(ForgeUnavailableError):
     that one project, not of the forge, so a round of the probe goes on with the others."""
 
 
-# One segment of a repository's `owner/name` (§6.1): letters, digits, `.`, `_` and `-`.
-SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
-
-
 def valid_repository(repository: str) -> bool:
-    """Whether `repository` is an `owner/name` of two segments of the contract's shape, never
-    `.` or `..`, and not ending in `.git` or `.atom` (§6.1). Checked when a URL is stored
-    and again before a stored one names the repository in a request (`repository_checked`)."""
+    """Whether `repository` is an `owner/name` of two segments, each a `valid_segment`
+    (§6.1). Checked when a URL is stored and again before a stored one names the repository
+    in a request (`repository_checked`)."""
     segments = repository.split("/")
-    return len(segments) == 2 and all(
-        SEGMENT.fullmatch(s) and s not in (".", "..") and not s.lower().endswith((".git", ".atom"))
-        for s in segments
-    )
+    return len(segments) == 2 and all(valid_segment(s) for s in segments)
 
 
 def repository_checked(path: str, query: dict[str, Any] | None = None) -> None:

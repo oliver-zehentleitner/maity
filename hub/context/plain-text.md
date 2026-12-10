@@ -106,3 +106,32 @@ stored today.
   exception below.
 - A new reason such as `format_character`: clients would need a new branch for what is one
   refusal to the person typing.
+
+## A DNS name is checked in `forge.dns_name`, which a person's links import, not in a module of its own
+
+**Id:** 8afe504a-8302-4f12-8834-2897f6d72f92
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-e37zwpg18j81 (one segment rule and one DNS-host check), 2026-12-10; `tests/test_forge_kinds.py` `checks_run`; `net.py`'s imports
+**Verification:** corroborated
+**Revisit when:** `test_forge_kinds.py` stops patching `forge._DNS_HOST` and `forge._SEGMENT` by name, a third module needs the DNS-name check, or `net.py` no longer imports `config`
+
+A repository URL's host (`forge.dns_host`, §6.1) and a person's website, Mastodon and Bluesky
+hosts (`person_links`, §16.9) were one check written twice (`forge._dns_host`,
+`person_links._dns`). It is now `forge.dns_name`, with its pattern as text in `forge.DNS_NAME`
+for the name forms that embed it; `person_links` imports both. `forge.dns_host` is `dns_name`
+plus the refusal of `localhost` and the names under it, which only a repository URL has. A
+repository path's segment (`forge.valid_segment`, one `_SEGMENT`) stays in `forge` with it.
+
+**Reason:** the long-value tests of the URL check (`checks_run` in `test_forge_kinds.py`) count
+the uses of `forge._DNS_HOST` and `forge._SEGMENT` by patching those names in `forge`; a check
+moved elsewhere would bypass the patch, and the tests that pin the refusal's cost would read 0
+for an ordinary URL and fail. Keeping both in `forge` left every existing test unchanged.
+
+**Rejected alternatives:**
+- `net.py`, which the card proposed: it imports `config` at the top (and `config` imports `forge`
+  inside a function), so a DNS check there would pull the settings into `forge` and
+  `person_links`, and the counting tests would need new patch targets.
+- `plain_text.py`, also proposed: it holds the plain-text rule by Unicode category; a DNS name is
+  another rule, and the same patch targets would move.
