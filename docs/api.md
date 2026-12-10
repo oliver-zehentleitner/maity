@@ -16857,9 +16857,11 @@ is not `waiting`:
   others, since the cap, the duplicate check and the rule that one entry
   stays open would then count entries it cannot see, and the same
   visible write would pass or fail by what is hidden. To change what a
-  card it may edit waits for, it moves the card out of `waiting`
-  (`open`, `proposed` or `cancelled`, which no hidden entry changes) and
-  into it again with a list of its own. In the write that sets the
+  card it may edit waits for, it moves the card out of `waiting` to
+  `open` or `proposed` (a move no hidden entry changes) and into it
+  again with a list of its own. `cancelled` is a way out, never a step
+  of that: a cancelled card does not go back to `waiting` (the state
+  table, below). In the write that sets the
   list, a card it does not read is `"not_found"`, as one that does not
   exist, before any other check of the field, and a pull request URL is
   `outside_trust` (above). Paired cases, each the same visible input
