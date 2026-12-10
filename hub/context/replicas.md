@@ -1116,6 +1116,11 @@ or without a clock (SQLite, MariaDB) the later arrival.
 - **Keeping the maps and passing `on_start`:** the two rules would still be two, and the map would still decide by arrival.
 - **Entering the registry before the announcement and re-deciding at the start:** the entry 7c2e91d4 rejected holding a key before its start is known.
 
+**A superseded wait does not pause** (review of #2581, P2): `Registry.enter` marks a wait superseded without waking it when
+it arrives after a newer one of its key. The device-code loop paused before it looked at `Held.superseded`, so such a wait
+slept the 2 s fallback on PostgreSQL (the poll elsewhere) before it answered `superseded`. It now looks first, as the events
+and bell loops do. The test `test_a_device_code_wait_superseded_before_its_first_pause_answers_at_once` holds it.
+
 **Left as it was:** a wait that is replaced while its announcement is still running ends as superseded at its first look,
 as before; nothing is read for it.
 

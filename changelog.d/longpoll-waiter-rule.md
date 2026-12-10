@@ -5,3 +5,6 @@
   the newer one's. On PostgreSQL both could end as `superseded` and neither kept waiting; the
   newer wait now wins by its start on the database clock, as the events waits already did, and
   the later arrival where no clock is announced (tsk-javm686g22kx).
+- hub: a device-code long-poll that is already superseded when its loop starts (a newer wait of
+  its key took over before it entered the registry) answers at once, instead of first sleeping
+  the 2 s fallback on PostgreSQL or the poll elsewhere (review of #2581).

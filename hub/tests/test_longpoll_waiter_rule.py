@@ -8,6 +8,7 @@ two orders differ; elsewhere these tests hold the in-process rule."""
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from collections.abc import Callable
@@ -133,3 +134,36 @@ def test_without_announcements_the_later_bell_wait_takes_over(
     _no_announcements(migrated)
     answers = _superseded(_two_waits(_bell_waits(human)))
     assert answers == {"first": True, "second": False}
+
+
+def _superseded_while_it_announces(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wait's announcement returns with the wait already superseded, and nothing woke it: a
+    newer wait of its key can do that in `Registry.enter`, when this wait reaches it after the
+    newer one (`previous.started > waiter.started`). A loop that pauses before it looks at
+    `superseded` then sleeps the fallback (2 s on PostgreSQL) or the poll."""
+    original = wakeups.held
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        hold = await original(*args, **kwargs)
+        hold.waiter.superseded = True
+        return hold
+
+    monkeypatch.setattr(wakeups, "held", held)
+
+
+async def _device_hold(engine: Engine) -> float:
+    """One device-code long-poll whose code stays `waiting`, its duration."""
+    from maity_hub.routes import device_codes
+
+    began = time.monotonic()
+    answer = await device_codes._hold(engine, lambda: {"status": "waiting"}, 6, "k")
+    assert answer.get("superseded") is True, answer
+    return time.monotonic() - began
+
+
+def test_a_device_code_wait_superseded_before_its_first_pause_answers_at_once(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _superseded_while_it_announces(monkeypatch)
+    took = asyncio.run(_device_hold(migrated))
+    assert took < 0.15, f"the superseded wait took {took:.3f} s"

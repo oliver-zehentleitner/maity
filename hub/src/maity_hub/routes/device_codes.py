@@ -100,6 +100,10 @@ async def _hold(
     try:
         # A stopping hub answers with what it has; the client simply waits again (§8.3).
         while time.monotonic() < deadline and not longpoll.stopping.is_set():
+            # A wait that `Registry.enter` superseded is not woken: pausing first would stall it
+            # for the fallback (or the poll).
+            if hold.superseded:
+                return {**current, "superseded": True}
             await hold.pause(deadline - time.monotonic())
             if hold.superseded:
                 return {**current, "superseded": True}
