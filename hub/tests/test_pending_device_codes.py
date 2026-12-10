@@ -62,7 +62,10 @@ def test_a_pending_session_neither_creates_nor_approves_a_device_code(
         person.post("/auth/device-codes/dvc-0000/deny"),
         person.delete("/auth/device-codes/dvc-0000"),
     ):
-        assert call.status_code == 403, call.text
+        assert (call.status_code, call.json()["error"]["code"]) == (
+            403,
+            "forbidden",
+        ), call.text
         assert call.json()["error"]["details"] == {"reason": "account_pending"}
 
 
@@ -87,8 +90,16 @@ def test_an_approved_account_signed_in_by_mail_still_creates_and_approves_a_devi
     approved = post(client, f"{DC}/{code['id']}/approve", {"number": number})
     assert approved.status_code == 200, approved.text
     assert approved.json()["status"] == "approved"
+    approver = client.get("/api/v1/me").json()["member"]["id"]
     done = new.post("/api/v1/auth/device-login/complete")
     assert done.status_code == 200, done.text
+    # A completion that still owes the second step answers 200 too (§2.8.2), but without a
+    # member: the body names the approving account, and the new device reads that account.
+    assert set(done.json()) == {"member", "next"}
+    assert done.json()["member"]["id"] == approver
+    signed_in = new.get("/api/v1/me")
+    assert signed_in.status_code == 200, signed_in.text
+    assert signed_in.json()["member"]["id"] == approver
 
 
 def test_the_same_session_loses_device_codes_while_the_account_waits(
