@@ -1611,9 +1611,9 @@ the caller against the stored resource's own project (`may_see`).
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`; the owner's decision on a request of card tsk-darqt21f0fpc (finding 3), 2026-12-07, for the update at the end
+**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`; the owner's decision on a request of card tsk-darqt21f0fpc (finding 3), 2026-12-07, for the first update; the owner's decision on request req-ahwa4wtmbyc3 (the same card, findings 1 and 4), 2026-12-09, for the second update; the owner's decision on request req-9jxp7eqnyktq (the same card, finding 2), 2026-12-09, for the last
 **See:** auth.md#a-pending-account-is-confined-in-one-place-and-registration-waits-for-the-operators-account — 3018018e-1537-40d7-afef-661e68fdad90 — as of 2026-12-06
-**Revisit when:** a way of signing in other than the password comes to work for a pending account (the sign-in link by mail §2.7.5 names is refused for one today), a call that needs good standing is added to `deps.PENDING_MAY`, or an account can go from `active` back to `pending`
+**Revisit when:** a way of signing in other than the password, the sign-in link by mail and the reset of a forgotten password aside, comes to work for a pending account, a call that needs good standing is added to `deps.PENDING_MAY`, a way is found that makes a pending session one in good standing, or an account can go from `active` back to `pending`
 
 The contract said from the start that a session of an account that waits for approval is
 never in good standing, however it was made (§2.7.5, an exception to §2.6.5's password
@@ -1678,6 +1678,54 @@ pin it. Alternatives named in the finding and not chosen: letting a session thro
 pending confinement only while it owes its second step (the password change's step-up would
 have stayed refused), and asking no second factor of a pending account (it would take a case
 out of §2.8.8's rule for every human). Why the owner chose this one over them beyond that:
+unknown.
+
+**Updated 2026-12-09 (tsk-darqt21f0fpc, findings 1 and 4; the owner's decision, request
+req-ahwa4wtmbyc3, variant B):** the sign-in link by mail and the reset of a forgotten password
+now also work for an account that waits for approval. `email_sign_in._eligible` admits `active`
+and `pending`, and `password_reset._active` does the same, so the contract is followed as
+written (§2.7.5 names the link as a way into a pending account, §2.10 asks only that the account
+is "not disabled"). A suspended account (§16.8) and any other status still get neither mail, and
+a link or a reset token of an account disabled since dies as before. Why: whoever mistyped
+something at registration gets back in through the mailbox they already proved, and a pending
+person who forgot the password otherwise had no way in until the approval. The session a link or
+a code makes is the restricted pending session the password makes: the same confinement
+(`deps.PENDING_MAY`), never good standing, the method `email_link` or `email_code`; a reset signs
+nobody in, and the password login after it gives the same pending session. This entry's
+"Revisit when" was read again: its first condition now holds, and the decision above is
+unchanged, since `good_standing` still answers false for every session of an account that is not
+`active`. One reading above no longer holds: "no such session exists" (a pending session not
+made by password ending one that was) is now possible, since a mail-link session of a pending
+account is one. The target of an end is not in good standing either, so by §2.6.5 such a session
+an hour old can end the account's older password sessions, and a younger one cannot end an
+older target. Nothing else of that rule moved, and the password change still needs the current
+password. A suspension now also voids the account's open reset links, so a link asked for before
+it stays dead after it is lifted (reports.md, a62e70ef).
+`hub/tests/test_pending_mail_ways_in.py` pins it: the mail goes out, the link, the code and the
+reset lead to a pending session, `GET /me` still shows `pending` and the session is not in good
+standing, and a disabled account (suspended, or any status other than the two) gets neither mail
+and its earlier link dies. Alternative named in the findings and not chosen: dropping the mail
+link from §2.7.5 and saying "active" in §2.6.3 and §2.10 (variant A). Why the owner chose B
+beyond the reason above: unknown.
+
+**Updated 2026-12-09 (tsk-darqt21f0fpc, finding 2; the owner's decision, request
+req-9jxp7eqnyktq, variant A):** the contract's reason why a pending account may not use device
+codes is corrected, and nothing in the code changes. §2.7.5 said "creating or approving one needs
+a session in good standing, and a pending session is never in good standing", which read as if
+good standing were required for device codes and would wrongly bar an approved account signed in
+by a mail link. No device-code route reads good standing; a pending session is refused on all five
+`/auth/device-codes` calls by the confinement (`deps._confine_pending`, the entry cited above)
+before the route runs. §2.7.5 now gives the reason: the account is not approved yet. An approved
+account after a mail-link sign-in may still create and approve device codes, as before; §2.6.5
+already assumes it ("a device code it approves"), and approving keeps §2.8.4's step-up where the
+human is enrolled. The sentence that a pending session is never in good standing stays. The
+decision above holds unchanged. `hub/tests/test_pending_device_codes.py` pins both cases: a
+pending session is refused creating and approving (and the other three calls on a code) with
+`account_pending`, and a mail-link session of an approved account, listed not in good standing,
+creates a code, approves it and the new device completes. Alternative named in the finding and not
+chosen: requiring good standing for device codes for everyone (variant B), which would change
+behaviour for every mail-link session and cut against §2.6.5's design of making a mail sign-in
+visible rather than stopping it (sign-in.md, 7865693c). Why the owner chose A beyond that:
 unknown.
 
 ## A presented session cookie is read in one place: `presented_hash` names the session, `live_session_row` finds a live one

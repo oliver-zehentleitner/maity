@@ -26,7 +26,7 @@ from maity_hub import (
     write_guard,
 )
 from maity_hub import tables as t
-from maity_hub.auth import email_links, revocation, sessions
+from maity_hub.auth import email_links, password_resets, revocation, sessions
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, lock_project
 from maity_hub.forge import Forge
@@ -274,6 +274,7 @@ def suspend(conn: Connection, human_id: str, report_id: str) -> None:
             runner_routes.record_applied(conn, runner_id, applied)
     sessions.end_where(conn, t.human_session.c.human_id == human_id, ENDED_BY)
     email_links.void_human(conn, human_id)  # a mailed sign-in link or code dies too
+    password_resets.void_human(conn, human_id)  # and a mailed reset link, for good (§2.10)
     conn.execute(
         update(t.human)
         .where(t.human.c.id == human_id, t.human.c.suspended_at.is_(None))

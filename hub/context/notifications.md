@@ -932,7 +932,8 @@ callable keeps `preferences` free of the caller and the hub settings.
 
 **Id:** 56e33e18-c448-4b9a-9760-5e17f70d3250
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 7b2e9c41-5d8a-4f63-b1e0-9a4c3f6d2e17
 **Evidence:** inferred
 **Source:** maintainer order, 2026-12-06; docs/api.md §2.8.4, §18.4
 **Revisit when:** another account setting comes to decide whether a way into the account is open, or the proof a change of the verified address needs changes
@@ -976,6 +977,53 @@ mailer sends a security record only as one of its dedicated mails or as a sign-i
 `security` kind. Any session of the human may mark the item read (it is not in
 `listing.GUARDED`). A mail for it and a guarded read mark were not part of the order; they are
 left as built, not decided against an alternative.
+
+## Turning a mail path back on takes the factor, else the current password, else a session 24 hours old, the proof chosen once per request
+
+**Id:** 7b2e9c41-5d8a-4f63-b1e0-9a4c3f6d2e17
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's ruling of 2026-12-09 (req-6fnxhxm11tzf, option A); the lead's rulings on card tsk-ry6bvjj26s0t, 2026-12-09 (the refusal for a session under 24 hours, the proof chosen once); docs/api.md §2.6.3, §2.8.4, §2.10, §18.4
+**See:** notifications.md#turning-sign-in-by-mail-or-the-password-reset-by-mail-back-on-takes-good-standing-and-the-step-up-and-is-recorded-turning-one-off-stays-free — 56e33e18-c448-4b9a-9760-5e17f70d3250 — as of 2026-12-09
+**Revisit when:** accounts without a password become possible (the accounts design), the proof a change of the verified address needs changes, or a switch turned back on should be held for approval like an address change
+
+Turning `email.sign_in_link` or `email.password_reset` from `false` to `true` still needs a
+session in good standing first and is still recorded (`mail_path_enabled`); turning one off stays
+free. The earlier entry's conclusion that good standing alone protects a human without a second
+factor no longer holds. `preferences.patch` now chooses one proof:
+
+- a human who is asked for a second factor gives it within the last 10 minutes
+  (`step_up_required`), and the password does not stand in for it;
+- a human who is not asked and has a password gives the current password in the same request,
+  checked by `address.require_current_password`, the address change's own check (`required`,
+  `mismatch`, the address change's bucket of wrong passwords);
+- a human with neither needs a session at least 24 hours old, checked by
+  `address.require_old_enough`, which the approval of a held address change also calls; a younger
+  session is `forbidden` with `session_too_new` and nothing is held.
+
+Which proof applies is read once per request: the route hands in
+`second_factor.step_up_if_asked`, which reads whether the human is asked, enforces the factor
+when they are, and returns the answer. `require_step_up` is the same function without the answer,
+so its other callers are unchanged.
+
+**Reason:** the owner ruled that such a human gives the current password, as the address change
+already asks, so both places behave the same and share one check. The lead ruled the case of a
+human with neither a password nor a factor: the age the address change's approval asks, as a
+refusal. Inferred: a switch has no held state, and a refusal followed by a retry from an older
+session needs none. Choosing the proof from one reading closes a gap the earlier wiring had: it
+read whether a factor is asked once to choose the branch and again inside the step-up, so a
+policy changed between the two readings could leave a request needing neither the factor nor the
+password.
+
+**Rejected alternatives:**
+- Good standing alone for a human without a second factor, as the earlier entry concluded: the
+  owner ruled for the password.
+- Holding the switch for approval, as an address change is held: it needs a held record for a
+  switch, an approval that applies it and a rule for the one held slot, none of which exists; the
+  lead chose the refusal.
+- Asking the password of a human who has a second factor as well, as the address change does:
+  the lead kept that human at the factor alone.
 
 ## A change of the second factor and wrong second-factor codes are security items, each mailed on its own
 

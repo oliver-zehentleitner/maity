@@ -507,7 +507,7 @@ window.Maity = window.Maity || {};
       repository_public: false, public_page: "on", public_about: "A tool for tools.",
       links: { issues: "https://github.com/stranger/tool/issues", wiki: null, discussions: null, chat: "https://chat.example/tool" },
       memory: { provider: "keep-the-why" }, policy: { preset: "solo", done_authority: "reviewer", badge: "off" }, absence: null,
-      settings: { language: "en", restricted_access: null, release_checklist: ["a member's checklist"] },
+      settings: { language: "en", restricted_access: null, release_checklist: ["a member's checklist"], repository_forge: null },
       rules_version: 3, created_at: "2026-10-01T09:00:00Z",
       logo: { available: false, source: null, etag: null }, banner: { available: false, source: null, etag: null },
     },
@@ -2919,7 +2919,12 @@ window.Maity = window.Maity || {};
     signing_key: true,
     pending: false,
   };
-  const resetLinks = { "reset-plain": null, "reset-totp": "totp", "reset-email": "email" };
+  // §2.8.8: the factor the hub asks of this human (second_factor.asks and via): none while the
+  // instance's policy is off, TOTP when enrolled, else the mail under the instance's mail factor.
+  // GET /auth/second-factor and PATCH /me/notification-settings both read it.
+  const mockVia = () => (signInSetting.second_factor.value === "off" ? null
+    : mockFactorOn ? "totp" : signInSetting.second_factor.value === "email" ? "email" : null);
+  const resetLinks ={ "reset-plain": null, "reset-totp": "totp", "reset-email": "email" };
   const resetUsed = new Set();
   function signInView() {
     const missing = [];
@@ -3871,10 +3876,11 @@ window.Maity = window.Maity || {};
     }],
     // §2.8.1: enrolled with TOTP, so a step-up asks for the app's code.
     // No key rotation in the mock: no code expires (`recovery_codes_expiring`, §2.8.1).
-    ["GET", /^\/auth\/second-factor$/, () => (mockFactorOn ? { enrolled: true, enrolled_at: "2026-10-20T09:00:00Z", recovery_codes_left: 8,
-      recovery_codes_expiring: 0, last_used_at: "2026-10-21T13:00:00Z", required: false, via: "totp" }
-      // Not enrolled under the instance's mail factor (§2.8.8): the mail is the factor.
-      : { enrolled: false, enrolled_at: null, recovery_codes_left: 0, recovery_codes_expiring: 0, last_used_at: null, required: false, via: signInSetting.second_factor.value === "email" ? "email" : null })],
+    // `via` is the effective factor (mockVia): null while the instance's policy is off, an
+    // enrollment kept or not; not enrolled under the instance's mail factor, the mail (§2.8.8).
+    ["GET", /^\/auth\/second-factor$/, () => (mockFactorOn ? { instance_off: signInSetting.second_factor.value === "off", enrolled: true, enrolled_at: "2026-10-20T09:00:00Z", recovery_codes_left: 8,
+      recovery_codes_expiring: 0, last_used_at: "2026-10-21T13:00:00Z", required: false, via: mockVia() }
+      : { instance_off: signInSetting.second_factor.value === "off", enrolled: false, enrolled_at: null, recovery_codes_left: 0, recovery_codes_expiring: 0, last_used_at: null, required: false, via: mockVia() })],
     ["POST", /^\/auth\/second-factor\/totp$/, () => ({ secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
       otpauth_uri: "otpauth://totp/Maity:maintainer?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Maity&digits=6&period=30", expires_in: 600 })],
     ["POST", /^\/auth\/second-factor\/totp\/confirm$/, (m, body, path) => {
@@ -3899,6 +3905,13 @@ window.Maity = window.Maity || {};
     ["GET", /^\/languages$/, () => ({ items: FIXTURE_LANGUAGES })],
     ["PATCH", /^\/me\/notification-settings$/, (m, body, path) => {
       const set = fixtures()["notifications.json"].settings;
+      // §18.4: a mail path turned back on by a human for whom the hub asks no second factor (the
+      // effective factor, GET /auth/second-factor's via: null, a TOTP the instance turned off
+      // included) takes the password, as the address change below does; refused before anything is stored.
+      if (body.email && mockVia() === null && mailPathOn(body.email)) {
+        if (!body.current_password) fail(400, "invalid", "the request does not validate", path, { fields: { current_password: "required" } });
+        if (fixturePassword !== null && body.current_password !== fixturePassword) fail(400, "invalid", "the request does not validate", path, { fields: { current_password: "mismatch" } });
+      }
       // §18.4: a new address waits for its link; a confirmed one changes or goes only with the
       // password (any password until one is set here, as at /auth/login).
       if (body.email && "address" in body.email) {
@@ -4907,7 +4920,7 @@ window.Maity = window.Maity || {};
         }),
         // As the hub: the namespace owner's choice, default on; anyone else's starts off (§6.1).
         public_page: org && orgRole(org) !== "owner" ? "off" : (body.public_page || "on"),
-        absence: null, settings: { release_checklist: [] }, rules_version: 1, created_at: nowIso(),
+        absence: null, settings: { release_checklist: [], repository_forge: null }, rules_version: 1, created_at: nowIso(),
       };
       const data = fixtures();
       const empty = { items: [], next_cursor: null };

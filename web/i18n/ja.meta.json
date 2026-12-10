@@ -4855,6 +4855,10 @@
     "en": "d7f46955943499cc",
     "text": "ff7460b79e1f08b2"
   },
+  "error.card_waiting": {
+    "en": "1311b1ce088f13c4",
+    "text": "3cad885aef4882be"
+  },
   "error.claim_limit": {
     "en": "9ea654194fcc324f",
     "text": "3e4b5443175af670"
@@ -10406,6 +10410,18 @@
   "mail.paths.forbidden.not_in_good_standing": {
     "en": "372f4052151ac420",
     "text": "0857195b6bced739"
+  },
+  "mail.paths.forbidden.session_too_new": {
+    "en": "3814d8595bdf91a4",
+    "text": "8367a45da762b913"
+  },
+  "mail.paths.password_hint": {
+    "en": "91d8e7ca033e845c",
+    "text": "17c28453d9680e8e"
+  },
+  "mail.paths.password_required": {
+    "en": "680e1c300822eb48",
+    "text": "a2ab2d8f8154d700"
   },
   "mail.paths.step_up": {
     "en": "f42f66fa5c8870dc",
