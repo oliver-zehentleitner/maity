@@ -13,3 +13,6 @@
 - hub: a device-code long-poll decides `superseded` once, after its loop: a wait that a newer
   one of its key replaced while it read the status answers `superseded` even when that read found
   the status unchanged after its budget was up (Codex closure of #2581).
+- hub: a displaced pending-cookie long-poll whose sign-in completed while it was paused answers
+  `superseded`, not 404: it looks at `superseded` right after its pause, before it reads the
+  status (Codex closure of #2581).

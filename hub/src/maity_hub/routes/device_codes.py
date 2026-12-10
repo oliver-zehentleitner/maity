@@ -105,6 +105,11 @@ async def _hold(
             if hold.superseded:
                 break
             await hold.pause(deadline - time.monotonic())
+            # Right after the pause, before the read: a displaced pending wait whose sign-in
+            # completed meanwhile no longer finds its row (the pending hash is cleared), and the
+            # read would answer 404 before the decision below.
+            if hold.superseded:
+                break
             current = await run_in_threadpool(read)
             if current["status"] != first["status"]:
                 break

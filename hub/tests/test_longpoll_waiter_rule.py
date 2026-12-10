@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Engine
+from starlette.concurrency import run_in_threadpool
 
 from maity_hub import wakeups
 from tests import flow
@@ -251,3 +252,52 @@ def test_a_device_code_wait_superseded_during_its_last_read_answers_superseded(
     answer = asyncio.run(run())
     assert reads[0] >= 2
     assert answer.get("superseded") is True, answer
+
+
+def test_a_displaced_pending_wait_whose_sign_in_completed_answers_superseded_not_404(
+    make_client: ClientFactory, human: flow.Human, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two pending-cookie long-polls of one device: the second displaces the first while the
+    first sleeps in its pause. The sign-in then completes, which clears the pending hash, so a
+    read by the first finds no row and would answer 404. The first is superseded and answers
+    `superseded`, not 404. The first's pause is held until both have happened."""
+    from tests.test_device_codes import phone, redeem
+
+    code = started(human)
+    device = phone(make_client)
+    redeemed = redeem(device, code["code"])
+    assert redeemed.status_code == 200, redeemed.text
+    match = redeemed.json()["match_number"]
+    approved = human.post(f"/auth/device-codes/{code['id']}/approve", {"number": match})
+    assert approved.status_code == 200, approved.text
+
+    in_pause = threading.Event()
+    release = threading.Event()
+    original = wakeups.Held.pause
+
+    async def pause(self: Any, remaining: float) -> None:
+        in_pause.set()
+        await run_in_threadpool(release.wait, 15)
+        await original(self, remaining)
+
+    monkeypatch.setattr(wakeups.Held, "pause", pause)
+
+    answers: dict[str, Any] = {}
+    first = threading.Thread(
+        target=lambda: answers.__setitem__("first", device.get("/api/v1/auth/device-login?wait=8"))
+    )
+    first.start()
+    assert in_pause.wait(timeout=10)
+    second = threading.Thread(
+        target=lambda: answers.__setitem__("second", device.get("/api/v1/auth/device-login?wait=2"))
+    )
+    second.start()
+    time.sleep(0.7)  # the second wait registers and displaces the first
+    done = device.post("/api/v1/auth/device-login/complete")
+    assert done.status_code == 200, done.text
+    release.set()
+    first.join(timeout=20)
+    second.join(timeout=20)
+    older = answers["first"]
+    assert older.status_code == 200, older.text
+    assert older.json().get("superseded") is True, older.json()

@@ -1119,9 +1119,10 @@ or without a clock (SQLite, MariaDB) the later arrival.
 **A superseded wait does not pause** (review of #2581, P2): `Registry.enter` marks a wait superseded without waking it when
 it arrives after a newer one of its key. The device-code loop paused before it looked at `Held.superseded`, so such a wait
 slept the 2 s fallback on PostgreSQL (the poll elsewhere) before it answered `superseded`. It now looks first, as the events
-and bell loops do. The look is before the loop, not at its top: the budget starts before the registration, and when the
-registration uses up the whole budget the loop does not run, so a look inside it was skipped and the wait answered the opening
-body as an ordinary timeout (Codex review of #2581, P2). A superseded wait answers superseded whether or not its time is up.
+and bell loops do. A look at the top of the loop was not enough on its own: the budget starts before the registration, and when
+the registration uses up the whole budget the loop does not run, so that look was skipped and the wait answered the opening
+body as an ordinary timeout (Codex review of #2581, P2). The decision therefore moved to the one exit after the loop (next
+paragraph). A superseded wait answers superseded whether or not its time is up.
 The tests `test_a_device_code_wait_superseded_before_its_first_pause_answers_at_once` and
 `test_a_device_code_wait_superseded_during_its_registration_answers_superseded` hold both, for the creator's and the pending
 cookie's key.
@@ -1130,7 +1131,11 @@ cookie's key.
 can register while the wait reads the status (`run_in_threadpool(read)`); when that read found the status unchanged after the
 deadline, the loop ended and the answer went out without the flag. `_hold` now checks `hold.superseded` once, after the loop
 and before its final return, which every way out of the loop passes (deadline, stopping, a status change, a break before a
-pause). The check before each pause stays, so a superseded wait does not sleep. A superseded wait answers `superseded: true`
+pause). The check before each pause stays, so a superseded wait does not sleep. A second check sits right after the pause and
+before the read (Codex closure of #2581, P2, seq 303309): a displaced pending wait whose sign-in completed meanwhile no longer
+finds its row, because completing clears the pending hash, so the read would answer 404 before the exit decision. It breaks
+out of the loop there. The exit after the loop still decides for a replacement that arrives during a successful read. The HTTP
+test `test_a_displaced_pending_wait_whose_sign_in_completed_answers_superseded_not_404` holds the pending case. A superseded wait answers `superseded: true`
 even when its last read found the status changed: the wait that took over owns what came in (§8.3), as the events waits do
 (`routes/events.py` answers `superseded` before it looks at its items). The test
 `test_a_device_code_wait_superseded_during_its_last_read_answers_superseded` holds it for both keys.
