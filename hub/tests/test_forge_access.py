@@ -27,6 +27,7 @@ from maity_hub import (
     forge_links,
     github_app,
     ktw,
+    ktw_reads,
     namespace,
     probe,
     secretbox,
@@ -1019,3 +1020,57 @@ def test_a_fresh_read_that_crosses_the_stand_in_deadline_is_not_answered(
     entry, fresh = cache.get(reader, project_id, URL, 0)
     assert fresh and entry.keep and [m.name for m in entry.snapshot.members] == ["secret-plan"]  # type: ignore[union-attr]
     assert cache.cached(project_id) is not None and len(reads) == 2
+
+
+@pytest.mark.parametrize("link", ["personal", "organisation"])
+def test_a_fresh_read_that_crosses_the_stand_in_deadline_is_forge_unavailable_on_the_views(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    monkeypatch: pytest.MonkeyPatch,
+    link: str,
+) -> None:
+    """The §11.5 views (`ktw_reads._member`, the export and the bodies) answer such a read as
+    the Why does, `ktw_unavailable` with `forge_unavailable` (503), to every reader: no reason
+    of an organisation's link, which the route would answer by reader as 409
+    `probe_not_configured`, and none at all for a link on a user account."""
+    state = _spent_lookup(fake, monkeypatch)
+    if link == "personal":
+        _link(migrated, owner.id)
+    else:
+        _org_link(migrated, owner.id, checked=timedelta(minutes=1), ok=timedelta(minutes=1))
+    _confirm(owner)
+    access = _access(migrated)
+    project_id = _project_id(migrated)
+    base = forge.Forge(OPERATOR, access=access)
+    access.reader(project_id, base)  # the installation is found
+    access._chosen.clear()
+    state["spent"] = True
+    when, found = access._installations[REPO]
+    access._installations[REPO] = (when - (forge_access.INSTALLATION_KEPT - 30), found)
+    reader = access.reader(project_id, base)
+    assert reader.serves_until is not None
+    summary = {
+        "status": dict.fromkeys((*ktw.STATUSES, "other"), 0),
+        "findings": {"errors": 0, "warnings": 0},
+        "entries": 0,
+        "attention": 0,
+    }
+    offset = [timedelta(0)]
+    real = clock.now
+    monkeypatch.setattr(clock, "now", lambda: real() + offset[0])
+
+    def walk(_reader: forge.Forge, repository: str, deadline: float | None = None) -> Any:
+        offset[0] = timedelta(seconds=40)  # the stand-in ends while this read is made
+        member = ktw.Member(path=".", name="secret-plan", id="sid", read=ktw.Read(summary, [], 0))
+        return ktw.Family([member], False)
+
+    monkeypatch.setattr(ktw, "walk", walk)
+    cache = ktw.Cache(bind=False)
+    entry, fresh = cache.get(reader, project_id, URL, 0)
+    assert fresh and entry.snapshot is not None
+    offset[0] = timedelta(0)
+    with pytest.raises(errors.ApiError) as refused:
+        ktw_reads._member(reader, reader, project_id, URL, None, ".", 0, ktw.Cache(bind=False))
+    assert (refused.value.status, refused.value.code) == (503, "ktw_unavailable")
+    assert refused.value.details == {"reason": "forge_unavailable"}
