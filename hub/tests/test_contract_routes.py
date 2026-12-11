@@ -29,6 +29,7 @@ NOT_ROUTED = {
     ("GET", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("GET", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("GET", "/projects/{}/{}/duties/{}/occurrences"),  # no route yet: tsk-qk2ywz5ak1yv
+    ("GET", "/projects/{}/{}/duty-occurrences"),  # no route yet: tsk-qk2ywz5ak1yv
     ("GET", "/projects/{}/{}/members/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/projects/{}/{}/milestones"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("GET", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
