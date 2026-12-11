@@ -257,9 +257,10 @@ def test_the_admin_sets_the_kind_of_the_own_host_and_it_applies_at_once(
             select(t.event.c.payload).where(t.event.c.kind == "project_updated")
         ).all()
     assert {"fields": {"settings.repository_forge": value}} in [e.payload for e in events]
-    # The probe stays GitHub-only: the kind is a link, never a read target (§11).
+    # The kind is a link, never a read target (§11): a GitLab host off the operator's read list
+    # is not read, and says so (§17.4.1).
     probe = owner.get(PATH + "/probe?pr=1").json()["error"]
-    assert probe["details"] == {"reason": "forge_not_github"}
+    assert probe["details"] == {"reason": "host_not_listed"}
     cleared = owner.patch(PATH, {"settings": {"repository_forge": None}})
     assert cleared.json()["repository"]["forge"] == "other"
 
@@ -354,7 +355,12 @@ def test_the_read_list_is_parsed() -> None:
     assert config.parse_forge_hosts("") == ()
     env = {"MAITY_FORGE_HOSTS": "bitbucket.corp.example=bitbucket"}
     assert Settings.from_env(env).forge_hosts == (("bitbucket.corp.example", "bitbucket"),)
-    assert Settings.from_env({}).forge_hosts == ()
+    # Unset: gitlab.com is read; set and empty, or only spaces: no host at all (§17.4.1).
+    assert Settings.from_env({}).forge_hosts == (("gitlab.com", "gitlab"),)
+    assert Settings.from_env({"MAITY_FORGE_HOSTS": ""}).forge_hosts == ()
+    assert Settings.from_env({"MAITY_FORGE_HOSTS": "   "}).forge_hosts == ()
+    listed = Settings.from_env({"MAITY_FORGE_HOSTS": "code.example.org=gitlab"}).forge_hosts
+    assert listed == (("code.example.org", "gitlab"),)
 
 
 @pytest.mark.parametrize(
@@ -405,3 +411,192 @@ def test_a_listed_host_does_not_choose_the_link_kind(
     owner = flow.human(lambda **kw: make_client(forge_hosts=listed, **kw), migrated)
     flow.project(owner, repository={"url": "https://git.firma.at/team/app"})
     assert _forge(owner) == "other"
+
+
+# --- the read gate: which projects are read as GitLab (§17.4.1, tsk-en7hs4w9cjs1) ---------
+
+
+@pytest.mark.parametrize(
+    ("env", "source", "value"),
+    [
+        ({}, "default", "gitlab.com=gitlab"),
+        ({"MAITY_FORGE_HOSTS": ""}, "environment", None),
+        ({"MAITY_FORGE_HOSTS": "   "}, "environment", None),
+        (
+            {"MAITY_FORGE_HOSTS": " code.example.org=gitlab "},
+            "environment",
+            "code.example.org=gitlab",
+        ),
+    ],
+)
+def test_the_read_lists_default_and_its_explicit_empty_value_are_shown(
+    env: dict[str, str], source: str, value: str | None
+) -> None:
+    rows = settings_overview.settings_list(Settings.from_env(env))
+    row = next(r for r in rows if r["name"] == "MAITY_FORGE_HOSTS")
+    assert (row["source"], row["value"], row["secret"]) == (source, value, False)
+
+
+LISTED = (
+    ("code.example.org", "gitlab"),
+    ("gitlab.com", "gitlab"),
+    ("gitlab.corp.example", "gitea"),
+)
+
+
+@pytest.mark.parametrize(
+    ("url", "setting", "reason"),
+    [
+        ("https://github.com/acme/api", None, None),
+        (None, None, None),
+        ("https://gitlab.com/group/proj", None, None),
+        ("https://code.example.org/a/b/c", None, None),
+        # GitLab by its name or by the project's setting only: links, never a read.
+        ("https://gitlab.elsewhere.example/a/b", None, "host_not_listed"),
+        ("https://git.firma.at/a/b", {"host": "git.firma.at", "kind": "gitlab"}, "host_not_listed"),
+        # The setting for another host changes nothing.
+        (
+            "https://git.firma.at/a/b",
+            {"host": "git.other.example", "kind": "gitlab"},
+            "forge_not_github",
+        ),
+        # The operator's kind wins over the name.
+        ("https://gitlab.corp.example/a/b", None, "forge_not_github"),
+        ("https://gitea.corp.example/a/b", None, "forge_not_github"),
+        ("https://bitbucket.org/a/b", None, "forge_not_github"),
+        ("https://git.firma.at/a/b", None, "forge_not_github"),
+    ],
+)
+def test_the_gate_reason(url: str | None, setting: Any, reason: str | None) -> None:
+    assert forge.gate_reason(url, LISTED, setting) == reason
+    github_only = forge.github_only_reason(url, LISTED, setting)
+    assert github_only == ("host_not_listed" if reason == "host_not_listed" else "forge_not_github")
+
+
+def test_a_listed_gitlab_host_is_a_gitlab_project_and_only_the_list_says_so() -> None:
+    assert forge.gitlab_project("https://GitLab.com/group/proj", LISTED)
+    assert forge.gitlab_project("https://code.example.org/a/b", LISTED)
+    assert not forge.gitlab_project("https://gitlab.com/group/proj", ())
+    assert not forge.gitlab_project("https://gitlab.corp.example/a/b", LISTED)
+    assert not forge.gitlab_project("https://github.com/a/b", LISTED)
+    assert not forge.gitlab_project(None, LISTED)
+    assert forge.listed_kind("https://gitlab.corp.example/a/b", LISTED) == "gitea"
+    assert forge.listed_kind("https://user@code.example.org/a/b", LISTED) == "gitlab"
+    assert forge.listed_kind("https://code.example.org:8443/a/b", LISTED) is None
+
+
+def test_a_gitlab_projects_repository_is_its_full_path() -> None:
+    url = "https://gitlab.com/" + DEEP
+    assert forge.repository_of(url, LISTED) == DEEP
+    assert forge.repository_of("https://code.example.org/team/app", LISTED) == "team/app"
+    # Without the list, or for a host the list does not read as GitLab, nothing is named.
+    for unread, hosts in ((url, ()), ("https://gitlab.corp.example/a/b", LISTED)):
+        with pytest.raises(forge.NotCoveredError) as caught:
+            forge.repository_of(unread, hosts)
+        assert caught.value.reason == "forge_not_github"
+    assert forge.repository_of("https://github.com/acme/api", LISTED) == "acme/api"
+
+
+def test_the_reason_off_github_follows_the_projects_choice() -> None:
+    url = "https://gitlab.com/group/proj"
+    unlisted = forge.Forge(None, refused="host_not_listed")
+    assert forge.unread_reason(unlisted, url) == "host_not_listed"
+    assert forge.unread_reason(unlisted, url, github_only=True) == "host_not_listed"
+    ungranted = forge.Forge(None, refused="no_grant")
+    assert forge.unread_reason(ungranted, url) == "no_grant"
+    assert forge.unread_reason(ungranted, url, github_only=True) == "forge_not_github"
+    assert forge.unread_reason(forge.Forge(None), url) == "forge_not_github"
+
+
+def _gated(
+    make_client: ClientFactory, migrated: Engine, hosts: tuple[tuple[str, str], ...], url: str
+) -> tuple[flow.Human, Any]:
+    owner = flow.human(lambda **kw: make_client(forge_hosts=hosts, **kw), migrated)
+    flow.project(owner, repository={"url": url})
+    return owner, flow.agent(make_client, owner, "maity")
+
+
+def _reason(response: Any) -> Any:
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "probe_not_configured"
+    return error["details"].get("reason")
+
+
+def _reads(client: Any) -> dict[str, Any]:
+    """The reason of every read that refuses an unread project: the probe, the contract text,
+    the import and the Keep the Why views."""
+    issue = {"issue_url": "https://github.com/acme/api/issues/3"}
+    return {
+        "probe": _reason(client.get(PATH + "/probe?pr=1")),
+        "contract": _reason(client.get(PATH + "/contract")),
+        "import": _reason(client.post(PATH + "/tasks/import", issue)),
+        "export": _reason(client.get(PATH + "/keep-the-why/export")),
+        "bodies": _reason(client.get(PATH + "/keep-the-why/bodies")),
+    }
+
+
+def test_gitlab_com_by_default_is_a_gitlab_project_read_with_its_own_grant_only(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Unset, the list reads gitlab.com: no project token yet, so \x60no_grant\x60 on the probe; the
+    reads that stay GitHub's say \x60forge_not_github\x60 (§17.4.1)."""
+    owner, agent = _gated(
+        make_client, migrated, Settings.from_env({}).forge_hosts, "https://gitlab.com/group/proj"
+    )
+    repository = owner.get(PATH).json()["repository"]
+    assert (repository["forge"], repository["probe_configured"]) == ("gitlab", False)
+    assert repository["probe_via"] is None
+    github_only = "forge_not_github"
+    assert _reads(owner) == {
+        "probe": "no_grant",
+        "contract": github_only,
+        "import": github_only,
+        "export": github_only,
+        "bodies": github_only,
+    }
+    # The reason is for project:admin only.
+    assert agent.get(PATH + "/probe?pr=1").json()["error"]["details"] == {}
+
+
+@pytest.mark.parametrize(
+    ("hosts", "url", "setting"),
+    [
+        # Set and empty: gitlab.com is not read either.
+        ((), "https://gitlab.com/group/proj", None),
+        ((("code.example.org", "gitlab"),), "https://gitlab.corp.example/team/app", None),
+        ((("code.example.org", "gitlab"),), "https://git.firma.at/team/app", "gitlab"),
+    ],
+)
+def test_a_gitlab_host_off_the_list_is_not_read_and_says_so(
+    make_client: ClientFactory,
+    migrated: Engine,
+    hosts: tuple[tuple[str, str], ...],
+    url: str,
+    setting: str | None,
+) -> None:
+    owner, agent = _gated(make_client, migrated, hosts, url)
+    if setting is not None:
+        value = {"host": url.split("/")[2], "kind": setting}
+        assert owner.patch(PATH, {"settings": {"repository_forge": value}}).status_code == 200
+    repository = owner.get(PATH).json()["repository"]
+    assert (repository["forge"], repository["probe_configured"]) == ("gitlab", False)
+    assert set(_reads(owner).values()) == {"host_not_listed"}
+    hidden = agent.get(PATH + "/probe?pr=1").json()["error"]
+    assert (hidden["code"], hidden["details"]) == ("probe_not_configured", {})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gitea.corp.example/team/app",
+        "https://bitbucket.org/team/app",
+        # Listed with another kind: the operator's kind wins over the host's name.
+        "https://gitlab.corp.example/team/app",
+    ],
+)
+def test_other_forges_keep_forge_not_github(
+    make_client: ClientFactory, migrated: Engine, url: str
+) -> None:
+    owner, _ = _gated(make_client, migrated, (("gitlab.corp.example", "gitea"),), url)
+    assert set(_reads(owner).values()) == {"forge_not_github"}

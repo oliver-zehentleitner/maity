@@ -999,3 +999,42 @@ then stop the mint that renews it. Leaving the App's calls outside the budget
 as before: the hub's count of what is left stays wrong. A typed reader
 interface (`Protocol`) for the GitLab client now: left to the card that
 builds that client.
+
+## A GitLab host off the read list says so; a listed GitLab project without its token is `no_grant`
+
+**Id:** 43a61a66-cf14-43ea-a1d7-de1835325d72
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-en7hs4w9cjs1 (GitLab 1/8, the read gate), 2026-12-11; contract `docs/api.md` §17.4.1 "Which projects are read as GitLab" and "What stays GitHub's", §16.14; `forge.gate_reason`, `ForgeAccess._choose`, `hub/tests/test_forge_kinds.py`
+**Revisit when:** the GitLab project token (card 3) or the GitLab probe (card 4) is built, or the read list gains a kind other cards read
+**See:** https://github.com/oliver-zehentleitner/maity — 31620342-8e5b-4e5f-a147-7b8fbcc61406 — as of 2026-12-11
+
+The project's reader is chosen off github.com in three ways, before any grant
+is asked: a host on `MAITY_FORGE_HOSTS` with kind `gitlab` is a GitLab
+project and is refused `no_grant` until its own project token exists; a host
+that is `gitlab` only by its name or by `settings.repository_forge` is refused
+`host_not_listed`; every other host, a listed host of another kind included, keeps
+`forge_not_github`. The reads that stay GitHub's (the contract text, the import,
+the Keep the Why views) answer a GitLab project `forge_not_github` and an
+unlisted GitLab host `host_not_listed`. The list's kind wins over the name: a
+host named `gitlab.…` that the operator lists as `gitea` is not
+`host_not_listed`.
+
+**Reason:** the contract names the end state, where a GitLab project without
+a token answers `no_grant` (§11.4); answering that from the gate already
+keeps the reason stable when cards 3 and 4 add the token and the reads,
+and it is literally true while no token store exists. `host_not_listed` is
+the one reason that tells an admin the operator, not the project, has to act,
+so it is given on every read that refuses such a project, the GitHub-only ones
+included. The operator's list is the only source that aims a read (§16.14), so
+its kind decides over a host's name.
+
+**Rejected alternatives:** keeping `forge_not_github` for a listed GitLab
+project until the GitLab probe exists: no change of answer now, but a second
+change of reason later for the same state, and a reason that says the wrong
+forge for a project the hub does read as GitLab. Answering `host_not_listed`
+on the GitHub-only reads for a GitLab project too: the contract gives those
+reads `forge_not_github`, and the host is listed. Whether these readings
+match the contract's intent is the coder's reading; an open question went to
+the contract author with the pull request.

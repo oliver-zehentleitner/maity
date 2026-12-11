@@ -33,9 +33,13 @@ _COMMIT = re.compile(r"[0-9a-fA-F]{40}")
 _WILDCARD_HOSTS = {"0.0.0.0", "::"}
 
 # Settings whose empty value is a value, not unset: MAITY_WEB_DIR set and empty serves no
-# dashboard (the chart's `config.dashboard: false`). Kept in `Settings.environment` when empty,
-# so the admin's overview shows it as set (§16.14, settings_overview).
-EMPTY_IS_SET = frozenset({"MAITY_WEB_DIR"})
+# dashboard (the chart's `config.dashboard: false`); MAITY_FORGE_HOSTS set and empty is an
+# empty read list, `gitlab.com` included (§17.4.1). Kept in `Settings.environment` when
+# empty, so the admin's overview shows it as set (§16.14, settings_overview).
+EMPTY_IS_SET = frozenset({"MAITY_WEB_DIR", "MAITY_FORGE_HOSTS"})
+
+# MAITY_FORGE_HOSTS while it is unset: GitLab's own host is read (§16.14, §17.4.1).
+DEFAULT_FORGE_HOSTS = "gitlab.com=gitlab"
 
 
 class ConfigError(ValueError):
@@ -79,10 +83,10 @@ class Settings:
     # MAITY_FORGE_INSTANCE_NAMESPACES: the operator's own namespaces, in lower case, the only
     # ones the instance token reads for (§11.4); empty: it serves no project.
     forge_instance_namespaces: frozenset[str] = frozenset()
-    # MAITY_FORGE_HOSTS: the operator's read list, `(host, kind)` sorted by host (§16.14). It
-    # names the hosts a forge read built later may request; nothing reads one yet, and it
-    # never chooses a link's kind (§6.1).
-    forge_hosts: tuple[tuple[str, str], ...] = ()
+    # MAITY_FORGE_HOSTS: the operator's read list, `(host, kind)` sorted by host (§16.14). A
+    # project whose host it lists with kind `gitlab` is read as GitLab (§17.4.1); it never
+    # chooses a link's kind (§6.1). Unset: `gitlab.com=gitlab`; set and empty: no host.
+    forge_hosts: tuple[tuple[str, str], ...] = (("gitlab.com", "gitlab"),)
     # MAITY_JOIN_URL: a second hostname that serves the agent join only (§1.1).
     join_url: str | None = None
     # MAITY_CLI_INSTALL: the one line that installs the CLI, wherever the hub tells an
@@ -270,7 +274,8 @@ class Settings:
             forge_instance_namespaces=parse_namespaces(
                 env.get("MAITY_FORGE_INSTANCE_NAMESPACES", "")
             ),
-            forge_hosts=parse_forge_hosts(env.get("MAITY_FORGE_HOSTS", "")),
+            # Unset takes the default; set and empty (or only spaces) is an empty list (§16.14).
+            forge_hosts=parse_forge_hosts(env.get("MAITY_FORGE_HOSTS", DEFAULT_FORGE_HOSTS)),
             allow_plain_http=parse_flag(
                 env.get("MAITY_ALLOW_PLAIN_HTTP", ""), "MAITY_ALLOW_PLAIN_HTTP"
             ),
