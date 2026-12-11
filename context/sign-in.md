@@ -588,6 +588,17 @@ Which parts are confirmed and which are inferred:
   - a rejection mails and blocks only a proved address, since an
     unproved one may be another person's mailbox.
 
+  The sixth round:
+  - that exception reaches §2.7.5 and the retention row of §1.7;
+  - every mail to an unconfirmed address (confirmation, resend,
+    reminder, mail factor at sign-in, resend and step-up) is checked
+    again at sending. A blocked address, or another account's verified
+    one, gets no link or code, and the buckets are spent as usual, so
+    the answers stay uniform;
+  - a blocked address can never be confirmed, even with a link or code
+    issued before the block. Without this, a throwaway address replaced
+    by a blocked one would get around the registration block.
+
   So the entry's grade is inferred.
 
 **Reason:**

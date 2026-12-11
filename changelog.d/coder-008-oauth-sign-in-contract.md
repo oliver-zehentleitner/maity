@@ -1,7 +1,7 @@
 ### Added
 
 - docs: contract for signing up and signing in with GitHub or GitLab (gitlab.com) (docs/api.md §2.11,
-  with pointers in §1.3, §2.1, §2.3, §2.6.1, §2.6.5, §2.6.6, §2.7.1, §2.7.5, §2.8.2, §2.8.4,
+  with pointers in §1.3, §1.7, §2.1, §2.3, §2.6.1, §2.6.5, §2.6.6, §2.7.1, §2.7.5, §2.8.2, §2.8.4,
   §2.8.5, §2.8.8, §2.9, §12, §16.4, §16.11, §16.12, §16.14, §18.1 and §18.4; not built yet).
   Each provider is off by default and keeps its client secret in a Secret. A provider is a
   linked alternative and a first factor; every account keeps a password and an address the hub
@@ -17,6 +17,7 @@
   second-factor session can replace its address or delete the account with the password, and
   `GET /auth/session` says whether the address is unconfirmed or was taken. An unconfirmed
   account waiting for approval can re-authenticate to delete itself. A rejection before the
-  address is proved sends no mail and blocks no address. A GitLab identity without a verified
+  address is proved sends no mail and blocks no address. An unconfirmed address that is blocked
+  or another account's gets no link or code, and a blocked address is never confirmed. A GitLab identity without a verified
   address still signs in when linked. Self-hosted GitLab comes later.
 - web: words for the error code `provider_unavailable` in every catalog.

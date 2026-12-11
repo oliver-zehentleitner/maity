@@ -526,7 +526,7 @@ the hub records it on the session.
 | Registration mails | `registration_max_per_hour`, default 30 (§16.2) |
 | Terms | `url` 2048 characters, `version` 1–64 (§16.4) |
 | A rejection `reason` | 1024 characters (§16.4) |
-| Accounts waiting for approval | deleted after 30 days undecided; a rejected or expired address blocked 30 days, the block with its address deleted by the hourly pass after that (§2.7.5) |
+| Accounts waiting for approval | deleted after 30 days undecided; a rejected or expired address blocked 30 days, the block with its address deleted by the hourly pass after that (§2.7.5); an address never proved (an unconfirmed account's, or one `address_taken` voided, §2.11.4; not built yet) is never blocked and gets no mail |
 
 Larger bodies are `payload_too_large`. The caps keep the resume packet
 and the inbox bounded; what does not fit goes into the repository.
@@ -3855,7 +3855,12 @@ registering for 30 days (§16.4). A pending account that nobody decides
 on is deleted after 30 days, with the same block and a mail without
 reason ("was not approved in time"). Each of the three mails is in the
 language §6.2 ("Interface language") gives for that human, read for a
-rejection and an expiry before the account is deleted. A block holds the address only
+rejection and an expiry before the account is deleted. The mail and the
+block need a proved address. An account made through a sign-in provider
+whose address is still unconfirmed, or was voided by `address_taken`
+(§2.11.4; not built yet), is deleted on rejection without a mail and
+without a block, and such an account reaches its 7-day deadline before
+these 30 days, which deletes it the same way. A block holds the address only
 while it runs: once its 30 days are over, the registration's hourly
 pass (the one that deletes undecided accounts) deletes it, address
 included; an instance admin who lifts it early deletes it at once
@@ -5439,6 +5444,39 @@ is complete. The expiry is the owner's decision.
     confirm it, so the account stays unconfirmed until it names another
     address, or until its deadline. No `address_taken` is written for
     them, since that record would tell what the answer does not.
+- **Which mail may go to the unconfirmed address.** Every call and
+  every pass that would mail the stored unconfirmed address checks it
+  again at the moment of sending:
+  - `POST /me/address-confirmation`, with or without `address`;
+  - `POST /auth/second-factor/email` (§2.8.8), both the second-factor
+    session's resend and a full session's code by mail at step-up
+    (§2.8.4);
+  - the mail factor of a fresh provider sign-in under `second_factor:
+    email` (§2.11.3);
+  - the reminder 24 hours before the deadline.
+
+  The check: is the address blocked (§16.4), or another account's
+  verified address (§18.4)? If so:
+  - the call spends the same rate-limit buckets it would have spent;
+  - no link and no code is made;
+  - a blocked address gets no mail;
+  - another account's verified address gets at most §2.7.1's
+    existing-account mail, and only from `POST
+    /me/address-confirmation`, within §2.7.3's per-address limits;
+    `POST /auth/second-factor/email` and a sign-in send it nothing;
+  - the answers stay as they would be: `202`, and for a second-factor
+    session `GET /auth/session` answers `mail: "sent"`, the
+    `address_hint`, and `unconfirmed.address_taken: false`.
+
+  The reminder is also skipped when an `address_taken` voided the
+  address, since there is no address left to remind.
+- **A blocked address is never confirmed.** The confirm (`POST
+  /me/address-confirmation/confirm`) and the verify that confirms
+  (§2.11.3) check the block again in their transaction. A blocked
+  address is refused as an invalid token or code, even with a link or
+  code issued before the block began, and nothing is confirmed. So a
+  throwaway address replaced by a blocked one cannot get around the
+  registration block of §16.4.
 - **From a second-factor session.** Under `second_factor: email` an
   unconfirmed account without TOTP holds only second-factor sessions
   (`via: email`) until its address is confirmed (§2.11.3). Such a
@@ -29528,7 +29566,7 @@ value it sets is `invalid` with `details.fields.<field>:
 
 | Endpoint | Effect |
 |---|---|
-| `GET /admin/registrations` | the pending accounts, oldest first, paged (§1.4): `{id, handle, display_name, address, created_at, expires_at, source_ip, terms}` |
+| `GET /admin/registrations` | the pending accounts, oldest first, paged (§1.4): `{id, handle, display_name, address, created_at, expires_at, source_ip, terms, address_confirmed}`. `address_confirmed` is `false` for an account made through a sign-in provider whose address is still unconfirmed, `true` otherwise (§2.11.4; not built yet). `address` is `null` once an `address_taken` voided it |
 | `POST /admin/registrations/{id}/approve` | `pending` → `active`; 200 with the item and `account_status: "active"`. An account whose address is still unconfirmed (§2.11.4; not built yet) is `409 conflict` with `details.reason: address_unconfirmed`, and the item carries `address_confirmed: false` |
 | `POST /admin/registrations/{id}/reject` `{reason}` | deletes the pending account and its sessions; `reason` 1–1024 characters, required, mailed to the person; the address is blocked for 30 days, then the block and its address are deleted (§2.7.5); 200 `{id, status: "rejected"}`. For an account whose address is still unconfirmed (§2.11.4; not built yet), or was voided by `address_taken`, no mail is sent and no address is blocked: neither was proved, and either may be someone else's |
 | `DELETE /admin/registrations/blocks/{address}` | lifts a block early; idempotent |
