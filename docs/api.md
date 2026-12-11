@@ -289,7 +289,7 @@ always encodes.
 | 409 | `profile_in_use` | `DELETE /agents/{id}` without `?cascade=true` while the profile has an active membership or placement, and with it while the profile has an isolated membership with trust `outside` (§6.3); `details.memberships`, `details.placements` |
 | 409 | `request_not_open` | answer or withdraw on a request that is not open |
 | 409 | `resolve_the_report` | an answer to, or a withdrawal of, the instance admin's request about a new abuse report (`POST /requests/{id}/answer`, `POST /requests/{id}/withdraw`): it closes when the report is resolved under `/admin/reports/{id}` (§16.8, §7); `details.report` |
-| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet). Also linking a sign-in provider's identity that is linked to another account (`details.reason: identity_linked`, §2.11.4; not built yet). Also removing a `pr` link that an entry of a `waiting` card's `waits_for` names (`details.reason: waited_on`, §6.34; not built yet) |
+| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet). Also linking a sign-in provider's identity that is linked to another account (`details.reason: identity_linked`, §2.11.5; not built yet), and confirming an unconfirmed address another account has claimed in the meantime (`details.reason: address_taken`, §2.11.4; not built yet). Also removing a `pr` link that an entry of a `waiting` card's `waits_for` names (`details.reason: waited_on`, §6.34; not built yet) |
 | 409 | `self_answer` | the answering membership asked the request, or it was filed on its behalf |
 | 409 | `paused` | claim or task creation by an agent a human or an admin agent paused (§5.3); `details.paused` |
 | 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5) |
@@ -3447,7 +3447,7 @@ the environment wins and a `PATCH` of a value it sets is `invalid` with
 | `MAITY_SIGN_IN_EMAIL_LINK` | `email_link` | `true` | sign-in links and codes by mail (§2.6.3); offered only while the mail settings are complete and enabled, and sent only to a verified address whose human has not switched it off |
 | `MAITY_SIGN_IN_PASSWORD_RESET` | `password_reset` | `true` | a forgotten password reset by mail (§2.10); offered only while the mail settings are complete and enabled, and sent only to a verified address whose human has not switched it off |
 | `MAITY_SIGN_IN_SECOND_FACTOR` | `second_factor` | `optional` | `off`, `optional`, `required_admins` or `email` (§2.8.5); TOTP is available only with `MAITY_SECRET_KEY` (`missing: ["secret_key"]`) |
-| `MAITY_SIGN_IN_GITHUB`, `MAITY_SIGN_IN_GITLAB`, `MAITY_SIGN_IN_GITLAB_<ID>` | `providers.<id>` | `false` | a sign-in provider (§2.11; not built yet): github.com, gitlab.com, or a self-hosted GitLab on the operator's list; offered only while its client settings are complete |
+| `MAITY_SIGN_IN_GITHUB`, `MAITY_SIGN_IN_GITLAB` | `providers.github`, `providers.gitlab` | `false` | a sign-in provider (§2.11; not built yet): github.com or gitlab.com; offered only while its client settings are complete |
 
 ```json
 { "password": { "value": true, "source": "fixed" },
@@ -3734,7 +3734,12 @@ operator's answer where it matters.
 **Signing up with GitHub or GitLab** is §2.11 (not built yet). It
 keeps the modes, the allowlist on the provider's verified address,
 approval and terms of this section, and the hub verifies that address
-with its own mail, as here, before an account exists.
+with its own mail. Under `allowlist`, and under `closed` with an
+invitation, that happens before an account exists, as here. Under
+`open` the account is made at once, unconfirmed and limited until the
+mail is confirmed (§2.11.4): the owner's decision of 2026-12-11, and
+the one exception to this section's rule that no account exists before
+its address is verified.
 
 #### 2.7.2 Terms
 
@@ -3821,7 +3826,9 @@ own pending status.
   rules §2.6.5 sets for sessions not in good standing); `POST
   /auth/password`. A pending session may also finish its second factor:
   `POST /auth/second-factor/verify` and `POST /auth/second-factor/email`
-  (§2.8.2). `GET /auth/methods` stays what it is for everyone:
+  (§2.8.2). An account whose address is still unconfirmed (§2.11.4;
+  not built yet) may also confirm it: `POST /me/address-confirmation`
+  and `…/confirm`. `GET /auth/methods` stays what it is for everyone:
   it never depends on an account.
 - **Everything else** is `forbidden` with `details.reason:
   account_pending`, before any side effect: no project, no agent
@@ -4880,17 +4887,20 @@ a reset is not the sign-in an admin needs to end the window, and
 
 ### 2.11 Human: sign-up and sign-in with GitHub or GitLab
 
-**Not built yet** (card tsk-0w4vqp95bmfr). This is a draft for the
-owner's ruling on the ten decision points sent for the card on
-2026-12-09. Each rule below follows the recommendation the ruling has
-not answered yet; `context/sign-in.md` records the decision as open until
-the owner rules.
+**Not built yet** (card tsk-0w4vqp95bmfr). The owner's decisions of
+2026-12-11 (`context/sign-in.md`, 045bff96).
 
 A human may sign up and sign in with an account at a **sign-in
-provider**: github.com, gitlab.com, or a self-hosted GitLab on the
-operator's list. It is an extra way in beside the password, the device
-code and the mail link (§2.1, §2.6), never a replacement for them. Every
-provider is off until the operator sets it up (below). A provider
+provider**: github.com or gitlab.com. Self-hosted GitLab is deferred to
+a later change. A provider is an extra way in beside the password, the
+device code and the mail link (§2.1, §2.6), never a replacement for
+them: every account has a password and an address the hub has verified,
+so it can always sign in by mail and password, and a provider is
+linked to it as an alternative. A new human may still start with the
+provider alone (§2.11.3): the account works at once, in a limited form,
+until the human confirms the address from the hub's mail (§2.11.4).
+
+Every provider is off until the operator sets it up (below). A provider
 sign-in ends in an ordinary session of §2.1 and is a **first factor**:
 an enrolled human gives TOTP or a recovery code after it, and under
 `second_factor: email` the mail factor follows (§2.8.2, §2.8.8). Like
@@ -4901,8 +4911,7 @@ every first factor, it never skips the hub's second factor.
 | Provider id | Kind | Protocol | What the hub asks the provider for |
 |---|---|---|---|
 | `github` | GitHub | OAuth 2 authorization code with PKCE (S256), through an **OAuth App** registered for sign-in only, never the instance's GitHub App (§11.4) | scope `user:email`: `GET /user` (`id`, `login`) and `GET /user/emails` (the primary address and whether it is verified) |
-| `gitlab` | GitLab | OpenID Connect, authorization code with PKCE (S256) | scopes `openid email profile`: the ID token's `sub`, `email`, `email_verified` and `nickname` |
-| `gitlab-<name>` | GitLab, self-hosted | as `gitlab`, against the issuer the operator lists | as `gitlab` |
+| `gitlab` | GitLab (gitlab.com) | OpenID Connect, authorization code with PKCE (S256), issuer `https://gitlab.com` | scopes `openid email profile`: the ID token's `sub`, `email`, `email_verified` and `nickname` |
 
 The provider's user id (`id` on GitHub, `sub` on GitLab) is the
 identity. It never changes, so a rename at the provider changes nothing.
@@ -4918,31 +4927,22 @@ come from a Secret and never pass through the API, a log or an answer
 |---|---|
 | `MAITY_SIGN_IN_GITHUB_CLIENT_ID`, `MAITY_SIGN_IN_GITHUB_CLIENT_SECRET` | the GitHub OAuth App |
 | `MAITY_SIGN_IN_GITLAB_CLIENT_ID`, `MAITY_SIGN_IN_GITLAB_CLIENT_SECRET` | the application registered on gitlab.com |
-| `MAITY_SIGN_IN_GITLAB_HOSTS` | the self-hosted list: a JSON array of `{"name": "corp", "issuer": "https://gitlab.corp.example", "label": "Corp GitLab"}`, at most 10 entries. `name` is `[a-z0-9][a-z0-9-]{0,30}` and unique, and it gives the provider id `gitlab-<name>`. `issuer` is an `https` URL without a path, query or fragment. `label` is 1–40 characters of plain text for the login page |
-| `MAITY_SIGN_IN_GITLAB_<NAME>_CLIENT_ID`, `…_CLIENT_SECRET` | the application on each listed host; `<NAME>` is `name` upper-cased, with `-` as `_` |
 
 The callback URL the operator registers at the provider is
 `<MAITY_PUBLIC_URL>/api/v1/auth/oauth/<provider id>/callback`, exactly
 that URL. The hub sends it with every authorization request and never
-derives it from a request.
-
-This list is the sign-in's own. It does not decide which forge hosts the
-hub reads repositories from (§11; card tsk-sqpcbndm0tvd), and that
-forge list does not decide sign-in. Every admin of a listed GitLab can
-make identities on it. A self-hosted provider is therefore only as
-trustworthy as its admins, and the operator lists only hosts whose
-admins they trust with sign-in to this instance. The host is fixed by
-the operator, not taken from data, so it may sit on a private network.
-The hub reaches it with TLS verified against the host name, follows no
-redirect, and holds to the 10-second deadline of §11.1.
+derives it from a request. The provider hosts are fixed
+(`github.com`, `api.github.com`, `gitlab.com`). The hub follows no
+redirect and holds to the 10-second deadline of §11.1. These settings
+are the sign-in's own and do not decide which forges the hub reads
+repositories from (§11).
 
 **The switch.** `providers.<id>` in `GET, PATCH /admin/settings/sign-in`
-(§2.6.6), `false` by default, from `MAITY_SIGN_IN_GITHUB`,
-`MAITY_SIGN_IN_GITLAB` and `MAITY_SIGN_IN_GITLAB_<NAME>` (`1` or `0`) or
-from the instance admin, with the environment winning as there. Each
-entry also carries `label`, `available` and `missing`: `client` while
-the client id or secret is unset, `switched_off`, and `issuer` while a
-self-hosted issuer's discovery document cannot be read. A `PATCH` to
+(§2.6.6), `false` by default, from `MAITY_SIGN_IN_GITHUB` and
+`MAITY_SIGN_IN_GITLAB` (`1` or `0`) or from the instance admin, with the
+environment winning as there. Each entry also carries `label`,
+`available` and `missing`: `client` while the client id or secret is
+unset, and `switched_off`. A `PATCH` to
 `true` while `client` is missing is `invalid` with
 `details.fields["providers.<id>"]: "client_missing"`. The hub refuses to
 start with a switch set to `1` in the environment while that provider's
@@ -4970,7 +4970,7 @@ It stores a **flow**:
 - `state`: 32 random bytes, stored as `sha256`;
 - the PKCE verifier: 32 random bytes, sent as its S256 challenge;
 - for GitLab, an OIDC `nonce`: 32 random bytes;
-- the provider, the purpose (`sign_in` or `link`, §2.11.4), the checked
+- the provider, the purpose (`sign_in` or `link`, §2.11.5), the checked
   `next`, and an expiry 10 minutes away.
 
 `start` sets the flow cookie `maity_oauth`: a random value of 32 bytes
@@ -5042,48 +5042,193 @@ provider session is usually a standing cookie in the same browser, so
 one click signs in whoever sits at it, or whatever drives it (§2.3).
 
 **An identity no account has** never signs in to an existing account,
-whatever address the provider reports. If the provider reports no
-verified primary address, the page says "Your <provider> account has no
-verified address, so it cannot create an account here. Sign in another
-way and link it under Account → Sign-in", and nothing is stored.
-Otherwise the page says "No Maity account uses this <provider> account
-yet. If this instance lets <address> register, a link to create one is
-on its way to it". The hub then runs §2.7.1's steps 1 to 3 in the
-background for that address, as if it had been typed: mail required,
-the modes, the allowlist, an invitation that admits the address, the
-limits of §2.7.3, the existing-account mail, and the block after a
-rejection. The answer is the same page whatever those steps find.
+whatever address the provider reports. The callback decides in this
+order:
 
-There are two differences from §2.7.1:
-- **The existing-account mail** also says: "To sign in with
-  <provider>, sign in as usual and link it under Account → Sign-in." It
-  still has no link that creates or signs in anything. An existing
-  account is never linked, or signed in to, through its address.
-- **The pending registration** stores the identity (provider, user id,
-  login name) instead of a password hash, lives **1 hour**, and is
-  bound to the browser that started it by the cookie
-  `maity_register_provider`: 32 random bytes stored as `sha256`,
-  `HttpOnly; Secure; SameSite=Strict; Path=/`, for 1 hour.
+1. **No verified primary address at the provider:** the page says "Your
+   <provider> account has no verified address, so it cannot create an
+   account here. Sign in another way and link it under Account →
+   Sign-in". Nothing is stored.
+2. **The address is the verified address of an account (§18.4):** the
+   page says "This address already has an account here. Sign in as
+   usual and link <provider> under Account → Sign-in". Nothing is
+   created and nothing is mailed. This is a named exception to the
+   uniform answer of §2.7.1, which is the owner's decision of
+   2026-12-11. It tells the holder of a github.com or gitlab.com
+   identity with that verified address that an account exists. That
+   person is the address's owner, except for an address whose domain
+   they have since lost. An existing account is never linked or signed
+   in to through its address.
+3. **Mail is incomplete or disabled (§16.2), or registration is not
+   offered** (`registration: false` in `GET /auth/methods`, and no
+   invitation can admit the address without mail): the page says "No
+   Maity account uses this <provider> account. Sign in another way and
+   link it under Account → Sign-in". Nothing is stored.
+4. **Otherwise the sign-up page.** The callback stores a **sign-up
+   draft**: the identity, the address, and an expiry 30 minutes away.
+   It binds the draft to the browser with the cookie `maity_signup` (32
+   random bytes stored as `sha256`, `HttpOnly; Secure; SameSite=Strict;
+   Path=/api/v1/auth/oauth`, 30 minutes, which replaces the flow cookie)
+   and answers `303` to the dashboard route `/sign-up/provider`.
 
-The mail carries the §2.7.1 link and a six-digit code (as §2.6.3 writes
-it). Both work only in the browser that holds that cookie: the link
-opened elsewhere says "Open this link in the browser where you signed
-in with <provider>, or type the code there". This stands in for the
-password that §2.7.1 asks for again. A mailbox owner who follows a link
-they did not ask for cannot complete an account for someone else's
-identity, and the identity's holder cannot complete without the
-mailbox.
+```
+GET  /auth/oauth/signup     → 200 {provider, label, login, address, handle_suggestion, terms}
+POST /auth/oauth/signup     {"handle", "display_name", "password", "terms_version"?, "interface_language"?, "language"?}
+```
 
-The completion page is §2.7.1's, with a **new password** (§2.1, at
-least 12 characters) in place of the password chosen at registration,
-beside the handle, the display name and the terms. Every account keeps
-a password, so a provider is never the only way in. At completion the
-hub claims the address and links the identity in the same transaction.
-An identity linked meanwhile to another account makes the completion
-the loser of §2.7.1's claim ("This link can no longer be used"). The
-session the completion starts is `method: register`, as in §2.7.1.
+Both need the `maity_signup` cookie (otherwise `not_found`) and keep the
+rules of §2.6.5. The page shows the address as the provider reported it,
+with "We will send a mail to confirm it". It asks for the **handle**
+(§2.7.4; the login name is suggested when it fits the syntax), the
+**display name**, a **password** (§2.1, at least 12 characters; it signs
+in only once the address is verified), and the **terms** when the
+instance has them (§2.7.2, the version signed into the page as there).
+Every account keeps a password from its first moment, so no account is
+ever passwordless.
 
-#### 2.11.4 Linking and unlinking
+The `POST` checks the fields as §2.7.1's completion does. A taken handle
+is the page's error. The draft is used once. What follows depends on the
+mode (§2.7):
+
+- **`open`:** the account is made at once. It has:
+  - the address as **unconfirmed** (`address_status: pending`, §18.4,
+    never verified);
+  - the password, the terms acceptance and the linked identity;
+  - `account_status` `active`, or `pending` under `approval: operator`
+    (§2.7.5).
+
+  The browser gets a fresh session (method `provider`, not in good
+  standing, §2.11.3 above), the confirmation mail goes out (§2.11.4),
+  and the answer is 200 `{member, next}`. The account is limited until
+  the address is confirmed (§2.11.4). It counts against
+  `max_new_accounts_per_hour` (§16.4): over that, the page says to try
+  again later and the draft stays until it expires.
+- **`allowlist`, or `closed` with an address-bound invitation:** no
+  account exists before the address is proved, as in §2.7.1. The page
+  answers "If this address may register here, a link is on its way to
+  it", whatever follows. In the background §2.7.1's step 3 runs for the
+  address: the allowlist, an admitting invitation, the existing-account
+  case and the block. An admitted address gets a pending registration
+  with the identity, the password hash, the handle, the display name and
+  the terms version, plus §2.7.1's mail. Its completion page is
+  §2.7.1's, and it asks again for the password chosen here. That is what
+  proves the person who asked, here as there: someone who holds an old
+  address the provider still shows as verified cannot complete without
+  the mailbox, and the mailbox's owner, or whoever a link is forwarded
+  to, cannot complete without that password. The handle is asked again
+  only if it was taken in the meantime. At completion the hub claims the
+  address and links the identity in one transaction. An identity linked
+  to another account in the meantime makes the completion the loser of
+  §2.7.1's claim ("This link can no longer be used"). The session the
+  completion starts is `method: register`, as in §2.7.1.
+- **`closed` without an admitting invitation:** the same page as under
+  `allowlist`, and nothing is sent, as in §2.7.1.
+
+A blocked address (§16.4) gets the `allowlist` page under every mode,
+and nothing is sent.
+
+#### 2.11.4 Unconfirmed accounts
+
+An account made under `open` by §2.11.3 is **unconfirmed** until its
+address is verified. The rules below are the lead's rulings of
+2026-12-11 on this contract's proposal; the expiry is the owner's.
+
+- **The address reserves nothing.** It is stored as `pending` (§18.4).
+  Registration's lookup, the claim of one address per account (§2.7.1),
+  the sign-in link and the password reset by mail (§2.6.3, §2.10), the
+  password sign-in (§2.1) and address-bound invitations (§3.4) see only
+  verified addresses. The real owner of the address may register it or
+  verify it on another account at any time. That claim voids the
+  unconfirmed account's address and its open confirmation links. The
+  account gets the account record `address_taken`, and its dashboard
+  says "This address now belongs to another account. Enter another one".
+- **`GET /me`** carries `member.address_confirmation`: `{address,
+  deadline}` while the account is unconfirmed, `null` otherwise. The
+  dashboard shows a banner on every page with the address, the deadline
+  and "Send the mail again".
+- **What waits for confirmation:**
+  - anything that reaches another person or the public:
+    - sending or accepting an invitation (§3.4, §6.26);
+    - adding a member;
+    - messages, mentions and mail to anyone but its own agents;
+    - group chats and cross-project chats;
+    - a public profile, public presence or a public project page, which
+      stay `false` until confirmation;
+    - creating an organisation;
+  - forge access: the GitHub App link, an owner's token, confirming a
+    repository (§11.4);
+  - linking or unlinking a provider (§2.11.5);
+  - every call of §2.8.4's step-up list except a join or a runner
+    pairing for its own agents.
+
+  Each of these is `forbidden` with `details.reason:
+  address_unconfirmed`, before any side effect.
+- **What it may do at once:** its own private projects, their cards and
+  memory, and its own agents in them through joins and runner pairing,
+  within its limits (§16.5); chat with its own agents; its settings,
+  export and deletion (§2.9). Its sessions follow §2.11.3: none is in
+  good standing.
+- **Confirming.** The mail goes to the unconfirmed address, in the
+  account's interface language, and counts against the registration
+  budget (§16.2). Subject `[Maity] Confirm your address`. It carries the
+  link `<MAITY_PUBLIC_URL>/account/confirm-address#<token>`, with the
+  token in the fragment as in §2.10, and a six-digit code as §2.6.3
+  writes it. Both are valid 24 hours. The token follows §18.6: purpose
+  `address_confirmation`, the account, the address, a nonce, single use.
+  Both work **only in a browser signed in to that account**:
+
+  ```
+  POST /me/address-confirmation/confirm   {"token": "…"} | {"code": "482913"}
+  POST /me/address-confirmation           {"address"?: "…"}
+  ```
+
+  - The dashboard route reads the token from the fragment and confirms
+    it with the account's own session. Opened without such a session,
+    the page changes nothing and says "Sign in with <provider> in this
+    browser, then open the link again".
+  - A token of another account is `not_found`, the same as an invalid
+    one. A mailbox owner who follows a link they did not ask for, or
+    whoever a link is forwarded to, therefore confirms nothing: an
+    address the provider still shows as verified after its domain has
+    changed hands cannot be confirmed onto someone else's identity.
+  - Five wrong codes void the link.
+  - The confirm is one transaction under the per-address lock of
+    §2.7.1: the address becomes `verified` and the limits end. The
+    caller's session is ended and replaced by a fresh one, `method:
+    register`, in good standing as after §2.7.1's completion, except
+    for an account that waits for approval, whose sessions are never in
+    good standing (§2.7.5).
+  - If another account claimed the address in the meantime, the confirm
+    loses: `conflict` with `details.reason: address_taken`, and the
+    account stays unconfirmed.
+- **Sending again, or another address.** `POST /me/address-confirmation`
+  sends a new mail and voids the earlier link, at most 3 times a day per
+  account. With `address` it first replaces the unconfirmed address.
+  The answer is `202` whatever the address. An address that is another
+  account's verified address gets §2.7.1's existing-account mail
+  instead of a link.
+- **Expiry: 7 days** (the owner's decision of 2026-12-11).
+  `deadline` is 7 days after the account was made. 24 hours before it,
+  a reminder mail goes to the unconfirmed address. At the deadline, an
+  account still unconfirmed is deleted with everything it made, as a
+  completed deletion of §2.9 deletes, without that deletion's
+  confirmation:
+  - its projects, cards and memory go, and its agents' credentials are
+    revoked;
+  - its handle and namespace are freed at once, with no alias kept
+    (§6.24);
+  - its identity link is removed;
+  - the address is not blocked.
+
+  Nobody had proved anything, so nothing is held back.
+- **Approval.** Under `approval: operator` the instance admin approves
+  only an account whose address is confirmed (`409` with
+  `details.reason: address_unconfirmed`, §16.4), and may reject at any
+  time. An unconfirmed account that waits for approval reaches, beyond
+  §2.7.5's restricted calls, the two calls above.
+- **Suspension** (§16.8) applies as to every account.
+
+#### 2.11.5 Linking and unlinking
 
 Account → Sign-in lists the human's identities and offers "Link GitHub"
 and the like for each available provider:
@@ -5104,7 +5249,8 @@ and the like for each available provider:
 - **The callback of a link flow.** An identity already linked to another
   account is refused on the page with "This <provider> account is
   linked to another Maity account" (`conflict`, `details.reason:
-  identity_linked`). One identity belongs to one account. Otherwise the
+  identity_linked`). One identity belongs to one account; linking never
+  follows an address. Otherwise the
   identity is linked and the browser is sent to Account → Sign-in. A
   human may link one identity per provider.
 - **Unlinking** removes only the link. The provider account stays
@@ -5122,27 +5268,31 @@ and the like for each available provider:
   a new provider account with the old login name has another user id, so
   it matches nothing.
 
-#### 2.11.5 What the hub keeps
+#### 2.11.6 What the hub keeps
 
 Per identity: the provider id, the provider's user id, the login name,
 `linked_at` and `last_used_at`. Nothing else is kept: no access or
 refresh token past the callback, no ID token, and no address beyond the
-account's own verified address. A flow lives 10 minutes and a pending
-registration from a provider lives 1 hour, both deleted when they
-expire. The identities are in the export (§2.9) and go with the account.
+account's own address. A flow lives 10 minutes, a sign-up draft 30
+minutes, and a pending registration from a provider 24 hours, as in
+§2.7.1. Each is deleted when it expires. The identities are in the export (§2.9) and go with the account.
 Nobody but the human reads them: no other member, and no agent. Neither
 the profile page nor the instance admin's user list shows them.
 
-#### 2.11.6 Rate limits
+#### 2.11.7 Rate limits
 
 | What | Limit |
 |---|---|
 | `POST /auth/oauth/{provider}/start` | 10 per minute per source address, shared with the login limit of §2.1 |
 | `GET /auth/oauth/{provider}/callback` | 10 per minute per source address; a flow is used at most once |
-| the sign-up mails | the registration limits of §2.7.3, per address and per source |
+| `POST /auth/oauth/signup` | 10 per minute per source address, shared with the login limit of §2.1; a draft is used once |
+| new unconfirmed accounts | `max_new_accounts_per_hour` (§16.4), counted when the account is made; at most one unconfirmed account per provider identity, since one identity belongs to one account |
+| the sign-up and confirmation mails | the registration limits of §2.7.3, per address and per source |
+| `POST /me/address-confirmation` | 3 per day per account |
+| `POST /me/address-confirmation/confirm` | 5 wrong codes per link, then the link is void; 10 per minute per source address |
 | `POST /me/identities/{provider}/start` | 5 per hour per human |
 
-#### 2.11.7 Agents
+#### 2.11.8 Agents
 
 Nothing changes for agents. An agent or runner credential on any
 endpoint of this section is `forbidden` with `details.reason:
@@ -23681,9 +23831,11 @@ member's pull request, and nothing before the first report.
 | GET, POST | `/mail/sign-in/{token}` (outside the API) | — (the token) | 2.6.3 |
 | POST | `/auth/oauth/{provider}/start` (not built yet) | — | 2.11.2 |
 | GET | `/auth/oauth/{provider}/callback` (not built yet) | — (the flow cookie and `state`; a link flow also its session) | 2.11.2 |
-| GET | `/me/identities` (not built yet) | human | 2.11.4 |
-| POST | `/me/identities/{provider}/start` (not built yet) | human, in good standing, the password re-given in the last 10 minutes, step-up | 2.11.4 |
-| DELETE | `/me/identities/{id}` (not built yet) | human, in good standing, step-up | 2.11.4 |
+| GET, POST | `/auth/oauth/signup` (not built yet) | — (the sign-up draft's cookie) | 2.11.3 |
+| POST | `/me/address-confirmation`, `/me/address-confirmation/confirm` (not built yet) | human, an unconfirmed account's own session | 2.11.4 |
+| GET | `/me/identities` (not built yet) | human | 2.11.5 |
+| POST | `/me/identities/{provider}/start` (not built yet) | human, in good standing, the password re-given in the last 10 minutes, step-up; not while the account is unconfirmed | 2.11.5 |
+| DELETE | `/me/identities/{id}` (not built yet) | human, in good standing, step-up; not while the account is unconfirmed | 2.11.5 |
 | GET | `/auth/sessions` | human | 2.6.5 |
 | DELETE | `/auth/sessions/{id}` | human, own sessions; from a session not in good standing never one in good standing, and while it is younger than 1 hour no older one | 2.6.5 |
 | POST | `/auth/sessions/{id}/confirm` | human, own sessions; from a session in good standing that existed before the one it confirms | 2.6.5 |
@@ -28972,7 +29124,7 @@ value it sets is `invalid` with `details.fields.<field>:
 | Endpoint | Effect |
 |---|---|
 | `GET /admin/registrations` | the pending accounts, oldest first, paged (§1.4): `{id, handle, display_name, address, created_at, expires_at, source_ip, terms}` |
-| `POST /admin/registrations/{id}/approve` | `pending` → `active`; 200 with the item and `account_status: "active"` |
+| `POST /admin/registrations/{id}/approve` | `pending` → `active`; 200 with the item and `account_status: "active"`. An account whose address is still unconfirmed (§2.11.4; not built yet) is `409` with `details.reason: address_unconfirmed`, and the item carries `address_confirmed: false` |
 | `POST /admin/registrations/{id}/reject` `{reason}` | deletes the pending account and its sessions; `reason` 1–1024 characters, required, mailed to the person; the address is blocked for 30 days, then the block and its address are deleted (§2.7.5); 200 `{id, status: "rejected"}` |
 | `DELETE /admin/registrations/blocks/{address}` | lifts a block early; idempotent |
 
@@ -33516,7 +33668,12 @@ device; the browser's own permission is per browser and is not stored.
   not confirmed (#169 §2.6.5); nor can it reject or replace a change
   the human filed. `address_status`:
   `none`, `pending` (an address, never verified), `verified`,
-  `disabled` (§18.7). Setting the address again, also the same one,
+  `disabled` (§18.7). A `pending` address reserves nothing: only a
+  verified one is claimed (§2.7.1). The address of an unconfirmed
+  account made through a sign-in provider (§2.11.4; not built yet) is
+  `pending` too, and is confirmed only from that account's own session,
+  never by the verification link of §18.6 alone. Setting the address again,
+  also the same one,
   sends a new link and voids the old one. `null` removes the address and
   stops all mail. `mail_not_configured` when the instance has no
   complete mail setting (§16.2); `mail_available` says so beforehand,
