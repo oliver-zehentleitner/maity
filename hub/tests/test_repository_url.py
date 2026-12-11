@@ -218,9 +218,14 @@ def test_the_hub_stores_a_non_github_url_and_never_fetches_it(
     # The pool emptied, so that on MariaDB the next database connection opens under the guard
     # every time, not only when the pool happens to need one (tsk-2mjkhqs0pxjh).
     migrated.dispose()
+    # The host on the operator's read list as well (§16.14 `MAITY_FORGE_HOSTS`): nothing reads
+    # a listed host until a forge's own read is built (tsk-sqpcbndm0tvd).
     owner = flow.human(
         lambda **kw: make_client(
-            forge_github_token=TOKEN, forge_instance_namespaces=frozenset({"maintainer"}), **kw
+            forge_github_token=TOKEN,
+            forge_instance_namespaces=frozenset({"maintainer"}),
+            forge_hosts=(("gitlab.corp.example", "gitlab"),),
+            **kw,
         ),
         migrated,
     )
@@ -247,6 +252,11 @@ def test_the_hub_stores_a_non_github_url_and_never_fetches_it(
     # The page would have been on, and the first look would have used the token.
     assert body["public_page"] == "off"
     project_id = body["id"]
+    # The admin's kind for the own host is a link, never a read target (§6.1).
+    kind = {"host": "gitlab.corp.example", "kind": "gitea"}
+    set_kind = owner.patch("/projects/maintainer/lab", {"settings": {"repository_forge": kind}})
+    assert set_kind.status_code == 200, set_kind.text
+    assert set_kind.json()["repository"]["forge"] == "gitea"
     probe_read = owner.get("/projects/maintainer/lab/probe?pr=3")
     assert probe_read.status_code == 409
     assert probe_read.json()["error"]["code"] == "probe_not_configured"

@@ -2248,6 +2248,8 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .mail-modes-form { display: grid; gap: 6px; }
 .mail-kinds, .mail-quiet { display: grid; gap: 6px; }
 .mail-modes-form .mail-kind { display: grid; gap: 4px; }
+/* The password for a mail path turned back on: its label above the field, as in the address change. */
+.mail-modes-form .mail-paths-password:not([hidden]) { display: grid; gap: 6px; }
 .mail-modes-form button[type=submit] { justify-self: start; margin-top: 6px; }
 /* My settings: each choice a row of at least 28 px, so the radios are targets of their own. */
 .my-nl { display: grid; gap: 6px; }

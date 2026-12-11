@@ -97,6 +97,7 @@ def test_the_member_view_has_the_contract_shape(
         "subagents_by",
         "team",  # the team's rulebook and its instances (§6.17, §6.18)
         "instances",
+        "last_delivered",  # agents only, null while none is on record (§6.2)
         "keep_the_why_unconfirmed",  # §6.1: set while the commitment is open
     }
     assert (view["cross_owner"], view["line_consent"]) == (False, False)
@@ -109,6 +110,7 @@ def test_the_member_view_has_the_contract_shape(
     assert set(view["session"]) == {"id", "harness", "model", "client", "started_at", "listening"}
     human = owner.get(f"/projects/maintainer/maity/members/{owner.id}").json()
     assert "owner_id" not in human and "session" not in human and "harness" not in human
+    assert "last_delivered" not in human  # a human's view carries none (§6.2)
 
 
 def test_members_are_listed_humans_first_then_by_handle(

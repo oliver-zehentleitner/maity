@@ -566,8 +566,8 @@ so whoever runs it is the operator who also sets the list.
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-rzhydxnsav4m, the contract in `docs/api.md` §6.1 and §11
-**Verification:** corroborated — re-checked 2026-11-11: `forge.stored_repository_url` accepts an https URL on any DNS host and `kind_of` derives the forge; `forge_access` refuses a non-GitHub repository with `forge_not_github` and no token. The forge contents and metadata reads (`images.py`, `forge_access.py`, `probe.py`, `forge_webhook.py`, and the contents reads in `ktw.py` and `ktw_reads.py`) use GitHub's fixed hosts. The state download uses the validated URL from the repository contents, and the bodies download the file the export names beside it: `ktw.read_state` and `ktw_reads._read` call `outbound.read` with those URLs
-**Revisit when:** a forge other than GitHub is actually read (card tsk-sqpcbndm0tvd), or a self-hosted host whose name does not say its product needs a merge-request link before that read exists
+**Verification:** corroborated — re-checked 2026-11-11: `forge.stored_repository_url` accepts an https URL on any DNS host and `kind_of` derives the forge; `forge_access` refuses a non-GitHub repository with `forge_not_github` and no token. The forge contents and metadata reads (`images.py`, `forge_access.py`, `probe.py`, `forge_webhook.py`, and the contents reads in `ktw.py` and `ktw_reads.py`) use GitHub's fixed hosts. The state download uses the validated URL from the repository contents, and the bodies download the file the export names beside it: `ktw.read_state` and `ktw_reads._read` call `outbound.read` with those URLs. Re-checked 2026-12-09 when its second Revisit-when condition came up (a self-hosted host whose name does not say its product needing a merge-request link): the owner's verdict of that day keeps this decision and partly supersedes one rejected alternative (below; the entry linked as ab3eeebc)
+**Revisit when:** a forge other than GitHub is actually read (the reader cards after tsk-sqpcbndm0tvd)
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-11-10
 **See:** integrations.md#the-hub-reads-a-repository-with-its-owners-grant-a-github-app-installation-first-the-owners-token-second-the-instance-token-only-for-an-operators-project-with-a-public-repository — 4e15dcbb-9bb4-4c14-9193-9aa2b2d3f0f3 — as of 2026-11-10
 
@@ -633,6 +633,11 @@ segment and a deep path cannot both be maximal.
   leftmost label does that for the names people actually give those
   forges, and a host that does not say (`git.corp.example`) stays
   `other`, with the repository link and no merge-request link.
+  Partly superseded on 2026-12-09 by
+  ab3eeebc-2fd2-454b-8446-6abdc22f411e: a host that does not say its
+  product now gets its kind for links from the project admin's
+  setting, not from an operator map, and an operator list exists only
+  as the gate for reads. The label rule stays the fallback.
 - Probing the host, or fetching its avatar, to discover that it is
   GitLab or Gitea: that fetch is the one this decision forbids. The
   same for using the forge's own host as an image host, which §11.2
@@ -664,3 +669,46 @@ the contract's maximum. It was 255. Widening it is not because every
 nested group path overflows 255: the example
 `https://gitlab.corp.example/acme/platform/api` is 45 characters. A URL
 the previous column cannot hold is what the wider column is for.
+
+## The project admin declares the forge kind of the own host for links; only hosts on the operator's list are ever read
+
+**Id:** ab3eeebc-2fd2-454b-8446-6abdc22f411e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's verdict in the direct chat on 2026-12-09, answering req-7j47z7022ck0 (card tsk-sqpcbndm0tvd); contract `docs/api.md` §6.1 "The forge kind of the own host" and §16.14 "The operator's read list"
+**Revisit when:** the first forge other than GitHub is read (the GitLab, Gitea or Bitbucket reader cards), or the owner decides whether `gitlab.com` is on the read list by default
+**See:** integrations.md#a-repository-on-any-https-host-is-stored-and-linked-forge-reads-stay-on-github — 8830ddef-89dc-4359-ac22-b74b77e6ee74 — as of 2026-12-09
+
+Two separate surfaces for two separate risks. **Links:** the project
+admin (a human with `project:admin`) sets `settings.repository_forge`,
+`{host, kind}` with `kind` one of `gitlab`, `gitea`, `bitbucket`, for
+the project's own host (`git.firma.at = gitlab`). It takes effect at
+once, with no operator step, and yields only what the browser opens:
+the pull-request button, the commit and file pages, and for GitLab and
+Bitbucket a "Pipelines" link. It applies only while it names the host
+of the project's `repository.url`; `github.com` is never remapped.
+**Reads:** a probe, a webhook's follow-up read or any later server-side
+read off GitHub goes only to a host on `MAITY_FORGE_HOSTS` (`host=kind`,
+environment only). A member-chosen host never makes the hub call out.
+Until a forge's reads are built the list is parsed, checked and listed
+in `GET /admin/instance`, and changes nothing else. With the same
+verdict: a GitLab page address (a `-` segment) and an SSH address are
+refused with a hint, Bitbucket Data Center gets links only, and
+`bitbucket.org`, like `github.com`, takes exactly two segments.
+
+**Reason:** in the owner's words, "a link is only an address the
+user's browser opens, so it is safe to self-declare. A server-side read
+with a token must not be aimable at arbitrary or internal hosts." The
+kind of a link does no harm when it is wrong, so the person who knows
+the host may say it; a read sends a token and a request, so only the
+operator may name its target.
+
+**Rejected alternative:** one operator list, `MAITY_FORGE_HOSTS`, that
+also chooses the link kind (the design note's recommendation on this
+card): one surface for links and later reads. Rejected because every
+self-hosted forge would wait on the operator for a merge-request link
+that carries no risk, and because tying the link kind to the read list
+would make a link a reason to list a host for reading. Whether
+`gitlab.com` is on the read list by default is left open, for the
+GitLab reader's card.

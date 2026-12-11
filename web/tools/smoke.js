@@ -6359,27 +6359,71 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // Pull Requests per forge (tsk-hf70q6maf8cv) and Actions (tsk-kdkdy864q11r): none for a forge the table does not
   // know; Actions only where the forge calls its workflows so (GitHub, Gitea), between Repository and Pull Requests.
   const hlPulls = win.Maity.api.get;
-  for (const [forge, url, want, wantActions] of [
-    ["github", "https://github.com/o/r.git/", "https://github.com/o/r/pulls", "https://github.com/o/r/actions"],
-    ["gitlab", "https://gitlab.com/o/r.git", "https://gitlab.com/o/r/-/merge_requests", null],
-    ["gitea", "https://git.example.org/o/r/", "https://git.example.org/o/r/pulls", "https://git.example.org/o/r/actions"],
-    ["bitbucket", "https://bitbucket.org/o/r", "https://bitbucket.org/o/r/pull-requests", null],
-    ["constructor", "https://git.example.org/o/r", null, null],
-    ["other", "https://git.example.org/o/r", null, null],
-    [null, "https://git.example.org/o/r", null, null],
+  // Pipelines (§6.11, tsk-sqpcbndm0tvd) in Actions' place on GitLab and Bitbucket Cloud; Bitbucket only in its two
+  // forms (bitbucket.org/{workspace}/{repo}, a Data Center path projects/{KEY}/repos/{slug}), any other path the repository alone.
+  const hlNames = { github: "GitHub", gitlab: "GitLab", gitea: "Gitea", bitbucket: "Bitbucket" };
+  for (const [forge, url, want, wantActions, wantPipelines] of [
+    ["github", "https://github.com/o/r.git/", "https://github.com/o/r/pulls", "https://github.com/o/r/actions", null],
+    ["gitlab", "https://gitlab.com/o/r.git", "https://gitlab.com/o/r/-/merge_requests", null, "https://gitlab.com/o/r/-/pipelines"],
+    ["gitlab", "https://git.corp.example/g/sub/r", "https://git.corp.example/g/sub/r/-/merge_requests", null, "https://git.corp.example/g/sub/r/-/pipelines"],
+    ["gitea", "https://git.example.org/o/r/", "https://git.example.org/o/r/pulls", "https://git.example.org/o/r/actions", null],
+    ["bitbucket", "https://bitbucket.org/o/r", "https://bitbucket.org/o/r/pull-requests", null, "https://bitbucket.org/o/r/pipelines"],
+    ["bitbucket", "https://bitbucket.corp.example/projects/KEY/repos/r", "https://bitbucket.corp.example/projects/KEY/repos/r/pull-requests", null, null],
+    ["bitbucket", "https://bitbucket.corp.example/scm/key/r", null, null, null],
+    ["bitbucket", "https://bitbucket.corp.example/team/r", null, null, null],
+    ["constructor", "https://git.example.org/o/r", null, null, null],
+    ["bitbucket_dc", "https://git.example.org/o/r", null, null, null],
+    ["foo", "https://git.example.org/o/r", null, null, null],
+    ["other", "https://git.example.org/o/r", null, null, null],
+    [null, "https://git.example.org/o/r", null, null, null],
   ]) {
     win.Maity.api.get = (p) => (p === "/projects/maintainer/maity" ? hlPulls(p).then((x) => Object.assign({}, x, { repository: Object.assign({}, x.repository, { url, forge }) })) : hlPulls(p));
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
     const found = hlLinks().filter((a) => text(a) === "Pull Requests");
-    const at = wantActions ? 2 : 1;
-    expect(want ? found.length === 1 && found[0].getAttribute("href") === want && text(hlLinks()[at]) === "Pull Requests" : found.length === 0, "header: Pull Requests on " + forge + ": " + want);
+    const at = wantActions || wantPipelines ? 2 : 1;
+    expect(want ? found.length === 1 && found[0].getAttribute("href") === want && text(hlLinks()[at]) === "Pull Requests" : found.length === 0, "header: Pull Requests on " + forge + " " + url + ": " + want);
     const acts = hlLinks().filter((a) => text(a) === "Actions");
     expect(wantActions ? acts.length === 1 && acts[0].getAttribute("href") === wantActions && text(hlLinks()[1]) === "Actions"
-      && acts[0].getAttribute("aria-label") === "Actions on " + { github: "GitHub", gitea: "Gitea" }[forge] + " (opens in a new tab)" : acts.length === 0,
+      && acts[0].getAttribute("aria-label") === "Actions on " + hlNames[forge] + " (opens in a new tab)" : acts.length === 0,
       "header: Actions on " + forge + ": " + wantActions);
+    const pipes = hlLinks().filter((a) => text(a) === "Pipelines");
+    expect(wantPipelines ? pipes.length === 1 && pipes[0].getAttribute("href") === wantPipelines && text(hlLinks()[1]) === "Pipelines"
+      && pipes[0].getAttribute("aria-label") === "Pipelines on " + hlNames[forge] + " (opens in a new tab)" : pipes.length === 0,
+      "header: Pipelines on " + forge + " " + url + ": " + wantPipelines);
+    expect(text(hlLinks()[0]) === "Repository" && hlLinks()[0].getAttribute("href") === url
+      && hlLinks()[0].getAttribute("aria-label") === (Object.hasOwn(hlNames, forge) ? "Repository on " + hlNames[forge] : "Repository") + " (opens in a new tab)",
+      "header: the repository link on every forge and shape, named by its forge: " + forge + " " + url);
     await go("#/maintainer/sample/inbox"); for (let k = 0; k < 4; k++) await tick();
   }
   win.Maity.api.get = hlPulls;
+  // The commit and file pages from the same table (§6.11): the overview's contract file at the default branch
+  // (js/overview.js), a review's commit (js/messages.js) and a report's why at its head (js/board.js).
+  {
+    const fp = win.Maity.forgePages;
+    const sha = "7039a4b6fd8b988d71a63338711da188fcd95fba";
+    const row = (forge, url) => { const repo = { url, forge }; return [fp.commit(repo, sha), fp.file(repo, "feature/x", "docs/api v2.md"), fp.fileAt(repo, sha, "context/a.md")]; };
+    const want = [
+      ["github", "https://github.com/o/r.git", ["https://github.com/o/r/commit/" + sha, "https://github.com/o/r/blob/feature%2Fx/docs/api%20v2.md", "https://github.com/o/r/blob/" + sha + "/context/a.md"]],
+      ["gitlab", "https://gitlab.com/g/sub/p/", ["https://gitlab.com/g/sub/p/-/commit/" + sha, "https://gitlab.com/g/sub/p/-/blob/feature%2Fx/docs/api%20v2.md", "https://gitlab.com/g/sub/p/-/blob/" + sha + "/context/a.md"]],
+      ["gitea", "https://codeberg.org/o/r", ["https://codeberg.org/o/r/commit/" + sha, "https://codeberg.org/o/r/src/branch/feature%2Fx/docs/api%20v2.md", "https://codeberg.org/o/r/src/commit/" + sha + "/context/a.md"]],
+      ["bitbucket", "https://bitbucket.org/w/r", ["https://bitbucket.org/w/r/commits/" + sha, "https://bitbucket.org/w/r/src/feature%2Fx/docs/api%20v2.md", "https://bitbucket.org/w/r/src/" + sha + "/context/a.md"]],
+      ["bitbucket", "https://bitbucket.corp.example/projects/KEY/repos/r", ["https://bitbucket.corp.example/projects/KEY/repos/r/commits/" + sha,
+        "https://bitbucket.corp.example/projects/KEY/repos/r/browse/docs/api%20v2.md?at=feature%2Fx", "https://bitbucket.corp.example/projects/KEY/repos/r/browse/context/a.md?at=" + sha]],
+      ["bitbucket", "https://bitbucket.corp.example/scm/key/r", [null, null, null]],
+      ["other", "https://git.corp.example/o/r", [null, null, null]],
+      ["constructor", "https://git.corp.example/o/r", [null, null, null]],
+      // Only a forge of §6.1 chooses a row (round 1): the table's own Data Center row is no value, nor an unknown one.
+      ["bitbucket_dc", "https://git.corp.example/o/r", [null, null, null]],
+      ["bitbucket_dc", "https://bitbucket.corp.example/projects/KEY/repos/r", [null, null, null]],
+      ["foo", "https://git.corp.example/o/r", [null, null, null]],
+      ["github", "http://github.com/o/r", [null, null, null]],
+    ];
+    want.forEach(([forge, url, pages]) => {
+      expect(JSON.stringify(row(forge, url)) === JSON.stringify(pages), "forge pages on " + forge + " " + url + ": " + JSON.stringify(row(forge, url)));
+    });
+    expect(fp.commit({ url: "https://github.com/o/r", forge: "github" }, "abc") === null && fp.fileAt({ url: "https://github.com/o/r", forge: "github" }, "main", "a.md") === null,
+      "forge pages: a commit's page and a file at a commit take 40 hex digits only");
+  }
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 4; k++) await tick();
   expect(hlLinks().length === 3 && text(hlLinks()[0]) === "Repository" && text(hlLinks()[1]) === "Actions" && text(hlLinks()[2]) === "Pull Requests",
     "header: a project without a Keep the Why dashboard or links shows the repository alone, with what its forge derives");
@@ -13423,27 +13467,45 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const repoIn = () => byId("repo-url");
   const repoSave = async () => { main.querySelector("form.repository-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick(); };
   expect(repoIn() && repoIn().value === "https://github.com/oliver-zehentleitner/maity", "repository: Project settings shows the project's repository");
+  // The hub alone judges the address (round 2, web/context/settings.md): the field sends it and says the answer.
   repoIn().value = "http://github.com/a/b"; await repoSave();
-  expect(!repoPatches.length && text(byId("repo-url-error")).startsWith("Must be https://") && repoIn().getAttribute("aria-invalid") === "true",
-    "repository: anything but an https forge URL is refused at its field, nothing sent");
+  expect(repoPatches.length === 1 && JSON.stringify(repoPatches[0]) === JSON.stringify({ repository: { url: "http://github.com/a/b" } })
+    && text(byId("repo-url-error")).startsWith("Must be https://") && repoIn().getAttribute("aria-invalid") === "true",
+    "repository: anything but an https forge URL is sent, and the hub's refusal is said at its field");
   repoIn().value = "https://localhost/a/b"; await repoSave();
-  expect(repoPatches.length === 1 && text(byId("repo-url-error")).startsWith("Must be https://"), "repository: the hub's not_a_repository_url is said at the field");
+  expect(repoPatches.length === 2 && text(byId("repo-url-error")).startsWith("Must be https://"), "repository: the hub's not_a_repository_url is said at the field");
   let repoAsked = null;
   win.confirm = (q) => { repoAsked = q; return true; };
   repoIn().value = "https://github.com/acme/widget/"; await repoSave();
   const repoNow = (await win.Maity.api.get("/projects/maintainer/maity")).repository;
-  expect(JSON.stringify(repoPatches[1]) === JSON.stringify({ repository: { url: "https://github.com/acme/widget" } }) && repoNow.url === "https://github.com/acme/widget"
-    && /^Change the repository to https:\/\/github\.com\/acme\/widget\?/.test(repoAsked), "repository: a change asks first, then is sent without the trailing slash");
+  expect(JSON.stringify(repoPatches[2]) === JSON.stringify({ repository: { url: "https://github.com/acme/widget/" } }) && repoNow.url === "https://github.com/acme/widget"
+    && /^Change the repository to https:\/\/github\.com\/acme\/widget\/\?/.test(repoAsked),
+    "repository: a change asks first, then is sent as typed (round 3); the hub stores it without the trailing slash");
+  // The stored URL typed again with a trailing slash, or with spaces around it, is no change: nothing sent.
+  await projectSettings();
+  repoIn().value = "  https://github.com/acme/widget/ "; await repoSave();
+  expect(repoPatches.length === 3 && text(main).includes("Nothing changed."), "repository: the stored URL with a trailing slash or spaces around it is unchanged, nothing sent");
+  // Only an empty field removes the repository (round 4): spaces are sent as typed, the hub refuses them, nothing is removed.
+  for (const blank of ["   ", "\u00a0"]) {
+    const before = repoPatches.length;
+    repoAsked = null;
+    await projectSettings();
+    repoIn().value = blank; await repoSave();
+    expect(repoPatches.length === before + 1 && JSON.stringify(repoPatches[before]) === JSON.stringify({ repository: { url: blank } })
+      && !(repoAsked || "").startsWith("Remove the repository?") && text(byId("repo-url-error")).startsWith("Must be https://")
+      && (await win.Maity.api.get("/projects/maintainer/maity")).repository.url === "https://github.com/acme/widget",
+      "repository: a field of spaces is sent as typed, no removal asked, the hub's refusal said, the repository kept: " + JSON.stringify(blank));
+  }
   await projectSettings();
   repoIn().value = ""; await repoSave();
-  expect(JSON.stringify(repoPatches[2]) === JSON.stringify({ repository: null }) && (await win.Maity.api.get("/projects/maintainer/maity")).repository === null
+  expect(JSON.stringify(repoPatches[5]) === JSON.stringify({ repository: null }) && (await win.Maity.api.get("/projects/maintainer/maity")).repository === null
     && repoAsked.startsWith("Remove the repository?"), "repository: emptied, it is removed after asking");
   // Any forge host, a GitLab group path too (tsk-rzhydxnsav4m): stored without the clone suffix, its
   // kind from the host, linked only; the header links the forge's merge requests.
   await projectSettings();
   repoIn().value = "https://GitLab.Example.com/Group/sub/api.git/"; await repoSave();
   const repoLab = (await win.Maity.api.get("/projects/maintainer/maity")).repository;
-  expect(JSON.stringify(repoPatches[3]) === JSON.stringify({ repository: { url: "https://GitLab.Example.com/Group/sub/api.git" } })
+  expect(JSON.stringify(repoPatches[6]) === JSON.stringify({ repository: { url: "https://GitLab.Example.com/Group/sub/api.git/" } })
     && repoLab.url === "https://gitlab.example.com/Group/sub/api" && repoLab.forge === "gitlab" && repoLab.probe_configured === false,
     "repository: a self-hosted GitLab with a group path is taken, stored as the hub stores it, forge gitlab, no probe");
   await go("#/maintainer/maity/inbox"); await tick();
@@ -13460,8 +13522,157 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const repoBefore = repoPatches.length;
   await projectSettings();
   repoIn().value = "https://github.com/acme/widget//"; await repoSave();
-  expect(repoPatches.length === repoBefore && text(byId("repo-url-error")).startsWith("Must be https://"),
-    "repository: only one trailing slash comes off at the field; with a second it is refused there, nothing sent");
+  expect(repoPatches.length === repoBefore + 1 && JSON.stringify(repoPatches[repoBefore]) === JSON.stringify({ repository: { url: "https://github.com/acme/widget//" } })
+    && text(byId("repo-url-error")).startsWith("Must be https://"),
+    "repository: only one trailing slash comes off at the field; with a second it is sent and the hub's refusal said");
+  // The hub's hint (§6.1, "A hint", tsk-sqpcbndm0tvd): the field sends the address and says the hub's details.hint,
+  // as the fixture hub answers it, at the field.
+  for (const ssh of ["git@gitlab.com:g/p", "git@gitlab.com:group/name.git", "ssh://git@bitbucket.org/w/r.git", "GIT+SSH://git@host.example/a/b"]) {
+    const before = repoPatches.length;
+    await projectSettings();
+    repoIn().value = ssh; await repoSave();
+    expect(repoPatches.length === before + 1 && text(byId("repo-url-error")).startsWith("This is an SSH address; enter the repository's https address")
+      && repoIn().getAttribute("aria-invalid") === "true", "repository: an SSH address is sent and the hub's ssh_address said at the field: " + ssh);
+  }
+  // The edges where a client copy of the hub's rules disagreed with the hub (rounds 1 and 2): the length is the hub's
+  // INPUT_URL_MAX, 2053, in code points of the raw value, before the SSH test. The fixture hub answers as the hub; the
+  // field says what it answers to what the field sent.
+  {
+    const answer = async (url) => {
+      const e = await repoRealPatch("/projects/maintainer/maity", { repository: { url } }).catch((x) => x);
+      return e && e.status === 400 ? ("hint" in e.details ? e.details.hint : "none") : "taken";
+    };
+    const wider = "a@bc:/" + "\u{1D538}".repeat(1024);  // 1,030 code points, 2,054 UTF-16 units: under the hub's cap
+    const ascii2053 = "git@gitlab.com:" + "a".repeat(2053 - 15);
+    const ascii2054slash = "git@gitlab.com:" + "a".repeat(2054 - 16) + "/";
+    expect([...wider].length === 1030 && wider.length === 2054 && ascii2053.length === 2053 && ascii2054slash.length === 2054
+      && await answer(wider) === "ssh_address" && await answer(ascii2053) === "ssh_address"
+      && await answer(ascii2054slash) === "none" && await answer(ascii2053 + "a") === "none",
+      "repository: the fixture hub counts code points of the raw value against 2053 before the SSH test, as the hub does");
+    // Sent exactly as typed (round 3), the trailing slash included: the 2,054 characters with it get the plain rule.
+    for (const [url, want] of [[wider, "ssh_address"], [ascii2054slash, "none"], [ascii2053 + "a", "none"], [ascii2053, "ssh_address"]]) {
+      const before = repoPatches.length;
+      await projectSettings();
+      repoIn().value = url; await repoSave();
+      const said = await answer(url);
+      expect(said === want && repoPatches.length === before + 1 && JSON.stringify(repoPatches[before]) === JSON.stringify({ repository: { url } })
+        && repoPatches[before].repository.url.length === url.length
+        && text(byId("repo-url-error")).startsWith(want === "ssh_address" ? "This is an SSH address" : "Must be https://"),
+        "repository: the field sends the value as typed and says the hub's answer (" + said + ") at the edge of " + url.length + " units");
+    }
+  }
+  for (const page of ["https://github.com/acme/widget/tree/main", "https://gitlab.com/g/p/-/tree/main", "https://bitbucket.org/w/r/src/main"]) {
+    const before = repoPatches.length;
+    await projectSettings();
+    repoIn().value = page; await repoSave();
+    expect(repoPatches.length === before + 1 && text(byId("repo-url-error")).startsWith("This is a page under a repository; enter the repository's own address"),
+      "repository: the hub's page_address is said at the field: " + page);
+  }
+  {
+    const hintOf = async (url) => {
+      const e = await repoRealPatch("/projects/maintainer/maity", { repository: { url } }).catch((x) => x);
+      return e && e.status === 400 && e.code === "invalid" && JSON.stringify(e.details.fields) === JSON.stringify({ "repository.url": "not_a_repository_url" })
+        ? ("hint" in e.details ? e.details.hint : "none") + "|" + e.message : "taken";
+    };
+    // routes/projects.py _repository_columns: with a hint its message and details.hint; without one its own sentence, no hint key.
+    const plain = "none|the repository must be an https URL on a DNS host";
+    expect(await hintOf("git@gitlab.com:g/p.git") === "ssh_address|this is an SSH address; send the repository's https address"
+      && await hintOf("https://gitlab.com/g/p/-/merge_requests") === "page_address|this is a page under a repository; send the repository's own address"
+      && (await hintOf("https://bitbucket.org/w/r/x")).startsWith("page_address|") && (await hintOf("https://github.com/a/b/c")).startsWith("page_address|")
+      && await hintOf("http://gitlab.com/g/p") === plain && await hintOf("https://gitlab.com/p") === plain
+      && await hintOf("git@gitlab.com:" + "a".repeat(2100)) === plain && await hintOf("https://bitbucket.org/w/r") === "taken",
+      "repository: the fixture hub refuses as the hub does, with details.hint for an SSH address and a page, the hub's own sentence and no hint for the rest, an over-long SSH address included");
+    {
+      // On create too, the same answer when the repository is the only refusal.
+      const e = await win.Maity.api.post("/projects", { slug: "fresh-repo", name: "Fresh", repository: { url: "http://gitlab.com/g/p" } }).catch((x) => x);
+      const s = await win.Maity.api.post("/projects", { slug: "fresh-repo", name: "Fresh", repository: { url: "ssh://git@gitlab.com/g/p.git" } }).catch((x) => x);
+      expect(e.status === 400 && e.message === "the repository must be an https URL on a DNS host" && !("hint" in e.details)
+        && JSON.stringify(e.details.fields) === JSON.stringify({ "repository.url": "not_a_repository_url" })
+        && s.message === "this is an SSH address; send the repository's https address" && s.details.hint === "ssh_address",
+        "repository: the fixture hub answers a create's refused repository as the hub does " + JSON.stringify([e.message, s.message]));
+    }
+    // A PATCH is whole or nothing (round 1): a valid forge kind beside a refused repository changes neither.
+    {
+      const before = await win.Maity.api.get("/projects/maintainer/maity");
+      const e = await repoRealPatch("/projects/maintainer/maity", { settings: { repository_forge: { host: "git.corp.example", kind: "gitlab" } },
+        links: { wiki: "https://wiki.example/x" }, repository: { url: "git@gitlab.com:g/p.git" } }).catch((x) => x);
+      const now = await win.Maity.api.get("/projects/maintainer/maity");
+      expect(e.status === 400 && e.details.hint === "ssh_address"
+        && JSON.stringify(now.settings.repository_forge) === JSON.stringify(before.settings.repository_forge) && now.repository.url === before.repository.url
+        && now.repository.forge === before.repository.forge && JSON.stringify(now.links) === JSON.stringify(before.links),
+        "repository: a refused PATCH keeps the forge kind, the links and the repository as they were " + JSON.stringify([now.settings.repository_forge, now.repository.forge]));
+    }
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://git.corp.example/team/tool" } });
+  }
+  // The forge kind of the repository's host (§6.1 settings.repository_forge): a human admin's, host and kind or
+  // From the address (null); the hub's refusals at their fields; repository.forge follows at once.
+  {
+    const fkPatches = [];
+    win.Maity.api.patch = (p, b) => { if (b && b.settings && "repository_forge" in b.settings) fkPatches.push(JSON.parse(JSON.stringify(b))); return repoRealPatch(p, b); };
+    await go("#/maintainer/maity/inbox"); await projectSettings();
+    const fkForm = () => main.querySelector("form.repository-forge-form");
+    const fkSave = async () => { fkForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick(); };
+    expect(fkForm() && byId("forge-kind-host").value === "git.corp.example" && byId("forge-kind-kind").value === ""
+      && byId("forge-kind-kind").querySelectorAll("option").map((o) => o.getAttribute("value") + "|" + text(o)).join()
+        === "|From the address,gitlab|GitLab,gitea|Gitea, Forgejo or Codeberg,bitbucket|Bitbucket",
+      "forge kind: a human admin sees the form, the repository's host filled in, From the address chosen");
+    byId("forge-kind-kind").value = "gitea"; await fkSave();
+    const fkNow = await win.Maity.api.get("/projects/maintainer/maity");
+    expect(JSON.stringify(fkPatches[0]) === JSON.stringify({ settings: { repository_forge: { host: "git.corp.example", kind: "gitea" } } })
+      && JSON.stringify(fkNow.settings.repository_forge) === JSON.stringify({ host: "git.corp.example", kind: "gitea" }) && fkNow.repository.forge === "gitea"
+      && text(main).includes("Forge kind saved."), "forge kind: saved as the hub takes it, the repository's forge follows at once");
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+    expect(header.querySelectorAll("a.header-link").some((a) => a.getAttribute("href") === "https://git.corp.example/team/tool/pulls")
+      && header.querySelectorAll("a.header-link").some((a) => a.getAttribute("href") === "https://git.corp.example/team/tool/actions"),
+      "forge kind: the header links the self-hosted Gitea's pull requests and Actions");
+    await projectSettings();
+    byId("forge-kind-host").value = "github.com"; byId("forge-kind-kind").value = "gitlab"; await fkSave();
+    expect(fkPatches.length === 2 && text(byId("forge-kind-host-error")) === "github.com is always GitHub; it cannot be given another kind."
+      && byId("forge-kind-host").getAttribute("aria-invalid") === "true", "forge kind: github.com is refused at the host field (github_not_remapped)");
+    byId("forge-kind-host").value = "git.corp.example:8443"; await fkSave();
+    expect(fkPatches.length === 3 && text(byId("forge-kind-host-error")).startsWith("Enter a host such as git.example.com"),
+      "forge kind: a host with a port is refused at the host field (not_a_host)");
+    byId("forge-kind-host").value = " "; await fkSave();
+    expect(fkPatches.length === 3 && text(byId("forge-kind-host-error")).startsWith("Enter a host such as git.example.com"), "forge kind: no host with a kind is said, nothing sent");
+    // unknown_forge at the kind field, as the hub would answer a kind the select did not offer.
+    const fkSelect = byId("forge-kind-kind");
+    fkSelect.value = "gitlab"; byId("forge-kind-host").value = "git.corp.example";
+    win.Maity.api.patch = (p, b) => (b && b.settings && "repository_forge" in b.settings
+      ? Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, p, "invalid", { fields: { "settings.repository_forge.kind": "unknown_forge" } }))
+      : repoRealPatch(p, b));
+    await fkSave();
+    expect(text(byId("forge-kind-kind-error")) === "Choose GitLab, Gitea or Bitbucket." && fkSelect.getAttribute("aria-invalid") === "true",
+      "forge kind: unknown_forge is said at the kind field");
+    win.Maity.api.patch = (p, b) => { if (b && b.settings && "repository_forge" in b.settings) fkPatches.push(JSON.parse(JSON.stringify(b))); return repoRealPatch(p, b); };
+    // A setting kept for another host does nothing and says so; From the address sends null.
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://git.other.example/team/tool" } });
+    await projectSettings();
+    expect(byId("forge-kind-elsewhere") && text(byId("forge-kind-elsewhere")).includes("git.corp.example")
+      && (await win.Maity.api.get("/projects/maintainer/maity")).repository.forge === "other",
+      "forge kind: a setting for another host is kept, does nothing, and the form says so");
+    byId("forge-kind-kind").value = ""; await fkSave();
+    expect(JSON.stringify(fkPatches[fkPatches.length - 1]) === JSON.stringify({ settings: { repository_forge: null } })
+      && (await win.Maity.api.get("/projects/maintainer/maity")).settings.repository_forge === null, "forge kind: From the address sends null");
+    // The fixture hub's checks, per field (RepositoryForgeIn), and github.com never remapped.
+    const fkFields = async (v) => { const e = await repoRealPatch("/projects/maintainer/maity", { settings: { repository_forge: v } }).catch((x) => x); return e && e.details ? JSON.stringify(e.details.fields) : "ok"; };
+    expect(await fkFields({ host: "Git.Corp.example", kind: "gitlab" }) === JSON.stringify({ "settings.repository_forge.host": "not_a_host" })
+      && await fkFields({ host: "github.com", kind: "gitea" }) === JSON.stringify({ "settings.repository_forge.host": "github_not_remapped" })
+      && await fkFields({ host: "git.corp.example", kind: "github" }) === JSON.stringify({ "settings.repository_forge.kind": "unknown_forge" })
+      && await fkFields({ host: "localhost", kind: "other" }) === JSON.stringify({ "settings.repository_forge.host": "not_a_host", "settings.repository_forge.kind": "unknown_forge" })
+      && await fkFields({ host: "git.corp.example" }) === JSON.stringify({ "settings.repository_forge.kind": "missing" })
+      && await fkFields("gitlab") === JSON.stringify({ "settings.repository_forge": "model_type" }),
+      "forge kind: the fixture hub refuses as RepositoryForgeIn does, each field at its key");
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://github.com/a/b" }, settings: { repository_forge: { host: "github.com.example", kind: "gitlab" } } });
+    expect((await win.Maity.api.get("/projects/maintainer/maity")).repository.forge === "github", "forge kind: github.com stays github whatever the setting names");
+    await repoRealPatch("/projects/maintainer/maity", { settings: { repository_forge: null } });
+    // An admin agent is offered no form (a human's setting, §2.3 ʰ).
+    const fkMe = win.Maity.api.get;
+    win.Maity.api.get = (p, o) => (p === "/me" ? fkMe(p, o).then((x) => ({ ...x, member: { ...x.member, kind: "agent" } })) : fkMe(p, o));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox"); await projectSettings();
+    expect(!fkForm(), "forge kind: an agent is offered no form");
+    win.Maity.api.get = fkMe;
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox");
+  }
   win.confirm = () => true;
   await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://github.com/oliver-zehentleitner/maity" } });
   win.Maity.api.patch = repoRealPatch;
@@ -16709,6 +16920,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   main.querySelector("form").dispatch("submit"); await tick(); await tick();
   expect(fieldError("project-slug").includes("already") && fieldError("project-repository").startsWith("Must be https://<host>/<owner>/<name>"),
     "the hub's invalid fields shown next to slug and repository");
+  // The hub's details.hint beside not_a_repository_url (§6.1, tsk-sqpcbndm0tvd): what to send instead.
+  byId("project-repository").value = "git@gitlab.example:a/b.git";
+  main.querySelector("form").dispatch("submit"); await tick(); await tick();
+  expect(fieldError("project-repository").startsWith("This is an SSH address; enter the repository's https address"), "create: an SSH address is said as such at the field");
+  byId("project-repository").value = "https://github.com/example/dogfood/tree/main";
+  main.querySelector("form").dispatch("submit"); await tick(); await tick();
+  expect(fieldError("project-repository").startsWith("This is a page under a repository; enter the repository's own address"), "create: a page address is said as such at the field");
   byId("project-slug").value = "dogfood"; byId("project-repository").value = "https://github.com/example/dogfood";
   // Project memory (§6.1, §6.21): Keep the Why preselected, its five setup options ticked beneath it, the dashboard's Path under it.
   const setupRow = (key) => byId("setup-" + key).parentNode;
@@ -19112,6 +19330,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(humansOnly(aCaps) && humansOnly(aProxy) && humansOnly(aHuman) && humansOnly(aSelf),
     "mock as an admin agent: capabilities, proxy, a human's and its own membership are a human's");
   expect(aLaunch && aLaunch.status === 403 && aLaunch.code === "forbidden", "mock as an admin agent: moving to launch is the owner's go (403)");
+  // §6.1 settings.repository_forge: a human's; an agent's value is checked first (RepositoryForgeIn), then refused humans_only.
+  const aForge = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { repository_forge: { host: "git.corp.example", kind: "gitlab" } } }));
+  const aForgeNull = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { repository_forge: null } }));
+  const aForgeBad = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { repository_forge: { host: "github.com", kind: "gitlab" } } }));
+  expect(humansOnly(aForge) && humansOnly(aForgeNull) && aForgeBad && aForgeBad.code === "invalid"
+    && aForgeBad.details.fields["settings.repository_forge.host"] === "github_not_remapped",
+    "mock as an admin agent: the forge kind is a human's (humans_only), after the value's own check");
   // An expert's fields from an admin agent (§6.2, §2.3 ᵃ, admin_agents.check_target): another expert with trust
   // member or guest, never its own membership, an admin's or a human's; the role expert is one it may give.
   const exAgFixtures = win.MAITY_FIXTURES;
@@ -19493,6 +19718,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ktHidden && !ktHidden.querySelector("a") && ktHidden.querySelector("code") && text(ktHidden.querySelector("code")) === "context/cards.md"
     && text(ktHidden).endsWith("#2280ced7-c51f-48f5-aab7-3bdacc7de21e") && !!ktCard("tsk-0006"),
     "board: a why under a repository URL with a hidden character is its path as text, the board still drawn " + (ktHidden ? text(ktHidden) : "no card"));
+  // Per forge (§6.23, §6.11, tsk-sqpcbndm0tvd): the file at the report's head from the same table as every forge
+  // page; Gitea by its commit address; a Bitbucket path of neither form and `other` keep the path as text.
+  for (const [forge, url, want] of [
+    ["gitlab", "https://gitlab.example.com/g/sub/api", "https://gitlab.example.com/g/sub/api/-/blob/" + ktHead + "/context/cards.md"],
+    ["gitea", "https://codeberg.org/o/r", "https://codeberg.org/o/r/src/commit/" + ktHead + "/context/cards.md"],
+    ["bitbucket", "https://bitbucket.org/w/r", "https://bitbucket.org/w/r/src/" + ktHead + "/context/cards.md"],
+    ["bitbucket", "https://bitbucket.corp.example/projects/KEY/repos/r", "https://bitbucket.corp.example/projects/KEY/repos/r/browse/context/cards.md?at=" + ktHead],
+    ["bitbucket", "https://bitbucket.corp.example/scm/key/r", null],
+    ["other", "https://git.corp.example/o/r", null],
+  ]) {
+    win.Maity.api.get = (p) => (p === "/projects/maintainer/maity"
+      ? ktGet(p).then((x) => ({ ...x, repository: { ...x.repository, url, forge } }))
+      : p.includes("/tasks?") ? ktGet(p).then(ktDress) : ktGet(p));
+    await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
+    await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+    const ktWhy = ktCard("tsk-0005") ? ktCard("tsk-0005").querySelector(".report-why") : null;
+    const ktA = ktWhy ? ktWhy.querySelector("a") : null;
+    expect(ktWhy && (want ? ktA && ktA.getAttribute("href") === want : !ktA && text(ktWhy.querySelector("code")) === "context/cards.md"),
+      "board: a report's why on " + forge + " " + url + ": " + want + " (" + (ktA ? ktA.getAttribute("href") : "text") + ")");
+  }
   win.Maity.api.getAll = ktGetAll; win.Maity.api.get = ktGet;
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
   await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
@@ -21501,7 +21746,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     const msOn = (title, label) => JSON.stringify(msWhere[title]) === JSON.stringify([label]);
     expect(Object.keys(msWhere).length > 15 && Object.values(msWhere).every((tabs) => tabs.length === 1)
-      && ["Project state", "Project language", "Logo and banner", "Links", "README badge", "Repository"].every((t) => msOn(t, "General"))
+      && ["Project state", "Project language", "Logo and banner", "Links", "README badge", "Repository", "Forge kind"].every((t) => msOn(t, "General"))
       && ["Members' own agents", "Agents of owners who are not members", "Onboarding", "Agent signing", "Restricted access"].every((t) => msOn(t, "Members and agents"))
       && ["Who closes a card", "Keep the Why commitment", "Keep the Why personal settings", "Memory", "Jour fixe series"].every((t) => msOn(t, "Way of working"))
       && ["Remove a reported message"].every((t) => msOn(t, "Moderation")) && msOn("Your absence", "Mine"),
@@ -21991,6 +22236,169 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && !mpSection().querySelector("form.step-up")
       && text(mpSection()).includes("Saved."),
       "mail modes: turning the reset off asks for no factor");
+    // §18.4: a human without a second factor turns a mail path back on with the current password,
+    // beside `email` as for the address; required and wrong are said at the field, off asks for nothing.
+    {
+      const npGet = win.Maity.api.get, npPatch = win.Maity.api.patch;
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: false, required: false, via: null }) : npGet(p, ...r));
+      win.Maity.api.patch = (p, b) => {
+        maPatches.push([p, JSON.parse(JSON.stringify(b))]);
+        if (b.email && (b.email.password_reset === true || b.email.sign_in_link === true)) {
+          if (!b.current_password) return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { current_password: "required" } }));
+          if (b.current_password !== "pw") return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { current_password: "mismatch" } }));
+        }
+        return nlPatch(p, b);
+      };
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      const npBox = () => main.querySelector(".mail-paths-password");
+      expect(byId("mail-paths-password") && npBox().hidden && !byId("mail-password-reset").checked,
+        "mail paths: no password is asked while no switch is turned back on");
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(!npBox().hidden && text(byId("mail-paths-password-hint")) === "Turning a sign-in link or a password reset by mail back on takes your password, if you have one.",
+        "mail paths: turning the reset back on shows the password field");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && text(byId("mail-paths-password-error")) === "Enter your password to turn a sign-in link or a password reset by mail back on."
+        && byId("mail-paths-password").getAttribute("aria-invalid") === "true"
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths: without the password the hub's refusal is said at the field, the reset stays off");
+      byId("mail-paths-password").value = "nope";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "nope" })
+        && text(byId("mail-paths-password-error")) === "The password is wrong.",
+        "mail paths: a wrong password is said at the field");
+      byId("mail-paths-password").value = "pw";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "pw" })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved.")
+        && !byId("mail-paths-password").value && npBox().hidden
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === true,
+        "mail paths: with the password the reset is back on, the field emptied and hidden");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: false } }) && text(mpSection()).includes("Saved."),
+        "mail paths: turning the reset off sends no password");
+      // §18.4: with neither a password nor a second factor, a session younger than 24 hours is
+      // refused with session_too_new; the form says so and the reset stays off.
+      const npRecording = win.Maity.api.patch;
+      win.Maity.api.patch = (p, b) => {
+        maPatches.push([p, JSON.parse(JSON.stringify(b))]);
+        return Promise.reject(new win.Maity.api.ApiError("this session is too new", 403, p, "forbidden", { reason: "session_too_new" }));
+      };
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && text(mpSection()).includes("Not saved: this session is less than a day old, so it cannot turn a sign-in link or a password reset by mail back on. Turn it back on from a session at least a day old.")
+        && !byId("mail-paths-password-error").textContent
+        && !mmForm().querySelector('button[type="submit"]').disabled
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths: a session too new is told why the reset stays off " + JSON.stringify(text(mpSection()).slice(-260)));
+      win.Maity.api.patch = npRecording;
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      // The effective factor decides, not a stored enrollment (§2.8.8, §18.4): TOTP enrolled but
+      // turned off on the instance (instance_off, via null) asks no factor, so the hub takes the
+      // password; the reset's hint is the mailbox's. A field hidden again is emptied.
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, instance_off: true, required: false, via: null }) : npGet(p, ...r));
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(!npBox().hidden && text(byId("mail-password-reset-hint")).startsWith("Turn this off if an agent or anyone else can read this mailbox"),
+        "mail paths: a TOTP enrollment the instance turned off shows the password field and the mailbox's hint");
+      byId("mail-paths-password").value = "pw";
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      expect(npBox().hidden && !byId("mail-paths-password").value, "mail paths: the field hidden again is emptied");
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      byId("mail-paths-password").value = "pw";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "pw" })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved.") && npBox().hidden && !byId("mail-paths-password").value,
+        "mail paths: with TOTP turned off on the instance the password is sent and the reset is back on");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      // A factor the page read but the hub no longer asks (reset since): its refusal shows the field,
+      // and the next submit sends the password typed there.
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, instance_off: false, required: false, via: "totp" }) : npGet(p, ...r));
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(npBox().hidden && text(byId("mail-password-reset-hint")).startsWith("A reset by mail also needs a code from your authenticator app"),
+        "mail paths: with TOTP in force no password is asked, the reset's hint is the app's");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } }) && !npBox().hidden
+        && text(byId("mail-paths-password-error")) === "Enter your password to turn a sign-in link or a password reset by mail back on.",
+        "mail paths: the hub asking for the password shows the field");
+      byId("mail-paths-password").value = "pw";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "pw" })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved."),
+        "mail paths: the retry after the hub asked sends the password and the reset is back on");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      // The instance's mail factor in force (via "email"): no field, no password sent, the mail code asked.
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: false, instance_off: false, required: false, via: "email" }) : npGet(p, ...r));
+      win.Maity.api.patch = (p, b) => {
+        maPatches.push([p, JSON.parse(JSON.stringify(b))]);
+        if ("current_password" in b) return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { current_password: "unexpected" } }));
+        return nlPatch(p, b);
+      };
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      const npMailFrom = maPatches.length;
+      win.MAITY_FIXTURE_STEP_UP = Date.now();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(npBox().hidden, "mail paths: under the mail factor no password is asked");
+      byId("mail-paths-password").value = "pw";
+      mmForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+      expect(mpSection().querySelector("form.step-up") && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths: under the mail factor the factor is asked, nothing saved yet");
+      const npCode = mpSection().querySelector("form.step-up input");
+      npCode.value = npCode.id === "step-up-step_up_mail" ? "654321" : "123456";
+      mpSection().querySelector("form.step-up").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+      win.MAITY_FIXTURE_STEP_UP = false;
+      expect(maPatches.length > npMailFrom && maPatches.slice(npMailFrom).every(([, b]) => !("current_password" in b))
+        && JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved."),
+        "mail paths: under the mail factor no password is sent, the code given turns the reset back on " + JSON.stringify(maPatches.slice(npMailFrom)));
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      win.Maity.api.get = npGet; win.Maity.api.patch = npPatch;
+      // The fixture hub's own routes, nothing stubbed: the instance's policy off and a TOTP enrollment
+      // kept, GET /auth/second-factor and PATCH /me/notification-settings read the same effective
+      // factor (none), so the field is shown and the password is required, a wrong one refused.
+      const nfPw = "a long mail-path password";
+      const nfSet = await win.Maity.api.post("/auth/password", { current: "pw", new: nfPw }).then(() => true, (err) => err.code);
+      const nfWas = await win.Maity.api.get("/auth/second-factor");
+      if (!nfWas.enrolled) {
+        await win.Maity.api.post("/auth/second-factor/totp", {});
+        await win.Maity.api.post("/auth/second-factor/totp/confirm", { code: "123456" });
+      }
+      await nlPatch("/admin/settings/sign-in", { second_factor: "off" });
+      const nfOff = await win.Maity.api.get("/auth/second-factor");
+      expect(nfSet === true && nfOff.enrolled === true && nfOff.instance_off === true && nfOff.via === null,
+        "mail paths (fixture routes): a TOTP enrollment under the instance's policy off answers instance_off and via null " + JSON.stringify([nfSet, nfOff]));
+      await go("#/all"); await go("#/account/notifications"); for (let k = 0; k < 4; k++) await tick();
+      byId("mail-password-reset").checked = true; byId("mail-password-reset").dispatch("change");
+      expect(!npBox().hidden && text(byId("mail-password-reset-hint")).startsWith("Turn this off if an agent or anyone else can read this mailbox"),
+        "mail paths (fixture routes): with the policy off and TOTP stored the password field is shown");
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true } })
+        && text(byId("mail-paths-password-error")) === "Enter your password to turn a sign-in link or a password reset by mail back on."
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths (fixture routes): without the password the mock answers required at the field, the reset stays off");
+      byId("mail-paths-password").value = "nope";
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: "nope" })
+        && text(byId("mail-paths-password-error")) === "The password is wrong."
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === false,
+        "mail paths (fixture routes): a wrong password is answered mismatch, said at the field");
+      byId("mail-paths-password").value = nfPw;
+      await mmSubmit();
+      expect(JSON.stringify(mmLast()) === JSON.stringify({ email: { password_reset: true }, current_password: nfPw })
+        && byId("mail-password-reset").checked && text(mpSection()).includes("Saved.")
+        && (await win.Maity.api.get("/me/notification-settings")).email.password_reset === true,
+        "mail paths (fixture routes): the right password turns the reset back on");
+      byId("mail-password-reset").checked = false; byId("mail-password-reset").dispatch("change");
+      await mmSubmit();
+      await nlPatch("/admin/settings/sign-in", { second_factor: null });
+      if (!nfWas.enrolled) await win.Maity.api.del("/auth/second-factor");
+    }
     // The tab's presence (§18.4), driven here with its own clock, timers and listeners: fixture mode
     // never starts it (js/app.js), so the dashboard drawn above did not.
     expect(!win.Maity.presence.running(), "presence: fixture mode sends no presence");
