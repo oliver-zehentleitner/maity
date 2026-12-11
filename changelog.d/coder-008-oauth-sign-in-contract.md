@@ -16,6 +16,7 @@
   refuses sign-up and linking. Under `second_factor: email`, an unconfirmed account's
   second-factor session can replace its address or delete the account with the password, and
   `GET /auth/session` says whether the address is unconfirmed or was taken. An unconfirmed
-  account waiting for approval can re-authenticate to delete itself. Self-hosted GitLab comes
-  later.
+  account waiting for approval can re-authenticate to delete itself. A rejection before the
+  address is proved sends no mail and blocks no address. A GitLab identity without a verified
+  address still signs in when linked. Self-hosted GitLab comes later.
 - web: words for the error code `provider_unavailable` in every catalog.

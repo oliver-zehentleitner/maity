@@ -578,6 +578,16 @@ Which parts are confirmed and which are inferred:
     handle in `confirm`, so the deletion cannot be used to probe the
     handle.
 
+  The Codex review (2026-12-11):
+  - GitLab's missing or false `email_verified` means "no usable
+    address": the identity still signs in or links, and only a sign-up
+    needs the address;
+  - the ID token's signature must verify with the selected key before
+    any claim counts;
+  - a replaced address shows the same in every case until proof;
+  - a rejection mails and blocks only a proved address, since an
+    unproved one may be another person's mailbox.
+
   So the entry's grade is inferred.
 
 **Reason:**

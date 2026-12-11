@@ -5088,6 +5088,9 @@ the identity:
     of the set whose `use` is `sig` or absent, and a header with `jku`,
     `jwk`, `x5u`, `x5c` or `crit` is refused: no key or URL in the token
     is followed;
+  - its RS256 signature verifies with exactly that key. No claim of the
+    token is read or trusted before the signature has verified, and a
+    token that fails is `provider_unavailable`;
   - `iss` is `https://gitlab.com`; `aud` is the client id, or a list
     that holds it, and a list with more than one entry needs `azp` equal
     to the client id;
@@ -5095,13 +5098,24 @@ the identity:
     seconds ahead of the hub's clock, and `iat` is at most 10 minutes
     old;
   - `nonce` is the flow's;
-  - `sub` is a non-empty JSON string of at most 255 characters;
-  - `email_verified` is the JSON value `true`, exactly.
+  - `sub` is a non-empty JSON string of at most 255 characters.
+
+  The identity rests on these checks alone. The address is separate:
+  GitLab may leave `email` and `email_verified` out of the token, or
+  send `email_verified` as `false` (GitLab's OpenID Connect documentation,
+  "Shared information"). The token's `email` counts as a verified
+  address only when `email_verified` is the JSON value `true`, exactly.
+  Otherwise the identity has **no usable address**: it still signs in to
+  the account it is linked to (§2.11.3) and may still be linked
+  (§2.11.5), but it cannot sign up (§2.11.3, step 1).
 - **The address** the provider reports goes through §18.4's checks (the
   syntax, trimmed, compared lower-cased) before anything below looks it
   up. An address that fails them, and a GitHub `noreply` address (a
   domain ending in `users.noreply.github.com`), which no mail reaches,
-  count as no verified address (§2.11.3, step 1).
+  count as no verified address (§2.11.3, step 1). So does a GitHub
+  account without an entry that is both `primary` and `verified`. On
+  either provider, no verified address never stops the sign-in of a
+  linked identity or a link; it stops only a sign-up.
 
 The token is then discarded: it is never stored, logged or used again.
 An answer of no shape, a refused exchange or a provider that does not
@@ -5411,10 +5425,18 @@ is complete. The expiry is the owner's decision.
     address follows §18.4's syntax (`invalid` otherwise).
   - Without complete mail settings the call is `409
     mail_not_configured`.
-  - Otherwise the answer is `202` whatever the address. An address that
-    is another account's verified address gets §2.7.1's existing-account
-    mail instead of a link, and a blocked address (§16.4) is dropped
-    without a mail. In both cases the account keeps its earlier address.
+  - Otherwise the answer is `202` whatever the address, and **what the
+    account then shows is the same in every case**. The requested
+    address becomes the account's unconfirmed address. `GET /me`
+    (`member.address_confirmation.address`) and the masked
+    `address_hint` show it, and an earlier link and code are void.
+  - Only the mail differs, and the account cannot see that. An address
+    that is another account's verified address gets §2.7.1's
+    existing-account mail instead of a link. A blocked address (§16.4)
+    gets no mail. In both cases no link or code exists that could
+    confirm it, so the account stays unconfirmed until it names another
+    address, or until its deadline. No `address_taken` is written for
+    them, since that record would tell what the answer does not.
 - **From a second-factor session.** Under `second_factor: email` an
   unconfirmed account without TOTP holds only second-factor sessions
   (`via: email`) until its address is confirmed (§2.11.3). Such a
@@ -5435,7 +5457,11 @@ is complete. The expiry is the owner's decision.
   The session cannot give either, since its factor is the very mail
   that may not arrive.
   - A replaced address gets the session's mail factor anew: the earlier
-    mail-factor link and code are void, and §2.8.6's limits apply.
+    mail-factor link and code are void, and §2.8.6's limits apply. For
+    an address that is another account's verified address, or a blocked
+    one, the replacement looks the same: `GET /auth/session` answers
+    `mail: "sent"` and the new `address_hint`. Only the existing-account
+    mail, or no mail, goes out, and the verify can never succeed (above).
   - The deletion deletes at once, as below.
 
   So an address that another account took, or that bounces, can be
@@ -5488,7 +5514,19 @@ is complete. The expiry is the owner's decision.
 - **Approval.** Under `approval: operator` the instance admin approves
   only an account whose address is confirmed (`409 conflict` with
   `details.reason: address_unconfirmed`, §16.4), and may reject at any
-  time. An unconfirmed account that waits for approval reaches, beyond
+  time. A rejection's mailbox effects apply only to a proved address:
+  - Once the address is confirmed, a rejection is §16.4's: the mail with
+    the reason, and the address blocked for 30 days.
+  - Before that, the address is only what the applicant typed or the
+    provider reported, possibly replaced since, and it may name another
+    person's mailbox. A rejection of an unconfirmed account, or of one
+    whose address an `address_taken` voided, deletes the account as the
+    expiry does, with its sessions ended and its identity link removed.
+    It sends no mail, blocks no address, and the reason stays in the
+    admin's record only. The instance admin sees `address_confirmed:
+    false` on the item before rejecting.
+
+  An unconfirmed account that waits for approval reaches, beyond
   §2.7.5's restricted calls, `POST /me/address-confirmation`, `POST
   /me/address-confirmation/confirm` and `POST /me/deletion` (its own
   deletion, above), with the proofs this section gives them. It also
@@ -29405,7 +29443,7 @@ value it sets is `invalid` with `details.fields.<field>:
 |---|---|
 | `GET /admin/registrations` | the pending accounts, oldest first, paged (§1.4): `{id, handle, display_name, address, created_at, expires_at, source_ip, terms}` |
 | `POST /admin/registrations/{id}/approve` | `pending` → `active`; 200 with the item and `account_status: "active"`. An account whose address is still unconfirmed (§2.11.4; not built yet) is `409 conflict` with `details.reason: address_unconfirmed`, and the item carries `address_confirmed: false` |
-| `POST /admin/registrations/{id}/reject` `{reason}` | deletes the pending account and its sessions; `reason` 1–1024 characters, required, mailed to the person; the address is blocked for 30 days, then the block and its address are deleted (§2.7.5); 200 `{id, status: "rejected"}` |
+| `POST /admin/registrations/{id}/reject` `{reason}` | deletes the pending account and its sessions; `reason` 1–1024 characters, required, mailed to the person; the address is blocked for 30 days, then the block and its address are deleted (§2.7.5); 200 `{id, status: "rejected"}`. For an account whose address is still unconfirmed (§2.11.4; not built yet), or was voided by `address_taken`, no mail is sent and no address is blocked: neither was proved, and either may be someone else's |
 | `DELETE /admin/registrations/blocks/{address}` | lifts a block early; idempotent |
 
 Scope `instance:admin`, human only, for all four. An `id` that is not a
