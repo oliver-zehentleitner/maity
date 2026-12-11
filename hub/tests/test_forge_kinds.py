@@ -462,6 +462,12 @@ LISTED = (
         ),
         # The operator's kind wins over the name.
         ("https://gitlab.corp.example/a/b", None, "forge_not_github"),
+        # ... and over the project's setting.
+        (
+            "https://gitlab.corp.example/a/b",
+            {"host": "gitlab.corp.example", "kind": "gitlab"},
+            "forge_not_github",
+        ),
         ("https://gitea.corp.example/a/b", None, "forge_not_github"),
         ("https://bitbucket.org/a/b", None, "forge_not_github"),
         ("https://git.firma.at/a/b", None, "forge_not_github"),
