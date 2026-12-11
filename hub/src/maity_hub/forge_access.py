@@ -67,7 +67,7 @@ class _Facts:
     namespace: str  # the project's namespace by its current handle, in lower case
 
     def key(self, base: forge.Forge) -> tuple[Any, ...]:
-        digest = hashlib.sha256((base.token or "").encode()).hexdigest()
+        digest = forge.token_digest(base.token)
         token = None if self.token is None else self.token[:2]
         return (
             self.repository_url,

@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -32,7 +33,7 @@ def opener(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
     """The reads below are about `a/b`, which the forge reported public a moment ago: the
     visibility check itself has its own tests (`seen`)."""
     fake = install(monkeypatch)
-    monkeypatch.setattr(forge, "_public", {(_digest(TOKEN), "a/b"): (time.monotonic(), None)})
+    monkeypatch.setattr(forge, "_seen", {(_digest(TOKEN), "a/b"): (time.monotonic(), forge.PUBLIC)})
     return fake
 
 
@@ -40,7 +41,7 @@ def opener(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
 def seen(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
     """A fake forge with no visibility known yet."""
     fake = install(monkeypatch)
-    monkeypatch.setattr(forge, "_public", {})
+    monkeypatch.setattr(forge, "_seen", {})
     return fake
 
 
@@ -320,17 +321,112 @@ def test_a_graphql_error_asks_again_before_the_next_read(
 
 
 def test_a_missing_ref_after_a_recent_visibility_still_asks_again(seen: FakeOpener) -> None:
-    """`_missing` remembering visibility does not keep "public": the 404 itself drops it
-    for the next read."""
+    """A 404 drops the kept "public", so the question whether the 404 is an answer asks the
+    forge again: a repository that turned private in between is refused there, not taken as
+    a ref that is not there, and the reads after it are refused too."""
     seen.answers["/repos/a/b"] = {"private": False}
     seen.answers["/repos/a/b/branches/gone"] = None
     seen.answers["/repos/a/b/branches/main"] = {"commit": {"sha": SHA}}
     assert READER.branch("a/b", "gone")["found"] is False
     seen.answers["/repos/a/b"] = {"private": True}
-    assert READER.branch("a/b", "gone")["found"] is False  # within `_missing`'s memory
+    with pytest.raises(forge.NotCoveredError) as refused:
+        READER.branch("a/b", "gone")
+    assert refused.value.reason == "private_without_grant"
     with pytest.raises(forge.NotCoveredError):
         READER.branch("a/b", "main")
     assert "/repos/a/b/branches/main" not in _paths(seen)
+
+
+@pytest.mark.parametrize(
+    ("read", "path"),
+    [
+        (lambda: READER.branch("a/b", "gone"), "/repos/a/b/branches/gone"),
+        (lambda: READER.tag("a/b", "v9"), "/repos/a/b/git/ref/tags/v9"),
+        (lambda: READER.pull_request("a/b", 9), "/repos/a/b/pulls/9"),
+    ],
+)
+def test_a_missing_ref_asks_once_whether_it_is_public(
+    seen: FakeOpener, read: Callable[[], Any], path: str
+) -> None:
+    """A cold cache: the check before the read, the 404, then one more question whether the
+    404 is an answer (the 404 dropped the kept answer), not two (the check and a second read
+    of the repository for `_missing`)."""
+    seen.answers["/repos/a/b"] = {"private": False}
+    seen.answers[path] = None
+    with contextlib.suppress(forge.ForgeUnavailableError):  # a pull request that is not there
+        read()
+    assert _paths(seen) == ["/repos/a/b", path, "/repos/a/b"]
+
+
+def test_the_two_ages_of_one_kept_answer(seen: FakeOpener) -> None:
+    """One answer: the check before a read takes it up to PUBLIC_SECONDS old, the question
+    whether a 404 is an answer up to VISIBILITY_SECONDS; past that it asks again."""
+    seen.answers["/repos/a/b"] = {"private": False}
+    key = (_digest(TOKEN), "a/b")
+    forge._seen[key] = (time.monotonic() - forge.VISIBILITY_SECONDS / 2, forge.PUBLIC)
+    READER.require_covered("a/b")
+    READER._missing("a/b")
+    assert _paths(seen) == []  # young enough for both
+    forge._seen[key] = (time.monotonic() - (forge.VISIBILITY_SECONDS + 60), forge.PUBLIC)
+    READER.require_covered("a/b")
+    assert _paths(seen) == []  # the check still takes it
+    READER._missing("a/b")
+    assert _paths(seen) == ["/repos/a/b"]  # the 404 question asks again, and keeps the answer
+    assert forge._seen[key][1] == forge.PUBLIC
+    assert time.monotonic() - forge._seen[key][0] < forge.VISIBILITY_SECONDS
+    forge._seen[key] = (time.monotonic() - (forge.PUBLIC_SECONDS + 1), forge.PUBLIC)
+    READER.require_covered("a/b")
+    assert _paths(seen) == ["/repos/a/b", "/repos/a/b"]
+
+
+def test_a_kept_private_answer_refuses_both_questions(seen: FakeOpener) -> None:
+    """The operator's token: an answer that says private refuses the check and the 404
+    question alike, without a read, as long as it is young enough."""
+    forge._seen[(_digest(TOKEN), "a/b")] = (time.monotonic(), forge.PRIVATE)
+    for ask in (READER.require_covered, READER._missing):
+        with pytest.raises(forge.NotCoveredError) as refused:
+            ask("a/b")
+        assert refused.value.reason == "private_without_grant"
+    assert _paths(seen) == []
+
+
+def test_one_entry_whatever_the_spelling_of_the_repository(seen: FakeOpener) -> None:
+    seen.answers["/repos/A/B"] = {"private": False}
+    READER.require_covered("A/B")
+    assert list(forge._seen) == [(_digest(TOKEN), "a/b")]
+    READER.require_covered("a/b")
+    READER._missing("A/b")
+    assert _paths(seen) == ["/repos/A/B"]
+    READER.forget_visibility("a/B")
+    assert forge._seen == {}
+
+
+def test_a_grant_counts_a_private_answer_as_visible(seen: FakeOpener) -> None:
+    """A grant reads its private repository: `_missing` takes any answer that names it, kept
+    under the grant's token, and asks again past VISIBILITY_SECONDS."""
+    granted = forge.Forge(TOKEN, granted="app", repository="a/b")
+    seen.answers["/repos/a/b"] = {"private": True}
+    granted._missing("a/b")
+    granted._missing("a/b")
+    assert _paths(seen) == ["/repos/a/b"]
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PRIVATE
+    seen.answers["/repos/a/b"] = None
+    forge._seen[(_digest(TOKEN), "a/b")] = (
+        time.monotonic() - forge.VISIBILITY_SECONDS - 1,
+        forge.PRIVATE,
+    )
+    with pytest.raises(forge.ForgeUnavailableError, match="not visible"):
+        granted._missing("a/b")
+
+
+def test_a_moved_repository_is_kept_and_refused_as_moved(seen: FakeOpener) -> None:
+    seen.answers["/repos/a/b"] = forge.NotCoveredError("repository_moved")  # the 301
+    for _ in range(2):
+        with pytest.raises(forge.NotCoveredError) as refused:
+            READER.require_covered("a/b")
+        assert refused.value.reason == "repository_moved"
+    assert _paths(seen) == ["/repos/a/b"]
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.MOVED
 
 
 def test_a_rate_limit_is_no_refusal(seen: FakeOpener) -> None:
@@ -453,10 +549,10 @@ def test_repository_visibility_is_remembered_per_token(opener: FakeOpener) -> No
     other = forge.Forge("another-token")
     other.pull_request("a/b", 9)
     visibility = [r for r in opener.requests if r.full_url.endswith("/repos/a/b")]
-    # each token asked for itself: whether it is public (§11.4, the other token also before
-    # its first read) and whether it is visible
-    assert len(visibility) == 5
-    assert all(TOKEN not in str(key) for key in [*forge._visible, *forge._public])
+    # each token asked for itself, once after the 404 (the one kept answer is both whether it
+    # is public and whether it is visible, §11.4), the other token also before its first read
+    assert len(visibility) == 3
+    assert all(TOKEN not in str(key) for key in forge._seen)
 
 
 # --- the logo (§11.2) -----------------------------------------------------------------------
@@ -683,29 +779,240 @@ def test_a_dropped_budget_answers_as_the_kept_one_would(monkeypatch: pytest.Monk
     assert forge._take("source") is None
 
 
-@pytest.mark.parametrize("name", ["_visible", "_public"])
 def test_a_visibility_cache_drops_stale_entries_and_keeps_at_most_the_bound(
-    monkeypatch: pytest.MonkeyPatch, name: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(forge, "CACHE_KEPT", 10)
     cache: dict[Any, Any] = {}
-    monkeypatch.setattr(forge, name, cache)
-    seconds = forge.VISIBILITY_SECONDS if name == "_visible" else forge.PUBLIC_SECONDS
-
-    def value(at: float) -> Any:
-        return at if name == "_visible" else (at, None)
-
+    monkeypatch.setattr(forge, "_seen", cache)
+    seconds = forge.PUBLIC_SECONDS
     now = time.monotonic()
     for n in range(5):  # tokens rotated away, their entries past their time
-        cache[(f"old-{n}", "a/b")] = value(now - seconds - 1)
+        cache[(f"old-{n}", "a/b")] = (now - seconds - 1, forge.PUBLIC)
     for n in range(5):
-        cache[(f"live-{n}", "a/b")] = value(now)
-    forge._keep(cache, ("new", "a/b"), value(now), now, seconds)
+        cache[(f"live-{n}", "a/b")] = (now, forge.PUBLIC)
+    forge._keep(cache, ("new", "a/b"), (now, forge.PUBLIC), seconds)
     assert len(cache) == 6 and not any(token.startswith("old") for token, _ in cache)
     for n in range(30):  # all fresh: the oldest written go
-        forge._keep(cache, (f"more-{n}", "a/b"), value(now), now, seconds)
+        forge._keep(cache, (f"more-{n}", "a/b"), (now, forge.PRIVATE), seconds)
     assert len(cache) == 10
     assert set(cache) == {(f"more-{n}", "a/b") for n in range(20, 30)}
+
+
+class _Gated(FakeOpener):
+    """The first request for `/repos/a/b` stops on `gate` until the test lets it go, and is
+    answered `first`; every later one is answered at once from `answers`."""
+
+    def __init__(self, first: Any) -> None:
+        super().__init__()
+        self.first = first
+        self.gate = threading.Event()
+        self.asked = threading.Event()
+        self._taken = False
+
+    def open(self, request: Any, timeout: float) -> Any:
+        if request.full_url.endswith("/repos/a/b") and not self._taken:
+            self._taken = True
+            self.asked.set()
+            assert self.gate.wait(10)
+            self.requests.append(request)
+            return io.BytesIO(json.dumps(self.first).encode())
+        return super().open(request, timeout)
+
+
+def _in_flight(monkeypatch: pytest.MonkeyPatch) -> tuple[_Gated, list[Any], threading.Thread]:
+    """A visibility check asking the forge, which answers "public" only when the test says."""
+    gated = _Gated({"private": False})
+    monkeypatch.setattr(forge, "_opener", gated)
+    monkeypatch.setattr(forge, "_seen", {})
+    outcome: list[Any] = []
+
+    def check() -> None:
+        try:
+            READER.require_covered("a/b")
+            outcome.append("covered")
+        except Exception as error:  # noqa: BLE001 - the test reads what the check raised
+            outcome.append(error)
+
+    thread = threading.Thread(target=check)
+    thread.start()
+    assert gated.asked.wait(10)
+    return gated, outcome, thread
+
+
+def test_an_older_public_answer_does_not_supersede_a_newer_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A check asked before the repository was seen private (the operator's check, the same
+    token) and answered after it: its "public" is obsolete, kept nowhere, and no read goes
+    out on it. §11.4: a private repository never reads through the operator's token."""
+    gated, outcome, thread = _in_flight(monkeypatch)
+    gated.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")  # a later check: the forge says private
+    gated.gate.set()
+    thread.join(10)
+    assert isinstance(outcome[0], forge.ForgeUnavailableError)
+    assert not isinstance(outcome[0], forge.NotCoveredError)
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PRIVATE
+    with pytest.raises(forge.NotCoveredError):  # still refused, without a request
+        READER.require_covered("a/b")
+    assert len(gated.requests) == 2
+
+
+def test_an_older_public_answer_does_not_supersede_an_invalidation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused read drops the kept answer (`forget_visibility`): a check asked before it
+    keeps nothing, so the next read asks again."""
+    gated, outcome, thread = _in_flight(monkeypatch)
+    READER.forget_visibility("A/b")  # whichever spelling
+    gated.gate.set()
+    thread.join(10)
+    assert isinstance(outcome[0], forge.ForgeUnavailableError)
+    assert forge._seen == {}
+    gated.answers["/repos/a/b"] = {"private": False}
+    READER.require_covered("a/b")  # asked again, and kept
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PUBLIC
+
+
+def test_an_evicted_mark_still_makes_an_older_public_answer_obsolete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_marks` is one map for every token and repository, bounded by CACHE_KEPT: marks of
+    other keys can drop a refusal's mark. The floor of the dropped marks still makes the
+    older "public" obsolete, and `_marks` stays within the bound."""
+    monkeypatch.setattr(forge, "CACHE_KEPT", 4)
+    monkeypatch.setattr(forge, "_marks", {})
+    monkeypatch.setattr(forge, "_marks_floor", 0)
+    gated, outcome, thread = _in_flight(monkeypatch)
+    gated.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")  # a later check: the forge says private, and marks it
+    for n in range(4):  # other repositories' invalidations drop that mark for the bound
+        READER.forget_visibility(f"other/{n}")
+    assert (_digest(TOKEN), "a/b") not in forge._marks
+    assert len(forge._marks) == 4
+    gated.gate.set()
+    thread.join(10)
+    assert isinstance(outcome[0], forge.ForgeUnavailableError)
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PRIVATE
+    for n in range(20):
+        READER.forget_visibility(f"more/{n}")
+    assert len(forge._marks) == 4
+
+
+def test_a_mark_dropped_for_its_age_still_makes_an_older_public_answer_obsolete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mark is also dropped when it is past PUBLIC_SECONDS and the map is full. That
+    removal raises the floor too, so the older "public" stays obsolete."""
+    now = [1000.0]
+    monkeypatch.setattr("maity_hub.forge.time.monotonic", lambda: now[0])
+    monkeypatch.setattr(forge, "CACHE_KEPT", 2)
+    monkeypatch.setattr(forge, "_marks", {})
+    monkeypatch.setattr(forge, "_marks_floor", 0)
+    gated, outcome, thread = _in_flight(monkeypatch)
+    gated.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")  # private, and marks it
+    READER.forget_visibility("other/0")  # the map of marks is full
+    assert len(forge._marks) == 2
+    now[0] += forge.PUBLIC_SECONDS + 1  # both marks are past their age
+    READER.forget_visibility("other/1")  # drops them for their age
+    assert (_digest(TOKEN), "a/b") not in forge._marks
+    gated.gate.set()
+    thread.join(10)
+    assert isinstance(outcome[0], forge.ForgeUnavailableError)
+    assert forge._seen.get((_digest(TOKEN), "a/b"), (0, None))[1] != forge.PUBLIC
+
+
+class _GatedGet(FakeOpener):
+    """The first `GET /repos/a/b` through `_get` stops on `gate`; answered `first` when let go."""
+
+    def __init__(self, first: Any) -> None:
+        super().__init__()
+        self.first = first
+        self.gate = threading.Event()
+        self.asked = threading.Event()
+        self._taken = False
+
+    def open(self, request: Any, timeout: float) -> Any:
+        if request.full_url.endswith("/repos/a/b") and not self._taken:
+            self._taken = True
+            self.asked.set()
+            assert self.gate.wait(10)
+            self.requests.append(request)
+            return io.BytesIO(json.dumps(self.first).encode())
+        return super().open(request, timeout)
+
+
+def test_an_older_grant_public_answer_does_not_supersede_a_newer_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cross path: a grant's question whether a 404 is an answer (`_missing`), with the
+    same token as the operator, is asked while the repository is public and answered after the
+    operator's check recorded it private. Its "public" is obsolete and kept nowhere."""
+    gated = _GatedGet({"private": False})
+    monkeypatch.setattr(forge, "_opener", gated)
+    monkeypatch.setattr(forge, "_seen", {})
+    monkeypatch.setattr(forge, "_marks", {})
+    monkeypatch.setattr(forge, "_marks_floor", 0)
+    granted = forge.Forge(TOKEN, granted="owner_token", repository="a/b")
+    outcome: list[Any] = []
+
+    def ask() -> None:
+        try:
+            granted._missing("a/b")
+            outcome.append("answered")
+        except Exception as error:  # noqa: BLE001 - the test reads what was raised
+            outcome.append(error)
+
+    thread = threading.Thread(target=ask)
+    thread.start()
+    assert gated.asked.wait(10)
+    gated.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")  # the operator's check: private
+    gated.gate.set()
+    thread.join(10)
+    assert outcome == ["answered"]  # the grant's own 404 stays an answer
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PRIVATE
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")
+
+
+def test_a_reader_without_a_token_writes_no_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tokenless sweep and `repository_public` drop the kept answer through
+    `forget_visibility`; without a token that leaves no mark in `_marks`."""
+    monkeypatch.setattr(forge, "_marks", {})
+    forge.Forge(None).forget_visibility("a/b")
+    forge.Forge(None).repository_public("c/d")
+    assert forge._marks == {}
+    READER.forget_visibility("a/b")
+    assert list(forge._marks) == [(_digest(TOKEN), "a/b")]
+
+
+def test_a_public_answer_asked_after_a_refusal_is_kept(seen: FakeOpener) -> None:
+    """Only a request asked before the refusal or the invalidation is obsolete."""
+    seen.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")
+    READER.forget_visibility("a/b")
+    seen.answers["/repos/a/b"] = {"private": False}
+    READER.require_covered("a/b")
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PUBLIC
+
+
+def test_a_refusal_found_late_is_kept_over_a_newer_public_answer(seen: FakeOpener) -> None:
+    """A refusal wins, whichever request it came from: it is never obsolete."""
+    key = (_digest(TOKEN), "a/b")
+    older, newer = forge._ticket(), forge._ticket()
+    assert forge._observed(key, forge.PUBLIC, newer)
+    assert forge._observed(key, forge.PRIVATE, older)
+    assert forge._seen[key][1] == forge.PRIVATE
+    assert not forge._observed(key, forge.PUBLIC, older)
+    assert forge._seen[key][1] == forge.PRIVATE
 
 
 # --- a raw read takes the same route as every read (§6.8, §11.4) ---------------------------
@@ -1079,7 +1386,7 @@ def test_every_forge_reader_is_cut_off_at_the_deadline(
     from maity_hub import github_app
 
     monkeypatch.setattr(forge, "READ_SECONDS", 0.5)
-    monkeypatch.setattr(forge, "_public", {(_digest(TOKEN), "a/b"): (time.monotonic(), None)})
+    monkeypatch.setattr(forge, "_seen", {(_digest(TOKEN), "a/b"): (time.monotonic(), forge.PUBLIC)})
     with _trickling(mode) as port:
         monkeypatch.setattr(forge, "_opener", _ToLocal(port))
         started = time.monotonic()
