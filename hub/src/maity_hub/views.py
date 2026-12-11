@@ -13,6 +13,7 @@ from maity_hub import (
     avatars,
     clock,
     commitment,
+    delivered,
     forge,
     forge_access,
     mentions,
@@ -234,16 +235,14 @@ def repository(
         "url": project.repository_url,
         "default_branch": project.repository_default_branch,
         "required_check": project.repository_required_check,
-        "forge": forge_of(project.repository_url),
+        "forge": forge.link_kind(
+            project.repository_url, (project.settings or {}).get("repository_forge")
+        ),
         "probe_configured": via is not None,
         "probe_via": via,
         "owner_confirmed": bool(project.repository_owner_confirmed),
         "confirmed_by": confirmed_by,
     }
-
-
-def forge_of(url: str) -> str | None:
-    return forge.kind_of(url)
 
 
 def absence(project: Any) -> dict[str, Any] | None:
@@ -317,6 +316,8 @@ def project_view(
             "language": project_language(project),
             "onboarding": onboarding.settings(project),
             "why_merge_children": why_merge_children(project),
+            # The forge kind of the project's own host, `{host, kind}` or null (§6.1).
+            "repository_forge": (project.settings or {}).get("repository_forge"),
         },
         "rules_version": project.rules_version,
         "created_at": ts(project.created_at),
@@ -801,6 +802,10 @@ def member_views(
             view["handover"] = row.handover
             view["team"] = instances.team(conn, row, people)
             view["instances"] = team_of.get(row.id, [])
+            # The latest of all its instances', ended ones and a bridge's for it included,
+            # kept on the membership (§6.2, "Last delivered"); a human's view has none, and
+            # `events.emit` leaves it out of every member event.
+            view["last_delivered"] = delivered.view(row.last_delivered_at, row.last_delivered_kind)
             unconfirmed = commitment.unconfirmed(projects[row.project_id], view["instances"])
             if unconfirmed is not None:
                 view["keep_the_why_unconfirmed"] = unconfirmed

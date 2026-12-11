@@ -435,6 +435,12 @@ def emit(
     on although the event's kind makes no notification (a claim request's confirmation,
     §18.2), so it wakes the bells all the same (`notifications.bell_wake.wakes`)."""
     project = lock_project(conn, project_id)
+    if kind in MEMBER_KINDS:
+        # Every writer of these passes a member view built for HTTP reads too; the event's copy
+        # never carries `last_delivered` (§6.2, §8.2), which changes without an event.
+        from maity_hub import delivered
+
+        payload = delivered.without(payload)
     if actor is not None and actor.bridge is not None:
         # The connection was read live before the route ran (`bridges.carry`); ended since, under
         # this lock, nothing more is written through it (§2.3).
@@ -1126,6 +1132,9 @@ class CarriedRow:
     row's own `isolation_windows`, as the member view shows it, stays the agent's."""
 
     __slots__ = ("_row", "reader_windows")
+    # A bridge's read: `ticker_read.RequestReader` withholds the governance scopes from it, as
+    # `access.Membership.may` does for a bridged call (§2.3).
+    bridged_read = True
 
     def __init__(self, row: Any, bridge_windows: Sequence[dict[str, int]]) -> None:
         own: list[dict[str, int]] = list(getattr(row, "isolation_windows", None) or [])

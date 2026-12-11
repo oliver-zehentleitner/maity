@@ -67,7 +67,7 @@ _NAME = re.compile(r"[A-Za-z0-9._-]+")
 # host name.
 _LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 _HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
-# One segment of `owner/name`, the hub's own (hub/src/maity_hub/forge.py `SEGMENT`, §6.1).
+# One segment of `owner/name`, the hub's own (hub/src/maity_hub/forge.py `_SEGMENT`, §6.1).
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
 _UPPER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 

@@ -76,6 +76,7 @@
       "check_in_with": "coordinator"
     },
     "restricted_access": null,
+    "repository_forge": null,
     "why_merge_children": true,
     "ticker": {
       "enabled": true,

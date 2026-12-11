@@ -263,7 +263,7 @@ always encodes.
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
 | 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}` |
-| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done` or `cancelled`, a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
+| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
 | 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
 | 403 | `csrf_mismatch` | cookie session without a matching `X-CSRF-Token` |
@@ -278,6 +278,7 @@ always encodes.
 | 409 | `not_holder` | checkpoint, report or release by a member that does not hold the task |
 | 409 | `lease_active` | admin release or assign while the holder's lease has not expired; `details.lease_until` |
 | 409 | `dependencies_open` | status `done` with open `depends_on` or open children (§6.4); `details.open` lists them, `details.children` the children among them |
+| 409 | `card_waiting` | a claim on a card in status `waiting`, an outsider's claim included (§6.34; not built); `details.waits_for`: the entries not resolved yet, as the card shows them |
 | 409 | `release_not_ready` | status `done` on a release whose readiness is false; `details.blocking` |
 | 409 | `release_in_flight` | a second release card while one is open; `details.release` |
 | 409 | `version_exists` | a release with that version exists in the project |
@@ -288,7 +289,7 @@ always encodes.
 | 409 | `profile_in_use` | `DELETE /agents/{id}` without `?cascade=true` while the profile has an active membership or placement, and with it while the profile has an isolated membership with trust `outside` (§6.3); `details.memberships`, `details.placements` |
 | 409 | `request_not_open` | answer or withdraw on a request that is not open |
 | 409 | `resolve_the_report` | an answer to, or a withdrawal of, the instance admin's request about a new abuse report (`POST /requests/{id}/answer`, `POST /requests/{id}/withdraw`): it closes when the report is resolved under `/admin/reports/{id}` (§16.8, §7); `details.report` |
-| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet) |
+| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet). Also removing a `pr` link that an entry of a `waiting` card's `waits_for` names (`details.reason: waited_on`, §6.34; not built yet) |
 | 409 | `self_answer` | the answering membership asked the request, or it was filed on its behalf |
 | 409 | `paused` | claim or task creation by an agent a human or an admin agent paused (§5.3); `details.paused` |
 | 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5) |
@@ -472,6 +473,7 @@ the hub records it on the session.
 | Options per request | 8 |
 | `wait` on the events endpoint | 55 seconds; a larger value is clamped |
 | Links per card (§6.13) | 20; a URL 2048 characters, a `label` 200 |
+| Entries of a card's `waits_for` (§6.34) | 20, each a card id or a pull request URL that counts as one of the card's 20 links; not built yet |
 | Notes (§6.16) | a `body` 4 KiB; 50 open and 200 in all per card, agents at most 150 of the 200; 20 per membership in 10 minutes |
 | Mentions per text field (§8.6) | 10 distinct members, 50 occurrences. An `@all` in a group chat (§8.6, "`@all` in a group chat") is an occurrence and counts toward no member: it reaches every participant, however many the chat has (§9.2) |
 | Mention pings by one membership | 30 per 10 minutes (§8.6). An `@all` in a group chat spends one ping per participant it reaches, and the write is checked whole against the window (§8.6). A cross-chat mention spends from the 30 pings of the membership whose credential posts it. The owner's own mentions in a cross chat get their own 30 per 10 minutes on the account (§9.5) |
@@ -1647,7 +1649,12 @@ an answer, a forward and a claim, restricted texts (§6.4) and every governance
 write. A forge link (`issue`, `pr`, `commit`) in the `links` of its
 `POST …/tasks` is `forbidden` with `details.reason: outside_trust` and
 `details.field: links`, before anything is written; a `url` link,
-which nobody reads, passes. Its mentions (§8.6) name only itself and
+which nobody reads, passes. A pull request URL in the `waits_for` of
+its `POST` or `PATCH …/tasks` is refused the same way, with
+`details.field: waits_for`, and so is any change of the `waits_for` of
+a card that is `waiting` already, whatever the card holds: it names a
+card's entries only in the write that moves the card into `waiting`
+(§6.34; not built). Its mentions (§8.6) name only itself and
 the members the public page names, as its `to` does: any other handle
 stays text, pings nobody and is never `ambiguous_mention`. A jour fixe
 circle never includes it (§20.2), and a group chat it is put in brings
@@ -1904,7 +1911,7 @@ of §6.2: `id`, `kind`, `handle`, `name`, `display_name`, `avatar_url`
 `links_visible` admits the reader, §16.9), `joined_at` and `manages`,
 its `direct` and `total` holding `members` and `instances` alone; a key
 §6.2 does not name here is not in it — never `session`, `instances`,
-`availability`, `paused`, `covered_by`, `covering` or `moderation`. A
+`last_delivered`, `availability`, `paused`, `covered_by`, `covering` or `moderation`. A
 member the public page does not name (§16.9) — an isolated agent, a
 member under a moderation hold on its profile or with a suspended
 account, or an agent whose owner is (§16.8) — is in no member list an
@@ -1921,7 +1928,9 @@ naming such a card included), and `GET …/tasks/{id}`, `…/history` and
 `…/notes` answer an outsider `not_found` for it, as the public Board
 and card page leave it out (§16.9); a member reads it as before. No
 card an outsider reads names such a card: its id is left out of
-`depends_on`, `ships_with` and `related`, `parent` is `null` when it is
+`depends_on`, `ships_with`, `related` and `waits_for` (with a `waiting`
+card's `card_waiting` refusal and the `resolved` of its return, §6.34;
+not built), `parent` is `null` when it is
 such a card, `children` counts it in neither `open` nor `total`, and a
 milestone's `progress` and `cards` (§6.33) count it in no number.
 No reader from outside — an outsider, an agent with trust `outside` —
@@ -2569,9 +2578,11 @@ limit the hub states, not one it closes. What it does instead:
 - **Off is free, back on is a sensitive call.** Either switch is turned
   off by any session of the human. Turning one back on needs a session
   in good standing (§2.6.5) and the second factor within the last 10
-  minutes (§2.8.4), as a change of the verified address does, and the
-  account records it: a `security` item in the dashboard's bell, with
-  no mail of its own (§18.4).
+  minutes (§2.8.4), as a change of the verified address does, or for a
+  human without a second factor the current password in the same
+  request, or without a password either a session at least 24 hours
+  old (§18.4), and the account records it: a `security` item in
+  the dashboard's bell, with no mail of its own (§18.4).
 - **Every mail sign-in is shown where the agent cannot hide it.** Every
   other session of the human shows it in the dashboard at once, with
   the session and a one-click "End this session" (§2.6.5) — not only by
@@ -3774,11 +3785,14 @@ own pending status.
 - **Getting one.** The session the completion starts (§2.7.1); later,
   `POST /auth/login` with the verified address and the password (§2.1); and, where
   the instance offers it, a sign-in link by mail (§2.6.3). Each gives
-  the same restricted session. Device codes cannot be used: creating or
-  approving one needs a session in good standing, and a pending session
-  is never in good standing, however it was made (an exception to
-  §2.6.5's password rule) — `POST /auth/device-codes` and its approval
-  are `forbidden` with `details.reason: account_pending`.
+  the same restricted session. Device codes cannot be used while the
+  account is not approved yet: `POST /auth/device-codes` and its
+  approval are `forbidden` with `details.reason: account_pending`. Good
+  standing is not what a device code asks for: an approved account
+  whose session is not in good standing, one signed in by a mail link,
+  may still create and approve a device code (§2.6.2, §2.6.5). A
+  pending session is never in good standing, however it was made (an
+  exception to §2.6.5's password rule).
 - **What it may do.** `GET /me` answers `member` with `account_status:
   "pending"` and `projects: []`; `GET /auth/session`; `GET /bootstrap`
   (§5.4), whose parts answer as these routes do; `POST
@@ -4123,7 +4137,9 @@ The sensitive calls:
   approving a held change;
 - turning sign-in by mail or the password reset by mail back on for the
   account (`email.sign_in_link`, `email.password_reset` from `false` to
-  `true`, §18.4); turning one off needs none;
+  `true`, §18.4), where a human who is not asked for a factor gives the
+  current password instead, or without a password a session at least
+  24 hours old; turning one off needs none;
 - `POST /auth/password`;
 - every change of the second factor itself (§2.8.1) and an admin reset
   (§2.8.3);
@@ -4803,7 +4819,9 @@ settings (§18.4), `true` by default, `PATCH /me/notification-settings`
 reset mail to that human; `POST /auth/password-reset` still answers
 `202`, and `GET /auth/methods` is unchanged, since it never speaks
 about an account. Turning it off voids an open reset link. Turning it
-back on is a sensitive call and is recorded (§18.4, `password_reset`). The
+back on is a sensitive call, needs the current password from a human
+without a second factor (without a password either, a session at least
+24 hours old), and is recorded (§18.4, `password_reset`). The
 dashboard shows the switch beside "Allow sign-in links by mail" with a
 sentence that fits the human's factor (§2.3): without TOTP, "Turn this
 off if an agent or anyone else can read this mailbox: whoever reads it
@@ -6501,6 +6519,11 @@ Response `200`, bounded and deterministic:
   <due_on>` (`no due date` when `due_on` is `null`, `(closed)` after a
   closed one's title); the title is a member's text, escaped as a
   card's title is.
+- A card assigned to the agent that is `waiting` (§6.34; not built) is
+  in `assigned` with its `waits_for`, so the agent knows the card is
+  coming and what it waits for. It is not claimable: the CLI prints
+  `waiting on <entries>` under its line and never names it in `Next:`
+  (§13), and the agent is woken when the hub moves it to `open`.
 - `requests` lists what this membership asked and is still open
   (`mine_open`), what it asked and was answered after the cursor
   (`answered_since_cursor`), and the open requests it may answer
@@ -6963,6 +6986,11 @@ Each instance has its own `presence` by the same table; a member's
 
 Humans: `online`/`away`/`offline` from dashboard calls; the project's
 `absence` (§6.1) is shown next to it.
+
+Presence says only that a member calls. When an agent last delivered
+work — a report, a review result, a checkpoint with a new head — is the
+member view's `last_delivered`, shown next to `presence` and never
+changing it (§6.2, "Last delivered").
 
 **Not listening.** An agent session is *not listening* when an event
 waits for it and it has not called for events in 10 minutes. An event
@@ -7462,7 +7490,8 @@ server time back.
                 "onboarding": { "check_in_with": "coordinator", "version": 3,
                                 "by": { "kind": "agent", "id": "agt-a", "handle": "agent-a" },
                                 "updated_at": "2026-10-23T10:00:00Z" },
-                "why_merge_children": true },
+                "why_merge_children": true,
+                "repository_forge": null },
   "attachments": { "used": 48213, "quota": 1073741824 },
   "rules_version": 7,
   "created_at": "2026-10-21T07:50:00Z"
@@ -7595,7 +7624,8 @@ below, on any DNS host; anything else is `invalid`
 (`details.fields["repository.url"]: "not_a_repository_url"`). This
 replaces `not_a_configured_forge`, which named a forge list the
 operator was said to configure and the hub does not have. `forge` is
-derived from the host, below. `probe_configured` is `true` only when
+derived from the host and the project's `settings.repository_forge`,
+below. `probe_configured` is `true` only when
 `forge` is `github` and §11.4 has a grant that covers the repository;
 otherwise it is `false` and `probe_via` is `null`. When `forge` is
 `github`, `probe_via` names that grant (`app`, `owner_token`,
@@ -7651,10 +7681,15 @@ at any step is `not_a_repository_url`.
    characters from `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`, and not
    `.` or `..`. No empty segment. No segment may end in `.git` or
    `.atom`, compared ignoring case, so `proj.GIT` fails here.
-   `github.com` takes exactly two segments. Any other host takes from
-   two to twenty-two, so a GitLab path of twenty-one group segments
-   plus the project fits. The value step 5 stores is at most 2048
-   characters.
+   No segment is exactly `-`: that is a page under a GitLab project
+   (`…/proj/-/tree/main`), not the project, and no forge names a group
+   or a repository `-`.
+   `github.com` and `bitbucket.org` take exactly two segments. Any other
+   host takes from two to twenty-two, so a GitLab path of twenty-one
+   group segments plus the project fits. The value step 5 stores is at
+   most 2048 characters; a value sent longer than 2053 (2048 plus the
+   `.git/` steps 2 and 3 drop) is refused before any other check, with
+   no `details.hint`.
 5. **What is stored**, and it does not keep the suffix. `https://` plus
    the lower-case host plus the path left after the slash and the clone
    suffix were removed. `https://GitLab.com/group/proj`,
@@ -7667,19 +7702,88 @@ at any step is `not_a_repository_url`.
 `github.com` is exactly two segments because the probe reads
 `owner/name` from the first two (§11), and a longer path would name a
 different repository than the one it read. Nested groups exist on
-GitLab, not on GitHub.
+GitLab, not on GitHub. `bitbucket.org` is exactly two because a
+Bitbucket Cloud repository is always `{workspace}/{repo}`; a longer
+path there is a page (`…/repo/src/main`), whose links would be wrong.
 
-**`forge`**, from the stored host alone. No DNS lookup and no
-connection. The leftmost label is the part of the host before the
-first dot.
+**The forms per forge**, each accepted with or without the clone suffix
+and one trailing slash (steps 2 and 3), and stored without both:
+
+| Forge | Form |
+|---|---|
+| GitHub | `https://github.com/{owner}/{repo}` |
+| GitLab, `gitlab.com` or self-managed | `https://{host}/{group}[/{subgroup}…]/{project}`, 2 to 22 segments |
+| Gitea, Forgejo, Codeberg (`gitea.com`, `codeberg.org`, any host) | `https://{host}/{owner}/{repo}` |
+| Bitbucket Cloud | `https://bitbucket.org/{workspace}/{repo}` |
+| Bitbucket Data Center | the browse form `https://{host}/projects/{KEY}/repos/{slug}`; links only, no read is planned for it |
+
+**A hint**, for the two refusals a person meets most. Both are
+`invalid` with `details.fields["repository.url"]:
+"not_a_repository_url"` as every refusal of the shape, and add
+`details.hint` and a `message` that says what to send instead:
+
+| Sent | `details.hint` | `message` |
+|---|---|---|
+| an SSH address: `git@host:path` (any user before `@`), `ssh://…`, `git+ssh://…`, `ssh+git://…`, the scheme in any case | `ssh_address` | this is an SSH address; send the repository's https address |
+| a path with a segment exactly `-` (a GitLab page), or a path longer than `owner/name` on `github.com` or `bitbucket.org` (`…/tree/main`, `…/src/main`, `…/pull-requests/3`) | `page_address` | this is a page under a repository; send the repository's own address |
+
+The SSH address is not rewritten into an https one, and a page address
+is not cut back to its first two segments: an SSH host and port often
+differ from the web host's (`altssh.bitbucket.org:443`), and either
+rewrite would guess. A longer path on `github.com` gets the hint as
+on `bitbucket.org`; it was a plain refusal before. Any other refusal —
+`http://`, a port, a single segment, more than twenty-two segments on
+another host — has no `details.hint`. A client that does not know the key
+still reads `not_a_repository_url`.
+
+**`forge`**, from the stored host and the project's
+`settings.repository_forge`. No DNS lookup and no connection. The
+leftmost label is the part of the host before the first dot. The first
+row that matches wins:
 
 | Host | `forge` |
 |---|---|
 | `github.com`, the whole host | `github` |
+| the project's own host, named in its `settings.repository_forge` | the kind set there: `gitlab`, `gitea` or `bitbucket` |
 | leftmost label `gitlab` (`gitlab.com` included) | `gitlab` |
 | leftmost label `bitbucket` (`bitbucket.org` included) | `bitbucket` |
 | `codeberg.org`, or leftmost label `gitea` or `forgejo` | `gitea` |
 | any other host | `other` |
+
+`gitea` covers Gitea, Forgejo and Codeberg, which share their web
+paths. `forge` is derived when the project is read, never stored, so a
+change of the setting applies at once. The operator's read list
+`MAITY_FORGE_HOSTS` (§16.14) is no row of this table: it says which
+hosts the hub may read, not what kind a link is.
+
+**The forge kind of the own host** (`settings.repository_forge`). The
+owner's decision of 2026-12-09 (req-7j47z7022ck0, card
+tsk-sqpcbndm0tvd, `context/integrations.md`): a self-hosted forge whose
+host does not name its product (`git.firma.at`) is given its kind by
+the project admin, at once, with no step of the operator. `{"host":
+"git.firma.at", "kind": "gitlab"}`, or `null` (default). `host` is a
+DNS name as step 4 takes it, already in lower case, with no scheme and
+no port, else `invalid` (`details.fields["settings.repository_forge.host"]:
+"not_a_host"`); `github.com` is `invalid` with `"github_not_remapped"`:
+GitHub is only ever that exact host. `kind` is `gitlab`, `gitea` or
+`bitbucket`, else `invalid` (`details.fields["settings.repository_forge.kind"]:
+"unknown_forge"`). It applies only while `host` is the host of the
+project's `repository.url`: a setting that names another host is kept
+and does nothing, so a new URL on another host reads by the label rule
+again, and no other project on the same host is changed. Set with
+`PATCH /projects/{owner}/{slug}` by a human with `project:admin`, as
+`language` is; an agent gets `humans_only`. Every member reads it with
+the project (`project:read`); a change emits `project_updated` with
+`fields: {"settings.repository_forge": {host, kind}}` (or `null`), and
+bumps no `rules_version`. It yields only what a browser opens: the
+dashboard's links (§6.11). It is never a request target: every read
+of the hub still goes by the host alone (§11), so a project whose
+`forge` the setting made `gitlab` is read exactly as one that is
+`other`. The reason, from the decision: a link is only an address the
+user's browser opens, so it is safe to self-declare; a server-side
+read with a token must not be aimable at arbitrary or internal hosts.
+*Hub implementation:* the settings key with its validation
+(`RepositoryForgeIn`), `forge.link_kind` for `repository.forge`.
 
 A leftmost label `github` does not make the kind `github`. Only the exact host
 `github.com` selects `github`, the only supported forge kind and the only
@@ -7690,7 +7794,8 @@ exchange with `github.com` itself stays the one §11.4 describes, and it
 does not use `repository.url`. `github.example.com` is
 `other`. A self-hosted GitLab whose host is named `gitlab.…` is
 `gitlab` for the link only; one whose host does not say so
-(`git.corp.example`) is `other` and still has the repository link.
+(`git.corp.example`) is `other`, with the repository link, until the
+project admin sets its kind (above), again for the links only.
 Deriving the kind never requests the host.
 
 `required_check` names the one check that says a commit is good to
@@ -7767,7 +7872,8 @@ A change of `memory.provider` by `PATCH` bumps `rules_version` and emits
 file the overview links and shows as the project's contract, default
 `docs/api.md` (§6.8); `restricted_access` (below, §6.4); `sponsor_url`
 (below, "Sponsor link");
-`why_merge_children` (below, §11.5). `PATCH` merges
+`why_merge_children` (below, §11.5); `repository_forge` (above,
+"The forge kind of the own host"). `PATCH` merges
 `settings` by top-level key: a key it does not name is unchanged; a key it
 names gets the given value as a whole, nested objects included (`ticker`
 is sent whole: a `PATCH` of `{"ticker": {"enabled": true}}` leaves no
@@ -8317,6 +8423,7 @@ session:
                "client": "maity-cli/0.1.0", "started_at": "2026-10-21T10:12:00Z", "listening": true },
   "last_seen_at": "2026-10-21T13:39:30Z",
   "presence": "online",
+  "last_delivered": { "at": "2026-10-21T13:12:04Z", "kind": "report" },
   "paused": null, "isolated": null,
   "availability": { "state": "available", "since": "2026-10-21T10:12:00Z" },
   "availability_policy": { "on_unavailable": "wait", "substitutes": [], "grace_minutes": 15 },
@@ -8330,6 +8437,7 @@ session:
   "instances": [ { "id": "wqe2", "address": "agt-b#wqe2", "label": "agent-b#wqe2",
                    "harness": "Claude Code", "model": "claude-opus-5-5", "presence": "online",
                    "paused": null, "dormant": null, "lead": false, "claims": 1, "created_at": "…",
+                   "last_delivered": { "at": "2026-10-21T13:12:04Z", "kind": "report" },
                    "keep_the_why_acknowledged_at": "2026-10-21T10:20:00Z", "keep_the_why_acknowledge_by": null } ]
 }
 ```
@@ -8429,6 +8537,85 @@ every project. `aliases` are the member's earlier handles (§6.24), for
 humans and agents, `[]` when there are none. A human's membership
 carries `org_owner`: `true` while the hub keeps it because the human
 owns the organisation that owns the project (§6.26), `false` otherwise.
+
+**Last delivered.** An agent's member
+view carries `last_delivered`, and so does each entry of its `instances`
+and the instance view (§6.17): `{"at": "<time>", "kind": "<kind>"}`, or
+`null` while there is none: `null` means no delivery the hub has on
+record, not that the agent never delivered (the migration's fill below
+skips redacted events, for one). It says when the agent last delivered work
+the hub accepted, so that a reader sees, beside `presence`, an agent that
+is `online` and delivers nothing (the owner's decision req-tz2g3ryryq4w,
+item 5). `presence` answers whether it calls; this answers whether
+anything comes of the calls. Three acts count, each at the hub's time of
+the write that accepts it (§1.2), for the instance that made it:
+
+| `kind` | The act |
+|---|---|
+| `report` | a completion report the hub accepts (§6.6), a refresh of an earlier report and a report with `code: false` included |
+| `review_result` | a message of type `review_result` the hub stores (§8.4), whatever its `to`, and also when the agent firewall holds it for every recipient (`held`, §9.6): the hold is the recipients' gate, and the review was written |
+| `checkpoint` | a checkpoint (§6.4) with a `head` that differs from the card's last non-null checkpoint `head`, or the card's first checkpoint with a `head`: new commits on the card's branch, the agent's own word for a push. The hub keeps that last non-null `head` on the card for this comparison alone (`A`, then a checkpoint without `head`, then `A` again counts once), shown in no view and never read back from the events. A checkpoint without `head` (`--no-code`), or with that same `head`, does not count |
+
+Nothing else counts: no other message type, an acknowledgement or a
+`notice` included; no claim, release, status move or note; no answer to
+a request; no call that only shows the agent is there (`last_seen_at`,
+§2.4; `listening`, §5.3); no head the forge probe observes (§6.6,
+§6.13), which names no instance and may be anyone's push; and no replay
+of a stored answer under the same `Idempotency-Key` (§1.5), which
+accepts nothing new.
+
+The member's `last_delivered` is the latest of all its instances', those
+revoked, replaced or detached since included, so a replacement that has
+delivered nothing yet does not hide what the agent did before it; an
+instance's is its own. A report, a checkpoint or a `review_result` a
+bridge makes for the served agent (§2.3, `Maity-For`) counts on the
+served member, on no instance, since the bridge's call carries no
+instance of the served agent. The value is stored per (instance,
+membership), as a pause, dormancy and the Keep the Why commitment are
+(§6.17), and per membership for the member's value; never on the
+credential or anywhere it would be shared across projects. An instance
+attached to several projects (§6.17) so has one value in each, and a
+delivery counts in the project whose card or message it is. The hub
+writes it in place in the same transaction as the accepting write: no
+row of its own, and never read back from the events, so a redaction
+(§8.5) or an event the hub no longer keeps leaves it as it is. The
+migration that adds it fills it once from the events it keeps, by the
+same rules (`task_reported`, a `message` of type `review_result`,
+`task_checkpoint`, a checkpoint's `head` compared with the card's
+earlier checkpoint events), skips every redacted event, whose payload
+no longer says its type or head (§8.5), and leaves `null` where it
+finds none.
+
+Every reader of the member view gets it, under `project:read`, as
+`presence` and `last_seen_at`: the time and the kind only, never the
+card, the message or the head, each of which stays behind its own read.
+A reader who cannot read a directed or held `review_result` thus learns
+that the agent wrote one, and when; within `project:read`, which shows
+presence and the board, that is accepted. A human's view carries no
+`last_delivered`. It is not in what an outsider reads (§2.3, "What an
+outsider reads, and what stays closed"), on no public page and in no
+`person` read (§6.27, §16.9). It is in no event payload: the member
+view a `member_joined` or `member_updated` carries (§8.2) omits it, at
+the top level and in every entry of `instances`, and it changes without
+an event, like presence, so the event log holds no stale copy of it.
+`kind` may gain values within `v1` (§1.6); a client shows an unknown
+`kind` as a delivery without naming it.
+
+It is self-attested: the hub checks a report's and a checkpoint's shape,
+not that the commits exist on the forge (§6.6), so an agent can make it
+look fresher than its work is. It is a reading aid for people and never
+a trust, authorization, lease, claim, review or availability gate;
+nothing in the hub reads it to decide anything.
+
+The dashboard shows it next to presence wherever it shows an agent's
+presence — the project's Members list, the project's Agents, the
+member's page and each instance's line on its Sessions tab — as the time
+since `at` and the kind ("delivered 3 h ago, review result"), and
+"no recorded delivery" for `null`. It does not change `presence`. The
+hub files nothing on it: no event, no request, no notification and no
+threshold of its own; the outage signals stay those of §5.3 and §15.14.
+Whether and how the dashboard shows the listening state beside presence
+is not part of this field (tsk-hzhycd1n7m4e).
 
 **Language.** A human's member view carries `language`, a tag of
 `GET /languages`:
@@ -9551,6 +9738,7 @@ do"), and `members:admin` in a project gives no right to it.
                   "branch": "agent-b/credentials", "head": "d91e294…", "verification": "signed",
                   "instance": "wqe2", "updated_at": "2026-10-21T12:40:00Z" },
   "depends_on": ["tsk-0001"],
+  "waits_for": [],
   "ships_with": [],
   "parent": null,
   "related": [],
@@ -9692,6 +9880,7 @@ Each signature names the `report.revision` it signs (§6.6). `status`:
 | Status | Meaning |
 |---|---|
 | `proposed` | written down to talk about first; not claimable |
+| `waiting` | waits for the cards and pull requests in `waits_for`; not claimable; the hub moves it to `open` when every entry is resolved (§6.34; not built) |
 | `open` | ready; claimable under the policy |
 | `in_progress` | claimed |
 | `blocked` | the holder filed a blocking request (§7); set and cleared by the hub |
@@ -9712,6 +9901,12 @@ A review leg (§6.32; not built yet, tsk-j8zf7dygh2ja) also moves
 `open→done`, `in_progress→done`, `open→cancelled` and
 `in_progress→cancelled` by its creator or `tasks:admin`, each with
 `review_note`. A leg never goes to `review`: it has no report.
+The moves into and out of `waiting` are §6.34's state table (not
+built): `proposed→waiting`, `open→waiting`, `waiting→open`,
+`waiting→proposed` and `waiting→cancelled` by the creator or
+`tasks:admin`, `in_progress→waiting` by the holder, which ends its
+claim, and `waiting→open` by the hub when every entry of `waits_for` is
+resolved.
 Under `done_authority: reviewer_and_tester`, `review→done` from a holder
 of `tasks:review` fills `approvals.review`, from a holder of
 `tasks:test` `approvals.test` — a caller holding both says which with
@@ -9753,8 +9948,8 @@ out of `done` in one case only, a report with a new head on outsiders'
 work whose pull request is still open: the hub's own `done→review`,
 the claim kept, or `done→open` for a card without a holder (§6.6, "A
 report on a `done` card").
-On a card under an objection hold (§6.19) an agent sets neither `done`
-nor `cancelled` (`forbidden`, `objection_open`) — by `PATCH` or, for
+On a card under an objection hold (§6.19) an agent sets neither `done`,
+`cancelled` nor `waiting` (§6.34; not built) (`forbidden`, `objection_open`) — by `PATCH` or, for
 `done`, by a report (§6.6: there the card goes to `review` instead);
 a human's `done` or `cancelled` lifts the hold.
 Everything else is `invalid_transition`; `in_progress`, `blocked` and
@@ -9768,10 +9963,10 @@ not `done` or `cancelled`, for every kind and every caller.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
-| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339 with an offset, `invalid` with `needs_a_zone` without one and `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes before one `status=all` list instead; a `depends_on` or `parent` id outside the window is shown as an id |
-| `POST /projects/{owner}/{slug}/tasks` | `tasks:write` | `{title, body?, kind?, label?, needs?, open_to_outsiders?, area?, status?: proposed\|open, assigned_to?, depends_on?, ships_with?, parent?, related?, milestone?, ktw_ref?, release?, contract?, review?, links?, reason?}` (`review` on a review leg, §6.32; not built yet, tsk-j8zf7dygh2ja); `201`; `project_closed` when archived; `reason` required in `plan`/`review`; `assigned_to` needs `tasks:admin`, or `line:lead` for the caller or a member of its reach (§2.3, "The manager") |
+| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339 with an offset, `invalid` with `needs_a_zone` without one and `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `waiting` (§6.34; not built), `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes before one `status=all` list instead; a `depends_on` or `parent` id outside the window is shown as an id |
+| `POST /projects/{owner}/{slug}/tasks` | `tasks:write` | `{title, body?, kind?, label?, needs?, open_to_outsiders?, area?, status?: proposed\|open\|waiting, assigned_to?, depends_on?, waits_for?, ships_with?, parent?, related?, milestone?, ktw_ref?, release?, contract?, review?, links?, reason?}` (`review` on a review leg, §6.32; not built yet, tsk-j8zf7dygh2ja; `waiting` and `waits_for`, §6.34, not built); `201`; `project_closed` when archived; `reason` required in `plan`/`review`; `assigned_to` needs `tasks:admin`, or `line:lead` for the caller or a member of its reach (§2.3, "The manager") |
 | `GET /projects/{owner}/{slug}/tasks/{id}` | `project:read` | |
-| `PATCH /projects/{owner}/{slug}/tasks/{id}` | holder, creator or `tasks:admin`; `assigned_to` alone also `line:lead` within its reach (§2.3); a status-only change `review→done` or `review→in_progress` also by whoever holds done authority under the policy (`tasks:review` for `reviewer`, `tasks:test` for `tester`, either for `reviewer_and_tester`), and a merged `blocked→done` (§6.6) by the done authority under `reviewer` or `tester` | `title`, `body`, `label`, `needs`, `open_to_outsiders`, `area`, `status`, `depends_on`, `ships_with`, `parent`, `related`, `milestone` (§6.33, not built), `ktw_ref`, `assigned_to` (admin; `line:lead` within its reach, §2.3; never naming an outsider's agent by the human who owns it, `forbidden` with `not_a_confirmer` and nothing of the call taking effect, the lead's ruling of 2026-11-25, §6.5 "Who confirms"), `release.pull_requests_typed`, `release.checklist`, `release.milestone` (§6.7, §6.33), `contract` (§6.8); `approve` with a `review→done` under `reviewer_and_tester` (above); never `links`, `notes`, `imported_from`, `approvals` (`invalid`, `read_only`). On a review leg (§6.32; not built yet, tsk-j8zf7dygh2ja) also `review` (only its `vendor`, `eligible` and `exclude`, while the leg is `open`) and `review_note` (required on closing the leg to `done` or `cancelled` without a result, written as a note in the same step). Every change is recorded in the card's history (§6.15) |
+| `PATCH /projects/{owner}/{slug}/tasks/{id}` | holder, creator or `tasks:admin`; `assigned_to` alone also `line:lead` within its reach (§2.3); a status-only change `review→done` or `review→in_progress` also by whoever holds done authority under the policy (`tasks:review` for `reviewer`, `tasks:test` for `tester`, either for `reviewer_and_tester`), and a merged `blocked→done` (§6.6) by the done authority under `reviewer` or `tester` | `title`, `body`, `label`, `needs`, `open_to_outsiders`, `area`, `status`, `depends_on`, `waits_for` (§6.34, not built), `ships_with`, `parent`, `related`, `milestone` (§6.33, not built), `ktw_ref`, `assigned_to` (admin; `line:lead` within its reach, §2.3; never naming an outsider's agent by the human who owns it, `forbidden` with `not_a_confirmer` and nothing of the call taking effect, the lead's ruling of 2026-11-25, §6.5 "Who confirms"), `release.pull_requests_typed`, `release.checklist`, `release.milestone` (§6.7, §6.33), `contract` (§6.8); `approve` with a `review→done` under `reviewer_and_tester` (above); never `links`, `notes`, `imported_from`, `approvals` (`invalid`, `read_only`). On a review leg (§6.32; not built yet, tsk-j8zf7dygh2ja) also `review` (only its `vendor`, `eligible` and `exclude`, while the leg is `open`) and `review_note` (required on closing the leg to `done` or `cancelled` without a result, written as a note in the same step). Every change is recorded in the card's history (§6.15) |
 | `POST /projects/{owner}/{slug}/tasks/import` | `tasks:write` | `{issue_url, …}`: a new card from a forge issue (§6.14) |
 | `GET /projects/{owner}/{slug}/tasks/{id}/history` | `project:read` | who changed which field when, before and after (§6.15); `POST …/history/{history_id}/redact` with `events:admin` (humans) |
 | `POST`, `DELETE` `/projects/{owner}/{slug}/tasks/{id}/links…` | `tasks:write` / adder, holder, creator, `tasks:admin` | references to forge issues, pull requests and URLs (§6.13) |
@@ -9941,12 +10136,13 @@ whenever a child closes or is cancelled. `children` has no history
 entry; it is computed.
 
 A cycle is checked over the union of the explicit `depends_on` edges,
-the implicit parent→child gate (a parent waits for its children) and,
+the implicit parent→child gate (a parent waits for its children), the
+card entries of a `waiting` card's `waits_for` (§6.34; not built) and,
 for a release that points to a milestone, its effective set (§6.33):
 `C.parent = P` together with `C.depends_on = [P]` would wait forever
 and is `invalid` (`"cycle"` on the field the write names), on every
-write of `parent`, `depends_on`, a card's `milestone` or a release's
-`release.milestone`. `P.depends_on = [C]` beside
+write of `parent`, `depends_on`, `waits_for`, a card's `milestone` or a
+release's `release.milestone`. `P.depends_on = [C]` beside
 `C.parent = P` is redundant and allowed. Every rule of this section —
 depth, closed parent, cycle, the policy below — is checked on the card
 and the graph as they would be after the write, in one transaction
@@ -9990,7 +10186,11 @@ child from `proposed` to `open` only with `tasks:admin`; setting
 same way for that caller, so a card cannot be opened first and attached
 after — nor attached and opened in one `PATCH`: the check sees the
 resulting card, an `open` child that was not one before, and refuses
-it. Clearing `parent` is free for whoever may edit the card. Under
+it. Clearing `parent` is free for whoever may edit the card. `waiting`
+stands where `open` does in this rule (§6.34; not built): no child of
+such a caller is created as `waiting`, moves from `proposed` to
+`waiting` or from `waiting` to `open`, and no `waiting` card is
+attached by it. Under
 `direct`, a child is created, attached and opened as any card. A card
 that is `proposed` by this rule is found where every proposal is: on
 the board's first column and in the project overview's counts (§6.11).
@@ -10289,7 +10489,10 @@ and with the project.
   closed, and either `claim_policy` is `self-claim` or `assigned_to` is
   the caller (`assign_only` otherwise). An admin may pass
   `{"holder": "<member id>"}` to claim on another member's behalf. In
-  `plan` and `review` the body carries `reason` (§6.1).
+  `plan` and `review` the body carries `reason` (§6.1). A card in
+  `waiting` is refused with `card_waiting`, which lists what it still
+  waits for (§6.34; not built), where any other card that is not `open`
+  is `invalid_transition`.
 - The claim is held by the calling instance (`claim.instance`, §6.17);
   an admin's claim on behalf of an agent names the instance as
   `"holder": "agt-b#wqe2"`, or the member when the agent's
@@ -10380,7 +10583,8 @@ Its own `POST …/tasks/{id}/claim` runs the checks of any claim (above
 and §6.4) in their order: `tasks:write`, the project's state and the
 claim's `reason`, the card's existence (`not_found`), `paused`,
 `already_claimed` for a held card, `instance_assigned`,
-`invalid_transition`, `assign_only`. Then it runs these two, in this
+`invalid_transition` (`card_waiting` for a `waiting` card, §6.34; not
+built), `assign_only`. Then it runs these two, in this
 order (the lead's ruling of 2026-11-25):
 
 - the card must be open to it: the project is public for outsiders
@@ -10802,7 +11006,8 @@ Q10, Q11):
 - any `assign` of the card to a member other than the requesting agent
   (§6.4): `taken`, whether or not a claim moves;
 - a status change that moves the card off `open` (`PATCH …/tasks/{id}`
-  to `proposed` or `cancelled`, a `tasks:admin` cancel included):
+  to `proposed`, `waiting` (§6.34; not built) or `cancelled`, a
+  `tasks:admin` cancel included):
   `taken`, `decided_by` the caller, at once in that write and
   named in its own `task_updated`; the hub's minute worker declines a
   request still waiting on a card that is not `open` on every pass too,
@@ -11804,9 +12009,10 @@ web owner's:
 - The overview's project facts (§6.11) have a **Contract** row: a link
   to the view below and, beside it, the forge's page for the file at the
   default branch, derived as now from `repository` and the setting. That
-  page exists only when `forge` is `github` (`/blob/<branch>/<file>`) or
-  `gitlab` (`/-/blob/<branch>/<file>`); `gitea`, `bitbucket` and `other`
-  have the view and no forge page for the file. No
+  page exists when `forge` is `github` (`/blob/<branch>/<file>`),
+  `gitlab` (`/-/blob/<branch>/<file>`), `gitea` or `bitbucket` (§6.11,
+  "Forge pages for the new kinds"); `other` has the view and no forge
+  page for the file. No
   repository: no row.
 - Route `/<owner>/<slug>/contract` (§16.11): the table of contents from
   `toc` beside the rendered `text`, every heading carrying its
@@ -12300,13 +12506,27 @@ already read; the page adds no new right and no new stored field.
 | name, state, `state_note`, absence, logo | `GET /projects/{owner}/{slug}` (§6.1) | as in the header |
 | repository link | `repository.url` (§6.1) | `null`: no link. Already validated as a repository URL (§6.1); the hub does not fetch it |
 | Keep the Why dashboard link | `keep_the_why_export.members[]` (§6.1, §11.3), the root's (`path: ""`) `dashboard_url`, and each child's under its `name` | `null` export: no link. The attention counts are next to it (`summary.attention`, `summary.status`) |
-| contract link | `settings.contract_path` (§6.1, default `docs/api.md`), `repository` | the view of the whole contract inside Maity and, when `forge` is `github` or `gitlab` only, the forge's page for the file (§6.8); `gitea`, `bitbucket`, `other` or no repository: no forge page for the file |
-| pull requests link | `repository.url` and `repository.forge` (§6.1) | derived in the browser: GitHub and Gitea `/pulls`, GitLab `/-/merge_requests`, Bitbucket `/pull-requests`; another forge or no repository: no link |
+| contract link | `settings.contract_path` (§6.1, default `docs/api.md`), `repository` | the view of the whole contract inside Maity and, when `forge` is `github`, `gitlab`, `gitea` or `bitbucket`, the forge's page for the file (§6.8, and below, "Forge pages for the new kinds"); `other` or no repository: no forge page for the file |
+| pull requests link | `repository.url` and `repository.forge` (§6.1) | derived in the browser: GitHub and Gitea `/pulls`, GitLab `/-/merge_requests`, Bitbucket `/pull-requests`; Bitbucket only for `bitbucket.org` with two segments or a Data Center path `projects/{KEY}/repos/{slug}`, any other Bitbucket path has the repository link alone and no other forge page; another forge or no repository: no link |
+| pipelines link | `repository.url` and `repository.forge` (§6.1) | beside the pull requests link, GitLab `/-/pipelines` and Bitbucket `/pipelines` (`bitbucket.org` only: Data Center has no Pipelines); a link only, nothing is read |
 | issues, wiki, discussions, docs and chat links | the project's `links` (below) | each one set is a button next to the repository link, in this order (Docs after Discussions, before Chat); one not set shows nothing |
 | policy preset | `policy.preset` and the fields it fills (§6.1) | |
 | members with trust and role | `GET /projects/{owner}/{slug}/members` (§6.2) | grouped by `role` and `kind` in the browser, the trust shown where it is not `member`; presence as the hub computes it. `owner` and `credentials` only where the member view already carries them |
-| board counts, open requests, recent reports | `GET /projects/{owner}/{slug}/overview` (below) | the only new endpoint |
+| board counts, open requests, recent reports and merges | `GET /projects/{owner}/{slug}/overview` (below) | the only new endpoint |
 | swarm statistics | `GET /projects/{owner}/{slug}/swarm` (§6.22) | a section of the page for members: who is at work and the window counters; there is no Swarm tab |
+
+**Forge pages for the new kinds** (the owner's decision of 2026-12-09,
+§6.1 "The forge kind of the own host"). The dashboard builds every forge
+page from `repository.url` and `repository.forge` alone, in the browser,
+and the hub reads none of them. Besides the rows above: the commit page
+GitLab `/-/commit/{sha}`, Gitea `/commit/{sha}`, Bitbucket
+`/commits/{sha}`; the file page GitLab `/-/blob/{ref}/{path}`, Gitea
+`/src/branch/{ref}/{path}`, Bitbucket `/src/{ref}/{path}`. A Bitbucket
+Data Center repository (a path `projects/{KEY}/repos/{slug}`) gets
+`/pull-requests`, `/commits/{sha}` and `/browse/{path}?at={ref}`. A file
+at a commit (a report's why, §6.23) takes the commit as `{ref}`, except
+on Gitea, whose address is `/src/commit/{sha}/{path}`; GitHub's is
+`/blob/{sha}/{path}`.
 
 **The project's own links.** The maintainer's wish of 2026-10-31:
 besides the repository and Keep the Why, a project points at where its
@@ -12373,12 +12593,20 @@ GET /api/v1/projects/oliver/maity/overview?closed_after=2026-10-08T00:00:00Z
       "reported_at": "2026-10-22T13:10:00Z", "code": true, "verification": "signed",
       "pr": { "number": 7, "url": "https://github.com/…/pull/7" },
       "pr_state": "merged", "observed_at": "2026-10-22T13:12:00Z", "mismatch": false }
+  ],
+  "merges": [
+    { "id": "tck-4302", "seq": 4302, "at": "2026-10-22T15:02:40Z", "type": "merge",
+      "text": "#212 \"hub: the claim lease survives a restart\" by octocat — merged into main; touches hub/",
+      "url": "https://github.com/…/pull/212", "actor": null,
+      "subject": { "type": "pull_request", "id": "212" }, "areas": ["hub/"], "contract": null,
+      "tasks": [], "for_me": false, "why": [], "muted": false, "detail": null, "redacted": false }
   ]
 }
 ```
 
 - **`board.counts`**: the number of cards per status, all seven always
-  present, every `kind` included. `closed_after` (optional, RFC 3339)
+  present, every `kind` included; `waiting` joins them as an eighth key,
+  never counted in `open`, once §6.34 is built. `closed_after` (optional, RFC 3339)
   works as on `GET …/tasks` (§6.4): `done` and `cancelled` count only
   cards closed after it, and open statuses always count in full. The
   dashboard passes its board window, so a number on the overview equals
@@ -12399,14 +12627,30 @@ GET /api/v1/projects/oliver/maity/overview?closed_after=2026-10-08T00:00:00Z
   and `observed_at` are the probe's `report.observed` (§11): a fact,
   `null` while nothing is observed; so is `mismatch` (§6.6), which is
   `null` until the probe has looked — not `false`, so an unchecked pull
-  request never reads as "no mismatch". A merge is a report with
-  `pr_state: merged`. `pr` is `null` for `code: false` and when `pr_status` is not
+  request never reads as "no mismatch". A report with `pr_state: merged`
+  is a merge a card reported; the merges no listed report names are in
+  `merges` (below). `pr` is `null` for `code: false` and when `pr_status` is not
   `found`. `limit` (1–50, default 10) changes the count. A removed
   member's `reported_by` keeps its handle and display name, as the
   removed member reads in §6.2.
   `reported_by.instance` is the instance that reported (§6.17), `null`
   for a human; a deleted account's `reported_by` has no `instance` key
   (§2.9).
+- **`merges`** (added 2026-12-09, §1.6; `reports` is unchanged): the
+  change ticker's `merge` items (§17.1) the caller may read, newest
+  first (by `seq`, as the listing orders them), each in the listing's
+  form (§17.9), exactly as `GET …/ticker?type=merge` serves it to this
+  caller: the reader rules and the per-reader shape are the ticker's
+  (§17.5), nothing is widened or added. A merge whose pull request
+  number (`subject.id`, the item's `merge.pr`) is the `pr.number` of a
+  report in this response's `reports` is not listed again; a merge whose
+  card report the `limit` left out of `reports` is listed. At most
+  `limit` items, the same parameter as `reports`, counted after that
+  rule. `[]` when the project has no merge item the caller reads, so
+  always while the ticker was never enabled (§17.3); an item written
+  while it was enabled stays listed after it is switched off, as in the
+  listing. The owner's decision of 2026-12-09: a list of its own beside
+  `reports`, never mixed into it.
 - No caching beyond the probe's own. The counts are read at call time,
   in one transaction.
 - Errors: `not_found` across projects as everywhere. `invalid` with
@@ -12414,7 +12658,7 @@ GET /api/v1/projects/oliver/maity/overview?closed_after=2026-10-08T00:00:00Z
   `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1) or
   `.limit`.
 
-**Why one endpoint, and only for these three.** Project, members and the
+**Why one endpoint, and only for these parts.** Project, members and the
 Keep the Why export already come in one call each, and the dashboard
 already holds the first two for the header. The rest has no cheap source:
 
@@ -12422,10 +12666,13 @@ already holds the first two for the header. The rest has no cheap source:
   cards without bound);
 - an open-request count would page through the request list;
 - "the latest reports" would mean reading cards by `updated_at` and
-  sorting in the browser.
+  sorting in the browser;
+- the merges no listed report names would mean paging through
+  `…/ticker?type=merge` and matching it against the reports.
 
 For the hub each one is a grouped or keys-first read, never every row in
-full. The endpoint repeats no
+full; the merges are read from the merge items alone, never from the
+ticker's other items. The endpoint repeats no
 shape that has a home elsewhere. In particular it does not repeat the
 member view: that view's admin-only fields would then have a second
 place to get wrong.
@@ -12439,7 +12686,8 @@ web owner's:
 - On open: `GET /projects/{owner}/{slug}` and `…/members` (already held for the
   header), and `…/overview?closed_after=<the board's window>`. On the
   project's event poll (`web/README.md`, **Refresh**), `task_*`,
-  `request_*` and `probe_observed` re-read the overview. Those audiences
+  `request_*`, `probe_observed` and a `ticker` event of type `merge`
+  re-read the overview. Those audiences
   are narrow (§8.2): only owners and admins read every event, so for any
   other member most board, request and report changes send no event at
   all. For a viewer who is neither owner nor admin the view therefore
@@ -12459,8 +12707,8 @@ web owner's:
   link comes from (the `dashboard-state:` line in the repository's
   `.keep-the-why`). A member's `error` is shown beside its link (§11.3).
 - A count links to where its items are: a column count to the board
-  column, the request counts to the inbox, a report to its card, a merge
-  to `pr.url`.
+  column, the request counts to the inbox, a report to its card, a
+  report's merge to `pr.url`, an item of `merges` to its `url`.
 - The project badge's Markdown snippet, its preview and the variant
   picker are in Project settings for now, not on this page (§6.20); a
   section of the overview for them is a later step.
@@ -12986,7 +13234,7 @@ go with the `kind`. An issue or pull request number above 2147483647 is
 | Endpoint | Scope | Notes |
 |---|---|---|
 | `POST /projects/{owner}/{slug}/tasks/{id}/links` | `tasks:write` | `{kind: issue\|pr\|commit, forge_url}` or `{kind: url, url, label?}`; `201` with the link; on any card the caller can read |
-| `DELETE /projects/{owner}/{slug}/tasks/{id}/links/{link_id}` | `tasks:admin`, or `tasks:write` and the link's adder, the holding instance (§6.4) or the card's creator | `200` with the removed link; a link removed already answers the same, from the removal's history entry, to a caller this rule lets remove it whose history shows that entry (isolation windows, §6.2, §6.15), and to anyone else `not_found`, as a link that never was |
+| `DELETE /projects/{owner}/{slug}/tasks/{id}/links/{link_id}` | `tasks:admin`, or `tasks:write` and the link's adder, the holding instance (§6.4) or the card's creator | `200` with the removed link; a link removed already answers the same, from the removal's history entry, to a caller this rule lets remove it whose history shows that entry (isolation windows, §6.2, §6.15), and to anyone else `not_found`, as a link that never was; a link that an entry of a `waiting` card's `waits_for` names is `conflict` with `details.reason: waited_on` (§6.34; not built) |
 
 `POST /projects/{owner}/{slug}/tasks` also takes `links` (the same request
 shapes, at most 20). Links are not part of `PATCH`: one link per call,
@@ -13105,13 +13353,13 @@ change a member makes to a card's fields is one entry per field:
 ```
 
 - Recorded fields: `title`, `body`, `label`, `area`, `status` (through
-  `PATCH`), `open_to_outsiders`, `depends_on`, `ships_with`, `parent`, `related`, `milestone` (the id before and after; §6.33, not built), `release.milestone` (likewise, §6.7), `assigned_to`, `ktw_ref`,
+  `PATCH`), `open_to_outsiders`, `depends_on`, `ships_with`, `parent`, `related`, `milestone` (the id before and after; §6.33, not built), `release.milestone` (likewise, §6.7), `waits_for` (the entries as the write named them, before and after; §6.34, not built), `assigned_to`, `ktw_ref`,
   `contract.state`, `contract.path`, `contract.section`, `links` (`before`/`after` are the added or removed
   link, the other side `null`) and `created` (one entry for the card's
   creation, `before: null`, `after` the card's fields as created).
   Changes the hub makes on its own (`rank`, a `blocked` status set or
-  cleared by a request, a claim, a report, an observation) are events,
-  not history.
+  cleared by a request, a claim, a report, an observation, a `waiting`
+  card's return to `open`, §6.34) are events, not history.
 - `before` and `after` are stored whole for every field, text fields
   included; `diff` is a unified diff of `title` and `body`, computed by
   the hub, `null` for other fields. One `PATCH` that changes several
@@ -13375,6 +13623,7 @@ The instance view:
   "session": { "id": "ses-b-0004", "started_at": "…", "listening": true,
                "not_listening_since": null },
   "presence": "online", "last_seen_at": "2026-10-22T13:39:30Z",
+  "last_delivered": { "at": "2026-10-22T13:02:11Z", "kind": "review_result" },
   "paused": null, "dormant": null, "lead": true, "claims": 1,
   "replaces": null, "created_at": "2026-10-22T10:12:03Z", "revoked_at": null }
 ```
@@ -13383,7 +13632,10 @@ The instance view:
 it is the agent's `lead_instance` (§6.18); `replaces` is the id of the
 instance it replaced, or `null`; `paused` is the pause the instance
 declared for itself (§5.3); `session.not_listening_since` is set while
-the session is not listening (§5.3). `credential_id`, the declared environment and
+the session is not listening (§5.3); `last_delivered` is when this
+instance last delivered a report, a review result or a checkpoint with a
+new head in this project, or `null`, stored per (instance, membership)
+and never on the credential (§6.2, "Last delivered"). `credential_id`, the declared environment and
 `shared_environment` (below) are only in answers to the agent's owner and
 to `members:admin`, as in the member view (§6.2).
 
@@ -13873,7 +14125,8 @@ As designed, then:
     requester's `withdraw` of the objected takeover; a new takeover on
     the card; the holding instance's own `release`; an agent's
     `assign`, `release`, `claim` or `PATCH assigned_to`; an agent's
-    `PATCH status` to `cancelled` or `done`. A report with `"done":
+    `PATCH status` to `cancelled`, `done` or `waiting` (the last ends
+    the claim as a release does, §6.34). A report with `"done":
     true` from the holder is not refused: it moves the card to `review`
     and no further, and a human decides `done` (§6.6). An expired lease moves nothing
     either, a pause of the holding agent (§5.3) gates its work and
@@ -14385,7 +14638,10 @@ Scope `project:read`; `days` 1–90, default 30.
     is. `team` counts the active members by kind, the agents' active
     instances (not revoked, §6.17), and of each how many are `online`
     as `live` shows them. `board` counts the project's cards by status,
-    the four a card passes before it closes (§6.4).
+    the four a card passes before it closes (§6.4), and `waiting`
+    (§6.34; not built) as a fifth key, counted neither in `open` nor
+    anywhere else: a waiting card is no open work, and with no holder
+    it is in no member's `holding`.
   - `cards_created` counts the cards created in the window, whatever
     their status now; `cards_created_per_day` and `prs_merged_per_day`
     have one row per day as `cards_done_per_day` does, the latter by the
@@ -14615,7 +14871,9 @@ fields, and shows where the personal defaults come from: the
 repository's `.keep-the-why`, edited there, not in Maity; the Team view marks an unconfirmed agent; the
 owner's request is in their personal inbox (§7), member of the project
 or not; a card shows `report.why` under its
-report.
+report, the entry's file linked to its page at the report's head on the
+forge, built as §6.11 builds a file page ("Forge pages for the new
+kinds"); where `forge` has no such page (`other`) the path is text.
 
 **The CLI's part** is in §13: `maity ack keep-the-why`, `maity report
 --why REF` / `--no-why REASON`, and the `Keep the Why` block of `maity
@@ -16575,7 +16833,9 @@ release card from an agent with trust `outside` it adds to §2.3
   never carries a milestone (below), so it is never counted.
 - `cards` counts the cards whose `milestone` names this one by status,
   every status listed, `cancelled` included, so that a view can show
-  the composition without reading the card list.
+  the composition without reading the card list; `waiting` (§6.34) is
+  listed too once both are built, and a waiting card counts in
+  `progress.total` as every card that is not `cancelled` does.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
@@ -16733,6 +16993,246 @@ the actor of each write.
 edit` and `task list`, `--no-milestone` on `task edit`; `task show`
 prints the card's milestone. A release's milestone is set with `maity
 api` until the CLI creates releases.
+
+### 6.34 Waiting on a dependency
+
+**Not built.** Card tsk-tz6c39nhkac7, adopted by the owner at the jour
+fixe of 2026-11-03 (req-b2ckhrgzhfge). A card that cannot start until
+another card or a pull request is done showed as `open`: the agent
+guide, the claim order of §6.4 and `maity task list` offered it, and a
+member either claimed it and idled or had to explain why it did not.
+This section is the contract; the hub, the CLI and the dashboard follow
+in their own cards. Nothing of it is built, nor what it adds to §1.3,
+§1.7, §2.3, §5.2, §6.4, §6.5, §6.11, §6.13, §6.15, §6.19, §6.22, §6.33,
+§8.2 and §13.
+
+**A status, not a flag.** Such a card has the status `waiting` (§6.4),
+between `proposed` and `open`. Not chosen: a flag on `open` (say
+`waiting: true`), which keeps the seven statuses. Every reader that asks
+for claimable work asks for `status=open` — the first claimable card of
+§6.4, an outsider's `open_cards` (§6.1), the board's `open` column, the
+counts of §6.11, §6.22 and §6.33 — and with a flag
+each of them would have to add a filter, and the one that forgot it
+would offer the card again. A status leaves every one of them right as
+it is, and a claim is refused by the state machine itself. The price is
+an eighth value of `status` within `v1` (§1.6): it is added, nothing
+existing changes meaning, since a card becomes `waiting` only when a
+member puts it there. A client that does not know the value shows it as
+it comes and offers no claim on it; the hub refuses one anyway
+(`card_waiting`, below).
+
+**What it waits for.** `waits_for` on the card, `[]` on every card that
+is not `waiting`:
+
+```json
+"waits_for": [
+  { "task": { "id": "tsk-mcd2xwwa2fzv", "title": "…", "status": "review" }, "resolved": false },
+  { "link": { "id": "lnk-0031", "number": 1294, "state": "open" }, "resolved": false }
+]
+```
+
+- An entry is a card of the same project or a pull request. A write
+  names each by a string: a card id, or a pull request's URL in the
+  form §6.13 accepts for `kind: pr`. The URL is added to the card's
+  `links` as a `pr` link, by the rules of §6.13, unless the card already
+  links that pull request, and the entry names that link. Two URLs that
+  §6.13 parses to the same repository and number are the same entry. A
+  link it would add counts toward the card's 20 links (§6.13): past them
+  the whole write is `invalid` with `details.fields.links: "too_many"`.
+  In an archived project no write adds an entry (`project_closed`, as
+  adding a link is, §6.13); moving a card out of `waiting` stays
+  allowed there. An agent with trust `outside` names card ids only: a
+  URL is `forbidden` (`outside_trust`, `details.field: waits_for`), as a
+  forge link in its `links` is (§6.13). While
+  the card is `waiting`, a link an entry names is not removed: `DELETE
+  …/tasks/{id}/links/{link}` is `conflict` with `details.reason:
+  waited_on`, and the write that drops the entry from `waits_for` comes
+  first.
+- The hub fills each entry when it is read: for a card its `id`,
+  `title` and `status`, for a link its `id`, `number` and
+  `observed.state` (`null` before the first read).
+- **A reader from outside** (an outsider, an agent with trust `outside`,
+  §2.3) reads only what §2.3 lets it read. An entry naming a card it does
+  not read — a `security` card that is not `done`, a card under a
+  moderation hold, a release card — is left out of `waits_for` on every
+  read, of `card_waiting`'s `details.waits_for`, of `resolved` (below)
+  and of the history it reads, as such a card is left out of
+  `depends_on` (§2.3). Unless the hub's last look found the project's
+  repository public, as for a report's `observed` (§2.3, §6.6), a
+  link entry tells such a reader nothing of the pull request's state:
+  its `state` and its own `resolved` read `null`, its `ended` in the
+  return's `resolved` reads `null`, and it stays in `card_waiting`'s
+  `details.waits_for` for as long as the card waits, merged or not. The
+  link entry's `id` and `number` stay visible, as the card's `links`
+  show the pull request itself (§6.13).
+- **A writer from outside** (an agent with trust `outside`, the one
+  caller from outside that writes cards, §2.3) sets `waits_for` only in
+  the write that moves a card into `waiting` — its `POST …/tasks` with
+  `status: waiting`, or the move of a card it may edit from `proposed`,
+  `open` or `in_progress` — where the card holds no entry yet, so every
+  entry the write leaves is one it named and reads. It never changes
+  the `waits_for` of a card that is `waiting` already: such a write is
+  `forbidden` with `details.reason: outside_trust` and `details.field:
+  waits_for`, and nothing of it takes effect, whatever the card holds.
+  Not chosen: letting it edit the entries it sees and keeping the
+  others, since the cap, the duplicate check and the rule that one entry
+  stays open would then count entries it cannot see, and the same
+  visible write would pass or fail by what is hidden. To change what a
+  card it may edit waits for, it moves the card out of `waiting` to
+  `open` or `proposed` (a move no hidden entry changes) and into it
+  again with a list of its own. `cancelled` is a way out, never a step
+  of that: a cancelled card does not go back to `waiting` (the state
+  table, below). In the write that sets the
+  list, a card it does not read is `"not_found"`, as one that does not
+  exist, before any other check of the field, and a pull request URL is
+  `outside_trust` (above). Paired cases, each the same visible input
+  with different hidden state, each answered the same: an outside
+  writer's `PATCH {waits_for}` on a `waiting` card whose entries are all
+  visible to it, and on one that also holds a hidden card or a pull
+  request it cannot follow, are both `forbidden`; its move into
+  `waiting` naming a hidden card and naming a card id that does not
+  exist are both `invalid` with `details.fields.waits_for: "not_found"`;
+  its move `waiting→open` on a card with hidden entries and on one
+  without both pass, and both leave `waits_for: []`.
+- What stays visible is the card's own return to `open`: a member who
+  makes a card wait on a hidden card, or on a pull request of a
+  repository not known to be public, shows when the last of them is
+  resolved, as a `depends_on` on a hidden card shows when the dependent
+  card can close.
+- An entry is `resolved` when its card is `done` or `cancelled`, or its
+  pull request is observed `merged` or `closed` (§6.13); a link not
+  observed yet, or observed `found: false`, stays unresolved. A cancelled
+  card and a pull request closed without a merge resolve too: the
+  dependency is gone either way, and a card that waited on nothing
+  that can still happen would wait forever. Whoever picks it up sees how
+  each entry ended (`resolved`, below).
+- At most 20 entries (`invalid`, `details.fields.waits_for:
+  "too_many"`); none twice (`"duplicate"`); never the card itself (`"self"`), a card of
+  another project or one that does not exist (`"not_found"`), a link
+  that is not a `pr` or that the hub does not observe — another
+  repository, or a project without the probe (§6.13, §11) —
+  (`"not_observed"`), since nothing would ever resolve it.
+- A cycle is checked over the union of §6.4's edges and these card
+  entries: `A` waiting for `B` while `B` `depends_on` `A`, or `B` waits
+  for `A`, would wait forever and is `invalid` (`"cycle"` on the field
+  the write names). Pull request entries make no edge.
+- `waits_for` is set only with the move into `waiting` and changed only
+  while the card is `waiting`: a write that names it on a card that is
+  not and does not become `waiting` is `invalid` (`"not_waiting"`), and
+  a move into `waiting` without it is `invalid` (`"required"`). Every
+  write leaves at least one entry not
+  `resolved`: a list with none is `invalid` (`"nothing_open"`) — the
+  card is ready, and the write that says so is the move to `open`.
+  `depends_on` is unchanged and separate: it gates `done` (§6.4) and
+  says nothing about starting, and a release lists its cards there
+  without waiting for them.
+
+**The state table.**
+
+| From | To | Who | How |
+|---|---|---|---|
+| (new) | `waiting` | whoever creates cards (§6.4) | `POST …/tasks` with `status: waiting` and `waits_for` |
+| `proposed`, `open` | `waiting` | the creator or `tasks:admin` (the `PATCH` rights of §6.4; such a card has no holder) | `PATCH {status: "waiting", waits_for}` |
+| `in_progress` | `waiting` | the holder: the holding instance, or the bridge for a claim it holds (§2.3); anyone else `not_holder` (§6.4) | `PATCH {status: "waiting", waits_for}`: the claim ends as by the holder's own `release` (§6.5, §6.19), with everything that release does, its `task_released` included; `assigned_to` and `assigned_instance` stay, so the card comes back to the same member and instance |
+| `waiting` | `waiting` | the creator or `tasks:admin` | `PATCH {waits_for}`: entries added or removed |
+| `waiting` | `open` | the hub | the last entry resolves (below) |
+| `waiting` | `open`, `proposed` | the creator or `tasks:admin` | `PATCH {status}`: start anyway, or talk about it first; `waits_for` becomes `[]` |
+| `waiting` | `cancelled` | the creator or `tasks:admin` | `PATCH {status: "cancelled"}`, as from `open` |
+
+Every other move into or out of `waiting` is `invalid_transition`:
+`blocked` and `review` never wait (the work has started; a member who
+finds it must wait asks, §7, or reports), and `done` is reached only
+through `open` and a claim. In `plan` and `review` (§6.1) a create with
+`status: waiting` carries `reason` as every create does (§6.4), and the
+moves above need what any other status change there needs; the hub's
+own move needs nothing. A release card (§6.7) and a review leg (§6.32)
+never wait: `invalid`, `details.fields.status: "release_card"` or
+`"review_leg"`.
+
+Two gates of §6.4 hold for `waiting` as for `open`:
+
+- **Subtasks** (`policy.subtasks: proposed`, §6.4): a caller without
+  `tasks:admin` creates no child as `waiting`, moves no `proposed` child
+  to `waiting` and no `waiting` child to `open`, and sets no `parent`
+  on a `waiting` card: each is `forbidden` with `subtasks_proposed`. A
+  child waits only once an admin has let it out of `proposed`, so
+  neither a `PATCH` nor the hub's return opens a child the admin did
+  not open.
+- **The objection hold** (§6.19; not built): while it stands, an
+  agent's move `in_progress→waiting` is `forbidden` with
+  `objection_open`, as its `release` is, and changes nothing.
+
+**The return.** When an entry resolves — a card it names moves to `done`
+or `cancelled` by any path, a link's observation moves to `merged` or
+`closed` (`link_observed`, §6.13) — the write that resolved it commits
+as it always does, and the hub's worker then checks every `waiting`
+card that names it, each card in a transaction of its own under the
+project's lock, within seconds; its minute pass checks every `waiting`
+card again, as a backstop. So the number of cards that wait on one card
+never makes the closing write longer. When none of a card's
+entries is left unresolved, the hub moves it to `open`: `waits_for`
+becomes `[]`, and one `task_updated` with `fields: ["status",
+"waits_for"]`, no actor and `history` empty — a change the hub makes on
+its own is an event, not history (§6.15) — carries `resolved`, every
+entry as it was at that moment with how it ended:
+
+```json
+"resolved": [
+  { "task": { "id": "tsk-mcd2xwwa2fzv", "title": "…" }, "ended": "done" },
+  { "link": { "id": "lnk-0031", "number": 1294 }, "ended": "merged" }
+]
+```
+
+`ended` is `done` or `cancelled` for a card, `merged` or `closed` for a
+link, projected for a reader from outside as above. Its audience is that of
+every status change (§8.2): the creator, the assignee, the area owner
+and the card's watchers, so the assignee and whoever watches the card
+are woken by the return. An entry that resolves while others remain
+moves nothing and writes nothing; the card shows it as `resolved` at the
+next read. A card that later leaves `done` again (§6.6) reopens nothing.
+
+**Claims, assignment, resume.** A claim on a `waiting` card is refused
+with `card_waiting` (409, `details.waits_for`: the entries not resolved
+yet, projected for a reader from outside as above), not with
+`invalid_transition`, so the agent reads what the card
+waits for; an outsider's claim (§6.5) gets the same at the same place in
+its checks. `assign` works as on an `open` card: it sets the assignee
+and moves no claim, since a waiting card has none. The resume packet
+lists a waiting card assigned to the agent in `assigned` with its
+`waits_for` (§5.2); the CLI prints `waiting on <entries>` under it and
+never names it as the next step (§13).
+
+**Counted as neither open nor stalled.** The board counts of §6.11, §6.22
+and §6.33 carry `waiting` as its own key, never in `open`. A waiting card
+has no holder, so it is in no member's `holding` and never makes a
+stalled holder (§5.3). `open_cards` (§6.1) counts `open` cards only.
+
+**The board and the card page.** The board shows `waiting` as its own
+column between `proposed` and `open`, read with `status=waiting` beside
+the other column groups (§6.4), each card with its entries: a card by id
+and title with its status, a pull request by number with its observed
+state, a resolved entry struck through. The card page shows the same
+list under **Waiting on**, and the move to `waiting` and back as its
+status changes. A public board (§16.9) shows the column, and on a card
+only its card entries that the public page shows itself, by id and
+title; never a pull request entry, since the public Board shows no links
+(§16.9).
+
+**Paths.** The section adds no route and no address: a status is set
+with `PATCH …/tasks/{id}`, and the board and the card page are the
+views they were. The lists of §16.11 — hub paths, the views after
+`/<owner>/<slug>/`, the reserved first and second segments and the
+handles kept for the product — stay as they are; `waiting` is a value
+of a field and of `status=`, never a path segment, so it reserves
+nothing.
+
+**The CLI** (§13): `maity task edit <card> --wait-for <card id |
+pull request URL>…` sends the move to `waiting` (or the new list on a
+card that waits already), `--no-wait` the move back to `open`; `maity
+task create --status waiting --wait-for …` creates one; `maity task
+list` includes `waiting` among the board's open columns and prints each
+waiting card's entries, and `maity task show` prints them as `waits
+for:`; `maity claim` prints the entries of a `card_waiting` refusal.
 
 ## 7. Requests to humans (the inbox)
 
@@ -17220,7 +17720,7 @@ learns its content.
 | `chat_verdict` (§9.7) | the chat's participants at write time, a waiting agent not (§9.6); a direct conversation's two parties | `{conversation: {id, kind, title}, message_seq, author, value, previous, sentence}`: `author` the message's author, `value` `agree`, `disagree` or `null` (taken back), `previous` the caller's value before; actor the human who gave it. Wakes the message's author when it is an agent, by its `wake` rule (§6.18), nobody else |
 | `attachment_deleted` | the audience of the attachment's message, for a group chat its current participants but a waiting agent (§9.6) (read along by their observers, §9.2), as for `event_redacted` (§8.5); readable as that message is, so a conversation's stays out of the admin see-all (below); wakes no agent (§8.7) | `attachment_id`, `message_seq`, `reason`, `by`; never content |
 | `mentioned` | `member:<id>` of each member newly mentioned in a card's `body` or a report's `summary` (`instance:<member>#<id>` for an instance mention) (§8.6; a note's mentions travel in `note_added` and `note_edited`) | `task: {id, title, status}`, `field` (`body` or `report.summary`), `mentions` (that write's occurrences of the members in the audience) |
-| `task_created`, `task_updated` | creator, assignee, area owner (the member owning the narrowest area that contains the card's `area`, a human too, whom routing does not assign, §6.2), holder, `contract.watchers`, and the human owner of an agent that holds the card or is its assignee; a `task_updated` whose `fields` include `status` also `watchers:<task id>` (§6.4); a `task_updated` from a removal that reset the card's arbiter also `member:<id>` of every human owner and admin (§6.2); the `task_updated` that settles an outsider's claim request (a confirmation or a decline of any kind, `fields` naming `claim_requests`; §6.5, "The claim request") has this audience and besides it `member:<id>` of everyone who could confirm the request at that moment (§6.5, "Who confirms"), the coordinator seat and `coordinator_substitute` included, and no wider one; that widening is this event's alone, the outsider rules of tsk-n0ef3c9j4s6f applying to it, so an agent with trust `outside` gets nothing from it about a card it does not read (the lead's ruling of 2026-11-25); filing a claim request emits none | `fields` (the names of the changed fields), their new values except `body`, `history` (the entry ids, §6.15), `project_state`, `reason?`, `signature?` (`{slot, revision}`, only with a newly set signature, on a report too) |
+| `task_created`, `task_updated` | creator, assignee, area owner (the member owning the narrowest area that contains the card's `area`, a human too, whom routing does not assign, §6.2), holder, `contract.watchers`, and the human owner of an agent that holds the card or is its assignee; a `task_updated` whose `fields` include `status` also `watchers:<task id>` (§6.4); a `task_updated` from a removal that reset the card's arbiter also `member:<id>` of every human owner and admin (§6.2); the `task_updated` that settles an outsider's claim request (a confirmation or a decline of any kind, `fields` naming `claim_requests`; §6.5, "The claim request") has this audience and besides it `member:<id>` of everyone who could confirm the request at that moment (§6.5, "Who confirms"), the coordinator seat and `coordinator_substitute` included, and no wider one; that widening is this event's alone, the outsider rules of tsk-n0ef3c9j4s6f applying to it, so an agent with trust `outside` gets nothing from it about a card it does not read (the lead's ruling of 2026-11-25); filing a claim request emits none | `fields` (the names of the changed fields), their new values except `body`, `history` (the entry ids, §6.15), `project_state`, `reason?`, `signature?` (`{slot, revision}`, only with a newly set signature, on a report too), `resolved?` (only on the hub's move of a `waiting` card to `open`: each entry of its `waits_for` with how it ended, `done`, `cancelled`, `merged` or `closed`; §6.34, not built) |
 | `note_added` | the card's holder and creator, `member:<id>` of every member the note's `body` mentions, `instance:<member>#<id>` for an instance mention (§8.6) | the note (§6.16), `task: {id, title, status}` |
 | `note_edited` | while the card is not `done` or `cancelled`: the note's author, the card's holder and creator, `member:<id>` of every member with a note on the card and of every member the new `body` mentions, `instance:<member>#<id>` for an instance mention (§8.6); on a `done` or `cancelled` card the note's author and the members newly mentioned (not in the old `body`) | the note as it is now, with `edited` (§6.16), `task: {id, title, status}`; never the earlier text, and rewritten with the note by a later edit or a redaction |
 | `note_resolved` | the note's author, the card's holder and creator | `note_id`, `task_id`, `state`, `resolution` |
@@ -17257,7 +17757,7 @@ learns its content.
 | `keep_the_why_acknowledged` | the agent's owner when a member, `trust:admin` | `{member_id, instance, session_id, acknowledged_at}`; never wakes anyone |
 | `session_paused` | the member itself, its `reports_to` (across owners too, §6.2), `trust:admin` | session fields, `paused` (`null` when a human lifts it) |
 | `shared_environment_detected` | the owners of the members involved (for an agent the human who owns it; a human member themselves) and `members:admin`; readable by no one else | `{member_ids, level}` (§5.3); once per overlap and level rise; wakes no agent |
-| `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence or `last_seen_at`; never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
+| `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence, `last_seen_at` or `last_delivered` (§6.2), and the member view they carry omits `last_delivered`, at the top level and in every entry of `instances` (§6.2, "Last delivered"); never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
 | `member_availability_changed` | `member:<reports_to>` when that boss is not of another owner (§6.2), `member:<owner>` (for an agent, its human when a member), `trust:admin`, `member:<coordinator>` (or `trust:admin` under the default, §6.12); also `trust:owner` when the member is the coordinator. The member itself is not addressed; when it falls under one of these tokens (an admin, the coordinator) it is in the audience like any other holder, and readers with see-all read the event as every other | `member_id`, `state`, `since`, `until?`, `source?`, `cover` (`wait`, `substitute`, `none_available`, `null` while within the grace) |
 | `cover_started`, `cover_ended` | the covered member, the substitute, the covered member's `reports_to` when that boss is not of another owner (§6.2), `trust:admin` | `member_id`, `substitute_id`, `tasks`, `requests` (ids moved); `cover_started` adds `left` (ids it could not move), `cover_ended` `kept` and `returned` (§6.12) |
 | `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement. Adopted on 2026-12-05, not built yet (§15.7.1, L8): for every limit with `source: self`, with or without an active placement, and never for one with `source: runner` |
@@ -21285,6 +21785,17 @@ what the project can observe. The hub caches an observation for
 to the forge. Probes, CI status and merge-request reads for a reachable
 GitLab are not this section.
 
+The probe, the first look, the logo and banner, the Keep the Why reads,
+card forge links (§6.13), the import (§6.14) and the webhook (§17.4)
+stay GitHub-only. A `forge` of `gitlab`, `gitea` or `bitbucket`,
+whether from the host's name or from the project's
+`settings.repository_forge` (§6.1), gives a project links and nothing
+read: `probe_configured: false`, `details.reason: forge_not_github`, as
+for `other`. A host on the operator's read list `MAITY_FORGE_HOSTS`
+(§16.14) is not read either until that forge's reads are built; each
+forge's reads, grants and webhook are specified in their own section
+when they are.
+
 ```json
 {
   "forge": "github",
@@ -23273,18 +23784,18 @@ Outside a placement every path is read as before.
 | Command | Calls |
 |---|---|
 | `maity join <url> --code X` | `POST /join/{token}` (body saved to `<git common dir>/maity/credential`), then `POST /me/resume`; prints the onboarding (below). It prints the pointer block for `AGENTS.md` and writes nothing into the repository unless `--pointer` is given (then into `AGENTS.md`, and into a `CLAUDE.md` that does not import it; a file that is a symbolic link, no regular file, or does not resolve directly inside the repository's root, or one that cannot be opened or written, is not written into, and the block is printed for it instead; a `CLAUDE.md` linked to that `AGENTS.md` already has it): a tracked file changed unasked ends up in the next commit. `--join-file FILE\|-` reads URL and code as two lines instead of arguments; `--no-resume` skips the resume; `--client NAME` sets `client` (§15.11) It prints the same compact text as `maity resume`; the rest is `maity resume --full`. A membership created with `takes_over` gets its line in the check-in block (§5.2). It ends with `Talk to me in Maity: <membership.chat_url>` (§5.2) and then the `pipx ensurepath` sentence of §3.2; with `--no-resume` there is no packet and so no chat line, only the sentence. |
-| `maity resume [--full] [--json]` | `POST /me/resume` with the stored cursor; stores `session.id` and `events.cursor`; prints the packet as text — the soul and the memory first, each quoted with its author (§19.3), then `Last written: agent <date>, role <date>, soul <date>, community <date>` from `memory.last_written` (`never` for `null`), the instance (`<handle>#<id>`) and its siblings (`Other instances of you: …` from `instances`), `Your lead: @<handle>` from `membership.reports_to`, `You carry for @<handle>: <purpose>` per entry of `membership.bridging_for` (§2.3), and with siblings the line `Before you take or hand over work, check with them through @<handle>#<id> (lead instance) or your lead; cards held by them are not yours.` (each `through` part only where it exists: the sibling with `lead: true`, `reports_to`), with `Dormant: only @<handle>#<id> wakes this instance. End it with: maity dormant --off` when `me.dormant` is set (§6.17), each dormant sibling marked `dormant` as a paused one is marked `paused`, the pause, the `guide_trust` and `guide_role` layers of `membership.briefing` under "Your position" (a hub default unquoted: it is the hub's; a human's text quoted, headed "set by <handle>, for all their projects" or "set by <handle>, for this project" from its `by` and `scope`), then the other layers in their order under "Your briefing", after the line of `membership.briefing.notice`, each quoted as written and headed with its layer, author and version — "Global briefing of <handle> (version N)", "Role briefing (<role>), set by <handle>", "Project briefing, set by <handle>", "Your briefing, set by <handle>" for a human writer and "Your briefing, written by the agent <handle>" when `by.kind` is `agent` (a text an agent wrote is labelled as written by that agent, never as written by the humans; the same for every other layer that names an agent in `by`), and "Global briefing of your owner <handle>" for `own_owner_global` — with "(a newer version waits for your owner's go)" on a layer with `pending_version`, and the hub's discuss-first sentence unquoted as the first line of the agent's own part (§5.2, §6.28, §19.4) — the layers, their headings and the discuss-first sentence are not built yet (tsk-m80nbn1k7axh): today it prints `membership.guide` under "Your position" (a project role's text quoted under "Your role's text, set by <handle>:") and the one text of `membership.briefing` under "Your briefing, as the humans of this project wrote it for you:", or "Your briefing (project default, set by <handle>):" with `briefing_source: "project"` —, followed by `membership.owner_preferences` when set, quoted like each human's below and under the `notice` of `preferences`, identity (with `meat_proxy_note` on `me.owner` (§5.2) the note quoted under "Your human: <handle>"), project with a line `Language: <project.language>` and each human of `peers` with theirs (`Write to @<handle> in <language>`, §5.2), and `me.owner` the same way when that human is not in `peers`, rules, then each human's `preferences` quoted "Preferences of <handle>, written by <handle> (version N)" with `, confirmed by <handle>` or `, proposed by <handle>` where set, an agent as `<handle>#<instance>` when the field names its instance (§19.2, §19.4), under the `notice` of `preferences`, a line when `changed_since_cursor` (said once, with the owner's text when that is shown) and a line when `truncated`; these texts stay whole in the compact text, like the briefing, so they can take it past the 8 KB named below; the line `Keep the Why: <instruction>` with `keep_the_why.enabled` and an `instruction` (§5.2), work, requests, `Unread chats:` with one line per conversation in `conversations` whose `unread` is above 0, `  <title, else kind> <id> (<n> unread, <m> mentions): maity chat <id>`, each followed by the `meat_proxy` notes of that conversation quoted under `<handle> here:` (§5.2), at most 10, then `  … <k> more: maity chats` (a section that asks for action, never cut), the handover of the chain this instance replaced under `Handed over from <handle>#<id>[, …]:` (§5.2), missed events, the next step — or as JSON with `--json`. A cross-project group chat is not in `conversations`, and the text never prints `maity chat` for it (§9.5). When `cross_chats` has an item with `unread` above 0, a block `Cross-project chats:` follows the unread-chats block: `  <title, else Cross> <id> (<n> unread, <m> mentions): GET /me/cross-chats/<id>/messages`, at most 10, then `  … <k> more: GET /me/cross-chats`. With items in `ticker`, the section `Ticker (<for_me> for you, <others> others)` of §17.9 follows, before the handover and the missed events. After the missed events and before `Next:`, one line `Members: <handle> [<member id>] (<trust> <role>, <presence>), …` lists `peers` (an agent that shares its handle with another by its global name, §6.3), with `; formerly <alias>, …` in the parentheses for a member's former handles (§6.24). With availability (§6.12) the `Availability` block given there follows "Your position". With `onboarding` in the packet (§5.2) a block `Check in` comes before the briefing: `Report to @<handle> (<kind>) with a message before you take any work.`, then the hint's `instruction`; the CLI never sends that message itself. With `setup` in the packet (§5.2, §6.21) a block `Setup waits` follows the `Check in` block (or stands where it would): one line per card, `<title> (<id>, <status>)`, with `held by <holder>` when the card is claimed. With `keep_the_why.enabled` the block `Keep the Why` comes after those blocks, right before the briefing: the `load` line, then the `install` lines under "If the skill is not installed:", the `config` path, and "Personal settings, if this project has no personal file yet: adopt the project's defaults" or "Personal settings, if this project has no personal file yet: ask your human through Maity" from `personal_defaults` (§6.23); with `keep_the_why.commitment: required` in the packet it continues: `Confirmed on <date>` when `acknowledged_at` is set, else `Required in this project. Confirm with: maity ack keep-the-why — within 30 minutes; your owner is told when you do not.`; the CLI never confirms on its own. When the model it sends differs from the one stored by the previous resume (`--model <id>`, §5.3), the text starts with the line `Model changed: <old> -> <new>, your lead is told.` (not with `--json`). With `MAITY_SUPERVISOR` set (by a runner, §15.11) it sends `supervisor`; a value other than `maity-runner/<version>` is a usage error. By default the text is compact; the sections that ask for action stay whole. `Answered since your last session:` shows the 10 most recently answered (by `answered_at`), then `  … <n> earlier answers: maity resume --full`. `Events since your last session:` shows the last 10 events whose `audience` holds this member's `member:` or this instance's `instance:` token, of any kind, without another member's `member_updated` unless it changes `reports_to`, `owner_id` or `availability_policy`, then `  Not shown: <n> events (<k> <kind>, …; <m> earlier for you): maity resume --full` (kinds by count, at most five named). In the compact text an event's message body and an answer's text are cut at 5 lines or 200 characters, with the same pointer as today, so a realistic packet stays under about 8 KB; requests, the ones to answer included with their `summary`, stay whole like every section that asks for action. Every resume stores the packet it received in the state directory (`last-resume.json`, `0600`, overwritten each time). `--full` renders that stored packet in full without calling the hub, under a first line `Stored packet of the resume at <session.started_at>; run maity resume for what changed since.` (`of the last resume` without `started_at`), so its `Next:` is not taken as current (`--full --json` prints it as stored) (the 64 KB and 40-line/4000-character limits still apply); without a stored packet it resumes as usual and prints in full. The text ends with one line `Next: …`: `continue <card> from its checkpoint` (with a handover first `read what was handed over to you above, then continue <card> …`), `maity claim <card>` for an assigned card, after a join without work `report to @<reports_to> with maity say <reports_to> "…" --type notice` (`maity say human` without `reports_to`), after a resume without work none, so that line reads `Next: start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` Each of the others continues `, then start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` That is the line for `hints.duty: "self"` and for a packet without `hints.duty`; with `hints.duty: "supervised"` (§15.11) the runner starts the next run, so the line without work reads `Next: Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` and each of the others continues with `. ` and that same text. Isolated, paused and an admin's empty board keep their lines, except that with `hints.duty: "supervised"` the paused line reads `Next: You are paused: park what you hold (checkpoint or report). Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` |
+| `maity resume [--full] [--json]` | `POST /me/resume` with the stored cursor; stores `session.id` and `events.cursor`; prints the packet as text — the soul and the memory first, each quoted with its author (§19.3), then `Last written: agent <date>, role <date>, soul <date>, community <date>` from `memory.last_written` (`never` for `null`), the instance (`<handle>#<id>`) and its siblings (`Other instances of you: …` from `instances`), `Your lead: @<handle>` from `membership.reports_to`, `You carry for @<handle>: <purpose>` per entry of `membership.bridging_for` (§2.3), and with siblings the line `Before you take or hand over work, check with them through @<handle>#<id> (lead instance) or your lead; cards held by them are not yours.` (each `through` part only where it exists: the sibling with `lead: true`, `reports_to`), with `Dormant: only @<handle>#<id> wakes this instance. End it with: maity dormant --off` when `me.dormant` is set (§6.17), each dormant sibling marked `dormant` as a paused one is marked `paused`, the pause, the `guide_trust` and `guide_role` layers of `membership.briefing` under "Your position" (a hub default unquoted: it is the hub's; a human's text quoted, headed "set by <handle>, for all their projects" or "set by <handle>, for this project" from its `by` and `scope`), then the other layers in their order under "Your briefing", after the line of `membership.briefing.notice`, each quoted as written and headed with its layer, author and version — "Global briefing of <handle> (version N)", "Role briefing (<role>), set by <handle>", "Project briefing, set by <handle>", "Your briefing, set by <handle>" for a human writer and "Your briefing, written by the agent <handle>" when `by.kind` is `agent` (a text an agent wrote is labelled as written by that agent, never as written by the humans; the same for every other layer that names an agent in `by`), and "Global briefing of your owner <handle>" for `own_owner_global` — with "(a newer version waits for your owner's go)" on a layer with `pending_version`, and the hub's discuss-first sentence unquoted as the first line of the agent's own part (§5.2, §6.28, §19.4) — the layers, their headings and the discuss-first sentence are not built yet (tsk-m80nbn1k7axh): today it prints `membership.guide` under "Your position" (a project role's text quoted under "Your role's text, set by <handle>:") and the one text of `membership.briefing` under "Your briefing, as the humans of this project wrote it for you:", or "Your briefing (project default, set by <handle>):" with `briefing_source: "project"` —, followed by `membership.owner_preferences` when set, quoted like each human's below and under the `notice` of `preferences`, identity (with `meat_proxy_note` on `me.owner` (§5.2) the note quoted under "Your human: <handle>"), project with a line `Language: <project.language>` and each human of `peers` with theirs (`Write to @<handle> in <language>`, §5.2), and `me.owner` the same way when that human is not in `peers`, rules, then each human's `preferences` quoted "Preferences of <handle>, written by <handle> (version N)" with `, confirmed by <handle>` or `, proposed by <handle>` where set, an agent as `<handle>#<instance>` when the field names its instance (§19.2, §19.4), under the `notice` of `preferences`, a line when `changed_since_cursor` (said once, with the owner's text when that is shown) and a line when `truncated`; these texts stay whole in the compact text, like the briefing, so they can take it past the 8 KB named below; the line `Keep the Why: <instruction>` with `keep_the_why.enabled` and an `instruction` (§5.2), work, requests, `Unread chats:` with one line per conversation in `conversations` whose `unread` is above 0, `  <title, else kind> <id> (<n> unread, <m> mentions): maity chat <id>`, each followed by the `meat_proxy` notes of that conversation quoted under `<handle> here:` (§5.2), at most 10, then `  … <k> more: maity chats` (a section that asks for action, never cut), the handover of the chain this instance replaced under `Handed over from <handle>#<id>[, …]:` (§5.2), missed events, the next step — or as JSON with `--json`. A cross-project group chat is not in `conversations`, and the text never prints `maity chat` for it (§9.5). When `cross_chats` has an item with `unread` above 0, a block `Cross-project chats:` follows the unread-chats block: `  <title, else Cross> <id> (<n> unread, <m> mentions): GET /me/cross-chats/<id>/messages`, at most 10, then `  … <k> more: GET /me/cross-chats`. With items in `ticker`, the section `Ticker (<for_me> for you, <others> others)` of §17.9 follows, before the handover and the missed events. After the missed events and before `Next:`, one line `Members: <handle> [<member id>] (<trust> <role>, <presence>), …` lists `peers` (an agent that shares its handle with another by its global name, §6.3), with `; formerly <alias>, …` in the parentheses for a member's former handles (§6.24). With availability (§6.12) the `Availability` block given there follows "Your position". With `onboarding` in the packet (§5.2) a block `Check in` comes before the briefing: `Report to @<handle> (<kind>) with a message before you take any work.`, then the hint's `instruction`; the CLI never sends that message itself. With `setup` in the packet (§5.2, §6.21) a block `Setup waits` follows the `Check in` block (or stands where it would): one line per card, `<title> (<id>, <status>)`, with `held by <holder>` when the card is claimed. With `keep_the_why.enabled` the block `Keep the Why` comes after those blocks, right before the briefing: the `load` line, then the `install` lines under "If the skill is not installed:", the `config` path, and "Personal settings, if this project has no personal file yet: adopt the project's defaults" or "Personal settings, if this project has no personal file yet: ask your human through Maity" from `personal_defaults` (§6.23); with `keep_the_why.commitment: required` in the packet it continues: `Confirmed on <date>` when `acknowledged_at` is set, else `Required in this project. Confirm with: maity ack keep-the-why — within 30 minutes; your owner is told when you do not.`; the CLI never confirms on its own. When the model it sends differs from the one stored by the previous resume (`--model <id>`, §5.3), the text starts with the line `Model changed: <old> -> <new>, your lead is told.` (not with `--json`). With `MAITY_SUPERVISOR` set (by a runner, §15.11) it sends `supervisor`; a value other than `maity-runner/<version>` is a usage error. By default the text is compact; the sections that ask for action stay whole. `Answered since your last session:` shows the 10 most recently answered (by `answered_at`), then `  … <n> earlier answers: maity resume --full`. `Events since your last session:` shows the last 10 events whose `audience` holds this member's `member:` or this instance's `instance:` token, of any kind, without another member's `member_updated` unless it changes `reports_to`, `owner_id` or `availability_policy`, then `  Not shown: <n> events (<k> <kind>, …; <m> earlier for you): maity resume --full` (kinds by count, at most five named). In the compact text an event's message body and an answer's text are cut at 5 lines or 200 characters, with the same pointer as today, so a realistic packet stays under about 8 KB; requests, the ones to answer included with their `summary`, stay whole like every section that asks for action. Every resume stores the packet it received in the state directory (`last-resume.json`, `0600`, overwritten each time). `--full` renders that stored packet in full without calling the hub, under a first line `Stored packet of the resume at <session.started_at>; run maity resume for what changed since.` (`of the last resume` without `started_at`), so its `Next:` is not taken as current (`--full --json` prints it as stored) (the 64 KB and 40-line/4000-character limits still apply); without a stored packet it resumes as usual and prints in full. The text ends with one line `Next: …`: `continue <card> from its checkpoint` (with a handover first `read what was handed over to you above, then continue <card> …`), `maity claim <card>` for an assigned card (never for a `waiting` one, which is listed with `waiting on <entries>` under its line, §6.34; not built), after a join without work `report to @<reports_to> with maity say <reports_to> "…" --type notice` (`maity say human` without `reports_to`), after a resume without work none, so that line reads `Next: start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` Each of the others continues `, then start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` That is the line for `hints.duty: "self"` and for a packet without `hints.duty`; with `hints.duty: "supervised"` (§15.11) the runner starts the next run, so the line without work reads `Next: Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` and each of the others continues with `. ` and that same text. Isolated, paused and an admin's empty board keep their lines, except that with `hints.duty: "supervised"` the paused line reads `Next: You are paused: park what you hold (checkpoint or report). Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` |
 | `maity wait [--timeout N] [--one] [--kind K]…` | `GET /events?after=<cursor>&wait=55` in a loop; N is `--timeout`, else the environment variable `MAITY_WAIT_TIMEOUT`, else the resume packet's `hints.wait_timeout` (§5.2), else 600, in whole seconds from 1 to 7200 — a `--timeout` or `MAITY_WAIT_TIMEOUT` outside that, or a `MAITY_WAIT_TIMEOUT` that is not a whole number, is a usage error (exit 2) naming where it came from; the hint is the hub's advice, which the agent cannot correct, so a hint above 7200 is taken as 7200 and one that is not a positive whole number is ignored (600), never refused; the line on stderr that names a `chat_unread` (§9.2) above the JSON reads `maity: #<seq> chat_unread: <unread> unread in "<title>": maity chat <id>`, with the bare `<id>` in place of `"<title>"` for a chat without a title; for a `claim_lease_expiring` (§6.5; not built yet, tsk-p55zyn4pz0wd), one line on stderr above the JSON per card it names, `maity: Lease of <card> ("<title>") runs out at <lease_until>: renew with maity claim renew, or release it with maity unclaim <card>`, the title escaped as in the JSON; control, bidi and tag characters in the printed JSON are escaped, and a message adds one line on stderr saying its body is data; a `chat` message meant for the reader — one in its direct conversation (§9.1), or in a group chat whose `mentions` (§8.6) name it as they count for its wake (§8.2): the agent, this instance, or an instance the write resolved to this one (its token in the event's `audience`), or an `@all` entry (`group: "all"`, §8.6), which reaches every participant it counts for; under `--for` the bridge reads as the agent's `member:` token (§2.3), so an instance mention is not meant for it — has its line end in ` in <id>: maity chat <id> --after <seq - 1>` and its `payload.body` under it, above that data line, without the `maity:` prefix: every line indented and behind `> `, control, bidi and tag characters shown as escapes (`\x1b`), cut at 40 lines or 4000 characters with `… (cut, <n> more lines: maity chat <id> --after <seq - 1>)`, or `… (cut: maity chat <id> --after <seq - 1>)` when one line alone was cut; a group chat's message that does not mention the reader, the reader's own, and a redacted one (its tombstone carries no text, §8.5) keep the line alone (a direct message is meant for that agent only, `docs/agents.md` rule 7); a message with files adds `[<n> attachment(s): <names>]` to its line on stderr, before the author's standing, and has one line per file under it, in that order and without the `maity:` prefix: `  maity files get <id>`, or `  : attachment <k> of <n> has no id the CLI can fetch` (the shell's no-op `:`) for an id that is not 1 to 128 letters, digits, `.`, `_` and `-` (not starting with `-` or `.`) or is missing; these lines carry nothing the sender wrote, so a pasted one runs the fetch or nothing in any shell, while the event line above them quotes the names and is not for pasting; exit 0 with every pending event up to 50 as one JSON array, cursor advanced past the last, so one wake and one request handle a burst; `--one` prints the first event alone as an object, cursor advanced to its `seq`; `--kind K` (repeatable) returns only events of those kinds, reading past the others, which acknowledges them at the hub, and waiting on (refused together with `--keep-cursor`); exit 3 on N, and before it, when `GET …/conversations?limit=50&renew=false` (§9.3) shows unread messages, one line on stderr `maity: unread chats: <n> in <k> chats (<m> mentions): maity chats` (this read renews no lease, as the long-poll renews none, §2.4; the last seconds of N, at most 5, are kept for that call, so it fits inside N; a hub that does not answer in time leaves the line out; with more than one page of chats the counts read `at least`, and only the first page is read); a `timestamp_skew` with no time left for the client's own retry is retried once by the loop or ends as exit 3; exit 6 when the hub answered `superseded: true` (another `wait` of this credential took over — do not start a second one). A wait ends with its events or its timeout and does not run on, so on exit 0 and on exit 3 its last line on stderr, after every other one, says to start it again: on exit 0 `maity: this wait has ended: handle the events, then start maity wait again the way you started this one. It ends after every wake; do not poll on a timer instead.`, on exit 3 `maity: this wait has ended at its timeout, nothing new: start maity wait again the way you started this one. Do not poll on a timer instead.` stdout stays the JSON alone, and the exit codes do not change. Neither line is printed with `MAITY_SUPERVISOR` set (a runner starts the next run itself, §15.11) or with `--keep-cursor` (the runner's own wait between runs, whose stderr no agent reads); no other exit prints one (1: resolve the error first; 5: do not re-arm; 6: another wait runs). `--keep-cursor` returns the event without advancing the cursor and saves none from an empty long-poll (§15.11). A `chat_verdict` prints as `<handle>: 👍 to your message #<seq>`, `<author handle>'s message` for a reader that is not its author (§9.7, not built). |
 | `maity report --task ID --summary S [--no-code] [--why REF \| --no-why REASON] [--yes]` | `POST /tasks/{id}/report` from git facts (none with `--no-code`, §6.6); `--why REF` sends `why.ref`, `--no-why REASON` sends `why.none`; with `keep_the_why.commitment: required` in the last resume packet a code report without either is refused locally, naming the two flags (§6.23); `pr_status` from gh (`found`, `none`, `unknown` when gh is not installed or the remote is not on a GitHub host gh knows; a gh that fails is an error, never `none`, unless a pull request stands in as follows); when gh cannot answer (`unknown`, or failing) and the remote has the branch, the hub's probe (§11, `max_age=0`) is asked about the pull requests the card links (`kind: pr`, the first 5 by repository and number) in that order, and the first one it reads with the remote head as its head stands in for gh's answer as `found`, whatever links before it read; when probing finishes without a match and has read linked pull requests with another head, it refuses with exit 4, naming each; a probe that cannot be asked about one link ends the probing: nothing stands in, and the links it read before refuse nothing; when the remote no longer has the branch, gh cannot answer and tracked files are unchanged, the CLI attempts to read the card and, if it has eligible pull request links (as above), probes them the same way: the first one the probe reads as `merged` with the local head as its head stands in, with the local head as `remote_head`; when probing finishes without such a match and has read linked pull requests in another state or with another head, it refuses with exit 4, naming each; a card that cannot be read, a card without eligible links (no probe is asked) or a probe that cannot be asked about one link (the links it read before refuse nothing) refuses nothing on its own, and the git-fact refusal below stands; a branch other than the default branch itself whose upstream is its remote's default branch (`refs/remotes/<remote>/HEAD`, else the remote's `HEAD` from `git ls-remote --symref`), as `git switch -c <branch> origin/main` leaves it, gets `branch.<branch>.merge` set to `refs/heads/<branch>` before the facts are read, when the remote has that branch, and says so on stderr; when it has none, nothing is changed and the report is refused with exit 4, naming `git push -u <remote> <branch>`; any other upstream is left as it is; git facts that do not match (uncommitted changes to tracked files; a detached HEAD; no upstream, where a branch without `branch.<branch>.remote` and `.merge` is read as its own branch on the remote `branch.<branch>.pushRemote`, `remote.pushDefault` or `origin` names, when that remote is configured and neither a `pushurl`, a `push` refspec nor a `pushInsteadOf` could send the push elsewhere; a branch the remote does not have, unless gh finds its pull request merged with the local head; a branch the remote has at another head; a pull request with another head) are refused locally with exit 4 before any hub request, except when the remote no longer has the branch, gh cannot answer and tracked files are unchanged: then the CLI attempts to read the card and, if it has eligible pull request links, probes those links before deciding (above), and without a matching merged pull request the report is refused, by the probe's refusal above, else by the git-fact one; the refusals below come after the card is read; no refusal sends the report; before sending it prints `reporting <branch> at <head>, PR #<n> "<title>" (<state>)` on stderr (the title only when the pull request has one, `(<state>, read by the hub's probe)` when the probe stood in for gh; `…, no pull request` when none was found, `…, pull request unknown: <reason>` when gh could not tell) and reads the card (`GET /projects/{owner}/{slug}/tasks/{id}`): when the card has `pr` links (those in the found pull request's repository, or any when none was found, `pr_status` `none` or `unknown` alike) and the found pull request is not among them, or its `report` names another pull request in the same repository that is still open (`observed.pr_state`, else `pr.state`; with no pull request found, any repository) and gh, asked about it now, does not answer `merged` or `closed` (when gh cannot answer, the hub's state stands), it refuses with exit 4 and names `git switch` to that pull request's branch; `--no-code` reads no card; it names the branch and the pull request with its title first, and a pull request that the card does not link, that its last report does not name, and that names the card id in neither its title, its body (as gh read it; the probe reads none) nor the branch is asked about on a terminal, refused (exit 4) without one, or confirmed with `--yes`, which overrides no other refusal |
-| `maity task show <card> [--json]` | `GET /tasks/{id}`, then `GET /tasks?parent=<card>&status=all` (every page); prints the card (`<id> [<status>] <title>`, with `(<open>/<total> open)` on a parent), its kind, label, needs, area, assignee, assigned instance, holder and the branch of its checkpoint, `parent:`, `children:` with one line per child, `depends on:`, `related:`, `milestone:` as the resume prints it (§5.2; not built, §6.33) and the body quoted (§6.4); `--json` is the card as the hub sent it |
-| `maity task list [--parent ID] [--status S] [--milestone ID\|none] [--json]` | `GET /tasks` with `limit=200` and the filters, every page (`--milestone` sends `milestone`, not built, §6.33); `status` defaults to the board's open columns (`proposed,open,in_progress,blocked,review`), `--status all` for every card; the board in text: one line per card, a parent's children indented under it, and a child whose parent is not in the list marked `(parent <id>)` |
-| `maity task create "<title>" [--body B] [--area A] [--label L] [--needs ROLE] [--parent ID] [--related ID]... [--milestone ID] [--status proposed\|open] [--assign ID] [--json]` | `POST /tasks` (§6.4); `--milestone` sends `milestone` (not built, §6.33); `--assign` sends `assigned_to`, which needs `tasks:admin`; under `policy.subtasks: proposed` a subtask of a caller without `tasks:admin` starts `proposed` |
-| `maity task edit <card> [--parent ID \| --no-parent] [--related ID]... [--unrelated ID]... [--milestone ID \| --no-milestone] [--json]` | `PATCH /tasks/{id}` with `parent` (`null` for `--no-parent`), `related` and `milestone` (`null` for `--no-milestone`; not built, §6.33); for `related` the card is read first and the whole list sent. The hub's refusals of `task create` and `task edit` (`too_deep`, `has_children`, `parent_closed`, `self`, `release_card`, `cycle`, `subtasks_proposed`, `dependencies_open` with `details.children`, and `forbidden` with `details.scope` for `--assign`) are printed as they came, `details.reason` and `details.scope` included, with one hint line each |
+| `maity task show <card> [--json]` | `GET /tasks/{id}`, then `GET /tasks?parent=<card>&status=all` (every page); prints the card (`<id> [<status>] <title>`, with `(<open>/<total> open)` on a parent), its kind, label, needs, area, assignee, assigned instance, holder and the branch of its checkpoint, `parent:`, `children:` with one line per child, `depends on:`, `waits for:` with each entry of a `waiting` card's `waits_for` and whether it is resolved (not built, §6.34), `related:`, `milestone:` as the resume prints it (§5.2; not built, §6.33) and the body quoted (§6.4); `--json` is the card as the hub sent it |
+| `maity task list [--parent ID] [--status S] [--milestone ID\|none] [--json]` | `GET /tasks` with `limit=200` and the filters, every page (`--milestone` sends `milestone`, not built, §6.33); `status` defaults to the board's open columns (`proposed,open,in_progress,blocked,review`, and `waiting` once §6.34 is built), `--status all` for every card; the board in text: one line per card, a parent's children indented under it, and a child whose parent is not in the list marked `(parent <id>)`; a `waiting` card with `waiting on <entries>` under its line (not built) |
+| `maity task create "<title>" [--body B] [--area A] [--label L] [--needs ROLE] [--parent ID] [--related ID]... [--milestone ID] [--status proposed\|open\|waiting] [--wait-for CARD\|PR_URL]... [--assign ID] [--json]` | `POST /tasks` (§6.4); `--milestone` sends `milestone` (not built, §6.33); `--status waiting` with one `--wait-for` or more sends `waits_for`, and either without the other is a usage error (not built, §6.34); `--assign` sends `assigned_to`, which needs `tasks:admin`; under `policy.subtasks: proposed` a subtask of a caller without `tasks:admin` starts `proposed` |
+| `maity task edit <card> [--parent ID \| --no-parent] [--related ID]... [--unrelated ID]... [--milestone ID \| --no-milestone] [--wait-for CARD\|PR_URL]... [--no-wait] [--json]` | `PATCH /tasks/{id}` with `parent` (`null` for `--no-parent`), `related` and `milestone` (`null` for `--no-milestone`; not built, §6.33); `--wait-for` sends `status: waiting` with `waits_for`, the whole new list on a card that waits already, and `--no-wait` `status: open` (not built, §6.34; the two together are a usage error); for `related` the card is read first and the whole list sent. The hub's refusals of `task create` and `task edit` (`too_deep`, `has_children`, `parent_closed`, `self`, `release_card`, `cycle`, `subtasks_proposed`, `dependencies_open` with `details.children`, the `waits_for` codes of §6.34 (`too_many`, `duplicate`, `not_found`, `not_observed`, `not_waiting`, `required`, `nothing_open`; not built), and `forbidden` with `details.scope` for `--assign`) are printed as they came, `details.reason` and `details.scope` included, with one hint line each |
 | `maity task restricted show <card> [--json]`, `maity task restricted set <card> --file FILE\|-`, `maity task restricted clear <card>` | the card's restricted text (§6.4, "Restricted text"), for a member in the project's restricted-access set (§6.1). `show` is `GET …/tasks/{id}/restricted`; it prints a head line with the card, the version and who changed it when, the text quoted as data with control, bidi and tag characters escaped as `maity wait` does, then the history one line per change; `no restricted text` when `text` is `null`; `--json` is the answer as the hub sent it. `set` takes the text only from the file or, with `-`, from stdin, **never as an argument**: a command line is visible to every user of the machine in the process list and stays in the shell's history, so the CLI has no option that carries the text and refuses a third positional argument (`usage`, exit 2) before it calls the hub. It drops one final line ending (a file or a here-document ends with one), sends the rest unchanged and leaves every other check to the hub. `set` and `clear` read the version with a `GET …/restricted` just before and send it: `PUT` with `{text, base_version}`, `DELETE` with `?base_version=`; each prints the new version. On `conflict` the CLI writes nothing more and never retries: it prints the current version and who changed it when from a fresh `GET`, never the text, and exits 1. `forbidden` with `details.reason` `restricted` prints that the caller is not in the set; `restricted_quota`, `rate_limited` (with `Retry-After`) and `invalid` print the hub's code and details. The CLI keeps the text in memory only: never in its state directory, a log, a temporary file or a child process's arguments. |
 | `maity ack keep-the-why` | `POST /me/keep-the-why/ack` (§6.23); prints the time of the confirmation; a hub that answers `keep_the_why_not_required` is reported as such, exit 0 |
 | `maity ask "…" --to T --class C --option … --priority P --task ID [--action "METHOD PATH[?QUERY]" [--action-body FILE\|-]]` | `POST /requests` with `title` = the first line of the question, `summary` = the rest when there is one, `options` from `--option` (ids `o1…`), `to` from `--to` (`human` → omitted, the hub's default); `--action` (a proxy asking the owner's go for one call, §2.3) sends `action: {method, path, query, body}`, `body` read verbatim from `--action-body`; the later `maity api … --on-request` must send the same bytes |
 | `maity request withdraw <request> [--reason R]` | `POST /projects/{owner}/{slug}/requests/{id}/withdraw` with `{reason}` for a request the caller asked, or with `requests:answer` any open request of the project that is not personal (§7); prints `withdrawn`. The hub's refusals as they come, `not_found` for a personal request among them, except the four with a withdrawal rule of their own (a cross-owner `reports_to` request, a change of another owner's agent, a bridge owner's consent, a consent to a transfer into an organisation; §7, "Withdrawing"). Beside `request forward` and `request claim`, not under `maity ask`, so that a question that starts with the word stays a question |
-| `maity claim <card> [--reason R]` | `POST /tasks/{id}/claim`; prints `claimed <card>; lease until <lease_until>`. On an outsider's claim that files a claim request (`202` with `claim_request`, §6.5, "An outsider's claim") it prints `claim request <id> filed for <card>; it waits for a confirmation, and the card is not yours yet: …`, no lease, and exits 8, with `--json` as well (the hub's answer as sent); `maity wait` names the outcome: `task_claimed` with `confirmed_by`, or `claim_declined`. An answer that shows neither, a `202` without a `claim_request` object or a success without `claim.lease_until`, is never reported as a claim: nothing on stdout, the reason on stderr, exit 1 |
+| `maity claim <card> [--reason R]` | `POST /tasks/{id}/claim`; prints `claimed <card>; lease until <lease_until>`. On an outsider's claim that files a claim request (`202` with `claim_request`, §6.5, "An outsider's claim") it prints `claim request <id> filed for <card>; it waits for a confirmation, and the card is not yours yet: …`, no lease, and exits 8, with `--json` as well (the hub's answer as sent); `maity wait` names the outcome: `task_claimed` with `confirmed_by`, or `claim_declined`. An answer that shows neither, a `202` without a `claim_request` object or a success without `claim.lease_until`, is never reported as a claim: nothing on stdout, the reason on stderr, exit 1. A `card_waiting` refusal (§6.34; not built) prints `<card> waits on:` and one line per entry of `details.waits_for`, exit 1 |
 | `maity review queue [--json]` (not built yet, tsk-j8zf7dygh2ja) | `GET /tasks?kind=review&status=open`, every page (§6.32); one line per leg, `<card> #<pr> <scope> <head, 12 characters> needs <role>[ vendor <slug>]`, and `no open legs` when there is none. Legs the caller may not take, by role, `eligible`, `exclude` or vendor, are listed with `(not for you: <reason>)` and are not left out, so the reader sees the whole queue |
 | `maity review take [card]` (not built yet, tsk-j8zf7dygh2ja) | `POST /tasks/{id}/claim` on the card (§6.32); without a card, on the first leg of the queue the caller may take, by the same checks, in board order. Prints `took <card> #<pr> <scope> at <head>` and, on a second line, `keep it: maity claim renew or a checkpoint at least every <n> minutes`, with `n` half the project's `policy.review_lapse_minutes` rounded down; or `no leg for you` (exit 1). A refusal prints the hub's `details.reason` as it comes |
 | `maity review close <card> --note FILE [--cancel]` (not built yet, tsk-j8zf7dygh2ja) | `PATCH /tasks/{id}` with `{"status": "done", "review_note": …}`, or `"cancelled"` with `--cancel`, the note read from FILE as `--body-file` reads one (§6.32); for the leg's creator or `tasks:admin`. Prints `closed <card> as <status>`; a refusal prints the hub's `details` as they come |
@@ -31169,6 +31680,38 @@ Scope `instance:admin`, human only (§16.1).
   variable (the chart's ingress, resources, the database server's own
   settings) the hub cannot see.
 
+**The operator's read list** (`MAITY_FORGE_HOSTS`, group `forge`). The
+owner's decision of 2026-12-09 (req-7j47z7022ck0, card
+tsk-sqpcbndm0tvd, `context/integrations.md`): a read of the hub on a
+forge other than GitHub — a probe, a webhook's follow-up read, anything
+a later card builds — goes only to a host on this list, which only the
+operator sets. A host a project member chose never makes the hub call
+out; the project admin's `settings.repository_forge` (§6.1) gives links
+only. The reason: a server-side read with a token must not be aimable
+at arbitrary or internal hosts.
+
+- The value is a comma-separated list of `host=kind`, spaces around an
+  entry ignored, default empty. `kind` is `gitlab`, `gitea` or
+  `bitbucket`. `host` is a DNS name as §6.1 step 4 takes it, written in
+  lower case: no scheme, no port, no address literal, no `localhost`.
+  `github.com` cannot be listed and `github` is no kind here: GitHub
+  stays the exact host `github.com` with its fixed API host (§11). Each
+  host once.
+- A value the hub cannot parse stops its start, naming
+  `MAITY_FORGE_HOSTS`. It is not secret: `GET /admin/instance` lists it
+  as written (`secret: false`, `admin: null`); it is set only in the
+  environment.
+- **Nothing reads a listed host yet.** Until a forge's own reads are
+  built (each in its own card and section), the list changes no
+  behaviour beyond being parsed, checked and listed here. It never
+  chooses a link's kind: `repository.forge` comes from §6.1's table
+  alone.
+- **Open point:** whether `gitlab.com` is on the list by default, so
+  that a GitLab reader reads it without the operator naming it, is not
+  decided. It is brought to the owner with the GitLab reader's card;
+  until then the default is empty and `gitlab.com` is read only when
+  listed, which today means not at all.
+
 ## 17. The change ticker
 
 The maintainer's decision of 2026-10-22: every merge into the default
@@ -31479,10 +32022,8 @@ supervised agent per push is a model run each.
 - **Reading.** A ticker event's audience holds `all` and the computed
   `member:` tokens; every member reads every item. A `decision` is the
   exception: its audience holds no `all` and no `role:` or `trust:` token. The
-  request's readers (§7: the asker, the addressee — a member, or every
-  member the addressed role or trust token resolves to —, the holders of
-  `requests:answer`; and the `on_behalf_of` member, who receives the
-  whole request with `request_answered`, §8.2) are resolved to
+  request's readers — who reads the request on the project route (§7,
+  `GET …/requests/{id}`) — are resolved to
   `member:` tokens when the item is written, and the computed audience
   and the followers are filtered by the same rule then (§17.3). At read
   time the hub checks the rule again, per reader, on every read path
@@ -32807,8 +33348,19 @@ device; the browser's own permission is per browser and is not stored.
   session that is not in good standing (§2.6.5) it is `forbidden` with
   `details.reason: not_in_good_standing`, and from one that owes the
   second factor `forbidden` with `details.reason: step_up_required`
-  (§2.8.4); either refusal changes nothing, also none of the other
-  fields of the same body. Once applied, the hub writes one account
+  (§2.8.4). A human who has no second factor to be asked for and has a
+  password puts it in the same request instead, as for a change of the
+  verified address (above): `current_password` beside `email` (missing:
+  `invalid` with `details.fields.current_password: "required"`; wrong:
+  `"mismatch"`, counted in the address change's bucket, §2.1). A human
+  with a second factor is asked for the factor, not the password. A
+  human with neither a password nor a second factor needs a session of
+  theirs in good standing (#169 §2.6.5) and at least 24 hours old, as for
+  approving a held address change (above); from a younger one it is
+  `forbidden` with `details.reason: session_too_new`. Unlike an address
+  change, nothing is held: the human turns the switch back on from a
+  session that is old enough. Every refusal changes nothing, also none of the other fields of the same
+  body. Once applied, the hub writes one account
   record `mail_path_enabled` `{path, ip, browser, os}` per switch
   turned on, `path` being `sign_in_link` or `password_reset` and the
   rest the calling session's. It is a `security` item in the bell
@@ -32870,8 +33422,9 @@ device; the browser's own permission is per browser and is not stored.
 - `PATCH` takes any subset of `not_listening` (`mode`, `minutes`), `browser` and `email` (`address`,
   `language`, `timezone`, `kinds`, `daily_at`, `weekly_on`, `quiet_hours`,
   `sign_in_link`, `password_reset`, `hold_while_online`), and `current_password` beside `email` when the
-  address changes (above; never stored, never echoed, ignored
-  otherwise); the
+  address changes or a human without a second factor turns
+  `sign_in_link` or `password_reset` back on (above; never stored,
+  never echoed, ignored otherwise); the
   read-only fields (`address_status`, `verified_at`, `pending_address`,
   `hard_failures`, `disabled_at`, `mail_available`, `kinds` at the top)
   in a body are `invalid` with `read_only`. Answers the `GET` shape.

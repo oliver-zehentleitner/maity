@@ -18,34 +18,23 @@ from sqlalchemy import Connection, select
 
 from maity_hub import tables as t
 from maity_hub.errors import invalid
+from maity_hub.forge import DNS_NAME, dns_name
 from maity_hub.plain_text import plain
 
 VISIBILITY = ("private", "friends", "colleagues", "friends_and_colleagues", "everyone")
 NETWORKS = ("github", "gitlab", "x", "mastodon", "bluesky", "linkedin", "discord")
 WEBSITE_MAX = 200
 
-_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-_HOST = rf"{_LABEL}(?:\.{_LABEL})+"
+# A host is a DNS name as in a repository URL (forge, §6.1): `dns_name`, `DNS_NAME`.
 FORMS = {
     "github": re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?"),
     "gitlab": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}"),
     "x": re.compile(r"[A-Za-z0-9_]{1,15}"),
-    "mastodon": re.compile(rf"@([A-Za-z0-9_]{{1,30}})@({_HOST})"),
-    "bluesky": re.compile(rf"{_HOST}|did:plc:[a-z2-7]{{24}}"),
+    "mastodon": re.compile(rf"@([A-Za-z0-9_]{{1,30}})@({DNS_NAME})"),
+    "bluesky": re.compile(rf"{DNS_NAME}|did:plc:[a-z2-7]{{24}}"),
     "linkedin": re.compile(r"[A-Za-z0-9-]{3,100}"),
     "discord": re.compile(r"[a-z0-9_.]{2,32}"),
 }
-_HOST_MAX = 253
-
-
-def _dns(host: str) -> bool:
-    """A DNS name of the `<host>` form: at least one dot, ASCII labels, and a last label that
-    is not all digits (so no IPv4 literal)."""
-    return (
-        len(host) <= _HOST_MAX
-        and re.fullmatch(_HOST, host) is not None
-        and not host.rsplit(".", 1)[1].isdigit()
-    )
 
 
 def normalised(network: str, name: str) -> str | None:
@@ -58,14 +47,14 @@ def normalised(network: str, name: str) -> str | None:
     if network == "mastodon":
         user, _, host = name[1:].partition("@") if name.startswith("@") else ("", "", "")
         host = host.lower()
-        if not user or not _dns(host) or FORMS["mastodon"].fullmatch(f"@{user}@{host}") is None:
+        if not user or not dns_name(host) or FORMS["mastodon"].fullmatch(f"@{user}@{host}") is None:
             return None
         return f"@{user}@{host}"
     if network == "bluesky":
         lowered = name.lower()
         if lowered.startswith("did:plc:"):
             return lowered if FORMS["bluesky"].fullmatch(lowered) else None
-        return lowered if _dns(lowered) and FORMS["bluesky"].fullmatch(lowered) else None
+        return lowered if dns_name(lowered) and FORMS["bluesky"].fullmatch(lowered) else None
     if network == "gitlab" and name.lower().endswith((".git", ".atom")):
         return None
     return name if FORMS[network].fullmatch(name) else None
@@ -90,7 +79,7 @@ def website_problem(value: str, max_length: int = WEBSITE_MAX) -> str | None:
     if not parts.netloc.isascii():
         return "format"
     # `netloc` is the host alone: no user part, no port, no IPv6 brackets.
-    if parts.scheme != "https" or not host or parts.netloc.lower() != host or not _dns(host):
+    if parts.scheme != "https" or not host or parts.netloc.lower() != host or not dns_name(host):
         return "format"
     return None
 

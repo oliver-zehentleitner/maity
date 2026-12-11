@@ -8,9 +8,10 @@ when its safety re-check is longer than the wait and nothing wakes it."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -261,9 +262,9 @@ def test_the_bell_sleeps_the_bell_safety(
     given: list[dict[str, Any]] = []
     real = wakeups.held
 
-    def held(*args: Any, **kwargs: Any) -> wakeups.Held:
+    async def held(*args: Any, **kwargs: Any) -> wakeups.Held:
         given.append(kwargs)
-        return real(*args, **kwargs)
+        return await real(*args, **kwargs)
 
     monkeypatch.setattr(wakeups, "held", held)
     start = bell(owner, limit=0)["next_after"]
@@ -273,32 +274,67 @@ def test_the_bell_sleeps_the_bell_safety(
 
 def test_a_look_costs_one_statement(
     owner: flow.Human,
+    migrated: Engine,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Three looks instead of one add the two looks' statements alone: two each on SQLite, the
-    look and its transaction's explicit `BEGIN` (`db._sqlite_begin_immediate`), one elsewhere.
-    The pause can fit two looks or three into the wait, so the bound is one of at most two
-    looks more (reviews A3223, A3224: the parity alone held for any cost). The pause is set
-    for every engine: without a listener a hold sleeps `routes.POLL`, with one (PostgreSQL) the
-    fallback or the bell's safety (`wakeups.Held.pause`), both longer than the wait, which
-    left PostgreSQL the same looks in both calls (A3224 closure)."""
+    """More looks add the looks' statements alone: two each on SQLite, the look and its
+    transaction's explicit `BEGIN` (`db._sqlite_begin_immediate`), one elsewhere (reviews
+    A3223, A3224: the parity alone held for any cost).
 
-    def pause(seconds: float) -> None:
-        monkeypatch.setattr(routes, "POLL", seconds)
-        monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", seconds)
-        monkeypatch.setattr(wakeups, "fallback", lambda short, safety=None: short)
+    The held loop runs through the real route and database, but on a clock of the test's own:
+    the route's `time.monotonic` reads it, and the hold's pause (`wakeups.Held.pause`, on every
+    engine: the poll without a listener, the wake-up or fallback with one) moves it by a step
+    instead of sleeping. A 1-second wait then looks exactly once at a step past the wait and
+    exactly four times at a quarter, however long a look takes on the runner. With wall time a
+    stall of most of a second left the short pause one look on PostgreSQL, and the long pause's
+    look right after the registration made it two (`0 < (37 - 38)`, found on
+    tsk-f5fw4f4y3pqj); a later form that counted the looks still needed the short pause to fit
+    more of them (review of #2590). No sleep is left, so no time bound is asserted. The looks
+    are counted (`listing.look`, the opening answer's included), not inferred."""
+
+    now = [0.0]
+    step = [30.0]
+
+    async def pause(_hold: wakeups.Held, remaining: float) -> None:
+        now[0] += max(0.0, min(step[0], remaining))
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(routes, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(wakeups.Held, "pause", pause)
+    looks = [0]
+    real_look = listing.look
+
+    def look(*args: Any, **kwargs: Any) -> listing.Look:
+        looks[0] += 1
+        return real_look(*args, **kwargs)
+
+    monkeypatch.setattr(listing, "look", look)
+
+    def measured(seconds: float) -> tuple[int, int]:
+        """The held request's statements and its looks, the opening answer's included."""
+        step[0] = seconds
+        looks[0] = 0
+        answers: list[dict[str, Any]] = []
+        sql = _held(caplog, lambda: answers.append(bell(owner, after=start, wait=1)))
+        assert "superseded" not in answers[0], answers[0]
+        return sql, looks[0]
 
     start = bell(owner, limit=0)["next_after"]
     bell(owner, after=start, wait=1)
-    pause(30.0)
-    once = _held(caplog, lambda: bell(owner, after=start, wait=1))
-    pause(0.4)  # looks at 0.4 s, 0.8 s and the deadline
-    began = time.monotonic()
-    thrice = _held(caplog, lambda: bell(owner, after=start, wait=1))
-    assert time.monotonic() - began < 2
-    print(f"\nbell sql: one look={once} three looks={thrice}")  # noqa: T201
-    assert 0 < thrice - once <= 4
+    once, once_looks = measured(30.0)  # the opening look and one in the loop
+    thrice, thrice_looks = measured(0.25)  # the opening look and four in the loop
+    print(  # noqa: T201
+        f"\nbell sql: {once} in {once_looks} looks, {thrice} in {thrice_looks} looks"
+    )
+    per_look = 2 if migrated.dialect.name == "sqlite" else 1
+    assert (once_looks, thrice_looks) == (2, 5)
+    assert thrice - once == per_look * (thrice_looks - once_looks), (
+        once,
+        thrice,
+        once_looks,
+        thrice_looks,
+    )
 
 
 def _statements(engine: Engine, human_id: str) -> list[tuple[str, Any]]:

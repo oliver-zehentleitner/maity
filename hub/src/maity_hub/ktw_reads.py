@@ -205,17 +205,7 @@ def _visibility(reader: forge.Forge, repository: str) -> str | None:
     `repository_moved` for a redirect (never followed, §11.4), `not_public` for a private
     repository or one whose visibility cannot be read. A spent budget is `forge.
     ForgeUnavailableError` with `retry_at`, for the caller to answer `probe_unavailable`."""
-    path = f"/repos/{repository}"
-    try:
-        # without a token the hub asks anonymously: `_get` needs a token
-        found = reader._get(path, uncached=True) if reader.token else reader._send(path)
-    except forge.NotCoveredError as error:
-        return "repository_moved" if error.reason == "repository_moved" else "not_public"
-    except forge.ForgeUnavailableError as error:
-        if error.retry_at is not None:
-            raise
-        return "not_public"
-    return None if isinstance(found, dict) and found.get("private") is False else "not_public"
+    return reader.visibility(repository)
 
 
 FOREIGN = ForeignCache()

@@ -13,13 +13,10 @@ from __future__ import annotations
 
 import base64
 import contextvars
-import io
 import itertools
 import json
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import replace
@@ -48,6 +45,7 @@ from maity_hub.config import Settings
 from maity_hub.db import make_engine
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.forge_fakes import FakeOpener, install
 from tests.test_account_deletion import deleted_at, person, press, requested
 from tests.test_forge_links import DONE, start
 from tests.test_forge_links import setup as link_setup
@@ -2420,25 +2418,9 @@ def test_a_replacement_of_a_link_on_a_user_account_stays_refused(
 # --- the App's own reads, against a fake opener -------------------------------------------------
 
 
-class FakeOpener:
-    def __init__(self) -> None:
-        self.answers: dict[str, Any] = {}
-        self.requests: list[urllib.request.Request] = []
-
-    def open(self, request: urllib.request.Request, timeout: float) -> Any:
-        self.requests.append(request)
-        answer = self.answers.get(request.full_url.split("?")[0])
-        if isinstance(answer, int):
-            raise urllib.error.HTTPError(request.full_url, answer, "error", {}, None)  # type: ignore[arg-type]
-        if answer is None:
-            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
-        return io.BytesIO(json.dumps(answer).encode())
-
-
 @pytest.fixture
 def opener(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
-    fake = FakeOpener()
-    monkeypatch.setattr(forge, "_opener", fake)
+    fake = install(monkeypatch)
     return fake
 
 

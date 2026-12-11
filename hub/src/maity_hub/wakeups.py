@@ -163,17 +163,25 @@ class Held:
     ring, an event in `project_ids` and the fallback; elsewhere the old poll. `slow`: what the
     wait compares changes only with a notice, so while this process listens the fallback is
     the slow safety re-check (`fallback`), `safety` or else `SAFETY_SECONDS`; otherwise it stays
-    `FALLBACK_SECONDS`."""
+    `FALLBACK_SECONDS`. Its `waiter` holds the wait's key in `longpoll.registry`, on every
+    database, and `superseded` says when a newer wait of the key took over
+    (hub/context/replicas.md 1f6ab2ea).
+    """
 
     poll: float
-    waiter: longpoll.Waiter | None = None
+    waiter: longpoll.Waiter
+    shared: bool = False  # PostgreSQL: rung and announced; elsewhere it polls
     digest: str = ""
-    _wake: Callable[[], None] = field(default=lambda: None)
     slow: bool = False
     safety: float | None = None
+    _closed: Callable[[], None] = field(default=lambda: None)
+
+    @property
+    def superseded(self) -> bool:
+        return self.waiter.superseded
 
     async def pause(self, remaining: float) -> None:
-        if self.waiter is None:
+        if not self.shared:
             await asyncio.sleep(max(0.0, min(self.poll, remaining)))
             return
         limit = fallback(FALLBACK_SECONDS, self.safety) if self.slow else FALLBACK_SECONDS
@@ -182,22 +190,21 @@ class Held:
         self.waiter.event.clear()  # what rings from here on wakes the next pause
 
     def wake(self) -> None:
-        if self.waiter is not None:
-            self.waiter.wake()
+        self.waiter.wake()
 
     def close(self) -> None:
-        if self.waiter is None:
-            return
-        with _held_lock:
-            wakes = _rings.get(self.digest)
-            if wakes is not None:
-                wakes.discard(self._wake)
-                if not wakes:
-                    del _rings[self.digest]
+        if self.shared:
+            with _held_lock:
+                wakes = _rings.get(self.digest)
+                if wakes is not None:
+                    wakes.discard(self.waiter.wake)
+                    if not wakes:
+                        del _rings[self.digest]
         longpoll.registry.leave(self.waiter)
+        self._closed()
 
 
-def held(
+async def held(
     engine: Engine,
     kind: str,
     *,
@@ -208,25 +215,38 @@ def held(
     slow: bool = False,
     safety: float | None = None,
 ) -> Held:
-    """Hold a bell or device-code wait (`wait_key`, one per key as before), woken by `ring`
-    of `ring_key` and by the events in `project_ids`: a bell by those that wake bells
-    (`notifications.bell_wake`), any other kind by every one. A newer wait of the same key in
-    this process wakes the older one at once. `slow` and `safety`: see `Held`."""
-    if engine.dialect.name != "postgresql":
-        return Held(poll)
+    """Open a bell or device-code wait (`wait_key`, one per key), woken by `ring` of
+    `ring_key` and by the events in `project_ids`: a bell by those that wake bells
+    (`notifications.bell_wake`), any other kind by every one. The wait is announced
+    (`opened`) with its start on the database clock, and only then entered in
+    `longpoll.registry`, which keeps the newer start of a key in this process as
+    `supersede` does across replicas; without a clock (SQLite, MariaDB) the later arrival.
+    The wait it replaces is woken and ends as `Held.superseded`. `slow` and `safety`: see
+    `Held`. The caller closes it."""
+    shared = engine.dialect.name == "postgresql"
     waiter = longpoll.Waiter(
         key=f"{kind}:{wait_key}",
         project_id=None,
         session_id=None,
         loop=asyncio.get_running_loop(),
-        project_ids=project_ids,
+        project_ids=project_ids if shared else frozenset(),
         bell=kind == "bell",
     )
+    digest = _digest(kind, ring_key) if shared else ""
+    hold = Held(poll, waiter, shared, digest, slow, safety)
+    if shared:
+        # Rung from here on: a ring that commits while the wait announces itself is not lost.
+        with _held_lock:
+            _rings.setdefault(digest, set()).add(waiter.wake)
+    try:
+        hold._closed = await opened(
+            engine, kind, wait_key, lambda: longpoll.registry.supersede(waiter), waiter.started_at
+        )
+    except BaseException:
+        hold.close()
+        raise
     longpoll.registry.enter(waiter)
-    digest = _digest(kind, ring_key)
-    with _held_lock:
-        _rings.setdefault(digest, set()).add(waiter.wake)
-    return Held(poll, waiter, digest, waiter.wake, slow, safety)
+    return hold
 
 
 def supersede(payload: str) -> None:

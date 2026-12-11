@@ -75,6 +75,8 @@ window.Maity = window.Maity || {};
     // A human has a presence too (§5.3); an agent's pause shows instead of it.
     const presence = m.paused ? "paused" : m.presence || null;
     const line = [presence ? M.presence.word(presence) : null,
+      // When the agent last delivered, next to its presence (§6.2, "Last delivered").
+      M.presence.delivered.shown(m) ? M.presence.delivered.text(m.last_delivered) : null,
       m.kind === "agent" ? (inst && inst.harness) || m.harness : null,
       m.kind === "agent" ? (inst && inst.model) || m.model : null,
       held === null ? null : M.t("memberpage.holds", { count: held })].filter(Boolean).join(" · ");
@@ -235,6 +237,8 @@ window.Maity = window.Maity || {};
       },
         h("span", { class: "mono" }, i.label || i.id), " ",
         h("span", { class: "muted" }, [i.revoked_at ? M.t("memberpage.instance.revoked", { ago: formatAgo(i.revoked_at) }) : M.presence.word(i.presence),
+          // This instance's own last delivery in this project (§6.2, §6.17).
+          M.presence.delivered.shown(i) ? M.presence.delivered.text(i.last_delivered) : null,
           i.harness, i.model, i.last_seen_at ? M.t("members.seen", { ago: formatAgo(i.last_seen_at) }) : null,
           i.claims ? M.t("memberpage.instance.claims", { count: i.claims }) : null].filter(Boolean).join(" · ")),
         // Kept with its session, woken only by its own address (§6.17).

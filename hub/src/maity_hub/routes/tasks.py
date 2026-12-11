@@ -26,6 +26,7 @@ from maity_hub import (
     clock,
     contract_text,
     cover,
+    delivered,
     events,
     idempotency,
     instances,
@@ -2787,11 +2788,16 @@ def checkpoint(
             "instance": mine.instance,
             "updated_at": clock.rfc3339(now),
         }
+        # A head other than the card's last non-null one is new commits, the agent's word for
+        # a push (§6.2, "Last delivered"); a checkpoint without one keeps that head as it is.
+        if delivered.new_head(card.checkpoint_head, body.head):
+            delivered.record(conn, mine, caller.credential_id, delivered.CHECKPOINT, now)
         conn.execute(
             update(t.card)
             .where(t.card.c.id == card.id)
             .values(
                 checkpoint=point,
+                **({"checkpoint_head": body.head} if body.head is not None else {}),
                 updated_at=now,
                 changed_by_credential=caller.credential_id,
                 changed_via=caller.via,
@@ -2879,6 +2885,9 @@ def report(
                 signatures = cards.sign(conn, mine, empty, None, revision)
         found = mentions.resolve(conn, mine.project.id, body.summary, "summary", reader=mine)
         now = clock.now()
+        # Accepted from here on: every refusal is above. A refresh and `code: false` count too
+        # (§6.2, "Last delivered"); written before the card, in authentication's row order.
+        delivered.record(conn, mine, caller.credential_id, delivered.REPORT, now)
         stored = {
             "summary": body.summary,
             "mentions": found,

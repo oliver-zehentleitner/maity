@@ -142,6 +142,8 @@ window.Maity = window.Maity || {};
       known ? M.presence.word(m.presence) : String(m.presence || M.t("members.presence.unknown")),
       M.dom.isSilentAgent(m) ? [" · ", M.dom.silentSince(m, warn)]
         : m.last_seen_at && m.presence !== "online" ? h("span", { class: "muted" }, " · ", M.t("members.seen", { ago: formatAgo(m.last_seen_at) })) : null,
+      // When it last delivered, beside the presence and never changing it (§6.2): agents only.
+      M.presence.delivered.shown(m) ? h("span", { class: "muted member-delivered" }, " · ", M.presence.delivered.text(m.last_delivered)) : null,
       // Each dormant instance with the address that reaches it (§6.17); every one at rest is the team's limit (§6.12), said below.
       asleep.map((i) => h("span", { class: "member-dormant" }, " · ", M.dom.dormantNote(ctx, m, i))),
       ctx ? availabilityNodes(ctx, m) : null];
