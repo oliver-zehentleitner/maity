@@ -894,8 +894,10 @@ limit headers, and a hold the forge still wants is sent again by the forge. Two 
 source are an exception to "starts cold": a read without a token keeps its empty key, which
 did not change, so its row carries over; and the old unprefixed inputs carried no namespace
 version, so nothing in a stored row says which key scheme wrote it, which is one more reason
-the rows are left to age out and not read. No row is read under a new key that was written
-under an old one.
+the rows are left to age out and not read. A new key is the SHA-256 of a prefixed input
+(`token:` or `app:`), an old one of an unprefixed input, so a new key equals an old one only
+if two such inputs hash alike; nothing is known that makes them, but no stored row was
+checked against it either.
 Callers outside `forge.py` use public reads instead of the private ones:
 `Forge.read_repository` (the uncached `GET /repos/{r}`, which the owner
 token's check in `forge_access` makes), `Forge.visibility` (the one
@@ -945,9 +947,11 @@ a user account has none, so the check is made on the entry's deadline, whichever
 
 A shared row whose stored window is no window gives its count up together with its reset: a
 write takes the count it brings along with the reset it brings (`shared_budget.write`), so
-the row is the same whether that write or the repair of the row (`shared_budget.repair`,
-which clears both) comes first, and another process does not hold an available source until
-a reset the write made valid.
+the count and the reset are the same whether that write or the repair of the row
+(`shared_budget.repair`, which clears both) comes first, and another process does not hold
+an available source until a reset the write made valid. The hold is not part of that: when
+the repair comes first, the row keeps the hold the repair made of an `until` that was no time,
+for one repair interval (`test_shared_budget.py`).
 
 **What the hub stores of a forge's rate limit headers.** Only what it can
 use: a limit or a count of reads left as a finite number up to 2^31 - 1 (the largest value of
