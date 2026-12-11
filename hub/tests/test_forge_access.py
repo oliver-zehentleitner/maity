@@ -26,6 +26,7 @@ from maity_hub import (
     forge_access,
     forge_links,
     github_app,
+    ktw,
     namespace,
     probe,
     secretbox,
@@ -957,3 +958,64 @@ def test_a_stand_in_deadline_bounds_an_organisation_links_deadline_too(
     reader = access.reader(project_id, base)
     assert reader.serves_until is not None and reader.serves_until < own
     assert 25 <= (reader.serves_until - clock.now()).total_seconds() <= 35
+
+
+@pytest.mark.parametrize("link", ["personal", "organisation"])
+def test_a_fresh_read_that_crosses_the_stand_in_deadline_is_not_answered(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    monkeypatch: pytest.MonkeyPatch,
+    link: str,
+) -> None:
+    """What a stand-in installation chose is answered no longer than it stands in: a read that
+    starts before the deadline and ends after it is answered to its own call as unavailable,
+    with none of what it read, and kept for no other (a personal link has no callback to ask
+    whether it serves still, an organisation's does and says yes)."""
+    state = _spent_lookup(fake, monkeypatch)
+    if link == "personal":
+        _link(migrated, owner.id)
+    else:
+        _org_link(migrated, owner.id, checked=timedelta(minutes=1), ok=timedelta(minutes=1))
+    _confirm(owner)
+    access = _access(migrated)
+    project_id = _project_id(migrated)
+    base = forge.Forge(OPERATOR, access=access)
+    access.reader(project_id, base)  # the installation is found
+    access._chosen.clear()
+    state["spent"] = True
+    when, found = access._installations[REPO]
+    access._installations[REPO] = (when - (forge_access.INSTALLATION_KEPT - 30), found)
+    reader = access.reader(project_id, base)
+    assert reader.serves_until is not None
+    assert (reader.still_serves is None) == (link == "personal")
+    assert reader.still_serves is None or reader.still_serves()
+    summary = {
+        "status": dict.fromkeys((*ktw.STATUSES, "other"), 0),
+        "findings": {"errors": 0, "warnings": 0},
+        "entries": 0,
+        "attention": 0,
+    }
+    offset = [timedelta(0)]
+    real = clock.now
+    monkeypatch.setattr(clock, "now", lambda: real() + offset[0])
+    reads: list[int] = []
+
+    def walk(_reader: forge.Forge, repository: str, deadline: float | None = None) -> Any:
+        reads.append(1)
+        if len(reads) == 1:
+            offset[0] = timedelta(seconds=40)  # the stand-in ends while this read is made
+        member = ktw.Member(path=".", name="secret-plan", id="sid", read=ktw.Read(summary, [], 0))
+        return ktw.Family([member], False)
+
+    monkeypatch.setattr(ktw, "walk", walk)
+    cache = ktw.Cache(bind=False)
+    entry, fresh = cache.get(reader, project_id, URL, 0)
+    assert fresh and not entry.keep and entry.snapshot is not None
+    assert entry.snapshot.members == [] and entry.snapshot.error is not None
+    assert entry.snapshot.error["reason"] == "forge_unavailable"
+    assert cache.cached(project_id) is None and cache.last_good == {}
+    offset[0] = timedelta(0)  # a read that ends before the deadline is answered and kept
+    entry, fresh = cache.get(reader, project_id, URL, 0)
+    assert fresh and entry.keep and [m.name for m in entry.snapshot.members] == ["secret-plan"]  # type: ignore[union-attr]
+    assert cache.cached(project_id) is not None and len(reads) == 2

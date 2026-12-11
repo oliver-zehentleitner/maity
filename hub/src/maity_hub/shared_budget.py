@@ -113,7 +113,11 @@ def write(
         index_elements=["source"],
         set_={
             "limit": func.coalesce(new.limit, b.limit),
+            # the count goes with its window: a stored window that is no window says nothing,
+            # so the write's count stands with the write's reset, whichever of a write and
+            # the repair of that row (`repair`) comes first
             "remaining": case(
+                (b.reset > latest, new.remaining),
                 (newer, new.remaining),
                 (new.reset < b.reset, b.remaining),
                 else_=func.least(new.remaining, b.remaining),

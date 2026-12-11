@@ -217,3 +217,34 @@ def test_a_write_does_not_keep_a_stored_time_that_is_no_time(shared: Engine, poi
     row = _row(shared)
     assert row.until == 0.0
     assert row.reset is not None and abs(row.reset - (time.time() + HOUR)) < 5
+
+
+@pytest.mark.parametrize("poison", [1e18, float("inf"), float("nan")])
+@pytest.mark.parametrize("window", [True, False])
+@pytest.mark.parametrize("write_first", [True, False])
+def test_a_write_and_the_repair_of_a_poisoned_window_leave_the_same_row_in_either_order(
+    shared: Engine, poison: float, window: bool, write_first: bool
+) -> None:
+    """The count goes with its window: a stored count whose window is no window is not the
+    write's to keep (it was 0 for a write first, and 4000 for the repair first)."""
+    forge._note(SOURCE, headers(4000, time.time() + HOUR), spent=False)
+    with shared.begin() as conn:
+        conn.execute(update(t.forge_budget).values(until=poison, reset=poison, remaining=0))
+    reset = time.time() + HOUR if window else None
+    now = time.time()
+    write = lambda: shared_budget.write(SOURCE, 5000, 4000, reset, 0.0)  # noqa: E731
+    repair = lambda: shared_budget.repair(  # noqa: E731
+        SOURCE, now + forge.HOLD_MAX, now + forge.WAIT_UNKNOWN
+    )
+    for step in (write, repair) if write_first else (repair, write):
+        step()
+    row = _row(shared)
+    assert row.remaining == 4000
+    assert (row.reset is None) == (not window)
+    if window:
+        assert abs(row.reset - reset) < 1
+    _other_pod_starts()
+    # the count is the same; only the repair's own hold (the one interval it makes of an
+    # until that is no time) is there when it came first
+    assert (forge._take(SOURCE) is None) == write_first
+    assert _row(shared).remaining == 4000

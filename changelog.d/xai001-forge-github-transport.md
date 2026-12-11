@@ -14,7 +14,8 @@
   mint) needs the JWT: while that budget is spent the installation this process last found
   for the repository (at most an hour old, checked against the link as a fresh one) stands in
   for the lookup, what is chosen with it is kept, and what it read answered, no longer than it
-  stands in, and a project nothing is known for reads without a token until the budget is
+  stands in (a read that ends after that moment is answered as `forge_unavailable`, with
+  none of what it read), and a project nothing is known for reads without a token until the budget is
   back. A due owner check of a link on a forge organisation is not started, and its cadence
   not used up, while that budget is spent. The OAuth code exchange on github.com counts against no budget: it is no read of the
   API and carries none of its rate limit headers.
@@ -24,7 +25,8 @@
   datetime holds that would fail every later read. A stored hold or window that cannot be a
   time is healed when read: one hold of the usual interval, written back once, then it
   lapses, also when the shared row cannot be rewritten. A shared row whose stored time is no
-  time is not kept by a later write either.
+  time is not kept by a later write either, and such a write takes its own count with its
+  own reset, so the row is the same whichever of a write and the repair of the row comes first.
 - hub: the budget source of a token and that of an App's JWT calls are digests of texts
   that start `token:` and `app:`, so no token is an App's source. Budget rows stored under the earlier
   keys are not migrated: they stay unread and are deleted by the sweep of sources not seen

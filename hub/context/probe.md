@@ -888,10 +888,14 @@ token's old key cannot be turned into its new one without the token, so no migra
 re-key the rows, and one that tried would have to open every sealed token. The rows stay in
 `forge_budget` unread (PostgreSQL only; no other database stores them) until the sweep
 that deletes sources not seen for `shared_budget.KEPT` (two hours). The effect of the
-deploy: every source starts without the count and the hold the replicas knew, once; the
-first answer of the forge teaches them again, with its own rate limit headers, and a hold
-the forge still wants is sent again by the forge. No row is read under a new key that was
-written under an old one.
+deploy: every source that has a token or an App starts without the count and the hold the
+replicas knew, once; the first answer of the forge teaches them again, with its own rate
+limit headers, and a hold the forge still wants is sent again by the forge. Two kinds of
+source are an exception to "starts cold": a read without a token keeps its empty key, which
+did not change, so its row carries over; and the old unprefixed inputs carried no namespace
+version, so nothing in a stored row says which key scheme wrote it, which is one more reason
+the rows are left to age out and not read. No row is read under a new key that was written
+under an old one.
 Callers outside `forge.py` use public reads instead of the private ones:
 `Forge.read_repository` (the uncached `GET /repos/{r}`, which the owner
 token's check in `forge_access` makes), `Forge.visibility` (the one
@@ -932,7 +936,18 @@ A choice made with a stand-in installation is kept no longer than the stand-in l
 what it read is answered no longer than that either (`serves_until`, with the reader cache's
 deadline): the deadline is carried out of `_installation_of` through `_by_app`, for a link
 on a user account (which has none of its own) as for a link on an organisation (whose own
-deadline, ten minutes after its last owner check, is the earlier one when it is).
+deadline, ten minutes after its last owner check, is the earlier one when it is). The
+deadline is checked when a read completes, too, not only when a cached answer is reused: a
+read that starts before it and ends after it is answered to its own call as
+`forge_unavailable`, with none of what it read, and kept for no other (`ktw.Cache.get`).
+A link on an organisation has its own callback that asks whether it serves still, a link on
+a user account has none, so the check is made on the entry's deadline, whichever the link.
+
+A shared row whose stored window is no window gives its count up together with its reset: a
+write takes the count it brings along with the reset it brings (`shared_budget.write`), so
+the row is the same whether that write or the repair of the row (`shared_budget.repair`,
+which clears both) comes first, and another process does not hold an available source until
+a reset the write made valid.
 
 **What the hub stores of a forge's rate limit headers.** Only what it can
 use: a limit or a count of reads left as a finite number up to 2^31 - 1 (the largest value of

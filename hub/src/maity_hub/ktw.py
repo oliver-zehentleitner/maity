@@ -1002,6 +1002,25 @@ class Cache:
                 with self.guard:
                     generation = self._generation(project_id)
                 entry = self._read(reader, project_id, repository_url, entry, generation)
+                if not entry.live():
+                    # The deadline it was read under (a link's grant, or the installation that
+                    # stood in for the lookup) came during the read, whichever the source
+                    # (a personal link has no callback to ask): none of what it read is kept
+                    # or answered, as for a link that stopped serving.
+                    with self.guard:
+                        self._drop_reads(project_id)
+                    entry = _Entry(
+                        Snapshot(
+                            clock.rfc3339(clock.now()),
+                            [],
+                            False,
+                            _error("forge_unavailable"),
+                            errors.ORG_UNANSWERED,
+                        ),
+                        entry.at,
+                        repository_url,
+                        keep=False,
+                    )
                 with self.guard:
                     if not entry.keep or self._generation(project_id) != generation:
                         # forgotten while it read (an org link unlinked or replaced, the
