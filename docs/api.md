@@ -35243,7 +35243,7 @@ A duty is a resource of the project, `dty-<random>`:
 The defaults of `remind_minutes`, `escalate_after` and `max_snoozes`
 are those of §21.6.
 
-**Who keeps a duty.** **Open for the owner** (Q1, req-y22t2vvv184m):
+**Who keeps a duty.** **Open for the owner** (Q1, req-32jgbnfa10s3):
 recommended:
 - humans with `members:admin` and the human who owns the agent create, change and delete duties;
 - so does an admin agent, within §2.3 ᵃ;
@@ -35289,7 +35289,7 @@ Each due time of an enabled duty becomes an **occurrence**,
 **The holder.** The worker resolves the holder when it creates the
 occurrence:
 - A duty of `member:<id>` is that member's.
-- A duty of `role:<role>`: **Open for the owner** (Q2, req-y22t2vvv184m). Recommended: it rotates among the role's agent members, by `handle`, then member id.
+- A duty of `role:<role>`: **Open for the owner** (Q2, req-32jgbnfa10s3). Recommended: it rotates among the role's agent members, by `handle`, then member id.
   - Each occurrence goes to the next member after the previous occurrence's holder.
   - A member that is not `available` (§6.12), or that has trust `outside`, is passed over.
   - With nobody available it goes to the next member in that order, and escalates as §21.3 says.
@@ -35316,14 +35316,14 @@ occurrence:
 - **Escalation.** When `unanswered` reaches `escalate_after`, the hub writes `duty_escalated` once per occurrence (`reason: unanswered`) and sets `escalated_at`.
   - It goes to `escalate_to`: the holder's `reports_to`, with the audience of `holder_stalled` (§8.2), or the named member. It wakes that member when that member is an agent.
   - Reminders to the holder go on at the same interval until the occurrence closes. Escalation tells someone else; it never ends the duty.
-- **Without a boss.** `reports_to` may be `null`, of another owner (§6.2), or a member that has left. **Open for the owner** (Q3, req-y22t2vvv184m). Recommended: the hub files the owner's inbox request, as for an unconfirmed Keep the Why commitment (§6.23):
+- **Without a boss.** `reports_to` may be `null`, of another owner (§6.2), or a member that has left. **Open for the owner** (Q3, req-32jgbnfa10s3). Recommended: the hub files the owner's inbox request, as for an unconfirmed Keep the Why commitment (§6.23):
   - a personal request to the human who owns the agent: class `info`, one option `seen`, `asked_by: null`;
   - the title `<agent>#<instance> has not confirmed the duty <title> in <owner>/<slug>`;
   - withdrawn when the occurrence closes.
-- **A paused holder** (§5.3). **Open for the owner** (Q4, req-y22t2vvv184m). Recommended: escalate at once.
+- **A paused holder** (§5.3). **Open for the owner** (Q4, req-32jgbnfa10s3). Recommended: escalate at once.
   - At `due_at` the hub writes `duty_escalated` with `reason: paused` in place of `duty_due`.
   - Reminders wait until the pause ends, then start from `attempt: 1`.
-- **Missed.** An occurrence that ends `missed` emits `duty_missed`. **Open for the owner** (Q6, req-y22t2vvv184m). Recommended: a missed occurrence is also one line in the owner's hourly digest (§5.3, "The owner's digest"), `<agent> missed <title> in <owner>/<slug>, due <time> (UTC)`. It is listed until the human answers `seen`, and counted in no `<n>` of away instances.
+- **Missed.** An occurrence that ends `missed` emits `duty_missed`. **Open for the owner** (Q6, req-32jgbnfa10s3). Recommended: a missed occurrence is also one line in the owner's hourly digest (§5.3, "The owner's digest"), `<agent> missed <title> in <owner>/<slug>, due <time> (UTC)`. It is listed until the human answers `seen`, and counted in no `<n>` of away instances.
 - **Waits for nobody.** `duty_due` wakes its holder but never waits for it (§5.3). A holder that does not answer is reported by the escalation, and a not-listening report of the same silence would only repeat it.
 
 **The balance.** Where the owner's note decides:
@@ -35410,7 +35410,7 @@ line (Q6).
 
 ### 21.6 Defaults
 
-**Open for the owner** (Q5, req-y22t2vvv184m): recommended: the
+**Open for the owner** (Q5, req-32jgbnfa10s3): recommended: the
 defaults below, each adjustable per duty within its range (§21.1).
 
 | What | Default |
@@ -35423,7 +35423,7 @@ defaults below, each adjustable per duty within its range (§21.1).
 
 ### 21.7 Open for the owner
 
-The questions with the owner since 2026-12-11. Each is marked once in
+The questions with the owner since 2026-12-11 (req-32jgbnfa10s3). Each is marked once in
 the text with the lead's recommendation. A ruling changes that one
 place.
 
