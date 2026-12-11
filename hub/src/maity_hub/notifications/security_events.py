@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import Connection, select
 
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.notifications import records
 
 LEAKED = "credential_leaked"
@@ -111,24 +112,43 @@ def trust_raised(
     started with one of them. `membership` is the row after the change; `by` the principals
     who made it (the actor, the approver of a consent, the maker of a join), none of whom is
     told, nor the human whose trust it is."""
+    write_raises(conn, trust_raised_records(conn, project_id, membership, old, by))
+
+
+def trust_raised_records(
+    conn: Connection,
+    project_id: str,
+    membership: Any,
+    old: str | None,
+    by: Iterable[str | None],
+) -> list[tuple[str, dict[str, Any]]]:
+    """The records `trust_raised` writes, as (human, data), read but not yet written: a
+    change over several projects (`org_projects.keep_in_all`) locks them all first and
+    writes every record after, in one order (`write_raises`)."""
     if not raised(old, membership.trust):
-        return
+        return []
     by = list(by)  # read twice below: a generator would be spent by the first
     member_id = membership.agent_id or membership.human_id
     left_out = {p for p in by if p} | {membership.human_id}
     told = [*project_owners(conn, project_id), agent_owner(conn, membership.agent_id)]
-    _write(
-        conn,
-        [h for h in told if h not in left_out],
-        TRUST_RAISED,
-        {
-            "project_id": project_id,
-            "member_id": member_id,
-            "old": old,
-            "new": membership.trust,
-            "by": next((p for p in by if p), None),
-        },
-    )
+    data = {
+        "project_id": project_id,
+        "member_id": member_id,
+        "old": old,
+        "new": membership.trust,
+        "by": next((p for p in by if p), None),
+    }
+    humans = {h for h in told if h and h.startswith("hum-") and h not in left_out}
+    return [(h, data) for h in humans]
+
+
+def write_raises(conn: Connection, told: Iterable[tuple[str, dict[str, Any]]]) -> None:
+    """The `trust_raised` records, in the order of (human, project, member): each human's row
+    is locked once in ascending order (`records.write`), after every project lock the caller
+    took, the hub's order of projects before humans."""
+    order = sorted(told, key=lambda r: (r[0], str(r[1]["project_id"]), str(r[1]["member_id"])))
+    for human_id, data in order:
+        records.write(conn, human_id, TRUST_RAISED, data)
 
 
 def changed_fields(payload: dict[str, Any]) -> list[str]:
@@ -201,22 +221,93 @@ def sandbox_unavailable(
 
 def still_for(conn: Connection, human_id: str, kind: str, data: dict[str, Any]) -> bool:
     """Whether the human still is what made them a recipient (fails closed): the agent's or
-    the runner's owner, or a member with trust `owner` of the project."""
-    if kind == LEAKED:
-        if data.get("runner_id"):
-            return runner_owner(conn, data.get("runner_id")) == human_id
-        return agent_owner(conn, data.get("agent_id")) == human_id
-    if kind == SANDBOX:
-        if data.get("agent_id"):
-            return agent_owner(conn, data.get("agent_id")) == human_id
-        created = conn.execute(
-            select(t.placement.c.created_by).where(t.placement.c.id == data.get("placement_id"))
-        ).scalar()
-        return created == human_id
-    project_id = str(data.get("project_id"))
-    if human_id in project_owners(conn, project_id):
-        return True
-    member = str(data.get("member_id") or "")
-    return (
-        kind == TRUST_RAISED and member.startswith("agt-") and agent_owner(conn, member) == human_id
-    )
+    the runner's owner, or a member with trust `owner` of the project. For one record; many
+    are read with `Recipients`, which this is."""
+    return Recipients(conn, human_id, [(kind, data)]).still_for(kind, data)
+
+
+def _str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+class Recipients:
+    """`still_for` for many records of one human in a fixed number of statements, not one or
+    two per record: a bell read or an export may hold many (one per kind of id, read once).
+    Each question is the one `still_for` asks, answered from what was read here."""
+
+    def __init__(
+        self, conn: Connection, human_id: str, found: Iterable[tuple[str, dict[str, Any]]]
+    ) -> None:
+        self.human_id = human_id
+        agents: set[str] = set()
+        runners: set[str] = set()
+        placements: set[str] = set()
+        projects: set[str] = set()
+        for kind, data in found:
+            # The same branches as `still_for` below, each collecting the id it reads.
+            if kind == LEAKED and data.get("runner_id"):
+                runners.update(i for i in [_str(data.get("runner_id"))] if i)
+            elif kind == LEAKED or (kind == SANDBOX and data.get("agent_id")):
+                agents.update(i for i in [_str(data.get("agent_id"))] if i)
+            elif kind == SANDBOX:
+                placements.update(i for i in [_str(data.get("placement_id"))] if i)
+            else:
+                projects.add(str(data.get("project_id")))
+                member = str(data.get("member_id") or "")
+                if kind == TRUST_RAISED and member.startswith("agt-"):
+                    agents.add(member)
+        self.agent_owners = _owners(conn, t.agent_profile, agents)
+        self.runner_owners = _owners(conn, t.runner, runners)
+        self.creators: dict[str, Any] = {}
+        for part in chunks(sorted(placements)):
+            self.creators.update(
+                conn.execute(
+                    select(t.placement.c.id, t.placement.c.created_by).where(
+                        t.placement.c.id.in_(part)
+                    )
+                ).all()
+            )
+        m = t.membership.c
+        self.owned: set[str] = set()
+        for part in chunks(sorted(projects)):
+            self.owned.update(
+                str(p)
+                for p in conn.execute(
+                    select(m.project_id).where(
+                        m.human_id == human_id,
+                        m.project_id.in_(part),
+                        m.active.is_(True),
+                        m.trust == "owner",
+                    )
+                ).scalars()
+            )
+
+    def still_for(self, kind: str, data: dict[str, Any]) -> bool:
+        human_id = self.human_id
+        if kind == LEAKED:
+            if data.get("runner_id"):
+                return self.runner_owners.get(_str(data.get("runner_id")) or "") == human_id
+            return self.agent_owners.get(_str(data.get("agent_id")) or "") == human_id
+        if kind == SANDBOX:
+            if data.get("agent_id"):
+                return self.agent_owners.get(_str(data.get("agent_id")) or "") == human_id
+            return self.creators.get(_str(data.get("placement_id")) or "") == human_id
+        if str(data.get("project_id")) in self.owned:
+            return True
+        member = str(data.get("member_id") or "")
+        return (
+            kind == TRUST_RAISED
+            and member.startswith("agt-")
+            and self.agent_owners.get(member) == human_id
+        )
+
+
+def _owners(conn: Connection, table: Any, ids: set[str]) -> dict[str, str]:
+    """id → owner id of the agent profiles or runners with these ids; one not found, or
+    without an owner, is left out."""
+    found: dict[str, str] = {}
+    for part in chunks(sorted(ids)):
+        for row in conn.execute(select(table.c.id, table.c.owner_id).where(table.c.id.in_(part))):
+            if row.owner_id is not None:
+                found[str(row.id)] = str(row.owner_id)
+    return found

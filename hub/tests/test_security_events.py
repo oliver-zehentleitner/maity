@@ -16,6 +16,7 @@ from maity_hub.events import Actor
 from maity_hub.notifications import records, security_events
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.list_rows import flat_rows
 from tests.test_notification_address import S, outbox_rows
 from tests.test_notification_mail import at as at  # noqa: F401  (the clock fixture)
 from tests.test_notification_mail import notifications, run, setup
@@ -439,3 +440,145 @@ def test_an_organisation_owner_by_invitation_is_told_to_the_projects_other_owner
     )
     assert records_of(migrated, owner.id, security_events.TRUST_RAISED) == []  # the inviter
     assert records_of(migrated, guest.id, security_events.TRUST_RAISED) == []  # the invited
+
+
+# --- the lock order, the cost of a read, the queued mail (review round 2 of #2582) ---------
+
+
+def test_an_organisation_owner_is_told_after_every_project_is_locked(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub locks projects before humans: made an owner of an organisation with two
+    projects, every project is locked before any recipient's human row (`records.write`), and
+    those are locked in the order of their ids, not project by project."""
+    from maity_hub import org_projects
+    from tests.test_orgs import make_org
+
+    owner = flow.human(make_client, migrated)
+    make_org(owner)
+    for slug in ("shop", "store"):
+        made = owner.post("/projects", {"slug": slug, "name": slug, "owner": "oz-team"})
+        assert made.status_code in (200, 201), made.text
+    told = [flow.human(make_client, migrated, h) for h in ("grace", "heidi")]
+    for slug in ("shop", "store"):
+        for human in told:
+            factory.membership(
+                migrated, project_id(migrated, slug), role="coder", trust="owner", human_id=human.id
+            )
+    guest = flow.human(make_client, migrated, "guest")
+    invited = owner.post("/orgs/oz-team/members/invitations", {"handle": "guest", "role": "owner"})
+    assert invited.status_code == 202, invited.text
+    [pending] = guest.get("/requests").json()["items"]
+
+    locks: list[tuple[str, str]] = []
+    project_lock, human_lock = events.lock_project, records.lock_human
+
+    def locking_project(conn: Any, key: str) -> Any:
+        locks.append(("project", key))
+        return project_lock(conn, key)
+
+    def locking_human(conn: Any, key: str) -> None:
+        locks.append(("human", key))
+        human_lock(conn, key)
+
+    monkeypatch.setattr(events, "lock_project", locking_project)
+    monkeypatch.setattr(org_projects, "lock_project", locking_project)
+    monkeypatch.setattr(records, "lock_human", locking_human)
+    assert guest.post(f"/requests/{pending['id']}/answer", {"reply_id": "go"}).status_code == 200
+    projects = {project_id(migrated, s) for s in ("shop", "store")}
+    told_ids = {h.id for h in told}
+    recipients = [i for i, (kind, key) in enumerate(locks) if kind == "human" and key in told_ids]
+    first, last = min(recipients), max(recipients)
+    # both projects locked before the first recipient, and none between the recipients
+    assert {key for kind, key in locks[:first] if kind == "project"} >= projects, locks
+    assert not [key for kind, key in locks[first:last] if kind == "project"], locks
+    in_order = [locks[i][1] for i in recipients]
+    assert in_order == sorted(in_order), locks
+    for human in told:
+        assert len(records_of(migrated, human.id, security_events.TRUST_RAISED)) == 2
+
+
+def test_a_project_moved_to_an_organisation_tells_each_new_owner_of_the_others(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Every owner the project gains is one before any raise is told, so each hears of the
+    others whatever the order of their ids, not only the ones whose id sorts before."""
+    from tests.test_orgs import add_member, team
+
+    owner = flow.human(make_client, migrated)
+    org, people = team(make_client, migrated, owner)
+    third = flow.human(make_client, migrated, "team-owner3")
+    add_member(migrated, org["id"], third.id, "owner")
+    flow.project(owner, "shop")
+    moved = owner.post("/projects/maintainer/shop/transfer", {"to": org["id"]})
+    assert moved.status_code == 200, moved.text
+    second = people["owner2"]
+    for human, other in ((second, third), (third, second)):
+        [data] = records_of(migrated, human.id, security_events.TRUST_RAISED)
+        assert (data["member_id"], data["by"]) == (other.id, owner.id)
+    assert records_of(migrated, owner.id, security_events.TRUST_RAISED) == []  # who moved it
+
+
+def _bell_statements(engine: Engine, who: flow.Human) -> int:
+    from tests.statements import count_statements
+
+    def read() -> None:
+        assert who.get("/me/notifications", params={"limit": 50}).status_code == 200
+
+    return count_statements(engine, read, async_engines=False)
+
+
+@flat_rows("/me/notifications")
+def test_the_bell_reads_the_security_events_of_a_project_in_the_same_statements_for_more(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    """Whether each security event of a project still reaches the human, and the names in
+    its title, are read for the whole batch of records, not per record: 60 and 120 of them
+    (above a page and the pinned block both times) cost the same statements."""
+    owner, agent = setup(make_client, migrated)
+
+    def write(rounds: int) -> None:
+        for _ in range(rounds):
+            for kind in security_events.KINDS:
+                _record(migrated, owner, agent, kind)
+
+    write(15)
+    _bell_statements(migrated, owner)  # the first read of a session does one-time work
+    few = _bell_statements(migrated, owner)
+    write(15)
+    many = _bell_statements(migrated, owner)
+    assert many == few, (few, many)
+    pinned = owner.get("/me/notifications").json()["pinned"]
+    assert len(pinned) == 50 and {i["kind"] for i in pinned} == {"security"}
+
+
+@pytest.mark.parametrize("demoted", [False, True])
+def test_a_queued_mail_of_an_event_that_no_longer_reaches_the_human_goes_back(
+    make_client: ClientFactory, migrated: Engine, at: Any, demoted: bool
+) -> None:
+    """A notification mail that waited in the outbox is looked at again before it is sent: a
+    trust raise told to an owner who was demoted since is not mailed, as the bell no longer
+    lists it, and the mail's items go back to the mailer, which finds nothing to mail."""
+    from tests.test_mail_quotes import _deliver
+
+    owner, _ = setup(make_client, migrated)
+    other = co_owner(make_client, migrated)
+    pid = project_id(migrated)
+    raised = {"project_id": pid, "member_id": other.id, "old": "member", "new": "owner", "by": None}
+    with migrated.begin() as conn:
+        records.write(conn, owner.id, security_events.TRUST_RAISED, raised)
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    if demoted:
+        with migrated.begin() as conn:
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.project_id == pid, t.membership.c.human_id == owner.id)
+                .values(trust="member")
+            )
+    after, _ = _deliver(migrated, mail.id)
+    assert after.status == ("dropped" if demoted else "sent")
+    at(minutes=10)
+    run(migrated)
+    assert notifications(migrated) == []  # not mailed again, nor rebuilt without it

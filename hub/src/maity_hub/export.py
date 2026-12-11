@@ -640,6 +640,10 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _data(row: Any) -> dict[str, Any]:
+    return row.data if isinstance(row.data, dict) else {}
+
+
 def _account_records(
     conn: Connection, human_id: str, readers: dict[str, Membership]
 ) -> list[dict[str, Any]]:
@@ -666,18 +670,20 @@ def _account_records(
             return mine is not None and notices.reads(mine, data.get("seq"))
         if row.type in records.PROJECT_SECURITY:
             # Only while the account is still what made it a recipient, as the bell lists it.
-            data = row.data if isinstance(row.data, dict) else {}
-            return security_events.still_for(conn, human_id, row.type, data)
+            return recipients.still_for(row.type, _data(row))
         return True
 
     c = t.account_record.c
-    rows = [
-        row
-        for row in conn.execute(
-            select(c.n, c.type, c.data, c.at, c.read_at).where(c.human_id == human_id).order_by(c.n)
-        )
-        if kept(row)
-    ]
+    every = conn.execute(
+        select(c.n, c.type, c.data, c.at, c.read_at).where(c.human_id == human_id).order_by(c.n)
+    ).all()
+    # Read for every such record at once, not per record (`Recipients`).
+    recipients = security_events.Recipients(
+        conn,
+        human_id,
+        [(row.type, _data(row)) for row in every if row.type in records.PROJECT_SECURITY],
+    )
+    rows = [row for row in every if kept(row)]
     datas = [
         (
             {k: v for k, v in row.data.items() if k in _RECORD_FIELDS[row.type]}

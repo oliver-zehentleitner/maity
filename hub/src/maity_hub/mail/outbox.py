@@ -24,6 +24,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from maity_hub import clock, db, worker_runs, write_guard
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.mail import headers, settings, smtp
 from maity_hub.mail.environment import MailEnvironment
 from maity_hub.notifications import quotes, records, retention
@@ -155,8 +156,10 @@ def _deliver(
         row.human_id is not None and quotes.QUOTES_MARK in marks and marks[quotes.QUOTES_MARK] != ""
     )
     old = quotes.legacy(row)
+    # Its records' items are looked at again below, and may go back to the mailer.
+    recorded = row.human_id is not None and bool(_record_numbers(marks))
     with engine.begin() as conn:
-        if quoting or old:
+        if quoting or old or recorded:
             # The human's account lock first, shared, before the claim: a give-back writes the
             # human's rows, and a deletion takes this lock exclusively before it empties the
             # outbox rows, so taken after the claim the two could wait for each other.
@@ -171,6 +174,13 @@ def _deliver(
         if _membership_ended(conn, row):
             # It carries a project they left (§18.5); its subject may name that project's text.
             _finish(conn, row.id, "dropped", forget_subject=True)
+            return 0
+        if recorded and _security_ended(conn, row.human_id, marks):
+            # A security event of a project it carries no longer reaches the human (demoted, or
+            # no longer the agent's owner, §18.1), as the bell no longer lists it: the items go
+            # back to the mailer, which mails the others again without it.
+            _finish(conn, row.id, "dropped", forget_subject=True)
+            quotes.give_back(conn, row.human_id, marks)
             return 0
         if quoting and quotes.changed(conn, marks):
             # What it quotes was redacted or rewritten since it was built: the items go back
@@ -345,6 +355,33 @@ def _membership_ended(conn: Connection, row: Any) -> bool:
         )
     ).scalar_one()
     return int(active) != len(ids)
+
+
+def _record_numbers(marks: dict[str, Any]) -> set[int]:
+    """The account records whose items a notification mail carries (`quotes.ITEMS_MARK`)."""
+    keys = str(marks.get(quotes.ITEMS_MARK) or "").split()
+    return {int(k[2:]) for k in keys if k.startswith("r:") and k[2:].isdigit()}
+
+
+def _security_ended(conn: Connection, human_id: str, marks: dict[str, Any]) -> bool:
+    """Whether the mail carries a security event of a project whose human is no longer what
+    made them its recipient (`security_events.still_for`), read as the bell reads it."""
+    from maity_hub.notifications import security_events
+
+    c = t.account_record.c
+    found = [
+        (row.type, row.data if isinstance(row.data, dict) else {})
+        for part in chunks(sorted(_record_numbers(marks)))
+        for row in conn.execute(
+            select(c.type, c.data).where(
+                c.human_id == human_id, c.n.in_(part), c.type.in_(records.PROJECT_SECURITY)
+            )
+        )
+    ]
+    if not found:
+        return False
+    recipients = security_events.Recipients(conn, human_id, found)
+    return not all(recipients.still_for(kind, data) for kind, data in found)
 
 
 def _release(conn: Connection, row_id: int, not_before: datetime) -> None:

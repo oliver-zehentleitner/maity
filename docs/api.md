@@ -32111,6 +32111,9 @@ in the transaction of the change, one per human it reaches:
   longer read does: from the list, the counts, the pinned block, where
   it takes no place of the 50, and the export (§2.9), which shows a
   `trust_raised` record without the `member_id` of whose trust it was.
+  A notification mail that still waits to be sent is checked again
+  before it goes: if one of its items no longer reaches the human, it
+  is not sent, and its other items are mailed again without it (§18.5).
 - **Reading.** As every `security` item: pinned (§18.2), counted in
   `counts.security` and never in `total`, marked read through `ids` or
   `up_to` with `include_security: true` (§18.3), from any session of

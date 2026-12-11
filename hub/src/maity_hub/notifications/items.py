@@ -26,6 +26,7 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.chunks import chunks
 from maity_hub.mentions import reaches as mention_reaches
 from maity_hub.notifications import quotes, records
 from maity_hub.plain_text import plain_line
@@ -859,6 +860,9 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
         {r.asked_by_human for r in requests_by_id.values() if not r.asked_by and r.asked_by_human},
     )
     restricted_reads = RestrictedNotices(conn)
+    # The security events of a project: whether each still reaches the human, and the names
+    # their titles show, in a fixed number of statements, not up to seven per record.
+    security_look = _SecurityNames.of(conn, where, rows)
     items = []
     for row in rows:
         data = row.data or {}
@@ -1028,8 +1032,8 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     record_type=row.type,
                 )
             )
-        elif row.type in records.PROJECT_SECURITY:
-            found = _project_security_item(conn, where, row, data)
+        elif row.type in records.PROJECT_SECURITY and security_look is not None:
+            found = _project_security_item(security_look, where, row, data)
             if found is not None:
                 items.append(found)
         elif row.type == "registration_pending":
@@ -1185,31 +1189,96 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
     return items
 
 
+@dataclass
+class _SecurityNames:
+    """What the items of the security events of a project in one batch of records need,
+    read once for the batch (`of`): whether each still reaches the human
+    (`security_events.Recipients`), and the projects', runners', agents' and humans' names."""
+
+    recipients: Any
+    projects: dict[str, str]  # project id → display name
+    full_names: dict[str, str]  # project id → full name, for a route
+    runners: dict[str, str]  # runner id → name
+    handles: dict[str, str]  # agent id → handle
+    humans: dict[str, str]  # human id → display name
+
+    @classmethod
+    def of(cls, conn: Connection, where: Scope, rows: Sequence[Any]) -> _SecurityNames | None:
+        from maity_hub.notifications import security_events
+
+        found = [
+            (row.type, row.data if isinstance(row.data, dict) else {})
+            for row in rows
+            if row.type in records.PROJECT_SECURITY
+        ]
+        if not found:
+            return None  # no statement for a batch without one
+        recipients = security_events.Recipients(conn, where.human_id, found)
+        projects: set[str] = set()
+        routed: set[str] = set()
+        runners: set[str] = set()
+        agents: set[str] = set()
+        humans: set[str] = set()
+        for kind, data in found:
+            for key, into in (("project_id", projects), ("runner_id", runners)):
+                if isinstance(data.get(key), str):
+                    into.add(data[key])
+            for key in ("agent_id", "actor"):
+                if isinstance(data.get(key), str):
+                    agents.add(data[key])
+            if kind in (security_events.TRUST_RAISED, security_events.POLICY_BY_AGENT):
+                routed.add(str(data.get("project_id")))
+            member = str(data.get("member_id") or "")
+            if kind == security_events.TRUST_RAISED:
+                (agents if member.startswith("agt-") else humans).add(member)
+        return cls(
+            recipients,
+            _column_by_id(conn, t.project.c.name, projects),
+            namespace.full_names(conn, sorted(routed)) if routed else {},
+            _column_by_id(conn, t.runner.c.name, runners),
+            _column_by_id(conn, t.agent_profile.c.handle, agents),
+            _column_by_id(conn, t.human.c.display_name, humans),
+        )
+
+    def handle(self, agent_id: str) -> str:
+        """`_handle`, from what was read."""
+        return str(self.handles.get(agent_id) or agent_id)
+
+    def principal(self, principal: str) -> str:
+        """`_principal_name` of a member whose trust was raised, from what was read."""
+        if principal.startswith("hum-"):
+            return str(self.humans.get(principal) or principal)
+        return f"{self.handles.get(principal) or principal} (agent)"
+
+
+def _column_by_id(conn: Connection, column: Any, ids: set[str]) -> dict[str, Any]:
+    """id → `column` of the rows of its table with these ids, a row not found left out."""
+    table = column.table
+    found: dict[str, Any] = {}
+    for part in chunks(sorted(ids)):
+        found.update(conn.execute(select(table.c.id, column).where(table.c.id.in_(part))).all())
+    return found
+
+
 def _project_security_item(
-    conn: Connection, where: Scope, row: Any, data: dict[str, Any]
+    look: _SecurityNames, where: Scope, row: Any, data: dict[str, Any]
 ) -> Item | None:
     """The `security` item of a security event of a project (§18.1): listed only while the
     human still is what made them a recipient, the names read now, never a value."""
     from maity_hub.notifications import security_events
 
-    if not security_events.still_for(conn, where.human_id, row.type, data):
+    if not look.recipients.still_for(row.type, data):
         return None
     project_id = data.get("project_id")
     project_name = None
     if isinstance(project_id, str):
-        project_name = conn.execute(
-            select(t.project.c.name).where(t.project.c.id == project_id)
-        ).scalar()
+        project_name = look.projects.get(project_id)
         if project_name is None:
             return None  # the project is gone, and with it what the item named
     runner_id = data.get("runner_id")
-    runner_name = (
-        conn.execute(select(t.runner.c.name).where(t.runner.c.id == runner_id)).scalar()
-        if isinstance(runner_id, str)
-        else None
-    )
+    runner_name = look.runners.get(runner_id) if isinstance(runner_id, str) else None
     agent_id = data.get("agent_id")
-    agent = _handle(conn, agent_id) if isinstance(agent_id, str) else None
+    agent = look.handle(agent_id) if isinstance(agent_id, str) else None
     target: dict[str, str] = (
         {"type": "agents", "id": agent_id} if isinstance(agent_id, str) else {"type": "agents"}
     )
@@ -1227,21 +1296,21 @@ def _project_security_item(
         )
     elif row.type == security_events.TRUST_RAISED:
         member = str(data.get("member_id") or "")
-        name = _handle(conn, member) if member.startswith("agt-") else _principal_name(conn, member)
+        name = look.handle(member) if member.startswith("agt-") else look.principal(member)
         title = where.say("trust_raised", member=name, trust=data.get("new"), project=project_name)
         target = {"type": "member", "id": member}
-        route = f"/{namespace.name_of(conn, str(project_id))}/team/{member}"
+        route = f"/{look.full_names.get(str(project_id), str(project_id))}/team/{member}"
     else:
         named = data.get("fields")
         fields: list[Any] = named if isinstance(named, list) else []
         title = where.say(
             "policy_by_agent",
-            agent=_handle(conn, str(data.get("actor"))),
+            agent=look.handle(str(data.get("actor"))),
             project=project_name,
             fields=", ".join(str(f) for f in fields) or "-",
         )
         target = {"type": "settings", "id": "policy"}
-        route = f"/{namespace.name_of(conn, str(project_id))}/settings"
+        route = f"/{look.full_names.get(str(project_id), str(project_id))}/settings"
     return Item(
         kind="security",
         at=row.at,

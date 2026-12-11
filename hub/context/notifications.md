@@ -2029,7 +2029,22 @@ change, one per human, never to the human who made it, never to an agent:
   runner's configuration that allows running without the sandbox is theirs.
 
 An item is listed only while its human still is what made them a recipient
-(`security_events.still_for`), so it fails closed as an event item does.
+(`security_events.still_for`), so it fails closed as an event item does. A read answers that for
+its whole batch of records at once (`security_events.Recipients`, and the names in
+`items._SecurityNames`): asked per record, one bell read of 60 records ran 394 statements
+(review round 2 of #2582). A notification mail that waited in the outbox asks it again before it
+is sent (`outbox._security_ended`); a record that no longer passes sends its items back to the
+mailer, as a changed quote does.
+
+An organisation's new owner is raised in all its projects in one transaction
+(`org_projects.keep_in_all`): every project is locked up front and the `trust_raised` records,
+each of which locks its recipient's human row, are written after the last project, sorted by
+human (`org_projects.Raises`, `security_events.write_raises`). Written project by project, as first
+built, the transaction locked a human between two projects, against the hub's order of projects
+before humans, and the owners out of id order across projects: a deadlock with any write taking
+them the other way (review round 2 of #2582). A project moved into an organisation tells the raises
+of the owners it gains only once all are owners, so each hears of the others whatever the order of
+their ids.
 
 The mail follows the human's `security` mode but is notification mail: batched, held by quiet
 hours and presence, counted against `max_per_hour`, never against `security_max_per_hour`. The
