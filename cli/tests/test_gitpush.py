@@ -332,7 +332,11 @@ def test_a_missing_local_branch_is_refused(
 @pytest.mark.parametrize(
     "content",
     [None, "", "github.com/o/n\n", f"{REPOSITORY}\n/bin\nextra\n", "github.com:2222/o/n\n/bin\n",
-     "https://github.com/o/n\n/bin\n", "x" * (gitpush.RECORD_MAX + 1), "github.com/./n\n/bin\n",
+     "https://github.com/o/n\n/bin\n",
+     # A short id: pytest puts the id into PYTEST_CURRENT_TEST, and Windows refuses
+     # an environment value this long.
+     pytest.param("x" * (gitpush.RECORD_MAX + 1), id="over-the-limit"),
+     "github.com/./n\n/bin\n",
      "github.com/o/..\n/bin\n", "../o/n\n/bin\n", "-github.com/o/n\n/bin\n"],
 )  # fmt: skip
 def test_a_record_the_runner_does_not_write_is_refused(
