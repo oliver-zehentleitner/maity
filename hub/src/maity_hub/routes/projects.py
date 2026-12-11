@@ -819,7 +819,8 @@ def _apply_policy(
             errors["policy.coordinator_substitute"] = "not_an_agent_admin"
         proposed["coordinator_substitute"] = stand_in
     if "review_lead" in change.model_fields_set:
-        # An active agent whose role counts as reviewer, never a guest; `null` unsets it (§6.1).
+        # `seats.may_lead_review`, the one rule: an active reviewing agent with trust owner,
+        # admin or member, never outside or guest; `null` unsets it (§6.1).
         lead = change.review_lead
         if lead is not None and not seats.may_lead_review(
             conn.execute(

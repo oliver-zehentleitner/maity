@@ -104,15 +104,58 @@ def test_the_roles_that_count_as_reviewer_may_hold_it() -> None:
         base = {"active": True, "agent_id": "agt-x", "trust": "member", "role_base": "reviewer"}
         return SimpleNamespace(**{**base, **values})
 
-    assert seats.may_lead_review(row())
+    assert seats.may_lead_review(row()) is True
     assert seats.may_lead_review(row(role_base="purple-team"))  # counts as reviewer (§2.3)
     assert seats.may_lead_review(row(trust="admin"))
+    assert seats.may_lead_review(row(trust="owner"))
     assert not seats.may_lead_review(row(role_base="tester"))
     assert not seats.may_lead_review(row(role_base="red-team"))
-    assert not seats.may_lead_review(row(trust="guest"))
-    assert not seats.may_lead_review(row(agent_id=None))
-    assert not seats.may_lead_review(row(active=False))
-    assert not seats.may_lead_review(None)
+    # A named allowlist of trusts, failing closed: `outside`, `guest` and any trust added
+    # later stay out (restricted.SEATED_TRUSTS).
+    assert seats.may_lead_review(row(trust="outside")) is False
+    assert seats.may_lead_review(row(trust="guest")) is False
+    assert seats.may_lead_review(row(trust="someday")) is False
+    assert seats.may_lead_review(row(agent_id=None)) is False
+    assert seats.may_lead_review(row(active=False)) is False
+    # A removed row's `active` is NULL: a real False, never a None.
+    assert seats.may_lead_review(row(active=None)) is False
+    assert seats.may_lead_review(None) is False
+
+
+@pytest.mark.parametrize("trust", ["outside", "guest"])
+def test_an_outside_or_guest_reviewing_agent_is_refused_and_reads_as_unset(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, trust: str
+) -> None:
+    reviewer = flow.agent(make_client, owner, role="reviewer")
+    held = flow.agent(make_client, owner, role="reviewer")
+    assert _set(owner, held.id).status_code == 200
+    with migrated.begin() as conn:  # trust `outside` comes only from a join (§2.3)
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id.in_([reviewer.id, held.id]))
+            .values(trust=trust)
+        )
+    project = _project(migrated)
+    assert project.review_lead == held.id  # stored while it qualified
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.membership).where(t.membership.c.agent_id == reviewer.id)).one()
+        assert seats.may_lead_review(row) is False
+        assert seats.review_lead_of(conn, project) is None  # the read takes it as unset
+    refused = _set(owner, reviewer.id)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {
+        "policy.review_lead": "not_a_reviewer_agent"
+    }
+
+
+def test_a_removed_row_may_not_lead_and_answers_a_bool(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    gone = flow.agent(make_client, owner, role="reviewer")
+    assert owner.delete(f"{PROJECT}/members/{gone.id}").status_code == 200
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.membership).where(t.membership.c.agent_id == gone.id)).one()
+    assert seats.may_lead_review(row) is False
 
 
 def test_who_may_set_it_is_who_may_set_the_coordinator_substitute(

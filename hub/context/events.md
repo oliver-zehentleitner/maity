@@ -1052,8 +1052,9 @@ hiding behind a look that no longer lists them.
 **See:** events.md — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-11
 **Revisit when:** the narrow wake of `task_reported` and `task_merged` lands (it reads the seat through `seats.review_lead_of`), a second seat comes to name a reviewing agent, or a reviewing role gains a base other than `reviewer`
 
-`policy.review_lead` names one agent whose role counts as `reviewer` (`reviewer`,
-`purple-team`, a project role on either; `seats.may_lead_review`), never a guest or a human;
+`policy.review_lead` names one active agent member with trust `owner`, `admin` or `member`
+(`restricted.SEATED_TRUSTS`) whose role counts as `reviewer` (`reviewer`, `purple-team`, a
+project role on either; `seats.may_lead_review`), never an outside agent, a guest or a human;
 null is unset and the default, and a preset keeps it. It is set by whoever sets
 `coordinator_substitute` (`project:admin`, with a reason) and refused otherwise with
 `policy.review_lead: not_a_reviewer_agent`. Like the coordinator seats it goes back to null in
@@ -1079,3 +1080,7 @@ members.md, "Removing a member resets every seat").
   in place too; it reads as unset instead, so lifting it brings the target back.
 - Letting a human or any admin agent hold it: the wake it targets is an agent's model run, and
   a reviewer by trust alone is not the role that takes reviews.
+- Every trust but `guest` (the first build): it failed open and let an outsider's reviewing
+  agent hold the seat (review round 1 of PR 2607). The trusts are named, as for the
+  restricted set, so `outside` and any trust added later stay out until the contract names
+  them.

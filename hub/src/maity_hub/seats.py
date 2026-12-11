@@ -17,6 +17,7 @@ from sqlalchemy import Connection, or_, select, update
 from maity_hub import availability, cards, clock, policy, rules
 from maity_hub import tables as t
 from maity_hub.events import Actor, emit
+from maity_hub.restricted import SEATED_TRUSTS
 from maity_hub.scopes import counts_as, in_admin_team
 
 REASON = "member_removed"
@@ -34,8 +35,8 @@ def reset(conn: Connection, project_id: str, removed: Any, actor: Actor | None) 
 def demoted(conn: Connection, project_id: str, member: Any, actor: Actor | None) -> None:
     """After a trust or role change of `member` (its row as it is now): a guest holds no
     arbiter seat, only an admin agent stands in for the coordinator, and only a reviewing
-    agent leads the review (§2.3, §6.1). A seat it may no longer hold goes to the fallback a
-    removal gives it (§6.2)."""
+    agent with trust `owner`, `admin` or `member` leads the review (§2.3, §6.1). A seat it
+    may no longer hold goes to the fallback a removal gives it (§6.2)."""
     _reset(
         conn,
         project_id,
@@ -50,14 +51,15 @@ def demoted(conn: Connection, project_id: str, member: Any, actor: Actor | None)
 
 
 def may_lead_review(member: Any | None) -> bool:
-    """Whether a membership row may hold `policy.review_lead` (§6.1): an active agent whose
-    role counts as reviewer (`reviewer`, `purple-team`, a project role on either), never a
-    guest. A human never holds it."""
-    return (
+    """Whether a membership row may hold `policy.review_lead` (§6.1): an active agent with
+    trust `owner`, `admin` or `member` (`restricted.SEATED_TRUSTS`, named, so that `guest`,
+    `outside` and any trust added later stay out) whose role counts as reviewer (`reviewer`,
+    `purple-team`, a project role on either). A human never holds it."""
+    return bool(
         member is not None
-        and member.active
+        and member.active is True
         and member.agent_id is not None
-        and member.trust != "guest"
+        and member.trust in SEATED_TRUSTS
         and counts_as(member.role_base) == "reviewer"
     )
 
