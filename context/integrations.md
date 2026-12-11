@@ -677,8 +677,14 @@ the previous column cannot hold is what the wider column is for.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the owner's verdict in the direct chat on 2026-12-09, answering req-7j47z7022ck0 (card tsk-sqpcbndm0tvd); contract `docs/api.md` §6.1 "The forge kind of the own host" and §16.14 "The operator's read list"
-**Revisit when:** the first forge other than GitHub is read (the GitLab, Gitea or Bitbucket reader cards), or the owner decides whether `gitlab.com` is on the read list by default
+**Revisit when:** the first forge other than GitHub is read (the GitLab, Gitea or Bitbucket reader cards)
 **See:** integrations.md#a-repository-on-any-https-host-is-stored-and-linked-forge-reads-stay-on-github — 8830ddef-89dc-4359-ac22-b74b77e6ee74 — as of 2026-12-09
+**See:** integrations.md#gitlab-is-read-only-on-hosts-the-operator-lists-gitlabcom-by-default-a-private-address-included-no-prefix-and-no-own-ca — 31620342-8e5b-4e5f-a147-7b8fbcc61406 — as of 2026-12-11
+
+Re-checked 2026-12-11: the point left open here, `gitlab.com` on the
+read list by default, is decided (yes, as the list's default value;
+the entry linked above). The rest of this entry stands unchanged, and
+its "Revisit when" loses that clause.
 
 Two separate surfaces for two separate risks. **Links:** the project
 admin (a human with `project:admin`) sets `settings.repository_forge`,
@@ -712,3 +718,118 @@ that carries no risk, and because tying the link kind to the read list
 would make a link a reason to list a host for reading. Whether
 `gitlab.com` is on the read list by default is left open, for the
 GitLab reader's card.
+
+## GitLab is read only on hosts the operator lists, gitlab.com by default, a private address included, no prefix and no own CA
+
+**Id:** 31620342-8e5b-4e5f-a147-7b8fbcc61406
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G1, G2, G3, G12); contract `docs/api.md` §17.4.1, §16.14, §11.1
+**Revisit when:** a site needs a GitLab under a path prefix or with a certificate from an internal CA, or the operator list gains per-host fields
+**See:** integrations.md#the-project-admin-declares-the-forge-kind-of-the-own-host-for-links-only-hosts-on-the-operators-list-are-ever-read — ab3eeebc-2fd2-454b-8446-6abdc22f411e — as of 2026-12-11
+
+A project is read as GitLab only when its host is on
+`MAITY_FORGE_HOSTS` with kind `gitlab`. While the variable is unset the
+list is `gitlab.com=gitlab`, and an operator who sets it names every
+host (G1). A listed self-managed host is read on a private address too:
+the operator's listing makes it a host "the operator configures" in
+§11.1 (G3). Reads go to `https://{host}/api/v4` only, so a GitLab under
+a path prefix is not read (G2), and certificates are verified against
+the system store only, so a GitLab with an internal-CA certificate is
+not read either (G12). Both are named as known limits.
+
+**Reason:** gitlab.com is a public SaaS host like `api.github.com`,
+which is built in, and nothing is read before a project's namespace
+owner hands over a token. Most self-managed GitLabs sit on internal
+networks, so refusing private addresses would leave self-managed
+support nearly empty; the SSRF that §11.1 guards against is a
+member-chosen target, and an environment list only the operator sets is
+not one. A prefix and a CA bundle are rare, and either can be added
+later without a change of shape.
+
+**Rejected alternatives:** gitlab.com only when listed (G1 B), because
+it adds an operator step for the most common host with no gain in
+safety. A private address refused as §11.1 had it (G3 B), for the
+reason above. A prefix in the list entry, `host/prefix=kind` (G2 B),
+because it changes the syntax of a list another card owns for a rare
+case. An operator CA bundle now (G12 B), because the first practice
+site verifies against the system store and the bundle can follow when a
+site needs it.
+
+## A GitLab project is read with a project access token its namespace owner sets, and nothing else
+
+**Id:** 804fcdae-fe5a-41bb-9447-65be1d482d6a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G4, G5, G14); contract `docs/api.md` §17.4.1
+**Revisit when:** GitLab offers a per-repository grant narrower than a project access token, or sites where project access tokens are turned off ask to be read
+**See:** integrations.md#the-instance-token-serves-only-the-operators-own-namespaces-every-other-project-connects-its-repository-itself — ce611bd9-ef89-43e2-8895-2340f87f6c6e — as of 2026-12-11
+
+The one grant for a GitLab project is a project access token of that
+project (role Reporter, scope `read_api`). The namespace owner sets it
+as a human with step-up (`PUT …/forge/token`). It is never readable by
+an agent, and is used only while the owner's confirmation of §11.4
+stands (G4). There is no instance token for GitLab (G5). A group or
+personal token is refused (`not_a_project_token`), so a GitLab whose
+admin turned project access tokens off is not read (G14).
+
+**Reason:** a project access token reads exactly one repository. A
+personal token reads every project its person can see, which would put
+private repositories in reach of the probe that no project should see
+through it: the reason §11.4 reads with the owner's grant per
+repository at all. Leaving out an instance token is one secret and one
+code path fewer, and an operator's own projects set a project token
+like any other.
+
+**Rejected alternatives:** one personal token per account, used for
+every project the owner confirms (G4 B), for the reach above. An
+instance token for the operator's namespaces and public repositories,
+as on GitHub (G5 B), as unneeded. A group or personal token as a
+fallback where project access tokens are off (G14 B), because it
+reopens exactly the reach G4 avoids.
+
+## GitLab deliveries share the webhook route and only trigger reads; GitLab's own notation and pipeline verdict apply
+
+**Id:** 85c08129-b8a4-4de5-a76a-32b8926d4e0b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G6, G7, G8, G9, G10, G11, G13); contract `docs/api.md` §17.4.1, §17.6
+**Revisit when:** GitLab signs its webhook bodies, a team needs pipeline events for faster checks, or GitLab issue links are asked for
+**See:** ticker.md#merges-are-announced-only-by-the-hub-a-manual-merge-post-is-refused — 657e8d51-360b-4c94-bf3e-30a24ec6dc33 — as of 2026-12-11
+
+- One webhook route and secret per project for every forge, the forge
+  told by its headers (G6).
+- A GitLab merge is written `!<n>` in the ticker (G7).
+- GitLab gets the probe, report observations, merge request and commit
+  links, the merge scan, deploys and the webhook. Issues and the import,
+  the contract text on a card, the watches (so pipeline events), the
+  logo and banner, the Keep the Why reads, the App and the avatar stay
+  GitHub's (G8).
+- `checks` follow GitLab's own pipeline verdict: a failed job with
+  `allow_failure` counts as success, and `manual` and `skipped` are not
+  counted (G9).
+- Only `public` visibility is public; `internal` is not (G10).
+- A verified delivery for a project the hub does not read as GitLab is
+  refused with `409 probe_not_configured` (`host_not_listed`) (G11).
+- A merge is still never posted by hand, read project or not (G13).
+
+**Reason:** one URL and one secret keep every limit and refusal rule of
+§17.4 unchanged. On GitLab `#<n>` is an issue. Issues and watches each
+need their own mapping, and the card's goal is the live merge picture.
+A stricter check verdict would show red where GitLab itself shows
+passed. `internal` needs a sign-in on that GitLab, so it is not
+"readable without sign-in", which is what the public pages promise. A
+refusal puts the reason in the forge's own delivery log, and only a
+sender that holds the secret sees it. A manual merge would take the
+`dedupe_key` before the automatic item and could narrow who learns of a
+contract change.
+
+**Rejected alternatives:** a second route for GitLab (G6 B); `#<n>` as
+on GitHub (G7 B); GitLab issue links and import in this card (G8 B);
+any failed job as `failure` (G9 B); `internal` counted as public
+(G10 B); `202` with nothing written, as a GitHub delivery without a
+probe gets (G11 B); a manual merge post while `probe_configured` is
+false, as a stopgap (G13 B), each for the reason above.

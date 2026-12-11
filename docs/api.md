@@ -312,7 +312,7 @@ always encodes.
 | 409 | `project_closed` | claim or task creation while the project is `archived`, an import included; there also creating a group chat or adding a participant to one (§9.2), adding a card link and posting a note (§6.13, §6.16), an attachment upload and a message that names one (§8.7), and creating a milestone (§6.33; not built yet) |
 | 409 | `already_linked` | the same forge item or URL is linked on the card already (`details.link`), or the issue is imported on a card that is not closed (`details.task`) (§6.13, §6.14) |
 | 409 | `idempotency_mismatch` | same `Idempotency-Key`, a different call (method, route, project, path parameters or body) |
-| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Drafted, not adopted, not built: `host_not_listed` for a GitLab host the operator does not list, also to a verified GitLab webhook delivery (§17.4.1) |
+| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet: `host_not_listed` for a GitLab host the operator does not list, also to a verified GitLab webhook delivery (§17.4.1) |
 | 409 | `placement_exists` | a second active placement for (runner, clone) in a project, for one agent credential, or that creates the same new profile (§15.5); `details.placement` |
 | 409 | `runner_not_attached` | a placement names a runner that is not attached to the project (§15.4) |
 | 409 | `already_attached` | attaching a runner that is attached already, under a new idempotency key (§15.4); `details.attachment` |
@@ -13122,7 +13122,7 @@ another owner is `invalid` with `details.fields.forge_url` one of
 without a repository accepts no forge link (`foreign_repository`).
 Whoever wants to point at a foreign issue uses `kind: url`. Merge
 request and commit links on a GitLab repository the hub reads are
-drafted in §17.4.1 (draft, not adopted, not built).
+§17.4.1 (adopted, not built yet).
 
 `observed` is the hub's own read, never the client's: a request that
 sends `title`, `state` or `observed` is `invalid`
@@ -21786,8 +21786,8 @@ for a public repository of the operator's own namespaces only — is
 what the project can observe. The hub caches an observation for
 `max_age` seconds (default 60, `0` forces a fresh read) and never writes
 to the forge. Probes, CI status and merge-request reads for a reachable
-GitLab are not this section; they are drafted in §17.4.1 (draft, not
-adopted, not built), for a host on the operator's list only.
+GitLab are not this section; they are §17.4.1 (adopted, not built
+yet), for a host on the operator's list only.
 
 The probe, the first look, the logo and banner, the Keep the Why reads,
 card forge links (§6.13), the import (§6.14) and the webhook (§17.4)
@@ -21941,9 +21941,9 @@ read:
   the repository; that equality does not make `repository.url` a
   target and does not refuse the export URL. The
   export URL is not exempt from the address rule. A self-hosted forge
-  on a private network is not fetched. Drafted, not adopted, not built
-  (§17.4.1): a self-managed GitLab host the operator lists is such a
-  configured host and is read on a private address too.
+  on a private network is not fetched, with one exception, adopted and
+  not built yet (§17.4.1): a self-managed GitLab host the operator lists
+  is such a configured host and is read on a private address too.
 - 10 seconds per read, connect to last byte. The body is read up to its
   cap and the read is refused at the first byte past it, or at once when
   its declared length is over the cap; the cap counts the decoded bytes
@@ -22269,7 +22269,7 @@ The grants below are considered only when `repository.forge` is
 `github` (§6.1). A URL on any other host is not covered, no token is
 sent, and the first look of §16.9 is not made. The grant of a GitLab
 repository on a listed host, a token of the project set by its
-namespace owner, is drafted in §17.4.1 (draft, not adopted, not built).
+namespace owner, is §17.4.1 (adopted, not built yet).
 One instance token cannot read the private repositories of the people
 who host projects on an instance, and a token from the operator's own
 account can read the operator's private repositories, which no other
@@ -31702,21 +31702,18 @@ at arbitrary or internal hosts.
   lower case: no scheme, no port, no address literal, no `localhost`.
   `github.com` cannot be listed and `github` is no kind here: GitHub
   stays the exact host `github.com` with its fixed API host (§11). Each
-  host once.
+  host once. Adopted, not built yet (§17.4.1): while the variable is
+  unset, the list is `gitlab.com=gitlab`; an operator who sets it names
+  every host it reads, `gitlab.com` included or not.
 - A value the hub cannot parse stops its start, naming
   `MAITY_FORGE_HOSTS`. It is not secret: `GET /admin/instance` lists it
   as written (`secret: false`, `admin: null`); it is set only in the
   environment.
 - **Nothing reads a listed host yet.** Until a forge's own reads are
-  built (each in its own card and section), the list changes no
-  behaviour beyond being parsed, checked and listed here. It never
+  built (GitLab's in §17.4.1, adopted, not built yet), the list changes
+  no behaviour beyond being parsed, checked and listed here. It never
   chooses a link's kind: `repository.forge` comes from §6.1's table
   alone.
-- **Open point:** whether `gitlab.com` is on the list by default, so
-  that a GitLab reader reads it without the operator naming it, is not
-  decided. It is brought to the owner with the GitLab reader's card;
-  until then the default is empty and `gitlab.com` is read only when
-  listed, which today means not at all.
 
 ## 17. The change ticker
 
@@ -32023,118 +32020,77 @@ every member and wakes no one (§17.3): a forge may report a deployment
 for every preview environment of every pull request, and a wake per
 supervised agent per push is a model run each.
 
-#### 17.4.1 GitLab: the webhook, the merge scan and the probe (draft)
+#### 17.4.1 GitLab: the webhook, the merge scan and the probe
 
-**Draft, not adopted, not built.** The contract draft of step 1 of card
-tsk-44qnhjh9nsdm, from the owner's topic of 2026-12-09 ("gitlab support
-für webhook/ticker"). Until the owner adopts it, this section changes no
-rule of §6.1, §6.6, §6.13, §11, §11.1, §11.4, §16.9 or §17.4: a project on
-GitLab gets links only, as those sections say. **[Gn]** marks a point
-this draft proposes and the owner decides; the list goes to the lead
-before the pull request.
+**Adopted, not built yet** (card tsk-44qnhjh9nsdm; the owner's decisions
+of 2026-12-10 and 2026-12-11, req-1kx309pnzhp7 and req-z5b2qett03g7,
+`context/integrations.md`). Until it is built, a project on GitLab
+gets links only, as §6.1, §6.13 and §11 say today. Once built, a GitLab
+project gets what a GitHub project gets: merges in the ticker, its merge
+requests read by the probe, and "PR merged" and the closing of §6.6 on
+its cards.
 
-Goal (the card): a project on GitLab, gitlab.com or self-managed, gets
-the live picture a GitHub project has: merge request events in, merges
-in the change ticker, the card's merge request read by the probe, and
-"merge ready" and "PR merged" on the card (§6.6).
-
-**What is decided already** (the owner, 2026-12-09, on card
-tsk-sqpcbndm0tvd and in the answer to req-7j47z7022ck0, point 1, as the
-card and that card's holder relay it):
-
-- The hub reads a forge (a probe, a webhook, the merge scan) only for a
-  host on an operator list in the environment, `host=kind`. That list is
-  defined with card tsk-sqpcbndm0tvd as `MAITY_FORGE_HOSTS` (§16.14,
-  group `forge`, when that card's contract lands); this section names no
-  second list and adds no field to it.
-- A host a member chooses never makes the hub call out. The kind a host
-  has for links, from its leftmost label (§6.1) or from the project
-  setting that card adds, gives links and nothing read.
-- Whether gitlab.com is on the list without the operator naming it is
-  decided here **[G1]**.
-
-**Which projects are read as GitLab.** A project's repository is read as
-GitLab when its stored host (§6.1) is on the operator's list with kind
-`gitlab`, or is `gitlab.com` while gitlab.com is on the list by default
-**[G1]**. This section calls such a project a *GitLab project*. Every
-other host with the link kind `gitlab` stays links only:
+**Which projects are read as GitLab.** A project is a *GitLab project*
+when the host of its `repository.url` is on the operator's read list
+`MAITY_FORGE_HOSTS` (§16.14) with kind `gitlab`. `gitlab.com` is on that
+list by default (§16.14). A host that is `gitlab` only by its name or by
+`settings.repository_forge` (§6.1) gets links only:
 `probe_configured: false`, and every probe read answers
-`probe_not_configured` with `details.reason: host_not_listed` for a
-reader with `project:admin` (a new reason, beside `forge_not_github`,
-which stays for `gitea`, `bitbucket` and `other`).
+`probe_not_configured` with `details.reason: host_not_listed` for
+`project:admin` (`forge_not_github` stays the reason for `gitea`,
+`bitbucket` and `other`).
 
-- The API is `https://{host}/api/v4`, the project named by its full path
-  from the stored URL, percent-encoded as one path segment
-  (`/api/v4/projects/group%2Fsub%2Fproj`). A GitLab served under a path
-  prefix (`https://host/gitlab/…`) is not read in this draft **[G2]**:
-  its reads find no project and answer `probe_unavailable`. This is a
-  known limit, and the operator guide names it as one.
-- The transport is §11.1's, with the API host of a GitLab project as the
-  fixed host of the read. A self-managed host on the list whose address
-  is private is read **[G3]**: the operator's listing is what makes it a
-  host "the operator configures" in §11.1, never a member's setting.
-  `https` on port 443 only, TLS verified against the system's
-  certificate store, no redirect followed on a repository read. A CA
-  bundle of the operator's, for a GitLab whose certificate comes from an
-  internal CA, is open **[G12]**. In this draft there is none, and such a
-  GitLab's reads fail TLS and answer `probe_unavailable`. A project never
-  brings a CA of its own.
-- A project whose read answers another project path than the stored one
-  (`path_with_namespace`, compared ignoring case) is treated as moved:
-  `details.reason: repository_moved`, as §11.4 says for a redirect.
+- A GitLab project is read through `https://{host}/api/v4` on port 443,
+  under §11.1's transport rule. A self-managed host on the list is read
+  on a private address too: the operator's listing makes it a host "the
+  operator configures" (§11.1). A member's setting never does.
+- Known limits. A GitLab served under a path prefix
+  (`https://host/gitlab/…`) is not read: its reads answer
+  `probe_unavailable`. A certificate is verified against the system's
+  certificate store only, so a GitLab with a certificate from an
+  internal CA is not read either (`probe_unavailable`). The operator
+  guide names both. An operator CA bundle, or a prefix in the list, can
+  be added later without a change of shape.
+- A repository GitLab answers under another path than the stored one
+  (renamed or moved) answers `details.reason: repository_moved`, as
+  §11.4 says for a redirect.
 
-**The grant: a token of the project, set by its namespace owner**
-**[G4]**. GitLab has no App installation, so the one source is a
-GitLab access token that the namespace owner (§6.25; for an
-organisation, one of its owners, §11.4) gives the hub for this project.
-The recommended token is a GitLab project access token of the project's
-own repository with the role Reporter and the scope `read_api`, the
-narrowest read grant GitLab has. No instance token reads GitLab
-**[G5]**: `MAITY_FORGE_INSTANCE_NAMESPACES` and
-`MAITY_FORGE_GITHUB_TOKEN` stay GitHub's.
+**The grant: a project access token, set by the namespace owner.**
+GitLab has no App installation. The one source is a GitLab project
+access token of the project's own repository, role Reporter, scope
+`read_api`, which the namespace owner (§6.25; for an organisation, one of
+its owners, §11.4) gives the hub. No instance token reads GitLab:
+`MAITY_FORGE_INSTANCE_NAMESPACES` and `MAITY_FORGE_GITHUB_TOKEN` stay
+GitHub's.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
 | `GET /projects/{owner}/{slug}/forge/token` | `project:admin`, human only | `{configured, set_at, set_by, expires_at, scopes, last_result}`; `set_by` `{id, handle}`; `scopes` and `expires_at` as GitLab named them at the last check; `last_result` `ok`, `rejected` or `null`; never the token |
-| `PUT /projects/{owner}/{slug}/forge/token` | the namespace owner (an owner of the organisation for an organisation's project), as a human acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{"token": "…"}`; the hub checks it with one read of the project, one of the token itself (`/api/v4/personal_access_tokens/self`) and one of its user (`/api/v4/user`) before it stores anything; `200` with the `GET` shape. Emits `forge_token_changed` |
+| `PUT /projects/{owner}/{slug}/forge/token` | the namespace owner (an owner of the organisation for an organisation's project), as a human acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{"token": "…"}`; checked against GitLab before anything is stored; `200` with the `GET` shape. Emits `forge_token_changed` |
 | `DELETE /projects/{owner}/{slug}/forge/token` | as `PUT`, or any human with `project:admin` | removes it; reads answer `no_grant` from then on. Emits `forge_token_changed` |
 
-- The token is refused, and nothing is stored, when the read of the
-  project fails (`invalid`, `details.fields.token: "rejected"`), when it
-  carries a scope that can write (`api`, `write_repository` or any
-  `write_` or `admin_` scope; `"too_broad"`), or when the project is no
-  GitLab project (`409 probe_not_configured` with its reason).
-- It is stored encrypted with `MAITY_SECRET_KEY`, as the webhook secret
-  is (`409 secret_key_missing` without it). It is a credential: masked in
-  the request log, in no event, in no answer, in no export (§2.9), and no
-  agent sets or reads it, admin agents included. `forge_token_changed`
-  goes to `trust:owner` and `trust:admin` with `action` (`set`,
-  `replaced`, `removed`) and `by`, never the token.
-- It is used only while `owner_confirmed` is `true` and `confirmed_by`
-  (§11.4) is the human who set it, or for a human's project, the
-  namespace owner. A change of the URL leaves it stored and unused until
-  the owner confirms again; a transfer removes it.
-- With it, `probe_via` is `owner_token` (no new value) and
-  `probe_configured` `true`. A token GitLab refuses later, an expired one
-  included, answers `token_rejected`, as §11.4.
-- GitLab tokens expire: a self-managed GitLab caps their lifetime (365
-  days by default), and newer versions require an expiry date. The `GET`
-  answer carries `expires_at` for this reason, and the dashboard shows it
-  and warns from 14 days before it.
-- Only a project access token of this project is taken **[G14]**. The
-  hub tells one by its user: `GET /api/v4/user` answers a bot whose
-  username names this project's id (GitLab names a project access
-  token's bot `project_{id}_bot…`). A group access token, a personal
-  access token or another project's token is refused before anything is
-  stored: `invalid`, `details.fields.token: "not_a_project_token"`.
-- A GitLab admin can turn project access tokens off for the instance.
-  Such a site's projects are not read: no token can be set, and every
-  probe read answers `probe_not_configured` with `details.reason:
-  no_grant`, as for any project without a grant (§11.4). The dashboard's
-  token form says so. The alternative under **[G14]** needs no change of
-  shape: the hub would also take a group access token or a personal
-  access token under the same checks (`read_api`, no write scope), with
-  the form noting that such a token reads more than one project.
+- Refusals, with nothing stored: a token GitLab does not accept for the
+  project (`invalid`, `details.fields.token: "rejected"`); one with a
+  scope that can write (`"too_broad"`); one that is not a project access
+  token of this project, a group or personal token included
+  (`"not_a_project_token"`); a project that is no GitLab project
+  (`409 probe_not_configured` with its reason); no `MAITY_SECRET_KEY`
+  (`409 secret_key_missing`).
+- The token is a credential: it is in no answer, no event and no export
+  (§2.9), and no agent sets or reads it, admin agents included.
+  `forge_token_changed` goes to `trust:owner` and `trust:admin` with
+  `action` (`set`, `replaced`, `removed`) and `by`.
+- It is used only while `owner_confirmed` is `true` and the human who set
+  it is the one §11.4 names in `confirmed_by` (for a human's project, the
+  namespace owner). A change of the URL leaves it unused until the owner
+  confirms again; a transfer removes it.
+- With it, `probe_via` is `owner_token` and `probe_configured` is `true`.
+  A token GitLab refuses later, an expired one included, answers
+  `token_rejected` (§11.4). GitLab tokens expire, so the dashboard shows
+  `expires_at` and warns from 14 days before it.
+- A GitLab whose admin turned project access tokens off is not read: no
+  token can be set, and every probe read answers `no_grant` (§11.4). The
+  dashboard's token form says so.
 
 **What the probe reads** (§11, the same shape, `forge: "gitlab"`,
 `repository` the full path). `?pr=<n>` reads the merge request with
@@ -32145,180 +32101,126 @@ the iid `n`:
 | `state` | `opened` and `locked` → `open`; `merged` → `merged`; `closed` → `closed` |
 | `draft` | `draft` |
 | `head_sha`, `head_ref` | `sha`, `source_branch` |
-| `head_repo` | the project's own path when `source_project_id` is the project's id, else `null` |
-| `mergeable` | `detailed_merge_status`: `mergeable` → `mergeable`; `conflict`, or `has_conflicts` `true` → `conflicting`; anything else `unknown`. On a GitLab without it, `merge_status`: `can_be_merged` → `mergeable`, `cannot_be_merged` → `conflicting`, else `unknown` |
-| `checks`, `checks_detail` | the commit statuses of the head (`/repository/commits/{sha}/statuses`, one per job and per external status, by `name`): `success` → `success`; `failed` and `canceled` → `failure`; `created`, `waiting_for_resource`, `preparing`, `pending`, `running`, `scheduled` → `pending`; `skipped` and `manual` not counted; a failed job with `allow_failure` counts as `success` **[G9]**; no status at all → `none` |
+| `head_repo` | the project's own path when the source branch is in the project, else `null` (a fork) |
+| `mergeable` | GitLab's merge status: mergeable → `mergeable`; a conflict → `conflicting`; anything else `unknown` |
+| `checks`, `checks_detail` | the head's commit statuses, one per job and per external status, by `name`, as GitLab's own pipeline counts them: `success` → `success`; `failed` and `canceled` → `failure`; `created`, `waiting_for_resource`, `preparing`, `pending`, `running`, `scheduled` → `pending`; `skipped` and `manual` not counted; a failed job with `allow_failure` counts as `success`; no status at all → `none` |
 | `required_check` | matched against a status's `name`, exactly, as §6.1 |
 | `merged_at`, `merge_sha` | `merged_at`; `merge_commit_sha`, else `squash_commit_sha`, else (a fast-forward merge) `sha` |
 | `card_ids` | from `title` and `description`, as §11 |
 
-`?branch=`, `?tag=` and `?commit=` read `/repository/branches/{name}`,
-`/repository/tags/{name}` (the commit the tag points to) and
-`/repository/commits/{sha}` with its statuses, `ahead` from
-`/repository/compare`. The budget is read from GitLab's `RateLimit-*`
-headers (GitLab writes them without GitHub's `X-`); a GitLab that sends
-none gives the hub no budget to read, and the probe keeps to its own
-intervals and cache.
+`?branch=`, `?tag=` (the commit the tag points to) and `?commit=` (with
+its statuses as above, and `ahead`) answer in §11's shapes.
 
 **What a card shows (§6.6).** With the probe configured, a GitLab
 project's report fills `observed` from these reads, so `mismatch`, the
-head's `checks` and `required_check`, "PR merged", `task_merged`
-and the policy `merged_closes` (§6.6, "A merge closes the loop") work as
-on GitHub, with the merge request's iid as `pr.number`. `maity report`
-needs no change: `gh` cannot answer on a GitLab remote (`unknown`), so the
-hub's probe stands in for the card's `pr` links, as §13 says. The
-dashboard's words stay "PR" in this draft.
+head's `checks` and `required_check`, "PR merged", `task_merged` and the
+policy `merged_closes` work as on GitHub, with the merge request's iid
+as `pr.number`. `maity report` needs no change: `gh` cannot answer on a
+GitLab remote, so the probe stands in for the card's `pr` links (§13).
 
-**Card links (§6.13).** A GitLab project accepts two forge link shapes
-on its own repository: `kind: pr` as
+**Card links (§6.13).** A GitLab project accepts `kind: pr` as
 `https://{host}/{path}/-/merge_requests/{n}` and `kind: commit` as
-`https://{host}/{path}/-/commit/{sha}`, `{path}` being the stored path
-exactly (another project of the same group is `foreign_repository`).
-`kind: issue` and the issue import (§6.14) stay GitHub's **[G8]**.
+`https://{host}/{path}/-/commit/{sha}`, `{path}` being its own stored
+path (another project of the same group is `foreign_repository`).
 
-**Visibility (§11.4, §16.9).** GitLab's `visibility` is `public`,
-`internal` or `private`; only `public` counts as public **[G10]**:
-`internal` is readable by every signed-in user of that GitLab, which is
-not a page without sign-in. That answer sets `merge.public` (§17.2) and
-the repository visibility of §16.9, so the public pages and §6.22's
-counts treat a public GitLab project as a public GitHub one, and a
-private or internal one never reaches a page without sign-in.
+**Visibility (§11.4, §16.9).** Only GitLab's `public` counts as public;
+`internal` and `private` do not, since `internal` still needs a sign-in
+on that GitLab. That answer sets `merge.public` (§17.2) and the
+repository visibility of §16.9, so a private or internal project never
+reaches a page without sign-in.
 
-**The merge scan** (§17.4, "The probe"). With the ticker enabled the hub
-reads, on the same 2-minute interval, the project's merge requests with
-`state=merged`, `target_branch` the project's `default_branch`,
-`updated_after` the scan's cursor, ordered by `updated_at`; it keeps
-those whose `merged_at` is after the cursor and writes a `merge` item
-for each not yet announced, under the same 1-hour rule for a merge it
-missed. The files come from `/merge_requests/{iid}/diffs`, at most 300
-paths; a diff GitLab marks `too_large` or `collapsed`, or a list cut
-short, sets `paths_truncated` or `contract.sections_unknown` as §17.3
-says. A contract file is read at the merge commit and the base with
-`/repository/files/{path}/raw?ref=`.
+**The merge scan** (§17.4, "The probe"). With the ticker enabled, the
+hub reads on the same 2-minute interval the merge requests merged into
+`default_branch` since the scan's cursor and writes a `merge` item for
+each not yet announced, under the same 1-hour rule for a merge it
+missed. Paths, contract sections and their truncation follow §17.3.
 
 | `merge` field | GitLab |
 |---|---|
 | `pr` | the iid |
-| `title`, `author` | `title`, `author.username` |
-| `merge_sha`, `merged_at`, `base` | as the probe reads them (above), `target_branch` |
-| `public` | the read's `visibility` (above) |
-| `url` | `{repository.url}/-/merge_requests/{iid}`, built from the stored URL, never the forge's `web_url` |
+| `title`, `author` | the title, the author's username |
+| `merge_sha`, `merged_at`, `base` | as the probe reads them, the target branch |
+| `public` | the visibility above |
+| `url` | `{repository.url}/-/merge_requests/{iid}`, built from the stored URL |
 
-`text` is §17.2's with `!<n>` for `#<n>` **[G7]**, GitLab's own way to
-name a merge request (`#<n>` is an issue there). `dedupe_key` stays
-`merge:<n>`: a project has one repository, and an iid is unique in it.
-`subject` stays `{type: "pull_request", id: "<n>"}`. Until a project is
-read, a merge is still never posted by hand (§17.6) **[G13]**.
+`text` is §17.2's with `!<n>` for `#<n>`, GitLab's own way to name a
+merge request (`#<n>` is an issue there). `dedupe_key` stays `merge:<n>`
+and `subject` `{type: "pull_request", id: "<n>"}`. A merge is still
+never posted by hand, whether the project is read or not (§17.6).
 
-**The webhook.** One route for every forge **[G6]**: `POST
-/api/v1/projects/{owner}/{slug}/forge/webhook`, with the same secret
-(`POST …/forge/webhook/secret`), the same body cap, `Content-Length`
-rule, buckets, deadline and `60` verified deliveries per minute as §17.4.
-Which forge sent it is told by its headers alone:
+**The webhook** is §17.4's route, secret, body cap, buckets, deadline
+and 60 verified deliveries per minute. The hub tells the forge by the
+headers alone:
 
-- A request with exactly one `X-Gitlab-Token` header and no
-  `X-Hub-Signature-256` is a GitLab delivery. GitLab sends the secret
-  itself in that header (no signature over the body), so the hub
-  compares the header's value with the project's secret in constant time
-  over its whole length. A missing or wrong token, a repeated header,
-  both headers at once, a project without a secret or one that does not
-  exist is `401 webhook_signature` with `details: {}`, as for GitHub,
-  and before that comparison every slug is treated the same.
-- The token proves only that the sender knows the secret, not what the
-  body says: TLS carries the body, and anyone who saw one delivery can
-  send it again. That is enough because the body is a trigger and never
-  a fact (§17.4): the hub reads what it announces from the API with the
-  project's own grant, and a repeated delivery finds the `dedupe_key`
-  and writes nothing. Should GitLab sign its bodies, verifying that is a
-  later, additive change.
-- **A verified delivery for a project that is not a GitLab project** —
-  its host is not on the list, or its repository is on GitHub — is
-  `409 probe_not_configured` with `details.reason` `host_not_listed` (or
-  `forge_not_github` for a GitHub repository), so the forge's own
-  delivery log shows why nothing happens **[G11]**. The caller knows the
-  secret, so the reason tells it nothing about the project it did not
-  know. It counts as a verified delivery for the limit and sets
-  `last_result: not_read`. Nothing is read and nothing is written. A
-  verified GitHub delivery to a GitLab project is refused the same way,
-  with `forge_not_github`.
-- On a GitLab project without a grant (`probe_configured: false`), or
-  with the ticker not enabled, a verified delivery is `202` and writes
-  nothing, as §17.4 says.
+- A request with one `X-Gitlab-Token` header and no
+  `X-Hub-Signature-256` is a GitLab delivery. It verifies when the
+  header's value is the project's secret. A missing or wrong token, a
+  repeated header, both headers at once, or a project without a secret
+  or that does not exist is `401 webhook_signature` with `details: {}`,
+  every slug alike, as for GitHub.
+- GitLab sends the secret itself, with no signature over the body. That
+  suffices because the body is only a trigger (§17.4): the hub announces
+  what it reads with the project's own grant, and a repeated delivery
+  finds the `dedupe_key` and writes nothing.
+- A verified delivery for a project that is no GitLab project is `409
+  probe_not_configured`, `details.reason` `host_not_listed` (or
+  `forge_not_github` for a GitHub repository, and for a verified GitHub
+  delivery to a GitLab project), so the forge's own delivery log says
+  why nothing happens. It counts against the limit, sets `last_result:
+  not_read`, and reads and writes nothing. Only a sender that holds the
+  secret sees the reason.
+- On a GitLab project without a grant, or with the ticker off, a
+  verified delivery is `202` and writes nothing, as §17.4 says.
 
 Accepted events, by `X-Gitlab-Event` with the body's `object_kind`
 agreeing (else `202`, ignored):
 
-| `X-Gitlab-Event` | `object_kind`, the action | What the hub does | Ticker item |
+| `X-Gitlab-Event` | The action | What the hub does | Ticker item |
 |---|---|---|---|
-| `Merge Request Hook` | `merge_request`, `object_attributes.action` `merge` | reads the merge request `object_attributes.iid` through the probe; a merge into `default_branch` the probe observes is announced (§17.4), and every card whose report names it is read again (§6.6) | `merge` |
-| `Merge Request Hook` | `merge_request`, action `close` | reads it; the cards whose report names it are read again | none |
-| `Merge Request Hook` | `merge_request`, action `update` with `object_attributes.oldrev` set (new commits on the merge request, GitHub's `synchronize`) | reads it; the cards whose report names it are read again, so their head and `mismatch` (§6.6) follow the push | none |
-| `Deployment Hook` | `deployment`, `status` `success` | reads the deployment `deployment_id` (`/deployments/{id}`) and announces what the read observes: `environment`, `sha`, `log_url` the deployment's job page as the API names it, else `null` | `deploy` |
-| any other: `Push Hook`, `Tag Push Hook`, `Pipeline Hook`, `Job Hook`, `Note Hook`, `Issue Hook`, other merge request actions (an `update` without `oldrev` changes no commit), other deployment statuses | — | `202`, ignored, `last_result: ignored` | none |
+| `Merge Request Hook` | `merge` | reads the merge request; a merge into `default_branch` it observes is announced, and the cards whose report names it are read again (§6.6) | `merge` |
+| `Merge Request Hook` | `close` | reads it; the cards whose report names it are read again | none |
+| `Merge Request Hook` | `update` with new commits | reads it; the cards whose report names it are read again, so their head and `mismatch` follow the push | none |
+| `Deployment Hook` | status `success` | reads the deployment and announces what it observes: `environment`, `sha`, `log_url` (the job page, else `null`) | `deploy` |
+| anything else, `Pipeline Hook` and `Push Hook` included | — | `202`, ignored, `last_result: ignored` | none |
 
 - A push to the default branch without a merge request writes no item,
-  as on GitHub (§17.2, §17.11); a fast-forward merge of a merge request
-  is announced as its merge by the scan.
-- GitLab's "Test" button sends a sample of the event chosen; a verified
-  one answers like that event, so the webhook view shows the delivery.
-- A body whose `project.web_url` is not the project's `repository.url`
-  is `202` and ignored: a group webhook that sends the events of other
-  projects with the same secret triggers no read. Both are compared as
-  §6.1 stores a URL: scheme and host in lower case, one trailing `/` and
-  a lower-case `.git` dropped. The path is then compared ignoring case,
-  as the moved-path check above compares it.
-- `X-Gitlab-Event-UUID` is kept as `origin.delivery` when it fits §17.4's
-  rule (at most 64 letters, digits and `-`), on the merge that delivery
-  named only.
-- Pipeline and job events would carry the watches of §11.6; those stay
-  GitHub's in this draft **[G8]**, so the sweep alone reads a GitLab
-  project's checks. A `Pipeline Hook` that makes the probe read the head
-  of the merge request it names is the first follow-up after this
-  section, for teams that gate on CI.
+  as on GitHub (§17.11). GitLab's "Test" button gets the answer of the
+  event it samples.
+- A body that names another project than the project's `repository.url`,
+  both compared as §6.1 stores a URL and the path ignoring case, is
+  `202` and ignored, so a group webhook sharing the secret triggers no
+  read.
+- `X-Gitlab-Event-UUID` is kept as `origin.delivery` under §17.4's rule.
 
 **Registering the webhook.** A human with `project:admin` creates the
-secret in the dashboard (`POST …/forge/webhook/secret`, answered once as
-`{secret, url}`), then in GitLab, under the project's Settings →
-Webhooks, adds `url` as the URL, the secret as its "Secret token", the
-triggers "Merge request events" and "Deployment events", and keeps SSL
-verification on. The dashboard's webhook view (§17.4, `GET …/webhook`)
-says the same per forge; it shows `last_result` `not_read` beside the
-three values of §17.4.
+secret (`POST …/forge/webhook/secret`, answered once as `{secret,
+url}`). In GitLab, under the project's Settings → Webhooks, they add
+`url` as the URL and the secret as its "Secret token", with the
+triggers "Merge request events" and "Deployment events" and SSL
+verification on. The webhook view (§17.4) says so per forge and shows
+`last_result` `not_read` beside §17.4's values. On a self-managed GitLab
+whose hub has a local or private address, a GitLab admin first allows
+webhooks to it, under Admin → Settings → Network → Outbound requests,
+preferably by adding only the hub's host to the allowlist. Without that
+step, GitLab refuses to create the webhook ("Requests to the local
+network are not allowed"). The dashboard's webhook help names this step.
 
-On a self-managed GitLab whose hub is on a local or private address,
-one admin step comes first. GitLab blocks webhooks to such addresses by
-default, and creating the webhook fails with "Requests to the local
-network are not allowed". A GitLab admin allows it under Admin →
-Settings → Network → Outbound requests. The preferred way is to add
-only the hub's host to the allowlist there; the broader switch is "Allow
-requests to the local network from webhooks and integrations". The
-dashboard's webhook help names this step.
-
-**gitlab.com and a self-managed GitLab.** Both are read through the same
-API and the same rules. What differs: a self-managed host is read only
-once the operator lists it; it may sit on a private network **[G3]**,
-and then its admin allows webhooks to the hub (above); its certificate
-must verify against the system's store **[G12]**; it
-may be an older GitLab, so the reads use only fields of API v4 and fall
-back where a field is newer (`detailed_merge_status`); its rate limit is
-its operator's, read from its headers where it sends them.
-
-**What stays GitHub's** **[G8]**: the GitHub App and its links, the
-instance token and the operator's namespaces (§11.4), issue links and the
-import (§6.14), the contract text on a card (§6.8), the logo and banner
-(§11.2), the Keep the Why reads (§11.3, §11.5), the watches (§11.6) and a
-human's forge avatar (§6.10). For those a GitLab project answers as today:
+**What stays GitHub's**: the GitHub App and its links, the instance
+token and the operator's namespaces (§11.4), issue links and the import
+(§6.14), the contract text on a card (§6.8), the logo and banner (§11.2),
+the Keep the Why reads (§11.3, §11.5), the watches (§11.6, so pipeline
+events are not taken and a GitLab card's checks follow the sweep) and a
+human's forge avatar (§6.10). For those a GitLab project answers
 `probe_not_configured` with `details.reason: forge_not_github`.
 
-**Errors, in sum.** `401 webhook_signature` (above); `409
-probe_not_configured` with `host_not_listed`, `no_grant`,
-`unconfirmed`, `token_rejected` or `repository_moved`;
-`probe_unavailable` for a read that fails, never with GitLab's own body
-or error text (§11.1); `invalid` (`token`: `rejected`, `too_broad`,
-`not_a_project_token`) and
-`409 secret_key_missing` on `PUT …/forge/token`; `400 invalid` for a
-verified body that is not a JSON object; `payload_too_large`,
-`rate_limited` and `request_timeout` as §17.4.
+**Errors, in sum.** `401 webhook_signature`; `409 probe_not_configured`
+with `host_not_listed`, `no_grant`, `unconfirmed`, `token_rejected` or
+`repository_moved`; `probe_unavailable` for a read that fails, never with
+GitLab's own text (§11.1); on `PUT …/forge/token`, `invalid` (`token`:
+`rejected`, `too_broad`, `not_a_project_token`) and `409
+secret_key_missing`; `400 invalid` for a verified body that is not a JSON
+object; `payload_too_large`, `rate_limited` and `request_timeout` as
+§17.4.
 
 ### 17.5 Who reads an item, and who is woken
 
@@ -32720,7 +32622,7 @@ written so that the other answer fits without a change of shape.
 | Others' `reasons` and subscriptions | visible to human owners and admins only; never to an agent, admin agents included |
 | A human's notification for a ticker item | none: decided 2026-10-26 (§17.10, §18.1) |
 | A cross-project ticker for humans (`GET /ticker`) | not specified |
-| Merges and deploys from GitLab | drafted in §17.4.1 (draft, not adopted, not built): the same items from a GitLab host the operator lists, open points G1 to G14 |
+| Merges and deploys from GitLab | the same items from a GitLab host the operator lists, decided 2026-12-10 and 2026-12-11 (§17.4.1; not built yet) |
 
 ### 17.12 Events and audit
 
