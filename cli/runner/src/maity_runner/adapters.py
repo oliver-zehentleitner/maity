@@ -23,6 +23,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,6 +55,13 @@ GIT_PROMPT = (
     "origin/<default branch>`, push it with `git push origin <branch>` and pull with `git pull "
     "origin <branch>`; never `push -u`, `--set-upstream`, `--track` or `branch -m`, which "
     "store an upstream or rename one and print an error. `maity report` needs no upstream."
+)
+# The same, where push goes through the runner, pinned to the project repository
+# (pushes_through_maity): `git push` itself is denied there (GIT_PUSH_DENIED).
+GIT_PUSH_PROMPT = GIT_PROMPT.replace(
+    "push it with `git push origin <branch>`",
+    "push it with `maity git push origin <branch>` (`git push` itself is denied here; the "
+    "default branch and tags are refused, merges go through the pull request)",
 )
 # Claude Code's sandbox hides the clone's credential; `maity` runs outside it, and only as
 # one plain call: the runner's hook (plaincall) refuses anything else on its line
@@ -119,6 +127,11 @@ GIT_WORKTREE_DENIED = ("git worktree", "git worktree *")
 # with `maity gh`, which runs outside the sandbox with the repository fixed by the runner
 # (cli/context/runner.md).
 GH_DENIED = ("gh", "gh *")
+# A sandboxed Claude Code placement with a push record (pushes_through_maity) pushes through
+# `maity git push` only: push goes through the runner, pinned to the project repository.
+# `push` leaves the allow list there, and these denies hold over any allow a repository's grant
+# adds; mirrored as `git -C <clone> push …` (claude_settings).
+GIT_PUSH_DENIED = ("git push", "git push *")
 # Where a repository's grant has `pull_requests = true`.
 PULL_REQUEST_PROMPT = (
     " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
@@ -820,15 +833,17 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
     Code's rules. The clone's credential is neither readable nor writable through the file
     tools."""
     ws = str(ctx.clone)
-    allow = ["Bash(maity *)", *(f"Bash(git {sub})" for sub in GIT_SUBCOMMANDS)]
-    allow += [f"Bash(git {sub} *)" for sub in GIT_SUBCOMMANDS]
+    through_maity = pushes_through_maity(ctx)
+    subs = [sub for sub in GIT_SUBCOMMANDS if not (through_maity and sub == "push")]
+    allow = ["Bash(maity *)", *(f"Bash(git {sub})" for sub in subs)]
+    allow += [f"Bash(git {sub} *)" for sub in subs]
     # The same subcommands through `git -C <clone>`, which agents working from a sibling
     # directory (a package subfolder, another clone's path) need. Scoped to this clone's exact
     # path, never `git -C *`: a free `-C` would point git at any repository. The `-C` form
     # carries the same denies as plain git (mirrored below), so it is gated no more and no less
     # than `git <sub>` (tsk-66zyvc4xnhtv).
-    allow += [f"Bash(git -C {ws} {sub})" for sub in GIT_SUBCOMMANDS]
-    allow += [f"Bash(git -C {ws} {sub} *)" for sub in GIT_SUBCOMMANDS]
+    allow += [f"Bash(git -C {ws} {sub})" for sub in subs]
+    allow += [f"Bash(git -C {ws} {sub} *)" for sub in subs]
     allow += [f"Bash({cmd})" for cmd in ctx.grant.allow if config.plain_command(cmd)]
     # The repository's own Python tools (`python_tools`): `python3 <dir>/<name>.py …` from the
     # clone's root. Claude Code's `*` also matches `..` or a second command, so the runner's
@@ -858,13 +873,15 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
     # A venv the runner built is never written from the session: the runner builds the next one
     # beside it and runs nothing from a venv the session could have reached (venvs.py).
     deny += [f"Edit(/{venv}/**)" for venv in ctx.venvs]
+    pushes = GIT_PUSH_DENIED if through_maity else ()
     deny += [f"Bash({rule})" for rule in
-             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *MAITY_RUNNER_DENIED)]  # fmt: skip
+             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *pushes, *GH_DENIED,
+              *MAITY_RUNNER_DENIED)]  # fmt: skip
     # The same git escapes through `git -C <clone>` (the allow forms above), mirrored so a deny
     # wins over the `git -C <clone> <sub> *` allow: every git deny begins `git `, replaced here by
     # `git -C <clone> ` (tsk-66zyvc4xnhtv).
     deny += [f"Bash(git -C {ws} {rule[len('git '):]})" for rule in
-             (*GIT_DENIED, *GIT_WORKTREE_DENIED)]  # fmt: skip
+             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *pushes)]  # fmt: skip
     deny += list(CLAUDE_WORKTREE_DENIED)  # every placement, with or without the sandbox
     if headless(ctx):
         # Nobody answers a headless run. `dontAsk` already denies the question tool, but it
@@ -1082,6 +1099,53 @@ def push_record(ctx: Context) -> str:
     return _with_path(repository)
 
 
+def pushes_through_maity(ctx: Context) -> bool:
+    """A sandboxed Claude Code placement with a push record: push goes through the runner,
+    pinned to the project repository (`maity git push`), and `git push` is denied
+    (GIT_PUSH_DENIED). Other placements: unchanged."""
+    return ctx.sandbox and bool(push_record(ctx))
+
+
+# What the runner logs at a placement's start about the forge login (supervisor `_forge_login`):
+# a state only. A repository that answers without a login has it hidden from the sandbox; any
+# other is unchanged until `maity git fetch` or a per-repository token.
+LOGIN_PUBLIC = "public, hidden"
+LOGIN_PRIVATE = "private, unchanged"
+LS_REMOTE_TIMEOUT = 10.0  # seconds; no answer in time counts as private
+# What the runner's environment gives that git: the basics and the runner's network
+# (skills._KEPT_ENV), less HOME: no login of the runner's user, `.netrc` included, is read.
+_ANONYMOUS_ENV = tuple(name for name in skills._KEPT_ENV if name != "HOME")
+
+
+def answers_anonymously(repository: str, timeout: float = LS_REMOTE_TIMEOUT) -> bool:
+    """Whether `repository` (`host/owner/name`) answers `git ls-remote` over https with no
+    login: no credential helper, no user or system configuration, an empty HOME, no prompt, no
+    redirect. A failure, a timeout or no git reads as no (private)."""
+    program = proc.program("git")
+    if program is None:
+        return False
+    with tempfile.TemporaryDirectory(prefix="maity-ls-remote-") as empty:
+        env = {
+            **{k: v for k, v in os.environ.items() if k in _ANONYMOUS_ENV},
+            **proc.NO_PROMPT,
+            "HOME": empty,
+            "GIT_ALLOW_PROTOCOL": "https",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+        }
+        command = [program, "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=",
+                   "-c", "http.followRedirects=false", "ls-remote", "--",
+                   gitpush.url_of(repository), "HEAD"]  # fmt: skip
+        try:
+            done = subprocess.run(
+                command, cwd=empty, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                timeout=timeout, check=False,
+            )  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    return done.returncode == 0
+
+
 def lead_record(ctx: Context) -> str:
     """The content of the runner's record `ghpr.LEAD`: `lead` when the grant has `lead` and
     the pull-request record is written (`pull_requests_record`: never for Codex), else empty,
@@ -1101,7 +1165,8 @@ def _sandbox_prompt(ctx: Context) -> str:
     if not writes_denied(ctx):
         return command + pulls
     maity = CLAUDE_MAITY_PROMPT if is_claude else ""
-    return GIT_PROMPT + maity + command + pulls
+    git = GIT_PUSH_PROMPT if pushes_through_maity(ctx) else GIT_PROMPT
+    return git + maity + command + pulls
 
 
 def hide_placeholders(ctx: Context) -> None:

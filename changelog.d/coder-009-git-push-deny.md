@@ -1,0 +1,15 @@
+### Changed
+
+- runner: a sandboxed Claude Code placement with a repository pushes only through `maity git push`:
+  push goes through the runner, pinned to the project repository (gh login only). `git push`,
+  also as `git -C <clone> push`, is denied there, and the start prompt names `maity git push`.
+  Other harnesses: unchanged.
+
+### Security
+
+- runner: at each sandboxed Claude Code start, the runner asks the repository without a login
+  whether it answers `git ls-remote` (a short timeout; no answer counts as private). A public
+  repository's placement starts with gh's login hidden from the sandbox; a private repository's
+  placement is unchanged until `maity git fetch` or a per-repository token. The runner logs
+  the state per placement (`forge login: public, hidden` or `private, unchanged`). The sandbox
+  probe gains a point that checks the push deny and the hidden login.

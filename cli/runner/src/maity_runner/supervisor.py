@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, hub, repourl, state, textsafe
+from maity import __version__, clonecheck, ghpr, hub, repourl, state, textsafe
 from maity.runner import gitleftovers, limitread, loop, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
@@ -2946,7 +2946,8 @@ class Supervisor:
         # The password holder first, so every sandbox of this start is denied a path that exists;
         # only here: an ssh host's sessions get no test cluster (adapters.pg_launch).
         holder = self._pg_holder(target) if target.as_user.here else None
-        private = self._private(target, place, scratch, harness.id)
+        login = self._forge_login(p, harness, view.sandbox)
+        private = self._private(target, place, scratch, harness.id, login)
         if holder is not None:
             private = (*private, holder)
         pg_pass = None
@@ -3478,14 +3479,16 @@ class Supervisor:
 
     def _private(
         self, target: Target, place: workspace.Workspace, scratch: Path | None = None,
-        harness_id: str = "",
+        harness_id: str = "", forge_login: bool = False,
     ) -> tuple[Path, ...]:  # fmt: skip
         """What the agent's sandbox may not read, as the agents' side of `target` sees it: its
         user's home secrets, its own files (every agent's socket, log and settings), the
         other clones' credentials and the other placements' scratch (all but `scratch`, its
         own) it can list; here also the runner's state and config. For a harness whose `maity`
-        runs outside its sandbox (`harness_id`), `maity`'s own state in the home as well."""
+        runs outside its sandbox (`harness_id`), `maity`'s own state in the home as well, and
+        with `forge_login` (`_forge_login`) the forge login."""
         outside = harness_id in MAITY_OUTSIDE_HARNESSES
+        login = forge_login and outside
         as_user = target.as_user
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         try:
@@ -3505,11 +3508,26 @@ class Supervisor:
         if not as_user.here:  # an ssh host: its home was read on connecting
             return private_paths(None, target.agent_files.parent, place.repo, others,
                                  (target.agent_files,), here=False,
-                                 maity_outside=outside)  # fmt: skip
+                                 maity_outside=outside, forge_login=login)  # fmt: skip
         home = config.home_of(as_user.user) if as_user.user else Path.home()
         return private_paths(self.cfg.state_dir, home, place.repo, others,
                              (self.cfg.path, target.agent_files),
-                             maity_outside=outside)  # fmt: skip
+                             maity_outside=outside, forge_login=login)  # fmt: skip
+
+    def _forge_login(self, p: dict[str, Any], harness: config.Harness, sandbox: bool) -> bool:
+        """Whether the forge login is hidden from this placement's sandbox: a sandboxed Claude
+        Code placement whose push goes through the runner (`adapters.push_record`'s repository)
+        and whose repository answers without a login now (`adapters.answers_anonymously`).
+        Logged per placement as a state only: public, hidden, or private, unchanged."""
+        if harness.id not in MAITY_OUTSIDE_HARNESSES or not sandbox:
+            return False
+        repository = config.normalise_repository(p["workspace"].get("repository") or "")
+        if not ghpr.REPOSITORY.fullmatch(repository):
+            return False
+        public = adapters.answers_anonymously(repository)
+        state_text = adapters.LOGIN_PUBLIC if public else adapters.LOGIN_PRIVATE
+        self.log(f"{p['id']}: forge login: {state_text}")
+        return public
 
     @property
     def as_user(self) -> AsUser:
@@ -3880,8 +3898,9 @@ def _refused(exc: hub.HubError) -> bool:
 
 
 # In the agents' home: logins and keys a sandboxed command never needs. A list, so not every
-# secret a home can hold; the README says so. The forge login (gh) is not among them:
-# pushing needs it, and the agents share the operator's in the single layout.
+# secret a home can hold; the README says so. The forge login (gh) is not among them: it is
+# hidden where push goes through the runner and the repository answers without a login
+# (FORGE_LOGIN).
 HOME_SECRETS = (
     ".ssh", ".gnupg", ".codex", ".claude", ".claude.json", ".git-credentials", ".netrc",
     ".config/maity-runner", ".local/state/maity-runner", ".aws", ".azure", ".config/gcloud",
@@ -3894,18 +3913,25 @@ HOME_SECRETS = (
 # (maity's environment.py), and agy keeps the test slots' default under it (tools/run_slot.sh).
 MAITY_HOME_STATE = (".local/state/maity",)
 MAITY_OUTSIDE_HARNESSES = ("claude-code",)
+# In the agents' home too: gh's login, which `maity gh` and `maity git push` use outside the
+# sandbox. Hidden from a sandboxed Claude Code placement whose push goes through the runner
+# and whose repository answers without a login (`Supervisor._forge_login`); a private
+# repository's placement is unchanged until `maity git fetch` or a per-repository token.
+FORGE_LOGIN = (".config/gh",)
 
 
 def private_paths(
     state_dir: Path | None, home: Path, clone: Path, others: Sequence[Path] = (),
     extra: Sequence[Path] = (), here: bool = True, maity_outside: bool = False,
+    forge_login: bool = False,
 ) -> tuple[Path, ...]:  # fmt: skip
     """What no sandboxed command may read: the runner's state (on the runner's machine), the
     secrets in the agents' home, other clones' credentials (`others`) and `extra` (the
     runner's configuration, the agents' own files). A path that contains the clone is left
     out: it would hide the clone itself. Paths on an ssh host (`here` false) are never
     resolved against this machine's file system. With `maity_outside` (a harness whose `maity`
-    runs outside its sandbox), MAITY_HOME_STATE in the agents' home as well."""
+    runs outside its sandbox), MAITY_HOME_STATE in the agents' home as well; with
+    `forge_login`, FORGE_LOGIN there too."""
 
     def norm(path: Path) -> Path:
         return path.resolve() if here else path
@@ -3916,7 +3942,8 @@ def private_paths(
     # (adapters.outermost).
     found = [*((norm(state_dir),) if state_dir else ()),
              *(norm(home) / n for n in HOME_SECRETS),
-             *(norm(home) / n for n in (MAITY_HOME_STATE if maity_outside else ()))]  # fmt: skip
+             *(norm(home) / n for n in (MAITY_HOME_STATE if maity_outside else ())),
+             *(norm(home) / n for n in (FORGE_LOGIN if forge_login else ()))]  # fmt: skip
     found += [*others, *(norm(path) for path in extra)]
     return tuple(dict.fromkeys(p for p in found if p != clone and p not in clone.parents))
 
