@@ -1051,7 +1051,10 @@ dropped answer. Each request takes a ticket (`_ticket`) before it is sent, and a
 refusal recorded or an answer dropped (`forget_visibility`) leaves its own, later ticket
 in `_marks`. `_observed` keeps an answer "public" only when no mark newer than the
 request's ticket stands; an obsolete one is kept nowhere, and the check that made it
-raises `ForgeUnavailableError` instead of reading on it, so the next read asks again. A
+raises `ForgeUnavailableError` instead of reading on it. What a later read does depends
+on what is kept: a retained refusal serves the next check from the cache, a forgotten
+answer needs a fresh check, and a later read can still reuse a kept `public` from before
+the refusal within its age, as the guarantee above is bounded by the ages (600 s). A
 refusal is never obsolete: it is kept whichever request found it, and a "public" asked
 after it is kept as any. The ticket is a counter and not a clock, so two events in the same
 instant (and a test's frozen clock) still order. `_marks` is one map for every token and
