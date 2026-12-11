@@ -1425,7 +1425,7 @@ relation people keep for another purpose.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the contract of card tsk-sgtnf846er2s, 2026-12-11, details written by its author and not asked of the maintainer or the lead; the review of #2606, 2026-12-11 (the German words); `docs/api.md` §3.4, §6.26, §6.29, §16.8 "An invitation", §18.6, §2.9
+**Source:** the contract of card tsk-sgtnf846er2s, 2026-12-11, details written by its author and not asked of the maintainer or the lead; the review of #2606, 2026-12-11 (the German words; in round 3 the order of the handle checks and "once", the report history, the hold on `friends`); `docs/api.md` §3.4, §6.26, §6.27, §6.29, §16.8 "An invitation", §18.6, §2.9
 **Revisit when:** the build or a review finds one of them wrong, or the maintainer rules on one
 **See:** members.md#an-invitation-by-handle-reaches-a-person-once-unless-they-have-the-inviter-as-a-contact-and-reports-pause-an-inviter — efce7c6d-c866-4e21-9917-9c0de5edf5cd — as of 2026-12-11
 
@@ -1443,6 +1443,22 @@ Contract only, not built yet:
   invitee and `invitations` names none;
 - the mail link page takes no sign-in and sets no cookie, as §18.6's
   other pages;
+- the handle's checks come before "once": within the same project an
+  open invitation answers `invited` and a member `member`, which the
+  inviter's side reads in its own lists anyway; the uniform
+  `already_invited` covers every earlier invitation that reaches the
+  rule, so a decline, a report, a withdrawal and an expiry read the
+  same (review round 3 of #2606);
+- an invitation report in the reporter's `GET /me/reports` is
+  `{type: "invitation", id, label: "invitation"}` with no project,
+  organisation or inviter, the same after the invitation closed or the
+  inviter's account was deleted, and `id: null` once the invitation no
+  longer exists, as targets without a page are shown (review round 3);
+- under a hold on the profile, `friends` and `friends_and_colleagues`
+  count as members-only and are never widened: `friends` admits only
+  contacts who share an active project, `friends_and_colleagues` acts
+  as `colleagues`, and a contact whom only the links showed the person
+  gets `not_found` (review round 3);
 - the German words "Entfolgen" (unfollow), "Folge ich" (the people one
   follows) and "Folgen mir" (one's followers) beside "Folgen" (§6.29):
   derived from the maintainer's "folgen", which is the only word he
@@ -1454,7 +1470,11 @@ place among the ten meaning a stranger's invitation, an organisation's
 invitation never telling the inviter why no request went out, the
 export's "never another person's data", and §18.6's tokens as the only
 authority. A paused inviter who could switch to an organisation's
-invitations would not be paused.
+invitations would not be paused. The handle checks keep their place
+because the inviter already knows of an open invitation they sent; the
+report history follows the neutral labels of targets without a page;
+and a hold that let `friends` reach further than `colleagues` would
+undo what a hold is for.
 
 **Rejected alternatives:** a cookie and the sign-in page's form rules
 on the mail page, as the first design had (§18.6 sets none); the

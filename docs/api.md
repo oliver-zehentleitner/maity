@@ -6174,9 +6174,17 @@ created:
    whatever became of the first (open, accepted, declined, revoked,
    voided, expired or reported) and whichever project it was for. The
    `message` says that the person can follow the inviter (§6.29) to
-   receive more. The answer is the same in every case, so it
-   does not tell a report from a decline or from no answer. An
-   invitation by address neither counts nor is refused here.
+   receive more. The handle's checks come first, so within the same
+   project an invitation still open answers `invited` and a person who
+   accepted and is still a member answers `member`, as before this rule;
+   the project's `members:admin` holders read both in the project's
+   invitation list and member list anyway. Every earlier invitation that
+   reaches this rule, one of another project, or one of this project
+   that is no longer open (declined, reported, revoked, voided, expired,
+   or accepted by a person who has since left), answers the same
+   `already_invited`, so it does not tell a report from a decline, a
+   withdrawal or an expiry. An invitation by address neither counts nor
+   is refused here.
 2. **The pause.** When three different people have reported
    invitations of one inviter (§16.8, "An invitation"), a project's or
    an organisation's alike, within the last
@@ -15737,7 +15745,16 @@ its members read the organisation's image, not each other's.
 - A hold on the profile or the organisation (§16.8) makes
   `page_served` `false` and hides `public_bio`, and the person's links
   count as members-only: `links_visible: everyone` then acts as
-  `colleagues`, whatever the setting says.
+  `colleagues`, whatever the setting says. `friends` and
+  `friends_and_colleagues` count as members-only too (not built yet,
+  tsk-sgtnf846er2s), and a hold never widens them: `friends` then
+  admits only those of the person's contacts who share an active
+  project with them, and `friends_and_colleagues` acts as `colleagues`.
+  A contact who
+  shares no active project with the person then reads no links, and
+  when the links were all the view showed them, the person is
+  `not_found` to them, as above for a human who shows the caller
+  nothing.
 - The answer is the caller's own (`Cache-Control: private, no-store`)
   and changes nothing.
 
@@ -30380,7 +30397,15 @@ is `null` and `target.label` is the neutral word `person`, `agent`,
 `project` or `card`, with no `project` and no name. Neither form carries
 an account id, a member id, a former name or an alias. A message, which
 has no public page, stays `{type, id, project}` with its seq and the
-project's `full_name` as it is now.
+project's `full_name` as it is now. An invitation (not built yet,
+tsk-sgtnf846er2s), which has no page either, is `{type: "invitation",
+id, label: "invitation"}`: its id and the neutral word, with no
+`project`, no organisation and no name of the inviter, whose handle the
+reporter saw in their inbox and the admin's snapshot keeps. That shape
+holds after the invitation closed, however it closed, and after the
+inviter's account was deleted. Once the invitation itself no longer
+exists, its project or organisation deleted, `target.id` is `null` and
+`target.label` stays `invitation`.
 
 ### 16.9 Public pages
 
