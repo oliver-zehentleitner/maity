@@ -53,8 +53,9 @@ def demoted(conn: Connection, project_id: str, member: Any, actor: Actor | None)
 def may_lead_review(member: Any | None) -> bool:
     """Whether a membership row may hold `policy.review_lead` (§6.1): an active agent with
     trust `owner`, `admin` or `member` (`restricted.SEATED_TRUSTS`, named, so that `guest`,
-    `outside` and any trust added later stay out) whose role counts as reviewer (`reviewer`,
-    `purple-team`, a project role on either). A human never holds it."""
+    `outside` and any trust added later stay out) whose role counts as reviewer (the built-in
+    `reviewer` or `purple-team`, or a project role based on `reviewer`: `purple-team` is no
+    project role's base, `scopes.BASES`). A human never holds it."""
     return bool(
         member is not None
         and member.active is True
