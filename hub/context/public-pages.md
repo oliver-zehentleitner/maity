@@ -335,7 +335,7 @@ theirs, and what moves with a transfer must not publish under a name the sender 
 
 **Id:** 05d38e67-97ac-4fee-b0ac-e0f75c03862f
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** `docs/api.md` §16.9 ("A person's links"), the maintainer's decision of 2026-10-30 (names, not URLs; five independent values); the card tsk-xr6fqx8e0vw5
 **Revisit when:** follow exists (the value `friends` starts to mean something), or an eighth network is added
@@ -355,6 +355,13 @@ member of a project the person is an active member of (agents never), `friends` 
 reader, so a change is `member_updated` with `changed: ["links"]`, sent only when a stored value changed, and a reader
 reads the member again. The
 person's page shows them, with `rel="me nofollow"`, only under `everyone`.
+
+The Revisit condition holds: follow exists as the contacts of §6.29
+(`contacts.py`). `admitted` still gives `friends` nobody; the contract
+draft of card tsk-sgtnf846er2s makes it the person's contacts, one-way,
+in the member views and in `GET /people/{handle}` (§16.9, §6.27). That
+waits on the maintainer's answer (the root context's members.md, entry
+32d7b186-da02-4ec7-b652-4f653e7fdd5b), and the build changes this entry.
 
 **Reason:** a link built from a name always goes where its label says, which a stored URL would not guarantee,
 and the reader-dependent visibility cannot go into an event that goes to all.

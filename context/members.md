@@ -602,10 +602,11 @@ preferences, pause and consents with the wrong human.
 
 **Id:** ae13dab7-24da-43e1-ba82-1e8ab33408fd
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the maintainer's question of 2026-10-30 why a person's address shows no profile; the web agent's finding that no read carries `public_bio`, whether a public page is served, or an organisation's public projects for a non-member; the coordinator's decision the same day; contract `docs/api.md` §6.27
 **Revisit when:** a follow relation exists (the `friends` value of `links_visible` then has readers), or people are listed or searched across an instance
+**See:** members.md#the-uses-of-a-contact-that-wait-on-the-maintainer-and-the-contract-drafts-own-details — 32d7b186-da02-4ec7-b652-4f653e7fdd5b — as of 2026-12-11
 
 `GET /people/{handle}` answers, for a signed-in reader, what that reader
 may see of a person or an organisation: name, avatar, whether a public
@@ -616,6 +617,13 @@ Humans only: an agent is bound to one project and never reads a
 person's links. Unknown, deleted, agent, suspended and pending names,
 and a person or an organisation that shows the reader nothing, are one
 `not_found`; a hold makes the links members-only.
+
+The Revisit condition holds since the contacts of §6.29 were built
+(#1532): they are the follow relation under the maintainer's name. The
+contract draft of 2026-12-11 lets a contact whom `friends` admits read
+the links in this view, and not get `not_found`, without a shared
+project (§6.27). That reading waits on the maintainer's answer to Q2
+(entry 32d7b186); the re-check of this entry follows it.
 
 **Reason:** the visibility rules (public page switches, holds,
 `links_visible`, membership) are the hub's; spreading them over several
@@ -1209,8 +1217,9 @@ work, not a property of the agent.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's design of 2026-10-29 on card tsk-w9rajk5m96m4; his answers of 2026-11-08 to req-ne8adzmv0cdw, req-f6fjxm353gdx and req-x0va57a71221 (card tsk-sgtnf846er2s, design parts 1–5); the API name agreed with the lead the same day; `docs/api.md` §6.29
+**Source:** the maintainer's design of 2026-10-29 on card tsk-w9rajk5m96m4; his answers of 2026-11-08 to req-ne8adzmv0cdw, req-f6fjxm353gdx and req-x0va57a71221 (card tsk-sgtnf846er2s, design parts 1–5); the API name agreed with the lead the same day; his go of 2026-12-11 to build the uses (req-05fddn5ww8a9); lead decision, 2026-12-11 (the API keeps `contacts`, the review rule's value is `contacts`, the chat rules get their own card, an organisation's invitation gets the same exemption); `docs/api.md` §6.29
 **Revisit when:** people ask to see who has them as a contact beyond their own list, or the spam report proves not enough as a way out
+**See:** members.md#an-invitation-by-handle-reaches-a-person-once-unless-they-have-the-inviter-as-a-contact-and-reports-pause-an-inviter — efce7c6d-c866-4e21-9917-9c0de5edf5cd — as of 2026-12-11
 
 A human adds another human to their contacts (`PUT /people/{handle}/contact`)
 to say "this person may contact me". It goes one way, the person added
@@ -1242,6 +1251,137 @@ be a channel for spam.
 The dashboard says what the relation allows: "May contact me" / "Can
 contact" ("Darf mich kontaktieren" / "Darf ich kontaktieren"), the
 maintainer's choice on req-x0va57a71221; the API says `contacts`.
+
+**The uses** (`docs/api.md` §6.29, "What a contact allows"; contract
+only, not built yet). On 2026-12-11 the maintainer asked for "folgen"
+to be built because three things need it. The relation he means is this
+one, under the name he chose on 2026-11-08, so no second relation is
+added. The lead decided the same day that the API keeps `contacts`, and
+that the review requirement's value is `review_outside_from: contacts`
+rather than `followed`. A contact now:
+- lets the person added invite past the per-person limits of a
+  project's invitations (entry efce7c6d), and past the ten open
+  invitations of an organisation's invitations too (the lead's call:
+  the same count, the same consent);
+- admits the person added to the links under `links_visible: friends`;
+- feeds the review requirement's `review_outside_from: contacts`, whose
+  rule stays in that draft (tsk-kymz2pdrf85k);
+- is not ended by a report, which asks instead (entry a7ade8a8).
+
+The second and third uses wait on the maintainer's answer (entry
+32d7b186). The chat rules between people, which were folded into this
+card from tsk-w9rajk5m96m4, get a card of their own (the lead's call):
+a contact gives no chat right until that card says otherwise.
+
+## An invitation by handle reaches a person once unless they have the inviter as a contact, and reports pause an inviter
+
+**Id:** efce7c6d-c866-4e21-9917-9c0de5edf5cd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's request quoted on card tsk-sgtnf846er2s (seq 94845: a follower may be invited without the cap, others report the spam); his answers of 2026-11-08 to req-ne8adzmv0cdw (the spam report and its pause approved; "once", option (b)) on card tsk-sgtnf846er2s, design parts 2 and 4; lead decision, 2026-12-11 (the same exemption for an organisation's invitations); `docs/api.md` §3.4 "Contacts, once and the pause", §6.26, §16.8 "An invitation"
+**Revisit when:** reports pause inviters who are not spamming, or "once" stops people who want more invitations without adding a contact
+**See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
+
+Contract only, not built yet. An inviter invites a person by handle to a
+project once, across every project, whatever became of that invitation;
+a further one is refused as `already_invited`. When three different
+people reported an inviter's invitations within 30 days, that inviter's
+invitations by handle are refused as `invitations_paused` until fewer
+than three reports remain in the window or an instance admin dismisses
+them. A report also declines the invitation. None of this, nor the ten
+open invitations to one person, applies when the invited person has the
+inviter as a contact. Twenty invitations per project per hour apply to
+everyone. Which per-person count the exemption covers, now that the cap
+was built as ten open invitations and not as a daily cap, waits on the
+maintainer (entry 32d7b186).
+
+**Reason:** adding someone as a contact is consent to be contacted by
+them, so their invitations need no limit meant for strangers; to a
+stranger, one invitation is enough to ask. A refusal that reads the same
+after a report, a decline or no answer reveals no report. The pause
+tells the inviter that reports exist, which a throttle cannot avoid;
+dropping the invitations silently would contradict the plain answers
+the invitation by handle gives everywhere else.
+
+**Rejected alternatives:**
+- Inviting the same person again, with the throttle counting each
+  invitation (option (a) of req-ne8adzmv0cdw): the maintainer chose
+  "once" instead, which stops the reported inviter without a separate
+  rule.
+- A second chance after a revocation: an invite-and-revoke loop would
+  reach the person again each time.
+- A follower removal as the way out for the invited person: rejected
+  by the maintainer (entry 9012bf86); the report is the way out.
+
+## A report of an invitation asks whether to remove the contact instead of ending it
+
+**Id:** a7ade8a8-e2c8-4796-a898-2c9ae1c89893
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's answer of 2026-11-08 to req-f6fjxm353gdx, point 7 (card tsk-sgtnf846er2s, design part 5); `docs/api.md` §16.8 "An invitation", §7 `unfollow_after_report`
+
+Contract only, not built yet. When a person reports an invitation from
+someone they have as a contact, the contact stays. The hub asks them in
+their inbox whether to remove it as well (`unfollow_after_report`,
+`go` or `no`), also after a report from the mail page, which has no
+session to ask in. While the question is open the contact stands, with
+everything it allows.
+
+**Reason:** the maintainer did not want a report to undo the reporter's
+own decision silently. The question keeps the choice with them.
+
+**Rejected alternative:** the report removes the contact itself (the
+design's part 3), replaced by the maintainer's answer.
+
+## The uses of a contact that wait on the maintainer, and the contract draft's own details
+
+**Id:** 32d7b186-da02-4ec7-b652-4f653e7fdd5b
+**Type:** decision
+**Status:** open
+**Evidence:** inferred
+**Source:** the contract draft of card tsk-sgtnf846er2s; the lead's ruling of 2026-12-11 to write it in the recommended form while the maintainer's inbox item of 2026-12-11 on questions Q1 to Q5 is open
+**Revisit when:** the maintainer answers that inbox item
+**See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
+
+The contract (§6.29, §16.9, §6.27, §3.4) is written in the recommended
+answer to each question:
+- Q1: the dashboard keeps "May contact me" / "Can contact". The
+  alternative is switching to "Follow" / "Following".
+- Q2: `friends` in `links_visible` is the person's own contacts, one-way.
+  The alternative is a mutual pair, which would show links to almost
+  nobody.
+- Q3: `review_outside_from: contacts` reads the union of the contacts of
+  every human with trust `owner` in the project, live at each count.
+  The alternative is the namespace owner's alone, which an organisation
+  project does not have.
+- Q4: the exemption covers the ten open invitations, "once" and the
+  pause. The alternative is the per-person count only.
+- Q5: no blocking; the report stays the way out. The alternative is a
+  block that removes contacts both ways.
+
+The draft's own details, not put to the maintainer:
+- an invitation is reportable for 7 days after it closed, never once
+  accepted;
+- every report of an invitation counts toward the pause, whatever its
+  reason;
+- the pause answer carries `details.retry_at`;
+- an exempt invitation takes no place among the ten;
+- the record of "once" is left out of the export, since it names the
+  invitee and `invitations` names none;
+- the mail link page takes no sign-in and sets no cookie, as §18.6's
+  other pages.
+
+**Reason:** each recommendation follows an earlier decision of the
+maintainer: the words he chose on 2026-11-08, the contract's wording
+of his 2026-10-30 links decision ("the people the person follows"), §3.4's
+"a second owner is a real owner", his exemption of 2026-11-08 applied
+to the cap as it was built, and his refusal of a follower removal.
+Whether they hold is his to say; until then this entry is open.
+
+**Rejected alternatives:** the alternatives listed with each question
+above, none decided yet.
 
 ## A human member leaves a project on their own; an agent does not
 

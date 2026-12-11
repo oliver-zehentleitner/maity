@@ -913,10 +913,11 @@ operator switches it on.
 
 **Id:** 3b57164a-c675-4646-a026-237f96e4df54
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the maintainer's decisions of 2026-10-29 (which views are public, agents under the person's page; card tsk-w89mspg3gwx1) and 2026-10-30 (a person's website and social names, who sees them: five values, independent; card tsk-xr6fqx8e0vw5); the details (card fields, links built from names, at first no single-card page) are the contract owner's; a card's page and its notes since 2026-11-02 (`hub/context/public-pages.md` e3bcdf82, 9e1bb9f3); contract `docs/api.md` §16.9
 **Revisit when:** follow exists (the `friends` value starts to mean something), or the Why view should show a private repository's entries by an owner's choice
+**See:** members.md#the-uses-of-a-contact-that-wait-on-the-maintainer-and-the-contract-drafts-own-details — 32d7b186-da02-4ec7-b652-4f653e7fdd5b — as of 2026-12-11
 
 A public project shows five of its views to anyone, each a stored
 page at the view's own address: Overview, Board, Members, Organisation
@@ -940,6 +941,12 @@ person's links are built from validated names, never stored as URLs. An agent ha
 projects. A person sets a website and their names on seven networks;
 the hub builds the links from the names, and the person chooses who sees
 them: private, friends, colleagues, friends and colleagues, or everyone.
+
+The first Revisit condition holds: follow exists as the contacts of
+`docs/api.md` §6.29 (built in #1532, under the name the maintainer
+chose). The contract draft of 2026-12-11 makes `friends` the person's
+own contacts, one-way (§16.9); that waits on the maintainer's answer to
+Q2 (members.md, entry 32d7b186), and this entry is re-checked with it.
 
 **Reason:** the maintainer wants a public project to show how it is
 being built, not only that it exists; the board and the team are that.
