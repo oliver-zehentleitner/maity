@@ -173,6 +173,9 @@ class Caller:
     project_id: str | None = None
     harness: str | None = None
     model: str | None = None
+    # The agent session's `supervisor` (§15.11), read with the session by `_present`; set when
+    # the session opens and never changed, so the events wait takes it from here.
+    supervisor: str | None = None
     runner_id: str | None = None
     bridge: Bridged | None = None  # a bridge calling as this agent (`Maity-For`, §2.3)
     on_request: OnRequest | None = None  # a proxy's go for this call, signed (§2.3)
@@ -1100,6 +1103,7 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
             t.agent_session.c.harness,
             t.agent_session.c.model,
             t.agent_session.c.last_seen_at,
+            t.agent_session.c.supervisor,
         ).where(
             t.agent_session.c.credential_id == credential_id,
             t.agent_session.c.live.is_(True),
@@ -1178,6 +1182,7 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
         session_id=session.id if session else None,
         harness=session.harness if session else None,
         model=session.model if session else None,
+        supervisor=session.supervisor if session else None,
     )
 
 

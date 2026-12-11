@@ -208,15 +208,10 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
             mine = membership(conn, reader, slug)
             mine.require("project:read")
             # A runner supervises the bridge's session, not the agent it reads for (§15.11).
+            # The session's `supervisor` as authentication read it (`_present`): set when the
+            # session opens and never changed, so no statement of its own here.
             supervised = (
-                caller.kind == "agent"
-                and reader.bridge is None
-                and conn.execute(
-                    select(t.agent_session.c.supervisor).where(
-                        t.agent_session.c.id == caller.session_id
-                    )
-                ).scalar()
-                is not None
+                caller.kind == "agent" and reader.bridge is None and caller.supervisor is not None
             )
             if after_param == "latest":
                 after = events.highest_readable(

@@ -1605,6 +1605,30 @@ the caller against the stored resource's own project (`may_see`).
 - Reading the row by its id alone, without the name: the same one statement, but a name that
   no longer means that project would still act on it.
 
+## An agent's session `supervisor` comes with the session row authentication reads
+
+**Id:** 3833718a-b4b9-4343-a410-c1cacf28ac04
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-j8fccggzb6ev, part (a), from the analysis on tsk-xgtzhy14nz2b and the owner's decision req-460mg43h0j6r (2026-12-11), as relayed by the project's lead; implementation session, 2026-12-11; `auth/caller.py` `_present`, `Caller.supervisor`; `routes/events.py` `read_events`; `hub/tests/test_agent_call_statements.py`, `hub/tests/test_bridge_reads.py`
+**Revisit when:** a session's `supervisor` can change after the session opens, or a reader needs it as of a moment later than the call's authentication
+**See:** auth.md#an-agents-call-sends-its-side-effect-writes-only-when-a-row-it-has-read-says-one-is-due — 90147887-ab10-465a-a60f-1e809a7d605e — as of 2026-12-11
+
+`_present` reads the live session's `supervisor` (§15.11) with its id, harness, model and
+`last_seen_at`, and keeps it on the caller (`Caller.supervisor`). The events read and wait take
+whether the session is supervised from there; before, `read_events` sent a SELECT of
+`agent_session` of its own for it on every call but the head. A bridge's read for an agent
+(`for`, `Maity-For`) is still never supervised: the runner supervises the bridge's session, not
+the agent it reads for.
+
+**Reason:** one statement less on every events call, the hub's most frequent request. The column
+is written only by the resume that opens the session (`me_session`) and never changed, so the
+value authentication read is the one the route would read in its own transaction.
+
+**Rejected alternative:** keeping the route's own read, the state before: correct, and the
+statement this removes. Other options: unknown.
+
 ## A pending account's session is never in good standing: the code follows the contract, and every reader is handed the account's status
 
 **Id:** 895b4357-e9aa-4451-b7b5-fddd607afce8
