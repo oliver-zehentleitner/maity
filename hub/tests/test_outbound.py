@@ -129,6 +129,54 @@ def test_public_addresses_may_be_read(address: str) -> None:
     assert outbound.routable(ipaddress.ip_address(address))
 
 
+@pytest.mark.parametrize(
+    "address",
+    ["10.1.2.3", "172.31.255.254", "192.168.1.1", "100.64.0.1", "100.127.255.254",
+     "fc00::1", "fd12:3456::1", "::ffff:192.168.1.1", "93.184.215.14", "2606:4700::1111"],
+)  # fmt: skip
+def test_an_operator_named_host_may_also_be_on_a_private_shared_or_unique_local_address(
+    address: str,
+) -> None:
+    assert outbound.operator_reachable(ipaddress.ip_address(address))
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["127.0.0.1", "0.0.0.0", "169.254.169.254", "224.0.0.1", "255.255.255.255", "192.0.2.1",
+     "198.18.0.1", "240.0.0.1", "0.1.2.3", "::1", "::", "fe80::1", "ff02::1", "fec0::1",
+     "2001:db8::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254", "2002:a00:1::",
+     "2002:7f00:1::", "64:ff9b::a00:1", "::a00:1", "::ffff:0:a00:1",
+     "2001:0:4136:e378:8000:63bf:f5ff:fdfc"],
+)  # fmt: skip
+def test_loopback_unspecified_link_local_multicast_and_relays_stay_refused_for_it(
+    address: str,
+) -> None:
+    assert not outbound.operator_reachable(ipaddress.ip_address(address))
+
+
+def test_a_private_address_is_read_only_for_a_host_the_caller_names_as_the_operators(
+    net: Net,
+) -> None:
+    net.addresses["git.internal.example"] = [ipaddress.ip_address("10.0.0.5")]
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://git.internal.example/x", cap=100)
+    assert refused.value.reason == "address_refused"
+    net.answers.append(response())
+    outbound.read("https://git.internal.example/x", cap=100, operator_host=True)
+    assert net.connected == [("git.internal.example", ipaddress.ip_address("10.0.0.5"))]
+
+
+def test_one_loopback_address_beside_a_private_one_refuses_an_operator_host(net: Net) -> None:
+    net.addresses["git.internal.example"] = [
+        ipaddress.ip_address("10.0.0.5"),
+        ipaddress.ip_address("127.0.0.1"),
+    ]
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://git.internal.example/x", cap=100, operator_host=True)
+    assert refused.value.reason == "address_refused"
+    assert net.connected == []
+
+
 def test_one_private_address_among_several_refuses_the_read(net: Net) -> None:
     net.addresses["mixed.example"] = [PUBLIC, ipaddress.ip_address("10.0.0.5")]
     with pytest.raises(outbound.Refused) as refused:
@@ -177,6 +225,14 @@ def test_the_request_carries_the_user_agent_and_only_the_given_headers(net: Net)
 
 
 # --- redirects -------------------------------------------------------------------------------
+
+
+def test_with_no_redirects_allowed_even_one_on_the_same_host_is_refused(net: Net) -> None:
+    net.answers += [response(301, b"", {"Location": "/moved"}), response(body=b"there")]
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/old", cap=100, redirects=0)
+    assert refused.value.reason == "redirect_refused"
+    assert len(net.sockets) == 1
 
 
 def test_a_redirect_on_the_same_host_is_followed(net: Net) -> None:

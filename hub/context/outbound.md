@@ -4,7 +4,7 @@
 
 **Id:** a196b7db-8af0-4863-8852-031d4dbb35f8
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** implementation session, 2026-10-22 (logo and banner slice, docs/api.md §11.1)
 **Revisit when:** the hub reads from a host the operator configures on a private network (a self-hosted forge), or a second HTTP client library enters the hub
@@ -39,3 +39,70 @@ refuses multicast explicitly.
   run. The connection is a module-level seam (`outbound.connector`) that
   the tests replace with a fake socket, and `conftest.py` makes both seams
   refuse by default, so no test reaches the network.
+
+## A GitLab host the operator lists may be read on a private address, by an allowlist of ranges
+
+**Id:** e809e062-2935-4436-9141-482f077848f5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §11.1 and §17.4.1 (the owner's decisions of 2026-12-10 and 2026-12-11, contract card tsk-44qnhjh9nsdm); implementation card tsk-g415v56kvkyw, 2026-12-11
+**See:** outbound.md#reads-whose-host-comes-from-data-connect-to-the-address-that-was-checked — a196b7db-8af0-4863-8852-031d4dbb35f8 — as of 2026-12-11
+**Revisit when:** a host from data or a member's setting is ever to be read on a private address, the operator gets a CA bundle or a path prefix for a listed host, or an IPv6 transition form other than IPv4-mapped has to reach a self-managed GitLab
+
+`outbound.read(..., operator_host=True)` lets the addresses of a host
+also lie in `OPERATOR_NETWORKS`: 10/8, 172.16/12, 192.168/16, the
+shared 100.64/10 and the unique local fc00::/7. Only `gitlab.py` passes
+it, and only for a host on `MAITY_FORGE_HOSTS` that is not `gitlab.com`.
+Every other read keeps `routable()`. An IPv6 address that wraps an IPv4
+one counts only in the IPv4-mapped form (`::ffff:10.0.0.1`, the same
+host); 6to4, Teredo and NAT64 forms of a private address stay refused.
+
+**Reason:** §17.4.1 makes a self-managed GitLab on an internal network
+readable once the operator lists it, while loopback, unspecified,
+link-local and multicast stay refused for every host. An allowlist of
+the named ranges refuses everything else by default, the documentation,
+benchmarking and reserved ranges included, so nothing outside the
+contract's words opens by accident. The transition forms send the
+packet through a relay or translator, which reaches the address from
+somewhere else; the mapped form is the same socket on a dual-stack
+host. The flag is the caller's, never data's: what may reach an internal
+address is the operator's list, read in code.
+
+**Rejected alternatives:**
+- "Anything `routable()` refuses except loopback, unspecified,
+  link-local and multicast": a denylist, so every special range the
+  contract does not name (192.0.2/24, 198.18/15, 240/4) would open.
+- Taking the IPv4 address out of every IPv6 form and judging that: a
+  6to4 or NAT64 address of 10.0.0.1 is not a read of the operator's host.
+
+## A GitLab read follows no redirect, and a moved project is seen by its path
+
+**Id:** fd6650f5-8775-4526-8b2d-d80ba6c3f18a
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §17.4.1 ("No GitLab read follows a redirect", `repository_moved`); implementation card tsk-g415v56kvkyw, 2026-12-11
+**Verification:** uncorroborated
+**Revisit when:** GitLab's API answers a renamed project's old path with a redirect for every read, or the hub reads GitLab projects by numeric id instead of path
+
+`gitlab.py` reads with `redirects=0`: any 3xx is refused, and on a
+project read it is `repository_moved`. Each client reads the project
+itself first and compares `path_with_namespace` with the stored path,
+ignoring case; another path is `repository_moved` too, and no read below
+the project goes out.
+
+**Reason:** a GitLab token must reach only `https://{host}/api/v4` of
+the project's own listed host, so no redirect may carry it anywhere,
+even to another path on the same host. GitLab keeps a renamed or moved
+project reachable under its old path (its redirect routes), and for API
+reads it can answer the old path with the moved project directly rather
+than with a redirect, so a refused redirect alone would miss a move; the
+path GitLab names is the check that sees both. One extra read per client
+is the cost.
+
+**Rejected alternatives:**
+- Following same-host redirects as `outbound` does for image hosts: the
+  token would follow the redirect, which the contract forbids.
+- Reading by GitLab's numeric project id: it survives a rename, which is
+  the opposite of what §11.4 wants (a moved repository is reported).

@@ -823,6 +823,39 @@ def source_retry_at(source: str) -> datetime | None:
     return _moment_of(until, now) if until > now else None
 
 
+def budget_take(source: str) -> datetime | None:
+    """For a forge read sent by another transport (gitlab.py): count one read against
+    `source` before it is sent, as `request` does; when the source may be read again, or None
+    with the read counted."""
+    return _take(source)
+
+
+def budget_note(
+    source: str,
+    *,
+    limit: str | None,
+    remaining: str | None,
+    reset: str | None,
+    retry_after: str | None,
+    spent: bool,
+) -> None:
+    """What an answer of another forge said about `source`'s budget, in the header values
+    GitHub names `X-RateLimit-*` and `Retry-After`; judged by the same rules as GitHub's
+    (`_note_here`), shared with the other replicas the same way."""
+    named = {
+        "X-RateLimit-Limit": limit,
+        "X-RateLimit-Remaining": remaining,
+        "X-RateLimit-Reset": reset,
+        "Retry-After": retry_after,
+    }
+    _note(source, {k: v for k, v in named.items() if v is not None}, spent)
+
+
+def budget_settled(source: str) -> None:
+    """A read of another transport that got no answer with headers: no longer in flight."""
+    _settled(source)
+
+
 # --- the one transport (§11.1, §11.4) --------------------------------------------------------
 
 

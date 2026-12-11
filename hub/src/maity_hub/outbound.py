@@ -87,6 +87,33 @@ def routable(ip: IPAddress) -> bool:
     return inner is None or routable(inner)
 
 
+# §11.1, §17.4.1: where a host the operator names may be read beside a global address: the
+# private ranges (RFC 1918), the shared address space (RFC 6598) and unique local IPv6
+# (RFC 4193). Loopback, unspecified, link-local, multicast and every other special range are
+# in none of them, so they stay refused.
+OPERATOR_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("fc00::/7"),
+)
+
+
+def operator_reachable(ip: IPAddress) -> bool:
+    """Globally routable (`routable`), or in one of `OPERATOR_NETWORKS`: where a host the
+    operator named may be read (§17.4.1). An IPv6 address that wraps an IPv4 one counts only
+    as an IPv4-mapped address of such an IPv4 address; 6to4, Teredo and NAT64 send the read
+    through a relay, so they count only when `routable` says so."""
+    if routable(ip):
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return operator_reachable(ip.ipv4_mapped)
+    if _embedded(ip) is not None:
+        return False
+    return any(ip.version == net.version and ip in net for net in OPERATOR_NETWORKS)
+
+
 def _resolve(host: str) -> list[IPAddress]:
     try:
         infos = socket.getaddrinfo(host, PORT, type=socket.SOCK_STREAM)
@@ -198,20 +225,26 @@ def read(
     headers: Mapping[str, str] | None = None,
     body: bytes | None = None,
     host: str | None = None,
+    redirects: int = MAX_REDIRECTS,
+    operator_host: bool = False,
 ) -> Answer:
     """One read under the transport rule. Any status the server answers with is returned,
     errors included; the caller decides what a 404 means. `host`, when given, is the only
-    host the URL may name (`url_invalid` otherwise)."""
+    host the URL may name (`url_invalid` otherwise). `redirects`: how many same-host
+    redirects are followed; with 0 any redirect is `redirect_refused` (a GitLab read,
+    §17.4.1). `operator_host`: the host is one the operator named, so its addresses may also
+    be in `OPERATOR_NETWORKS` (`operator_reachable`); the caller decides that, never data."""
     expected = host
     host, path = _target(url)
     if expected is not None and host != expected.lower():
         raise Refused("url_invalid")
     addresses = resolver(host)
-    if not all(routable(ip) for ip in addresses):
+    allowed = operator_reachable if operator_host else routable
+    if not all(allowed(ip) for ip in addresses):
         raise Refused("address_refused")
     deadline = time.monotonic() + TIMEOUT
     sent = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip", **(headers or {})}
-    for _hop in range(MAX_REDIRECTS + 1):
+    for _hop in range(redirects + 1):
         answer, location = _one(host, addresses[0], method, path, sent, body, cap, deadline)
         if location is None:
             return answer
