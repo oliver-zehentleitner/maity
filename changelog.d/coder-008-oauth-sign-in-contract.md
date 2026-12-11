@@ -18,6 +18,7 @@
   `GET /auth/session` says whether the address is unconfirmed or was taken. An unconfirmed
   account waiting for approval can re-authenticate to delete itself. A rejection before the
   address is proved sends no mail and blocks no address. An unconfirmed address that is blocked
-  or another account's gets no link or code, and a blocked address is never confirmed. A GitLab identity without a verified
+  or another account's gets no link or code, with each route's usual answer, and a blocked address
+  is never confirmed. A GitLab identity without a verified
   address still signs in when linked. Self-hosted GitLab comes later.
 - web: words for the error code `provider_unavailable` in every catalog.

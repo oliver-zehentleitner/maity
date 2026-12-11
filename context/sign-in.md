@@ -599,6 +599,11 @@ Which parts are confirmed and which are inferred:
     issued before the block. Without this, a throwaway address replaced
     by a blocked one would get around the registration block.
 
+  The seventh round named each route's real answer for the suppressed
+  path: `202` for the address confirmation, `200 {"mail": "sent"}` for
+  the mail factor's resend, and the callback's `303` for a sign-in. A
+  status that differed would itself tell what the uniform answer hides.
+
   So the entry's grade is inferred.
 
 **Reason:**
