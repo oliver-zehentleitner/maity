@@ -876,6 +876,32 @@ def test_an_older_public_answer_does_not_supersede_an_invalidation(
     assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PUBLIC
 
 
+def test_an_evicted_mark_still_makes_an_older_public_answer_obsolete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_marks` is one map for every token and repository, bounded by CACHE_KEPT: marks of
+    other keys can drop a refusal's mark. The floor of the dropped marks still makes the
+    older "public" obsolete, and `_marks` stays within the bound."""
+    monkeypatch.setattr(forge, "CACHE_KEPT", 4)
+    monkeypatch.setattr(forge, "_marks", {})
+    monkeypatch.setattr(forge, "_marks_floor", 0)
+    gated, outcome, thread = _in_flight(monkeypatch)
+    gated.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")  # a later check: the forge says private, and marks it
+    for n in range(4):  # other repositories' invalidations drop that mark for the bound
+        READER.forget_visibility(f"other/{n}")
+    assert (_digest(TOKEN), "a/b") not in forge._marks
+    assert len(forge._marks) == 4
+    gated.gate.set()
+    thread.join(10)
+    assert isinstance(outcome[0], forge.ForgeUnavailableError)
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PRIVATE
+    for n in range(20):
+        READER.forget_visibility(f"more/{n}")
+    assert len(forge._marks) == 4
+
+
 def test_a_public_answer_asked_after_a_refusal_is_kept(seen: FakeOpener) -> None:
     """Only a request asked before the refusal or the invalidation is obsolete."""
     seen.answers["/repos/a/b"] = {"private": True}

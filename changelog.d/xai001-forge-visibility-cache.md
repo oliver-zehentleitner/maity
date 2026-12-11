@@ -11,3 +11,6 @@
   An answer "public" that was asked before a refusal was recorded or before the kept answer
   was dropped, and arrived after it, is no longer kept: it cannot supersede the newer
   refusal, and the check that asked it reads nothing on it; the next read asks again.
+  This also holds when the marks of other tokens or repositories pushed the refusal's mark
+  out of the bounded map of marks: the highest dropped mark sets a floor, and an older
+  "public" below it is not kept either.

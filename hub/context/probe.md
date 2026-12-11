@@ -1054,9 +1054,11 @@ request's ticket stands; an obsolete one is kept nowhere, and the check that mad
 raises `ForgeUnavailableError` instead of reading on it, so the next read asks again. A
 refusal is never obsolete: it is kept whichever request found it, and a "public" asked
 after it is kept as any. The ticket is a counter and not a clock, so two events in the same
-instant (and a test's frozen clock) still order. `_marks` is bounded like `_seen`
-(`CACHE_KEPT`, entries past `PUBLIC_SECONDS` first); a mark dropped for the bound costs
-at worst one obsolete "public" kept for its age, which is where the entry stood before.
+instant (and a test's frozen clock) still order. `_marks` is one map for every token and
+repository, bounded like `_seen` (`CACHE_KEPT`, entries past `PUBLIC_SECONDS` first), so
+marks of other keys can drop a refusal's mark. A dropped mark therefore raises one floor,
+`_marks_floor`, to its ticket, and a "public" whose ticket is at or below the floor is
+obsolete like one older than its key's mark: it fails closed, and the next read asks again.
 
 **Rejected alternatives:** one age for both (600 s would let a 404 be taken as an answer
 on an older read than before; 300 s would ask the check twice as often as §11.4 needs). Letting the

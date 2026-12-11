@@ -939,6 +939,9 @@ _seen: dict[tuple[str, str], tuple[float, str]] = {}
 # refusal or the invalidation came after it was asked, and it may not supersede them.
 _marks: dict[tuple[str, str], tuple[float, int]] = {}
 _tickets = itertools.count(1)
+# The highest ticket of a mark that was dropped from `_marks` for its bound or its age. A
+# "public" whose ticket is at or below it may have lost its mark, so it is obsolete.
+_marks_floor = 0
 
 # Keyed by a token's digest, and installation tokens are minted anew every hour: an entry
 # past PUBLIC_SECONDS is dropped when one is written, and the oldest go beyond CACHE_KEPT. A
@@ -968,14 +971,20 @@ def _keep(cache: dict[Any, Any], key: Any, value: tuple[float, Any], seconds: fl
 
 
 def _put(cache: dict[Any, Any], key: Any, value: tuple[float, Any], seconds: float) -> None:
-    """`_keep` with `_caches_lock` already held."""
+    """`_keep` with `_caches_lock` already held. A mark dropped from `_marks` raises
+    `_marks_floor` to its ticket."""
+    global _marks_floor
     at = value[0]
     cache.pop(key, None)  # written again: it moves to the end, the newest
     if len(cache) >= CACHE_KEPT:
-        for old in [k for k, v in cache.items() if at - v[0] >= seconds]:
-            del cache[old]
-        while len(cache) >= CACHE_KEPT:
-            del cache[next(iter(cache))]
+        gone = [k for k, v in cache.items() if at - v[0] >= seconds]
+        while len(cache) - len(gone) >= CACHE_KEPT:
+            oldest = next(k for k in cache if k not in gone)
+            gone.append(oldest)
+        for old in gone:
+            dropped = cache.pop(old)
+            if cache is _marks:
+                _marks_floor = max(_marks_floor, dropped[1])
     cache[key] = value
 
 
@@ -994,7 +1003,7 @@ def _observed(key: tuple[str, str], state: str, ticket: int) -> bool:
     with _caches_lock:
         if state == PUBLIC:
             mark = _marks.get(key)
-            if mark is not None and mark[1] > ticket:
+            if ticket <= _marks_floor or (mark is not None and mark[1] > ticket):
                 return False
         else:
             _put(_marks, key, (now, next(_tickets)), PUBLIC_SECONDS)
