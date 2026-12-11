@@ -18,6 +18,7 @@ METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # its own line, so parallel ones conflict here only when they change neighbouring lines.
 NOT_ROUTED = {
     ("DELETE", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
+    ("DELETE", "/projects/{}/{}/forge/token"),  # no route yet: tsk-44qnhjh9nsdm, GitLab token
     ("DELETE", "/projects/{}/{}/members/{}/instances/{}"),  # no route yet: tsk-jrwpngsn584f, detach
     ("DELETE", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("DELETE", "/projects/{}/{}/pulls/{}/watch"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
@@ -30,6 +31,7 @@ NOT_ROUTED = {
     ("GET", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("GET", "/projects/{}/{}/duties/{}/occurrences"),  # no route yet: tsk-qk2ywz5ak1yv
     ("GET", "/projects/{}/{}/duty-occurrences"),  # no route yet: tsk-qk2ywz5ak1yv
+    ("GET", "/projects/{}/{}/forge/token"),  # no route yet: tsk-44qnhjh9nsdm, GitLab token
     ("GET", "/projects/{}/{}/members/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/projects/{}/{}/milestones"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("GET", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
@@ -54,6 +56,7 @@ NOT_ROUTED = {
     ("POST", "/projects/{}/{}/placements/{}/nudge"),  # no route yet: tsk-j9e0yapj21wj
     ("POST", "/projects/{}/{}/placements/{}/replace"),  # no route yet: tsk-j9e0yapj21wj
     ("POST", "/runner/placements/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
+    ("PUT", "/projects/{}/{}/forge/token"),  # no route yet: tsk-44qnhjh9nsdm, GitLab token
     ("PUT", "/projects/{}/{}/pulls/{}/watch"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("PUT", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
 }

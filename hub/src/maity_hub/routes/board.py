@@ -43,12 +43,12 @@ from maity_hub.errors import (
     not_found,
     probe_not_configured,
     rate_limited,
+    require_open,
 )
 from maity_hub.events import emit, on_rollback, transaction
 from maity_hub.ids import new_id
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
-from maity_hub.policy import CLOSED_STATES
 from maity_hub.routes.tasks import (
     TaskCreate,
     _locked,
@@ -98,8 +98,7 @@ def _card(conn: Connection, mine: Membership | access.OutsideReader, card_id: st
 
 def _refuse_closed(mine: Membership) -> None:
     """A closed project refuses what adds to it, never what removes (§6.13, §6.16)."""
-    if mine.project.state in CLOSED_STATES:
-        raise ApiError(409, "project_closed", f"the project is {mine.project.state}")
+    require_open(mine.project.state)
 
 
 def changed(
