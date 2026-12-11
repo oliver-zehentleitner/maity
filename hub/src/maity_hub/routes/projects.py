@@ -48,6 +48,7 @@ from maity_hub import (
     releases,
     restricted,
     rules,
+    seats,
     setup_cards,
     start_tabs,
     ticker,
@@ -102,6 +103,7 @@ class PolicyIn(Strict):
     max_placements: int | None = None
     coordinator: str | None = None
     coordinator_substitute: str | None = None
+    review_lead: str | None = None
     on_runner_revoke: str | None = None
     badge: str | None = None
     subtasks: str | None = None
@@ -816,6 +818,20 @@ def _apply_policy(
         if stand_in is not None and _agent_role(conn, project_id, stand_in) != "admin":
             errors["policy.coordinator_substitute"] = "not_an_agent_admin"
         proposed["coordinator_substitute"] = stand_in
+    if "review_lead" in change.model_fields_set:
+        # An active agent whose role counts as reviewer, never a guest; `null` unsets it (§6.1).
+        lead = change.review_lead
+        if lead is not None and not seats.may_lead_review(
+            conn.execute(
+                select(t.membership).where(
+                    t.membership.c.project_id == project_id,
+                    t.membership.c.agent_id == lead,
+                    t.membership.c.active.is_(True),
+                )
+            ).first()
+        ):
+            errors["policy.review_lead"] = "not_a_reviewer_agent"
+        proposed["review_lead"] = lead
     if errors:
         if ceiling_hit:  # §6.31: the ceiling in effect beside the field
             raise ceilings.above_ceiling(errors, ceiling_hit[0])
