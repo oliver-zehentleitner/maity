@@ -1041,3 +1041,33 @@ hiding behind a look that no longer lists them.
 - Hashed tokens on the PostgreSQL payload, so other replicas could skip too: the notice says
   only where to look, never what happened (hub/context/replicas.md); left to follow-up
   tsk-xfjac4902vh4, Oliver's decision.
+
+## A posted message's view is built from its row as written, and the writer's own row is passed to the check-in
+
+**Id:** 891f7eb3-51e6-4de0-ba81-0b5606b7fbab
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-460mg43h0j6r (2026-12-11), analysis on tsk-xgtzhy14nz2b of the load test on 0.1.2; card tsk-vq4aph0fd6bs
+**Revisit when:** `event` gets a column with a server default or a type the database changes on the way in (a rounding, a normalisation beyond JSON's), or `onboarding.observe` decides on a column of the writer's row that can change back
+
+A message's POST used to read back the event it had just inserted to build its answer
+(`load_event`), and the check-in (`onboarding.observe`, called from `events.emit`) read the
+writer's membership row once more, though the route had read it in the same transaction. Now
+`events.emit_row` returns the row as a read right after the insert would give it, built from
+the inserted values and the new `seq` (`events._as_read`: the JSON columns through a JSON round
+trip, `at` in UTC to the microsecond, which every engine keeps, `types.UtcDateTime`), and
+`post_message` builds the view from it. `emit` stays the seq-only call every other writer uses.
+The route's membership row reaches `observe` as `actor_row`: it only decides whether to look
+further, the update that marks the check-in re-checks `onboarded_at` itself, and neither
+`agent_id` nor a set `onboarded_at` ever changes back, so a row read earlier in the transaction
+gives the same answer. `tests/test_event_view_as_written.py` holds the built row and view to a
+read of the row, field by field, for a notice, a direct chat either way, a go request, a
+message on a card, one with attachments and a group chat message.
+
+**Rejected alternatives:**
+- `INSERT … RETURNING` of the whole row: one statement still, but MySQL has no RETURNING, so a
+  second path, and the values are already in hand.
+- Changing `emit` to return the row: every writer that takes its `seq` would change with it.
+- Passing the writer's row through a context variable or `conn.info`: a hidden input that
+  outlives the transaction on a pooled connection unless it is cleared.
