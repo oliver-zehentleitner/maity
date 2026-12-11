@@ -28,9 +28,9 @@ from maity_hub import allowed_projects, availability, avatars, clock, events, me
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import require_open as require_project_open
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
-from maity_hub.policy import CLOSED_STATES
 from maity_hub.runners import (
     attached_project_ids,
     human_actor,
@@ -1533,8 +1533,7 @@ def require_live(conn: Connection, runner_id: str) -> None:
 
 def require_open(project: Any) -> None:
     """`desired: running` in an accepted or archived project is `project_closed` (§15.5)."""
-    if project.state in CLOSED_STATES:
-        raise Refusal(409, "project_closed", f"the project is {project.state}")
+    require_project_open(project.state)
 
 
 def require_allowed(conn: Connection, placement: Any, project: Any) -> None:
