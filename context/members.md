@@ -1357,8 +1357,8 @@ design's part 3), replaced by the maintainer's answer.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (questions Q1 to Q5 of card tsk-sgtnf846er2s); lead decision, 2026-12-11 (the API keeps its published names; after the review of #2606, the union kept with its privacy trade-off); `docs/api.md` §6.29, §16.9, §6.27, §3.4
-**Revisit when:** people read "follow" as a feed or as reach, or a client needs the API to say `follow`
+**Source:** maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (questions Q1 to Q5 of card tsk-sgtnf846er2s); lead decision, 2026-12-11 (the API keeps its published names); the review of #2606, 2026-12-11 (the privacy trade-off of Q3 named and put to the maintainer as follow-up req-d7abfa67zs9z); `docs/api.md` §6.29, §16.9, §6.27, §3.4
+**Revisit when:** the maintainer answers req-d7abfa67zs9z (the union of Q3, open), people read "follow" as a feed or as reach, or a client needs the API to say `follow`
 **See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
 
 Contract only, not built yet. Anna adding Ben to her contacts is, in
@@ -1379,12 +1379,12 @@ The other answers, each the recommended one:
   every human with trust `owner` in the project follows, live at each
   count. This holds whatever the review requirement's draft
   (tsk-kymz2pdrf85k) says at a given round; it is aligned to this
-  answer. The trade-off is accepted (lead decision, 2026-12-11, after
-  the review of #2606, under the maintainer's A): a reader who can see
-  whose outside approvals count may infer that some owner follows that
-  human, which the privacy of following otherwise hides. Only an owner
-  can switch the value on, so the owners choose that exposure for
-  themselves.
+  answer. The review of #2606 named a trade-off: one owner switching
+  `contacts` on makes the union of every owner's contacts count, so a
+  reader who sees whose outside approvals count may infer that some
+  owner follows that human, which the privacy of following otherwise
+  hides. It has been put to the maintainer as follow-up
+  req-d7abfa67zs9z, open; until he answers, Q3 = A stands.
 - Q4: following the inviter exempts an invitation from the ten open
   invitations, "once" and the pause.
 - Q5: no blocking; the report stays the way out.
@@ -1409,11 +1409,12 @@ built, and his refusal of a follower removal.
   to almost nobody.
 - Q3: the namespace owner's contacts alone: an organisation's project
   has no single owner, and a second owner is a real owner.
-- Q3: only the contacts of the owner who chose the value (a round of
-  the review requirement's draft narrowed it so by mistake): it would
-  hide less of who follows whom, but the maintainer chose the union,
-  and the lead kept it after the review, the exposure being the owners'
-  own choice when they switch the value on.
+- Q3: only the contacts of the owner who switched the value on (a
+  round of the review requirement's draft narrowed it so by mistake):
+  it would hide more of who follows whom, since one owner's choice
+  would expose only that owner's contacts, but the maintainer's answer
+  was the union. Whether to switch to it is follow-up req-d7abfa67zs9z,
+  open.
 - Q4: the exemption from the per-person count only.
 - Q5: a block that ends following both ways: it would bring back the
   removal of followers he refused.
