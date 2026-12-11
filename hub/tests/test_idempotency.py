@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import threading
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
@@ -11,18 +13,19 @@ import pytest
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from sqlalchemy import Connection, Engine, insert, update
+from sqlalchemy import Connection, Engine, insert, select, update
 from starlette.routing import Mount
 
 from maity_hub import clock, idempotency, namespace
 from maity_hub import tables as t
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError
-from tests import factory, flow
+from tests import factory, flow, statements
 from tests.conftest import ClientFactory
 
 CALLS: list[dict[str, Any]] = []
 KEY = {"Idempotency-Key": "k" * 16}
+TOGETHER = [threading.Barrier(2)]
 
 
 @pytest.fixture
@@ -69,6 +72,18 @@ def client(make_client: ClientFactory) -> Iterator[TestClient]:
         def action(_conn: Connection) -> idempotency.Outcome:
             CALLS.append({"failing": True})
             raise ApiError(409, "already_claimed", "held")
+
+        return idempotency.run(engine_of(request), request, caller, action)
+
+    @app.post("/api/v1/together")  # type: ignore[attr-defined, untyped-decorator]
+    def together(request: Request, caller: AnyCaller) -> JSONResponse:
+        def action(_conn: Connection) -> idempotency.Outcome:
+            CALLS.append({"together": True})
+            # Both calls inside their action at once, where the database lets two writers in
+            # (PostgreSQL); SQLite lets the second in after the first committed.
+            with contextlib.suppress(threading.BrokenBarrierError):
+                TOGETHER[0].wait(timeout=1)
+            return idempotency.Outcome(201, "probe", f"p-{len(CALLS)}", {"id": f"p-{len(CALLS)}"})
 
         return idempotency.run(engine_of(request), request, caller, action)
 
@@ -262,6 +277,140 @@ def test_losing_the_race_for_a_key_replays_the_winner(
     assert response.status_code == 201
     assert response.headers["Idempotent-Replayed"] == "true"
     assert response.json() == {"id": "p-other", "loaded": True}
+
+
+def test_two_calls_with_one_key_at_once_run_once_and_the_other_replays(
+    client: TestClient, agent: factory.Agent
+) -> None:
+    """Both in flight together: the key's one-statement insert lets one call store it, and the
+    other, finding the key held when its insert comes, rolls back and replays the first
+    (tsk-vq4aph0fd6bs). On PostgreSQL both actions run and the insert waits for the other
+    writer; on SQLite the second call starts after the first committed and replays at once."""
+    TOGETHER[0] = threading.Barrier(2)
+    answers: list[Any] = []
+
+    def call() -> None:
+        answers.append(client.post("/api/v1/together", json={"a": 1}, headers=_auth(agent) | KEY))
+
+    threads = [threading.Thread(target=call) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(a.status_code for a in answers) == [201, 201], [a.text for a in answers]
+    replayed = [a for a in answers if a.headers.get("Idempotent-Replayed") == "true"]
+    ran = [a for a in answers if "Idempotent-Replayed" not in a.headers]
+    assert len(replayed) == 1 and len(ran) == 1
+    # The replay shows what the call that ran stored, whichever action ran last.
+    assert replayed[0].json() == {"id": ran[0].json()["id"], "loaded": True}
+
+
+def test_a_key_used_again_after_24_hours_runs_again_over_its_expired_row(
+    client: TestClient, agent: factory.Agent, migrated: Engine
+) -> None:
+    """The same call with the same key a day later runs again, though the expired row is still
+    there: the sweep is no longer part of the write (tsk-vq4aph0fd6bs), so the key's insert
+    takes that row over instead of tripping on its primary key."""
+    first = client.post("/api/v1/probe", json={"a": 1}, headers=_auth(agent) | KEY)
+    assert first.json() == {"id": "p-1"}
+    start = clock.now()
+    later = start + timedelta(hours=24, seconds=1)
+    clock.set_source(lambda: later)
+    again = client.post("/api/v1/probe", json={"a": 1}, headers=_auth(agent) | KEY)
+    assert again.status_code == 201, again.text
+    assert "Idempotent-Replayed" not in again.headers
+    assert again.json() == {"id": "p-2"}
+    with migrated.connect() as conn:
+        rows = conn.execute(select(t.idempotency_key)).all()
+    assert [(r.resource_id, r.created_at) for r in rows] == [("p-2", later)]
+    # And the key is held again from now on: a repeat replays the second call.
+    replay = client.post("/api/v1/probe", json={"a": 1}, headers=_auth(agent) | KEY)
+    assert replay.headers["Idempotent-Replayed"] == "true"
+    assert replay.json() == {"id": "p-2", "loaded": True}
+    assert len(CALLS) == 2
+
+
+def test_the_key_s_one_statement_compiles_for_postgresql_and_sqlite() -> None:
+    """A run on SQLite shows only SQLite's: compiled here for both engines that take it, so a
+    change of it is read on each (MariaDB and MySQL keep the savepoint)."""
+    from sqlalchemy.dialects import postgresql, sqlite
+
+    values = {
+        "caller": "crd-x",
+        "idem_key": "k" * 16,
+        "body_hash": "0",
+        "status_code": 201,
+        "resource_type": "probe",
+        "resource_id": "p-1",
+        "created_at": clock.now(),
+    }
+    makers: list[Any] = [postgresql.dialect, sqlite.dialect]
+    for make in makers:
+        dialect = make()
+        compiled = " ".join(
+            str(idempotency.upsert(dialect.name, values).compile(dialect=dialect)).split()
+        )
+        print(f"{dialect.name}: {compiled}")  # shown with `pytest -s`, for a review
+        conflict = compiled.split(" ON CONFLICT ", 1)[1]
+        assert conflict.startswith("(caller, idem_key) DO UPDATE SET "), compiled
+        for column in ("body_hash", "status_code", "resource_type", "resource_id", "created_at"):
+            assert f"{column} = excluded.{column}" in conflict, compiled
+        assert "caller = excluded" not in conflict and "idem_key = excluded" not in conflict
+        assert " WHERE idempotency_key.created_at <= " in conflict, compiled
+        assert conflict.endswith(("RETURNING idempotency_key.idem_key", "RETURNING idem_key"))
+
+
+def test_without_returning_the_key_keeps_its_savepoint_and_takes_over_an_expired_row(
+    client: TestClient, agent: factory.Agent, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MariaDB's and MySQL's path, taken on SQLite here by hiding the one statement: the key's
+    expired row is deleted inside the savepoint, by its primary key, and a live one refuses the
+    insert as before."""
+    monkeypatch.setattr(idempotency, "_UPSERTS", frozenset())
+    sent: list[str] = []
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        sent.append(" ".join(statement.split()))
+
+    first = client.post("/api/v1/probe", json={"a": 1}, headers=_auth(agent) | KEY)
+    assert first.json() == {"id": "p-1"}
+    later = clock.now() + timedelta(hours=24, seconds=1)
+    clock.set_source(lambda: later)
+    with statements.listening(migrated, heard):
+        again = client.post("/api/v1/probe", json={"a": 1}, headers=_auth(agent) | KEY)
+    assert again.status_code == 201 and again.json() == {"id": "p-2"}, again.text
+    written = [s for s in sent if "idempotency_key" in s and not s.startswith("SELECT")]
+    assert [s.split(" WHERE ")[0].split(" (")[0] for s in written] == [
+        "DELETE FROM idempotency_key",
+        "INSERT INTO idempotency_key",
+    ], written
+    assert "idempotency_key.caller = ? AND idempotency_key.idem_key = ?" in written[0]
+    assert any(s.startswith("SAVEPOINT") for s in sent)
+    assert (
+        client.post("/api/v1/probe", json={"a": 1}, headers=_auth(agent) | KEY).headers[
+            "Idempotent-Replayed"
+        ]
+        == "true"
+    )
+
+
+def test_the_sweep_deletes_the_expired_keys_and_keeps_the_live_ones(migrated: Engine) -> None:
+    now = clock.now()
+    with migrated.begin() as conn:
+        for key, age in (("expired", timedelta(hours=24)), ("live", timedelta(hours=23))):
+            conn.execute(
+                insert(t.idempotency_key).values(
+                    caller="crd-x",
+                    idem_key=key,
+                    body_hash="0",
+                    status_code=201,
+                    created_at=now - age,
+                )
+            )
+    assert idempotency.Worker(migrated, interval=0).tick()
+    with migrated.connect() as conn:
+        left = conn.execute(select(t.idempotency_key.c.idem_key)).scalars().all()
+    assert left == ["live"]
 
 
 def _create(owner: flow.Human, project: str) -> Any:

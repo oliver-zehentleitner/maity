@@ -9,9 +9,10 @@ must find the row.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
-from collections import OrderedDict
+from collections import OrderedDict, namedtuple
 from collections.abc import (
     AsyncIterator,
     Callable,
@@ -22,6 +23,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from datetime import UTC
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
@@ -423,17 +425,77 @@ def emit(
     card_watchers: Sequence[int] | None = None,
     review_record: tuple[bool, int | None] | None = None,
     moves_bell_counts: bool = False,
+    actor_row: Any = None,
 ) -> int:
-    """Append one event inside the caller's transaction; returns its `seq`. A
-    `restricted_changed` names its private list (`restricted_list`, §6.4): stored apart from
-    the event, never served, read again against the set at every read. `card_watchers` is the
-    watcher list (§6.4) the caller already read with `card_watches.at_write` for this event's
-    card, so that what it decided from that list and the list stored here are one read.
-    `review_record` is a `review_result`'s `(review_signer, review_pr)` (§2.3 "Own approvals"),
-    written with the row, so the event stays insert-only but for its tombstone.
-    `moves_bell_counts`: the write this event belongs to changes a count a held bell answers
-    on although the event's kind makes no notification (a claim request's confirmation,
-    §18.2), so it wakes the bells all the same (`notifications.bell_wake.wakes`)."""
+    """Append one event inside the caller's transaction; returns its `seq` (`emit_row` for the
+    row as written)."""
+    return int(
+        emit_row(
+            conn,
+            project_id,
+            kind,
+            audience,
+            payload,
+            actor=actor,
+            subject=subject,
+            conversation_id=conversation_id,
+            restricted_list=restricted_list,
+            card_watchers=card_watchers,
+            review_record=review_record,
+            moves_bell_counts=moves_bell_counts,
+            actor_row=actor_row,
+        ).seq
+    )
+
+
+# An event as `emit_row` wrote it: every column of `event`, as a read of the row gives them.
+EventRow = namedtuple("EventRow", [column.name for column in t.event.c])  # type: ignore[misc]
+
+
+def _as_read(values: dict[str, Any], seq: int) -> Any:
+    """The event row a `SELECT` right after the insert would give, from the values inserted:
+    the JSON columns through a JSON round trip, as the database hands them back (a tuple a
+    list, the keys' order not kept by jsonb, which nothing reads: hub/context/persistence.md),
+    `at` in UTC to the microsecond, as every engine stores it (`types.UtcDateTime`)."""
+    row = {column.name: values.get(column.name) for column in t.event.c}
+    for name in ("actor_bridge", "audience", "payload", "wakes"):
+        if row[name] is not None:
+            row[name] = json.loads(json.dumps(row[name]))
+    row["at"] = values["at"].astimezone(UTC)
+    row["seq"] = seq
+    return EventRow(**row)
+
+
+def emit_row(
+    conn: Connection,
+    project_id: str,
+    kind: str,
+    audience: list[str],
+    payload: dict[str, Any],
+    *,
+    actor: Actor | None = None,
+    subject: tuple[str, str] | None = None,
+    conversation_id: str | None = None,
+    restricted_list: Sequence[int] | None = None,
+    card_watchers: Sequence[int] | None = None,
+    review_record: tuple[bool, int | None] | None = None,
+    moves_bell_counts: bool = False,
+    actor_row: Any = None,
+) -> Any:
+    """Append one event inside the caller's transaction; returns its row as a read of it would
+    give it, built from the values written (`_as_read`), so a writer that answers with the
+    event's view reads nothing back (tsk-vq4aph0fd6bs). `actor_row` is the writer's membership
+    row as its route read it in this transaction, for the onboarding check
+    (`onboarding.observe`), which reads it again otherwise. A `restricted_changed` names its
+    private list (`restricted_list`, §6.4): stored apart from the event, never served, read
+    again against the set at every read. `card_watchers` is the watcher list (§6.4) the caller
+    already read with `card_watches.at_write` for this event's card, so that what it decided
+    from that list and the list stored here are one read. `review_record` is a
+    `review_result`'s `(review_signer, review_pr)` (§2.3 "Own approvals"), written with the
+    row, so the event stays insert-only but for its tombstone. `moves_bell_counts`: the write
+    this event belongs to changes a count a held bell answers on although the event's kind
+    makes no notification (a claim request's confirmation, §18.2), so it wakes the bells all
+    the same (`notifications.bell_wake.wakes`)."""
     project = lock_project(conn, project_id)
     if kind in MEMBER_KINDS:
         # Every writer of these passes a member view built for HTTP reads too; the event's copy
@@ -498,38 +560,39 @@ def emit(
     ).scalar()
     now = clock.now()
     at = now if last is None or now >= last else last
-    result = conn.execute(
-        insert(t.event).values(
-            project_id=project_id,
-            kind=kind,
-            at=at,
-            actor_membership=actor.membership_id if actor else None,
-            actor_session_id=actor.session_id if actor else None,
-            actor_credential_id=actor.credential_id if actor else None,
-            actor_via=actor.via if actor else None,
-            actor_harness=actor.harness if actor else None,
-            actor_model=actor.model if actor else None,
-            actor_runner_id=actor.runner_id if actor else None,
-            actor_human_id=actor.human_id if actor else None,
-            actor_report_id=actor.report_id if actor else None,
-            actor_agent_id=actor.agent_id if actor else None,
-            actor_instance=actor.agent_instance if actor else None,
-            actor_bridge=actor.bridge if actor else None,
-            subject_type=subject[0] if subject else None,
-            subject_id=subject[1] if subject else None,
-            audience=audience,
-            conversation_id=conversation_id,
-            payload=payload,
-            redacted=False,
-            wakes=wakes,
-            review_signer=review_record[0] if review_record is not None else None,
-            review_pr=review_record[1] if review_record is not None else None,
-        )
-    )
+    values: dict[str, Any] = {
+        "project_id": project_id,
+        "kind": kind,
+        "at": at,
+        "actor_membership": actor.membership_id if actor else None,
+        "actor_session_id": actor.session_id if actor else None,
+        "actor_credential_id": actor.credential_id if actor else None,
+        "actor_via": actor.via if actor else None,
+        "actor_harness": actor.harness if actor else None,
+        "actor_model": actor.model if actor else None,
+        "actor_runner_id": actor.runner_id if actor else None,
+        "actor_human_id": actor.human_id if actor else None,
+        "actor_report_id": actor.report_id if actor else None,
+        "actor_agent_id": actor.agent_id if actor else None,
+        "actor_instance": actor.agent_instance if actor else None,
+        "actor_bridge": actor.bridge if actor else None,
+        "subject_type": subject[0] if subject else None,
+        "subject_id": subject[1] if subject else None,
+        "audience": audience,
+        "conversation_id": conversation_id,
+        "payload": payload,
+        "redacted": False,
+        "wakes": wakes,
+        "review_signer": review_record[0] if review_record is not None else None,
+        "review_pr": review_record[1] if review_record is not None else None,
+    }
+    result = conn.execute(insert(t.event).values(**values))
     key = result.inserted_primary_key
     if key is None:
         raise RuntimeError("the event insert returned no seq")
     seq = int(key[0])
+    # Built before anything below can change a value it holds (the payload is the caller's).
+    written = _as_read(values, seq)
     if watchers:
         conn.execute(
             insert(t.event_watcher),
@@ -557,7 +620,8 @@ def emit(
             kind,
             payload,
             actor.membership_id if actor else None,
-            now if last is None or now >= last else last,
+            at,
+            actor_row,
         )
     pending = conn.info.get(_PENDING)
     if pending is None:
@@ -635,7 +699,7 @@ def emit(
         public_people.touch_owner_of(
             conn, subject[1], removal=kind != "member_joined", only_all=True
         )
-    return seq
+    return written
 
 
 # The `changed` fields of a `member_updated` that no public page shows: the language, the

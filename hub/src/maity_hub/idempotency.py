@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -20,13 +21,16 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, Engine, delete, insert, select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import clock, events, namespace
+from maity_hub import clock, events, namespace, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller
 from maity_hub.db import retrying
 from maity_hub.errors import ERROR_HEADER, ApiError, invalid, not_found
+
+log = logging.getLogger(__name__)
 
 HEADER = "idempotency-key"
 RETENTION = timedelta(hours=24)
@@ -207,12 +211,12 @@ def run(
                 # The action's own errors (a unique conflict included) propagate.
                 outcome = action(conn)
                 # Only a success is stored: a failed call changed nothing (§1.5).
-                if key and 200 <= outcome.status < 300:
-                    try:
-                        with conn.begin_nested():
-                            _store(conn, who, key, body_hash, outcome)
-                    except IntegrityError:
-                        raise _KeyTaken from None
+                if (
+                    key
+                    and 200 <= outcome.status < 300
+                    and not _store(conn, who, key, body_hash, outcome)
+                ):
+                    raise _KeyTaken
                 return respond(outcome.body, outcome.status, _error_headers(outcome))
         except _KeyTaken:
             # A concurrent call with the same key committed first: this one
@@ -310,17 +314,84 @@ def respond(
     return JSONResponse(body, status_code=status, headers=headers)
 
 
-def _store(conn: Connection, who: str, key: str, body_hash: str, outcome: Outcome) -> None:
+_KEY_COLUMNS = ("caller", "idem_key")  # the primary key (tables.py)
+_UPSERTS = frozenset({"postgresql", "sqlite"})  # the engines that take `upsert`
+
+
+def upsert(dialect: str, values: dict[str, Any]) -> Any:
+    """The key's one statement on PostgreSQL and SQLite: insert the row, or overwrite the key's
+    row only while that one has expired, and return the key when a row was written. A live row
+    keeps the key and nothing comes back. On PostgreSQL the conflict waits for a concurrent
+    writer of the key, as the savepoint's INSERT did, and then sees its committed row (READ
+    COMMITTED)."""
+    k = t.idempotency_key.c
+    statement: postgresql.Insert | sqlite.Insert = (
+        postgresql.insert(t.idempotency_key)
+        if dialect == "postgresql"
+        else sqlite.insert(t.idempotency_key)
+    ).values(**values)
+    return statement.on_conflict_do_update(
+        index_elements=[k.caller, k.idem_key],
+        set_={name: statement.excluded[name] for name in values if name not in _KEY_COLUMNS},
+        where=k.created_at <= values["created_at"] - RETENTION,
+    ).returning(k.idem_key)
+
+
+def _store(conn: Connection, who: str, key: str, body_hash: str, outcome: Outcome) -> bool:
+    """Store the call under `key`; False when a live call holds the key (a concurrent call with
+    the same key committed first). An expired row of the key is taken over: the sweep deletes
+    expired rows only once an interval (`Worker`), and until then they are invisible (`_held`)
+    but still hold the primary key (hub/context/idempotency.md 5a8f13fe)."""
     now = clock.now()
-    conn.execute(delete(t.idempotency_key).where(t.idempotency_key.c.created_at <= now - RETENTION))
+    values = {
+        "caller": who,
+        "idem_key": key,
+        "body_hash": body_hash,
+        "status_code": outcome.status,
+        "resource_type": outcome.resource_type,
+        "resource_id": outcome.resource_id,
+        "created_at": now,
+    }
+    if conn.dialect.name in _UPSERTS and conn.dialect.insert_returning:
+        return conn.execute(upsert(conn.dialect.name, values)).first() is not None
+    # MariaDB and MySQL (and a SQLite before 3.35): no RETURNING to rely on
+    # (`db.insert_ignoring_duplicates`), so the savepoint as before, with only the key's own
+    # expired row deleted first, by its primary key.
+    k = t.idempotency_key.c
+    expired = k.created_at <= now - RETENTION
+    try:
+        with conn.begin_nested():
+            conn.execute(
+                delete(t.idempotency_key).where(k.caller == who, k.idem_key == key, expired)
+            )
+            conn.execute(insert(t.idempotency_key).values(**values))
+    except IntegrityError:
+        return False
+    return True
+
+
+# The expired keys are deleted once an hour by one pod, not by every write (tsk-vq4aph0fd6bs);
+# an expired key is never read (`_held`), so the sweep only bounds the table.
+INTERVAL = 3600.0
+
+
+def forget_expired(conn: Connection) -> None:
+    """Delete every key past its 24 hours (§1.5)."""
     conn.execute(
-        insert(t.idempotency_key).values(
-            caller=who,
-            idem_key=key,
-            body_hash=body_hash,
-            status_code=outcome.status,
-            resource_type=outcome.resource_type,
-            resource_id=outcome.resource_id,
-            created_at=now,
-        )
+        delete(t.idempotency_key).where(t.idempotency_key.c.created_at <= clock.now() - RETENTION)
     )
+
+
+class Worker(worker_runs.SweepWorker):
+    """Runs `forget_expired` every hour, off the write path of every call with a key."""
+
+    claim_name, thread_name, logger = "idempotency", "maity-idempotency", log
+    failed = "the sweep of expired idempotency keys failed"
+
+    def __init__(self, engine: Engine, interval: float | None = None) -> None:
+        super().__init__(engine)
+        self.interval = INTERVAL if interval is None else interval
+
+    def step(self, held: worker_runs.Claim) -> None:
+        with self.engine.begin() as conn:
+            forget_expired(conn)
