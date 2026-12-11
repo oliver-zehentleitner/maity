@@ -427,7 +427,8 @@ def test_both_count_headers_take_the_largest_integer_and_no_more(
 ) -> None:
     assert forge._number({name: str(2**31 - 1)}, name) == 2**31 - 1
     assert forge._number({name: str(2**31)}, name) is None
-    _limited(opener, **{name: str(2**31 - 1), "Retry-After": "30"})
+    reset = str(int(time.time()) + 600)  # a count is kept only within a window
+    _limited(opener, **{name: str(2**31 - 1), "Retry-After": "30", "X-RateLimit-Reset": reset})
     stored = forge._budgets[APP.source]
     assert (stored.limit if name.endswith("Limit") else stored.remaining) == 2**31 - 1
     forge._budgets.clear()
@@ -602,3 +603,72 @@ def test_a_poisoned_shared_row_that_cannot_be_rewritten_is_still_one_hold(
     later(forge.WAIT_UNKNOWN + 300)
     assert forge._take(APP.source) is None
     assert forge.source_retry_at(APP.source) is None
+
+
+# --- a count without a window holds once, then says nothing (post-merge review of #2592) -------
+
+SPENT_SOURCE = "w" * 64
+
+
+@pytest.mark.parametrize("reset", [None, "x", "inf", "nan", "-5", "1e400"])
+def test_a_low_remaining_without_a_usable_reset_holds_once_and_then_reads_again(
+    later: Callable[[float], None], reset: str | None
+) -> None:
+    """A spent count whose answer names no usable window holds the source for WAIT_UNKNOWN,
+    once: after it the source is read again, and its budget says nothing any more."""
+    answer = {"X-RateLimit-Limit": "5000", "X-RateLimit-Remaining": "0"}
+    if reset is not None:
+        answer["X-RateLimit-Reset"] = reset
+    forge._budgets.pop(SPENT_SOURCE, None)
+    forge._note(SPENT_SOURCE, answer, spent=False)
+    assert forge._take(SPENT_SOURCE) is not None
+    later(forge.WAIT_UNKNOWN + 5)
+    assert forge._take(SPENT_SOURCE) is None
+    forge._note(SPENT_SOURCE, {}, spent=False)
+    assert forge._says_nothing(forge._budgets[SPENT_SOURCE], time.time())
+    forge._budgets.pop(SPENT_SOURCE, None)
+
+
+def test_a_count_whose_poisoned_window_is_dropped_in_take_goes_with_it(
+    later: Callable[[float], None],
+) -> None:
+    now = time.time()
+    forge._budgets[SPENT_SOURCE] = forge._Budget(
+        limit=5000, remaining=0, reset=float("inf"), until=now + 30
+    )
+    assert forge._take(SPENT_SOURCE) is not None  # the hold it had still holds
+    later(forge.WAIT_UNKNOWN + 5)
+    assert forge._take(SPENT_SOURCE) is None
+    assert forge._budgets[SPENT_SOURCE].remaining is None
+    forge._budgets.pop(SPENT_SOURCE, None)
+
+
+def test_a_count_whose_poisoned_window_is_dropped_in_note_goes_with_it(
+    later: Callable[[float], None],
+) -> None:
+    forge._budgets[SPENT_SOURCE] = forge._Budget(limit=5000, remaining=0, reset=float("inf"))
+    forge._note_here(SPENT_SOURCE, {}, spent=False)
+    assert forge._budgets[SPENT_SOURCE].remaining is None
+    later(forge.WAIT_UNKNOWN + 5)
+    assert forge._take(SPENT_SOURCE) is None
+    forge._budgets.pop(SPENT_SOURCE, None)
+
+
+@pytest.mark.parametrize("remaining", [None, "99999999999999999999"])
+def test_a_new_window_without_a_usable_remaining_carries_no_count_of_the_old_one(
+    later: Callable[[float], None], remaining: str | None
+) -> None:
+    """The old window's spent count holds to its own reset; a later reset whose answer has no
+    usable count opens a window that count says nothing about."""
+    now = time.time()
+    forge._budgets.pop(SPENT_SOURCE, None)
+    old = {"X-RateLimit-Limit": "5000", "X-RateLimit-Remaining": "0"}
+    forge._note(SPENT_SOURCE, {**old, "X-RateLimit-Reset": str(int(now + 30))}, spent=False)
+    new = {"X-RateLimit-Limit": "5000", "X-RateLimit-Reset": str(int(now + 3600))}
+    if remaining is not None:
+        new["X-RateLimit-Remaining"] = remaining
+    forge._note(SPENT_SOURCE, new, spent=False)
+    assert forge._budgets[SPENT_SOURCE].remaining is None
+    later(forge.WAIT_UNKNOWN + 5)
+    assert forge._take(SPENT_SOURCE) is None
+    forge._budgets.pop(SPENT_SOURCE, None)

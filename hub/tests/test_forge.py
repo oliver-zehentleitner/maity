@@ -659,8 +659,9 @@ def test_budgets_that_say_nothing_go_beyond_the_kept_number(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Installation tokens are minted every hour: the budgets of the old ones, their
-    window over and nothing in flight, go once more than BUDGETS_KEPT are known; one
-    still in flight, held, or with a count that still counts stays."""
+    window over and nothing in flight, go once more than BUDGETS_KEPT are known, and so
+    does one whose count has no window; one still in flight, held, or with a count that
+    still counts stays."""
     monkeypatch.setattr(forge, "BUDGETS_KEPT", 8)
     now = time.time()
     for n in range(20):  # spent hours of tokens no longer minted
@@ -670,7 +671,8 @@ def test_budgets_that_say_nothing_go_beyond_the_kept_number(
     forge._budgets["counting"] = forge._Budget(limit=5000, remaining=4000, reset=now + 600)
     forge._budgets["no-reset"] = forge._Budget(limit=5000, remaining=10)
     assert forge._take("new") is None
-    assert set(forge._budgets) == {"flying", "held", "counting", "no-reset", "new"}
+    # a count without a window says nothing once its one hold is over
+    assert set(forge._budgets) == {"flying", "held", "counting", "new"}
 
 
 def test_a_dropped_budget_answers_as_the_kept_one_would(monkeypatch: pytest.MonkeyPatch) -> None:

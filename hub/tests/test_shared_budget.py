@@ -248,3 +248,31 @@ def test_a_write_and_the_repair_of_a_poisoned_window_leave_the_same_row_in_eithe
     # until that is no time) is there when it came first
     assert (forge._take(SOURCE) is None) == write_first
     assert _row(shared).remaining == 4000
+
+
+def test_a_count_without_a_window_is_not_shared_and_holds_another_pod_once(
+    shared: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A spent count whose answer names no usable window is the one hold of WAIT_UNKNOWN on
+    every pod, and no count in the row that holds again after it."""
+    forge._note(SOURCE, {"X-RateLimit-Limit": "5000", "X-RateLimit-Remaining": "0"}, spent=False)
+    row = _row(shared)
+    assert (row.remaining, row.reset) == (None, None) and row.until > time.time()
+    _other_pod_starts()
+    assert forge._take(SOURCE) is not None
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + forge.WAIT_UNKNOWN + 10)
+    _other_pod_starts()
+    assert forge._take(SOURCE) is None
+
+
+def test_a_row_an_older_version_left_with_a_count_and_no_window_holds_nothing_after_its_hold(
+    shared: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = time.time()
+    shared_budget.write(SOURCE, 5000, 0, None, now + 30)
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + forge.WAIT_UNKNOWN + 10)
+    assert forge._take(SOURCE) is None
+    forge._note(SOURCE, {}, spent=False)
+    assert _row(shared).remaining is None

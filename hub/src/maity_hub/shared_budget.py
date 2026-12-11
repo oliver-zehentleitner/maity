@@ -118,6 +118,9 @@ def write(
             # the repair of that row (`repair`) comes first
             "remaining": case(
                 (b.reset > latest, new.remaining),
+                # no window on either side: a count no window bounds says nothing (what an
+                # older version stored goes with the next write)
+                (new.reset.is_(None) & b.reset.is_(None), None),
                 (newer, new.remaining),
                 (new.reset < b.reset, b.remaining),
                 else_=func.least(new.remaining, b.remaining),
